@@ -1,0 +1,300 @@
+// This is your Prisma schema file
+// Gemi Bakım Takip Sistemi - Yeni Yapı
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// KULLANICI VE YETKİ SİSTEMİ
+// ============================================
+
+enum UserRole {
+  SYSTEM_ADMIN    // Sistem Yöneticisi - tam yetki
+  PERSONNEL       // Personel - atanmış yetkiler dahilinde
+}
+
+enum PersonnelRank {
+  CHIEF_ENGINEER      // Baş Mühendis - bakım onaylama yetkisi
+  SECOND_ENGINEER     // 2. Mühendis
+  THIRD_ENGINEER      // 3. Mühendis
+  ETO                 // Elektro-Teknik Subayı
+  JUNIOR_ENGINEER     // Stajyer Mühendis
+}
+
+model Company {
+  id        String   @id @default(uuid())
+  name      String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users   User[]
+  vessels Vessel[]
+
+  @@map("companies")
+}
+
+model User {
+  id           String          @id @default(uuid())
+  email        String          @unique
+  passwordHash String
+  name         String
+  role         UserRole        @default(PERSONNEL)
+  rank         PersonnelRank?  // Sadece PERSONNEL için geçerli
+  isActive     Boolean         @default(true)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  // Personel atamaları
+  vesselAssignments VesselAssignment[]
+  partAssignments   PartAssignment[]
+
+  // Bakım kayıtları
+  maintenanceRecords MaintenanceRecord[]
+  approvedRecords    MaintenanceRecord[] @relation("ApprovedBy")
+
+  // Aktivite logları
+  activityLogs ActivityLog[]
+
+  @@map("users")
+}
+
+// Personel - Gemi ataması
+model VesselAssignment {
+  id        String   @id @default(uuid())
+  userId    String
+  vesselId  String
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vessel Vessel @relation(fields: [vesselId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, vesselId])
+  @@map("vessel_assignments")
+}
+
+// Personel - Parça ataması
+model PartAssignment {
+  id        String   @id @default(uuid())
+  userId    String
+  partId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  part Part @relation(fields: [partId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, partId])
+  @@map("part_assignments")
+}
+
+// ============================================
+// GEMİ HİYERARŞİSİ: Gemi → Sistem → Makine → Parça
+// ============================================
+
+model Vessel {
+  id         String   @id @default(uuid())
+  name       String
+  imoNumber  String   @unique
+  flag       String?
+  vesselType String?
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  systems     System[]
+  assignments VesselAssignment[]
+
+  @@map("vessels")
+}
+
+// Gemi Alt Sistemi (Ana Makine, Jeneratör Sistemi, vb.)
+model System {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  vesselId String
+  vessel   Vessel @relation(fields: [vesselId], references: [id], onDelete: Cascade)
+
+  machines Machine[]
+
+  @@map("systems")
+}
+
+// Makine (Ana Motor, Jeneratör 1, vb.)
+model Machine {
+  id           String   @id @default(uuid())
+  name         String
+  manufacturer String?
+  model        String?
+  serialNumber String?
+  description  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  systemId String
+  system   System @relation(fields: [systemId], references: [id], onDelete: Cascade)
+
+  parts Part[]
+
+  @@map("machines")
+}
+
+// Parça (Filtre, Pompa, Kayış, vb.)
+model Part {
+  id          String        @id @default(uuid())
+  name        String
+  partNumber  String?
+  description String?
+  criticality CriticalLevel @default(MEDIUM)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  machineId String
+  machine   Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  // Bakım ayarları
+  maintenanceIntervalDays Int      @default(90)  // Bakım periyodu (gün)
+  warningDaysBefore       Int      @default(7)   // Kaç gün önce uyar
+  lastMaintenanceDate     DateTime?
+  nextMaintenanceDate     DateTime?
+
+  assignments        PartAssignment[]
+  maintenanceRecords MaintenanceRecord[]
+
+  @@map("parts")
+}
+
+enum CriticalLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+// ============================================
+// BAKIM KAYITLARI
+// ============================================
+
+enum MaintenanceStatus {
+  PENDING   // Onay bekliyor
+  APPROVED  // Onaylandı
+  REJECTED  // Reddedildi
+}
+
+model MaintenanceRecord {
+  id              String            @id @default(uuid())
+  performedDate   DateTime
+  performedTime   String?           // Saat (HH:MM formatı)
+  workDescription String            // Yapılan işlemler
+  notes           String?           // Ek notlar
+  status          MaintenanceStatus @default(PENDING)
+  reviewComment   String?           // Onay/ret yorumu
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  partId String
+  part   Part   @relation(fields: [partId], references: [id], onDelete: Cascade)
+
+  performedById String
+  performedBy   User   @relation(fields: [performedById], references: [id])
+
+  approvedById String?
+  approvedBy   User?    @relation("ApprovedBy", fields: [approvedById], references: [id])
+  approvedAt   DateTime?
+
+  documents Document[]
+  photos    Photo[]
+
+  @@map("maintenance_records")
+}
+
+// Yüklenen belgeler
+model Document {
+  id        String   @id @default(uuid())
+  fileName  String
+  filePath  String
+  fileType  String
+  fileSize  Int
+  createdAt DateTime @default(now())
+
+  maintenanceRecordId String
+  maintenanceRecord   MaintenanceRecord @relation(fields: [maintenanceRecordId], references: [id], onDelete: Cascade)
+
+  @@map("documents")
+}
+
+// Yüklenen fotoğraflar
+model Photo {
+  id        String   @id @default(uuid())
+  fileName  String
+  filePath  String
+  caption   String?
+  createdAt DateTime @default(now())
+
+  maintenanceRecordId String
+  maintenanceRecord   MaintenanceRecord @relation(fields: [maintenanceRecordId], references: [id], onDelete: Cascade)
+
+  @@map("photos")
+}
+
+// ============================================
+// BELGE ŞABLONLARI
+// ============================================
+
+model DocumentTemplate {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  filePath    String
+  fileType    String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("document_templates")
+}
+
+// ============================================
+// AKTİVİTE LOGLARI
+// ============================================
+
+enum LogAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+  APPROVE
+  REJECT
+  UPLOAD
+  DOWNLOAD
+}
+
+model ActivityLog {
+  id          String    @id @default(uuid())
+  action      LogAction
+  entityType  String    // "vessel", "part", "maintenance", vb.
+  entityId    String?
+  description String
+  metadata    Json?     // Ek veriler
+  createdAt   DateTime  @default(now())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@map("activity_logs")
+}
