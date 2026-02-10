@@ -21,21 +21,18 @@ router.get('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: Requ
                 email: true,
                 name: true,
                 role: true,
-                rank: true,
+                rankId: true,
+                rank: { select: { id: true, name: true, level: true, canApprove: true } },
                 isActive: true,
                 createdAt: true,
-                vesselAssignments: {
+                facilityAssignments: {
                     include: {
-                        vessel: {
-                            select: { id: true, name: true }
-                        }
+                        facility: { select: { id: true, name: true } }
                     }
                 },
                 partAssignments: {
                     include: {
-                        part: {
-                            select: { id: true, name: true }
-                        }
+                        part: { select: { id: true, name: true } }
                     }
                 }
             },
@@ -63,30 +60,25 @@ router.get('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: R
                 email: true,
                 name: true,
                 role: true,
-                rank: true,
+                rankId: true,
+                rank: { select: { id: true, name: true, level: true, canApprove: true } },
                 isActive: true,
                 createdAt: true,
-                vesselAssignments: {
+                facilityAssignments: {
                     include: {
-                        vessel: {
-                            select: { id: true, name: true, imoNumber: true }
-                        }
+                        facility: { select: { id: true, name: true, identifier: true } }
                     }
                 },
                 partAssignments: {
                     include: {
-                        part: {
-                            select: { id: true, name: true }
-                        }
+                        part: { select: { id: true, name: true } }
                     }
                 },
                 maintenanceRecords: {
                     take: 10,
                     orderBy: { createdAt: 'desc' },
                     include: {
-                        part: {
-                            select: { id: true, name: true }
-                        }
+                        part: { select: { id: true, name: true } }
                     }
                 }
             }
@@ -109,8 +101,8 @@ router.post('/',
     authorize(UserRole.SYSTEM_ADMIN),
     body('name').trim().isLength({ min: 2, max: 100 }),
     body('email').isEmail().normalizeEmail(),
-    body('rank').isIn(['CHIEF_ENGINEER', 'SECOND_ENGINEER', 'THIRD_ENGINEER', 'ETO', 'JUNIOR_ENGINEER']),
-    body('vesselIds').optional().isArray(),
+    body('rankId').optional().isUUID(),
+    body('facilityIds').optional().isArray(),
     body('partIds').optional().isArray(),
     async (req: Request, res: Response) => {
         try {
@@ -120,22 +112,35 @@ router.post('/',
                 return;
             }
 
-            const { name, email, rank, vesselIds = [], partIds = [] } = req.body;
+            const { name, email, rankId, facilityIds = [], partIds = [] } = req.body;
 
-            // Check email uniqueness
-            const existing = await prisma.user.findUnique({ where: { email } });
+            // Check email uniqueness within company
+            const existing = await prisma.user.findUnique({
+                where: { email_companyId: { email, companyId: req.user!.companyId } }
+            });
             if (existing) {
                 res.status(409).json({ success: false, error: 'Email already in use' });
                 return;
             }
 
-            // Verify vessels belong to company
-            if (vesselIds.length > 0) {
-                const vesselCount = await prisma.vessel.count({
-                    where: { id: { in: vesselIds }, companyId: req.user!.companyId }
+            // Verify rank belongs to company
+            if (rankId) {
+                const rank = await prisma.rank.findFirst({
+                    where: { id: rankId, companyId: req.user!.companyId }
                 });
-                if (vesselCount !== vesselIds.length) {
-                    res.status(400).json({ success: false, error: 'Invalid vessel assignments' });
+                if (!rank) {
+                    res.status(400).json({ success: false, error: 'Invalid rank' });
+                    return;
+                }
+            }
+
+            // Verify facilities belong to company
+            if (facilityIds.length > 0) {
+                const facilityCount = await prisma.facility.count({
+                    where: { id: { in: facilityIds }, companyId: req.user!.companyId }
+                });
+                if (facilityCount !== facilityIds.length) {
+                    res.status(400).json({ success: false, error: 'Invalid facility assignments' });
                     return;
                 }
             }
@@ -145,7 +150,7 @@ router.post('/',
                 const partCount = await prisma.part.count({
                     where: {
                         id: { in: partIds },
-                        machine: { system: { vessel: { companyId: req.user!.companyId } } }
+                        system: { facility: { companyId: req.user!.companyId } }
                     }
                 });
                 if (partCount !== partIds.length) {
@@ -154,11 +159,9 @@ router.post('/',
                 }
             }
 
-            // Generate password
             const generatedPassword = generateSecurePassword(12);
             const passwordHash = await bcrypt.hash(generatedPassword, 10);
 
-            // Create user with assignments in transaction
             const user = await prisma.$transaction(async (tx) => {
                 const newUser = await tx.user.create({
                     data: {
@@ -166,22 +169,20 @@ router.post('/',
                         email,
                         passwordHash,
                         role: UserRole.PERSONNEL,
-                        rank,
+                        rankId: rankId || null,
                         companyId: req.user!.companyId
                     }
                 });
 
-                // Create vessel assignments
-                if (vesselIds.length > 0) {
-                    await tx.vesselAssignment.createMany({
-                        data: vesselIds.map((vesselId: string) => ({
+                if (facilityIds.length > 0) {
+                    await tx.facilityAssignment.createMany({
+                        data: facilityIds.map((facilityId: string) => ({
                             userId: newUser.id,
-                            vesselId
+                            facilityId
                         }))
                     });
                 }
 
-                // Create part assignments
                 if (partIds.length > 0) {
                     await tx.partAssignment.createMany({
                         data: partIds.map((partId: string) => ({
@@ -200,8 +201,8 @@ router.post('/',
                     id: user.id,
                     name: user.name,
                     email: user.email,
-                    rank: user.rank,
-                    generatedPassword // One-time display only
+                    rankId: user.rankId,
+                    generatedPassword
                 }
             });
         } catch (error) {
@@ -216,8 +217,8 @@ router.put('/:id',
     authenticate,
     authorize(UserRole.SYSTEM_ADMIN),
     body('name').optional().trim().isLength({ min: 2, max: 100 }),
-    body('rank').optional().isIn(['CHIEF_ENGINEER', 'SECOND_ENGINEER', 'THIRD_ENGINEER', 'ETO', 'JUNIOR_ENGINEER']),
-    body('vesselIds').optional().isArray(),
+    body('rankId').optional().isUUID(),
+    body('facilityIds').optional().isArray(),
     body('partIds').optional().isArray(),
     body('isActive').optional().isBoolean(),
     async (req: Request, res: Response) => {
@@ -241,13 +242,12 @@ router.put('/:id',
                 return;
             }
 
-            const { name, rank, vesselIds, partIds, isActive } = req.body;
+            const { name, rankId, facilityIds, partIds, isActive } = req.body;
 
             await prisma.$transaction(async (tx) => {
-                // Update user fields
                 const updateData: any = {};
                 if (name !== undefined) updateData.name = name;
-                if (rank !== undefined) updateData.rank = rank;
+                if (rankId !== undefined) updateData.rankId = rankId;
                 if (isActive !== undefined) updateData.isActive = isActive;
 
                 await tx.user.update({
@@ -255,20 +255,18 @@ router.put('/:id',
                     data: updateData
                 });
 
-                // Update vessel assignments if provided
-                if (vesselIds !== undefined) {
-                    await tx.vesselAssignment.deleteMany({ where: { userId: req.params.id } });
-                    if (vesselIds.length > 0) {
-                        await tx.vesselAssignment.createMany({
-                            data: vesselIds.map((vesselId: string) => ({
+                if (facilityIds !== undefined) {
+                    await tx.facilityAssignment.deleteMany({ where: { userId: req.params.id } });
+                    if (facilityIds.length > 0) {
+                        await tx.facilityAssignment.createMany({
+                            data: facilityIds.map((facilityId: string) => ({
                                 userId: req.params.id,
-                                vesselId
+                                facilityId
                             }))
                         });
                     }
                 }
 
-                // Update part assignments if provided
                 if (partIds !== undefined) {
                     await tx.partAssignment.deleteMany({ where: { userId: req.params.id } });
                     if (partIds.length > 0) {
@@ -282,17 +280,17 @@ router.put('/:id',
                 }
             });
 
-            // Fetch updated user
             const updatedUser = await prisma.user.findUnique({
                 where: { id: req.params.id },
                 select: {
                     id: true,
                     name: true,
                     email: true,
-                    rank: true,
+                    rankId: true,
+                    rank: { select: { id: true, name: true, level: true, canApprove: true } },
                     isActive: true,
-                    vesselAssignments: {
-                        include: { vessel: { select: { id: true, name: true } } }
+                    facilityAssignments: {
+                        include: { facility: { select: { id: true, name: true } } }
                     },
                     partAssignments: {
                         include: { part: { select: { id: true, name: true } } }
@@ -308,7 +306,7 @@ router.put('/:id',
     }
 );
 
-// Deactivate/delete personnel (soft delete)
+// Deactivate personnel (soft delete)
 router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: Request, res: Response) => {
     try {
         const existingUser = await prisma.user.findFirst({

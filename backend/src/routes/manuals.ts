@@ -1,0 +1,217 @@
+import { Router, Request, Response } from 'express';
+import { prisma } from '../config/database';
+import { authenticate, authorize } from '../middleware';
+import { UserRole, DocumentCategory } from '@prisma/client';
+import multer from 'multer';
+import path from 'path';
+import fs from 'fs';
+
+// Multer config for manual uploads
+const storage = multer.diskStorage({
+    destination: (_req, _file, cb) => {
+        const dir = path.join(__dirname, '../../uploads/manuals');
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        cb(null, dir);
+    },
+    filename: (_req, file, cb) => {
+        const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+        cb(null, uniqueSuffix + path.extname(file.originalname));
+    }
+});
+const upload = multer({
+    storage,
+    limits: { fileSize: 50 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+        const allowed = ['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.txt', '.md', '.jpg', '.jpeg', '.png'];
+        const ext = path.extname(file.originalname).toLowerCase();
+        if (allowed.includes(ext)) {
+            cb(null, true);
+        } else {
+            cb(new Error('File type not allowed'));
+        }
+    }
+});
+
+const router = Router();
+
+// List manuals/documents with optional filters
+router.get('/', authenticate, async (req: Request, res: Response) => {
+    try {
+        const { category, facilityId, systemId, partId, search } = req.query;
+
+        const where: any = { companyId: req.user!.companyId };
+        if (category) where.category = category as string;
+        if (facilityId) where.facilityId = facilityId as string;
+        if (systemId) where.systemId = systemId as string;
+        if (partId) where.partId = partId as string;
+        if (search) {
+            where.OR = [
+                { title: { contains: search as string, mode: 'insensitive' } },
+                { fileName: { contains: search as string, mode: 'insensitive' } }
+            ];
+        }
+
+        const documents = await prisma.document.findMany({
+            where,
+            include: {
+                uploadedBy: { select: { id: true, name: true } },
+                facility: { select: { id: true, name: true } },
+                system: { select: { id: true, name: true } },
+                part: { select: { id: true, name: true } }
+            },
+            orderBy: { createdAt: 'desc' }
+        });
+
+        res.json({ success: true, data: documents });
+    } catch (error) {
+        console.error('Manuals fetch error:', error);
+        res.status(500).json({ success: false, error: 'Failed to fetch documents' });
+    }
+});
+
+// Get single document
+router.get('/:id', authenticate, async (req: Request, res: Response) => {
+    try {
+        const doc = await prisma.document.findFirst({
+            where: { id: req.params.id, companyId: req.user!.companyId },
+            include: {
+                uploadedBy: { select: { id: true, name: true } },
+                facility: { select: { id: true, name: true } },
+                system: { select: { id: true, name: true } },
+                part: { select: { id: true, name: true } }
+            }
+        });
+        if (!doc) {
+            res.status(404).json({ success: false, error: 'Document not found' });
+            return;
+        }
+        res.json({ success: true, data: doc });
+    } catch (error) {
+        res.status(500).json({ success: false, error: 'Failed to fetch document' });
+    }
+});
+
+// Upload a manual/document
+router.post('/', authenticate, upload.single('file'),
+    async (req: Request, res: Response) => {
+        try {
+            if (!req.file) {
+                res.status(400).json({ success: false, error: 'File is required' });
+                return;
+            }
+            const { title, description, category, facilityId, systemId, partId } = req.body;
+
+            if (!title || !category) {
+                res.status(400).json({ success: false, error: 'Title and category are required' });
+                return;
+            }
+
+            if (!Object.values(DocumentCategory).includes(category as DocumentCategory)) {
+                res.status(400).json({ success: false, error: 'Invalid document category' });
+                return;
+            }
+
+            const doc = await prisma.document.create({
+                data: {
+                    title,
+                    description,
+                    fileName: req.file.originalname,
+                    filePath: req.file.path,
+                    fileType: req.file.mimetype,
+                    fileSize: req.file.size,
+                    category: category as DocumentCategory,
+                    facilityId: facilityId || null,
+                    systemId: systemId || null,
+                    partId: partId || null,
+                    uploadedById: req.user!.id,
+                    companyId: req.user!.companyId
+                },
+                include: {
+                    uploadedBy: { select: { id: true, name: true } }
+                }
+            });
+
+            res.status(201).json({ success: true, data: doc });
+        } catch (error) {
+            console.error('Manual upload error:', error);
+            res.status(500).json({ success: false, error: 'Failed to upload document' });
+        }
+    }
+);
+
+// Update document metadata
+router.put('/:id', authenticate,
+    async (req: Request, res: Response) => {
+        try {
+            const existing = await prisma.document.findFirst({
+                where: { id: req.params.id, companyId: req.user!.companyId }
+            });
+            if (!existing) {
+                res.status(404).json({ success: false, error: 'Document not found' });
+                return;
+            }
+
+            const { title, description, category, facilityId, systemId, partId } = req.body;
+            const doc = await prisma.document.update({
+                where: { id: req.params.id },
+                data: {
+                    title, description,
+                    category: category as DocumentCategory || undefined,
+                    facilityId, systemId, partId
+                },
+                include: {
+                    uploadedBy: { select: { id: true, name: true } }
+                }
+            });
+            res.json({ success: true, data: doc });
+        } catch (error) {
+            res.status(500).json({ success: false, error: 'Failed to update document' });
+        }
+    }
+);
+
+// Delete document (admin only)
+router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
+    async (req: Request, res: Response) => {
+        try {
+            const existing = await prisma.document.findFirst({
+                where: { id: req.params.id, companyId: req.user!.companyId }
+            });
+            if (!existing) {
+                res.status(404).json({ success: false, error: 'Document not found' });
+                return;
+            }
+
+            if (fs.existsSync(existing.filePath)) {
+                fs.unlinkSync(existing.filePath);
+            }
+
+            await prisma.document.delete({ where: { id: req.params.id } });
+            res.json({ success: true, message: 'Document deleted' });
+        } catch (error) {
+            res.status(500).json({ success: false, error: 'Failed to delete document' });
+        }
+    }
+);
+
+// Download document
+router.get('/:id/download', authenticate, async (req: Request, res: Response) => {
+    try {
+        const doc = await prisma.document.findFirst({
+            where: { id: req.params.id, companyId: req.user!.companyId }
+        });
+        if (!doc) {
+            res.status(404).json({ success: false, error: 'Document not found' });
+            return;
+        }
+        if (!fs.existsSync(doc.filePath)) {
+            res.status(404).json({ success: false, error: 'File not found on server' });
+            return;
+        }
+        res.download(doc.filePath, doc.fileName);
+    } catch (error) {
+        res.status(500).json({ success: false, error: 'Failed to download document' });
+    }
+});
+
+export default router;

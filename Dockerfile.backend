@@ -1,0 +1,58 @@
+# Backend Dockerfile — Multi-stage build
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+
+# Copy package files
+COPY backend/package*.json ./backend/
+COPY shared/package*.json ./shared/
+
+# Install dependencies
+WORKDIR /app/backend
+RUN npm ci
+
+# Copy source
+WORKDIR /app
+COPY backend/ ./backend/
+COPY shared/ ./shared/
+
+# Generate Prisma client
+WORKDIR /app/backend
+RUN npx prisma generate
+
+# Build TypeScript
+RUN npm run build
+
+# ============================================
+# Production image
+# ============================================
+FROM node:20-alpine AS production
+
+RUN apk add --no-cache dumb-init
+
+WORKDIR /app
+
+# Copy package files and install production deps only
+COPY backend/package*.json ./
+RUN npm ci --omit=dev
+
+# Copy Prisma schema & migrations (needed for prisma migrate deploy)
+COPY backend/prisma ./prisma/
+RUN npx prisma generate
+
+# Copy compiled output
+COPY --from=builder /app/backend/dist ./dist/
+
+# Create uploads directory
+RUN mkdir -p /app/uploads && chown -R node:node /app/uploads
+
+# Use non-root user
+USER node
+
+ENV NODE_ENV=production
+ENV PORT=3001
+
+EXPOSE 3001
+
+# Use dumb-init to handle signals properly
+CMD ["dumb-init", "node", "dist/index.js"]

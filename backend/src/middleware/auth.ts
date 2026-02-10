@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { config } from '../config';
 import { prisma } from '../config/database';
-import { UserRole, PersonnelRank } from '@prisma/client';
+import { UserRole } from '@prisma/client';
 
 // Extend Express Request type to include user
 declare global {
@@ -13,7 +13,15 @@ declare global {
                 email: string;
                 name: string;
                 role: UserRole;
-                rank?: PersonnelRank | null;
+                rankId?: string | null;
+                rank?: {
+                    id: string;
+                    name: string;
+                    level: number;
+                    canApprove: boolean;
+                    department: string;
+                    permissions: string[];
+                } | null;
                 companyId: string;
             };
         }
@@ -51,7 +59,17 @@ export const authenticate = async (
                 email: true,
                 name: true,
                 role: true,
-                rank: true,
+                rankId: true,
+                rank: {
+                    select: {
+                        id: true,
+                        name: true,
+                        level: true,
+                        canApprove: true,
+                        department: true,
+                        permissions: true
+                    }
+                },
                 companyId: true,
                 isActive: true
             }
@@ -99,16 +117,43 @@ export const isAdmin = (req: Request): boolean => {
     return req.user?.role === UserRole.SYSTEM_ADMIN;
 };
 
-// Check if user has approval rights (Chief Engineer or Admin)
+// Check if user has approval rights (dynamic rank canApprove or Admin)
 export const canApprove = (req: Request): boolean => {
     if (!req.user) return false;
     if (req.user.role === UserRole.SYSTEM_ADMIN) return true;
-    if (req.user.role === UserRole.PERSONNEL && req.user.rank === PersonnelRank.CHIEF_ENGINEER) return true;
+    if (req.user.role === UserRole.PERSONNEL && req.user.rank?.canApprove) return true;
     return false;
 };
 
-// Check vessel access middleware
-export const checkVesselAccess = async (
+// Permission-based authorization middleware
+export const hasPermission = (...requiredPermissions: string[]) => {
+    return (req: Request, res: Response, next: NextFunction): void => {
+        if (!req.user) {
+            res.status(401).json({ success: false, error: 'Not authenticated' });
+            return;
+        }
+
+        // SYSTEM_ADMIN has all permissions
+        if (req.user.role === UserRole.SYSTEM_ADMIN) {
+            next();
+            return;
+        }
+
+        // Check if user's rank has any of the required permissions
+        const userPermissions = req.user.rank?.permissions || [];
+        const hasAny = requiredPermissions.some(p => userPermissions.includes(p));
+
+        if (!hasAny) {
+            res.status(403).json({ success: false, error: 'Insufficient permissions' });
+            return;
+        }
+
+        next();
+    };
+};
+
+// Check facility access middleware
+export const checkFacilityAccess = async (
     req: Request,
     res: Response,
     next: NextFunction
@@ -119,24 +164,24 @@ export const checkVesselAccess = async (
             return;
         }
 
-        const vesselId = req.params.vesselId || req.body.vesselId;
+        const facilityId = req.params.facilityId || req.body.facilityId;
 
-        if (!vesselId) {
+        if (!facilityId) {
             next();
             return;
         }
 
-        // Admin has access to all vessels
+        // Admin has access to all facilities
         if (req.user.role === UserRole.SYSTEM_ADMIN) {
-            const vessel = await prisma.vessel.findFirst({
+            const facility = await prisma.facility.findFirst({
                 where: {
-                    id: vesselId,
+                    id: facilityId,
                     companyId: req.user.companyId
                 }
             });
 
-            if (!vessel) {
-                res.status(403).json({ success: false, error: 'Vessel not in your company' });
+            if (!facility) {
+                res.status(403).json({ success: false, error: 'Facility not in your company' });
                 return;
             }
 
@@ -144,18 +189,18 @@ export const checkVesselAccess = async (
             return;
         }
 
-        // Personnel need explicit vessel assignment
-        const access = await prisma.vesselAssignment.findUnique({
+        // Personnel need explicit facility assignment
+        const access = await prisma.facilityAssignment.findUnique({
             where: {
-                userId_vesselId: {
+                userId_facilityId: {
                     userId: req.user.id,
-                    vesselId: vesselId
+                    facilityId: facilityId
                 }
             }
         });
 
         if (!access) {
-            res.status(403).json({ success: false, error: 'No access to this vessel' });
+            res.status(403).json({ success: false, error: 'No access to this facility' });
             return;
         }
 

@@ -6,33 +6,28 @@ import { UserRole } from '@prisma/client';
 
 const router = Router();
 
-// List parts (company-scoped via machine → system → vessel)
+// List parts (company-scoped via system → facility)
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
-        const { machineId, vesselId } = req.query;
+        const { systemId, facilityId } = req.query;
         const user = req.user!;
 
         let whereClause: any = {
-            machine: {
-                system: {
-                    vessel: {
-                        companyId: user.companyId
-                    }
+            system: {
+                facility: {
+                    companyId: user.companyId
                 }
             }
         };
 
-        if (machineId) {
-            whereClause.machineId = machineId as string;
+        if (systemId) {
+            whereClause.systemId = systemId as string;
         }
 
-        if (vesselId) {
-            whereClause.machine = {
-                ...whereClause.machine,
-                system: {
-                    ...whereClause.machine.system,
-                    vesselId: vesselId as string
-                }
+        if (facilityId) {
+            whereClause.system = {
+                ...whereClause.system,
+                facilityId: facilityId as string
             };
         }
 
@@ -46,14 +41,10 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         const parts = await prisma.part.findMany({
             where: whereClause,
             include: {
-                machine: {
+                system: {
                     include: {
-                        system: {
-                            include: {
-                                vessel: {
-                                    select: { id: true, name: true }
-                                }
-                            }
+                        facility: {
+                            select: { id: true, name: true }
                         }
                     }
                 },
@@ -106,21 +97,15 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         const part = await prisma.part.findFirst({
             where: {
                 id: req.params.id,
-                machine: {
-                    system: {
-                        vessel: {
-                            companyId: user.companyId
-                        }
+                system: {
+                    facility: {
+                        companyId: user.companyId
                     }
                 }
             },
             include: {
-                machine: {
-                    include: {
-                        system: {
-                            include: { vessel: true }
-                        }
-                    }
+                system: {
+                    include: { facility: true }
                 },
                 maintenanceRecords: {
                     include: {
@@ -156,7 +141,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
     }
 });
 
-// Create part (admin only, verify machine belongs to company)
+// Create part (admin only, verify system belongs to company)
 router.post('/',
     authenticate,
     authorize(UserRole.SYSTEM_ADMIN),
@@ -169,38 +154,31 @@ router.post('/',
                 return;
             }
 
-            const {
-                name,
-                partNumber,
-                description,
-                criticality,
-                maintenanceIntervalDays,
-                warningDaysBefore,
-                machineId
-            } = req.body;
+            const { name, partNumber, description, criticality, maintenanceIntervalDays, warningDaysBefore, systemId } = req.body;
 
-            // Verify machine belongs to user's company
-            const machine = await prisma.machine.findFirst({
-                where: { id: machineId, system: { vessel: { companyId: req.user!.companyId } } }
+            // Verify system belongs to user's company
+            const system = await prisma.system.findFirst({
+                where: { id: systemId, facility: { companyId: req.user!.companyId } }
             });
-            if (!machine) {
-                res.status(404).json({ success: false, error: 'Machine not found' });
+            if (!system) {
+                res.status(404).json({ success: false, error: 'System not found' });
                 return;
             }
 
+            const intervalDays = maintenanceIntervalDays || 90;
+            const initialNextDate = new Date();
+            initialNextDate.setDate(initialNextDate.getDate() + intervalDays);
+
             const part = await prisma.part.create({
                 data: {
-                    name,
-                    partNumber,
-                    description,
+                    name, partNumber, description,
                     criticality: criticality || 'MEDIUM',
-                    maintenanceIntervalDays: maintenanceIntervalDays || 90,
+                    maintenanceIntervalDays: intervalDays,
                     warningDaysBefore: warningDaysBefore || 7,
-                    machineId
+                    systemId,
+                    nextMaintenanceDate: initialNextDate
                 },
-                include: {
-                    machine: true
-                }
+                include: { system: true }
             });
 
             res.status(201).json({ success: true, data: part });
@@ -225,32 +203,18 @@ router.put('/:id',
             }
 
             const existing = await prisma.part.findFirst({
-                where: { id: req.params.id, machine: { system: { vessel: { companyId: req.user!.companyId } } } }
+                where: { id: req.params.id, system: { facility: { companyId: req.user!.companyId } } }
             });
             if (!existing) {
                 res.status(404).json({ success: false, error: 'Part not found' });
                 return;
             }
 
-            const {
-                name,
-                partNumber,
-                description,
-                criticality,
-                maintenanceIntervalDays,
-                warningDaysBefore
-            } = req.body;
+            const { name, partNumber, description, criticality, maintenanceIntervalDays, warningDaysBefore } = req.body;
 
             const part = await prisma.part.update({
                 where: { id: req.params.id },
-                data: {
-                    name,
-                    partNumber,
-                    description,
-                    criticality,
-                    maintenanceIntervalDays,
-                    warningDaysBefore
-                }
+                data: { name, partNumber, description, criticality, maintenanceIntervalDays, warningDaysBefore }
             });
 
             res.json({ success: true, data: part });
@@ -267,17 +231,14 @@ router.delete('/:id',
     async (req: Request, res: Response) => {
         try {
             const existing = await prisma.part.findFirst({
-                where: { id: req.params.id, machine: { system: { vessel: { companyId: req.user!.companyId } } } }
+                where: { id: req.params.id, system: { facility: { companyId: req.user!.companyId } } }
             });
             if (!existing) {
                 res.status(404).json({ success: false, error: 'Part not found' });
                 return;
             }
 
-            await prisma.part.delete({
-                where: { id: req.params.id }
-            });
-
+            await prisma.part.delete({ where: { id: req.params.id } });
             res.json({ success: true, message: 'Part deleted successfully' });
         } catch (error) {
             res.status(500).json({ success: false, error: 'Failed to delete part' });

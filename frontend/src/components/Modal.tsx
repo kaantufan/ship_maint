@@ -7,7 +7,7 @@ interface ModalProps {
     onClose: () => void;
     title: string;
     children: React.ReactNode;
-    size?: 'sm' | 'md' | 'lg' | 'xl';
+    size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
 }
 
 const backdropVariants = {
@@ -63,7 +63,8 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
         sm: 'max-w-sm',
         md: 'max-w-md',
         lg: 'max-w-lg',
-        xl: 'max-w-xl'
+        xl: 'max-w-xl',
+        '2xl': 'max-w-2xl'
     };
 
     return (
@@ -74,7 +75,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
                     initial="hidden"
                     animate="visible"
                     exit="exit"
-                    className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
+                    className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
                     onClick={handleBackdropClick}
                     role="dialog"
                     aria-modal="true"
@@ -86,14 +87,14 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
                         initial="hidden"
                         animate="visible"
                         exit="exit"
-                        className={`${sizeClasses[size]} w-full bg-white dark:bg-gray-800 rounded-2xl shadow-elevated border border-gray-200/60 dark:border-gray-700/60`}
+                        className={`${sizeClasses[size]} w-full bg-white dark:bg-zinc-800 rounded-xl shadow-elevated border border-stone-200 dark:border-zinc-700/60`}
                     >
                         {/* Header */}
-                        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 dark:border-gray-700/50">
-                            <h2 id="modal-title" className="text-base font-semibold text-gray-900 dark:text-white">{title}</h2>
+                        <div className="flex items-center justify-between px-6 py-4 border-b border-stone-100 dark:border-zinc-700/50">
+                            <h2 id="modal-title" className="text-base font-semibold text-stone-900 dark:text-white">{title}</h2>
                             <button
                                 onClick={onClose}
-                                className="p-1.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-700 transition-all duration-200"
+                                className="p-1.5 text-stone-400 hover:text-stone-600 dark:hover:text-stone-300 rounded-lg hover:bg-stone-100 dark:hover:bg-zinc-700 transition-all duration-200"
                             >
                                 <X className="w-4 h-4" />
                             </button>

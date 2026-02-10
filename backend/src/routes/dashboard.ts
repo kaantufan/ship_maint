@@ -12,58 +12,58 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
         const now = new Date();
 
         const companyScope = { companyId: user.companyId };
-        let vesselWhere: any = { ...companyScope };
+        let facilityWhere: any = { ...companyScope };
         let partWhere: any = {
-            machine: { system: { vessel: companyScope } }
+            system: { facility: companyScope }
         };
         let recordWhere: any = {
-            part: { machine: { system: { vessel: companyScope } } }
+            part: { system: { facility: companyScope } }
         };
 
         if (user.role === UserRole.PERSONNEL) {
-            vesselWhere.assignments = { some: { userId: user.id } };
+            facilityWhere.assignments = { some: { userId: user.id } };
             partWhere.assignments = { some: { userId: user.id } };
             recordWhere.part = { ...recordWhere.part, assignments: { some: { userId: user.id } } };
         }
 
-        // Vessel count
-        const vesselCount = await prisma.vessel.count({ where: vesselWhere });
-
-        // Total parts count
-        const partCount = await prisma.part.count({ where: partWhere });
-
-        // Pending approvals
-        const pendingCount = await prisma.maintenanceRecord.count({
-            where: { ...recordWhere, status: 'PENDING' }
-        });
-
-        // Overdue parts (nextMaintenanceDate past)
-        const overdueCount = await prisma.part.count({
-            where: {
-                ...partWhere,
-                nextMaintenanceDate: { lt: now }
-            }
-        });
-
-        // Upcoming maintenance (within 7 days)
-        const upcomingDate = new Date();
-        upcomingDate.setDate(upcomingDate.getDate() + 7);
-
-        const upcomingCount = await prisma.part.count({
-            where: {
-                ...partWhere,
-                nextMaintenanceDate: { gte: now, lte: upcomingDate }
-            }
-        });
+        const [facilityCount, partCount, pendingCount, overdueCount, upcomingCount, lowStockCount, openWorkOrderCount] = await Promise.all([
+            prisma.facility.count({ where: facilityWhere }),
+            prisma.part.count({ where: partWhere }),
+            prisma.maintenanceRecord.count({ where: { ...recordWhere, status: 'PENDING' } }),
+            prisma.part.count({ where: { ...partWhere, nextMaintenanceDate: { lt: now } } }),
+            prisma.part.count({
+                where: {
+                    ...partWhere,
+                    nextMaintenanceDate: { gte: now, lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000) }
+                }
+            }),
+            // Low stock items count
+            prisma.inventoryItem.count({ where: { companyId: user.companyId } }).then(async () => {
+                const items = await prisma.inventoryItem.findMany({
+                    where: { companyId: user.companyId },
+                    select: { currentStock: true, minimumStock: true }
+                });
+                return items.filter(i => i.currentStock <= i.minimumStock).length;
+            }),
+            // Open work orders count
+            prisma.workOrder.count({
+                where: {
+                    companyId: user.companyId,
+                    status: { in: ['OPEN', 'IN_PROGRESS'] }
+                }
+            })
+        ]);
 
         res.json({
             success: true,
             data: {
-                vessels: vesselCount,
+                facilities: facilityCount,
                 parts: partCount,
                 pendingApprovals: pendingCount,
                 overdueMaintenance: overdueCount,
-                upcomingMaintenance: upcomingCount
+                upcomingMaintenance: upcomingCount,
+                lowStockItems: lowStockCount,
+                openWorkOrders: openWorkOrderCount
             }
         });
     } catch (error) {
@@ -83,7 +83,7 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
 
         let partWhere: any = {
             nextMaintenanceDate: { gte: now, lte: futureDate },
-            machine: { system: { vessel: { companyId: user.companyId } } }
+            system: { facility: { companyId: user.companyId } }
         };
 
         if (user.role === UserRole.PERSONNEL) {
@@ -93,13 +93,9 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
         const parts = await prisma.part.findMany({
             where: partWhere,
             include: {
-                machine: {
+                system: {
                     include: {
-                        system: {
-                            include: {
-                                vessel: { select: { id: true, name: true } }
-                            }
-                        }
+                        facility: { select: { id: true, name: true } }
                     }
                 }
             },
@@ -108,10 +104,10 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
 
         const calendarEvents = parts.map(part => ({
             id: part.id,
-            title: `${part.name} Maintenance`,
+            title: `${part.name} Bakım`,
             date: part.nextMaintenanceDate,
-            vessel: part.machine.system.vessel.name,
-            machine: part.machine.name,
+            facility: part.system.facility.name,
+            system: part.system.name,
             criticality: part.criticality,
             daysRemaining: part.nextMaintenanceDate
                 ? Math.ceil((part.nextMaintenanceDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
@@ -133,7 +129,7 @@ router.get('/overdue', authenticate, async (req: Request, res: Response) => {
 
         let partWhere: any = {
             nextMaintenanceDate: { lt: now },
-            machine: { system: { vessel: { companyId: user.companyId } } }
+            system: { facility: { companyId: user.companyId } }
         };
 
         if (user.role === UserRole.PERSONNEL) {
@@ -143,13 +139,9 @@ router.get('/overdue', authenticate, async (req: Request, res: Response) => {
         const parts = await prisma.part.findMany({
             where: partWhere,
             include: {
-                machine: {
+                system: {
                     include: {
-                        system: {
-                            include: {
-                                vessel: { select: { id: true, name: true } }
-                            }
-                        }
+                        facility: { select: { id: true, name: true } }
                     }
                 }
             },
@@ -159,8 +151,8 @@ router.get('/overdue', authenticate, async (req: Request, res: Response) => {
         const overdueItems = parts.map(part => ({
             id: part.id,
             name: part.name,
-            vessel: part.machine.system.vessel.name,
-            machine: part.machine.name,
+            facility: part.system.facility.name,
+            system: part.system.name,
             dueDate: part.nextMaintenanceDate,
             daysOverdue: part.nextMaintenanceDate
                 ? Math.abs(Math.ceil((now.getTime() - part.nextMaintenanceDate.getTime()) / (1000 * 60 * 60 * 24)))
@@ -182,9 +174,7 @@ router.get('/activity', authenticate, async (req: Request, res: Response) => {
         const { limit = 10 } = req.query;
 
         let recordWhere: any = {
-            part: {
-                machine: { system: { vessel: { companyId: user.companyId } } }
-            }
+            part: { system: { facility: { companyId: user.companyId } } }
         };
 
         if (user.role === UserRole.PERSONNEL) {
@@ -199,20 +189,14 @@ router.get('/activity', authenticate, async (req: Request, res: Response) => {
             include: {
                 part: {
                     include: {
-                        machine: {
+                        system: {
                             include: {
-                                system: {
-                                    include: {
-                                        vessel: { select: { name: true } }
-                                    }
-                                }
+                                facility: { select: { name: true } }
                             }
                         }
                     }
                 },
-                performedBy: {
-                    select: { name: true }
-                }
+                performedBy: { select: { name: true } }
             },
             orderBy: { createdAt: 'desc' },
             take: Number(limit)
@@ -221,8 +205,8 @@ router.get('/activity', authenticate, async (req: Request, res: Response) => {
         const activities = recentRecords.map(record => ({
             id: record.id,
             type: 'maintenance',
-            description: `${record.performedBy.name} - ${record.part.name} maintenance`,
-            vessel: record.part.machine.system.vessel.name,
+            description: `${record.performedBy.name} - ${record.part.name} bakım`,
+            facility: record.part.system.facility.name,
             status: record.status,
             date: record.createdAt
         }));

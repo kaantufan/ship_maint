@@ -1,15 +1,23 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { useAuthStore } from './store/authStore';
+import { useEffect } from 'react';
+import { useAuthStore, isAdmin } from './store/authStore';
+import { useNetworkStore } from './store/networkStore';
 
 // Pages
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
-import Vessels from './pages/Vessels';
-import VesselDetail from './pages/VesselDetail';
+import Facilities from './pages/Facilities';
+import FacilityDetail from './pages/FacilityDetail';
 import Maintenance from './pages/Maintenance';
 import Personnel from './pages/Personnel';
 import MyAccount from './pages/MyAccount';
+import Inventory from './pages/Inventory';
+import Suppliers from './pages/Suppliers';
+import SettingsPage from './pages/Settings';
+import Manuals from './pages/Manuals';
+import WorkOrders from './pages/WorkOrders';
+import WorkOrderDetail from './pages/WorkOrderDetail';
 import Layout from './components/Layout';
 
 // Page transition wrapper
@@ -43,6 +51,17 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
 }
 
+// Admin-only Route component
+function AdminRoute({ children }: { children: React.ReactNode }) {
+    const user = useAuthStore((state) => state.user);
+
+    if (!isAdmin(user)) {
+        return <Navigate to="/" replace />;
+    }
+
+    return <>{children}</>;
+}
+
 function AnimatedRoutes() {
     const location = useLocation();
 
@@ -60,10 +79,16 @@ function AnimatedRoutes() {
                     }
                 >
                     <Route index element={<AnimatedPage><Dashboard /></AnimatedPage>} />
-                    <Route path="vessels" element={<AnimatedPage><Vessels /></AnimatedPage>} />
-                    <Route path="vessels/:id" element={<AnimatedPage><VesselDetail /></AnimatedPage>} />
+                    <Route path="facilities" element={<AnimatedPage><Facilities /></AnimatedPage>} />
+                    <Route path="facilities/:id" element={<AnimatedPage><FacilityDetail /></AnimatedPage>} />
+                    <Route path="work-orders" element={<AnimatedPage><WorkOrders /></AnimatedPage>} />
+                    <Route path="work-orders/:id" element={<AnimatedPage><WorkOrderDetail /></AnimatedPage>} />
                     <Route path="maintenance" element={<AnimatedPage><Maintenance /></AnimatedPage>} />
-                    <Route path="personnel" element={<AnimatedPage><Personnel /></AnimatedPage>} />
+                    <Route path="inventory" element={<AnimatedPage><Inventory /></AnimatedPage>} />
+                    <Route path="suppliers" element={<AnimatedPage><Suppliers /></AnimatedPage>} />
+                    <Route path="manuals" element={<AnimatedPage><Manuals /></AnimatedPage>} />
+                    <Route path="personnel" element={<AdminRoute><AnimatedPage><Personnel /></AnimatedPage></AdminRoute>} />
+                    <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
                     <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
                 </Route>
 
@@ -74,6 +99,10 @@ function AnimatedRoutes() {
 }
 
 function App() {
+    useEffect(() => {
+        useNetworkStore.getState().initialize();
+    }, []);
+
     return (
         <BrowserRouter>
             <AnimatedRoutes />

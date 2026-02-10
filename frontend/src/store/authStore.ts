@@ -2,14 +2,23 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 type UserRole = 'SYSTEM_ADMIN' | 'PERSONNEL';
-type PersonnelRank = 'CHIEF_ENGINEER' | 'SECOND_ENGINEER' | 'THIRD_ENGINEER' | 'ETO' | 'JUNIOR_ENGINEER';
+
+interface RankInfo {
+    id: string;
+    name: string;
+    level: number;
+    canApprove: boolean;
+    department?: string;
+    permissions?: string[];
+}
 
 interface User {
     id: string;
     email: string;
     name: string;
     role: UserRole;
-    rank?: PersonnelRank | null;
+    rankId?: string | null;
+    rank?: RankInfo | null;
     companyId: string;
     companyName: string;
 }
@@ -31,12 +40,10 @@ export const useAuthStore = create<AuthState>()(
             isAuthenticated: false,
 
             login: (token, user) => {
-                localStorage.setItem('token', token);
                 set({ token, user, isAuthenticated: true });
             },
 
             logout: () => {
-                localStorage.removeItem('token');
                 set({ token: null, user: null, isAuthenticated: false });
             },
 
@@ -61,18 +68,19 @@ export const isAdmin = (user: User | null): boolean => {
 export const canApprove = (user: User | null): boolean => {
     if (!user) return false;
     if (user.role === 'SYSTEM_ADMIN') return true;
-    if (user.role === 'PERSONNEL' && user.rank === 'CHIEF_ENGINEER') return true;
+    if (user.rank?.canApprove) return true;
     return false;
 };
 
-export const getRankDisplayName = (rank: PersonnelRank | null | undefined): string => {
+export const getRankDisplayName = (rank: RankInfo | string | null | undefined): string => {
     if (!rank) return '';
-    const names: Record<PersonnelRank, string> = {
-        CHIEF_ENGINEER: 'Chief Engineer',
-        SECOND_ENGINEER: '2nd Engineer',
-        THIRD_ENGINEER: '3rd Engineer',
-        ETO: 'Electro-Technical Officer',
-        JUNIOR_ENGINEER: 'Junior Engineer'
-    };
-    return names[rank] || rank;
+    if (typeof rank === 'string') return rank;
+    return rank.name || '';
+};
+
+export const hasPermission = (user: User | null, permission: string): boolean => {
+    if (!user) return false;
+    if (user.role === 'SYSTEM_ADMIN') return true;
+    if (user.rank?.permissions?.includes(permission)) return true;
+    return false;
 };

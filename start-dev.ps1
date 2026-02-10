@@ -1,8 +1,8 @@
-# Ship Maintenance System - Development Startup Script
+# Facility Maintenance System - Development Startup Script
 # Runs both backend and frontend with colored logs
 
 Write-Host ""
-Write-Host "Ship Maintenance System - Starting Development Servers" -ForegroundColor Cyan
+Write-Host "Facility Maintenance System - Starting Development Servers" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host ""
 

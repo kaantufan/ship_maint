@@ -1,0 +1,66 @@
+# Caddyfile — Production configuration
+# Wildcard subdomain support: *.{$APP_DOMAIN}
+# Auto HTTPS via Let's Encrypt
+
+{
+    # Global options
+    email {$ACME_EMAIL:admin@example.com}
+}
+
+# Main domain
+{$APP_DOMAIN:localhost} {
+    root * /srv
+    encode gzip zstd
+
+    # API reverse proxy
+    handle /api/* {
+        reverse_proxy backend:3001
+    }
+
+    # Upload files reverse proxy
+    handle /uploads/* {
+        reverse_proxy backend:3001
+    }
+
+    # SPA fallback
+    handle {
+        try_files {path} /index.html
+        file_server
+    }
+}
+
+# Wildcard subdomain: firma1.yourdomain.com, firma2.yourdomain.com, etc.
+*.{$APP_DOMAIN:localhost} {
+    root * /srv
+    encode gzip zstd
+
+    # TLS with wildcard cert (requires DNS challenge)
+    tls {
+        dns {$DNS_PROVIDER:cloudflare} {$DNS_API_TOKEN}
+    }
+
+    # API reverse proxy
+    handle /api/* {
+        reverse_proxy backend:3001
+    }
+
+    # Upload files reverse proxy
+    handle /uploads/* {
+        reverse_proxy backend:3001
+    }
+
+    # SPA fallback
+    handle {
+        try_files {path} /index.html
+        file_server
+    }
+
+    # Security headers
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        -Server
+    }
+}

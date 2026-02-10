@@ -1,7 +1,7 @@
 {
-    "name": "@ship-maintenance/backend",
-    "version": "0.1.0",
-    "description": "Ship Maintenance Tracking System - Backend API",
+    "name": "@facility-maintenance/backend",
+    "version": "1.0.0",
+    "description": "Facility Maintenance & Inventory Management System - Backend API",
     "main": "dist/index.js",
     "scripts": {
         "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
@@ -10,6 +10,7 @@
         "test": "jest",
         "lint": "eslint src --ext .ts",
         "db:migrate": "prisma migrate dev",
+        "db:migrate:deploy": "prisma migrate deploy",
         "db:generate": "prisma generate",
         "db:seed": "ts-node prisma/seed.ts"
     },
@@ -19,9 +20,12 @@
         "cors": "^2.8.5",
         "dotenv": "^16.4.1",
         "express": "^4.18.2",
+        "express-rate-limit": "^8.2.1",
         "express-validator": "^7.0.1",
+        "helmet": "^8.1.0",
         "jsonwebtoken": "^9.0.2",
         "multer": "^1.4.5-lts.1",
+        "node-cron": "^3.0.3",
         "uuid": "^9.0.1"
     },
     "devDependencies": {
@@ -31,6 +35,7 @@
         "@types/jsonwebtoken": "^9.0.5",
         "@types/multer": "^1.4.11",
         "@types/node": "^20.11.10",
+        "@types/node-cron": "^3.0.11",
         "@types/uuid": "^9.0.8",
         "prisma": "^5.9.0",
         "ts-node": "^10.9.2",

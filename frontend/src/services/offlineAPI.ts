@@ -7,70 +7,81 @@
 const electron = () => window.electronAPI;
 const isElectron = () => !!window.electronAPI?.isElectron;
 
+/**
+ * Returns the electronAPI or throws a descriptive error if not available.
+ * Use this instead of electron()! to get a clear error message.
+ */
+function requireElectron(): ElectronAPI {
+    const api = electron();
+    if (!api) {
+        throw new Error('Electron API is not available. This function can only be used inside Electron.');
+    }
+    return api;
+}
+
+/**
+ * Safely parse auth data from localStorage.
+ */
+function getAuthData(): { state?: { user?: { id?: string; companyId?: string } } } {
+    try {
+        return JSON.parse(localStorage.getItem('auth-storage') || '{}');
+    } catch {
+        return {};
+    }
+}
+
 // ============================================
-// VESSELS
+// FACILITIES (eski Vessels)
 // ============================================
-export const offlineVesselsAPI = {
+export const offlineFacilitiesAPI = {
     getAll: async () => {
-        const result = await electron()!.db.getAll('vessels', {}, { orderBy: 'name ASC' });
+        const e = requireElectron();
+        const result = await e.db.getAll('facilities', {}, { orderBy: 'name ASC' });
         return { success: true, data: result.data || [] };
     },
 
     getById: async (id: string) => {
-        const vessel = await electron()!.db.getById('vessels', id);
-        if (!vessel.data) return { success: false, error: 'Vessel not found' };
+        const e = requireElectron();
+        const facility = await e.db.getById('facilities', id);
+        if (!facility.data) return { success: false, error: 'Facility not found' };
 
-        // Get systems with machines and parts
-        const systemsResult = await electron()!.db.query(
-            `SELECT s.*, 
-                    json_group_array(
-                        CASE WHEN m.id IS NOT NULL THEN json_object(
-                            'id', m.id, 'name', m.name, 'manufacturer', m.manufacturer,
-                            'model', m.model, 'serialNumber', m.serialNumber, 'description', m.description,
-                            'systemId', m.systemId
-                        ) ELSE NULL END
-                    ) as machines
-             FROM systems s
-             LEFT JOIN machines m ON m.systemId = s.id
-             WHERE s.vesselId = ?
-             GROUP BY s.id
-             ORDER BY s.name`,
+        // Get systems with parts (no machine layer)
+        const systemsResult = await e.db.query(
+            `SELECT s.* FROM systems s WHERE s.facilityId = ? ORDER BY s.name`,
             [id]
         );
 
-        const systems = (systemsResult.data || []).map((s: any) => ({
-            ...s,
-            machines: JSON.parse(s.machines).filter((m: any) => m !== null)
-        }));
+        const systems = systemsResult.data || [];
 
-        // Get parts for each machine
+        // Get parts for each system
         for (const system of systems) {
-            for (const machine of system.machines) {
-                const partsResult = await electron()!.db.getAll('parts', { machineId: machine.id });
-                machine.parts = partsResult.data || [];
-            }
+            const partsResult = await e.db.getAll('parts', { systemId: system.id });
+            system.parts = partsResult.data || [];
         }
 
-        return { success: true, data: { ...vessel.data, systems } };
+        return { success: true, data: { ...facility.data, systems } };
     },
 
-    create: async (vessel: any) => {
-        const id = await electron()!.generateId();
-        const data = { id, ...vessel, isActive: 1 };
-        await electron()!.db.insert('vessels', data);
-        await electron()!.sync.addToQueue('vessel', id, 'CREATE', data);
+    create: async (facility: any) => {
+        const e = requireElectron();
+        const id = await e.generateId();
+        const data = { id, ...facility, isActive: 1 };
+        await e.db.insert('facilities', data);
+        await e.sync.addToQueue('facility', id, 'CREATE', data);
         return { success: true, data };
     },
 
-    update: async (id: string, vessel: any) => {
-        const result = await electron()!.db.update('vessels', id, vessel);
-        await electron()!.sync.addToQueue('vessel', id, 'UPDATE', vessel);
+    update: async (id: string, facility: any) => {
+        const e = requireElectron();
+        const result = await e.db.update('facilities', id, facility);
+        await e.sync.addToQueue('facility', id, 'UPDATE', facility);
         return { success: true, data: result.data };
     },
 
     delete: async (id: string) => {
-        await electron()!.db.delete('vessels', id);
-        await electron()!.sync.addToQueue('vessel', id, 'DELETE', { id });
+        const e = requireElectron();
+        await e.db.delete('facilities', id);
+        await e.sync.addToQueue('facility', id, 'DELETE', { id });
         return { success: true };
     }
 };
@@ -79,125 +90,98 @@ export const offlineVesselsAPI = {
 // SYSTEMS
 // ============================================
 export const offlineSystemsAPI = {
-    getAll: async (vesselId?: string) => {
-        const where = vesselId ? { vesselId } : {};
-        const result = await electron()!.db.getAll('systems', where, { orderBy: 'name ASC' });
+    getAll: async (facilityId?: string) => {
+        const e = requireElectron();
+        const where = facilityId ? { facilityId } : {};
+        const result = await e.db.getAll('systems', where, { orderBy: 'name ASC' });
         return { success: true, data: result.data || [] };
     },
 
     getById: async (id: string) => {
-        const result = await electron()!.db.getById('systems', id);
+        const e = requireElectron();
+        const result = await e.db.getById('systems', id);
         return { success: true, data: result.data };
     },
 
     create: async (system: any) => {
-        const id = await electron()!.generateId();
+        const e = requireElectron();
+        const id = await e.generateId();
         const data = { id, ...system };
-        await electron()!.db.insert('systems', data);
-        await electron()!.sync.addToQueue('system', id, 'CREATE', data);
+        await e.db.insert('systems', data);
+        await e.sync.addToQueue('system', id, 'CREATE', data);
         return { success: true, data };
     },
 
     update: async (id: string, system: any) => {
-        const result = await electron()!.db.update('systems', id, system);
-        await electron()!.sync.addToQueue('system', id, 'UPDATE', system);
+        const e = requireElectron();
+        const result = await e.db.update('systems', id, system);
+        await e.sync.addToQueue('system', id, 'UPDATE', system);
         return { success: true, data: result.data };
     },
 
     delete: async (id: string) => {
-        await electron()!.db.delete('systems', id);
-        await electron()!.sync.addToQueue('system', id, 'DELETE', { id });
+        const e = requireElectron();
+        await e.db.delete('systems', id);
+        await e.sync.addToQueue('system', id, 'DELETE', { id });
         return { success: true };
     }
 };
 
 // ============================================
-// MACHINES
-// ============================================
-export const offlineMachinesAPI = {
-    getAll: async (systemId?: string) => {
-        const where = systemId ? { systemId } : {};
-        const result = await electron()!.db.getAll('machines', where, { orderBy: 'name ASC' });
-        return { success: true, data: result.data || [] };
-    },
-
-    getById: async (id: string) => {
-        const result = await electron()!.db.getById('machines', id);
-        return { success: true, data: result.data };
-    },
-
-    create: async (machine: any) => {
-        const id = await electron()!.generateId();
-        const data = { id, ...machine };
-        await electron()!.db.insert('machines', data);
-        await electron()!.sync.addToQueue('machine', id, 'CREATE', data);
-        return { success: true, data };
-    },
-
-    update: async (id: string, machine: any) => {
-        const result = await electron()!.db.update('machines', id, machine);
-        await electron()!.sync.addToQueue('machine', id, 'UPDATE', machine);
-        return { success: true, data: result.data };
-    },
-
-    delete: async (id: string) => {
-        await electron()!.db.delete('machines', id);
-        await electron()!.sync.addToQueue('machine', id, 'DELETE', { id });
-        return { success: true };
-    }
-};
-
-// ============================================
-// PARTS
+// PARTS (direkt sisteme bağlı)
 // ============================================
 export const offlinePartsAPI = {
-    getAll: async (params?: { machineId?: string; vesselId?: string }) => {
-        if (params?.machineId) {
-            const result = await electron()!.db.getAll('parts', { machineId: params.machineId }, { orderBy: 'name ASC' });
+    getAll: async (params?: { systemId?: string; facilityId?: string }) => {
+        const e = requireElectron();
+        if (params?.systemId) {
+            const result = await e.db.getAll('parts', { systemId: params.systemId }, { orderBy: 'name ASC' });
             return { success: true, data: result.data || [] };
         }
 
-        if (params?.vesselId) {
-            const result = await electron()!.db.query(
+        if (params?.facilityId) {
+            const result = await e.db.query(
                 `SELECT p.* FROM parts p
-                 JOIN machines m ON m.id = p.machineId
-                 JOIN systems s ON s.id = m.systemId
-                 WHERE s.vesselId = ?
+                 JOIN systems s ON s.id = p.systemId
+                 WHERE s.facilityId = ?
                  ORDER BY p.name ASC`,
-                [params.vesselId]
+                [params.facilityId]
             );
             return { success: true, data: result.data || [] };
         }
 
-        const result = await electron()!.db.getAll('parts', {}, { orderBy: 'name ASC' });
+        const result = await e.db.getAll('parts', {}, { orderBy: 'name ASC' });
         return { success: true, data: result.data || [] };
     },
 
     getById: async (id: string) => {
-        const result = await electron()!.db.getById('parts', id);
+        const e = requireElectron();
+        const result = await e.db.getById('parts', id);
         return { success: true, data: result.data };
     },
 
     create: async (part: any) => {
-        const id = await electron()!.generateId();
+        const e = requireElectron();
+        const id = await e.generateId();
         const nextMaintenance = part.maintenanceIntervalDays
             ? new Date(Date.now() + part.maintenanceIntervalDays * 86400000).toISOString()
             : null;
         const data = { id, ...part, nextMaintenanceDate: nextMaintenance };
-        await electron()!.db.insert('parts', data);
-        await electron()!.sync.addToQueue('part', id, 'CREATE', data);
+        await e.db.insert('parts', data);
+        await e.sync.addToQueue('part', id, 'CREATE', data);
         return { success: true, data };
     },
 
     update: async (id: string, part: any) => {
-        const result = await electron()!.db.update('parts', id, part);
-        await electron()!.sync.addToQueue('part', id, 'UPDATE', part);
+        const e = requireElectron();
+        const result = await e.db.update('parts', id, part);
+        await e.sync.addToQueue('part', id, 'UPDATE', part);
         return { success: true, data: result.data };
     },
 
     delete: async (id: string) => {
-        await electron()!.db.delete('parts', id);
-        await electron()!.sync.addToQueue('part', id, 'DELETE', { id });
+        const e = requireElectron();
+        await e.db.delete('parts', id);
+        await e.sync.addToQueue('part', id, 'DELETE', { id });
         return { success: true };
     }
 };
@@ -206,23 +190,22 @@ export const offlinePartsAPI = {
 // MAINTENANCE
 // ============================================
 export const offlineMaintenanceAPI = {
-    getAll: async (params?: { partId?: string; vesselId?: string; status?: string; page?: number; limit?: number }) => {
+    getAll: async (params?: { partId?: string; facilityId?: string; status?: string; page?: number; limit?: number }) => {
+        const e = requireElectron();
         const page = params?.page || 1;
         const limit = params?.limit || 20;
         const offset = (page - 1) * limit;
 
         let sql = `SELECT mr.*, 
                         p.name as partName, p.partNumber,
-                        m.name as machineName,
                         s.name as systemName,
-                        v.name as vesselName, v.id as vesselId,
-                        u.name as performedByName, u.rank as performedByRank,
+                        f.name as facilityName, f.id as facilityId,
+                        u.name as performedByName,
                         a.name as approvedByName
                    FROM maintenance_records mr
                    JOIN parts p ON p.id = mr.partId
-                   JOIN machines m ON m.id = p.machineId
-                   JOIN systems s ON s.id = m.systemId
-                   JOIN vessels v ON v.id = s.vesselId
+                   JOIN systems s ON s.id = p.systemId
+                   JOIN facilities f ON f.id = s.facilityId
                    JOIN users u ON u.id = mr.performedById
                    LEFT JOIN users a ON a.id = mr.approvedById
                    WHERE 1=1`;
@@ -233,9 +216,9 @@ export const offlineMaintenanceAPI = {
             sqlParams.push(params.partId);
         }
 
-        if (params?.vesselId) {
-            sql += ` AND v.id = ?`;
-            sqlParams.push(params.vesselId);
+        if (params?.facilityId) {
+            sql += ` AND f.id = ?`;
+            sqlParams.push(params.facilityId);
         }
 
         if (params?.status && params.status !== 'OVERDUE') {
@@ -249,13 +232,13 @@ export const offlineMaintenanceAPI = {
 
         // Count total
         const countSql = sql.replace(/SELECT.*?FROM/, 'SELECT COUNT(*) as count FROM');
-        const countResult = await electron()!.db.query(countSql, sqlParams);
+        const countResult = await e.db.query(countSql, sqlParams);
         const total = countResult.data?.[0]?.count || 0;
 
         sql += ` ORDER BY mr.performedDate DESC LIMIT ? OFFSET ?`;
         sqlParams.push(limit, offset);
 
-        const result = await electron()!.db.query(sql, sqlParams);
+        const result = await e.db.query(sql, sqlParams);
 
         // Transform to match online API format
         const records = (result.data || []).map((r: any) => ({
@@ -273,17 +256,13 @@ export const offlineMaintenanceAPI = {
                 id: r.partId,
                 name: r.partName,
                 partNumber: r.partNumber,
-                machine: {
+                system: {
                     id: null,
-                    name: r.machineName,
-                    system: {
-                        id: null,
-                        name: r.systemName,
-                        vessel: { id: r.vesselId, name: r.vesselName }
-                    }
+                    name: r.systemName,
+                    facility: { id: r.facilityId, name: r.facilityName }
                 }
             },
-            performedBy: { id: r.performedById, name: r.performedByName, rank: r.performedByRank },
+            performedBy: { id: r.performedById, name: r.performedByName },
             approvedBy: r.approvedById ? { id: r.approvedById, name: r.approvedByName } : null,
             documents: [],
             photos: []
@@ -297,12 +276,14 @@ export const offlineMaintenanceAPI = {
     },
 
     getById: async (id: string) => {
-        const result = await electron()!.db.getById('maintenance_records', id);
+        const e = requireElectron();
+        const result = await e.db.getById('maintenance_records', id);
         return { success: true, data: result.data };
     },
 
     create: async (record: any) => {
-        const id = await electron()!.generateId();
+        const e = requireElectron();
+        const id = await e.generateId();
         const data = {
             id,
             ...record,
@@ -310,42 +291,44 @@ export const offlineMaintenanceAPI = {
             status: 'PENDING',
             syncStatus: 'PENDING'
         };
-        await electron()!.db.insert('maintenance_records', data);
+        await e.db.insert('maintenance_records', data);
 
         // Update part's maintenance dates
-        const part = await electron()!.db.getById('parts', record.partId);
+        const part = await e.db.getById('parts', record.partId);
         if (part.data) {
             const nextDate = new Date(
                 new Date(record.performedDate).getTime() +
                 (part.data.maintenanceIntervalDays || 90) * 86400000
             ).toISOString();
-            await electron()!.db.update('parts', record.partId, {
+            await e.db.update('parts', record.partId, {
                 lastMaintenanceDate: record.performedDate,
                 nextMaintenanceDate: nextDate
             });
         }
 
-        await electron()!.sync.addToQueue('maintenance', id, 'CREATE', data);
+        await e.sync.addToQueue('maintenance', id, 'CREATE', data);
         return { success: true, data };
     },
 
     review: async (id: string, status: 'APPROVED' | 'REJECTED', reviewComment?: string) => {
-        const authData = JSON.parse(localStorage.getItem('auth-storage') || '{}');
+        const e = requireElectron();
+        const authData = getAuthData();
         const userId = authData?.state?.user?.id;
 
-        await electron()!.db.update('maintenance_records', id, {
+        await e.db.update('maintenance_records', id, {
             status,
             reviewComment,
             approvedById: userId,
             approvedAt: new Date().toISOString()
         });
-        await electron()!.sync.addToQueue('maintenance', id, 'UPDATE', { status, reviewComment, approvedById: userId });
+        await e.sync.addToQueue('maintenance', id, 'UPDATE', { status, reviewComment, approvedById: userId });
         return { success: true };
     },
 
     delete: async (id: string) => {
-        await electron()!.db.delete('maintenance_records', id);
-        await electron()!.sync.addToQueue('maintenance', id, 'DELETE', { id });
+        const e = requireElectron();
+        await e.db.delete('maintenance_records', id);
+        await e.sync.addToQueue('maintenance', id, 'DELETE', { id });
         return { success: true };
     }
 };
@@ -355,22 +338,22 @@ export const offlineMaintenanceAPI = {
 // ============================================
 export const offlineDashboardAPI = {
     getStats: async () => {
-        const authData = JSON.parse(localStorage.getItem('auth-storage') || '{}');
+        const e = requireElectron();
+        const authData = getAuthData();
         const companyId = authData?.state?.user?.companyId;
 
-        const vessels = await electron()!.db.count('vessels', { companyId });
-        const parts = await electron()!.db.query(
+        const facilities = await e.db.count('facilities', { companyId });
+        const parts = await e.db.query(
             `SELECT COUNT(*) as count FROM parts p
-             JOIN machines m ON m.id = p.machineId
-             JOIN systems s ON s.id = m.systemId
-             JOIN vessels v ON v.id = s.vesselId
-             WHERE v.companyId = ?`,
+             JOIN systems s ON s.id = p.systemId
+             JOIN facilities f ON f.id = s.facilityId
+             WHERE f.companyId = ?`,
             [companyId]
         );
 
-        const pending = await electron()!.db.count('maintenance_records', { status: 'PENDING' });
+        const pending = await e.db.count('maintenance_records', { status: 'PENDING' });
 
-        const overdue = await electron()!.db.query(
+        const overdue = await e.db.query(
             `SELECT COUNT(*) as count FROM parts
              WHERE nextMaintenanceDate < datetime('now') AND nextMaintenanceDate IS NOT NULL`
         );
@@ -378,24 +361,25 @@ export const offlineDashboardAPI = {
         return {
             success: true,
             data: {
-                vessels: vessels.data || 0,
-                parts: parts.data?.[0]?.count || 0,
+                totalFacilities: facilities.data || 0,
+                totalParts: parts.data?.[0]?.count || 0,
                 pendingApprovals: pending.data || 0,
-                overdueMaintenance: overdue.data?.[0]?.count || 0
+                overdueMaintenance: overdue.data?.[0]?.count || 0,
+                lowStockItems: 0
             }
         };
     },
 
     getUpcoming: async (days?: number) => {
+        const e = requireElectron();
         const d = days || 30;
-        const result = await electron()!.db.query(
+        const result = await e.db.query(
             `SELECT p.id, p.name, p.nextMaintenanceDate as date,
-                    v.name as vessel, m.name as machine,
+                    f.name as facility, s.name as system,
                     CAST(julianday(p.nextMaintenanceDate) - julianday('now') AS INTEGER) as daysRemaining
              FROM parts p
-             JOIN machines m ON m.id = p.machineId
-             JOIN systems s ON s.id = m.systemId
-             JOIN vessels v ON v.id = s.vesselId
+             JOIN systems s ON s.id = p.systemId
+             JOIN facilities f ON f.id = s.facilityId
              WHERE p.nextMaintenanceDate >= datetime('now')
                AND p.nextMaintenanceDate <= datetime('now', '+' || ? || ' days')
              ORDER BY p.nextMaintenanceDate ASC`,
@@ -411,14 +395,14 @@ export const offlineDashboardAPI = {
     },
 
     getOverdue: async () => {
-        const result = await electron()!.db.query(
+        const e = requireElectron();
+        const result = await e.db.query(
             `SELECT p.id, p.name, p.nextMaintenanceDate,
-                    v.name as vessel, m.name as machine,
+                    f.name as facility, s.name as system,
                     CAST(julianday('now') - julianday(p.nextMaintenanceDate) AS INTEGER) as daysOverdue
              FROM parts p
-             JOIN machines m ON m.id = p.machineId
-             JOIN systems s ON s.id = m.systemId
-             JOIN vessels v ON v.id = s.vesselId
+             JOIN systems s ON s.id = p.systemId
+             JOIN facilities f ON f.id = s.facilityId
              WHERE p.nextMaintenanceDate < datetime('now')
                AND p.nextMaintenanceDate IS NOT NULL
              ORDER BY p.nextMaintenanceDate ASC`
@@ -428,16 +412,16 @@ export const offlineDashboardAPI = {
     },
 
     getActivity: async (limit?: number) => {
+        const e = requireElectron();
         const l = limit || 5;
-        const result = await electron()!.db.query(
+        const result = await e.db.query(
             `SELECT mr.id, mr.status, mr.performedDate as date,
                     mr.workDescription as description,
-                    v.name as vessel, u.name as performedByName
+                    f.name as facility, u.name as performedByName
              FROM maintenance_records mr
              JOIN parts p ON p.id = mr.partId
-             JOIN machines m ON m.id = p.machineId
-             JOIN systems s ON s.id = m.systemId
-             JOIN vessels v ON v.id = s.vesselId
+             JOIN systems s ON s.id = p.systemId
+             JOIN facilities f ON f.id = s.facilityId
              JOIN users u ON u.id = mr.performedById
              ORDER BY mr.createdAt DESC
              LIMIT ?`,
@@ -453,12 +437,13 @@ export const offlineDashboardAPI = {
 // ============================================
 export const offlinePersonnelAPI = {
     getAll: async () => {
-        const result = await electron()!.db.query(
+        const e = requireElectron();
+        const result = await e.db.query(
             `SELECT u.*, 
-                    GROUP_CONCAT(DISTINCT va.vesselId) as vesselIds,
+                    GROUP_CONCAT(DISTINCT fa.facilityId) as facilityIds,
                     GROUP_CONCAT(DISTINCT pa.partId) as partIds
              FROM users u
-             LEFT JOIN vessel_assignments va ON va.userId = u.id
+             LEFT JOIN facility_assignments fa ON fa.userId = u.id
              LEFT JOIN part_assignments pa ON pa.userId = u.id
              WHERE u.role = 'PERSONNEL'
              GROUP BY u.id
@@ -468,7 +453,7 @@ export const offlinePersonnelAPI = {
         const data = (result.data || []).map((u: any) => ({
             ...u,
             isActive: !!u.isActive,
-            vesselAssignments: u.vesselIds ? u.vesselIds.split(',').map((vid: string) => ({ vesselId: vid })) : [],
+            facilityAssignments: u.facilityIds ? u.facilityIds.split(',').map((fid: string) => ({ facilityId: fid })) : [],
             partAssignments: u.partIds ? u.partIds.split(',').map((pid: string) => ({ partId: pid })) : []
         }));
 
@@ -476,7 +461,8 @@ export const offlinePersonnelAPI = {
     },
 
     getById: async (id: string) => {
-        const result = await electron()!.db.getById('users', id);
+        const e = requireElectron();
+        const result = await e.db.getById('users', id);
         return { success: true, data: result.data };
     }
 };

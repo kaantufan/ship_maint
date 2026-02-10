@@ -6,25 +6,25 @@ import { UserRole } from '@prisma/client';
 
 const router = Router();
 
-// List systems (company-scoped via vessel)
+// List systems (company-scoped via facility)
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-        const { vesselId } = req.query;
+        const { facilityId } = req.query;
 
         const whereClause: any = {
-            vessel: {
+            facility: {
                 companyId: user.companyId
             }
         };
 
-        if (vesselId) {
-            whereClause.vesselId = vesselId as string;
+        if (facilityId) {
+            whereClause.facilityId = facilityId as string;
         }
 
-        // Personnel only see systems on assigned vessels
+        // Personnel only see systems on assigned facilities
         if (user.role === UserRole.PERSONNEL) {
-            whereClause.vessel.assignments = {
+            whereClause.facility.assignments = {
                 some: { userId: user.id }
             };
         }
@@ -32,10 +32,10 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         const systems = await prisma.system.findMany({
             where: whereClause,
             include: {
-                vessel: {
+                facility: {
                     select: { id: true, name: true }
                 },
-                machines: {
+                parts: {
                     select: { id: true, name: true }
                 }
             },
@@ -57,17 +57,13 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         const system = await prisma.system.findFirst({
             where: {
                 id: req.params.id,
-                vessel: {
+                facility: {
                     companyId: user.companyId
                 }
             },
             include: {
-                vessel: true,
-                machines: {
-                    include: {
-                        parts: true
-                    }
-                }
+                facility: true,
+                parts: true
             }
         });
 
@@ -82,7 +78,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
     }
 });
 
-// Create system (admin only, verify vessel belongs to company)
+// Create system (admin only, verify facility belongs to company)
 router.post('/',
     authenticate,
     authorize(UserRole.SYSTEM_ADMIN),
@@ -95,14 +91,14 @@ router.post('/',
                 return;
             }
 
-            const { name, description, vesselId } = req.body;
+            const { name, description, facilityId } = req.body;
 
-            // Verify vessel belongs to user's company
-            const vessel = await prisma.vessel.findFirst({
-                where: { id: vesselId, companyId: req.user!.companyId }
+            // Verify facility belongs to user's company
+            const facility = await prisma.facility.findFirst({
+                where: { id: facilityId, companyId: req.user!.companyId }
             });
-            if (!vessel) {
-                res.status(404).json({ success: false, error: 'Vessel not found' });
+            if (!facility) {
+                res.status(404).json({ success: false, error: 'Facility not found' });
                 return;
             }
 
@@ -110,10 +106,10 @@ router.post('/',
                 data: {
                     name,
                     description,
-                    vesselId
+                    facilityId
                 },
                 include: {
-                    vessel: true
+                    facility: true
                 }
             });
 
@@ -140,7 +136,7 @@ router.put('/:id',
 
             // Verify system belongs to user's company
             const existing = await prisma.system.findFirst({
-                where: { id: req.params.id, vessel: { companyId: req.user!.companyId } }
+                where: { id: req.params.id, facility: { companyId: req.user!.companyId } }
             });
             if (!existing) {
                 res.status(404).json({ success: false, error: 'System not found' });
@@ -168,7 +164,7 @@ router.delete('/:id',
     async (req: Request, res: Response) => {
         try {
             const existing = await prisma.system.findFirst({
-                where: { id: req.params.id, vessel: { companyId: req.user!.companyId } }
+                where: { id: req.params.id, facility: { companyId: req.user!.companyId } }
             });
             if (!existing) {
                 res.status(404).json({ success: false, error: 'System not found' });

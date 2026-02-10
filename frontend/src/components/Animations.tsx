@@ -167,7 +167,7 @@ export function ScaleIn({
 
 export function Skeleton({ className = '' }: { className?: string }) {
     return (
-        <div className={`animate-pulse bg-gray-200 dark:bg-gray-700 rounded-lg ${className}`} />
+        <div className={`animate-pulse bg-stone-200 dark:bg-zinc-700 rounded-lg ${className}`} />
     );
 }
 
@@ -187,7 +187,7 @@ export function CardSkeleton() {
 
 export function ListSkeleton({ rows = 5 }: { rows?: number }) {
     return (
-        <div className="card divide-y divide-gray-100 dark:divide-gray-700/50">
+        <div className="card divide-y divide-stone-100 dark:divide-zinc-700/50">
             {Array.from({ length: rows }).map((_, i) => (
                 <div key={i} className="p-4 flex items-center gap-4">
                     <Skeleton className="w-10 h-10 rounded-full" />

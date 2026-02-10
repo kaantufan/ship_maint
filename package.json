@@ -1,7 +1,7 @@
 {
-  "name": "ship-maintenance-system",
-  "version": "0.1.0",
-  "description": "Ship Maintenance Tracking System - Offline-first maritime maintenance management",
+  "name": "facility-maintenance-system",
+  "version": "1.0.0",
+  "description": "Facility Maintenance & Inventory Management System — Multi-tenant SaaS",
   "private": true,
   "scripts": {
     "install:all": "npm install && cd backend && npm install && cd ../frontend && npm install",
@@ -11,14 +11,13 @@
     "build": "npm run build --prefix backend && npm run build --prefix frontend",
     "build:backend": "cd backend && npm run build",
     "build:frontend": "cd frontend && npm run build",
-    "build:electron": "cd frontend && npm run build:electron",
-    "dev:electron": "concurrently -n \"API,ELECTRON\" -c \"green,blue\" \"npm run dev --prefix backend\" \"npm run dev:electron --prefix frontend\"",
     "db:migrate": "npm run db:migrate --prefix backend",
+    "db:migrate:deploy": "cd backend && npx prisma migrate deploy",
     "db:generate": "cd backend && npx prisma generate",
     "db:seed": "npm run db:seed --prefix backend",
-    "test": "npm run test:backend && npm run test:frontend",
-    "test:backend": "cd backend && npm test",
-    "test:frontend": "cd frontend && npm test"
+    "docker:dev": "docker compose up --build",
+    "docker:prod": "docker compose -f docker-compose.prod.yml up -d --build",
+    "docker:down": "docker compose down"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"

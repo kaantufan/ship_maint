@@ -22,14 +22,36 @@ router.post('/login',
 
             const { email, password } = req.body;
 
-            const user = await prisma.user.findUnique({
-                where: { email },
-                include: {
-                    company: {
-                        select: { id: true, name: true, isActive: true }
+            // If tenant is resolved from subdomain, scope login to that company
+            let user;
+            if (req.tenantId) {
+                user = await prisma.user.findUnique({
+                    where: {
+                        email_companyId: { email, companyId: req.tenantId }
+                    },
+                    include: {
+                        company: {
+                            select: { id: true, name: true, isActive: true }
+                        },
+                        rank: {
+                            select: { id: true, name: true, level: true, canApprove: true }
+                        }
                     }
-                }
-            });
+                });
+            } else {
+                // No tenant context (dev mode / direct access) — find first match
+                user = await prisma.user.findFirst({
+                    where: { email },
+                    include: {
+                        company: {
+                            select: { id: true, name: true, isActive: true }
+                        },
+                        rank: {
+                            select: { id: true, name: true, level: true, canApprove: true }
+                        }
+                    }
+                });
+            }
 
             if (!user || !user.isActive) {
                 res.status(401).json({ success: false, error: 'Invalid credentials' });
@@ -62,6 +84,7 @@ router.post('/login',
                         email: user.email,
                         name: user.name,
                         role: user.role,
+                        rankId: user.rankId,
                         rank: user.rank,
                         companyId: user.companyId,
                         companyName: user.company.name
@@ -85,15 +108,16 @@ router.get('/me', authenticate, async (req: Request, res: Response) => {
                 email: true,
                 name: true,
                 role: true,
-                rank: true,
+                rankId: true,
+                rank: { select: { id: true, name: true, level: true, canApprove: true } },
                 companyId: true,
                 company: {
                     select: { name: true }
                 },
-                vesselAssignments: {
+                facilityAssignments: {
                     include: {
-                        vessel: {
-                            select: { id: true, name: true, imoNumber: true }
+                        facility: {
+                            select: { id: true, name: true, identifier: true }
                         }
                     }
                 },

@@ -1,5 +1,6 @@
 // This is your Prisma schema file
-// Gemi Bakım Takip Sistemi - Yeni Yapı
+// Tesis Bakım & Envanter Yönetim Sistemi - Yeni Yapı
+// Hiyerarşi: Facility → System → Part → MaintenanceRecord
 
 generator client {
   provider = "prisma-client-js"
@@ -19,67 +20,144 @@ enum UserRole {
   PERSONNEL       // Personel - atanmış yetkiler dahilinde
 }
 
-enum PersonnelRank {
-  CHIEF_ENGINEER      // Baş Mühendis - bakım onaylama yetkisi
-  SECOND_ENGINEER     // 2. Mühendis
-  THIRD_ENGINEER      // 3. Mühendis
-  ETO                 // Elektro-Teknik Subayı
-  JUNIOR_ENGINEER     // Stajyer Mühendis
+// Departman enum
+enum Department {
+  TECHNICAL     // Teknik birim
+  PURCHASING    // Satın alma
+  FINANCE       // Finans
+  MANAGEMENT    // Yönetim
+  GENERAL       // Genel
+}
+
+// Dinamik rütbe tablosu (PersonnelRank enum kaldırıldı)
+model Rank {
+  id          String     @id @default(uuid())
+  name        String     // Baş Mühendis, 2. Mühendis, vb.
+  level       Int        @default(0) // Sıralama için (düşük = yüksek rütbe)
+  canApprove  Boolean    @default(false) // Bakım onaylama yetkisi
+  department  Department @default(GENERAL) // Departman
+  permissions String[]   @default([]) // İzin listesi: MAINTENANCE_VIEW, MAINTENANCE_CREATE, etc.
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  users User[]
+
+  @@unique([name, companyId])
+  @@map("ranks")
 }
 
 model Company {
-  id        String   @id @default(uuid())
-  name      String
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           String   @id @default(uuid())
+  name         String
+  subdomain    String   @unique  // firma1.yourdomain.com
+  customDomain String?  @unique  // firma1.com (opsiyonel)
+  isActive     Boolean  @default(true)
+  status       String   @default("active") // active, suspended, trial
+  plan         String   @default("basic")  // basic, pro, enterprise
+  logoUrl      String?
+  maxUsers     Int      @default(30)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
-  users   User[]
-  vessels Vessel[]
+  users            User[]
+  facilities       Facility[]
+  facilityTypes    FacilityType[]
+  ranks            Rank[]
+  maintenanceTypes MaintenanceType[]
+  inventoryItems   InventoryItem[]
+  suppliers        Supplier[]
+  documents        Document[]
+  workOrders       WorkOrder[]
 
   @@map("companies")
 }
 
 model User {
-  id           String          @id @default(uuid())
-  email        String          @unique
+  id           String    @id @default(uuid())
+  email        String
   passwordHash String
   name         String
-  role         UserRole        @default(PERSONNEL)
-  rank         PersonnelRank?  // Sadece PERSONNEL için geçerli
-  isActive     Boolean         @default(true)
-  createdAt    DateTime        @default(now())
-  updatedAt    DateTime        @updatedAt
+  role         UserRole  @default(PERSONNEL)
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   companyId String
   company   Company @relation(fields: [companyId], references: [id])
 
+  // Dinamik rütbe ilişkisi
+  rankId String?
+  rank   Rank?   @relation(fields: [rankId], references: [id])
+
   // Personel atamaları
-  vesselAssignments VesselAssignment[]
-  partAssignments   PartAssignment[]
+  facilityAssignments FacilityAssignment[]
+  partAssignments     PartAssignment[]
 
   // Bakım kayıtları
   maintenanceRecords MaintenanceRecord[]
   approvedRecords    MaintenanceRecord[] @relation("ApprovedBy")
 
+  // Stok hareketleri
+  stockMovements StockMovement[]
+
   // Aktivite logları
   activityLogs ActivityLog[]
 
+  // Bildirimler
+  notifications Notification[]
+
+  // Yüklenen dokümanlar
+  uploadedDocuments Document[] @relation("UploadedDocuments")
+
+  // İş emirleri
+  assignedWorkOrders  WorkOrder[] @relation("AssignedTo")
+  createdWorkOrders   WorkOrder[] @relation("CreatedBy")
+  completedWorkOrders WorkOrder[] @relation("CompletedBy")
+  completedChecklists WorkOrderChecklist[]
+
+  @@unique([email, companyId])
   @@map("users")
 }
 
-// Personel - Gemi ataması
-model VesselAssignment {
-  id        String   @id @default(uuid())
-  userId    String
-  vesselId  String
-  createdAt DateTime @default(now())
+// ============================================
+// TESİS TİPİ (Gemi, Workshop, Tesis, Fabrika vb.)
+// ============================================
 
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  vessel Vessel @relation(fields: [vesselId], references: [id], onDelete: Cascade)
+model FacilityType {
+  id          String   @id @default(uuid())
+  name        String   // Gemi, Workshop, Tesis, Fabrika vb.
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
-  @@unique([userId, vesselId])
-  @@map("vessel_assignments")
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  facilities Facility[]
+
+  @@unique([name, companyId])
+  @@map("facility_types")
+}
+
+// ============================================
+// PERSONEL ATAMALARI
+// ============================================
+
+// Personel - Tesis ataması
+model FacilityAssignment {
+  id         String   @id @default(uuid())
+  userId     String
+  facilityId String
+  createdAt  DateTime @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, facilityId])
+  @@map("facility_assignments")
 }
 
 // Personel - Parça ataması
@@ -97,15 +175,14 @@ model PartAssignment {
 }
 
 // ============================================
-// GEMİ HİYERARŞİSİ: Gemi → Sistem → Makine → Parça
+// TESİS HİYERARŞİSİ: Tesis → Sistem → Parça
 // ============================================
 
-model Vessel {
+model Facility {
   id         String   @id @default(uuid())
   name       String
-  imoNumber  String   @unique
+  identifier String?  @unique // IMO numarası veya tesis kodu (opsiyonel)
   flag       String?
-  vesselType String?
   isActive   Boolean  @default(true)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
@@ -113,13 +190,18 @@ model Vessel {
   companyId String
   company   Company @relation(fields: [companyId], references: [id])
 
-  systems     System[]
-  assignments VesselAssignment[]
+  facilityTypeId String?
+  facilityType   FacilityType? @relation(fields: [facilityTypeId], references: [id])
 
-  @@map("vessels")
+  systems     System[]
+  assignments FacilityAssignment[]
+  documents   Document[]
+  workOrders  WorkOrder[]
+
+  @@map("facilities")
 }
 
-// Gemi Alt Sistemi (Ana Makine, Jeneratör Sistemi, vb.)
+// Sistem (Ana Makine Sistemi, Jeneratör Sistemi, vb.)
 model System {
   id          String   @id @default(uuid())
   name        String
@@ -127,31 +209,14 @@ model System {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  vesselId String
-  vessel   Vessel @relation(fields: [vesselId], references: [id], onDelete: Cascade)
+  facilityId String
+  facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
 
-  machines Machine[]
+  parts      Part[]
+  documents  Document[]
+  workOrders WorkOrder[]
 
   @@map("systems")
-}
-
-// Makine (Ana Motor, Jeneratör 1, vb.)
-model Machine {
-  id           String   @id @default(uuid())
-  name         String
-  manufacturer String?
-  model        String?
-  serialNumber String?
-  description  String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-
-  systemId String
-  system   System @relation(fields: [systemId], references: [id], onDelete: Cascade)
-
-  parts Part[]
-
-  @@map("machines")
 }
 
 // Parça (Filtre, Pompa, Kayış, vb.)
@@ -164,8 +229,8 @@ model Part {
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
-  machineId String
-  machine   Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  systemId String
+  system   System @relation(fields: [systemId], references: [id], onDelete: Cascade)
 
   // Bakım ayarları
   maintenanceIntervalDays Int      @default(90)  // Bakım periyodu (gün)
@@ -175,6 +240,8 @@ model Part {
 
   assignments        PartAssignment[]
   maintenanceRecords MaintenanceRecord[]
+  documents          Document[]
+  workOrders         WorkOrder[]
 
   @@map("parts")
 }
@@ -187,6 +254,27 @@ enum CriticalLevel {
 }
 
 // ============================================
+// BAKIM TİPLERİ (Dinamik)
+// ============================================
+
+model MaintenanceType {
+  id          String   @id @default(uuid())
+  name        String   // Periyodik Bakım, Arıza Giderme, Revizyon, Acil Müdahale
+  description String?
+  color       String?  // UI renk kodu (#FF0000 gibi)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  maintenanceRecords MaintenanceRecord[]
+
+  @@unique([name, companyId])
+  @@map("maintenance_types")
+}
+
+// ============================================
 // BAKIM KAYITLARI
 // ============================================
 
@@ -194,6 +282,101 @@ enum MaintenanceStatus {
   PENDING   // Onay bekliyor
   APPROVED  // Onaylandı
   REJECTED  // Reddedildi
+}
+
+// ============================================
+// İŞ EMRİ SİSTEMİ (Work Order)
+// ============================================
+
+enum WorkOrderType {
+  PLANNED     // Planlı bakım (PMS'den otomatik)
+  CORRECTIVE  // Arızi / düzeltici bakım
+  EMERGENCY   // Acil müdahale
+}
+
+enum WorkOrderPriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum WorkOrderStatus {
+  DRAFT        // Taslak
+  OPEN         // Açık / atanmış
+  IN_PROGRESS  // Devam ediyor
+  COMPLETED    // Tamamlandı
+  CANCELLED    // İptal edildi
+}
+
+model WorkOrder {
+  id               String            @id @default(uuid())
+  workOrderNumber  String            @unique // WO-2026-0001
+  type             WorkOrderType     @default(PLANNED)
+  priority         WorkOrderPriority @default(MEDIUM)
+  status           WorkOrderStatus   @default(DRAFT)
+  title            String
+  description      String?
+  scheduledDate    DateTime?         // Planlanan tarih
+  dueDate          DateTime?         // Son tarih
+  completedDate    DateTime?         // Tamamlanma tarihi
+  estimatedHours   Float?            // Tahmini süre (saat)
+  actualHours      Float?            // Gerçek süre (saat)
+  notes            String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  // İlişkiler
+  facilityId String?
+  facility   Facility? @relation(fields: [facilityId], references: [id])
+
+  systemId String?
+  system   System? @relation(fields: [systemId], references: [id])
+
+  partId String?
+  part   Part? @relation(fields: [partId], references: [id])
+
+  assignedToId String?
+  assignedTo   User? @relation("AssignedTo", fields: [assignedToId], references: [id])
+
+  createdById String
+  createdBy   User @relation("CreatedBy", fields: [createdById], references: [id])
+
+  completedById String?
+  completedBy   User? @relation("CompletedBy", fields: [completedById], references: [id])
+
+  // Tamamlandığında oluşan bakım kaydı
+  maintenanceRecordId String?           @unique
+  maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id])
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  checklist      WorkOrderChecklist[]
+  stockMovements StockMovement[]      @relation("WorkOrderMovements")
+  documents      Document[]           @relation("WorkOrderDocuments")
+
+  @@index([companyId, status])
+  @@index([assignedToId])
+  @@index([dueDate])
+  @@map("work_orders")
+}
+
+model WorkOrderChecklist {
+  id          String    @id @default(uuid())
+  description String
+  isCompleted Boolean   @default(false)
+  sortOrder   Int       @default(0)
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  workOrderId String
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  completedById String?
+  completedBy   User? @relation(fields: [completedById], references: [id])
+
+  @@map("work_order_checklists")
 }
 
 model MaintenanceRecord {
@@ -217,23 +400,140 @@ model MaintenanceRecord {
   approvedBy   User?    @relation("ApprovedBy", fields: [approvedById], references: [id])
   approvedAt   DateTime?
 
-  documents Document[]
-  photos    Photo[]
+  // Bakım tipi (dinamik)
+  maintenanceTypeId String?
+  maintenanceType   MaintenanceType? @relation(fields: [maintenanceTypeId], references: [id])
+
+  documents      Document[]
+  photos         Photo[]
+  stockMovements StockMovement[] // Bakımda kullanılan envanter parçaları
+  workOrder      WorkOrder?      // İş emrinden oluşan bakım kaydı
 
   @@map("maintenance_records")
 }
 
-// Yüklenen belgeler
-model Document {
-  id        String   @id @default(uuid())
-  fileName  String
-  filePath  String
-  fileType  String
-  fileSize  Int
-  createdAt DateTime @default(now())
+// ============================================
+// ENVANTER / STOK YÖNETİMİ
+// ============================================
 
-  maintenanceRecordId String
-  maintenanceRecord   MaintenanceRecord @relation(fields: [maintenanceRecordId], references: [id], onDelete: Cascade)
+model InventoryItem {
+  id           String   @id @default(uuid())
+  name         String
+  partNumber   String?
+  description  String?
+  unit         String   @default("adet") // adet, kg, litre, metre vb.
+  currentStock Int      @default(0)
+  minimumStock Int      @default(0)      // Minimum stok uyarı seviyesi
+  location     String?                   // Depo konumu / raf numarası
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  supplierId String?
+  supplier   Supplier? @relation(fields: [supplierId], references: [id])
+
+  stockMovements StockMovement[]
+
+  @@map("inventory_items")
+}
+
+enum StockMovementType {
+  IN          // Stok girişi
+  OUT         // Stok çıkışı
+  TRANSFER    // Transfer
+  ADJUSTMENT  // Düzeltme
+}
+
+model StockMovement {
+  id            String            @id @default(uuid())
+  type          StockMovementType
+  quantity      Int               // Pozitif: giriş, negatif: çıkış
+  previousStock Int
+  newStock      Int
+  reason        String?
+  createdAt     DateTime          @default(now())
+
+  inventoryItemId String
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+
+  // Bakım kaydına bağlı çıkışlar
+  maintenanceRecordId String?
+  maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id])
+
+  // İş emrine bağlı çıkışlar
+  workOrderId String?
+  workOrder   WorkOrder? @relation("WorkOrderMovements", fields: [workOrderId], references: [id])
+
+  performedById String
+  performedBy   User @relation(fields: [performedById], references: [id])
+
+  @@map("stock_movements")
+}
+
+model Supplier {
+  id          String   @id @default(uuid())
+  name        String
+  contactInfo String?
+  email       String?
+  phone       String?
+  address     String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  inventoryItems InventoryItem[]
+
+  @@map("suppliers")
+}
+
+// ============================================
+// DÖKÜMANLAR & FOTOĞRAFLAR
+// ============================================
+
+enum DocumentCategory {
+  MAINTENANCE_RECORD  // Bakım kaydına eklenen belge
+  TECHNICAL_MANUAL    // Teknik döküman
+  USER_GUIDE          // Kullanım kılavuzu
+  GENERAL             // Genel belge
+}
+
+model Document {
+  id          String           @id @default(uuid())
+  title       String?
+  description String?
+  fileName    String
+  filePath    String
+  fileType    String
+  fileSize    Int
+  category    DocumentCategory @default(MAINTENANCE_RECORD)
+  createdAt   DateTime         @default(now())
+
+  // İlişkiler (opsiyonel - hangisine bağlıysa)
+  maintenanceRecordId String?
+  maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: Cascade)
+
+  facilityId String?
+  facility   Facility? @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  systemId String?
+  system   System? @relation(fields: [systemId], references: [id], onDelete: Cascade)
+
+  partId String?
+  part   Part? @relation(fields: [partId], references: [id], onDelete: Cascade)
+
+  uploadedById String?
+  uploadedBy   User? @relation("UploadedDocuments", fields: [uploadedById], references: [id])
+
+  companyId String?
+  company   Company? @relation(fields: [companyId], references: [id])
+
+  // İş emri belgeleri
+  workOrderId String?
+  workOrder   WorkOrder? @relation("WorkOrderDocuments", fields: [workOrderId], references: [id])
 
   @@map("documents")
 }
@@ -269,6 +569,39 @@ model DocumentTemplate {
 }
 
 // ============================================
+// BİLDİRİM SİSTEMİ
+// ============================================
+
+enum NotificationType {
+  MAINTENANCE_DUE       // Bakım zamanı yaklaşıyor
+  MAINTENANCE_OVERDUE   // Bakım süresi geçti
+  MAINTENANCE_APPROVED  // Bakım onaylandı
+  MAINTENANCE_REJECTED  // Bakım reddedildi
+  LOW_STOCK             // Düşük stok uyarısı
+  SYSTEM_ALERT          // Sistem bildirimi
+  WORK_ORDER_ASSIGNED   // İş emri atandı
+  WORK_ORDER_COMPLETED  // İş emri tamamlandı
+  WORK_ORDER_OVERDUE    // İş emri süresi geçti
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  type      NotificationType
+  title     String
+  message   String
+  isRead    Boolean          @default(false)
+  metadata  Json?            // partId, facilityName, etc.
+  createdAt DateTime         @default(now())
+
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+// ============================================
 // AKTİVİTE LOGLARI
 // ============================================
 
@@ -287,7 +620,7 @@ enum LogAction {
 model ActivityLog {
   id          String    @id @default(uuid())
   action      LogAction
-  entityType  String    // "vessel", "part", "maintenance", vb.
+  entityType  String    // "facility", "part", "maintenance", vb.
   entityId    String?
   description String
   metadata    Json?     // Ek veriler

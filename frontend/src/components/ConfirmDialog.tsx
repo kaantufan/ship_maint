@@ -32,7 +32,7 @@ export default function ConfirmDialog({
     return (
         <Modal isOpen={isOpen} onClose={onClose} title={title} size="sm">
             <div className="text-center">
-                <div className={`mx-auto w-12 h-12 rounded-full flex items-center justify-center mb-4 ${effectiveVariant === 'danger'
+                <div className={`mx-auto w-12 h-12 rounded-xl flex items-center justify-center mb-4 ${effectiveVariant === 'danger'
                         ? 'bg-red-100 dark:bg-red-900/30'
                         : 'bg-yellow-100 dark:bg-yellow-900/30'
                     }`}>
@@ -40,7 +40,7 @@ export default function ConfirmDialog({
                         }`} />
                 </div>
 
-                <p className="text-gray-600 dark:text-gray-300 mb-6">
+                <p className="text-stone-600 dark:text-stone-300 mb-6">
                     {message}
                 </p>
 

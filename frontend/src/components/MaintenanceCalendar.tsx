@@ -16,14 +16,15 @@ import {
     getMonth,
     getYear
 } from 'date-fns';
+import { tr } from 'date-fns/locale';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 interface MaintenanceEvent {
     id: string;
     title: string;
     date: string;
-    vessel?: string;
-    machine?: string;
+    facility?: string;
+    system?: string;
     type: 'upcoming' | 'overdue';
     daysRemaining?: number;
     daysOverdue?: number;
@@ -34,10 +35,10 @@ interface Props {
     overdue: MaintenanceEvent[];
 }
 
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const WEEKDAYS = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
 const MONTHS = [
-    'January', 'February', 'March', 'April', 'May', 'June',
-    'July', 'August', 'September', 'October', 'November', 'December'
+    'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
+    'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'
 ];
 
 export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
@@ -104,22 +105,22 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
     return (
         <div className="card">
             {/* Header */}
-            <div className="p-4 border-b border-gray-200 dark:border-gray-700">
+            <div className="p-4 border-b border-stone-200 dark:border-zinc-700">
                 <div className="flex items-center justify-between mb-3">
-                    <h2 className="font-semibold text-gray-900 dark:text-white">
-                        Maintenance Calendar
+                    <h2 className="font-semibold text-stone-900 dark:text-white">
+                        Bakım Takvimi
                     </h2>
                     <button
                         onClick={goToToday}
-                        className="text-xs px-2.5 py-1 text-maritime-600 dark:text-maritime-400 hover:bg-maritime-50 dark:hover:bg-maritime-900/30 rounded-md transition-colors font-medium"
+                        className="text-xs px-2.5 py-1 text-primary-700 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/30 rounded-md transition-colors font-medium"
                     >
-                        Today
+                        Bugün
                     </button>
                 </div>
                 <div className="flex items-center justify-between">
                     <button
                         onClick={() => setCurrentMonth(subMonths(currentMonth, 1))}
-                        className="p-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+                        className="p-1.5 hover:bg-stone-100 dark:hover:bg-zinc-700 rounded-lg transition-colors"
                     >
                         <ChevronLeft className="w-4 h-4" />
                     </button>
@@ -127,7 +128,7 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                         <select
                             value={currentMonthIndex}
                             onChange={(e) => setCurrentMonth(setMonth(currentMonth, parseInt(e.target.value)))}
-                            className="text-sm font-medium bg-transparent text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-600 rounded-lg px-2 py-1 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors focus:outline-none focus:ring-2 focus:ring-maritime-500"
+                            className="text-sm font-medium bg-transparent text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-zinc-600 rounded-lg px-2 py-1 cursor-pointer hover:bg-stone-50 dark:hover:bg-zinc-700 transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500"
                         >
                             {MONTHS.map((m, i) => (
                                 <option key={m} value={i}>{m}</option>
@@ -136,7 +137,7 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                         <select
                             value={currentYear}
                             onChange={(e) => setCurrentMonth(setYear(currentMonth, parseInt(e.target.value)))}
-                            className="text-sm font-medium bg-transparent text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-600 rounded-lg px-2 py-1 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors focus:outline-none focus:ring-2 focus:ring-maritime-500"
+                            className="text-sm font-medium bg-transparent text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-zinc-600 rounded-lg px-2 py-1 cursor-pointer hover:bg-stone-50 dark:hover:bg-zinc-700 transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500"
                         >
                             {years.map(y => (
                                 <option key={y} value={y}>{y}</option>
@@ -145,7 +146,7 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                     </div>
                     <button
                         onClick={() => setCurrentMonth(addMonths(currentMonth, 1))}
-                        className="p-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+                        className="p-1.5 hover:bg-stone-100 dark:hover:bg-zinc-700 rounded-lg transition-colors"
                     >
                         <ChevronRight className="w-4 h-4" />
                     </button>
@@ -156,7 +157,7 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                 {/* Weekday headers */}
                 <div className="grid grid-cols-7 gap-1 mb-1">
                     {WEEKDAYS.map(day => (
-                        <div key={day} className="text-center text-xs font-medium text-gray-500 py-1">
+                        <div key={day} className="text-center text-xs font-medium text-stone-500 py-1">
                             {day}
                         </div>
                     ))}
@@ -176,9 +177,9 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                                 onClick={() => setSelectedDate(prev => prev && isSameDay(prev, day) ? null : day)}
                                 className={`
                                     relative h-10 rounded-lg text-sm transition-all flex flex-col items-center justify-center
-                                    ${!inMonth ? 'text-gray-300 dark:text-gray-600' : 'text-gray-700 dark:text-gray-300'}
-                                    ${today ? 'font-bold ring-2 ring-maritime-500' : ''}
-                                    ${selected ? 'bg-maritime-600 text-white' : 'hover:bg-gray-100 dark:hover:bg-gray-700'}
+                                    ${!inMonth ? 'text-stone-300 dark:text-stone-600' : 'text-stone-700 dark:text-stone-300'}
+                                    ${today ? 'font-bold ring-2 ring-primary-500' : ''}
+                                    ${selected ? 'bg-primary-700 text-white' : 'hover:bg-stone-100 dark:hover:bg-zinc-700'}
                                 `}
                             >
                                 <span>{format(day, 'd')}</span>
@@ -198,25 +199,25 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                 </div>
 
                 {/* Legend */}
-                <div className="flex gap-4 mt-3 text-xs text-gray-500">
+                <div className="flex gap-4 mt-3 text-xs text-stone-500">
                     <div className="flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-red-500" />
-                        Overdue
+                        Gecikmiş
                     </div>
                     <div className="flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-blue-500" />
-                        Upcoming
+                        Yaklaşan
                     </div>
                 </div>
 
                 {/* Selected day details */}
                 {selectedDate && (
-                    <div className="mt-4 border-t border-gray-200 dark:border-gray-700 pt-4">
-                        <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                            {format(selectedDate, 'EEEE, MMMM d, yyyy')}
+                    <div className="mt-4 border-t border-stone-200 dark:border-zinc-700 pt-4">
+                        <h3 className="text-sm font-medium text-stone-700 dark:text-stone-300 mb-2">
+                            {format(selectedDate, 'd MMMM yyyy, EEEE', { locale: tr })}
                         </h3>
                         {selectedEvents.length === 0 ? (
-                            <p className="text-sm text-gray-400">No maintenance scheduled</p>
+                            <p className="text-sm text-stone-400">Bu tarihte planlı bakım yok</p>
                         ) : (
                             <div className="space-y-2 max-h-40 overflow-y-auto">
                                 {selectedEvents.map(event => (
@@ -228,15 +229,15 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                                                 : 'bg-blue-50 dark:bg-blue-900/20 border-blue-500'
                                         }`}
                                     >
-                                        <p className="font-medium text-gray-900 dark:text-white">
+                                        <p className="font-medium text-stone-900 dark:text-white">
                                             {event.title || event.id}
                                         </p>
-                                        <p className="text-xs text-gray-500 mt-0.5">
-                                            {event.vessel}{event.machine ? ` • ${event.machine}` : ''}
+                                        <p className="text-xs text-stone-500 mt-0.5">
+                                            {event.facility}{event.system ? ` • ${event.system}` : ''}
                                         </p>
                                         {event.type === 'overdue' && event.daysOverdue != null && (
                                             <span className="text-xs text-red-600 font-medium">
-                                                {event.daysOverdue} days overdue
+                                                {event.daysOverdue} gün gecikmiş
                                             </span>
                                         )}
                                         {event.type === 'upcoming' && event.daysRemaining != null && (
@@ -244,7 +245,7 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                                                 event.daysRemaining <= 3 ? 'text-red-600' :
                                                 event.daysRemaining <= 7 ? 'text-yellow-600' : 'text-blue-600'
                                             }`}>
-                                                {event.daysRemaining} days remaining
+                                                {event.daysRemaining} gün kaldı
                                             </span>
                                         )}
                                     </div>

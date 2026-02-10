@@ -26,7 +26,6 @@ const storage = multer.diskStorage({
     }
 });
 
-// File filter - only allow specific file types
 const fileFilter = (_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
     const allowedTypes = [
         'application/pdf',
@@ -50,9 +49,7 @@ const fileFilter = (_req: Request, file: Express.Multer.File, cb: multer.FileFil
 const upload = multer({
     storage,
     fileFilter,
-    limits: {
-        fileSize: 10 * 1024 * 1024 // 10MB max
-    }
+    limits: { fileSize: 10 * 1024 * 1024 }
 });
 
 // Upload document for a maintenance record
@@ -71,18 +68,14 @@ router.post(
                 return;
             }
 
-            // Verify maintenance record exists
+            // Verify maintenance record exists and belongs to company
             const record = await prisma.maintenanceRecord.findUnique({
                 where: { id: maintenanceRecordId },
                 include: {
                     part: {
                         include: {
-                            machine: {
-                                include: {
-                                    system: {
-                                        include: { vessel: true }
-                                    }
-                                }
+                            system: {
+                                include: { facility: true }
                             }
                         }
                     }
@@ -95,28 +88,26 @@ router.post(
                 return;
             }
 
-            // Check company access
-            if (record.part.machine.system.vessel.companyId !== user.companyId) {
+            if (record.part.system.facility.companyId !== user.companyId) {
                 fs.unlinkSync(file.path);
                 res.status(403).json({ success: false, error: 'No access to this record' });
                 return;
             }
 
-            // Create document record
             const document = await prisma.document.create({
                 data: {
                     maintenanceRecordId,
                     fileName: file.originalname,
                     filePath: file.filename,
                     fileType: file.mimetype,
-                    fileSize: file.size
+                    fileSize: file.size,
+                    category: 'MAINTENANCE_RECORD',
+                    uploadedById: user.id,
+                    companyId: user.companyId
                 }
             });
 
-            res.status(201).json({
-                success: true,
-                data: document
-            });
+            res.status(201).json({ success: true, data: document });
         } catch (error) {
             console.error('Upload error:', error);
             res.status(500).json({ success: false, error: 'Failed to upload file' });
@@ -130,24 +121,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         const { id } = req.params;
 
         const document = await prisma.document.findUnique({
-            where: { id },
-            include: {
-                maintenanceRecord: {
-                    include: {
-                        part: {
-                            include: {
-                                machine: {
-                                    include: {
-                                        system: {
-                                            include: { vessel: true }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            where: { id }
         });
 
         if (!document) {
@@ -155,10 +129,21 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             return;
         }
 
-        // Check company access
-        if (document.maintenanceRecord.part.machine.system.vessel.companyId !== req.user!.companyId) {
+        // Check access: either by companyId or via maintenance record chain
+        if (document.companyId && document.companyId !== req.user!.companyId) {
             res.status(403).json({ success: false, error: 'No access to this document' });
             return;
+        }
+
+        if (document.maintenanceRecordId && !document.companyId) {
+            const record = await prisma.maintenanceRecord.findUnique({
+                where: { id: document.maintenanceRecordId },
+                include: { part: { include: { system: { include: { facility: true } } } } }
+            });
+            if (!record || record.part.system.facility.companyId !== req.user!.companyId) {
+                res.status(403).json({ success: false, error: 'No access to this document' });
+                return;
+            }
         }
 
         const filePath = path.join(uploadsDir, document.filePath);
@@ -183,24 +168,7 @@ router.get('/:id/download', authenticate, async (req: Request, res: Response) =>
         const { id } = req.params;
 
         const document = await prisma.document.findUnique({
-            where: { id },
-            include: {
-                maintenanceRecord: {
-                    include: {
-                        part: {
-                            include: {
-                                machine: {
-                                    include: {
-                                        system: {
-                                            include: { vessel: true }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            where: { id }
         });
 
         if (!document) {
@@ -208,7 +176,8 @@ router.get('/:id/download', authenticate, async (req: Request, res: Response) =>
             return;
         }
 
-        if (document.maintenanceRecord.part.machine.system.vessel.companyId !== req.user!.companyId) {
+        // Access check
+        if (document.companyId && document.companyId !== req.user!.companyId) {
             res.status(403).json({ success: false, error: 'No access to this document' });
             return;
         }
@@ -235,39 +204,21 @@ router.delete('/:id', authenticate, async (req: Request, res: Response) => {
         const { id } = req.params;
         const user = req.user!;
 
-        const document = await prisma.document.findUnique({
-            where: { id },
-            include: {
-                maintenanceRecord: {
-                    include: {
-                        part: {
-                            include: {
-                                machine: {
-                                    include: {
-                                        system: {
-                                            include: { vessel: true }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        });
+        const document = await prisma.document.findUnique({ where: { id } });
 
         if (!document) {
             res.status(404).json({ success: false, error: 'Document not found' });
             return;
         }
 
-        if (document.maintenanceRecord.part.machine.system.vessel.companyId !== user.companyId) {
+        // Access check
+        if (document.companyId && document.companyId !== user.companyId) {
             res.status(403).json({ success: false, error: 'No access to this document' });
             return;
         }
 
-        // Only record owner or admin can delete
-        if (document.maintenanceRecord.performedById !== user.id && user.role !== UserRole.SYSTEM_ADMIN) {
+        // Only uploader or admin can delete
+        if (document.uploadedById !== user.id && user.role !== UserRole.SYSTEM_ADMIN) {
             res.status(403).json({ success: false, error: 'Cannot delete this document' });
             return;
         }
@@ -278,11 +229,7 @@ router.delete('/:id', authenticate, async (req: Request, res: Response) => {
             fs.unlinkSync(filePath);
         }
 
-        // Delete database record
-        await prisma.document.delete({
-            where: { id }
-        });
-
+        await prisma.document.delete({ where: { id } });
         res.json({ success: true, message: 'Document deleted' });
     } catch (error) {
         console.error('Delete error:', error);

@@ -1,0 +1,20 @@
+# Caddyfile — Local development (no TLS, simple proxy)
+:80 {
+    root * /srv
+    encode gzip
+
+    # API reverse proxy
+    handle /api/* {
+        reverse_proxy backend:3001
+    }
+
+    handle /uploads/* {
+        reverse_proxy backend:3001
+    }
+
+    # SPA fallback
+    handle {
+        try_files {path} /index.html
+        file_server
+    }
+}
