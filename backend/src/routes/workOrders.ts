@@ -235,7 +235,8 @@ router.post('/',
                     checklist: checklist && checklist.length > 0 ? {
                         create: checklist.map((item: { description: string }, idx: number) => ({
                             description: item.description,
-                            sortOrder: idx + 1
+                            sortOrder: idx + 1,
+                            companyId: user.companyId
                         }))
                     } : undefined
                 },
@@ -261,7 +262,8 @@ router.post('/',
                             workOrderId: workOrder.id,
                             workOrderNumber: workOrder.workOrderNumber,
                             facilityName: workOrder.facility?.name
-                        }
+                        },
+                        user.companyId
                     );
                 } catch (e) {
                     console.error('Failed to send work order notification:', e);
@@ -335,7 +337,8 @@ router.put('/:id',
                             'WORK_ORDER_ASSIGNED',
                             'İş Emri Size Atandı',
                             `${existing.workOrderNumber} - ${title || existing.title}`,
-                            { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber }
+                            { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+                            user.companyId
                         );
                     } catch (e) {
                         console.error('Failed to send reassignment notification:', e);
@@ -434,7 +437,8 @@ router.patch('/:id/status',
                         'WORK_ORDER_COMPLETED',
                         'İş Emri Tamamlandı',
                         `${existing.workOrderNumber} - ${existing.title}`,
-                        { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber }
+                        { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+                        user.companyId
                     );
                 } catch (e) {
                     console.error('Failed to send completion notification:', e);
@@ -484,7 +488,8 @@ router.post('/:id/complete',
                         workDescription: workDescription || existing.title,
                         notes: notes || existing.description,
                         performedById: user.id,
-                        status: 'PENDING'
+                        status: 'PENDING',
+                        companyId: user.companyId
                     }
                 });
                 maintenanceRecordId = record.id;
@@ -520,7 +525,8 @@ router.post('/:id/complete',
                         'WORK_ORDER_COMPLETED',
                         'İş Emri Tamamlandı',
                         `${existing.workOrderNumber} - ${existing.title}`,
-                        { workOrderId: existing.id }
+                        { workOrderId: existing.id },
+                        user.companyId
                     );
                 } catch (e) {
                     console.error('Failed to send completion notification:', e);
@@ -580,7 +586,8 @@ router.patch('/:id/assign',
                         'WORK_ORDER_ASSIGNED',
                         'İş Emri Size Atandı',
                         `${existing.workOrderNumber} - ${existing.title}`,
-                        { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber }
+                        { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+                        user.companyId
                     );
                 } catch (e) {
                     console.error('Failed to send assignment notification:', e);
@@ -631,7 +638,8 @@ router.post('/:id/checklist',
                 data: {
                     description,
                     sortOrder: (maxSort?.sortOrder || 0) + 1,
-                    workOrderId: req.params.id
+                    workOrderId: req.params.id,
+                    companyId: user.companyId
                 }
             });
 

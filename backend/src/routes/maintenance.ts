@@ -185,7 +185,8 @@ router.post('/',
                     notes,
                     maintenanceTypeId: maintenanceTypeId || null,
                     performedById: user.id,
-                    status: MaintenanceStatus.PENDING
+                    status: MaintenanceStatus.PENDING,
+                    companyId: user.companyId
                 },
                 include: {
                     part: true,

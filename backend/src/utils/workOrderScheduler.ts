@@ -137,7 +137,8 @@ export async function generatePlannedWorkOrders() {
                         facilityName: facility.name,
                         partName: part.name,
                         daysUntilDue
-                    }
+                    },
+                    company.id
                 );
             }
 
@@ -158,7 +159,8 @@ export async function generatePlannedWorkOrders() {
                     'WORK_ORDER_ASSIGNED',
                     'Otomatik İş Emri Oluşturuldu',
                     `${workOrderNumber} - ${part.name} planlı bakım (${daysUntilDue < 0 ? 'GECİKMİŞ' : daysUntilDue + ' gün kaldı'})`,
-                    { workOrderId: workOrder.id, workOrderNumber }
+                    { workOrderId: workOrder.id, workOrderNumber },
+                    company.id
                 );
             }
         } catch (error) {
@@ -199,7 +201,8 @@ export async function generatePlannedWorkOrders() {
                     'WORK_ORDER_OVERDUE',
                     'İş Emri Süresi Geçti',
                     `${wo.workOrderNumber} - ${wo.title}`,
-                    { workOrderId: wo.id, workOrderNumber: wo.workOrderNumber }
+                    { workOrderId: wo.id, workOrderNumber: wo.workOrderNumber },
+                    wo.companyId
                 );
             }
         }

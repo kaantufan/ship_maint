@@ -176,7 +176,8 @@ router.post('/',
                     maintenanceIntervalDays: intervalDays,
                     warningDaysBefore: warningDaysBefore || 7,
                     systemId,
-                    nextMaintenanceDate: initialNextDate
+                    nextMaintenanceDate: initialNextDate,
+                    companyId: req.user!.companyId
                 },
                 include: { system: true }
             });

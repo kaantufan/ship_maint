@@ -12,7 +12,8 @@ export const logActivity = async (
     entityType: string,
     entityId: string | null,
     description: string,
-    metadata?: Prisma.InputJsonValue
+    metadata?: Prisma.InputJsonValue,
+    companyId?: string
 ): Promise<void> => {
     try {
         await prisma.activityLog.create({
@@ -22,7 +23,8 @@ export const logActivity = async (
                 entityType,
                 entityId,
                 description,
-                metadata: metadata || undefined
+                metadata: metadata || undefined,
+                companyId: companyId || undefined
             }
         });
     } catch (error) {
@@ -58,7 +60,8 @@ export const auditMiddleware = (
                         req.baseUrl + req.path,
                         req.params.id || null,
                         `${req.method} ${req.originalUrl}`,
-                        { statusCode: res.statusCode, ip: req.ip }
+                        { statusCode: res.statusCode, ip: req.ip },
+                        req.user!.companyId
                     ).catch(() => { /* swallow */ });
                 });
             }

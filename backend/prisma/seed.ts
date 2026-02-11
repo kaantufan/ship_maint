@@ -1,4 +1,4 @@
-import { PrismaClient, UserRole, CriticalLevel, Department } from '@prisma/client';
+import { PrismaClient, UserRole, CriticalLevel, Department, AdminRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
@@ -6,7 +6,26 @@ const prisma = new PrismaClient();
 async function main() {
     console.log('🌱 Seeding database...');
 
-    // Şirket oluştur
+    // ============================================
+    // PLATFORM ADMIN (Super Admin)
+    // ============================================
+    const platformAdminPassword = await bcrypt.hash('superadmin123', 10);
+    await prisma.adminUser.upsert({
+        where: { email: 'admin@platform.com' },
+        update: {},
+        create: {
+            email: 'admin@platform.com',
+            passwordHash: platformAdminPassword,
+            name: 'Platform Admin',
+            role: AdminRole.PLATFORM_ADMIN,
+            isActive: true
+        }
+    });
+    console.log('  ✅ Platform Admin created: admin@platform.com / superadmin123');
+
+    // ============================================
+    // DEMO ŞİRKET 1
+    // ============================================
     const company = await prisma.company.upsert({
         where: { id: 'demo-company' },
         update: {},
@@ -17,9 +36,43 @@ async function main() {
             isActive: true,
             status: 'active',
             plan: 'enterprise',
-            maxUsers: 50
+            maxUsers: 50,
+            maxFacilities: 20
         }
     });
+
+    // ============================================
+    // DEMO ŞİRKET 2 (Cross-tenant test için)
+    // ============================================
+    const company2 = await prisma.company.upsert({
+        where: { id: 'test-company' },
+        update: {},
+        create: {
+            id: 'test-company',
+            name: 'Test Lojistik Ltd.',
+            subdomain: 'test',
+            isActive: true,
+            status: 'active',
+            plan: 'basic',
+            maxUsers: 10,
+            maxFacilities: 5
+        }
+    });
+
+    // Company 2 admin
+    const company2AdminPassword = await bcrypt.hash('admin123', 10);
+    await prisma.user.upsert({
+        where: { email_companyId: { email: 'admin@test.com', companyId: company2.id } },
+        update: {},
+        create: {
+            email: 'admin@test.com',
+            passwordHash: company2AdminPassword,
+            name: 'Test Şirket Admini',
+            role: UserRole.SYSTEM_ADMIN,
+            companyId: company2.id
+        }
+    });
+    console.log('  ✅ Test Company created: test.yourdomain.com — admin@test.com / admin123');
 
     // ============================================
     // TESİS TİPLERİ
@@ -222,7 +275,8 @@ async function main() {
         data: {
             name: 'Ana Makine Sistemi',
             description: 'Geminin ana tahrik sistemi',
-            facilityId: facility.id
+            facilityId: facility.id,
+            companyId: company.id
         }
     });
 
@@ -230,7 +284,8 @@ async function main() {
         data: {
             name: 'Jeneratör Sistemi',
             description: 'Elektrik üretim sistemi',
-            facilityId: facility.id
+            facilityId: facility.id,
+            companyId: company.id
         }
     });
 
@@ -238,7 +293,8 @@ async function main() {
         data: {
             name: 'Torna Tezgahı',
             description: 'CNC torna tezgahı',
-            facilityId: workshop.id
+            facilityId: workshop.id,
+            companyId: company.id
         }
     });
 
@@ -260,6 +316,7 @@ async function main() {
             maintenanceIntervalDays: 30,
             warningDaysBefore: 5,
             systemId: mainEngineSystem.id,
+            companyId: company.id,
             lastMaintenanceDate: daysFromNow(-27),
             nextMaintenanceDate: daysFromNow(3)
         }
@@ -274,6 +331,7 @@ async function main() {
             maintenanceIntervalDays: 90,
             warningDaysBefore: 14,
             systemId: mainEngineSystem.id,
+            companyId: company.id,
             lastMaintenanceDate: daysFromNow(-95),
             nextMaintenanceDate: daysFromNow(-5) // 5 gün GECİKMİŞ!
         }
@@ -288,6 +346,7 @@ async function main() {
             maintenanceIntervalDays: 60,
             warningDaysBefore: 7,
             systemId: mainEngineSystem.id,
+            companyId: company.id,
             lastMaintenanceDate: daysFromNow(-30),
             nextMaintenanceDate: daysFromNow(30)
         }
@@ -302,6 +361,7 @@ async function main() {
             maintenanceIntervalDays: 45,
             warningDaysBefore: 7,
             systemId: generatorSystem.id,
+            companyId: company.id,
             lastMaintenanceDate: daysFromNow(-40),
             nextMaintenanceDate: daysFromNow(5) // 5 gün sonra - UYARI
         }
@@ -316,6 +376,7 @@ async function main() {
             maintenanceIntervalDays: 14,
             warningDaysBefore: 3,
             systemId: workshopSystem.id,
+            companyId: company.id,
             lastMaintenanceDate: daysFromNow(-10),
             nextMaintenanceDate: daysFromNow(4)
         }
@@ -325,24 +386,24 @@ async function main() {
     // PERSONEL ATAMALARI
     // ============================================
     await prisma.facilityAssignment.create({
-        data: { userId: chief.id, facilityId: facility.id }
+        data: { userId: chief.id, facilityId: facility.id, companyId: company.id }
     });
     await prisma.facilityAssignment.create({
-        data: { userId: engineer.id, facilityId: facility.id }
+        data: { userId: engineer.id, facilityId: facility.id, companyId: company.id }
     });
     await prisma.facilityAssignment.create({
-        data: { userId: chief.id, facilityId: workshop.id }
+        data: { userId: chief.id, facilityId: workshop.id, companyId: company.id }
     });
 
     // Parça atamaları
     await prisma.partAssignment.createMany({
         data: [
-            { userId: chief.id, partId: oilFilter.id },
-            { userId: chief.id, partId: fuelPump.id },
-            { userId: chief.id, partId: coolingFan.id },
-            { userId: chief.id, partId: genFilter.id },
-            { userId: engineer.id, partId: oilFilter.id },
-            { userId: engineer.id, partId: coolingFan.id }
+            { userId: chief.id, partId: oilFilter.id, companyId: company.id },
+            { userId: chief.id, partId: fuelPump.id, companyId: company.id },
+            { userId: chief.id, partId: coolingFan.id, companyId: company.id },
+            { userId: chief.id, partId: genFilter.id, companyId: company.id },
+            { userId: engineer.id, partId: oilFilter.id, companyId: company.id },
+            { userId: engineer.id, partId: coolingFan.id, companyId: company.id }
         ]
     });
 
@@ -424,11 +485,12 @@ async function main() {
             newStock: 5,
             reason: 'İlk stok girişi',
             inventoryItemId: invOilFilter.id,
-            performedById: admin.id
+            performedById: admin.id,
+            companyId: company.id
         }
     });
 
-    // Belge şablonu
+    // Belge şablonu (global — companyId null)
     await prisma.documentTemplate.create({
         data: {
             name: 'Bakım Raporu Şablonu',
@@ -462,11 +524,11 @@ async function main() {
             companyId: company.id,
             checklist: {
                 create: [
-                    { description: 'Eski filtreyi sök', sortOrder: 1 },
-                    { description: 'Conta yüzeyini temizle', sortOrder: 2 },
-                    { description: 'Yeni filtreyi tak', sortOrder: 3 },
-                    { description: 'Yağ seviyesini kontrol et', sortOrder: 4 },
-                    { description: 'Sızdırmazlık testi yap', sortOrder: 5 }
+                    { description: 'Eski filtreyi sök', sortOrder: 1, companyId: company.id },
+                    { description: 'Conta yüzeyini temizle', sortOrder: 2, companyId: company.id },
+                    { description: 'Yeni filtreyi tak', sortOrder: 3, companyId: company.id },
+                    { description: 'Yağ seviyesini kontrol et', sortOrder: 4, companyId: company.id },
+                    { description: 'Sızdırmazlık testi yap', sortOrder: 5, companyId: company.id }
                 ]
             }
         }
@@ -491,11 +553,11 @@ async function main() {
             companyId: company.id,
             checklist: {
                 create: [
-                    { description: 'Pompayı sök', sortOrder: 1, isCompleted: true, completedById: engineer.id, completedAt: new Date() },
-                    { description: 'Valf ve contaları kontrol et', sortOrder: 2 },
-                    { description: 'Arızalı parçaları değiştir', sortOrder: 3 },
-                    { description: 'Pompayı geri monte et', sortOrder: 4 },
-                    { description: 'Basınç testini gerçekleştir', sortOrder: 5 }
+                    { description: 'Pompayı sök', sortOrder: 1, isCompleted: true, completedById: engineer.id, completedAt: new Date(), companyId: company.id },
+                    { description: 'Valf ve contaları kontrol et', sortOrder: 2, companyId: company.id },
+                    { description: 'Arızalı parçaları değiştir', sortOrder: 3, companyId: company.id },
+                    { description: 'Pompayı geri monte et', sortOrder: 4, companyId: company.id },
+                    { description: 'Basınç testini gerçekleştir', sortOrder: 5, companyId: company.id }
                 ]
             }
         }
@@ -523,9 +585,15 @@ async function main() {
     console.log('✅ Database seeded successfully!');
     console.log(`
 Demo Kullanıcılar:
+Platform Admin: admin@platform.com / superadmin123
+
+Demo Şirket (demo.yourdomain.com):
 - Admin: admin@demo.com / admin123
 - Baş Mühendis: chief@demo.com / chief123
 - 2. Mühendis: engineer@demo.com / engineer123
+
+Test Şirket (test.yourdomain.com):
+- Admin: admin@test.com / admin123
 
 Demo Tesisler:
 - MV Marmara Star (Gemi, ID: 9876543)

@@ -178,7 +178,8 @@ router.post('/',
                     await tx.facilityAssignment.createMany({
                         data: facilityIds.map((facilityId: string) => ({
                             userId: newUser.id,
-                            facilityId
+                            facilityId,
+                            companyId: req.user!.companyId
                         }))
                     });
                 }
@@ -187,7 +188,8 @@ router.post('/',
                     await tx.partAssignment.createMany({
                         data: partIds.map((partId: string) => ({
                             userId: newUser.id,
-                            partId
+                            partId,
+                            companyId: req.user!.companyId
                         }))
                     });
                 }
@@ -261,7 +263,8 @@ router.put('/:id',
                         await tx.facilityAssignment.createMany({
                             data: facilityIds.map((facilityId: string) => ({
                                 userId: req.params.id,
-                                facilityId
+                                facilityId,
+                                companyId: req.user!.companyId
                             }))
                         });
                     }
@@ -273,7 +276,8 @@ router.put('/:id',
                         await tx.partAssignment.createMany({
                             data: partIds.map((partId: string) => ({
                                 userId: req.params.id,
-                                partId
+                                partId,
+                                companyId: req.user!.companyId
                             }))
                         });
                     }

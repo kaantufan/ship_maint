@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import authRoutes from './auth';
+import adminRoutes, { checkDomainHandler } from './admin';
 import facilityRoutes from './facilities';
 import facilityTypeRoutes from './facilityTypes';
 import systemRoutes from './systems';
@@ -15,6 +16,7 @@ import inventoryRoutes from './inventory';
 import supplierRoutes from './suppliers';
 import notificationRoutes from './notifications';
 import workOrderRoutes from './workOrders';
+import { authenticateAdmin } from '../middleware';
 
 const router = Router();
 
@@ -23,8 +25,12 @@ router.get('/health', (req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
+// Internal endpoint for Caddy on-demand TLS domain validation
+router.get('/internal/check-domain', checkDomainHandler);
+
 // API routes
 router.use('/auth', authRoutes);
+router.use('/admin', authenticateAdmin, adminRoutes);
 router.use('/facilities', facilityRoutes);
 router.use('/facility-types', facilityTypeRoutes);
 router.use('/systems', systemRoutes);

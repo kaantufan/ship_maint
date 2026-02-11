@@ -4,7 +4,7 @@ import { config } from '../config';
 import { prisma } from '../config/database';
 import { UserRole } from '@prisma/client';
 
-// Extend Express Request type to include user
+// Extend Express Request type to include user and admin
 declare global {
     namespace Express {
         interface Request {
@@ -24,6 +24,12 @@ declare global {
                 } | null;
                 companyId: string;
             };
+            adminUser?: {
+                id: string;
+                email: string;
+                name: string;
+                role: string;
+            };
         }
     }
 }
@@ -32,9 +38,18 @@ interface JwtPayload {
     userId: string;
     email: string;
     role: UserRole;
+    companyId: string;
+    type?: 'user' | 'admin' | 'impersonation';
 }
 
-// Authentication middleware
+interface AdminJwtPayload {
+    adminId: string;
+    email: string;
+    role: string;
+    type: 'admin';
+}
+
+// Authentication middleware for regular users
 export const authenticate = async (
     req: Request,
     res: Response,
@@ -49,8 +64,13 @@ export const authenticate = async (
         }
 
         const token = authHeader.substring(7);
-
         const decoded = jwt.verify(token, config.jwtSecret) as JwtPayload;
+
+        // Reject admin tokens in regular user middleware
+        if (decoded.type === 'admin') {
+            res.status(401).json({ success: false, error: 'Invalid token type for this endpoint' });
+            return;
+        }
 
         const user = await prisma.user.findUnique({
             where: { id: decoded.userId },
@@ -80,6 +100,16 @@ export const authenticate = async (
             return;
         }
 
+        // CRITICAL: Tenant-Token Cross-Validation
+        // If tenant was resolved from subdomain/domain, verify the user belongs to that tenant
+        if (req.tenantId && user.companyId !== req.tenantId) {
+            res.status(403).json({ 
+                success: false, 
+                error: 'Access denied: token does not match this domain' 
+            });
+            return;
+        }
+
         req.user = user;
         next();
     } catch (error) {
@@ -92,6 +122,65 @@ export const authenticate = async (
             return;
         }
         res.status(500).json({ success: false, error: 'Authentication failed' });
+    }
+};
+
+// Authentication middleware for platform admin
+export const authenticateAdmin = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
+    try {
+        const authHeader = req.headers.authorization;
+
+        if (!authHeader || !authHeader.startsWith('Bearer ')) {
+            res.status(401).json({ success: false, error: 'No token provided' });
+            return;
+        }
+
+        const token = authHeader.substring(7);
+        const decoded = jwt.verify(token, config.jwtSecret) as AdminJwtPayload;
+
+        // Must be admin type token
+        if (decoded.type !== 'admin') {
+            res.status(401).json({ success: false, error: 'Invalid token type for admin endpoint' });
+            return;
+        }
+
+        const adminUser = await prisma.adminUser.findUnique({
+            where: { id: decoded.adminId },
+            select: {
+                id: true,
+                email: true,
+                name: true,
+                role: true,
+                isActive: true
+            }
+        });
+
+        if (!adminUser || !adminUser.isActive) {
+            res.status(401).json({ success: false, error: 'Admin not found or inactive' });
+            return;
+        }
+
+        req.adminUser = {
+            id: adminUser.id,
+            email: adminUser.email,
+            name: adminUser.name,
+            role: adminUser.role
+        };
+        next();
+    } catch (error) {
+        if (error instanceof jwt.TokenExpiredError) {
+            res.status(401).json({ success: false, error: 'Token expired' });
+            return;
+        }
+        if (error instanceof jwt.JsonWebTokenError) {
+            res.status(401).json({ success: false, error: 'Invalid token' });
+            return;
+        }
+        res.status(500).json({ success: false, error: 'Admin authentication failed' });
     }
 };
 
@@ -171,7 +260,7 @@ export const checkFacilityAccess = async (
             return;
         }
 
-        // Admin has access to all facilities
+        // Admin has access to all facilities within their company
         if (req.user.role === UserRole.SYSTEM_ADMIN) {
             const facility = await prisma.facility.findFirst({
                 where: {
@@ -229,8 +318,20 @@ export const checkPartAccess = async (
             return;
         }
 
-        // Admin has access to all parts
+        // Admin has access to all parts within their company
         if (req.user.role === UserRole.SYSTEM_ADMIN) {
+            const part = await prisma.part.findFirst({
+                where: {
+                    id: partId,
+                    companyId: req.user.companyId
+                }
+            });
+
+            if (!part) {
+                res.status(403).json({ success: false, error: 'Part not in your company' });
+                return;
+            }
+
             next();
             return;
         }

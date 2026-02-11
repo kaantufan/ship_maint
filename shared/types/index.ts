@@ -86,6 +86,19 @@ export enum SyncStatus {
   CONFLICT = 'CONFLICT'
 }
 
+// Platform admin roles
+export enum AdminRole {
+  PLATFORM_ADMIN = 'PLATFORM_ADMIN',
+  PLATFORM_SUPPORT = 'PLATFORM_SUPPORT'
+}
+
+// Subscription plans
+export enum PlanType {
+  BASIC = 'basic',
+  PRO = 'pro',
+  ENTERPRISE = 'enterprise'
+}
+
 // Base entity with common fields
 export interface BaseEntity {
   id: string;
@@ -93,10 +106,38 @@ export interface BaseEntity {
   updatedAt: Date;
 }
 
-// Company
+// Platform Admin User (separate from tenant users)
+export interface AdminUser extends BaseEntity {
+  email: string;
+  name: string;
+  role: AdminRole;
+  isActive: boolean;
+}
+
+// Company (Tenant)
 export interface Company extends BaseEntity {
   name: string;
+  subdomain: string;
+  logoUrl?: string;
+  plan: string;
+  maxUsers: number;
+  maxFacilities: number;
+  billingEmail?: string;
+  features: Record<string, boolean>;
+  subscriptionStartDate?: Date;
+  subscriptionEndDate?: Date;
+  trialEndsAt?: Date;
+  suspendedAt?: Date;
+  suspendedReason?: string;
   isActive: boolean;
+}
+
+// Tenant Domain (custom domain mapping)
+export interface TenantDomain extends BaseEntity {
+  domain: string;
+  companyId: string;
+  isVerified: boolean;
+  verifiedAt?: Date;
 }
 
 // Rank (dinamik rütbe)
@@ -143,6 +184,7 @@ export interface System extends BaseEntity {
   name: string;
   description?: string;
   facilityId: string;
+  companyId: string;
 }
 
 // Part (direkt sisteme bağlı, makine kaldırıldı)
@@ -156,6 +198,7 @@ export interface Part extends BaseEntity {
   lastMaintenanceDate?: Date;
   nextMaintenanceDate?: Date;
   systemId: string;
+  companyId: string;
 }
 
 // Maintenance Type (dinamik bakım tipi)
@@ -180,6 +223,7 @@ export interface MaintenanceRecord extends BaseEntity {
   approvedAt?: Date;
   maintenanceTypeId?: string;
   maintenanceType?: MaintenanceType;
+  companyId: string;
 }
 
 // Inventory Item (envanter)
@@ -207,6 +251,7 @@ export interface StockMovement {
   inventoryItemId: string;
   maintenanceRecordId?: string;
   performedById: string;
+  companyId: string;
   createdAt: Date;
 }
 
@@ -227,6 +272,7 @@ export interface Notification extends BaseEntity {
   message: string;
   isRead: boolean;
   userId: string;
+  companyId?: string;
   metadata?: Record<string, any>;
 }
 
@@ -245,7 +291,7 @@ export interface Document {
   systemId?: string;
   partId?: string;
   uploadedById?: string;
-  companyId?: string;
+  companyId: string;
   createdAt: Date;
 }
 
@@ -334,6 +380,7 @@ export interface WorkOrderChecklist {
   completedAt?: Date;
   workOrderId: string;
   completedById?: string;
+  companyId: string;
 }
 
 // Permission constants
@@ -356,3 +403,31 @@ export const PERMISSIONS = {
 } as const;
 
 export type Permission = typeof PERMISSIONS[keyof typeof PERMISSIONS];
+
+// Admin Login request/response
+export interface AdminLoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface AdminLoginResponse {
+  token: string;
+  admin: AdminUser;
+}
+
+// Tenant branding for login page
+export interface TenantBranding {
+  companyName: string;
+  logoUrl?: string;
+  subdomain: string;
+}
+
+// Admin dashboard stats
+export interface AdminDashboardStats {
+  totalTenants: number;
+  activeTenants: number;
+  totalUsers: number;
+  totalFacilities: number;
+  trialExpiringSoon: number;
+  suspendedTenants: number;
+}

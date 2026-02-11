@@ -1,0 +1,725 @@
+import { Router, Request, Response } from 'express';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { body, param, query, validationResult } from 'express-validator';
+import dns from 'dns';
+import { promisify } from 'util';
+import { prisma } from '../config/database';
+import { config } from '../config';
+import { authenticateAdmin } from '../middleware/auth';
+
+const resolveCname = promisify(dns.resolveCname);
+const router = Router();
+
+// All routes require admin authentication
+router.use(authenticateAdmin);
+
+// ============================================
+// DASHBOARD
+// ============================================
+
+router.get('/dashboard', async (req: Request, res: Response) => {
+    try {
+        const [
+            totalTenants,
+            activeTenants,
+            suspendedTenants,
+            trialTenants,
+            totalUsers,
+            activeUsers,
+            planDistribution,
+            recentTenants
+        ] = await Promise.all([
+            prisma.company.count(),
+            prisma.company.count({ where: { status: 'active' } }),
+            prisma.company.count({ where: { status: 'suspended' } }),
+            prisma.company.count({ where: { status: 'trial' } }),
+            prisma.user.count(),
+            prisma.user.count({ where: { isActive: true } }),
+            prisma.company.groupBy({ by: ['plan'], _count: true }),
+            prisma.company.findMany({
+                take: 10,
+                orderBy: { createdAt: 'desc' },
+                select: { id: true, name: true, subdomain: true, plan: true, status: true, createdAt: true }
+            })
+        ]);
+
+        res.json({
+            success: true,
+            data: {
+                totalTenants,
+                activeTenants,
+                suspendedTenants,
+                trialTenants,
+                totalUsers,
+                activeUsers,
+                planDistribution: planDistribution.map(p => ({ plan: p.plan, count: p._count })),
+                recentTenants
+            }
+        });
+    } catch (error) {
+        console.error('Admin dashboard error:', error);
+        res.status(500).json({ success: false, error: 'Failed to load dashboard' });
+    }
+});
+
+// ============================================
+// TENANT YÖNETIMI
+// ============================================
+
+// List all tenants
+router.get('/tenants', async (req: Request, res: Response) => {
+    try {
+        const page = parseInt(req.query.page as string) || 1;
+        const pageSize = parseInt(req.query.pageSize as string) || 20;
+        const search = req.query.search as string;
+        const status = req.query.status as string;
+        const plan = req.query.plan as string;
+
+        const where: any = {};
+        if (search) {
+            where.OR = [
+                { name: { contains: search, mode: 'insensitive' } },
+                { subdomain: { contains: search, mode: 'insensitive' } }
+            ];
+        }
+        if (status) where.status = status;
+        if (plan) where.plan = plan;
+
+        const [tenants, total] = await Promise.all([
+            prisma.company.findMany({
+                where,
+                skip: (page - 1) * pageSize,
+                take: pageSize,
+                orderBy: { createdAt: 'desc' },
+                include: {
+                    _count: {
+                        select: {
+                            users: true,
+                            facilities: true,
+                            workOrders: true
+                        }
+                    },
+                    tenantDomains: {
+                        select: { id: true, domain: true, type: true, verified: true, isPrimary: true }
+                    }
+                }
+            }),
+            prisma.company.count({ where })
+        ]);
+
+        res.json({
+            success: true,
+            data: tenants,
+            total,
+            page,
+            pageSize,
+            totalPages: Math.ceil(total / pageSize)
+        });
+    } catch (error) {
+        console.error('List tenants error:', error);
+        res.status(500).json({ success: false, error: 'Failed to list tenants' });
+    }
+});
+
+// Get tenant detail
+router.get('/tenants/:id', async (req: Request, res: Response) => {
+    try {
+        const tenant = await prisma.company.findUnique({
+            where: { id: req.params.id },
+            include: {
+                _count: {
+                    select: {
+                        users: true,
+                        facilities: true,
+                        workOrders: true,
+                        inventoryItems: true,
+                        documents: true
+                    }
+                },
+                tenantDomains: true,
+                users: {
+                    select: { id: true, email: true, name: true, role: true, isActive: true, createdAt: true },
+                    orderBy: { createdAt: 'desc' },
+                    take: 10
+                }
+            }
+        });
+
+        if (!tenant) {
+            res.status(404).json({ success: false, error: 'Tenant not found' });
+            return;
+        }
+
+        res.json({ success: true, data: tenant });
+    } catch (error) {
+        console.error('Get tenant error:', error);
+        res.status(500).json({ success: false, error: 'Failed to get tenant' });
+    }
+});
+
+// Create new tenant (Company provisioning)
+router.post('/tenants',
+    body('name').isString().isLength({ min: 2 }),
+    body('subdomain').isString().isLength({ min: 2, max: 50 }).matches(/^[a-z0-9-]+$/),
+    body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
+    body('adminEmail').optional().isEmail(),
+    body('adminName').optional().isString(),
+    body('adminPassword').optional().isLength({ min: 6 }),
+    body('maxUsers').optional().isInt({ min: 1 }),
+    body('maxFacilities').optional().isInt({ min: 1 }),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Invalid input', details: errors.array() });
+                return;
+            }
+
+            const { name, subdomain, plan, adminEmail, adminName, adminPassword, maxUsers, maxFacilities } = req.body;
+
+            // Check subdomain availability
+            const existing = await prisma.company.findUnique({ where: { subdomain } });
+            if (existing) {
+                res.status(409).json({ success: false, error: 'Subdomain already taken' });
+                return;
+            }
+
+            // Reserved subdomains
+            const reserved = ['admin', 'api', 'www', 'app', 'mail', 'smtp', 'ftp', 'ns1', 'ns2', 'cdn', 'static', 'assets'];
+            if (reserved.includes(subdomain)) {
+                res.status(400).json({ success: false, error: 'Subdomain is reserved' });
+                return;
+            }
+
+            // Provision tenant in a transaction
+            const result = await prisma.$transaction(async (tx) => {
+                // 1. Create company
+                const company = await tx.company.create({
+                    data: {
+                        name,
+                        subdomain,
+                        plan: plan || 'basic',
+                        status: 'active',
+                        isActive: true,
+                        maxUsers: maxUsers || (plan === 'enterprise' ? 999 : plan === 'pro' ? 50 : 10),
+                        maxFacilities: maxFacilities || (plan === 'enterprise' ? 999 : plan === 'pro' ? 20 : 5)
+                    }
+                });
+
+                // 2. Create default ranks
+                await tx.rank.createMany({
+                    data: [
+                        { name: 'Baş Mühendis', level: 1, canApprove: true, department: 'TECHNICAL', permissions: ['MAINTENANCE_VIEW', 'MAINTENANCE_CREATE', 'MAINTENANCE_APPROVE', 'WORK_ORDER_VIEW', 'WORK_ORDER_CREATE', 'WORK_ORDER_MANAGE', 'INVENTORY_VIEW', 'INVENTORY_MANAGE', 'DOCUMENT_MANAGE'], companyId: company.id },
+                        { name: '2. Mühendis', level: 2, canApprove: false, department: 'TECHNICAL', permissions: ['MAINTENANCE_VIEW', 'MAINTENANCE_CREATE', 'WORK_ORDER_VIEW', 'WORK_ORDER_CREATE', 'INVENTORY_VIEW'], companyId: company.id },
+                        { name: 'Teknisyen', level: 3, canApprove: false, department: 'TECHNICAL', permissions: ['MAINTENANCE_VIEW', 'MAINTENANCE_CREATE', 'WORK_ORDER_VIEW', 'INVENTORY_VIEW'], companyId: company.id }
+                    ]
+                });
+
+                // 3. Create default facility types
+                await tx.facilityType.createMany({
+                    data: [
+                        { name: 'Gemi', description: 'Deniz taşıtları', companyId: company.id },
+                        { name: 'Workshop', description: 'Bakım atölyesi', companyId: company.id },
+                        { name: 'Tesis', description: 'Kara tesisi / fabrika', companyId: company.id }
+                    ]
+                });
+
+                // 4. Create default maintenance types
+                await tx.maintenanceType.createMany({
+                    data: [
+                        { name: 'Periyodik Bakım', description: 'Planlı periyodik bakım', color: '#3B82F6', companyId: company.id },
+                        { name: 'Arıza Giderme', description: 'Arıza nedeniyle yapılan bakım', color: '#EF4444', companyId: company.id },
+                        { name: 'Revizyon', description: 'Kapsamlı revizyon', color: '#F59E0B', companyId: company.id },
+                        { name: 'Acil Müdahale', description: 'Acil durum müdahalesi', color: '#DC2626', companyId: company.id }
+                    ]
+                });
+
+                // 5. Create tenant admin user if email provided
+                let tenantAdmin = null;
+                if (adminEmail) {
+                    const passwordHash = await bcrypt.hash(adminPassword || 'changeme123', 10);
+                    tenantAdmin = await tx.user.create({
+                        data: {
+                            email: adminEmail,
+                            passwordHash,
+                            name: adminName || 'Şirket Yöneticisi',
+                            role: 'SYSTEM_ADMIN',
+                            companyId: company.id
+                        }
+                    });
+                }
+
+                return { company, tenantAdmin };
+            });
+
+            // Audit log
+            await prisma.adminAuditLog.create({
+                data: {
+                    adminUserId: req.adminUser!.id,
+                    action: 'TENANT_CREATE',
+                    targetCompanyId: result.company.id,
+                    description: `Created tenant: ${name} (${subdomain})`,
+                    metadata: { plan, adminEmail },
+                    ipAddress: req.ip || 'unknown'
+                }
+            });
+
+            res.status(201).json({
+                success: true,
+                data: {
+                    company: result.company,
+                    tenantAdmin: result.tenantAdmin ? {
+                        id: result.tenantAdmin.id,
+                        email: result.tenantAdmin.email,
+                        name: result.tenantAdmin.name
+                    } : null
+                }
+            });
+        } catch (error) {
+            console.error('Create tenant error:', error);
+            res.status(500).json({ success: false, error: 'Failed to create tenant' });
+        }
+    }
+);
+
+// Update tenant
+router.patch('/tenants/:id',
+    body('name').optional().isString(),
+    body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
+    body('maxUsers').optional().isInt({ min: 1 }),
+    body('maxFacilities').optional().isInt({ min: 1 }),
+    body('status').optional().isIn(['active', 'suspended', 'trial']),
+    async (req: Request, res: Response) => {
+        try {
+            const allowed = ['name', 'plan', 'maxUsers', 'maxFacilities', 'status', 'logoUrl', 'billingEmail', 'subscriptionStartDate', 'subscriptionEndDate', 'trialEndsAt', 'features'];
+            const data: any = {};
+            for (const key of allowed) {
+                if (req.body[key] !== undefined) data[key] = req.body[key];
+            }
+
+            const tenant = await prisma.company.update({
+                where: { id: req.params.id },
+                data
+            });
+
+            await prisma.adminAuditLog.create({
+                data: {
+                    adminUserId: req.adminUser!.id,
+                    action: 'TENANT_UPDATE',
+                    targetCompanyId: tenant.id,
+                    description: `Updated tenant: ${tenant.name}`,
+                    metadata: data,
+                    ipAddress: req.ip || 'unknown'
+                }
+            });
+
+            res.json({ success: true, data: tenant });
+        } catch (error) {
+            console.error('Update tenant error:', error);
+            res.status(500).json({ success: false, error: 'Failed to update tenant' });
+        }
+    }
+);
+
+// Suspend tenant
+router.post('/tenants/:id/suspend',
+    body('reason').optional().isString(),
+    async (req: Request, res: Response) => {
+        try {
+            const tenant = await prisma.company.update({
+                where: { id: req.params.id },
+                data: {
+                    status: 'suspended',
+                    isActive: false,
+                    suspendedAt: new Date(),
+                    suspendedReason: req.body.reason || 'Suspended by platform admin'
+                }
+            });
+
+            await prisma.adminAuditLog.create({
+                data: {
+                    adminUserId: req.adminUser!.id,
+                    action: 'TENANT_SUSPEND',
+                    targetCompanyId: tenant.id,
+                    description: `Suspended tenant: ${tenant.name}`,
+                    metadata: { reason: req.body.reason },
+                    ipAddress: req.ip || 'unknown'
+                }
+            });
+
+            res.json({ success: true, data: tenant });
+        } catch (error) {
+            res.status(500).json({ success: false, error: 'Failed to suspend tenant' });
+        }
+    }
+);
+
+// Activate tenant
+router.post('/tenants/:id/activate', async (req: Request, res: Response) => {
+    try {
+        const tenant = await prisma.company.update({
+            where: { id: req.params.id },
+            data: {
+                status: 'active',
+                isActive: true,
+                suspendedAt: null,
+                suspendedReason: null
+            }
+        });
+
+        await prisma.adminAuditLog.create({
+            data: {
+                adminUserId: req.adminUser!.id,
+                action: 'TENANT_ACTIVATE',
+                targetCompanyId: tenant.id,
+                description: `Activated tenant: ${tenant.name}`,
+                ipAddress: req.ip || 'unknown'
+            }
+        });
+
+        res.json({ success: true, data: tenant });
+    } catch (error) {
+        res.status(500).json({ success: false, error: 'Failed to activate tenant' });
+    }
+});
+
+// Impersonate — generate a user token for a tenant's admin
+router.post('/tenants/:id/impersonate', async (req: Request, res: Response) => {
+    try {
+        const company = await prisma.company.findUnique({
+            where: { id: req.params.id }
+        });
+
+        if (!company) {
+            res.status(404).json({ success: false, error: 'Tenant not found' });
+            return;
+        }
+
+        // Find the company's first system admin
+        const targetUser = await prisma.user.findFirst({
+            where: {
+                companyId: company.id,
+                role: 'SYSTEM_ADMIN',
+                isActive: true
+            },
+            include: {
+                rank: { select: { id: true, name: true, level: true, canApprove: true } }
+            }
+        });
+
+        if (!targetUser) {
+            res.status(404).json({ success: false, error: 'No active admin found for this tenant' });
+            return;
+        }
+
+        const token = jwt.sign(
+            {
+                userId: targetUser.id,
+                email: targetUser.email,
+                role: targetUser.role,
+                companyId: targetUser.companyId,
+                type: 'impersonation'
+            },
+            config.jwtSecret,
+            { expiresIn: '2h' }
+        );
+
+        // Audit log — critical action
+        await prisma.adminAuditLog.create({
+            data: {
+                adminUserId: req.adminUser!.id,
+                action: 'IMPERSONATE',
+                targetCompanyId: company.id,
+                targetUserId: targetUser.id,
+                description: `Impersonated ${targetUser.email} in ${company.name}`,
+                ipAddress: req.ip || 'unknown'
+            }
+        });
+
+        res.json({
+            success: true,
+            data: {
+                token,
+                user: {
+                    id: targetUser.id,
+                    email: targetUser.email,
+                    name: targetUser.name,
+                    role: targetUser.role,
+                    companyId: targetUser.companyId,
+                    companyName: company.name
+                },
+                subdomain: company.subdomain,
+                expiresIn: '2h'
+            }
+        });
+    } catch (error) {
+        console.error('Impersonate error:', error);
+        res.status(500).json({ success: false, error: 'Impersonation failed' });
+    }
+});
+
+// ============================================
+// DOMAIN MANAGEMENT
+// ============================================
+
+// Add custom domain to tenant
+router.post('/tenants/:id/domains',
+    body('domain').isString().isFQDN(),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Invalid domain format' });
+                return;
+            }
+
+            const { domain } = req.body;
+            const companyId = req.params.id;
+
+            // Check company exists
+            const company = await prisma.company.findUnique({ where: { id: companyId } });
+            if (!company) {
+                res.status(404).json({ success: false, error: 'Tenant not found' });
+                return;
+            }
+
+            // Check domain not already used
+            const existing = await prisma.tenantDomain.findUnique({ where: { domain } });
+            if (existing) {
+                res.status(409).json({ success: false, error: 'Domain already registered' });
+                return;
+            }
+
+            // Generate DNS challenge code
+            const dnsChallenge = `verify-${Buffer.from(companyId).toString('base64').substring(0, 16)}`;
+
+            const tenantDomain = await prisma.tenantDomain.create({
+                data: {
+                    domain,
+                    type: 'custom',
+                    isPrimary: false,
+                    verified: false,
+                    dnsChallenge,
+                    companyId
+                }
+            });
+
+            await prisma.adminAuditLog.create({
+                data: {
+                    adminUserId: req.adminUser!.id,
+                    action: 'DOMAIN_ADD',
+                    targetCompanyId: companyId,
+                    description: `Added domain: ${domain}`,
+                    ipAddress: req.ip || 'unknown'
+                }
+            });
+
+            res.status(201).json({
+                success: true,
+                data: tenantDomain,
+                instructions: {
+                    message: 'Add a CNAME record pointing to your platform domain',
+                    record: {
+                        type: 'CNAME',
+                        name: domain,
+                        value: config.appDomain || 'your-platform.com'
+                    }
+                }
+            });
+        } catch (error) {
+            console.error('Add domain error:', error);
+            res.status(500).json({ success: false, error: 'Failed to add domain' });
+        }
+    }
+);
+
+// Verify domain DNS
+router.post('/tenants/:id/domains/:domainId/verify', async (req: Request, res: Response) => {
+    try {
+        const tenantDomain = await prisma.tenantDomain.findUnique({
+            where: { id: req.params.domainId },
+            include: { company: true }
+        });
+
+        if (!tenantDomain || tenantDomain.companyId !== req.params.id) {
+            res.status(404).json({ success: false, error: 'Domain not found' });
+            return;
+        }
+
+        if (tenantDomain.verified) {
+            res.json({ success: true, message: 'Domain already verified', data: tenantDomain });
+            return;
+        }
+
+        // DNS lookup — check CNAME
+        try {
+            const records = await resolveCname(tenantDomain.domain);
+            const appDomain = config.appDomain || '';
+
+            const isValid = records.some(record => 
+                record === appDomain || 
+                record.endsWith(`.${appDomain}`) ||
+                record === `edge.${appDomain}`
+            );
+
+            if (!isValid) {
+                res.status(400).json({
+                    success: false,
+                    error: 'DNS verification failed',
+                    details: {
+                        found: records,
+                        expected: `CNAME → ${appDomain}`
+                    }
+                });
+                return;
+            }
+        } catch (dnsError) {
+            res.status(400).json({
+                success: false,
+                error: 'DNS lookup failed. Make sure the CNAME record is properly configured.',
+                details: { domain: tenantDomain.domain }
+            });
+            return;
+        }
+
+        // Mark as verified
+        const updated = await prisma.tenantDomain.update({
+            where: { id: tenantDomain.id },
+            data: {
+                verified: true,
+                verifiedAt: new Date()
+            }
+        });
+
+        await prisma.adminAuditLog.create({
+            data: {
+                adminUserId: req.adminUser!.id,
+                action: 'DOMAIN_VERIFY',
+                targetCompanyId: tenantDomain.companyId,
+                description: `Verified domain: ${tenantDomain.domain}`,
+                ipAddress: req.ip || 'unknown'
+            }
+        });
+
+        res.json({ success: true, data: updated });
+    } catch (error) {
+        console.error('Verify domain error:', error);
+        res.status(500).json({ success: false, error: 'Domain verification failed' });
+    }
+});
+
+// Delete domain
+router.delete('/tenants/:id/domains/:domainId', async (req: Request, res: Response) => {
+    try {
+        const tenantDomain = await prisma.tenantDomain.findUnique({
+            where: { id: req.params.domainId }
+        });
+
+        if (!tenantDomain || tenantDomain.companyId !== req.params.id) {
+            res.status(404).json({ success: false, error: 'Domain not found' });
+            return;
+        }
+
+        await prisma.tenantDomain.delete({ where: { id: tenantDomain.id } });
+
+        await prisma.adminAuditLog.create({
+            data: {
+                adminUserId: req.adminUser!.id,
+                action: 'DOMAIN_DELETE',
+                targetCompanyId: tenantDomain.companyId,
+                description: `Deleted domain: ${tenantDomain.domain}`,
+                ipAddress: req.ip || 'unknown'
+            }
+        });
+
+        res.json({ success: true, message: 'Domain deleted' });
+    } catch (error) {
+        res.status(500).json({ success: false, error: 'Failed to delete domain' });
+    }
+});
+
+// ============================================
+// AUDIT LOG
+// ============================================
+
+router.get('/audit-logs', async (req: Request, res: Response) => {
+    try {
+        const page = parseInt(req.query.page as string) || 1;
+        const pageSize = parseInt(req.query.pageSize as string) || 50;
+        const companyId = req.query.companyId as string;
+        const action = req.query.action as string;
+
+        const where: any = {};
+        if (companyId) where.targetCompanyId = companyId;
+        if (action) where.action = action;
+
+        const [logs, total] = await Promise.all([
+            prisma.adminAuditLog.findMany({
+                where,
+                skip: (page - 1) * pageSize,
+                take: pageSize,
+                orderBy: { createdAt: 'desc' },
+                include: {
+                    adminUser: { select: { id: true, name: true, email: true } }
+                }
+            }),
+            prisma.adminAuditLog.count({ where })
+        ]);
+
+        res.json({
+            success: true,
+            data: logs,
+            total,
+            page,
+            pageSize,
+            totalPages: Math.ceil(total / pageSize)
+        });
+    } catch (error) {
+        res.status(500).json({ success: false, error: 'Failed to get audit logs' });
+    }
+});
+
+// ============================================
+// INTERNAL (called by Caddy for on-demand TLS)
+// ============================================
+
+// This endpoint is NOT protected by admin auth — it's called internally by Caddy
+// to validate if a domain should get a TLS certificate
+export const checkDomainHandler = async (req: Request, res: Response) => {
+    try {
+        const domain = req.query.domain as string;
+        if (!domain) {
+            res.status(400).send('Missing domain');
+            return;
+        }
+
+        // Check Company.customDomain
+        const company = await prisma.company.findUnique({
+            where: { customDomain: domain },
+            select: { isActive: true }
+        });
+
+        if (company && company.isActive) {
+            res.status(200).send('OK');
+            return;
+        }
+
+        // Check TenantDomain table
+        const tenantDomain = await prisma.tenantDomain.findUnique({
+            where: { domain },
+            include: { company: { select: { isActive: true } } }
+        });
+
+        if (tenantDomain && tenantDomain.verified && tenantDomain.company.isActive) {
+            res.status(200).send('OK');
+            return;
+        }
+
+        res.status(404).send('Domain not found');
+    } catch (error) {
+        res.status(500).send('Error');
+    }
+};
+
+export default router;

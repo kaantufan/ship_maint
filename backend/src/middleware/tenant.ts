@@ -8,18 +8,21 @@ declare global {
         interface Request {
             tenantId?: string;
             tenantSubdomain?: string;
+            isAdminDomain?: boolean;
         }
     }
 }
 
 /**
  * Tenant resolution middleware.
- * Resolves company from subdomain or custom domain.
+ * Resolves company from subdomain, custom domain, or TenantDomain table.
  * 
  * Patterns supported:
- *  - {subdomain}.APP_DOMAIN  → subdomain-based tenant
- *  - customDomain exact match → custom domain tenant
- *  - localhost / direct IP    → skip tenant resolution (dev mode)
+ *  - admin.APP_DOMAIN           → admin panel (no tenant, isAdminDomain=true)
+ *  - {subdomain}.APP_DOMAIN     → subdomain-based tenant
+ *  - customDomain exact match   → custom domain tenant (Company.customDomain)
+ *  - TenantDomain table lookup  → verified custom domains
+ *  - localhost / direct IP      → skip tenant resolution (dev mode)
  */
 export const resolveTenant = async (
     req: Request,
@@ -47,16 +50,43 @@ export const resolveTenant = async (
                 return;
             }
 
+            // Admin subdomain — no tenant, platform admin panel
+            if (subdomain === 'admin') {
+                req.isAdminDomain = true;
+                next();
+                return;
+            }
+
             company = await prisma.company.findUnique({
                 where: { subdomain },
-                select: { id: true, subdomain: true, isActive: true, status: true }
+                select: { id: true, subdomain: true, isActive: true, status: true, plan: true, subscriptionEndDate: true, trialEndsAt: true }
             });
         } else if (host !== appDomain) {
-            // Try custom domain lookup
+            // Try Company.customDomain lookup first
             company = await prisma.company.findUnique({
                 where: { customDomain: host },
-                select: { id: true, subdomain: true, isActive: true, status: true }
+                select: { id: true, subdomain: true, isActive: true, status: true, plan: true, subscriptionEndDate: true, trialEndsAt: true }
             });
+
+            // If not found, try TenantDomain table (verified custom domains)
+            if (!company) {
+                const tenantDomain = await prisma.tenantDomain.findUnique({
+                    where: { domain: host },
+                    include: {
+                        company: {
+                            select: { id: true, subdomain: true, isActive: true, status: true, plan: true, subscriptionEndDate: true, trialEndsAt: true }
+                        }
+                    }
+                });
+
+                if (tenantDomain) {
+                    if (!tenantDomain.verified) {
+                        res.status(404).json({ success: false, error: 'Domain not yet verified' });
+                        return;
+                    }
+                    company = tenantDomain.company;
+                }
+            }
         } else {
             // Bare domain (e.g. yourdomain.com) — landing page, no tenant
             next();
@@ -69,7 +99,31 @@ export const resolveTenant = async (
         }
 
         if (!company.isActive || company.status === 'suspended') {
-            res.status(403).json({ success: false, error: 'Company account is inactive or suspended' });
+            res.status(403).json({ 
+                success: false, 
+                error: 'Company account is inactive or suspended',
+                code: 'TENANT_SUSPENDED'
+            });
+            return;
+        }
+
+        // Check subscription expiry
+        if (company.subscriptionEndDate && new Date(company.subscriptionEndDate) < new Date()) {
+            res.status(403).json({ 
+                success: false, 
+                error: 'Subscription has expired. Please contact support.',
+                code: 'SUBSCRIPTION_EXPIRED'
+            });
+            return;
+        }
+
+        // Check trial expiry
+        if (company.status === 'trial' && company.trialEndsAt && new Date(company.trialEndsAt) < new Date()) {
+            res.status(403).json({ 
+                success: false, 
+                error: 'Trial period has ended. Please upgrade your plan.',
+                code: 'TRIAL_EXPIRED'
+            });
             return;
         }
 

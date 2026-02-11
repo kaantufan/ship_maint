@@ -9,7 +9,8 @@ export async function createNotification(
     type: NotificationType,
     title: string,
     message: string,
-    metadata?: Record<string, any>
+    metadata?: Record<string, any>,
+    companyId?: string
 ) {
     return prisma.notification.create({
         data: {
@@ -17,7 +18,8 @@ export async function createNotification(
             type,
             title,
             message,
-            metadata: metadata || undefined
+            metadata: metadata || undefined,
+            companyId: companyId || undefined
         }
     });
 }
@@ -30,7 +32,8 @@ export async function createBulkNotifications(
     type: NotificationType,
     title: string,
     message: string,
-    metadata?: Record<string, any>
+    metadata?: Record<string, any>,
+    companyId?: string
 ) {
     return prisma.notification.createMany({
         data: userIds.map(userId => ({
@@ -38,7 +41,8 @@ export async function createBulkNotifications(
             type,
             title,
             message,
-            metadata: metadata || undefined
+            metadata: metadata || undefined,
+            companyId: companyId || undefined
         }))
     });
 }
@@ -129,7 +133,8 @@ export async function checkMaintenanceNotifications() {
                     NotificationType.MAINTENANCE_OVERDUE,
                     `Gecikmiş: ${part.name}`,
                     `${part.name} bakımı ${Math.abs(daysUntilDue)} gün gecikmiş (${facilityName} → ${systemName})`,
-                    metadata
+                    metadata,
+                    part.system.facility.companyId
                 );
                 overdueCount++;
             }
@@ -149,7 +154,8 @@ export async function checkMaintenanceNotifications() {
                     NotificationType.MAINTENANCE_DUE,
                     `Yaklaşan: ${part.name}`,
                     `${part.name} bakımı ${daysUntilDue} gün içinde (${facilityName} → ${systemName})`,
-                    metadata
+                    metadata,
+                    part.system.facility.companyId
                 );
                 upcomingCount++;
             }
@@ -204,6 +210,7 @@ export async function notifyMaintenanceReview(
             partName: record.part.name,
             facilityName: record.part.system.facility.name,
             status
-        }
+        },
+        record.part.system.facility.companyId
     );
 }

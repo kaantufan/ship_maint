@@ -50,6 +50,10 @@ export const authAPI = {
     changePassword: async (currentPassword: string, newPassword: string) => {
         const { data } = await api.post('/auth/change-password', { currentPassword, newPassword });
         return data;
+    },
+    branding: async () => {
+        const { data } = await api.get('/auth/branding');
+        return data;
     }
 };
 

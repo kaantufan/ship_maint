@@ -1,6 +1,7 @@
 import { Outlet, NavLink, useNavigate, Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuthStore, getRankDisplayName, isAdmin } from '../store/authStore';
+import { useAdminStore } from '../store/adminStore';
 import { useNetworkStore } from '../store/networkStore';
 import {
     LayoutDashboard,
@@ -43,6 +44,7 @@ const adminNavigation = [
 
 export default function Layout() {
     const { user, logout } = useAuthStore();
+    const { impersonation, stopImpersonation } = useAdminStore();
     const { initialize } = useNetworkStore();
     const navigate = useNavigate();
     const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -87,6 +89,23 @@ export default function Layout() {
 
     return (
         <div className="min-h-screen bg-surface-50 dark:bg-zinc-950">
+            {/* ===== IMPERSONATION BANNER ===== */}
+            {impersonation.isImpersonating && (
+                <div className="fixed top-0 left-0 right-0 z-[60] bg-yellow-500 text-yellow-900 text-center py-1.5 text-sm font-medium">
+                    Impersonating: {impersonation.impersonatedCompanyName}
+                    <button
+                        onClick={() => {
+                            stopImpersonation();
+                            logout();
+                            navigate('/admin');
+                        }}
+                        className="ml-4 px-2 py-0.5 bg-yellow-700 text-yellow-100 rounded text-xs hover:bg-yellow-800"
+                    >
+                        Exit Impersonation
+                    </button>
+                </div>
+            )}
+
             {/* ===== MOBILE BACKDROP ===== */}
             <AnimatePresence>
                 {sidebarOpen && (

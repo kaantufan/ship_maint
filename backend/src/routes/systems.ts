@@ -106,7 +106,8 @@ router.post('/',
                 data: {
                     name,
                     description,
-                    facilityId
+                    facilityId,
+                    companyId: req.user!.companyId
                 },
                 include: {
                     facility: true

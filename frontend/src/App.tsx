@@ -20,6 +20,14 @@ import WorkOrders from './pages/WorkOrders';
 import WorkOrderDetail from './pages/WorkOrderDetail';
 import Layout from './components/Layout';
 
+// Admin Pages
+import AdminLogin from './pages/admin/AdminLogin';
+import AdminLayout from './pages/admin/AdminLayout';
+import AdminDashboard from './pages/admin/AdminDashboard';
+import TenantList from './pages/admin/TenantList';
+import TenantCreate from './pages/admin/TenantCreate';
+import TenantDetail from './pages/admin/TenantDetail';
+
 // Page transition wrapper
 const pageTransition = {
     initial: { opacity: 0, y: 10 },
@@ -93,6 +101,15 @@ function AnimatedRoutes() {
                 </Route>
 
                 <Route path="*" element={<Navigate to="/" replace />} />
+
+                {/* Admin routes */}
+                <Route path="/admin/login" element={<AnimatedPage><AdminLogin /></AnimatedPage>} />
+                <Route path="/admin" element={<AdminLayout />}>
+                    <Route index element={<AdminDashboard />} />
+                    <Route path="tenants" element={<TenantList />} />
+                    <Route path="tenants/new" element={<TenantCreate />} />
+                    <Route path="tenants/:id" element={<TenantDetail />} />
+                </Route>
             </Routes>
         </AnimatePresence>
     );

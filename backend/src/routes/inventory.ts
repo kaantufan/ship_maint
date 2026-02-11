@@ -100,7 +100,8 @@ router.post('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateInvento
                         newStock: currentStock,
                         reason: 'Başlangıç stoğu',
                         inventoryItemId: item.id,
-                        performedById: req.user!.id
+                        performedById: req.user!.id,
+                        companyId: req.user!.companyId
                     }
                 });
             }
@@ -226,7 +227,8 @@ router.post('/:id/movements', authenticate, validateStockMovement,
                         reason,
                         inventoryItemId: item.id,
                         performedById: req.user!.id,
-                        maintenanceRecordId
+                        maintenanceRecordId,
+                        companyId: req.user!.companyId
                     },
                     include: {
                         performedBy: { select: { id: true, name: true } }
@@ -248,7 +250,8 @@ router.post('/:id/movements', authenticate, validateStockMovement,
                         type: 'LOW_STOCK' as any,
                         title: 'Düşük Stok Uyarısı',
                         message: `${item.name} stok seviyesi minimumun altına düştü (Mevcut: ${newStock}, Minimum: ${item.minimumStock})`,
-                        userId: admin.id
+                        userId: admin.id,
+                        companyId: req.user!.companyId
                     }))
                 });
             }
