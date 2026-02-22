@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
-import { prisma } from '../config/database';
-import { authenticate, authorize, validateMaintenanceTypeCreate } from '../middleware';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import { authenticate, authorize, validateMaintenanceTypeCreate, validateMaintenanceTypeUpdate } from '../middleware';
 import { UserRole } from '@prisma/client';
 
 const router = Router();
@@ -9,8 +9,9 @@ const router = Router();
 // List maintenance types (company-scoped)
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
-        const types = await prisma.maintenanceType.findMany({
-            where: { companyId: req.user!.companyId },
+        const db = getTenantPrisma(req.user!.companyId);
+        const types = await db.maintenanceType.findMany({
+            where: {},
             include: {
                 _count: { select: { maintenanceRecords: true } }
             },
@@ -31,8 +32,9 @@ router.post('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateMainten
                 res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
                 return;
             }
+            const db = getTenantPrisma(req.user!.companyId);
             const { name, description, color } = req.body;
-            const type = await prisma.maintenanceType.create({
+            const type = await db.maintenanceType.create({
                 data: { name, description, color, companyId: req.user!.companyId }
             });
             res.status(201).json({ success: true, data: type });
@@ -47,18 +49,25 @@ router.post('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateMainten
 );
 
 // Update maintenance type (admin only)
-router.put('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
+router.put('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateMaintenanceTypeUpdate,
     async (req: Request, res: Response) => {
         try {
-            const existing = await prisma.maintenanceType.findFirst({
-                where: { id: req.params.id, companyId: req.user!.companyId }
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
+            const db = getTenantPrisma(req.user!.companyId);
+            const existing = await db.maintenanceType.findFirst({
+                where: { id: req.params.id }
             });
             if (!existing) {
                 res.status(404).json({ success: false, error: 'Maintenance type not found' });
                 return;
             }
             const { name, description, color } = req.body;
-            const type = await prisma.maintenanceType.update({
+            const type = await db.maintenanceType.update({
                 where: { id: req.params.id },
                 data: { name, description, color }
             });
@@ -77,8 +86,9 @@ router.put('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
 router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
     async (req: Request, res: Response) => {
         try {
-            const existing = await prisma.maintenanceType.findFirst({
-                where: { id: req.params.id, companyId: req.user!.companyId },
+            const db = getTenantPrisma(req.user!.companyId);
+            const existing = await db.maintenanceType.findFirst({
+                where: { id: req.params.id },
                 include: { _count: { select: { maintenanceRecords: true } } }
             });
             if (!existing) {
@@ -89,7 +99,7 @@ router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
                 res.status(400).json({ success: false, error: 'Cannot delete: maintenance type is in use' });
                 return;
             }
-            await prisma.maintenanceType.delete({ where: { id: req.params.id } });
+            await db.maintenanceType.delete({ where: { id: req.params.id } });
             res.json({ success: true, message: 'Maintenance type deleted' });
         } catch (error) {
             res.status(500).json({ success: false, error: 'Failed to delete maintenance type' });

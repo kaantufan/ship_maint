@@ -41,29 +41,29 @@ export default function AdminDashboard() {
     if (loading) {
         return (
             <div className="flex items-center justify-center h-64">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-purple-500" />
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-n-accent" />
             </div>
         );
     }
 
-    if (!stats) return <div className="text-red-400 p-4">Failed to load dashboard</div>;
+    if (!stats) return <div className="text-n-crit p-4">Failed to load dashboard</div>;
 
     const statCards = [
-        { label: 'Total Tenants', value: stats.totalTenants, color: 'bg-blue-500', icon: '🏢' },
-        { label: 'Active', value: stats.activeTenants, color: 'bg-green-500', icon: '✅' },
-        { label: 'Total Users', value: stats.totalUsers, color: 'bg-indigo-500', icon: '👥' },
-        { label: 'Total Facilities', value: stats.totalFacilities, color: 'bg-cyan-500', icon: '🚢' },
-        { label: 'Trial Expiring', value: stats.trialExpiringSoon, color: 'bg-yellow-500', icon: '⏳' },
-        { label: 'Suspended', value: stats.suspendedTenants, color: 'bg-red-500', icon: '🚫' },
+        { label: 'Total Tenants', value: stats.totalTenants, color: 'bg-n-accent', icon: '🏢' },
+        { label: 'Active', value: stats.activeTenants, color: 'bg-n-ok', icon: '✅' },
+        { label: 'Total Users', value: stats.totalUsers, color: 'bg-n-accent', icon: '👥' },
+        { label: 'Total Facilities', value: stats.totalFacilities, color: 'bg-n-accent-light', icon: '🚢' },
+        { label: 'Trial Expiring', value: stats.trialExpiringSoon, color: 'bg-n-warn', icon: '⏳' },
+        { label: 'Suspended', value: stats.suspendedTenants, color: 'bg-n-crit', icon: '🚫' },
     ];
 
     return (
         <div className="space-y-6">
             <div className="flex items-center justify-between">
-                <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Platform Dashboard</h1>
+                <h1 className="text-2xl font-bold text-n-text">Platform Dashboard</h1>
                 <Link
                     to="/admin/tenants/new"
-                    className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-sm font-medium transition-colors"
+                    className="px-4 py-2 bg-n-accent hover:bg-n-accent/80 text-white rounded-lg text-sm font-medium transition-colors duration-200 ease-maritime"
                 >
                     + New Tenant
                 </Link>
@@ -72,26 +72,26 @@ export default function AdminDashboard() {
             {/* Stats Grid */}
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
                 {statCards.map((card) => (
-                    <div key={card.label} className="bg-white dark:bg-gray-800 rounded-xl p-4 border border-gray-200 dark:border-gray-700">
+                    <div key={card.label} className="bg-n-panel rounded-lg p-4 border border-n-border shadow-panel">
                         <div className="text-2xl mb-1">{card.icon}</div>
-                        <div className="text-2xl font-bold text-gray-900 dark:text-white">{card.value}</div>
-                        <div className="text-xs text-gray-500 dark:text-gray-400">{card.label}</div>
+                        <div className="text-2xl font-bold text-n-text">{card.value}</div>
+                        <div className="text-xs text-n-muted">{card.label}</div>
                     </div>
                 ))}
             </div>
 
             {/* Recent Tenants */}
-            <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
-                <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Recent Tenants</h2>
-                    <Link to="/admin/tenants" className="text-sm text-purple-500 hover:text-purple-400">
+            <div className="bg-n-panel rounded-lg border border-n-border shadow-panel">
+                <div className="px-6 py-4 border-b border-n-border flex items-center justify-between">
+                    <h2 className="text-lg font-semibold text-n-text">Recent Tenants</h2>
+                    <Link to="/admin/tenants" className="text-sm text-n-accent-light hover:text-n-accent transition-colors duration-200 ease-maritime">
                         View All →
                     </Link>
                 </div>
                 <div className="overflow-x-auto">
                     <table className="w-full">
                         <thead>
-                            <tr className="text-left text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                            <tr className="text-left text-xs text-n-muted uppercase tracking-wider">
                                 <th className="px-6 py-3">Tenant</th>
                                 <th className="px-6 py-3">Subdomain</th>
                                 <th className="px-6 py-3">Plan</th>
@@ -100,27 +100,27 @@ export default function AdminDashboard() {
                                 <th className="px-6 py-3">Created</th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
+                        <tbody className="divide-y divide-n-border">
                             {stats.recentTenants?.map((tenant) => (
-                                <tr key={tenant.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                                <tr key={tenant.id} className="hover:bg-n-panel-alt transition-colors duration-200 ease-maritime">
                                     <td className="px-6 py-3">
-                                        <Link to={`/admin/tenants/${tenant.id}`} className="text-purple-500 hover:text-purple-400 font-medium">
+                                        <Link to={`/admin/tenants/${tenant.id}`} className="text-n-accent-light hover:text-n-accent font-medium transition-colors duration-200 ease-maritime">
                                             {tenant.name}
                                         </Link>
                                     </td>
-                                    <td className="px-6 py-3 text-sm text-gray-600 dark:text-gray-300">{tenant.subdomain}</td>
+                                    <td className="px-6 py-3 text-sm text-n-text-sub">{tenant.subdomain}</td>
                                     <td className="px-6 py-3">
-                                        <span className={`px-2 py-0.5 text-xs rounded-full font-medium ${
-                                            tenant.plan === 'enterprise' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400' :
-                                            tenant.plan === 'pro' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400' :
-                                            'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'
+                                        <span className={`px-2.5 py-1 text-xs rounded-lg font-bold ${
+                                            tenant.plan === 'enterprise' ? 'bg-n-accent/15 text-n-accent-light' :
+                                            tenant.plan === 'pro' ? 'bg-n-accent/10 text-n-accent-light' :
+                                            'bg-n-panel-alt text-n-text-sub'
                                         }`}>
                                             {tenant.plan}
                                         </span>
                                     </td>
-                                    <td className="px-6 py-3 text-sm text-gray-600 dark:text-gray-300">{tenant._count.users}</td>
-                                    <td className="px-6 py-3 text-sm text-gray-600 dark:text-gray-300">{tenant._count.facilities}</td>
-                                    <td className="px-6 py-3 text-sm text-gray-500 dark:text-gray-400">
+                                    <td className="px-6 py-3 text-sm text-n-text-sub">{tenant._count.users}</td>
+                                    <td className="px-6 py-3 text-sm text-n-text-sub">{tenant._count.facilities}</td>
+                                    <td className="px-6 py-3 text-sm text-n-muted">
                                         {new Date(tenant.createdAt).toLocaleDateString()}
                                     </td>
                                 </tr>

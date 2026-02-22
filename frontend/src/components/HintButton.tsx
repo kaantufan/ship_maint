@@ -1,13 +1,17 @@
-import { useState, useRef, useEffect } from 'react';
-import { Lightbulb } from 'lucide-react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import { Info } from 'lucide-react';
 
 interface HintButtonProps {
     hint: string;
 }
 
+/**
+ * Premium Help System — glass popover with "What is this?" header.
+ * Neryth 3.0: fade + 8px slide animation, glass surface, max 300px.
+ */
 export default function HintButton({ hint }: HintButtonProps) {
     const [isOpen, setIsOpen] = useState(false);
+    const [alignRight, setAlignRight] = useState(false);
     const ref = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -21,37 +25,69 @@ export default function HintButton({ hint }: HintButtonProps) {
         return () => document.removeEventListener('mousedown', handler);
     }, [isOpen]);
 
+    const checkBounds = useCallback(() => {
+        if (!ref.current) return;
+        const rect = ref.current.getBoundingClientRect();
+        const popupWidth = 300;
+        const spaceRight = window.innerWidth - rect.left;
+        setAlignRight(spaceRight < popupWidth + 16);
+    }, []);
+
+    useLayoutEffect(() => {
+        if (isOpen) checkBounds();
+    }, [isOpen, checkBounds]);
+
     return (
         <div ref={ref} className="relative inline-flex">
             <button
                 onClick={() => setIsOpen((o) => !o)}
-                className={`p-1 rounded-md transition-colors ${
-                    isOpen
-                        ? 'text-amber-500 bg-amber-50 dark:bg-amber-500/10'
-                        : 'text-stone-300 dark:text-stone-600 hover:text-amber-400 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10'
-                }`}
-                title="İpucu"
+                className={`
+                    w-[18px] h-[18px] rounded-full flex items-center justify-center
+                    transition-all duration-180
+                    ${isOpen
+                        ? 'text-[#5BADF7]'
+                        : 'text-n-muted hover:text-[#5BADF7]'
+                    }
+                `}
+                style={{
+                    border: isOpen
+                        ? '1px solid rgba(28,111,212,0.35)'
+                        : '1px solid var(--n-stroke-soft)',
+                    background: isOpen ? 'rgba(28,111,212,0.10)' : 'transparent',
+                }}
+                title="Info"
                 type="button"
             >
-                <Lightbulb size={15} />
+                <Info size={11} strokeWidth={2.5} />
             </button>
 
-            <AnimatePresence>
-                {isOpen && (
-                    <motion.div
-                        initial={{ opacity: 0, scale: 0.95, y: -4 }}
-                        animate={{ opacity: 1, scale: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.95, y: -4 }}
-                        transition={{ duration: 0.15 }}
-                        className="absolute z-50 top-full mt-1.5 left-0 w-72 p-3 rounded-xl shadow-lg border border-amber-200 dark:border-amber-500/20 bg-amber-50 dark:bg-zinc-800 text-[13px] leading-relaxed text-stone-700 dark:text-stone-300"
-                    >
-                        <div className="flex gap-2">
-                            <Lightbulb size={14} className="text-amber-500 flex-shrink-0 mt-0.5" />
-                            <span>{hint}</span>
+            {isOpen && (
+                <div
+                    className={`
+                        absolute z-50 top-full mt-2.5
+                        w-[300px] max-w-[calc(100vw-2rem)]
+                        hint-glass animate-slide-up
+                        ${alignRight ? 'right-0' : 'left-0'}
+                    `}
+                >
+                    {/* Header */}
+                    <div className="px-4 py-2.5 flex items-center gap-2"
+                         style={{ borderBottom: '1px solid var(--n-stroke-soft)' }}>
+                        <div className="w-4 h-4 rounded-full flex items-center justify-center flex-shrink-0"
+                             style={{ background: 'rgba(28,111,212,0.18)', border: '1px solid rgba(28,111,212,0.28)' }}>
+                            <Info size={9} className="text-[#5BADF7]" strokeWidth={2.5} />
                         </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
+                        <span className="text-xs font-semibold tracking-wide"
+                              style={{ color: '#5BADF7' }}>
+                            What is this?
+                        </span>
+                    </div>
+                    {/* Content */}
+                    <div className="px-4 py-3 text-[13px] leading-relaxed text-n-text-sub">
+                        {hint}
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

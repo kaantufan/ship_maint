@@ -1,4 +1,4 @@
-import { body, param, query } from 'express-validator';
+﻿import { body, param, query } from 'express-validator';
 
 // Common validation chains
 export const validateUUID = (field: string, location: 'param' | 'body' | 'query' = 'param') => {
@@ -19,7 +19,7 @@ export const validateRequiredString = (field: string, maxLength = 255) => {
 
 export const validateOptionalString = (field: string, maxLength = 255) => {
     return body(field)
-        .optional({ values: 'null' })
+        .optional({ values: 'falsy' })
         .trim()
         .isLength({ max: maxLength })
         .withMessage(`${field} must be at most ${maxLength} characters`);
@@ -27,7 +27,7 @@ export const validateOptionalString = (field: string, maxLength = 255) => {
 
 export const validatePositiveInt = (field: string) => {
     return body(field)
-        .optional()
+        .optional({ values: 'falsy' })
         .isInt({ min: 1 })
         .withMessage(`${field} must be a positive integer`)
         .toInt();
@@ -35,12 +35,12 @@ export const validatePositiveInt = (field: string) => {
 
 export const validatePagination = [
     query('page')
-        .optional()
+        .optional({ values: 'falsy' })
         .isInt({ min: 1 })
         .withMessage('page must be a positive integer')
         .toInt(),
     query('limit')
-        .optional()
+        .optional({ values: 'falsy' })
         .isInt({ min: 1, max: 100 })
         .withMessage('limit must be between 1 and 100')
         .toInt()
@@ -52,7 +52,7 @@ export const validateFacilityCreate = [
     validateOptionalString('identifier', 100),
     validateOptionalString('flag', 100),
     body('facilityTypeId')
-        .optional()
+        .optional({ values: 'falsy' })
         .isUUID()
         .withMessage('facilityTypeId must be a valid UUID')
 ];
@@ -62,11 +62,11 @@ export const validateFacilityUpdate = [
     validateOptionalString('identifier', 100),
     validateOptionalString('flag', 100),
     body('facilityTypeId')
-        .optional({ values: 'null' })
+        .optional({ values: 'falsy' })
         .isUUID()
         .withMessage('facilityTypeId must be a valid UUID'),
     body('isActive')
-        .optional()
+        .optional({ values: 'falsy' })
         .isBoolean()
         .withMessage('isActive must be a boolean')
 ];
@@ -83,25 +83,45 @@ export const validateSystemUpdate = [
     validateOptionalString('description', 1000)
 ];
 
-// Part validations (artık systemId'ye bağlı)
+// Part validations (artÄ±k systemId'ye baÄŸlÄ±)
 export const validatePartCreate = [
     validateRequiredString('name'),
     validateOptionalString('partNumber', 100),
     validateOptionalString('description', 1000),
     body('criticality')
-        .optional()
+        .optional({ values: 'falsy' })
         .isIn(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])
         .withMessage('criticality must be LOW, MEDIUM, HIGH, or CRITICAL'),
     body('maintenanceIntervalDays')
-        .optional()
+        .optional({ values: 'falsy' })
         .isInt({ min: 1 })
         .withMessage('maintenanceIntervalDays must be a positive integer')
         .toInt(),
     body('warningDaysBefore')
-        .optional()
+        .optional({ values: 'falsy' })
         .isInt({ min: 1 })
         .withMessage('warningDaysBefore must be a positive integer')
         .toInt(),
+    // Running Hours fields
+    body('runningHoursEnabled')
+        .optional({ values: 'falsy' })
+        .isBoolean()
+        .withMessage('runningHoursEnabled must be a boolean'),
+    body('currentRunningHours')
+        .optional({ values: 'falsy' })
+        .isFloat({ min: 0 })
+        .withMessage('currentRunningHours must be a non-negative number'),
+    body('maintenanceIntervalHours')
+        .optional({ values: 'falsy' })
+        .isFloat({ min: 1 })
+        .withMessage('maintenanceIntervalHours must be a positive number'),
+    body('warningHoursBefore')
+        .optional({ values: 'falsy' })
+        .isFloat({ min: 0 })
+        .withMessage('warningHoursBefore must be a non-negative number'),
+    // Substitute Part fields
+    validateOptionalString('substitutePartNumber', 100),
+    validateOptionalString('substitutePartNote', 1000),
     validateUUID('systemId', 'body')
 ];
 
@@ -110,19 +130,39 @@ export const validatePartUpdate = [
     validateOptionalString('partNumber', 100),
     validateOptionalString('description', 1000),
     body('criticality')
-        .optional()
+        .optional({ values: 'falsy' })
         .isIn(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])
         .withMessage('criticality must be LOW, MEDIUM, HIGH, or CRITICAL'),
     body('maintenanceIntervalDays')
-        .optional()
+        .optional({ values: 'falsy' })
         .isInt({ min: 1 })
         .withMessage('maintenanceIntervalDays must be a positive integer')
         .toInt(),
     body('warningDaysBefore')
-        .optional()
+        .optional({ values: 'falsy' })
         .isInt({ min: 1 })
         .withMessage('warningDaysBefore must be a positive integer')
-        .toInt()
+        .toInt(),
+    // Running Hours fields
+    body('runningHoursEnabled')
+        .optional({ values: 'falsy' })
+        .isBoolean()
+        .withMessage('runningHoursEnabled must be a boolean'),
+    body('currentRunningHours')
+        .optional({ values: 'falsy' })
+        .isFloat({ min: 0 })
+        .withMessage('currentRunningHours must be a non-negative number'),
+    body('maintenanceIntervalHours')
+        .optional({ values: 'falsy' })
+        .isFloat({ min: 1 })
+        .withMessage('maintenanceIntervalHours must be a positive number'),
+    body('warningHoursBefore')
+        .optional({ values: 'falsy' })
+        .isFloat({ min: 0 })
+        .withMessage('warningHoursBefore must be a non-negative number'),
+    // Substitute Part fields
+    validateOptionalString('substitutePartNumber', 100),
+    validateOptionalString('substitutePartNote', 1000)
 ];
 
 // Maintenance validations
@@ -142,9 +182,13 @@ export const validateMaintenanceCreate = [
         .withMessage('workDescription must be at most 5000 characters'),
     validateOptionalString('notes', 2000),
     body('maintenanceTypeId')
-        .optional()
+        .optional({ values: 'falsy' })
         .isUUID()
-        .withMessage('maintenanceTypeId must be a valid UUID')
+        .withMessage('maintenanceTypeId must be a valid UUID'),
+    body('runningHoursReading')
+        .optional({ values: 'falsy' })
+        .isFloat({ min: 0 })
+        .withMessage('runningHoursReading must be a non-negative number')
 ];
 
 export const validateMaintenanceReview = [
@@ -158,18 +202,22 @@ export const validateMaintenanceReview = [
 
 export const validateMaintenanceUpdate = [
     body('performedDate')
-        .optional()
+        .optional({ values: 'falsy' })
         .isISO8601()
         .withMessage('performedDate must be a valid date'),
     validateOptionalString('performedTime', 5),
     body('workDescription')
-        .optional()
+        .optional({ values: 'falsy' })
         .trim()
         .notEmpty()
         .withMessage('workDescription cannot be empty')
         .isLength({ max: 5000 })
         .withMessage('workDescription must be at most 5000 characters'),
-    validateOptionalString('notes', 2000)
+    validateOptionalString('notes', 2000),
+    body('maintenanceTypeId')
+        .optional({ values: 'falsy' })
+        .isUUID()
+        .withMessage('maintenanceTypeId must be a valid UUID')
 ];
 
 // Inventory validations
@@ -179,18 +227,18 @@ export const validateInventoryItemCreate = [
     validateOptionalString('description', 1000),
     validateOptionalString('unit', 50),
     body('currentStock')
-        .optional()
+        .optional({ values: 'falsy' })
         .isInt({ min: 0 })
         .withMessage('currentStock must be a non-negative integer')
         .toInt(),
     body('minimumStock')
-        .optional()
+        .optional({ values: 'falsy' })
         .isInt({ min: 0 })
         .withMessage('minimumStock must be a non-negative integer')
         .toInt(),
     validateOptionalString('location'),
     body('supplierId')
-        .optional()
+        .optional({ values: 'falsy' })
         .isUUID()
         .withMessage('supplierId must be a valid UUID')
 ];
@@ -201,13 +249,13 @@ export const validateInventoryItemUpdate = [
     validateOptionalString('description', 1000),
     validateOptionalString('unit', 50),
     body('minimumStock')
-        .optional()
+        .optional({ values: 'falsy' })
         .isInt({ min: 0 })
         .withMessage('minimumStock must be a non-negative integer')
         .toInt(),
     validateOptionalString('location'),
     body('supplierId')
-        .optional({ values: 'null' })
+        .optional({ values: 'falsy' })
         .isUUID()
         .withMessage('supplierId must be a valid UUID')
 ];
@@ -222,9 +270,15 @@ export const validateStockMovement = [
         .isInt({ min: 1 })
         .withMessage('quantity must be a positive integer')
         .toInt(),
+    body('expectedVersion')
+        .notEmpty()
+        .withMessage('expectedVersion is required for optimistic locking')
+        .isInt({ min: 0 })
+        .withMessage('expectedVersion must be a non-negative integer')
+        .toInt(),
     validateOptionalString('reason', 1000),
     body('maintenanceRecordId')
-        .optional()
+        .optional({ values: 'falsy' })
         .isUUID()
         .withMessage('maintenanceRecordId must be a valid UUID')
 ];
@@ -239,12 +293,12 @@ export const validateFacilityTypeCreate = [
 export const validateRankCreate = [
     validateRequiredString('name'),
     body('level')
-        .optional()
+        .optional({ values: 'falsy' })
         .isInt({ min: 0 })
         .withMessage('level must be a non-negative integer')
         .toInt(),
     body('canApprove')
-        .optional()
+        .optional({ values: 'falsy' })
         .isBoolean()
         .withMessage('canApprove must be a boolean')
 ];
@@ -260,7 +314,7 @@ export const validateMaintenanceTypeCreate = [
 export const validateSupplierCreate = [
     validateRequiredString('name'),
     validateOptionalString('contactInfo', 500),
-    body('email').optional().isEmail().withMessage('email must be valid'),
+    body('email').optional({ values: 'falsy' }).isEmail().withMessage('email must be valid'),
     validateOptionalString('phone', 50),
     validateOptionalString('address', 500)
 ];
@@ -270,39 +324,39 @@ export const validateWorkOrderCreate = [
     validateRequiredString('title'),
     validateOptionalString('description', 5000),
     body('type')
-        .optional()
+        .optional({ values: 'falsy' })
         .isIn(['PLANNED', 'CORRECTIVE', 'EMERGENCY'])
         .withMessage('type must be PLANNED, CORRECTIVE, or EMERGENCY'),
     body('priority')
-        .optional()
+        .optional({ values: 'falsy' })
         .isIn(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])
         .withMessage('priority must be LOW, MEDIUM, HIGH, or CRITICAL'),
     body('scheduledDate')
-        .optional()
+        .optional({ values: 'falsy' })
         .isISO8601()
         .withMessage('scheduledDate must be a valid date'),
     body('dueDate')
-        .optional()
+        .optional({ values: 'falsy' })
         .isISO8601()
         .withMessage('dueDate must be a valid date'),
     body('estimatedHours')
-        .optional()
+        .optional({ values: 'falsy' })
         .isFloat({ min: 0 })
         .withMessage('estimatedHours must be a positive number'),
     body('facilityId')
-        .optional()
+        .optional({ values: 'falsy' })
         .isUUID()
         .withMessage('facilityId must be a valid UUID'),
     body('systemId')
-        .optional()
+        .optional({ values: 'falsy' })
         .isUUID()
         .withMessage('systemId must be a valid UUID'),
     body('partId')
-        .optional()
+        .optional({ values: 'falsy' })
         .isUUID()
         .withMessage('partId must be a valid UUID'),
     body('assignedToId')
-        .optional()
+        .optional({ values: 'falsy' })
         .isUUID()
         .withMessage('assignedToId must be a valid UUID'),
     validateOptionalString('notes', 2000)
@@ -312,23 +366,23 @@ export const validateWorkOrderUpdate = [
     validateOptionalString('title'),
     validateOptionalString('description', 5000),
     body('type')
-        .optional()
+        .optional({ values: 'falsy' })
         .isIn(['PLANNED', 'CORRECTIVE', 'EMERGENCY'])
         .withMessage('type must be PLANNED, CORRECTIVE, or EMERGENCY'),
     body('priority')
-        .optional()
+        .optional({ values: 'falsy' })
         .isIn(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])
         .withMessage('priority must be LOW, MEDIUM, HIGH, or CRITICAL'),
     body('scheduledDate')
-        .optional({ values: 'null' })
+        .optional({ values: 'falsy' })
         .isISO8601()
         .withMessage('scheduledDate must be a valid date'),
     body('dueDate')
-        .optional({ values: 'null' })
+        .optional({ values: 'falsy' })
         .isISO8601()
         .withMessage('dueDate must be a valid date'),
     body('estimatedHours')
-        .optional({ values: 'null' })
+        .optional({ values: 'falsy' })
         .isFloat({ min: 0 })
         .withMessage('estimatedHours must be a positive number'),
     validateOptionalString('notes', 2000)
@@ -344,4 +398,143 @@ export const validateWorkOrderStatusChange = [
 
 export const validateChecklistItem = [
     validateRequiredString('description')
+];
+
+// Work Order Complete validations
+export const validateWorkOrderComplete = [
+    body('version')
+        .notEmpty()
+        .withMessage('version is required for optimistic locking')
+        .isInt({ min: 0 })
+        .withMessage('version must be a non-negative integer')
+        .toInt(),
+    validateOptionalString('workDescription', 5000),
+    validateOptionalString('notes', 2000)
+];
+
+// Work Order Assign validations
+export const validateWorkOrderAssign = [
+    body('assignedToId')
+        .notEmpty()
+        .withMessage('assignedToId is required')
+        .isUUID()
+        .withMessage('assignedToId must be a valid UUID'),
+    body('version')
+        .optional({ values: 'falsy' })
+        .isInt({ min: 0 })
+        .withMessage('version must be a non-negative integer')
+        .toInt()
+];
+
+// Rank update validations (all fields optional)
+export const validateRankUpdate = [
+    validateOptionalString('name'),
+    body('level')
+        .optional({ values: 'falsy' })
+        .isInt({ min: 0 })
+        .withMessage('level must be a non-negative integer')
+        .toInt(),
+    body('canApprove')
+        .optional({ values: 'falsy' })
+        .isBoolean()
+        .withMessage('canApprove must be a boolean'),
+    body('permissions')
+        .optional({ values: 'falsy' })
+        .isArray()
+        .withMessage('permissions must be an array'),
+    validateOptionalString('department', 100)
+];
+
+// Supplier update validations (all fields optional)
+export const validateSupplierUpdate = [
+    validateOptionalString('name'),
+    validateOptionalString('contactInfo', 500),
+    body('email').optional({ values: 'falsy' }).isEmail().withMessage('email must be valid'),
+    validateOptionalString('phone', 50),
+    validateOptionalString('address', 500)
+];
+
+// Facility type update validations
+export const validateFacilityTypeUpdate = [
+    validateOptionalString('name'),
+    validateOptionalString('description', 500)
+];
+
+// Maintenance type update validations
+export const validateMaintenanceTypeUpdate = [
+    validateOptionalString('name'),
+    validateOptionalString('description', 500),
+    validateOptionalString('color', 20)
+];
+
+// Running Hours Log validations
+export const validateRunningHoursLog = [
+    body('reading')
+        .notEmpty()
+        .withMessage('reading is required')
+        .isFloat({ min: 0 })
+        .withMessage('reading must be a non-negative number'),
+    validateOptionalString('notes', 1000)
+];
+
+// BOM (Bill of Materials) validations
+export const validateBomCreate = [
+    body('inventoryItemId')
+        .notEmpty()
+        .withMessage('inventoryItemId is required')
+        .isUUID()
+        .withMessage('inventoryItemId must be a valid UUID'),
+    body('quantity')
+        .notEmpty()
+        .withMessage('quantity is required')
+        .isInt({ min: 1 })
+        .withMessage('quantity must be a positive integer')
+        .toInt(),
+    validateOptionalString('notes', 1000)
+];
+
+export const validateBomUpdate = [
+    body('quantity')
+        .optional({ values: 'falsy' })
+        .isInt({ min: 1 })
+        .withMessage('quantity must be a positive integer')
+        .toInt(),
+    validateOptionalString('notes', 1000)
+];
+
+// Work Order Waiting Reason validations
+export const ALLOWED_WAIT_REASON_CODES = [
+    'WAITING_PART',
+    'WAITING_CUSTOMER_APPROVAL',
+    'WAITING_EXTERNAL_SERVICE',
+    'WAITING_CAPACITY',
+    'WAITING_OTHER'
+] as const;
+
+export const validateWaitingReason = [
+    body('waitReasonCode')
+        .optional({ values: 'falsy' })
+        .isIn(ALLOWED_WAIT_REASON_CODES)
+        .withMessage(`waitReasonCode must be one of: ${ALLOWED_WAIT_REASON_CODES.join(', ')}`),
+    validateOptionalString('waitReasonNote', 1000)
+];
+
+// Repeat Issue Check query validations
+export const validateRepeatCheck = [
+    query('partId')
+        .notEmpty()
+        .withMessage('partId is required')
+        .isUUID()
+        .withMessage('partId must be a valid UUID'),
+    query('title')
+        .notEmpty()
+        .withMessage('title is required')
+        .trim()
+        .isLength({ min: 1, max: 255 })
+        .withMessage('title must be between 1 and 255 characters'),
+    query('days')
+        .optional({ values: 'falsy' })
+        .isInt({ min: 1, max: 365 })
+        .withMessage('days must be between 1 and 365')
+        .toInt()
 ];

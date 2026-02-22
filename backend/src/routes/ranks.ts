@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
-import { prisma } from '../config/database';
-import { authenticate, authorize, validateRankCreate } from '../middleware';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import { authenticate, authorize, validateRankCreate, validateRankUpdate } from '../middleware';
 import { UserRole } from '@prisma/client';
 
 const router = Router();
@@ -9,8 +9,9 @@ const router = Router();
 // List ranks (company-scoped)
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
-        const ranks = await prisma.rank.findMany({
-            where: { companyId: req.user!.companyId },
+        const db = getTenantPrisma(req.user!.companyId);
+        const ranks = await db.rank.findMany({
+            where: {},
             include: {
                 _count: { select: { users: true } }
             },
@@ -31,8 +32,9 @@ router.post('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateRankCre
                 res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
                 return;
             }
+            const db = getTenantPrisma(req.user!.companyId);
             const { name, level, canApprove } = req.body;
-            const rank = await prisma.rank.create({
+            const rank = await db.rank.create({
                 data: {
                     name,
                     level: level || 0,
@@ -52,18 +54,25 @@ router.post('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateRankCre
 );
 
 // Update rank (admin only)
-router.put('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
+router.put('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateRankUpdate,
     async (req: Request, res: Response) => {
         try {
-            const existing = await prisma.rank.findFirst({
-                where: { id: req.params.id, companyId: req.user!.companyId }
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
+            const db = getTenantPrisma(req.user!.companyId);
+            const existing = await db.rank.findFirst({
+                where: { id: req.params.id }
             });
             if (!existing) {
                 res.status(404).json({ success: false, error: 'Rank not found' });
                 return;
             }
             const { name, level, canApprove } = req.body;
-            const rank = await prisma.rank.update({
+            const rank = await db.rank.update({
                 where: { id: req.params.id },
                 data: { name, level, canApprove }
             });
@@ -82,8 +91,9 @@ router.put('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
 router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
     async (req: Request, res: Response) => {
         try {
-            const existing = await prisma.rank.findFirst({
-                where: { id: req.params.id, companyId: req.user!.companyId },
+            const db = getTenantPrisma(req.user!.companyId);
+            const existing = await db.rank.findFirst({
+                where: { id: req.params.id },
                 include: { _count: { select: { users: true } } }
             });
             if (!existing) {
@@ -94,7 +104,7 @@ router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
                 res.status(400).json({ success: false, error: 'Cannot delete: rank is assigned to users' });
                 return;
             }
-            await prisma.rank.delete({ where: { id: req.params.id } });
+            await db.rank.delete({ where: { id: req.params.id } });
             res.json({ success: true, message: 'Rank deleted' });
         } catch (error) {
             res.status(500).json({ success: false, error: 'Failed to delete rank' });

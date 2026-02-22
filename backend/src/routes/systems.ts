@@ -1,22 +1,20 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
-import { prisma } from '../config/database';
+import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, authorize, validateSystemCreate, validateSystemUpdate } from '../middleware';
 import { UserRole } from '@prisma/client';
+import logger from '../config/logger';
 
 const router = Router();
 
-// List systems (company-scoped via facility)
+// List systems (company-scoped via extension)
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
         const { facilityId } = req.query;
 
-        const whereClause: any = {
-            facility: {
-                companyId: user.companyId
-            }
-        };
+        const whereClause: any = { deletedAt: null };
 
         if (facilityId) {
             whereClause.facilityId = facilityId as string;
@@ -24,18 +22,21 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         // Personnel only see systems on assigned facilities
         if (user.role === UserRole.PERSONNEL) {
-            whereClause.facility.assignments = {
-                some: { userId: user.id }
+            whereClause.facility = {
+                assignments: {
+                    some: { userId: user.id }
+                }
             };
         }
 
-        const systems = await prisma.system.findMany({
+        const systems = await db.system.findMany({
             where: whereClause,
             include: {
                 facility: {
                     select: { id: true, name: true }
                 },
                 parts: {
+                    where: { deletedAt: null },
                     select: { id: true, name: true }
                 }
             },
@@ -44,7 +45,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         res.json({ success: true, data: systems });
     } catch (error) {
-        console.error('Error fetching systems:', error);
+        logger.error('Error fetching systems', { error });
         res.status(500).json({ success: false, error: 'Failed to fetch systems' });
     }
 });
@@ -52,18 +53,13 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 // Get single system (company-scoped)
 router.get('/:id', authenticate, async (req: Request, res: Response) => {
     try {
-        const user = req.user!;
+        const db = getTenantPrisma(req.user!.companyId);
 
-        const system = await prisma.system.findFirst({
-            where: {
-                id: req.params.id,
-                facility: {
-                    companyId: user.companyId
-                }
-            },
+        const system = await db.system.findFirst({
+            where: { id: req.params.id, deletedAt: null },
             include: {
                 facility: true,
-                parts: true
+                parts: { where: { deletedAt: null } }
             }
         });
 
@@ -91,18 +87,21 @@ router.post('/',
                 return;
             }
 
-            const { name, description, facilityId } = req.body;
+            const db = getTenantPrisma(req.user!.companyId);
+            const { name, description: rawDesc, facilityId } = req.body;
 
-            // Verify facility belongs to user's company
-            const facility = await prisma.facility.findFirst({
-                where: { id: facilityId, companyId: req.user!.companyId }
+            // Verify facility belongs to user's company (extension handles scoping)
+            const facility = await db.facility.findFirst({
+                where: { id: facilityId, deletedAt: null }
             });
             if (!facility) {
                 res.status(404).json({ success: false, error: 'Facility not found' });
                 return;
             }
 
-            const system = await prisma.system.create({
+            const description = rawDesc?.trim() || null;
+
+            const system = await db.system.create({
                 data: {
                     name,
                     description,
@@ -116,7 +115,7 @@ router.post('/',
 
             res.status(201).json({ success: true, data: system });
         } catch (error) {
-            console.error('Error creating system:', error);
+            logger.error('Error creating system', { error });
             res.status(500).json({ success: false, error: 'Failed to create system' });
         }
     }
@@ -135,18 +134,20 @@ router.put('/:id',
                 return;
             }
 
-            // Verify system belongs to user's company
-            const existing = await prisma.system.findFirst({
-                where: { id: req.params.id, facility: { companyId: req.user!.companyId } }
+            const db = getTenantPrisma(req.user!.companyId);
+
+            const existing = await db.system.findFirst({
+                where: { id: req.params.id, deletedAt: null }
             });
             if (!existing) {
                 res.status(404).json({ success: false, error: 'System not found' });
                 return;
             }
 
-            const { name, description } = req.body;
+            const { name, description: rawDesc } = req.body;
+            const description = rawDesc !== undefined ? (rawDesc?.trim() || null) : undefined;
 
-            const system = await prisma.system.update({
+            const system = await db.system.update({
                 where: { id: req.params.id },
                 data: { name, description }
             });
@@ -164,16 +165,19 @@ router.delete('/:id',
     authorize(UserRole.SYSTEM_ADMIN),
     async (req: Request, res: Response) => {
         try {
-            const existing = await prisma.system.findFirst({
-                where: { id: req.params.id, facility: { companyId: req.user!.companyId } }
+            const db = getTenantPrisma(req.user!.companyId);
+
+            const existing = await db.system.findFirst({
+                where: { id: req.params.id, deletedAt: null }
             });
             if (!existing) {
                 res.status(404).json({ success: false, error: 'System not found' });
                 return;
             }
 
-            await prisma.system.delete({
-                where: { id: req.params.id }
+            await db.system.update({
+                where: { id: req.params.id },
+                data: { deletedAt: new Date() }
             });
 
             res.json({ success: true, message: 'System deleted successfully' });

@@ -3,52 +3,37 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
-import { prisma } from '../config/database';
+import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware/auth';
 import { UserRole } from '@prisma/client';
+import logger from '../config/logger';
+import { getStorageService, LocalStorageService } from '../services/storageService';
 
 const router = Router();
+const storageService = getStorageService();
 
-// Ensure uploads directory exists
-const uploadsDir = path.join(process.cwd(), 'uploads');
-if (!fs.existsSync(uploadsDir)) {
-    fs.mkdirSync(uploadsDir, { recursive: true });
-}
-
-// Configure multer storage
-const storage = multer.diskStorage({
-    destination: (_req, _file, cb) => {
-        cb(null, uploadsDir);
-    },
-    filename: (_req, file, cb) => {
-        const uniqueName = `${uuidv4()}${path.extname(file.originalname)}`;
-        cb(null, uniqueName);
-    }
-});
-
-const fileFilter = (_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
-    const allowedTypes = [
-        'application/pdf',
-        'image/jpeg',
-        'image/png',
-        'image/gif',
-        'image/webp',
-        'application/msword',
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        'application/vnd.ms-excel',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    ];
-
-    if (allowedTypes.includes(file.mimetype)) {
-        cb(null, true);
-    } else {
-        cb(new Error('Invalid file type. Allowed: PDF, images, Word, Excel'));
-    }
-};
-
+// Multer uses memory buffer for StorageService upload
 const upload = multer({
-    storage,
-    fileFilter,
+    storage: multer.memoryStorage(),
+    fileFilter: (_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
+        const allowedTypes = [
+            'application/pdf',
+            'image/jpeg',
+            'image/png',
+            'image/gif',
+            'image/webp',
+            'application/msword',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.ms-excel',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        ];
+
+        if (allowedTypes.includes(file.mimetype)) {
+            cb(null, true);
+        } else {
+            cb(new Error('Invalid file type. Allowed: PDF, images, Word, Excel'));
+        }
+    },
     limits: { fileSize: 10 * 1024 * 1024 }
 });
 
@@ -62,43 +47,37 @@ router.post(
             const { maintenanceRecordId } = req.params;
             const file = req.file;
             const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
 
             if (!file) {
                 res.status(400).json({ success: false, error: 'No file uploaded' });
                 return;
             }
 
-            // Verify maintenance record exists and belongs to company
-            const record = await prisma.maintenanceRecord.findUnique({
-                where: { id: maintenanceRecordId },
-                include: {
-                    part: {
-                        include: {
-                            system: {
-                                include: { facility: true }
-                            }
-                        }
-                    }
-                }
+            // Verify maintenance record exists (extension scopes to company)
+            const record = await db.maintenanceRecord.findFirst({
+                where: { id: maintenanceRecordId }
             });
 
             if (!record) {
-                fs.unlinkSync(file.path);
                 res.status(404).json({ success: false, error: 'Maintenance record not found' });
                 return;
             }
 
-            if (record.part.system.facility.companyId !== user.companyId) {
-                fs.unlinkSync(file.path);
-                res.status(403).json({ success: false, error: 'No access to this record' });
-                return;
-            }
+            // Upload via StorageService (S3 or local)
+            const storageKey = await storageService.upload(
+                user.companyId,
+                'documents',
+                file.originalname,
+                file.buffer,
+                file.mimetype
+            );
 
-            const document = await prisma.document.create({
+            const document = await db.document.create({
                 data: {
                     maintenanceRecordId,
                     fileName: file.originalname,
-                    filePath: file.filename,
+                    filePath: storageKey,
                     fileType: file.mimetype,
                     fileSize: file.size,
                     category: 'MAINTENANCE_RECORD',
@@ -109,7 +88,7 @@ router.post(
 
             res.status(201).json({ success: true, data: document });
         } catch (error) {
-            console.error('Upload error:', error);
+            logger.error('Upload error', { error });
             res.status(500).json({ success: false, error: 'Failed to upload file' });
         }
     }
@@ -119,8 +98,9 @@ router.post(
 router.get('/:id', authenticate, async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
+        const db = getTenantPrisma(req.user!.companyId);
 
-        const document = await prisma.document.findUnique({
+        const document = await db.document.findFirst({
             where: { id }
         });
 
@@ -129,35 +109,11 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             return;
         }
 
-        // Check access: either by companyId or via maintenance record chain
-        if (document.companyId && document.companyId !== req.user!.companyId) {
-            res.status(403).json({ success: false, error: 'No access to this document' });
-            return;
-        }
-
-        if (document.maintenanceRecordId && !document.companyId) {
-            const record = await prisma.maintenanceRecord.findUnique({
-                where: { id: document.maintenanceRecordId },
-                include: { part: { include: { system: { include: { facility: true } } } } }
-            });
-            if (!record || record.part.system.facility.companyId !== req.user!.companyId) {
-                res.status(403).json({ success: false, error: 'No access to this document' });
-                return;
-            }
-        }
-
-        const filePath = path.join(uploadsDir, document.filePath);
-
-        if (!fs.existsSync(filePath)) {
-            res.status(404).json({ success: false, error: 'File not found on disk' });
-            return;
-        }
-
-        res.setHeader('Content-Type', document.fileType);
-        res.setHeader('Content-Disposition', `inline; filename="${document.fileName}"`);
-        res.sendFile(filePath);
+        // Generate a signed download URL
+        const signedUrl = await storageService.getSignedUrl(document.filePath, 300);
+        res.redirect(signedUrl);
     } catch (error) {
-        console.error('View error:', error);
+        logger.error('View error', { error });
         res.status(500).json({ success: false, error: 'Failed to view file' });
     }
 });
@@ -166,8 +122,9 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 router.get('/:id/download', authenticate, async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
+        const db = getTenantPrisma(req.user!.companyId);
 
-        const document = await prisma.document.findUnique({
+        const document = await db.document.findFirst({
             where: { id }
         });
 
@@ -176,24 +133,11 @@ router.get('/:id/download', authenticate, async (req: Request, res: Response) =>
             return;
         }
 
-        // Access check
-        if (document.companyId && document.companyId !== req.user!.companyId) {
-            res.status(403).json({ success: false, error: 'No access to this document' });
-            return;
-        }
-
-        const filePath = path.join(uploadsDir, document.filePath);
-
-        if (!fs.existsSync(filePath)) {
-            res.status(404).json({ success: false, error: 'File not found on disk' });
-            return;
-        }
-
-        res.setHeader('Content-Type', 'application/octet-stream');
-        res.setHeader('Content-Disposition', `attachment; filename="${document.fileName}"`);
-        res.sendFile(filePath);
+        // Generate a signed download URL
+        const signedUrl = await storageService.getSignedUrl(document.filePath, 600);
+        res.redirect(signedUrl);
     } catch (error) {
-        console.error('Download error:', error);
+        logger.error('Download error', { error });
         res.status(500).json({ success: false, error: 'Failed to download file' });
     }
 });
@@ -203,17 +147,12 @@ router.delete('/:id', authenticate, async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
         const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
 
-        const document = await prisma.document.findUnique({ where: { id } });
+        const document = await db.document.findFirst({ where: { id } });
 
         if (!document) {
             res.status(404).json({ success: false, error: 'Document not found' });
-            return;
-        }
-
-        // Access check
-        if (document.companyId && document.companyId !== user.companyId) {
-            res.status(403).json({ success: false, error: 'No access to this document' });
             return;
         }
 
@@ -223,16 +162,17 @@ router.delete('/:id', authenticate, async (req: Request, res: Response) => {
             return;
         }
 
-        // Delete file from disk
-        const filePath = path.join(uploadsDir, document.filePath);
-        if (fs.existsSync(filePath)) {
-            fs.unlinkSync(filePath);
+        // Delete file from storage
+        try {
+            await storageService.delete(document.filePath);
+        } catch (storageErr) {
+            logger.warn('Failed to delete file from storage', { key: document.filePath, error: storageErr });
         }
 
-        await prisma.document.delete({ where: { id } });
+        await db.document.delete({ where: { id } });
         res.json({ success: true, message: 'Document deleted' });
     } catch (error) {
-        console.error('Delete error:', error);
+        logger.error('Delete error', { error });
         res.status(500).json({ success: false, error: 'Failed to delete document' });
     }
 });

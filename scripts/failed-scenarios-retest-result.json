@@ -1,0 +1,39 @@
+﻿{
+    "login_test_admin":  {
+                             "status":  "PASS",
+                             "data":  {
+                                          "user":  "admin@test.com",
+                                          "success":  true
+                                      }
+                         },
+    "devices_create_and_list":  {
+                                    "status":  "PASS",
+                                    "data":  {
+                                                 "count":  1,
+                                                 "success":  true
+                                             }
+                                },
+    "devices_delete_confirm":  {
+                                   "status":  "PASS",
+                                   "data":  {
+                                                "confirmed":  true,
+                                                "deviceId":  "ff98574e-5246-47d1-95f3-0b597ea286e0",
+                                                "requested":  true
+                                            }
+                               },
+    "forgot_reset_password":  {
+                                  "status":  "PASS",
+                                  "data":  {
+                                               "forgot":  true,
+                                               "reset":  true,
+                                               "relogin":  true
+                                           }
+                              },
+    "logout_and_logout_all":  {
+                                  "status":  "PASS",
+                                  "data":  {
+                                               "logout":  true,
+                                               "logoutAll":  true
+                                           }
+                              }
+}

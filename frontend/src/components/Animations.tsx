@@ -1,6 +1,9 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { useLocation } from 'react-router-dom';
 
+// Maritime easing: cubic-bezier(0.4, 0, 0.2, 1)
+const MARITIME_EASE = [0.4, 0, 0.2, 1] as const;
+
 // ============================================
 // PAGE TRANSITION WRAPPER
 // ============================================
@@ -14,16 +17,16 @@ const pageVariants = {
         opacity: 1,
         y: 0,
         transition: {
-            duration: 0.3,
-            ease: [0.25, 0.46, 0.45, 0.94] as const,
+            duration: 0.22,
+            ease: MARITIME_EASE,
         },
     },
     exit: {
         opacity: 0,
         y: -8,
         transition: {
-            duration: 0.2,
-            ease: [0.25, 0.46, 0.45, 0.94] as const,
+            duration: 0.18,
+            ease: MARITIME_EASE,
         },
     },
 };
@@ -64,8 +67,8 @@ const staggerItem = {
         opacity: 1,
         y: 0,
         transition: {
-            duration: 0.35,
-            ease: [0.25, 0.46, 0.45, 0.94] as const,
+            duration: 0.22,
+            ease: MARITIME_EASE,
         },
     },
 };
@@ -99,7 +102,7 @@ export function FadeIn({
     children,
     className,
     delay = 0,
-    duration = 0.4,
+    duration = 0.22,
     direction = 'up',
 }: {
     children: React.ReactNode;
@@ -109,10 +112,10 @@ export function FadeIn({
     direction?: 'up' | 'down' | 'left' | 'right' | 'none';
 }) {
     const directionMap = {
-        up: { y: 20 },
-        down: { y: -20 },
-        left: { x: 20 },
-        right: { x: -20 },
+        up: { y: 16 },
+        down: { y: -16 },
+        left: { x: 16 },
+        right: { x: -16 },
         none: {},
     };
 
@@ -123,7 +126,7 @@ export function FadeIn({
             transition={{
                 duration,
                 delay,
-                ease: [0.25, 0.46, 0.45, 0.94] as const,
+                ease: MARITIME_EASE,
             }}
             className={className}
         >
@@ -150,9 +153,9 @@ export function ScaleIn({
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{
-                duration: 0.3,
+                duration: 0.2,
                 delay,
-                ease: [0.25, 0.46, 0.45, 0.94],
+                ease: MARITIME_EASE,
             }}
             className={className}
         >
@@ -167,7 +170,7 @@ export function ScaleIn({
 
 export function Skeleton({ className = '' }: { className?: string }) {
     return (
-        <div className={`animate-pulse bg-stone-200 dark:bg-zinc-700 rounded-lg ${className}`} />
+        <div className={`animate-pulse bg-n-border/40 rounded-lg ${className}`} />
     );
 }
 
@@ -175,7 +178,7 @@ export function CardSkeleton() {
     return (
         <div className="card p-5 space-y-4">
             <div className="flex items-center gap-3">
-                <Skeleton className="w-12 h-12 rounded-xl" />
+                <Skeleton className="w-12 h-12 rounded-lg" />
                 <div className="flex-1 space-y-2">
                     <Skeleton className="h-5 w-20" />
                     <Skeleton className="h-3 w-14" />
@@ -187,7 +190,7 @@ export function CardSkeleton() {
 
 export function ListSkeleton({ rows = 5 }: { rows?: number }) {
     return (
-        <div className="card divide-y divide-stone-100 dark:divide-zinc-700/50">
+        <div className="card divide-y divide-n-border/50">
             {Array.from({ length: rows }).map((_, i) => (
                 <div key={i} className="p-4 flex items-center gap-4">
                     <Skeleton className="w-10 h-10 rounded-full" />
@@ -195,7 +198,7 @@ export function ListSkeleton({ rows = 5 }: { rows?: number }) {
                         <Skeleton className="h-4 w-3/4" />
                         <Skeleton className="h-3 w-1/2" />
                     </div>
-                    <Skeleton className="h-6 w-16 rounded-full" />
+                    <Skeleton className="h-6 w-16 rounded-lg" />
                 </div>
             ))}
         </div>

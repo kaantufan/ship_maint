@@ -38,6 +38,49 @@ model AdminUser {
   @@map("admin_users")
 }
 
+// ============================================
+// REFRESH TOKEN & SESSION MANAGEMENT
+// ============================================
+
+model RefreshToken {
+  id          String    @id @default(uuid())
+  token       String    @unique
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  companyId   String
+  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+  revokedAt   DateTime?
+  replacedBy  String?
+  userAgent   String?
+  ipAddress   String?
+
+  deviceSession DeviceSession?
+
+  @@index([userId])
+  @@index([token])
+  @@index([companyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+// Login attempt tracking for brute-force protection
+model LoginAttempt {
+  id        String   @id @default(uuid())
+  email     String
+  ipAddress String
+  userAgent String?
+  success   Boolean
+  companyId String?
+  createdAt DateTime @default(now())
+
+  @@index([email, createdAt])
+  @@index([ipAddress, createdAt])
+  @@index([companyId])
+  @@map("login_attempts")
+}
+
 // Platform seviyesi audit log
 model AdminAuditLog {
   id              String   @id @default(uuid())
@@ -121,8 +164,22 @@ model Company {
   suspendedAt           DateTime?
   suspendedReason       String?
 
+  // White-Label Branding
+  primaryColor    String?  @default("#0f766e")  // Ana renk (hex) — default teal-700
+  secondaryColor  String?  @default("#09090b")  // İkincil renk — sidebar bg
+  accentColor     String?  @default("#06B6D4")  // Vurgu rengi — cyan-500 (mavi-turkuaz)
+  loginBgImage    String?  // Login sayfası arka plan görseli key
+  faviconUrl      String?  // Favicon key
+  emailLogoUrl    String?  // Email template logo key
+  appTitle        String?  @default("ShipMaint") // Uygulama başlığı
+  supportEmail    String?  // Destek email
+  supportUrl      String?  // Destek sayfası URL
+
   // Feature flags — JSON objesi: { "customDomain": true, "apiAccess": false }
   features Json @default("{}")
+
+  // Configurable terminology — JSON: { "facility": "Gemi", "system": "Makine Dairesi", ... }
+  terminology Json @default("{}")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -149,6 +206,16 @@ model Company {
   facilityAssignments FacilityAssignment[]
   partAssignments     PartAssignment[]
   workOrderChecklists WorkOrderChecklist[]
+  refreshTokens       RefreshToken[]
+  runningHoursLogs    RunningHoursLog[]
+  billOfMaterials     BillOfMaterial[]
+  certificates          Certificate[]
+  surveys               Survey[]
+  complianceFrameworks   ComplianceFramework[]
+  complianceChecks       ComplianceCheck[]
+  apiKeys                ApiKey[]
+  webhookSubscriptions   WebhookSubscription[]
+  deviceSessions         DeviceSession[]
 
   @@map("companies")
 }
@@ -175,6 +242,7 @@ model TenantDomain {
 model User {
   id           String    @id @default(uuid())
   email        String
+  username     String?
   passwordHash String
   name         String
   role         UserRole  @default(PERSONNEL)
@@ -188,6 +256,25 @@ model User {
   rankId String?
   rank   Rank?   @relation(fields: [rankId], references: [id])
 
+  // 2FA
+  twoFactorSecret  String?
+  twoFactorEnabled Boolean @default(false)
+
+  // Email verification
+  emailVerified          Boolean   @default(false)
+  emailVerificationToken String?
+  emailVerificationExpires DateTime?
+
+  // Password reset
+  passwordResetToken   String?
+  passwordResetExpires DateTime?
+
+  // Onboarding
+  onboardingCompleted Boolean @default(false)
+
+  // Soft delete
+  deletedAt DateTime?
+
   facilityAssignments FacilityAssignment[]
   partAssignments     PartAssignment[]
   maintenanceRecords  MaintenanceRecord[]
@@ -200,8 +287,12 @@ model User {
   createdWorkOrders   WorkOrder[] @relation("CreatedBy")
   completedWorkOrders WorkOrder[] @relation("CompletedBy")
   completedChecklists WorkOrderChecklist[]
+  refreshTokens       RefreshToken[]
+  runningHoursLogs    RunningHoursLog[]
+  deviceSessions      DeviceSession[]
 
   @@unique([email, companyId])
+  @@unique([username, companyId])
   @@index([companyId])
   @@map("users")
 }
@@ -275,6 +366,7 @@ model Facility {
   identifier String?  // IMO numarası veya tesis kodu
   flag       String?
   isActive   Boolean  @default(true)
+  deletedAt  DateTime?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -284,10 +376,13 @@ model Facility {
   facilityTypeId String?
   facilityType   FacilityType? @relation(fields: [facilityTypeId], references: [id])
 
-  systems     System[]
-  assignments FacilityAssignment[]
-  documents   Document[]
-  workOrders  WorkOrder[]
+  systems          System[]
+  assignments      FacilityAssignment[]
+  documents        Document[]
+  workOrders       WorkOrder[]
+  certificates     Certificate[]
+  surveys          Survey[]
+  complianceChecks ComplianceCheck[]
 
   @@unique([identifier, companyId])
   @@index([companyId])
@@ -298,6 +393,7 @@ model System {
   id          String   @id @default(uuid())
   name        String
   description String?
+  deletedAt   DateTime?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -322,6 +418,8 @@ model Part {
   partNumber  String?
   description String?
   criticality CriticalLevel @default(MEDIUM)
+  version     Int           @default(1)
+  deletedAt   DateTime?
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
@@ -336,12 +434,28 @@ model Part {
   lastMaintenanceDate     DateTime?
   nextMaintenanceDate     DateTime?
 
+  // Running Hours (Çalışma Saati) tracking
+  runningHoursEnabled      Boolean @default(false)
+  currentRunningHours      Float   @default(0)
+  maintenanceIntervalHours Float?  // e.g. 500 hours
+  warningHoursBefore       Float   @default(50)
+  lastMaintenanceHours     Float?
+  nextMaintenanceHours     Float?
+
+  // Substitute Part (Muadil Parça) info
+  substitutePartNumber String?
+  substitutePartNote   String?
+
   assignments        PartAssignment[]
   maintenanceRecords MaintenanceRecord[]
   documents          Document[]
   workOrders         WorkOrder[]
+  runningHoursLogs   RunningHoursLog[]
+  billOfMaterials    BillOfMaterial[]
 
   @@index([companyId])
+  @@index([companyId, nextMaintenanceDate])
+  @@index([companyId, systemId])
   @@index([systemId])
   @@map("parts")
 }
@@ -424,8 +538,15 @@ model WorkOrder {
   estimatedHours   Float?
   actualHours      Float?
   notes            String?
+  version          Int               @default(1)
+  deletedAt        DateTime?
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
+
+  // Wait Reason (Bekleme Nedeni) tracking
+  waitReasonCode   String?   // WAITING_PART, WAITING_CUSTOMER_APPROVAL, WAITING_EXTERNAL_SERVICE, WAITING_CAPACITY, WAITING_OTHER
+  waitReasonNote   String?
+  waitingSince     DateTime?
 
   facilityId String?
   facility   Facility? @relation(fields: [facilityId], references: [id])
@@ -456,7 +577,7 @@ model WorkOrder {
   documents      Document[]           @relation("WorkOrderDocuments")
 
   @@unique([workOrderNumber, companyId])
-  @@index([companyId, status])
+  @@index([companyId, status, dueDate])
   @@index([assignedToId])
   @@index([dueDate])
   @@map("work_orders")
@@ -491,6 +612,7 @@ model MaintenanceRecord {
   notes           String?
   status          MaintenanceStatus @default(PENDING)
   reviewComment   String?
+  runningHoursReading Float?        // Equipment counter reading at time of maintenance
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
 
@@ -516,8 +638,34 @@ model MaintenanceRecord {
   workOrder      WorkOrder?
 
   @@index([companyId])
+  @@index([companyId, status, createdAt])
   @@index([partId])
   @@map("maintenance_records")
+}
+
+// ============================================
+// ÇALIŞMA SAATİ KAYITLARI (Running Hours Log)
+// ============================================
+
+model RunningHoursLog {
+  id         String   @id @default(uuid())
+  reading    Float    // Current counter reading
+  notes      String?
+  recordedAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  partId String
+  part   Part @relation(fields: [partId], references: [id], onDelete: Cascade)
+
+  recordedById String
+  recordedBy   User @relation(fields: [recordedById], references: [id])
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  @@index([partId, recordedAt])
+  @@index([companyId])
+  @@map("running_hours_logs")
 }
 
 // ============================================
@@ -533,6 +681,8 @@ model InventoryItem {
   currentStock Int      @default(0)
   minimumStock Int      @default(0)
   location     String?
+  version      Int      @default(1)
+  deletedAt    DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -542,10 +692,34 @@ model InventoryItem {
   supplierId String?
   supplier   Supplier? @relation(fields: [supplierId], references: [id])
 
-  stockMovements StockMovement[]
+  stockMovements    StockMovement[]
+  billOfMaterials    BillOfMaterial[]
 
   @@index([companyId])
   @@map("inventory_items")
+}
+
+// ============================================
+// MALZEME LİSTESİ (Bill of Materials)
+// ============================================
+
+model BillOfMaterial {
+  id        String   @id @default(uuid())
+  quantity  Int      @default(1)
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  partId          String
+  part            Part          @relation(fields: [partId], references: [id], onDelete: Cascade)
+  inventoryItemId String
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  companyId       String
+  company         Company       @relation(fields: [companyId], references: [id])
+
+  @@unique([partId, inventoryItemId])
+  @@index([companyId])
+  @@map("bill_of_materials")
 }
 
 enum StockMovementType {
@@ -580,6 +754,8 @@ model StockMovement {
   company   Company @relation(fields: [companyId], references: [id])
 
   @@index([companyId])
+  @@index([companyId, createdAt])
+  @@index([companyId, inventoryItemId, createdAt])
   @@map("stock_movements")
 }
 
@@ -590,6 +766,7 @@ model Supplier {
   email       String?
   phone       String?
   address     String?
+  deletedAt   DateTime?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -688,6 +865,202 @@ model DocumentTemplate {
 }
 
 // ============================================
+// SERTİFİKA & SÖRVEY YÖNETİMİ
+// ============================================
+
+enum CertificateStatus {
+  ACTIVE
+  EXPIRING_SOON
+  EXPIRED
+  RENEWED
+  SUSPENDED
+}
+
+enum ClassSociety {
+  DNV
+  LLOYDS_REGISTER
+  BUREAU_VERITAS
+  ABS
+  NIPPON_KAIJI
+  CCS
+  RINA
+  KOREAN_REGISTER
+  INDIAN_REGISTER
+  TURKISH_LLOYD
+  OTHER
+}
+
+enum SurveyStatus {
+  SCHEDULED
+  DUE_SOON
+  OVERDUE
+  IN_PROGRESS
+  COMPLETED
+  POSTPONED
+}
+
+enum SurveyType {
+  ANNUAL
+  INTERMEDIATE
+  SPECIAL
+  TAIL_SHAFT
+  BOILER
+  SAFETY_EQUIPMENT
+  SAFETY_RADIO
+  SAFETY_CONSTRUCTION
+  LOAD_LINE
+  IOPP
+  ISPP
+  IAPP
+  CAS
+  CONTINUOUS
+  BOTTOM
+  OTHER
+}
+
+model Certificate {
+  id              String            @id @default(uuid())
+  name            String
+  certificateNo   String?
+  category        String            @default("statutory") // statutory, class, flag_state, p_and_i
+  issuedBy        String
+  classSociety    ClassSociety?
+  issuedDate      DateTime
+  expiryDate      DateTime
+  lastEndorsement DateTime?
+  nextEndorsement DateTime?
+  status          CertificateStatus @default(ACTIVE)
+  documentUrl     String?
+  notes           String?
+  metadata        Json?
+
+  facilityId String
+  facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([companyId])
+  @@index([facilityId])
+  @@index([expiryDate])
+  @@index([status])
+  @@map("certificates")
+}
+
+model Survey {
+  id             String       @id @default(uuid())
+  surveyType     SurveyType
+  description    String?
+  classSociety   ClassSociety
+  surveyorName   String?
+  surveyorEmail  String?
+  dueDate        DateTime
+  windowStart    DateTime?
+  windowEnd      DateTime?
+  completedDate  DateTime?
+  findings       String?
+  conditions     String?
+  status         SurveyStatus @default(SCHEDULED)
+  documentUrl    String?
+  estimatedCost  Decimal?     @db.Decimal(12, 2)
+  actualCost     Decimal?     @db.Decimal(12, 2)
+  notes          String?
+  metadata       Json?
+
+  facilityId String
+  facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([companyId])
+  @@index([facilityId])
+  @@index([dueDate])
+  @@index([status])
+  @@map("surveys")
+}
+
+// ============================================
+// ISM/SOLAS COMPLIANCE (Uyumluluk Takibi)
+// ============================================
+
+model ComplianceFramework {
+  id          String  @id @default(uuid())
+  code        String  // "ISM", "SOLAS", "MARPOL", "MLC"
+  version     String  // "2018 Rev", "Chapter II-1"
+  description String
+  isActive    Boolean @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  sections ComplianceSection[]
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, code, version])
+  @@index([companyId])
+  @@map("compliance_frameworks")
+}
+
+model ComplianceSection {
+  id          String  @id @default(uuid())
+  sectionNo   String  // "1.2.3", "II-1/Reg.3-1"
+  title       String  // "Safety and Environmental Protection Policy"
+  description String?
+  sortOrder   Int     @default(0)
+  parentId    String?
+  parent      ComplianceSection?  @relation("SectionHierarchy", fields: [parentId], references: [id])
+  children    ComplianceSection[] @relation("SectionHierarchy")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  frameworkId String
+  framework   ComplianceFramework @relation(fields: [frameworkId], references: [id], onDelete: Cascade)
+
+  checks ComplianceCheck[]
+
+  @@index([frameworkId])
+  @@map("compliance_sections")
+}
+
+model ComplianceCheck {
+  id             String    @id @default(uuid())
+  requirement    String    // "Company must establish a safety management system"
+  evidence       String?   // "SMS Manual uploaded", "Drill records for last 12 months"
+  status         String    @default("not_assessed") // not_assessed, compliant, non_compliant, partially_compliant, not_applicable
+  assessedDate   DateTime?
+  assessedBy     String?
+  nextReviewDate DateTime?
+  documentUrl    String?   // Evidence document URL
+  notes          String?
+  priority       String    @default("medium") // critical, high, medium, low
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  sectionId String
+  section   ComplianceSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  facilityId String
+  facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  @@index([companyId])
+  @@index([facilityId])
+  @@index([status])
+  @@index([sectionId])
+  @@map("compliance_checks")
+}
+
+// ============================================
 // BİLDİRİM SİSTEMİ
 // ============================================
 
@@ -696,6 +1069,12 @@ enum NotificationType {
   MAINTENANCE_OVERDUE
   MAINTENANCE_APPROVED
   MAINTENANCE_REJECTED
+  RUNNING_HOURS_DUE
+  RUNNING_HOURS_OVERDUE
+  CERTIFICATE_EXPIRING
+  CERTIFICATE_EXPIRED
+  SURVEY_DUE
+  SURVEY_OVERDUE
   LOW_STOCK
   SYSTEM_ALERT
   WORK_ORDER_ASSIGNED
@@ -721,6 +1100,7 @@ model Notification {
   @@index([userId, isRead])
   @@index([createdAt])
   @@index([companyId])
+  @@index([companyId, userId, isRead, createdAt])
   @@map("notifications")
 }
 
@@ -747,6 +1127,7 @@ model ActivityLog {
   entityId    String?
   description String
   metadata    Json?
+  ipAddress   String?
   createdAt   DateTime  @default(now())
 
   userId String
@@ -758,4 +1139,85 @@ model ActivityLog {
   @@index([companyId])
   @@index([userId])
   @@map("activity_logs")
+}
+
+// ============================================
+// DEVICE SESSION — Multi-device tracking
+// ============================================
+
+model DeviceSession {
+  id            String   @id @default(uuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  companyId     String
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  deviceName    String   // e.g. "Chrome on Windows"
+  deviceType    String   // browser, mobile, tablet, desktop
+  browser       String?
+  os            String?
+  ipAddress     String
+  lastIpAddress String
+  userAgent     String
+  lastActiveAt  DateTime @default(now())
+  createdAt     DateTime @default(now())
+  isActive      Boolean  @default(true)
+
+  // Optional link to current refresh token
+  refreshTokenId String?  @unique
+  refreshToken   RefreshToken? @relation(fields: [refreshTokenId], references: [id], onDelete: SetNull)
+
+  // Deletion confirmation
+  deleteConfirmToken   String?
+  deleteConfirmExpires DateTime?
+
+  @@index([userId, isActive])
+  @@index([companyId])
+  @@map("device_sessions")
+}
+
+// ============================================
+// API Key — enterprise public API authentication
+// ============================================
+model ApiKey {
+  id          String    @id @default(uuid())
+  name        String    // "ERP Integration", "BI Dashboard"
+  keyHash     String    @unique // bcrypt hash of actual key
+  prefix      String    // First 8 chars for identification: "gemi_abc1..."
+  permissions Json      // ["read:maintenance", "write:work-orders"]
+  lastUsedAt  DateTime?
+  expiresAt   DateTime?
+  isActive    Boolean   @default(true)
+  rateLimit   Int       @default(1000) // requests per hour
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([companyId])
+  @@index([prefix])
+  @@map("api_keys")
+}
+
+// ============================================
+// Webhook Subscription — event-driven integrations
+// ============================================
+model WebhookSubscription {
+  id        String  @id @default(uuid())
+  url       String  // https://customer-erp.com/webhook
+  events    Json    // ["maintenance.created", "work-order.completed"]
+  secret    String  // HMAC-SHA256 signing secret
+  isActive  Boolean @default(true)
+  failCount Int     @default(0) // Consecutive failures, auto-disable at 5
+  lastError String?
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([companyId])
+  @@map("webhook_subscriptions")
 }

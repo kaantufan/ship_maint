@@ -56,14 +56,20 @@ export const authenticate = async (
     next: NextFunction
 ): Promise<void> => {
     try {
-        const authHeader = req.headers.authorization;
+        // Try cookie first, then Authorization header (for API clients)
+        let token = req.cookies?.access_token;
+        
+        if (!token) {
+            const authHeader = req.headers.authorization;
+            if (authHeader && authHeader.startsWith('Bearer ')) {
+                token = authHeader.substring(7);
+            }
+        }
 
-        if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        if (!token) {
             res.status(401).json({ success: false, error: 'No token provided' });
             return;
         }
-
-        const token = authHeader.substring(7);
         const decoded = jwt.verify(token, config.jwtSecret) as JwtPayload;
 
         // Reject admin tokens in regular user middleware

@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
-import { prisma } from '../config/database';
-import { authenticate, authorize, validateFacilityCreate, validateFacilityUpdate } from '../middleware';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import { authenticate, authorize, validateFacilityCreate, validateFacilityUpdate, checkFacilityLimit } from '../middleware';
 import { UserRole } from '@prisma/client';
+import logger from '../config/logger';
 
 const router = Router();
 
@@ -10,10 +11,9 @@ const router = Router();
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
 
-        let whereClause: any = {
-            companyId: user.companyId
-        };
+        let whereClause: any = { deletedAt: null };
 
         // Personnel only see assigned facilities
         if (user.role === UserRole.PERSONNEL) {
@@ -22,7 +22,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             };
         }
 
-        const facilities = await prisma.facility.findMany({
+        const facilities = await db.facility.findMany({
             where: whereClause,
             include: {
                 facilityType: {
@@ -40,7 +40,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         res.json({ success: true, data: facilities });
     } catch (error) {
-        console.error('Error fetching facilities:', error);
+        logger.error('Error fetching facilities', { error });
         res.status(500).json({ success: false, error: 'Failed to fetch facilities' });
     }
 });
@@ -49,17 +49,17 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 router.get('/:id', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
 
-        const facility = await prisma.facility.findFirst({
-            where: {
-                id: req.params.id,
-                companyId: user.companyId
-            },
+        const facility = await db.facility.findFirst({
+            where: { id: req.params.id, deletedAt: null },
             include: {
                 facilityType: true,
                 systems: {
+                    where: { deletedAt: null },
                     include: {
                         parts: {
+                            where: { deletedAt: null },
                             select: {
                                 id: true,
                                 name: true,
@@ -82,12 +82,10 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 
         // Personnel must be assigned to this facility
         if (user.role === UserRole.PERSONNEL) {
-            const hasAccess = await prisma.facilityAssignment.findUnique({
+            const hasAccess = await db.facilityAssignment.findFirst({
                 where: {
-                    userId_facilityId: {
-                        userId: user.id,
-                        facilityId: facility.id
-                    }
+                    userId: user.id,
+                    facilityId: facility.id
                 }
             });
             if (!hasAccess) {
@@ -106,6 +104,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 router.post('/',
     authenticate,
     authorize(UserRole.SYSTEM_ADMIN),
+    checkFacilityLimit,
     validateFacilityCreate,
     async (req: Request, res: Response) => {
         try {
@@ -115,15 +114,16 @@ router.post('/',
                 return;
             }
 
+            const db = getTenantPrisma(req.user!.companyId);
             const { name, identifier, flag, facilityTypeId } = req.body;
 
-            const facility = await prisma.facility.create({
+            const facility = await db.facility.create({
                 data: {
                     name,
-                    identifier,
-                    flag,
-                    facilityTypeId,
-                    companyId: req.user!.companyId
+                    identifier: identifier?.trim() || null,
+                    flag: flag?.trim() || null,
+                    facilityTypeId: facilityTypeId || null,
+                    companyId: req.user!.companyId,
                 },
                 include: {
                     facilityType: true
@@ -136,7 +136,7 @@ router.post('/',
                 res.status(400).json({ success: false, error: 'Identifier already exists' });
                 return;
             }
-            console.error('Error creating facility:', error);
+            logger.error('Error creating facility', { error });
             res.status(500).json({ success: false, error: 'Failed to create facility' });
         }
     }
@@ -155,8 +155,10 @@ router.put('/:id',
                 return;
             }
 
-            const existing = await prisma.facility.findFirst({
-                where: { id: req.params.id, companyId: req.user!.companyId }
+            const db = getTenantPrisma(req.user!.companyId);
+
+            const existing = await db.facility.findFirst({
+                where: { id: req.params.id, deletedAt: null }
             });
             if (!existing) {
                 res.status(404).json({ success: false, error: 'Facility not found' });
@@ -165,9 +167,15 @@ router.put('/:id',
 
             const { name, identifier, flag, facilityTypeId, isActive } = req.body;
 
-            const facility = await prisma.facility.update({
+            const facility = await db.facility.update({
                 where: { id: req.params.id },
-                data: { name, identifier, flag, facilityTypeId, isActive },
+                data: {
+                    name,
+                    identifier: identifier !== undefined ? (identifier?.trim() || null) : undefined,
+                    flag: flag !== undefined ? (flag?.trim() || null) : undefined,
+                    facilityTypeId: facilityTypeId !== undefined ? (facilityTypeId || null) : undefined,
+                    isActive,
+                },
                 include: { facilityType: true }
             });
 
@@ -182,26 +190,40 @@ router.put('/:id',
     }
 );
 
-// Delete facility (admin only, company-scoped)
+// Delete facility (admin only, company-scoped) — soft delete
 router.delete('/:id',
     authenticate,
     authorize(UserRole.SYSTEM_ADMIN),
     async (req: Request, res: Response) => {
         try {
-            const existing = await prisma.facility.findFirst({
-                where: { id: req.params.id, companyId: req.user!.companyId }
+            const db = getTenantPrisma(req.user!.companyId);
+
+            const existing = await db.facility.findFirst({
+                where: { id: req.params.id, deletedAt: null },
+                include: {
+                    _count: { select: { systems: true } }
+                }
             });
             if (!existing) {
                 res.status(404).json({ success: false, error: 'Facility not found' });
                 return;
             }
 
-            await prisma.facility.delete({
-                where: { id: req.params.id }
+            // Warn about cascading impact
+            if (existing._count.systems > 0) {
+                const systemCount = existing._count.systems;
+                logger.warn(`Soft-deleting facility ${existing.id} with ${systemCount} systems`);
+            }
+
+            // Soft delete instead of hard delete
+            await db.facility.update({
+                where: { id: req.params.id },
+                data: { deletedAt: new Date() }
             });
 
             res.json({ success: true, message: 'Facility deleted successfully' });
         } catch (error) {
+            logger.error('Error deleting facility', { error });
             res.status(500).json({ success: false, error: 'Failed to delete facility' });
         }
     }

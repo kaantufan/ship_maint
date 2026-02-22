@@ -1,0 +1,1061 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { Request, Response } from 'express';
+
+// ─── Mocks ────────────────────────────────────────────────────────────
+vi.mock('../config/tenantPrisma', () => ({
+    getTenantPrisma: vi.fn(),
+}));
+vi.mock('../config/logger', () => ({
+    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
+vi.mock('../middleware', () => ({
+    authenticate: (_req: any, _res: any, next: any) => next(),
+    authorize: () => (_req: any, _res: any, next: any) => next(),
+    hasPermission: (..._perms: string[]) => (_req: any, _res: any, next: any) => next(),
+    validateWorkOrderCreate: [],
+    validateWorkOrderUpdate: [],
+    validateWorkOrderStatusChange: [],
+    validateChecklistItem: [],
+    validateWorkOrderComplete: [],
+    validateWorkOrderAssign: [],
+    validateWaitingReason: [],
+    validateRepeatCheck: [],
+}));
+// Create a chainable mock that is also a valid Express middleware (callable)
+function createValidatorChain(): any {
+    const fn: any = (_req: any, _res: any, next: any) => next();
+    fn.trim = () => createValidatorChain();
+    fn.isLength = () => createValidatorChain();
+    fn.isEmail = () => createValidatorChain();
+    fn.normalizeEmail = () => createValidatorChain();
+    fn.optional = () => createValidatorChain();
+    fn.isUUID = () => createValidatorChain();
+    fn.isArray = () => createValidatorChain();
+    fn.isBoolean = () => createValidatorChain();
+    fn.isInt = () => createValidatorChain();
+    fn.isIn = () => createValidatorChain();
+    fn.isFloat = () => createValidatorChain();
+    fn.isISO8601 = () => createValidatorChain();
+    fn.isString = () => createValidatorChain();
+    fn.notEmpty = () => createValidatorChain();
+    fn.toInt = () => createValidatorChain();
+    fn.toFloat = () => createValidatorChain();
+    fn.withMessage = () => createValidatorChain();
+    fn.custom = () => createValidatorChain();
+    fn.run = vi.fn();
+    return fn;
+}
+
+vi.mock('express-validator', () => ({
+    validationResult: vi.fn(),
+    body: () => createValidatorChain(),
+    query: () => createValidatorChain(),
+    param: () => createValidatorChain(),
+}));
+
+vi.mock('../services/workOrderService', () => {
+    const _OptimisticLockError = class extends Error {
+        constructor(m = 'Record was modified by another user.') { super(m); this.name = 'OptimisticLockError'; }
+    };
+    const _InvalidStatusTransitionError = class extends Error {
+        constructor(m = 'Invalid transition') { super(m); this.name = 'InvalidStatusTransitionError'; }
+    };
+    const _BusinessRuleError = class extends Error {
+        constructor(m: string) { super(m); this.name = 'BusinessRuleError'; }
+    };
+    return {
+        createWorkOrder: vi.fn(),
+        updateWorkOrder: vi.fn(),
+        changeWorkOrderStatus: vi.fn(),
+        completeWorkOrder: vi.fn(),
+        assignWorkOrder: vi.fn(),
+        getWorkOrderStats: vi.fn(),
+        updateWaitingReason: vi.fn(),
+        findRepeatIssueAlert: vi.fn(),
+        getTechnicianSuggestions: vi.fn(),
+        OptimisticLockError: _OptimisticLockError,
+        InvalidStatusTransitionError: _InvalidStatusTransitionError,
+        BusinessRuleError: _BusinessRuleError,
+    };
+});
+
+import { getTenantPrisma } from '../config/tenantPrisma';
+import { validationResult } from 'express-validator';
+import {
+    createWorkOrder,
+    updateWorkOrder,
+    changeWorkOrderStatus,
+    completeWorkOrder,
+    assignWorkOrder,
+    getWorkOrderStats,
+    updateWaitingReason,
+    findRepeatIssueAlert,
+    getTechnicianSuggestions,
+    OptimisticLockError,
+    InvalidStatusTransitionError,
+    BusinessRuleError,
+} from '../services/workOrderService';
+import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
+import { createMockPrisma } from '../__tests__/helpers/mockPrisma';
+import { buildWorkOrder, buildFacility } from '../__tests__/helpers/factories';
+
+// ─── Router import and handler extraction ─────────────────────────────
+import router from './workOrders';
+
+function getRouteHandler(r: any, method: string, path: string) {
+    for (const layer of r.stack) {
+        if (layer.route && layer.route.path === path && layer.route.methods[method]) {
+            const stack = layer.route.stack;
+            return stack[stack.length - 1].handle;
+        }
+    }
+    throw new Error(`Route ${method} ${path} not found`);
+}
+
+// ─── Shared state ─────────────────────────────────────────────────────
+let mockPrisma: ReturnType<typeof createMockPrisma>;
+
+function validRequest() {
+    (validationResult as any).mockReturnValue({ isEmpty: () => true, array: () => [] });
+}
+
+function invalidRequest(errors: any[] = [{ msg: 'Invalid', path: 'title' }]) {
+    (validationResult as any).mockReturnValue({ isEmpty: () => false, array: () => errors });
+}
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    mockPrisma = createMockPrisma();
+    (getTenantPrisma as any).mockReturnValue(mockPrisma);
+    validRequest();
+});
+
+// =====================================================================
+// GET / - List work orders
+// =====================================================================
+describe('GET / - list work orders', () => {
+    const handler = getRouteHandler(router, 'get', '/');
+
+    it('should return paginated work orders for admin', async () => {
+        const workOrders = [buildWorkOrder(), buildWorkOrder()];
+        mockPrisma.workOrder.findMany.mockResolvedValue(workOrders);
+        mockPrisma.workOrder.count.mockResolvedValue(2);
+
+        const req = createMockReq({ user: createMockUser(), query: {} });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.success).toBe(true);
+        expect(res.body.data).toHaveLength(2);
+        expect(res.body.pagination).toBeDefined();
+        expect(res.body.pagination.total).toBe(2);
+    });
+
+    it('should apply filter for PERSONNEL role users', async () => {
+        mockPrisma.workOrder.findMany.mockResolvedValue([]);
+        mockPrisma.workOrder.count.mockResolvedValue(0);
+
+        const personnelUser = createMockPersonnel();
+        const req = createMockReq({ user: personnelUser, query: {} });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        const callArgs = mockPrisma.workOrder.findMany.mock.calls[0][0];
+        // Personnel should get an OR filter: assigned to them or in their facilities
+        expect(callArgs.where.OR).toBeDefined();
+        expect(callArgs.where.OR).toEqual([
+            { assignedToId: personnelUser.id },
+            { facility: { assignments: { some: { userId: personnelUser.id } } } },
+        ]);
+    });
+
+    it('should apply query filters (status, priority, facilityId)', async () => {
+        mockPrisma.workOrder.findMany.mockResolvedValue([]);
+        mockPrisma.workOrder.count.mockResolvedValue(0);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            query: { status: 'OPEN', priority: 'HIGH', facilityId: 'f1' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        const callArgs = mockPrisma.workOrder.findMany.mock.calls[0][0];
+        expect(callArgs.where.status).toBe('OPEN');
+        expect(callArgs.where.priority).toBe('HIGH');
+        expect(callArgs.where.facilityId).toBe('f1');
+    });
+
+    it('should apply search filter to title, workOrderNumber, and description', async () => {
+        mockPrisma.workOrder.findMany.mockResolvedValue([]);
+        mockPrisma.workOrder.count.mockResolvedValue(0);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            query: { search: 'engine' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        const callArgs = mockPrisma.workOrder.findMany.mock.calls[0][0];
+        expect(callArgs.where.OR).toBeDefined();
+        expect(callArgs.where.OR).toHaveLength(3);
+    });
+
+    it('should combine search and personnel filter using AND', async () => {
+        mockPrisma.workOrder.findMany.mockResolvedValue([]);
+        mockPrisma.workOrder.count.mockResolvedValue(0);
+
+        const personnelUser = createMockPersonnel();
+        const req = createMockReq({
+            user: personnelUser,
+            query: { search: 'pump' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        const callArgs = mockPrisma.workOrder.findMany.mock.calls[0][0];
+        expect(callArgs.where.AND).toBeDefined();
+        expect(callArgs.where.AND).toHaveLength(2);
+    });
+
+    it('should handle pagination parameters', async () => {
+        mockPrisma.workOrder.findMany.mockResolvedValue([]);
+        mockPrisma.workOrder.count.mockResolvedValue(50);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            query: { page: '3', limit: '10' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        const callArgs = mockPrisma.workOrder.findMany.mock.calls[0][0];
+        expect(callArgs.skip).toBe(20); // (3-1) * 10
+        expect(callArgs.take).toBe(10);
+        expect(res.body.pagination.page).toBe(3);
+        expect(res.body.pagination.pages).toBe(5);
+    });
+
+    it('should return 500 when database throws', async () => {
+        mockPrisma.workOrder.findMany.mockRejectedValue(new Error('DB error'));
+
+        const req = createMockReq({ user: createMockUser(), query: {} });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error).toBe('Failed to fetch work orders');
+    });
+});
+
+// =====================================================================
+// GET /:id - Get single work order
+// =====================================================================
+describe('GET /:id - get work order detail', () => {
+    const handler = getRouteHandler(router, 'get', '/:id');
+
+    it('should return work order with full details', async () => {
+        const wo = buildWorkOrder({
+            id: 'wo-1',
+            checklist: [],
+            documents: [],
+            stockMovements: [],
+        });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+
+        const req = createMockReq({ user: createMockUser(), params: { id: 'wo-1' } });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.success).toBe(true);
+        expect(res.body.data).toEqual(wo);
+    });
+
+    it('should return 404 when work order not found', async () => {
+        mockPrisma.workOrder.findFirst.mockResolvedValue(null);
+
+        const req = createMockReq({ user: createMockUser(), params: { id: 'non-existent' } });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error).toBe('Work order not found');
+    });
+
+    it('should return 500 when database throws', async () => {
+        mockPrisma.workOrder.findFirst.mockRejectedValue(new Error('DB error'));
+
+        const req = createMockReq({ user: createMockUser(), params: { id: 'wo-1' } });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error).toBe('Failed to fetch work order');
+    });
+});
+
+// =====================================================================
+// POST / - Create work order
+// =====================================================================
+describe('POST / - create work order', () => {
+    const handler = getRouteHandler(router, 'post', '/');
+
+    it('should create a work order successfully', async () => {
+        const wo = buildWorkOrder({ id: 'new-wo', title: 'Fix pump' });
+        (createWorkOrder as any).mockResolvedValue(wo);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            body: { title: 'Fix pump', facilityId: 'f1' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(201);
+        expect(res.body.success).toBe(true);
+        expect(res.body.data).toEqual(wo);
+        expect(createWorkOrder).toHaveBeenCalledTimes(1);
+    });
+
+    it('should return 400 when validation fails', async () => {
+        invalidRequest([{ msg: 'title required', path: 'title' }]);
+
+        const req = createMockReq({ user: createMockUser(), body: {} });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error).toBe('Validation failed');
+    });
+
+    it('should check for repeat issues on corrective orders', async () => {
+        const wo = buildWorkOrder({ id: 'wo-1', type: 'CORRECTIVE' });
+        (createWorkOrder as any).mockResolvedValue(wo);
+        (findRepeatIssueAlert as any).mockResolvedValue({ isRepeat: true, count: 3 });
+
+        const req = createMockReq({
+            user: createMockUser(),
+            body: { title: 'Fix pump', partId: 'p1', type: 'CORRECTIVE' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(201);
+        expect(res.body.repeatIssueAlert).toEqual({ isRepeat: true, count: 3 });
+    });
+
+    it('should handle OptimisticLockError from service', async () => {
+        (createWorkOrder as any).mockRejectedValue(new OptimisticLockError());
+
+        const req = createMockReq({
+            user: createMockUser(),
+            body: { title: 'Fix pump' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(409);
+    });
+
+    it('should handle InvalidStatusTransitionError from service', async () => {
+        (createWorkOrder as any).mockRejectedValue(new InvalidStatusTransitionError());
+
+        const req = createMockReq({
+            user: createMockUser(),
+            body: { title: 'Fix pump' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+    });
+
+    it('should handle BusinessRuleError with "not found" message as 404', async () => {
+        (createWorkOrder as any).mockRejectedValue(new BusinessRuleError('Work order not found'));
+
+        const req = createMockReq({
+            user: createMockUser(),
+            body: { title: 'Fix pump' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(404);
+    });
+
+    it('should handle BusinessRuleError with "Cannot" message as 400', async () => {
+        (createWorkOrder as any).mockRejectedValue(new BusinessRuleError('Cannot assign to inactive user'));
+
+        const req = createMockReq({
+            user: createMockUser(),
+            body: { title: 'Fix pump' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+    });
+
+    it('should handle generic errors as 500', async () => {
+        (createWorkOrder as any).mockRejectedValue(new Error('Unexpected'));
+
+        const req = createMockReq({
+            user: createMockUser(),
+            body: { title: 'Fix pump' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error).toBe('Failed to create work order');
+    });
+});
+
+// =====================================================================
+// PUT /:id - Update work order
+// =====================================================================
+describe('PUT /:id - update work order', () => {
+    const handler = getRouteHandler(router, 'put', '/:id');
+
+    it('should update work order successfully', async () => {
+        const updated = buildWorkOrder({ id: 'wo-1', title: 'Updated' });
+        (updateWorkOrder as any).mockResolvedValue(updated);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: { title: 'Updated', version: 0 },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data).toEqual(updated);
+    });
+
+    it('should return 400 on validation failure', async () => {
+        invalidRequest();
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: {},
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+    });
+
+    it('should handle OptimisticLockError as 409', async () => {
+        (updateWorkOrder as any).mockRejectedValue(new OptimisticLockError());
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: { title: 'Updated', version: 0 },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(409);
+    });
+});
+
+// =====================================================================
+// PATCH /:id/status - Change work order status
+// =====================================================================
+describe('PATCH /:id/status - change status', () => {
+    const handler = getRouteHandler(router, 'patch', '/:id/status');
+
+    it('should change status successfully', async () => {
+        const updated = buildWorkOrder({ id: 'wo-1', status: 'OPEN' });
+        (changeWorkOrderStatus as any).mockResolvedValue(updated);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: { status: 'OPEN', version: 0 },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data.status).toBe('OPEN');
+        expect(changeWorkOrderStatus).toHaveBeenCalledWith(
+            mockPrisma, 'wo-1', 'OPEN', 0, expect.any(Object),
+        );
+    });
+
+    it('should return 400 on validation failure', async () => {
+        invalidRequest([{ msg: 'status required', path: 'status' }]);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: {},
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+    });
+
+    it('should handle InvalidStatusTransitionError as 400', async () => {
+        (changeWorkOrderStatus as any).mockRejectedValue(new InvalidStatusTransitionError());
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: { status: 'COMPLETED', version: 0 },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+    });
+
+    it('should default version to 0 when not provided', async () => {
+        const updated = buildWorkOrder({ id: 'wo-1', status: 'OPEN' });
+        (changeWorkOrderStatus as any).mockResolvedValue(updated);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: { status: 'OPEN' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(changeWorkOrderStatus).toHaveBeenCalledWith(
+            mockPrisma, 'wo-1', 'OPEN', 0, expect.any(Object),
+        );
+    });
+});
+
+// =====================================================================
+// POST /:id/complete - Complete work order
+// =====================================================================
+describe('POST /:id/complete - complete work order', () => {
+    const handler = getRouteHandler(router, 'post', '/:id/complete');
+
+    it('should complete work order successfully', async () => {
+        const completed = buildWorkOrder({ id: 'wo-1', status: 'COMPLETED' });
+        (completeWorkOrder as any).mockResolvedValue(completed);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: { workDescription: 'Replaced pump', actualHours: 3, version: 1 },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data.status).toBe('COMPLETED');
+        expect(completeWorkOrder).toHaveBeenCalledWith(
+            mockPrisma, 'wo-1', req.body, expect.any(Object),
+        );
+    });
+
+    it('should handle BusinessRuleError as appropriate status', async () => {
+        (completeWorkOrder as any).mockRejectedValue(
+            new BusinessRuleError('Cannot complete: checklist items incomplete'),
+        );
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: { version: 1 },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+    });
+});
+
+// =====================================================================
+// PATCH /:id/assign - Assign work order
+// =====================================================================
+describe('PATCH /:id/assign - assign work order', () => {
+    const handler = getRouteHandler(router, 'patch', '/:id/assign');
+
+    it('should assign technician successfully', async () => {
+        const assigned = buildWorkOrder({ id: 'wo-1', assignedToId: 'tech-1' });
+        (assignWorkOrder as any).mockResolvedValue(assigned);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: { assignedToId: 'tech-1', version: 0 },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data.assignedToId).toBe('tech-1');
+        expect(assignWorkOrder).toHaveBeenCalledWith(
+            mockPrisma, 'wo-1', 'tech-1', 0, expect.any(Object),
+        );
+    });
+
+    it('should handle service error during assignment', async () => {
+        (assignWorkOrder as any).mockRejectedValue(new Error('DB failure'));
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: { assignedToId: 'tech-1', version: 0 },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error).toBe('Failed to assign work order');
+    });
+});
+
+// =====================================================================
+// PATCH /:id/waiting-reason - Set/clear waiting reason
+// =====================================================================
+describe('PATCH /:id/waiting-reason - set waiting reason', () => {
+    const handler = getRouteHandler(router, 'patch', '/:id/waiting-reason');
+
+    it('should set waiting reason when user is assignee', async () => {
+        const wo = buildWorkOrder({ id: 'wo-1', assignedToId: 'user-1' });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+        (updateWaitingReason as any).mockResolvedValue({ ...wo, waitingReason: 'PARTS' });
+
+        const req = createMockReq({
+            user: createMockUser({ id: 'user-1' }),
+            params: { id: 'wo-1' },
+            body: { waitingReason: 'PARTS' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.success).toBe(true);
+    });
+
+    it('should set waiting reason when user is admin', async () => {
+        const wo = buildWorkOrder({ id: 'wo-1', assignedToId: 'other-user' });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+        (updateWaitingReason as any).mockResolvedValue({ ...wo, waitingReason: 'APPROVAL' });
+
+        const req = createMockReq({
+            user: createMockUser({ id: 'admin-1', role: 'SYSTEM_ADMIN' as any }),
+            params: { id: 'wo-1' },
+            body: { waitingReason: 'APPROVAL' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+    });
+
+    it('should return 403 when non-assignee personnel tries to set waiting reason', async () => {
+        const wo = buildWorkOrder({ id: 'wo-1', assignedToId: 'other-user' });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+
+        const req = createMockReq({
+            user: createMockPersonnel({ id: 'not-assignee' }),
+            params: { id: 'wo-1' },
+            body: { waitingReason: 'PARTS' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error).toBe('Only assignee or admin can set waiting reason');
+    });
+
+    it('should return 404 when work order not found', async () => {
+        mockPrisma.workOrder.findFirst.mockResolvedValue(null);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'non-existent' },
+            body: { waitingReason: 'PARTS' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error).toBe('Work order not found');
+    });
+
+    it('should return 400 when validation fails', async () => {
+        invalidRequest([{ msg: 'waitingReason invalid', path: 'waitingReason' }]);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: {},
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+    });
+});
+
+// =====================================================================
+// POST /:id/checklist - Add checklist item
+// =====================================================================
+describe('POST /:id/checklist - add checklist item', () => {
+    const handler = getRouteHandler(router, 'post', '/:id/checklist');
+
+    it('should add checklist item successfully', async () => {
+        const wo = buildWorkOrder({ id: 'wo-1' });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+        mockPrisma.workOrderChecklist.findFirst.mockResolvedValue({ sortOrder: 3 });
+        const newItem = { id: 'cl-1', description: 'Check valve', sortOrder: 4, isCompleted: false };
+        mockPrisma.workOrderChecklist.create.mockResolvedValue(newItem);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: { description: 'Check valve' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(201);
+        expect(res.body.data).toEqual(newItem);
+    });
+
+    it('should start sort order at 1 when no existing items', async () => {
+        const wo = buildWorkOrder({ id: 'wo-1' });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+        mockPrisma.workOrderChecklist.findFirst.mockResolvedValue(null);
+        mockPrisma.workOrderChecklist.create.mockResolvedValue({ id: 'cl-1', sortOrder: 1 });
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: { description: 'First item' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        const createArgs = mockPrisma.workOrderChecklist.create.mock.calls[0][0];
+        expect(createArgs.data.sortOrder).toBe(1);
+    });
+
+    it('should return 404 when work order not found', async () => {
+        mockPrisma.workOrder.findFirst.mockResolvedValue(null);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'non-existent' },
+            body: { description: 'Item' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(404);
+    });
+
+    it('should return 400 when validation fails', async () => {
+        invalidRequest();
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: {},
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+    });
+});
+
+// =====================================================================
+// PATCH /:id/checklist/:checklistId - Toggle checklist item
+// =====================================================================
+describe('PATCH /:id/checklist/:checklistId - toggle checklist item', () => {
+    const handler = getRouteHandler(router, 'patch', '/:id/checklist/:checklistId');
+
+    it('should toggle item from incomplete to complete', async () => {
+        const wo = buildWorkOrder({ id: 'wo-1' });
+        const item = { id: 'cl-1', workOrderId: 'wo-1', isCompleted: false, completedById: null };
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+        mockPrisma.workOrderChecklist.findFirst.mockResolvedValue(item);
+        mockPrisma.workOrderChecklist.update.mockResolvedValue({ ...item, isCompleted: true, completedById: 'user-1' });
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1', checklistId: 'cl-1' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        const updateArgs = mockPrisma.workOrderChecklist.update.mock.calls[0][0];
+        expect(updateArgs.data.isCompleted).toBe(true);
+        expect(updateArgs.data.completedById).toBe('user-1');
+    });
+
+    it('should toggle item from complete to incomplete', async () => {
+        const wo = buildWorkOrder({ id: 'wo-1' });
+        const item = { id: 'cl-1', workOrderId: 'wo-1', isCompleted: true, completedById: 'user-1' };
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+        mockPrisma.workOrderChecklist.findFirst.mockResolvedValue(item);
+        mockPrisma.workOrderChecklist.update.mockResolvedValue({ ...item, isCompleted: false, completedById: null });
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1', checklistId: 'cl-1' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        const updateArgs = mockPrisma.workOrderChecklist.update.mock.calls[0][0];
+        expect(updateArgs.data.isCompleted).toBe(false);
+        expect(updateArgs.data.completedById).toBeNull();
+    });
+
+    it('should return 404 when work order not found', async () => {
+        mockPrisma.workOrder.findFirst.mockResolvedValue(null);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1', checklistId: 'cl-1' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error).toBe('Work order not found');
+    });
+
+    it('should return 404 when checklist item not found', async () => {
+        mockPrisma.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ id: 'wo-1' }));
+        mockPrisma.workOrderChecklist.findFirst.mockResolvedValue(null);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1', checklistId: 'non-existent' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error).toBe('Checklist item not found');
+    });
+});
+
+// =====================================================================
+// DELETE /:id - Soft delete work order
+// =====================================================================
+describe('DELETE /:id - soft delete work order', () => {
+    const handler = getRouteHandler(router, 'delete', '/:id');
+
+    it('should soft delete work order successfully', async () => {
+        const wo = buildWorkOrder({ id: 'wo-1', status: 'DRAFT' });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+        mockPrisma.workOrderChecklist.deleteMany.mockResolvedValue({ count: 0 });
+        mockPrisma.workOrder.update.mockResolvedValue({ ...wo, deletedAt: new Date() });
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.message).toBe('Work order deleted');
+    });
+
+    it('should return 404 when work order not found', async () => {
+        mockPrisma.workOrder.findFirst.mockResolvedValue(null);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'non-existent' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(404);
+    });
+
+    it('should return 400 when trying to delete a COMPLETED work order', async () => {
+        const wo = buildWorkOrder({ id: 'wo-1', status: 'COMPLETED' });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error).toBe('Cannot delete completed work order');
+    });
+
+    it('should delete checklist items before soft-deleting the work order', async () => {
+        const wo = buildWorkOrder({ id: 'wo-1', status: 'OPEN' });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+        mockPrisma.workOrderChecklist.deleteMany.mockResolvedValue({ count: 3 });
+        mockPrisma.workOrder.update.mockResolvedValue({ ...wo, deletedAt: new Date() });
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(mockPrisma.workOrderChecklist.deleteMany).toHaveBeenCalledWith({
+            where: { workOrderId: 'wo-1' },
+        });
+        expect(mockPrisma.workOrder.update).toHaveBeenCalled();
+    });
+
+    it('should return 500 when database throws', async () => {
+        const wo = buildWorkOrder({ id: 'wo-1', status: 'DRAFT' });
+        mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
+        mockPrisma.workOrderChecklist.deleteMany.mockRejectedValue(new Error('DB fail'));
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error).toBe('Failed to delete work order');
+    });
+});
+
+// =====================================================================
+// GET /stats/summary - Work order statistics
+// =====================================================================
+describe('GET /stats/summary - work order stats', () => {
+    const handler = getRouteHandler(router, 'get', '/stats/summary');
+
+    it('should return work order statistics', async () => {
+        const stats = { total: 50, open: 10, inProgress: 15, completed: 20, cancelled: 5 };
+        (getWorkOrderStats as any).mockResolvedValue(stats);
+
+        const req = createMockReq({ user: createMockUser() });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.success).toBe(true);
+        expect(res.body.data).toEqual(stats);
+    });
+
+    it('should return 500 when stats service fails', async () => {
+        (getWorkOrderStats as any).mockRejectedValue(new Error('Stats error'));
+
+        const req = createMockReq({ user: createMockUser() });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(500);
+        expect(res.body.error).toBe('Failed to fetch work order stats');
+    });
+});
+
+// =====================================================================
+// BusinessRuleError mapping edge cases
+// =====================================================================
+describe('handleServiceError - BusinessRuleError mapping', () => {
+    const handler = getRouteHandler(router, 'put', '/:id');
+
+    it('should map BusinessRuleError with "must be" to 400', async () => {
+        (updateWorkOrder as any).mockRejectedValue(
+            new BusinessRuleError('Version must be provided'),
+        );
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: { title: 'Test', version: 0 },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+    });
+
+    it('should map generic BusinessRuleError to 422', async () => {
+        (updateWorkOrder as any).mockRejectedValue(
+            new BusinessRuleError('Something unexpected happened'),
+        );
+
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1' },
+            body: { title: 'Test', version: 0 },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(422);
+    });
+});

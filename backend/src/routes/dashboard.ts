@@ -1,73 +1,79 @@
 import { Router, Request, Response } from 'express';
-import { prisma } from '../config/database';
+import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
 import { UserRole } from '@prisma/client';
+import logger from '../config/logger';
+import cache, { cacheKey } from '../config/cache';
 
 const router = Router();
 
-// Dashboard summary stats (company-scoped)
+// Dashboard summary stats (company-scoped via extension)
 router.get('/stats', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
+        const isPersonnel = user.role === UserRole.PERSONNEL;
+
+        // Cache key includes role to handle different queries for admin vs personnel
+        const ck = cacheKey(user.companyId, 'dashboard', 'stats', isPersonnel ? user.id : 'admin');
+        const cached = cache.get<any>(ck);
+        if (cached) {
+            res.json({ success: true, data: cached });
+            return;
+        }
+
+        const db = getTenantPrisma(user.companyId);
         const now = new Date();
 
-        const companyScope = { companyId: user.companyId };
-        let facilityWhere: any = { ...companyScope };
-        let partWhere: any = {
-            system: { facility: companyScope }
-        };
-        let recordWhere: any = {
-            part: { system: { facility: companyScope } }
-        };
+        let facilityWhere: any = { deletedAt: null };
+        let partWhere: any = { deletedAt: null };
+        let recordWhere: any = {};
 
-        if (user.role === UserRole.PERSONNEL) {
+        if (isPersonnel) {
             facilityWhere.assignments = { some: { userId: user.id } };
             partWhere.assignments = { some: { userId: user.id } };
-            recordWhere.part = { ...recordWhere.part, assignments: { some: { userId: user.id } } };
+            recordWhere.part = { assignments: { some: { userId: user.id } } };
         }
 
         const [facilityCount, partCount, pendingCount, overdueCount, upcomingCount, lowStockCount, openWorkOrderCount] = await Promise.all([
-            prisma.facility.count({ where: facilityWhere }),
-            prisma.part.count({ where: partWhere }),
-            prisma.maintenanceRecord.count({ where: { ...recordWhere, status: 'PENDING' } }),
-            prisma.part.count({ where: { ...partWhere, nextMaintenanceDate: { lt: now } } }),
-            prisma.part.count({
+            db.facility.count({ where: facilityWhere }),
+            db.part.count({ where: partWhere }),
+            db.maintenanceRecord.count({ where: { ...recordWhere, status: 'PENDING' } }),
+            db.part.count({ where: { ...partWhere, nextMaintenanceDate: { lt: now } } }),
+            db.part.count({
                 where: {
                     ...partWhere,
                     nextMaintenanceDate: { gte: now, lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000) }
                 }
             }),
-            // Low stock items count
-            prisma.inventoryItem.count({ where: { companyId: user.companyId } }).then(async () => {
-                const items = await prisma.inventoryItem.findMany({
-                    where: { companyId: user.companyId },
-                    select: { currentStock: true, minimumStock: true }
-                });
-                return items.filter(i => i.currentStock <= i.minimumStock).length;
-            }),
+            // Efficient low stock count using parameterized raw query (tenant-scoped)
+            db.$queryRaw<[{ count: bigint }]>`
+                SELECT COUNT(*) as count FROM inventory_items
+                WHERE "currentStock" <= "minimumStock"
+                AND "deletedAt" IS NULL
+                AND "companyId" = ${user.companyId}
+            `.then((result: any) => Number(result[0]?.count || 0)),
             // Open work orders count
-            prisma.workOrder.count({
-                where: {
-                    companyId: user.companyId,
-                    status: { in: ['OPEN', 'IN_PROGRESS'] }
-                }
+            db.workOrder.count({
+                where: { status: { in: ['OPEN', 'IN_PROGRESS'] }, deletedAt: null }
             })
         ]);
 
-        res.json({
-            success: true,
-            data: {
-                facilities: facilityCount,
-                parts: partCount,
-                pendingApprovals: pendingCount,
-                overdueMaintenance: overdueCount,
-                upcomingMaintenance: upcomingCount,
-                lowStockItems: lowStockCount,
-                openWorkOrders: openWorkOrderCount
-            }
-        });
+        const data = {
+            facilities: facilityCount,
+            parts: partCount,
+            pendingApprovals: pendingCount,
+            overdueMaintenance: overdueCount,
+            upcomingMaintenance: upcomingCount,
+            lowStockItems: lowStockCount,
+            openWorkOrders: openWorkOrderCount
+        };
+
+        // Cache for 30 seconds — dashboard data is near-real-time, not live
+        cache.set(ck, data, 30);
+
+        res.json({ success: true, data });
     } catch (error) {
-        console.error('Error fetching dashboard stats:', error);
+        logger.error('Error fetching dashboard stats', { error });
         res.status(500).json({ success: false, error: 'Failed to fetch dashboard stats' });
     }
 });
@@ -76,21 +82,22 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
 router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
         const { days = 30 } = req.query;
         const now = new Date();
         const futureDate = new Date();
         futureDate.setDate(futureDate.getDate() + Number(days));
 
         let partWhere: any = {
-            nextMaintenanceDate: { gte: now, lte: futureDate },
-            system: { facility: { companyId: user.companyId } }
+            deletedAt: null,
+            nextMaintenanceDate: { gte: now, lte: futureDate }
         };
 
         if (user.role === UserRole.PERSONNEL) {
             partWhere.assignments = { some: { userId: user.id } };
         }
 
-        const parts = await prisma.part.findMany({
+        const parts = await db.part.findMany({
             where: partWhere,
             include: {
                 system: {
@@ -104,19 +111,26 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
 
         const calendarEvents = parts.map(part => ({
             id: part.id,
-            title: `${part.name} Bakım`,
+            title: `${part.name} Maintenance`,
             date: part.nextMaintenanceDate,
             facility: part.system.facility.name,
             system: part.system.name,
             criticality: part.criticality,
             daysRemaining: part.nextMaintenanceDate
                 ? Math.ceil((part.nextMaintenanceDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+                : null,
+            // Running hours info
+            runningHoursEnabled: (part as any).runningHoursEnabled || false,
+            currentRunningHours: (part as any).currentRunningHours || 0,
+            nextMaintenanceHours: (part as any).nextMaintenanceHours || null,
+            hoursRemaining: (part as any).runningHoursEnabled && (part as any).nextMaintenanceHours != null
+                ? Math.round((part as any).nextMaintenanceHours - (part as any).currentRunningHours)
                 : null
         }));
 
         res.json({ success: true, data: calendarEvents });
     } catch (error) {
-        console.error('Error fetching upcoming maintenance:', error);
+        logger.error('Error fetching upcoming maintenance', { error });
         res.status(500).json({ success: false, error: 'Failed to fetch upcoming maintenance' });
     }
 });
@@ -125,18 +139,19 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
 router.get('/overdue', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
         const now = new Date();
 
         let partWhere: any = {
-            nextMaintenanceDate: { lt: now },
-            system: { facility: { companyId: user.companyId } }
+            deletedAt: null,
+            nextMaintenanceDate: { lt: now }
         };
 
         if (user.role === UserRole.PERSONNEL) {
             partWhere.assignments = { some: { userId: user.id } };
         }
 
-        const parts = await prisma.part.findMany({
+        const parts = await db.part.findMany({
             where: partWhere,
             include: {
                 system: {
@@ -157,12 +172,19 @@ router.get('/overdue', authenticate, async (req: Request, res: Response) => {
             daysOverdue: part.nextMaintenanceDate
                 ? Math.abs(Math.ceil((now.getTime() - part.nextMaintenanceDate.getTime()) / (1000 * 60 * 60 * 24)))
                 : null,
-            criticality: part.criticality
+            criticality: part.criticality,
+            // Running hours info
+            runningHoursEnabled: (part as any).runningHoursEnabled || false,
+            currentRunningHours: (part as any).currentRunningHours || 0,
+            nextMaintenanceHours: (part as any).nextMaintenanceHours || null,
+            hoursOverdue: (part as any).runningHoursEnabled && (part as any).nextMaintenanceHours != null
+                ? Math.round((part as any).currentRunningHours - (part as any).nextMaintenanceHours)
+                : null
         }));
 
         res.json({ success: true, data: overdueItems });
     } catch (error) {
-        console.error('Error fetching overdue maintenance:', error);
+        logger.error('Error fetching overdue maintenance', { error });
         res.status(500).json({ success: false, error: 'Failed to fetch overdue maintenance' });
     }
 });
@@ -171,20 +193,18 @@ router.get('/overdue', authenticate, async (req: Request, res: Response) => {
 router.get('/activity', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
         const { limit = 10 } = req.query;
 
-        let recordWhere: any = {
-            part: { system: { facility: { companyId: user.companyId } } }
-        };
+        let recordWhere: any = {};
 
         if (user.role === UserRole.PERSONNEL) {
             recordWhere.part = {
-                ...recordWhere.part,
                 assignments: { some: { userId: user.id } }
             };
         }
 
-        const recentRecords = await prisma.maintenanceRecord.findMany({
+        const recentRecords = await db.maintenanceRecord.findMany({
             where: recordWhere,
             include: {
                 part: {
@@ -205,7 +225,7 @@ router.get('/activity', authenticate, async (req: Request, res: Response) => {
         const activities = recentRecords.map(record => ({
             id: record.id,
             type: 'maintenance',
-            description: `${record.performedBy.name} - ${record.part.name} bakım`,
+            description: `${record.performedBy.name} - ${record.part.name} maintenance`,
             facility: record.part.system.facility.name,
             status: record.status,
             date: record.createdAt
@@ -213,7 +233,7 @@ router.get('/activity', authenticate, async (req: Request, res: Response) => {
 
         res.json({ success: true, data: activities });
     } catch (error) {
-        console.error('Error fetching activity:', error);
+        logger.error('Error fetching activity', { error });
         res.status(500).json({ success: false, error: 'Failed to fetch activity' });
     }
 });

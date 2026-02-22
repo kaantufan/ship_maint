@@ -1,34 +1,10 @@
 import { Request, Response, NextFunction } from 'express';
-import { prisma } from '../config/database';
+import { planService, PLAN_DEFINITIONS } from '../services/planService';
 
 /**
- * Plan definitions — feature limits per plan tier
+ * Plan definitions — re-exported from service for backward compatibility.
  */
-export const PLAN_LIMITS: Record<string, {
-    maxUsers: number;
-    maxFacilities: number;
-    customDomain: boolean;
-    apiAccess: boolean;
-}> = {
-    basic: {
-        maxUsers: 10,
-        maxFacilities: 5,
-        customDomain: false,
-        apiAccess: false
-    },
-    pro: {
-        maxUsers: 50,
-        maxFacilities: 20,
-        customDomain: true,
-        apiAccess: true
-    },
-    enterprise: {
-        maxUsers: 999,
-        maxFacilities: 999,
-        customDomain: true,
-        apiAccess: true
-    }
-};
+export const PLAN_LIMITS = PLAN_DEFINITIONS;
 
 /**
  * Check if tenant has reached the user limit for their plan.
@@ -45,24 +21,12 @@ export const checkUserLimit = async (
             return;
         }
 
-        const company = await prisma.company.findUnique({
-            where: { id: req.user.companyId },
-            select: { maxUsers: true, plan: true }
-        });
+        const result = await planService.canCreateUser(req.user.companyId);
 
-        if (!company) {
-            res.status(404).json({ success: false, error: 'Company not found' });
-            return;
-        }
-
-        const currentUserCount = await prisma.user.count({
-            where: { companyId: req.user.companyId, isActive: true }
-        });
-
-        if (currentUserCount >= company.maxUsers) {
+        if (!result.allowed) {
             res.status(403).json({
                 success: false,
-                error: `User limit reached (${company.maxUsers}). Please upgrade your plan.`,
+                error: result.reason,
                 code: 'USER_LIMIT_REACHED'
             });
             return;
@@ -89,24 +53,12 @@ export const checkFacilityLimit = async (
             return;
         }
 
-        const company = await prisma.company.findUnique({
-            where: { id: req.user.companyId },
-            select: { maxFacilities: true, plan: true }
-        });
+        const result = await planService.canCreateFacility(req.user.companyId);
 
-        if (!company) {
-            res.status(404).json({ success: false, error: 'Company not found' });
-            return;
-        }
-
-        const currentFacilityCount = await prisma.facility.count({
-            where: { companyId: req.user.companyId }
-        });
-
-        if (currentFacilityCount >= company.maxFacilities) {
+        if (!result.allowed) {
             res.status(403).json({
                 success: false,
-                error: `Facility limit reached (${company.maxFacilities}). Please upgrade your plan.`,
+                error: result.reason,
                 code: 'FACILITY_LIMIT_REACHED'
             });
             return;
@@ -130,23 +82,7 @@ export const checkFeature = (feature: string) => {
                 return;
             }
 
-            const company = await prisma.company.findUnique({
-                where: { id: req.user.companyId },
-                select: { plan: true, features: true }
-            });
-
-            if (!company) {
-                res.status(404).json({ success: false, error: 'Company not found' });
-                return;
-            }
-
-            // Check plan defaults
-            const planLimits = PLAN_LIMITS[company.plan] || PLAN_LIMITS.basic;
-            const planFeatureEnabled = (planLimits as any)[feature];
-
-            // Check company-specific feature overrides
-            const companyFeatures = (company.features as Record<string, any>) || {};
-            const featureEnabled = companyFeatures[feature] !== undefined ? companyFeatures[feature] : planFeatureEnabled;
+            const featureEnabled = await planService.canUseFeature(req.user.companyId, feature);
 
             if (!featureEnabled) {
                 res.status(403).json({

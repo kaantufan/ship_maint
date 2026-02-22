@@ -1,33 +1,35 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { manualsAPI, facilitiesAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
 import {
     Download,
     Trash2,
     Loader2,
     FileText,
-    Search,
     Upload
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import HintButton from '../components/HintButton';
+import SearchInput from '../components/SearchInput';
+import { useTerminology } from '../hooks/useTerminology';
 import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
-import { tr } from 'date-fns/locale';
+import { enUS } from 'date-fns/locale';
 
 const CATEGORY_OPTIONS = [
-    { value: '', label: 'Tümü' },
-    { value: 'TECHNICAL_MANUAL', label: 'Teknik Kılavuz' },
-    { value: 'USER_GUIDE', label: 'Kullanım Kılavuzu' },
-    { value: 'GENERAL', label: 'Genel' },
+    { value: '', label: 'All' },
+    { value: 'TECHNICAL_MANUAL', label: 'Technical Manual' },
+    { value: 'USER_GUIDE', label: 'User Guide' },
+    { value: 'GENERAL', label: 'General' },
 ];
 
 const CATEGORY_LABELS: Record<string, string> = {
-    TECHNICAL_MANUAL: 'Teknik Kılavuz',
-    USER_GUIDE: 'Kullanım Kılavuzu',
-    GENERAL: 'Genel',
+    TECHNICAL_MANUAL: 'Technical Manual',
+    USER_GUIDE: 'User Guide',
+    GENERAL: 'General',
 };
 
 interface ManualForm {
@@ -39,6 +41,7 @@ interface ManualForm {
 }
 
 export default function Manuals() {
+    const t = useTerminology();
     const queryClient = useQueryClient();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -51,7 +54,7 @@ export default function Manuals() {
     const watchFacilityId = watch('facilityId');
 
     const { data: manualsData, isLoading } = useQuery({
-        queryKey: ['manuals', categoryFilter, facilityFilter],
+        queryKey: queryKeys.manuals.all(categoryFilter, facilityFilter),
         queryFn: () => {
             const params: any = {};
             if (categoryFilter) params.category = categoryFilter;
@@ -61,28 +64,28 @@ export default function Manuals() {
     });
 
     const { data: facilitiesData } = useQuery({
-        queryKey: ['facilities'],
+        queryKey: queryKeys.facilities.all(),
         queryFn: () => facilitiesAPI.getAll()
     });
 
     const uploadMutation = useMutation({
         mutationFn: (formData: FormData) => manualsAPI.upload(formData),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['manuals'] });
-            toast.success('Kılavuz yüklendi');
+            queryClient.invalidateQueries({ queryKey: queryKeys.manuals.all() });
+            toast.success('Manual uploaded');
             closeModal();
         },
-        onError: () => toast.error('Yükleme başarısız')
+        onError: () => toast.error('Upload failed')
     });
 
     const deleteMutation = useMutation({
         mutationFn: (id: string) => manualsAPI.delete(id),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['manuals'] });
-            toast.success('Silindi');
+            queryClient.invalidateQueries({ queryKey: queryKeys.manuals.all() });
+            toast.success('Deleted');
             setDeleteId(null);
         },
-        onError: () => toast.error('Silinemedi')
+        onError: () => toast.error('Could not delete')
     });
 
     const closeModal = () => {
@@ -93,7 +96,7 @@ export default function Manuals() {
 
     const onSubmit = (d: ManualForm) => {
         if (!selectedFile) {
-            toast.error('Lütfen bir dosya seçin');
+            toast.error('Please select a file');
             return;
         }
         const formData = new FormData();
@@ -133,35 +136,26 @@ export default function Manuals() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="page-title">Kılavuzlar</h1>
-                        <HintButton hint="Teknik dokümanları, kullanım kılavuzlarını ve sertifikaları buradan yükleyip yönetirsiniz. Dokümanları kategoriye, tesise ve sisteme göre filtreleyebilirsiniz." />
+                        <h1 className="page-title">Manuals</h1>
+                        <HintButton hint={`Upload and manage technical documents, user guides, and certificates here. You can filter documents by category, ${t.facility.toLowerCase()}, and ${t.system.toLowerCase()}.`} />
                     </div>
-                    <p className="page-subtitle">Teknik dokümanlar ve kullanım kılavuzları</p>
+                    <p className="page-subtitle">Technical documents and user guides</p>
                 </div>
                 <button className="btn-primary" onClick={() => setIsModalOpen(true)}>
-                    <Upload size={16} className="mr-2" /> Kılavuz Yükle
+                    <Upload size={16} className="mr-2" /> Upload Manual
                 </button>
             </div>
 
             {/* Filters */}
             <div className="flex flex-wrap gap-3">
-                <div className="relative flex-1 min-w-[200px]">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
-                    <input
-                        type="text"
-                        value={search}
-                        onChange={e => setSearch(e.target.value)}
-                        placeholder="Kılavuz ara..."
-                        className="input pl-10"
-                    />
-                </div>
+                <SearchInput value={search} onChange={setSearch} placeholder="Search manuals..." className="flex-1 min-w-[200px]" />
                 <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="select min-w-[160px]">
                     {CATEGORY_OPTIONS.map(o => (
                         <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
                 </select>
                 <select value={facilityFilter} onChange={e => setFacilityFilter(e.target.value)} className="select min-w-[160px]">
-                    <option value="">Tüm Tesisler</option>
+                    <option value="">All {t.facilities}</option>
                     {facilities.map((f: any) => (
                         <option key={f.id} value={f.id}>{f.name}</option>
                     ))}
@@ -172,27 +166,27 @@ export default function Manuals() {
             {isLoading ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {[1, 2, 3].map(i => (
-                        <div key={i} className="h-44 skeleton rounded-xl" />
+                        <div key={i} className="h-44 skeleton rounded-lg" />
                     ))}
                 </div>
             ) : manuals.length === 0 ? (
                 <div className="card flex flex-col items-center py-16">
-                    <div className="p-4 rounded-xl bg-stone-50 dark:bg-zinc-700/50 mb-4">
-                        <FileText size={32} className="text-stone-300 dark:text-stone-500" />
+                    <div className="p-4 rounded-lg bg-n-panel-alt mb-4 border border-n-border">
+                        <FileText size={32} className="text-n-muted" />
                     </div>
-                    <p className="text-base font-semibold text-stone-900 dark:text-white">Henüz kılavuz yüklenmemiş</p>
-                    <p className="text-sm text-stone-400 mt-1">Bir kılavuz yükleyerek başlayın</p>
+                    <p className="text-base font-semibold text-n-text">No manuals uploaded yet</p>
+                    <p className="text-sm text-n-muted mt-1">Start by uploading a manual</p>
                 </div>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {manuals.map((manual: any) => (
-                        <div key={manual.id} className="card hover:shadow-lg transition-all duration-200 group">
+                        <div key={manual.id} className="card hover:shadow-panel-hover transition-all duration-200 ease-maritime group">
                             <div className="flex items-start gap-3">
                                 <span className="text-2xl">{getFileIcon(manual.fileName)}</span>
                                 <div className="flex-1 min-w-0">
-                                    <h3 className="font-medium text-stone-900 dark:text-white truncate">{manual.title}</h3>
+                                    <h3 className="font-medium text-n-text truncate">{manual.title}</h3>
                                     {manual.description && (
-                                        <p className="text-sm text-stone-500 mt-0.5 line-clamp-2">{manual.description}</p>
+                                        <p className="text-sm text-n-muted mt-0.5 line-clamp-2">{manual.description}</p>
                                     )}
                                 </div>
                             </div>
@@ -207,22 +201,22 @@ export default function Manuals() {
                                     <span className="badge text-xs">{manual.system.name}</span>
                                 )}
                             </div>
-                            <div className="mt-3 flex items-center justify-between text-xs text-stone-400">
+                            <div className="mt-3 flex items-center justify-between text-xs text-n-muted">
                                 <span>{manual.fileName} · {formatFileSize(manual.fileSize)}</span>
-                                <span>{manual.createdAt && format(new Date(manual.createdAt), 'dd MMM yyyy', { locale: tr })}</span>
+                                <span>{manual.createdAt && format(new Date(manual.createdAt), 'dd MMM yyyy', { locale: enUS })}</span>
                             </div>
-                            <div className="mt-3 flex justify-end gap-2 border-t pt-3">
+                            <div className="mt-3 flex justify-end gap-2 border-t border-n-border pt-3">
                                 <a
                                     href={manualsAPI.getDownloadUrl(manual.id)}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="btn-secondary btn-sm"
                                 >
-                                    <Download className="w-3.5 h-3.5 mr-1" /> İndir
+                                    <Download className="w-3.5 h-3.5 mr-1" /> Download
                                 </a>
                                 <button
                                     onClick={() => setDeleteId(manual.id)}
-                                    className="btn-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20"
+                                    className="btn-sm text-n-crit hover:bg-n-crit/10 rounded-lg transition-colors duration-200 ease-maritime"
                                 >
                                     <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -233,67 +227,67 @@ export default function Manuals() {
             )}
 
             {/* Upload Modal */}
-            <Modal isOpen={isModalOpen} onClose={closeModal} title="Kılavuz Yükle" size="md">
+            <Modal isOpen={isModalOpen} onClose={closeModal} title="Upload Manual" size="md">
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">Başlık *</label>
-                        <input {...register('title', { required: true })} className="input" placeholder="Motor Teknik Kılavuzu" />
+                        <label className="label">Title *</label>
+                        <input {...register('title', { required: true })} className="input" placeholder="Engine Technical Manual" />
                     </div>
                     <div>
-                        <label className="label">Açıklama</label>
-                        <textarea {...register('description')} className="input" rows={2} placeholder="Kılavuz hakkında kısa bilgi..." />
+                        <label className="label">Description</label>
+                        <textarea {...register('description')} className="input" rows={2} placeholder="Brief info about the manual..." />
                     </div>
                     <div>
-                        <label className="label">Kategori</label>
+                        <label className="label">Category</label>
                         <select {...register('category')} className="select">
-                            <option value="GENERAL">Genel</option>
-                            <option value="TECHNICAL_MANUAL">Teknik Kılavuz</option>
-                            <option value="USER_GUIDE">Kullanım Kılavuzu</option>
+                            <option value="GENERAL">General</option>
+                            <option value="TECHNICAL_MANUAL">Technical Manual</option>
+                            <option value="USER_GUIDE">User Guide</option>
                         </select>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                         <div>
-                            <label className="label">Tesis</label>
+                            <label className="label">{t.facility}</label>
                             <select {...register('facilityId')} className="select">
-                                <option value="">Genel (Tesise bağlı değil)</option>
+                                <option value="">General (not tied to a {t.facility})</option>
                                 {facilities.map((f: any) => (
                                     <option key={f.id} value={f.id}>{f.name}</option>
                                 ))}
                             </select>
                         </div>
                         <div>
-                            <label className="label">Sistem</label>
+                            <label className="label">{t.system}</label>
                             <select {...register('systemId')} className="select" disabled={!watchFacilityId}>
-                                <option value="">Seçiniz</option>
+                                <option value="">Select</option>
                             </select>
-                            <p className="text-xs text-stone-400 mt-0.5">Önce tesis seçin</p>
+                            <p className="text-xs text-n-muted mt-0.5">Select a {t.facility.toLowerCase()} first</p>
                         </div>
                     </div>
                     <div>
-                        <label className="label">Dosya *</label>
-                        <div className="border-2 border-dashed border-stone-300 dark:border-zinc-600 rounded-lg p-4 text-center">
+                        <label className="label">File *</label>
+                        <div className="border-2 border-dashed border-n-border rounded-lg p-4 text-center">
                             {selectedFile ? (
                                 <div className="flex items-center justify-center gap-2">
-                                    <FileText className="w-5 h-5 text-primary-700" />
-                                    <span className="text-sm font-medium">{selectedFile.name}</span>
-                                    <span className="text-xs text-stone-400">({formatFileSize(selectedFile.size)})</span>
-                                    <button type="button" onClick={() => setSelectedFile(null)} className="text-red-400 hover:text-red-600 ml-2">✕</button>
+                                    <FileText className="w-5 h-5 text-n-accent" />
+                                    <span className="text-sm font-medium text-n-text">{selectedFile.name}</span>
+                                    <span className="text-xs text-n-muted">({formatFileSize(selectedFile.size)})</span>
+                                    <button type="button" onClick={() => setSelectedFile(null)} className="text-n-crit hover:text-n-crit/80 ml-2 transition-colors duration-200 ease-maritime">✕</button>
                                 </div>
                             ) : (
                                 <label className="cursor-pointer">
-                                    <Upload className="w-8 h-8 text-stone-400 mx-auto mb-2" />
-                                    <p className="text-sm text-stone-500">Dosya seçmek için tıklayın</p>
-                                    <p className="text-xs text-stone-400 mt-1">PDF, DOC, XLS, JPG vb. (max 50MB)</p>
+                                    <Upload className="w-8 h-8 text-n-muted mx-auto mb-2" />
+                                    <p className="text-sm text-n-muted">Click to select a file</p>
+                                    <p className="text-xs text-n-muted mt-1">PDF, DOC, XLS, JPG vb. (max 50MB)</p>
                                     <input type="file" className="hidden" onChange={e => setSelectedFile(e.target.files?.[0] || null)} />
                                 </label>
                             )}
                         </div>
                     </div>
                     <div className="flex justify-end gap-3 pt-2">
-                        <button type="button" onClick={closeModal} className="btn-secondary">İptal</button>
+                        <button type="button" onClick={closeModal} className="btn-secondary">Cancel</button>
                         <button type="submit" disabled={uploadMutation.isPending} className="btn-primary">
                             {uploadMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Upload className="w-4 h-4 mr-2" />}
-                            Yükle
+                            Upload
                         </button>
                     </div>
                 </form>
@@ -303,9 +297,9 @@ export default function Manuals() {
                 isOpen={!!deleteId}
                 onClose={() => setDeleteId(null)}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title="Kılavuz Sil"
-                message="Bu kılavuzu silmek istediğinizden emin misiniz?"
-                confirmText="Sil"
+                title="Delete Manual"
+                message="Are you sure you want to delete this manual?"
+                confirmText="Delete"
                 isDestructive
             />
         </div>

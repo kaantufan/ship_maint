@@ -1,31 +1,40 @@
 import { Link, useLocation } from 'react-router-dom';
 import { ChevronRight, Home } from 'lucide-react';
+import { useTerminology } from '../hooks/useTerminology';
 
 interface BreadcrumbItem {
     label: string;
     path?: string;
 }
 
-const routeLabels: Record<string, string> = {
-    '': 'Ana Sayfa',
-    'facilities': 'Tesisler',
-    'maintenance': 'Bakım Kayıtları',
-    'inventory': 'Envanter',
-    'suppliers': 'Tedarikçiler',
-    'manuals': 'Kılavuzlar',
-    'personnel': 'Personel',
-    'settings': 'Ayarlar',
-    'my-account': 'Hesabım',
-};
-
 export default function Breadcrumbs() {
     const location = useLocation();
+    const t = useTerminology();
     const pathSegments = location.pathname.split('/').filter(Boolean);
 
     if (pathSegments.length === 0) return null;
 
+    const routeLabels: Record<string, string> = {
+        '': t.dashboard,
+        'facilities': t.facilities,
+        'fleet': t.fleet,
+        'work-orders': t.workOrders,
+        'maintenance': t.maintenance,
+        'inventory': t.inventory,
+        'suppliers': t.suppliers,
+        'manuals': t.manuals,
+        'certificates': t.certificates,
+        'surveys': t.surveys,
+        'compliance': t.compliance,
+        'personnel': t.personnel,
+        'settings': t.settings,
+        'account': t.myAccount,
+    };
+
+    if (pathSegments.length === 0) return null;
+
     const breadcrumbs: BreadcrumbItem[] = [
-        { label: 'Ana Sayfa', path: '/' },
+        { label: t.dashboard, path: '/' },
     ];
 
     let currentPath = '';
@@ -46,20 +55,20 @@ export default function Breadcrumbs() {
             {breadcrumbs.map((item, index) => (
                 <span key={index} className="flex items-center gap-1.5">
                     {index > 0 && (
-                        <ChevronRight size={14} className="text-stone-300 dark:text-zinc-600 flex-shrink-0" />
+                        <ChevronRight size={14} className="text-n-muted/40 flex-shrink-0" />
                     )}
                     {index === 0 && (
-                        <Home size={14} className="text-stone-400 dark:text-zinc-500 flex-shrink-0" />
+                        <Home size={14} className="text-n-muted flex-shrink-0" />
                     )}
                     {item.path ? (
                         <Link
                             to={item.path}
-                            className="text-stone-500 dark:text-zinc-400 hover:text-primary-700 dark:hover:text-primary-400 transition-colors"
+                            className="text-n-muted hover:text-n-text-sub transition-colors duration-200"
                         >
                             {item.label}
                         </Link>
                     ) : (
-                        <span className="text-stone-900 dark:text-zinc-100 font-medium">
+                        <span className="text-n-text font-medium">
                             {item.label}
                         </span>
                     )}

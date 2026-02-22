@@ -13,12 +13,12 @@ interface EmptyStateProps {
 export default function EmptyState({ icon: Icon = Inbox, title, description, action }: EmptyStateProps) {
     return (
         <div className="flex flex-col items-center justify-center py-16 px-4">
-            <div className="p-4 rounded-xl bg-stone-100 dark:bg-zinc-800 mb-4">
-                <Icon size={40} className="text-stone-300 dark:text-zinc-600" strokeWidth={1.2} />
+            <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
+                <Icon size={40} className="text-n-muted/40" strokeWidth={1.2} />
             </div>
-            <h3 className="text-base font-semibold text-stone-900 dark:text-zinc-100 mb-1">{title}</h3>
+            <h3 className="text-base font-semibold text-n-text mb-1">{title}</h3>
             {description && (
-                <p className="text-sm text-stone-500 dark:text-zinc-400 text-center max-w-sm">{description}</p>
+                <p className="text-sm text-n-muted text-center max-w-sm">{description}</p>
             )}
             {action && (
                 <button

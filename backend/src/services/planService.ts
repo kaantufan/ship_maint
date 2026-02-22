@@ -1,0 +1,204 @@
+import { prisma } from '../config/database';
+
+/**
+ * Plan definitions — single source of truth for plan limits.
+ * DB values (company.maxUsers, company.maxFacilities) override these defaults.
+ */
+export const PLAN_DEFINITIONS: Record<string, {
+    maxUsers: number;
+    maxFacilities: number;
+    maxStorageMB: number;
+    features: {
+        customDomain: boolean;
+        apiAccess: boolean;
+        advancedReports: boolean;
+        twoFactor: boolean;
+    };
+}> = {
+    basic: {
+        maxUsers: 10,
+        maxFacilities: 5,
+        maxStorageMB: 1024,       // 1GB
+        features: { customDomain: false, apiAccess: false, advancedReports: false, twoFactor: false },
+    },
+    pro: {
+        maxUsers: 50,
+        maxFacilities: 20,
+        maxStorageMB: 10240,      // 10GB
+        features: { customDomain: true, apiAccess: true, advancedReports: true, twoFactor: true },
+    },
+    enterprise: {
+        maxUsers: 999,
+        maxFacilities: 999,
+        maxStorageMB: 102400,     // 100GB
+        features: { customDomain: true, apiAccess: true, advancedReports: true, twoFactor: true },
+    },
+};
+
+export interface PlanUsage {
+    currentUsers: number;
+    maxUsers: number;
+    currentFacilities: number;
+    maxFacilities: number;
+    plan: string;
+    isOverLimit: boolean;
+    gracePeriodEndsAt: Date | null;
+}
+
+/**
+ * Centralized plan enforcement service.
+ * All plan limit checks should go through this service.
+ */
+export class PlanService {
+    /**
+     * Get the effective limits for a company.
+     * DB overrides take precedence over plan defaults.
+     */
+    async getEffectiveLimits(companyId: string) {
+        const company = await prisma.company.findUnique({
+            where: { id: companyId },
+            select: {
+                plan: true,
+                maxUsers: true,
+                maxFacilities: true,
+                features: true,
+                subscriptionEndDate: true,
+                trialEndsAt: true,
+                status: true,
+            },
+        });
+
+        if (!company) throw new Error('Company not found');
+
+        const planDefaults = PLAN_DEFINITIONS[company.plan] || PLAN_DEFINITIONS.basic;
+
+        return {
+            plan: company.plan,
+            maxUsers: company.maxUsers || planDefaults.maxUsers,
+            maxFacilities: company.maxFacilities || planDefaults.maxFacilities,
+            maxStorageMB: planDefaults.maxStorageMB,
+            features: {
+                ...planDefaults.features,
+                ...(typeof company.features === 'object' && company.features !== null ? company.features as Record<string, boolean> : {}),
+            },
+            status: company.status,
+        };
+    }
+
+    /**
+     * Check if a company can create a new user.
+     */
+    async canCreateUser(companyId: string): Promise<{ allowed: boolean; reason?: string; current: number; max: number }> {
+        const limits = await this.getEffectiveLimits(companyId);
+        const currentCount = await prisma.user.count({
+            where: { companyId, isActive: true, deletedAt: null },
+        });
+
+        if (currentCount >= limits.maxUsers) {
+            return {
+                allowed: false,
+                reason: `User limit reached (${limits.maxUsers}). Please upgrade your plan.`,
+                current: currentCount,
+                max: limits.maxUsers,
+            };
+        }
+
+        return { allowed: true, current: currentCount, max: limits.maxUsers };
+    }
+
+    /**
+     * Check if a company can create a new facility.
+     */
+    async canCreateFacility(companyId: string): Promise<{ allowed: boolean; reason?: string; current: number; max: number }> {
+        const limits = await this.getEffectiveLimits(companyId);
+        const currentCount = await prisma.facility.count({
+            where: { companyId, deletedAt: null },
+        });
+
+        if (currentCount >= limits.maxFacilities) {
+            return {
+                allowed: false,
+                reason: `Facility limit reached (${limits.maxFacilities}). Please upgrade your plan.`,
+                current: currentCount,
+                max: limits.maxFacilities,
+            };
+        }
+
+        return { allowed: true, current: currentCount, max: limits.maxFacilities };
+    }
+
+    /**
+     * Check if a company has access to a specific feature.
+     */
+    async canUseFeature(companyId: string, feature: string): Promise<boolean> {
+        const limits = await this.getEffectiveLimits(companyId);
+        return (limits.features as any)[feature] === true;
+    }
+
+    /**
+     * Get full usage report for a company.
+     */
+    async getUsage(companyId: string): Promise<PlanUsage> {
+        const limits = await this.getEffectiveLimits(companyId);
+        
+        const [currentUsers, currentFacilities] = await Promise.all([
+            prisma.user.count({ where: { companyId, isActive: true, deletedAt: null } }),
+            prisma.facility.count({ where: { companyId, deletedAt: null } }),
+        ]);
+
+        return {
+            currentUsers,
+            maxUsers: limits.maxUsers,
+            currentFacilities,
+            maxFacilities: limits.maxFacilities,
+            plan: limits.plan,
+            isOverLimit: currentUsers > limits.maxUsers || currentFacilities > limits.maxFacilities,
+            gracePeriodEndsAt: null, // TODO: implement grace period tracking
+        };
+    }
+
+    /**
+     * Detect all companies that are over their plan limits.
+     * Used by the plan violation audit job.
+     */
+    async detectViolations(): Promise<Array<{ companyId: string; companyName: string; violations: string[] }>> {
+        const companies = await prisma.company.findMany({
+            where: { isActive: true },
+            select: { id: true, name: true, plan: true, maxUsers: true, maxFacilities: true },
+        });
+
+        const violations: Array<{ companyId: string; companyName: string; violations: string[] }> = [];
+
+        for (const company of companies) {
+            const planDefaults = PLAN_DEFINITIONS[company.plan] || PLAN_DEFINITIONS.basic;
+            const maxUsers = company.maxUsers || planDefaults.maxUsers;
+            const maxFacilities = company.maxFacilities || planDefaults.maxFacilities;
+
+            const [userCount, facilityCount] = await Promise.all([
+                prisma.user.count({ where: { companyId: company.id, isActive: true, deletedAt: null } }),
+                prisma.facility.count({ where: { companyId: company.id, deletedAt: null } }),
+            ]);
+
+            const companyViolations: string[] = [];
+            if (userCount > maxUsers) {
+                companyViolations.push(`Users: ${userCount}/${maxUsers}`);
+            }
+            if (facilityCount > maxFacilities) {
+                companyViolations.push(`Facilities: ${facilityCount}/${maxFacilities}`);
+            }
+
+            if (companyViolations.length > 0) {
+                violations.push({
+                    companyId: company.id,
+                    companyName: company.name,
+                    violations: companyViolations,
+                });
+            }
+        }
+
+        return violations;
+    }
+}
+
+// Singleton instance
+export const planService = new PlanService();

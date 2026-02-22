@@ -1,0 +1,1575 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
+import { createMockPrisma, MockPrismaClient } from '../__tests__/helpers/mockPrisma';
+import { buildFacility, buildPart, buildSystem, buildMaintenanceRecord } from '../__tests__/helpers/factories';
+
+// ─── Module mocks (must be before imports of modules under test) ────────────
+
+vi.mock('../config/tenantPrisma', () => ({
+    getTenantPrisma: vi.fn(),
+}));
+
+vi.mock('../config/logger', () => ({
+    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+}));
+
+vi.mock('../config/cache', () => {
+    const store = new Map<string, any>();
+    return {
+        default: {
+            get: vi.fn((key: string) => store.get(key)),
+            set: vi.fn((key: string, data: any, _ttl: number) => store.set(key, data)),
+            clear: vi.fn(() => store.clear()),
+            invalidate: vi.fn((key: string) => store.delete(key)),
+        },
+        cacheKey: vi.fn((...parts: string[]) => parts.join(':')),
+        cache: {
+            get: vi.fn((key: string) => store.get(key)),
+            set: vi.fn((key: string, data: any, _ttl: number) => store.set(key, data)),
+            clear: vi.fn(() => store.clear()),
+            invalidate: vi.fn((key: string) => store.delete(key)),
+        },
+    };
+});
+
+vi.mock('../middleware', () => ({
+    authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
+    authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    checkFacilityLimit: vi.fn((_req: any, _res: any, next: any) => next()),
+    validateFacilityCreate: [] as any[],
+    validateFacilityUpdate: [] as any[],
+    validateSupplierCreate: [] as any[],
+    validateSupplierUpdate: [] as any[],
+}));
+
+vi.mock('express-validator', () => ({
+    validationResult: vi.fn(() => ({
+        isEmpty: () => true,
+        array: () => [],
+    })),
+    body: vi.fn(() => ({
+        trim: vi.fn().mockReturnThis(),
+        notEmpty: vi.fn().mockReturnThis(),
+        isLength: vi.fn().mockReturnThis(),
+        isUUID: vi.fn().mockReturnThis(),
+        isEmail: vi.fn().mockReturnThis(),
+        isBoolean: vi.fn().mockReturnThis(),
+        optional: vi.fn().mockReturnThis(),
+        withMessage: vi.fn().mockReturnThis(),
+    })),
+    param: vi.fn(() => ({
+        isUUID: vi.fn().mockReturnThis(),
+        withMessage: vi.fn().mockReturnThis(),
+    })),
+    query: vi.fn(() => ({
+        optional: vi.fn().mockReturnThis(),
+        isInt: vi.fn().mockReturnThis(),
+        withMessage: vi.fn().mockReturnThis(),
+        toInt: vi.fn().mockReturnThis(),
+    })),
+}));
+
+vi.mock('@prisma/client', () => ({
+    UserRole: {
+        SYSTEM_ADMIN: 'SYSTEM_ADMIN',
+        PERSONNEL: 'PERSONNEL',
+    },
+    NotificationType: {
+        MAINTENANCE_DUE: 'MAINTENANCE_DUE',
+        MAINTENANCE_OVERDUE: 'MAINTENANCE_OVERDUE',
+        MAINTENANCE_APPROVED: 'MAINTENANCE_APPROVED',
+        MAINTENANCE_REJECTED: 'MAINTENANCE_REJECTED',
+        RUNNING_HOURS_DUE: 'RUNNING_HOURS_DUE',
+        RUNNING_HOURS_OVERDUE: 'RUNNING_HOURS_OVERDUE',
+        CERTIFICATE_EXPIRING: 'CERTIFICATE_EXPIRING',
+        CERTIFICATE_EXPIRED: 'CERTIFICATE_EXPIRED',
+        SURVEY_DUE: 'SURVEY_DUE',
+        SURVEY_OVERDUE: 'SURVEY_OVERDUE',
+    },
+}));
+
+// ─── Now import modules under test ──────────────────────────────────────────
+
+import { getTenantPrisma } from '../config/tenantPrisma';
+import { validationResult } from 'express-validator';
+import cache from '../config/cache';
+
+import facilitiesRouter from './facilities';
+import dashboardRouter from './dashboard';
+import suppliersRouter from './suppliers';
+import notificationsRouter from './notifications';
+
+// ─── Utility to extract the final route handler from Express Router stack ───
+
+function getRouteHandler(router: any, method: string, path: string) {
+    for (const layer of router.stack) {
+        if (layer.route && layer.route.path === path && layer.route.methods[method]) {
+            const stack = layer.route.stack;
+            // The actual handler is the last middleware in the stack
+            return stack[stack.length - 1].handle;
+        }
+    }
+    throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
+}
+
+// ─── Shared setup ───────────────────────────────────────────────────────────
+
+let mockPrisma: MockPrismaClient;
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    mockPrisma = createMockPrisma();
+    (getTenantPrisma as any).mockReturnValue(mockPrisma);
+    // Reset the in-memory cache mock store
+    (cache.clear as any)();
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// FACILITIES ROUTE TESTS
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('Facilities Routes', () => {
+    // ── GET / ───────────────────────────────────────────────────────────
+    describe('GET /', () => {
+        const handler = getRouteHandler(facilitiesRouter, 'get', '/');
+
+        it('returns all facilities for admin users', async () => {
+            const facilities = [
+                buildFacility({ name: 'Ship A' }),
+                buildFacility({ name: 'Ship B' }),
+            ];
+            mockPrisma.facility.findMany.mockResolvedValue(facilities);
+
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data).toHaveLength(2);
+            expect(mockPrisma.facility.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: { deletedAt: null },
+                    orderBy: { name: 'asc' },
+                })
+            );
+        });
+
+        it('filters facilities by assignment for personnel users', async () => {
+            const personnel = createMockPersonnel();
+            mockPrisma.facility.findMany.mockResolvedValue([buildFacility()]);
+
+            const req = createMockReq({ user: personnel, params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(mockPrisma.facility.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: {
+                        deletedAt: null,
+                        assignments: { some: { userId: personnel.id } },
+                    },
+                })
+            );
+        });
+
+        it('returns 500 when database throws', async () => {
+            mockPrisma.facility.findMany.mockRejectedValue(new Error('DB down'));
+
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.success).toBe(false);
+            expect(res.body.error).toBe('Failed to fetch facilities');
+        });
+    });
+
+    // ── GET /:id ────────────────────────────────────────────────────────
+    describe('GET /:id', () => {
+        const handler = getRouteHandler(facilitiesRouter, 'get', '/:id');
+
+        it('returns facility detail for admin', async () => {
+            const facility = buildFacility({ id: 'fac-1' });
+            mockPrisma.facility.findFirst.mockResolvedValue(facility);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'fac-1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.id).toBe('fac-1');
+        });
+
+        it('returns 404 when facility not found', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'nonexistent' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Facility not found');
+        });
+
+        it('returns 403 when personnel has no assignment to facility', async () => {
+            const facility = buildFacility({ id: 'fac-1' });
+            mockPrisma.facility.findFirst.mockResolvedValue(facility);
+            mockPrisma.facilityAssignment.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: createMockPersonnel(),
+                params: { id: 'fac-1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error).toBe('No access to this facility');
+        });
+
+        it('returns facility when personnel IS assigned', async () => {
+            const personnel = createMockPersonnel();
+            const facility = buildFacility({ id: 'fac-1' });
+            mockPrisma.facility.findFirst.mockResolvedValue(facility);
+            mockPrisma.facilityAssignment.findFirst.mockResolvedValue({
+                userId: personnel.id,
+                facilityId: 'fac-1',
+            });
+
+            const req = createMockReq({
+                user: personnel,
+                params: { id: 'fac-1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.id).toBe('fac-1');
+        });
+
+        it('returns 500 on internal error', async () => {
+            mockPrisma.facility.findFirst.mockRejectedValue(new Error('DB error'));
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'fac-1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to fetch facility');
+        });
+    });
+
+    // ── POST / ──────────────────────────────────────────────────────────
+    describe('POST /', () => {
+        const handler = getRouteHandler(facilitiesRouter, 'post', '/');
+
+        it('creates a facility successfully', async () => {
+            const newFacility = buildFacility({ name: 'New Vessel' });
+            mockPrisma.facility.create.mockResolvedValue(newFacility);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                body: { name: 'New Vessel', identifier: 'NV-001', flag: 'TR' },
+                params: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(res.body.success).toBe(true);
+            expect(mockPrisma.facility.create).toHaveBeenCalled();
+        });
+
+        it('returns 400 when validation fails', async () => {
+            (validationResult as any).mockReturnValueOnce({
+                isEmpty: () => false,
+                array: () => [{ msg: 'name is required' }],
+            });
+
+            const req = createMockReq({
+                user: createMockUser(),
+                body: {},
+                params: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe('Validation failed');
+        });
+
+        it('returns 400 on duplicate identifier (P2002)', async () => {
+            const prismaError: any = new Error('Unique constraint');
+            prismaError.code = 'P2002';
+            mockPrisma.facility.create.mockRejectedValue(prismaError);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                body: { name: 'Dup Ship', identifier: 'EXISTING' },
+                params: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe('Identifier already exists');
+        });
+
+        it('returns 500 on general creation error', async () => {
+            mockPrisma.facility.create.mockRejectedValue(new Error('random fail'));
+
+            const req = createMockReq({
+                user: createMockUser(),
+                body: { name: 'Vessel' },
+                params: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to create facility');
+        });
+    });
+
+    // ── PUT /:id ────────────────────────────────────────────────────────
+    describe('PUT /:id', () => {
+        const handler = getRouteHandler(facilitiesRouter, 'put', '/:id');
+
+        it('updates a facility successfully', async () => {
+            const existing = buildFacility({ id: 'fac-1' });
+            mockPrisma.facility.findFirst.mockResolvedValue(existing);
+            const updated = { ...existing, name: 'Updated Name' };
+            mockPrisma.facility.update.mockResolvedValue(updated);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'fac-1' },
+                body: { name: 'Updated Name' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.name).toBe('Updated Name');
+        });
+
+        it('returns 404 when facility to update is not found', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'nonexistent' },
+                body: { name: 'X' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Facility not found');
+        });
+
+        it('returns 400 when validation fails on update', async () => {
+            (validationResult as any).mockReturnValueOnce({
+                isEmpty: () => false,
+                array: () => [{ msg: 'name too long' }],
+            });
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'fac-1' },
+                body: { name: 'x'.repeat(300) },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe('Validation failed');
+        });
+
+        it('returns 400 on duplicate identifier during update (P2002)', async () => {
+            const existing = buildFacility({ id: 'fac-1' });
+            mockPrisma.facility.findFirst.mockResolvedValue(existing);
+
+            const prismaError: any = new Error('Unique constraint');
+            prismaError.code = 'P2002';
+            mockPrisma.facility.update.mockRejectedValue(prismaError);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'fac-1' },
+                body: { identifier: 'TAKEN' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe('Identifier already exists');
+        });
+    });
+
+    // ── DELETE /:id ─────────────────────────────────────────────────────
+    describe('DELETE /:id', () => {
+        const handler = getRouteHandler(facilitiesRouter, 'delete', '/:id');
+
+        it('soft-deletes a facility', async () => {
+            const facility = buildFacility({ id: 'fac-1', _count: { systems: 0 } });
+            mockPrisma.facility.findFirst.mockResolvedValue(facility);
+            mockPrisma.facility.update.mockResolvedValue({});
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'fac-1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.message).toBe('Facility deleted successfully');
+            expect(mockPrisma.facility.update).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: { id: 'fac-1' },
+                    data: { deletedAt: expect.any(Date) },
+                })
+            );
+        });
+
+        it('soft-deletes a facility that has systems (with warning)', async () => {
+            const facility = buildFacility({ id: 'fac-2', _count: { systems: 3 } });
+            mockPrisma.facility.findFirst.mockResolvedValue(facility);
+            mockPrisma.facility.update.mockResolvedValue({});
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'fac-2' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            // Logger.warn should have been called for the cascading impact
+            const logger = (await import('../config/logger')).default;
+            expect(logger.warn).toHaveBeenCalled();
+        });
+
+        it('returns 404 when facility to delete does not exist', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'ghost' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Facility not found');
+        });
+
+        it('returns 500 on unexpected delete error', async () => {
+            const facility = buildFacility({ id: 'fac-1', _count: { systems: 0 } });
+            mockPrisma.facility.findFirst.mockResolvedValue(facility);
+            mockPrisma.facility.update.mockRejectedValue(new Error('DB failure'));
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'fac-1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to delete facility');
+        });
+    });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DASHBOARD ROUTE TESTS
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('Dashboard Routes', () => {
+    // ── GET /stats ──────────────────────────────────────────────────────
+    describe('GET /stats', () => {
+        const handler = getRouteHandler(dashboardRouter, 'get', '/stats');
+
+        it('returns dashboard stats for admin user', async () => {
+            mockPrisma.facility.count.mockResolvedValue(5);
+            mockPrisma.part.count.mockResolvedValueOnce(25);  // partCount
+            mockPrisma.maintenanceRecord.count.mockResolvedValue(3);
+            mockPrisma.part.count.mockResolvedValueOnce(2);   // overdueCount
+            mockPrisma.part.count.mockResolvedValueOnce(4);   // upcomingCount
+            mockPrisma.$queryRaw.mockResolvedValue([{ count: BigInt(1) }]);
+            mockPrisma.workOrder.count.mockResolvedValue(7);
+
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            const data = res.body.data;
+            expect(data).toHaveProperty('facilities');
+            expect(data).toHaveProperty('parts');
+            expect(data).toHaveProperty('pendingApprovals');
+            expect(data).toHaveProperty('overdueMaintenance');
+            expect(data).toHaveProperty('upcomingMaintenance');
+            expect(data).toHaveProperty('lowStockItems');
+            expect(data).toHaveProperty('openWorkOrders');
+        });
+
+        it('returns cached data when cache is warm', async () => {
+            // Pre-seed the cache
+            const cachedData = {
+                facilities: 10,
+                parts: 50,
+                pendingApprovals: 0,
+                overdueMaintenance: 0,
+                upcomingMaintenance: 0,
+                lowStockItems: 0,
+                openWorkOrders: 0,
+            };
+            (cache.get as any).mockReturnValueOnce(cachedData);
+
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data).toEqual(cachedData);
+            // DB should not have been called
+            expect(mockPrisma.facility.count).not.toHaveBeenCalled();
+        });
+
+        it('uses personnel-scoped queries for PERSONNEL role', async () => {
+            mockPrisma.facility.count.mockResolvedValue(2);
+            mockPrisma.part.count.mockResolvedValueOnce(10);
+            mockPrisma.maintenanceRecord.count.mockResolvedValue(1);
+            mockPrisma.part.count.mockResolvedValueOnce(0);
+            mockPrisma.part.count.mockResolvedValueOnce(1);
+            mockPrisma.$queryRaw.mockResolvedValue([{ count: BigInt(0) }]);
+            mockPrisma.workOrder.count.mockResolvedValue(2);
+
+            const personnel = createMockPersonnel();
+            const req = createMockReq({ user: personnel, params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            // The facility count should include assignment filter for personnel
+            expect(mockPrisma.facility.count).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: expect.objectContaining({
+                        assignments: { some: { userId: personnel.id } },
+                    }),
+                })
+            );
+        });
+
+        it('returns 500 on database error', async () => {
+            mockPrisma.facility.count.mockRejectedValue(new Error('DB error'));
+
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to fetch dashboard stats');
+        });
+    });
+
+    // ── GET /upcoming ───────────────────────────────────────────────────
+    describe('GET /upcoming', () => {
+        const handler = getRouteHandler(dashboardRouter, 'get', '/upcoming');
+
+        it('returns upcoming maintenance items as calendar events', async () => {
+            const futureDate = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+            const parts = [
+                buildPart({
+                    id: 'p1',
+                    name: 'Engine Oil Filter',
+                    nextMaintenanceDate: futureDate,
+                    criticality: 'HIGH',
+                    system: {
+                        name: 'Main Engine',
+                        facility: { id: 'f1', name: 'Vessel Alpha' },
+                    },
+                }),
+            ];
+            mockPrisma.part.findMany.mockResolvedValue(parts);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: {},
+                query: { days: '30' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data).toHaveLength(1);
+            expect(res.body.data[0]).toHaveProperty('title', 'Engine Oil Filter Maintenance');
+            expect(res.body.data[0]).toHaveProperty('facility', 'Vessel Alpha');
+        });
+
+        it('scopes upcoming maintenance to personnel assignments', async () => {
+            const personnel = createMockPersonnel();
+            mockPrisma.part.findMany.mockResolvedValue([]);
+
+            const req = createMockReq({
+                user: personnel,
+                params: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(mockPrisma.part.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: expect.objectContaining({
+                        assignments: { some: { userId: personnel.id } },
+                    }),
+                })
+            );
+        });
+
+        it('returns 500 on error', async () => {
+            mockPrisma.part.findMany.mockRejectedValue(new Error('fail'));
+
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to fetch upcoming maintenance');
+        });
+    });
+
+    // ── GET /overdue ────────────────────────────────────────────────────
+    describe('GET /overdue', () => {
+        const handler = getRouteHandler(dashboardRouter, 'get', '/overdue');
+
+        it('returns overdue parts with days overdue info', async () => {
+            const pastDate = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+            const parts = [
+                buildPart({
+                    id: 'p2',
+                    name: 'Fuel Pump',
+                    nextMaintenanceDate: pastDate,
+                    criticality: 'CRITICAL',
+                    system: {
+                        name: 'Fuel System',
+                        facility: { id: 'f1', name: 'Tanker Beta' },
+                    },
+                }),
+            ];
+            mockPrisma.part.findMany.mockResolvedValue(parts);
+
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data).toHaveLength(1);
+            expect(res.body.data[0].name).toBe('Fuel Pump');
+            expect(res.body.data[0].daysOverdue).toBeGreaterThanOrEqual(10);
+        });
+
+        it('scopes overdue maintenance to personnel assignments', async () => {
+            const personnel = createMockPersonnel();
+            mockPrisma.part.findMany.mockResolvedValue([]);
+
+            const req = createMockReq({
+                user: personnel,
+                params: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(mockPrisma.part.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: expect.objectContaining({
+                        assignments: { some: { userId: personnel.id } },
+                    }),
+                })
+            );
+        });
+
+        it('returns 500 on error', async () => {
+            mockPrisma.part.findMany.mockRejectedValue(new Error('fail'));
+
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to fetch overdue maintenance');
+        });
+    });
+
+    // ── GET /activity ───────────────────────────────────────────────────
+    describe('GET /activity', () => {
+        const handler = getRouteHandler(dashboardRouter, 'get', '/activity');
+
+        it('returns recent maintenance activity', async () => {
+            const records = [
+                buildMaintenanceRecord({
+                    id: 'mr-1',
+                    status: 'APPROVED',
+                    performedBy: { name: 'John Doe' },
+                    part: {
+                        name: 'Bilge Pump',
+                        system: {
+                            facility: { name: 'Ferry Gamma' },
+                        },
+                    },
+                    createdAt: new Date(),
+                }),
+            ];
+            mockPrisma.maintenanceRecord.findMany.mockResolvedValue(records);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: {},
+                query: { limit: '5' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data).toHaveLength(1);
+            expect(res.body.data[0].type).toBe('maintenance');
+            expect(res.body.data[0].facility).toBe('Ferry Gamma');
+        });
+
+        it('scopes activity to personnel assignments', async () => {
+            const personnel = createMockPersonnel();
+            mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
+
+            const req = createMockReq({
+                user: personnel,
+                params: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(mockPrisma.maintenanceRecord.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: expect.objectContaining({
+                        part: {
+                            assignments: { some: { userId: personnel.id } },
+                        },
+                    }),
+                })
+            );
+        });
+
+        it('returns 500 on error', async () => {
+            mockPrisma.maintenanceRecord.findMany.mockRejectedValue(new Error('fail'));
+
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to fetch activity');
+        });
+    });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SUPPLIERS ROUTE TESTS
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('Suppliers Routes', () => {
+    // ── GET / ───────────────────────────────────────────────────────────
+    describe('GET /', () => {
+        const handler = getRouteHandler(suppliersRouter, 'get', '/');
+
+        it('returns all suppliers with item counts', async () => {
+            const suppliers = [
+                { id: 's1', name: 'SupplierA', deletedAt: null, _count: { inventoryItems: 5 } },
+                { id: 's2', name: 'SupplierB', deletedAt: null, _count: { inventoryItems: 0 } },
+            ];
+            mockPrisma.supplier.findMany.mockResolvedValue(suppliers);
+
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data).toHaveLength(2);
+        });
+
+        it('returns 500 on error', async () => {
+            mockPrisma.supplier.findMany.mockRejectedValue(new Error('fail'));
+
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to fetch suppliers');
+        });
+    });
+
+    // ── GET /:id ────────────────────────────────────────────────────────
+    describe('GET /:id', () => {
+        const handler = getRouteHandler(suppliersRouter, 'get', '/:id');
+
+        it('returns supplier detail with inventory items', async () => {
+            const supplier = {
+                id: 's1',
+                name: 'Marine Parts Co.',
+                deletedAt: null,
+                inventoryItems: [
+                    { id: 'inv1', name: 'Bolt', partNumber: 'B-100', currentStock: 50 },
+                ],
+            };
+            mockPrisma.supplier.findFirst.mockResolvedValue(supplier);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 's1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.name).toBe('Marine Parts Co.');
+            expect(res.body.data.inventoryItems).toHaveLength(1);
+        });
+
+        it('returns 404 when supplier not found', async () => {
+            mockPrisma.supplier.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'nonexistent' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Supplier not found');
+        });
+
+        it('returns 500 on error', async () => {
+            mockPrisma.supplier.findFirst.mockRejectedValue(new Error('fail'));
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 's1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to fetch supplier');
+        });
+    });
+
+    // ── POST / ──────────────────────────────────────────────────────────
+    describe('POST /', () => {
+        const handler = getRouteHandler(suppliersRouter, 'post', '/');
+
+        it('creates a supplier successfully', async () => {
+            const created = {
+                id: 's-new',
+                name: 'New Supplier',
+                contactInfo: 'John',
+                email: 'john@supplier.com',
+                phone: '+1234567890',
+                address: '123 Main St',
+                companyId: 'company-1',
+            };
+            mockPrisma.supplier.create.mockResolvedValue(created);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                body: {
+                    name: 'New Supplier',
+                    contactInfo: 'John',
+                    email: 'john@supplier.com',
+                    phone: '+1234567890',
+                    address: '123 Main St',
+                },
+                params: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.name).toBe('New Supplier');
+        });
+
+        it('returns 400 when validation fails', async () => {
+            (validationResult as any).mockReturnValueOnce({
+                isEmpty: () => false,
+                array: () => [{ msg: 'name is required' }],
+            });
+
+            const req = createMockReq({
+                user: createMockUser(),
+                body: {},
+                params: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe('Validation failed');
+        });
+
+        it('trims whitespace from optional fields', async () => {
+            mockPrisma.supplier.create.mockResolvedValue({ id: 's1', name: 'Sup' });
+
+            const req = createMockReq({
+                user: createMockUser(),
+                body: {
+                    name: 'Sup',
+                    contactInfo: '  padded  ',
+                    email: '  test@test.com  ',
+                    phone: '  123  ',
+                    address: '  addr  ',
+                },
+                params: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(mockPrisma.supplier.create).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    data: expect.objectContaining({
+                        contactInfo: 'padded',
+                        email: 'test@test.com',
+                        phone: '123',
+                        address: 'addr',
+                    }),
+                })
+            );
+        });
+
+        it('returns 500 on creation error', async () => {
+            mockPrisma.supplier.create.mockRejectedValue(new Error('DB error'));
+
+            const req = createMockReq({
+                user: createMockUser(),
+                body: { name: 'Supplier' },
+                params: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to create supplier');
+        });
+    });
+
+    // ── PUT /:id ────────────────────────────────────────────────────────
+    describe('PUT /:id', () => {
+        const handler = getRouteHandler(suppliersRouter, 'put', '/:id');
+
+        it('updates a supplier successfully', async () => {
+            mockPrisma.supplier.findFirst.mockResolvedValue({ id: 's1', name: 'Old', deletedAt: null });
+            mockPrisma.supplier.update.mockResolvedValue({ id: 's1', name: 'Updated' });
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 's1' },
+                body: { name: 'Updated' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.name).toBe('Updated');
+        });
+
+        it('returns 404 when supplier to update is not found', async () => {
+            mockPrisma.supplier.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'nonexistent' },
+                body: { name: 'X' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Supplier not found');
+        });
+
+        it('returns 400 when validation fails on update', async () => {
+            (validationResult as any).mockReturnValueOnce({
+                isEmpty: () => false,
+                array: () => [{ msg: 'email must be valid' }],
+            });
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 's1' },
+                body: { email: 'bad-email' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe('Validation failed');
+        });
+
+        it('returns 500 on update error', async () => {
+            mockPrisma.supplier.findFirst.mockResolvedValue({ id: 's1', deletedAt: null });
+            mockPrisma.supplier.update.mockRejectedValue(new Error('DB error'));
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 's1' },
+                body: { name: 'Y' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to update supplier');
+        });
+    });
+
+    // ── DELETE /:id ─────────────────────────────────────────────────────
+    describe('DELETE /:id', () => {
+        const handler = getRouteHandler(suppliersRouter, 'delete', '/:id');
+
+        it('soft-deletes a supplier with no inventory items', async () => {
+            mockPrisma.supplier.findFirst.mockResolvedValue({
+                id: 's1',
+                deletedAt: null,
+                _count: { inventoryItems: 0 },
+            });
+            mockPrisma.supplier.update.mockResolvedValue({});
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 's1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.message).toBe('Supplier deleted');
+            expect(mockPrisma.supplier.update).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: { id: 's1' },
+                    data: { deletedAt: expect.any(Date) },
+                })
+            );
+        });
+
+        it('returns 400 when supplier has linked inventory items', async () => {
+            mockPrisma.supplier.findFirst.mockResolvedValue({
+                id: 's1',
+                deletedAt: null,
+                _count: { inventoryItems: 3 },
+            });
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 's1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe('Cannot delete: supplier has inventory items linked');
+            // update should NOT have been called
+            expect(mockPrisma.supplier.update).not.toHaveBeenCalled();
+        });
+
+        it('returns 404 when supplier to delete is not found', async () => {
+            mockPrisma.supplier.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'ghost' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Supplier not found');
+        });
+
+        it('returns 500 on unexpected delete error', async () => {
+            mockPrisma.supplier.findFirst.mockResolvedValue({
+                id: 's1',
+                deletedAt: null,
+                _count: { inventoryItems: 0 },
+            });
+            mockPrisma.supplier.update.mockRejectedValue(new Error('DB error'));
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 's1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to delete supplier');
+        });
+    });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// NOTIFICATIONS ROUTE TESTS
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('Notifications Routes', () => {
+    // ── GET / ───────────────────────────────────────────────────────────
+    describe('GET /', () => {
+        const handler = getRouteHandler(notificationsRouter, 'get', '/');
+
+        it('returns paginated notifications for the current user', async () => {
+            const notifications = [
+                { id: 'n1', type: 'MAINTENANCE_DUE', message: 'Due soon', isRead: false, createdAt: new Date() },
+                { id: 'n2', type: 'MAINTENANCE_OVERDUE', message: 'Overdue', isRead: true, createdAt: new Date() },
+            ];
+            mockPrisma.notification.findMany.mockResolvedValue(notifications);
+            mockPrisma.notification.count
+                .mockResolvedValueOnce(2)   // total
+                .mockResolvedValueOnce(1);  // unreadCount
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: {},
+                query: { page: '1', limit: '20' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data).toHaveLength(2);
+            expect(res.body.unreadCount).toBe(1);
+            expect(res.body.pagination).toEqual({
+                page: 1,
+                limit: 20,
+                total: 2,
+                pages: 1,
+            });
+        });
+
+        it('filters unread-only notifications', async () => {
+            mockPrisma.notification.findMany.mockResolvedValue([]);
+            mockPrisma.notification.count
+                .mockResolvedValueOnce(0)
+                .mockResolvedValueOnce(0);
+
+            const user = createMockUser();
+            const req = createMockReq({
+                user,
+                params: {},
+                query: { unreadOnly: 'true' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(mockPrisma.notification.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: expect.objectContaining({
+                        userId: user.id,
+                        isRead: false,
+                    }),
+                })
+            );
+        });
+
+        it('filters by notification type', async () => {
+            mockPrisma.notification.findMany.mockResolvedValue([]);
+            mockPrisma.notification.count
+                .mockResolvedValueOnce(0)
+                .mockResolvedValueOnce(0);
+
+            const user = createMockUser();
+            const req = createMockReq({
+                user,
+                params: {},
+                query: { type: 'MAINTENANCE_DUE' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(mockPrisma.notification.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: expect.objectContaining({
+                        type: 'MAINTENANCE_DUE',
+                    }),
+                })
+            );
+        });
+
+        it('returns 400 for invalid notification type', async () => {
+            const req = createMockReq({
+                user: createMockUser(),
+                params: {},
+                query: { type: 'INVALID_TYPE' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe('Invalid notification type');
+        });
+
+        it('returns 500 on error', async () => {
+            mockPrisma.notification.findMany.mockRejectedValue(new Error('fail'));
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to fetch notifications');
+        });
+    });
+
+    // ── GET /unread-count ───────────────────────────────────────────────
+    describe('GET /unread-count', () => {
+        const handler = getRouteHandler(notificationsRouter, 'get', '/unread-count');
+
+        it('returns the unread notification count', async () => {
+            mockPrisma.notification.count.mockResolvedValue(7);
+
+            const user = createMockUser();
+            const req = createMockReq({ user, params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.count).toBe(7);
+            expect(mockPrisma.notification.count).toHaveBeenCalledWith({
+                where: { userId: user.id, isRead: false },
+            });
+        });
+
+        it('returns 500 on error', async () => {
+            mockPrisma.notification.count.mockRejectedValue(new Error('fail'));
+
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to get unread count');
+        });
+    });
+
+    // ── PATCH /:id/read ─────────────────────────────────────────────────
+    describe('PATCH /:id/read', () => {
+        const handler = getRouteHandler(notificationsRouter, 'patch', '/:id/read');
+
+        it('marks a notification as read', async () => {
+            const user = createMockUser();
+            mockPrisma.notification.findFirst.mockResolvedValue({
+                id: 'n1',
+                userId: user.id,
+                isRead: false,
+            });
+            mockPrisma.notification.update.mockResolvedValue({});
+
+            const req = createMockReq({
+                user,
+                params: { id: 'n1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.message).toBe('Notification marked as read');
+            expect(mockPrisma.notification.update).toHaveBeenCalledWith({
+                where: { id: 'n1' },
+                data: { isRead: true },
+            });
+        });
+
+        it('returns 404 when notification does not exist', async () => {
+            mockPrisma.notification.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'nonexistent' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Notification not found');
+        });
+
+        it('returns 404 when notification belongs to a different user', async () => {
+            // findFirst filters by userId, so if the user doesn't own it, result is null
+            mockPrisma.notification.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: createMockUser({ id: 'different-user' }),
+                params: { id: 'n1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Notification not found');
+        });
+
+        it('returns 500 on error', async () => {
+            mockPrisma.notification.findFirst.mockResolvedValue({ id: 'n1', userId: 'user-1' });
+            mockPrisma.notification.update.mockRejectedValue(new Error('fail'));
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'n1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to update notification');
+        });
+    });
+
+    // ── PATCH /read-all ─────────────────────────────────────────────────
+    describe('PATCH /read-all', () => {
+        const handler = getRouteHandler(notificationsRouter, 'patch', '/read-all');
+
+        it('marks all notifications as read for the current user', async () => {
+            const user = createMockUser();
+            mockPrisma.notification.updateMany.mockResolvedValue({ count: 5 });
+
+            const req = createMockReq({ user, params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.message).toBe('All notifications marked as read');
+            expect(mockPrisma.notification.updateMany).toHaveBeenCalledWith({
+                where: { userId: user.id, isRead: false },
+                data: { isRead: true },
+            });
+        });
+
+        it('succeeds even when there are zero unread notifications', async () => {
+            mockPrisma.notification.updateMany.mockResolvedValue({ count: 0 });
+
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+        });
+
+        it('returns 500 on error', async () => {
+            mockPrisma.notification.updateMany.mockRejectedValue(new Error('fail'));
+
+            const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to update notifications');
+        });
+    });
+
+    // ── DELETE /:id ─────────────────────────────────────────────────────
+    describe('DELETE /:id', () => {
+        const handler = getRouteHandler(notificationsRouter, 'delete', '/:id');
+
+        it('deletes a notification belonging to the current user', async () => {
+            const user = createMockUser();
+            mockPrisma.notification.findFirst.mockResolvedValue({
+                id: 'n1',
+                userId: user.id,
+            });
+            mockPrisma.notification.delete.mockResolvedValue({});
+
+            const req = createMockReq({
+                user,
+                params: { id: 'n1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.message).toBe('Notification deleted');
+            expect(mockPrisma.notification.delete).toHaveBeenCalledWith({
+                where: { id: 'n1' },
+            });
+        });
+
+        it('returns 404 when notification does not exist', async () => {
+            mockPrisma.notification.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'nonexistent' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Notification not found');
+        });
+
+        it('returns 404 when trying to delete another user notification', async () => {
+            mockPrisma.notification.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: createMockUser({ id: 'other-user' }),
+                params: { id: 'n1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Notification not found');
+        });
+
+        it('returns 500 on error', async () => {
+            mockPrisma.notification.findFirst.mockResolvedValue({ id: 'n1', userId: 'user-1' });
+            mockPrisma.notification.delete.mockRejectedValue(new Error('fail'));
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'n1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to delete notification');
+        });
+    });
+});

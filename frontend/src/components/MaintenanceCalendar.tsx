@@ -1,22 +1,11 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, type CSSProperties } from 'react';
 import {
-    startOfMonth,
-    endOfMonth,
-    startOfWeek,
-    endOfWeek,
-    eachDayOfInterval,
-    format,
-    isSameMonth,
-    isSameDay,
-    isToday,
-    addMonths,
-    subMonths,
-    setMonth,
-    setYear,
-    getMonth,
-    getYear
+    startOfMonth, endOfMonth, startOfWeek, endOfWeek,
+    eachDayOfInterval, format, isSameMonth, isSameDay,
+    isToday, addMonths, subMonths, setMonth, setYear,
+    getMonth, getYear,
 } from 'date-fns';
-import { tr } from 'date-fns/locale';
+import { enUS } from 'date-fns/locale';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 interface MaintenanceEvent {
@@ -35,10 +24,10 @@ interface Props {
     overdue: MaintenanceEvent[];
 }
 
-const WEEKDAYS = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTHS = [
-    'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
-    'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
 export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
@@ -48,31 +37,18 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
     const currentYear = getYear(currentMonth);
     const currentMonthIndex = getMonth(currentMonth);
 
-    // Generate year range (5 years back, 5 years forward)
     const years = useMemo(() => {
         const now = new Date().getFullYear();
-        const list: number[] = [];
-        for (let y = now - 5; y <= now + 5; y++) list.push(y);
-        return list;
+        return Array.from({ length: 11 }, (_, i) => now - 5 + i);
     }, []);
 
-    // Merge events
     const events = useMemo(() => {
         const list: MaintenanceEvent[] = [];
-        upcoming?.forEach(item => {
-            if (item.date) {
-                list.push({ ...item, type: 'upcoming' });
-            }
-        });
-        overdue?.forEach(item => {
-            if (item.date) {
-                list.push({ ...item, type: 'overdue' });
-            }
-        });
+        upcoming?.forEach(item => { if (item.date) list.push({ ...item, type: 'upcoming' }); });
+        overdue?.forEach(item => { if (item.date) list.push({ ...item, type: 'overdue' }); });
         return list;
     }, [upcoming, overdue]);
 
-    // Build calendar days
     const calendarDays = useMemo(() => {
         const monthStart = startOfMonth(currentMonth);
         const monthEnd = endOfMonth(currentMonth);
@@ -81,20 +57,50 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
         return eachDayOfInterval({ start, end });
     }, [currentMonth]);
 
-    // Get events for a specific day
-    const getEventsForDay = (day: Date) => {
-        return events.filter(e => isSameDay(new Date(e.date), day));
-    };
-
-    // Get events for selected date
+    const getEventsForDay = (day: Date) => events.filter(e => isSameDay(new Date(e.date), day));
     const selectedEvents = selectedDate ? getEventsForDay(selectedDate) : [];
 
-    // Check if a day has events
     const getDayIndicator = (day: Date) => {
         const dayEvents = getEventsForDay(day);
         const hasOverdue = dayEvents.some(e => e.type === 'overdue');
         const hasUpcoming = dayEvents.some(e => e.type === 'upcoming');
-        return { hasOverdue, hasUpcoming, count: dayEvents.length };
+        return {
+            hasOverdue,
+            hasUpcoming,
+            count: dayEvents.length,
+            overdueCount: dayEvents.filter(e => e.type === 'overdue').length,
+            upcomingCount: dayEvents.filter(e => e.type === 'upcoming').length,
+        };
+    };
+
+    const getDayStyle = (
+        selected: boolean | null,
+        today: boolean,
+        hasOverdue: boolean,
+        hasUpcoming: boolean,
+    ): CSSProperties => {
+        if (selected) return {
+            background: 'rgb(var(--n-panel-alt))',
+            color: '#EDF3F9',
+            boxShadow: 'inset 0 -2px 0 rgba(28,111,212,0.75)',
+        };
+        if (today && hasOverdue) return {
+            outline: '1.5px solid rgba(158,61,61,0.55)',
+            outlineOffset: '-1px',
+            background: 'rgba(158,61,61,0.12)',
+        };
+        if (today) return {
+            outline: '1.5px solid rgba(28,111,212,0.50)',
+            outlineOffset: '-1px',
+            background: 'rgba(28,111,212,0.09)',
+        };
+        if (hasOverdue) return {
+            background: 'rgba(158,61,61,0.11)',
+        };
+        if (hasUpcoming) return {
+            background: 'rgba(28,111,212,0.09)',
+        };
+        return {};
     };
 
     const goToToday = () => {
@@ -103,24 +109,27 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
     };
 
     return (
-        <div className="card">
+        <div className="rounded-xl overflow-hidden"
+             style={{
+                 background: 'rgb(var(--n-panel))',
+                 border: '1px solid rgba(255,255,255,0.07)',
+                 boxShadow: 'var(--n-shadow-panel)',
+             }}>
             {/* Header */}
-            <div className="p-4 border-b border-stone-200 dark:border-zinc-700">
+            <div className="px-4 py-3" style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
                 <div className="flex items-center justify-between mb-3">
-                    <h2 className="font-semibold text-stone-900 dark:text-white">
-                        Bakım Takvimi
-                    </h2>
+                    <h2 className="font-semibold text-n-text text-base">Maintenance Calendar</h2>
                     <button
                         onClick={goToToday}
-                        className="text-xs px-2.5 py-1 text-primary-700 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/30 rounded-md transition-colors font-medium"
+                        className="text-xs px-2.5 py-1 text-n-muted hover:bg-n-panel-alt rounded-md transition-colors font-medium"
                     >
-                        Bugün
+                        Today
                     </button>
                 </div>
                 <div className="flex items-center justify-between">
                     <button
                         onClick={() => setCurrentMonth(subMonths(currentMonth, 1))}
-                        className="p-1.5 hover:bg-stone-100 dark:hover:bg-zinc-700 rounded-lg transition-colors"
+                        className="p-1.5 hover:bg-n-panel-alt rounded-lg transition-colors text-n-muted hover:text-n-text"
                     >
                         <ChevronLeft className="w-4 h-4" />
                     </button>
@@ -128,25 +137,21 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                         <select
                             value={currentMonthIndex}
                             onChange={(e) => setCurrentMonth(setMonth(currentMonth, parseInt(e.target.value)))}
-                            className="text-sm font-medium bg-transparent text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-zinc-600 rounded-lg px-2 py-1 cursor-pointer hover:bg-stone-50 dark:hover:bg-zinc-700 transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500"
+                            className="calendar-select"
                         >
-                            {MONTHS.map((m, i) => (
-                                <option key={m} value={i}>{m}</option>
-                            ))}
+                            {MONTHS.map((m, i) => <option key={m} value={i}>{m}</option>)}
                         </select>
                         <select
                             value={currentYear}
                             onChange={(e) => setCurrentMonth(setYear(currentMonth, parseInt(e.target.value)))}
-                            className="text-sm font-medium bg-transparent text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-zinc-600 rounded-lg px-2 py-1 cursor-pointer hover:bg-stone-50 dark:hover:bg-zinc-700 transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500"
+                            className="calendar-select"
                         >
-                            {years.map(y => (
-                                <option key={y} value={y}>{y}</option>
-                            ))}
+                            {years.map(y => <option key={y} value={y}>{y}</option>)}
                         </select>
                     </div>
                     <button
                         onClick={() => setCurrentMonth(addMonths(currentMonth, 1))}
-                        className="p-1.5 hover:bg-stone-100 dark:hover:bg-zinc-700 rounded-lg transition-colors"
+                        className="p-1.5 hover:bg-n-panel-alt rounded-lg transition-colors text-n-muted hover:text-n-text"
                     >
                         <ChevronRight className="w-4 h-4" />
                     </button>
@@ -157,7 +162,7 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                 {/* Weekday headers */}
                 <div className="grid grid-cols-7 gap-1 mb-1">
                     {WEEKDAYS.map(day => (
-                        <div key={day} className="text-center text-xs font-medium text-stone-500 py-1">
+                        <div key={day} className="text-center text-xs font-medium text-n-muted py-1">
                             {day}
                         </div>
                     ))}
@@ -169,28 +174,41 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                         const inMonth = isSameMonth(day, currentMonth);
                         const today = isToday(day);
                         const selected = selectedDate && isSameDay(day, selectedDate);
-                        const { hasOverdue, hasUpcoming, count } = getDayIndicator(day);
+                        const { hasOverdue, hasUpcoming, count, overdueCount, upcomingCount } = getDayIndicator(day);
+                        const hasEvents = count > 0;
+
+                        /* Text color: overdue days get a warm tint on the number */
+                        const numberColor = selected
+                            ? '#EDF3F9'
+                            : !inMonth
+                            ? undefined          /* handled by opacity */
+                            : hasOverdue
+                            ? 'rgb(var(--n-crit))'
+                            : hasUpcoming
+                            ? 'rgb(var(--n-text-0))'
+                            : undefined;
 
                         return (
                             <button
                                 key={day.toISOString()}
                                 onClick={() => setSelectedDate(prev => prev && isSameDay(prev, day) ? null : day)}
                                 className={`
-                                    relative h-10 rounded-lg text-sm transition-all flex flex-col items-center justify-center
-                                    ${!inMonth ? 'text-stone-300 dark:text-stone-600' : 'text-stone-700 dark:text-stone-300'}
-                                    ${today ? 'font-bold ring-2 ring-primary-500' : ''}
-                                    ${selected ? 'bg-primary-700 text-white' : 'hover:bg-stone-100 dark:hover:bg-zinc-700'}
+                                    relative h-10 rounded-xl text-sm transition-all duration-180 flex flex-col items-center justify-center
+                                    ${!inMonth ? 'opacity-20' : ''}
+                                    ${(today || hasEvents) && !selected ? 'font-semibold' : ''}
+                                    hover:brightness-110
                                 `}
+                                style={getDayStyle(selected, today, hasOverdue && inMonth, hasUpcoming && inMonth)}
                             >
-                                <span>{format(day, 'd')}</span>
-                                {count > 0 && (
-                                    <div className="flex gap-0.5 absolute bottom-0.5">
-                                        {hasOverdue && (
-                                            <span className={`w-1.5 h-1.5 rounded-full ${selected ? 'bg-red-300' : 'bg-red-500'}`} />
-                                        )}
-                                        {hasUpcoming && (
-                                            <span className={`w-1.5 h-1.5 rounded-full ${selected ? 'bg-blue-300' : 'bg-blue-500'}`} />
-                                        )}
+                                <span style={{ color: numberColor }}>{format(day, 'd')}</span>
+                                {hasEvents && inMonth && (
+                                    <div className="flex gap-0.5 absolute bottom-1">
+                                        {hasOverdue && Array.from({ length: Math.min(overdueCount, 2) }).map((_, i) => (
+                                            <span key={i} className={`w-1 h-1 rounded-full ${selected ? 'bg-n-muted' : 'bg-n-crit'}`} style={{ opacity: 0.8 }} />
+                                        ))}
+                                        {hasUpcoming && Array.from({ length: Math.min(upcomingCount, 2) }).map((_, i) => (
+                                            <span key={i} className={`w-1 h-1 rounded-full ${selected ? 'bg-n-muted' : 'bg-n-accent'}`} style={{ opacity: 0.7 }} />
+                                        ))}
                                     </div>
                                 )}
                             </button>
@@ -199,53 +217,51 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                 </div>
 
                 {/* Legend */}
-                <div className="flex gap-4 mt-3 text-xs text-stone-500">
+                <div className="flex flex-wrap gap-3 mt-3 text-[11px] text-n-muted">
                     <div className="flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-red-500" />
-                        Gecikmiş
+                        <span className="w-4 h-4 rounded-md flex-shrink-0" style={{ background: 'rgba(158,61,61,0.18)' }} />
+                        Overdue
                     </div>
                     <div className="flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-blue-500" />
-                        Yaklaşan
+                        <span className="w-4 h-4 rounded-md flex-shrink-0" style={{ background: 'rgba(28,111,212,0.16)' }} />
+                        Upcoming
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                        <span className="w-4 h-4 rounded-md border flex-shrink-0" style={{ borderColor: 'rgba(28,111,212,0.50)' }} />
+                        Today
                     </div>
                 </div>
 
                 {/* Selected day details */}
                 {selectedDate && (
-                    <div className="mt-4 border-t border-stone-200 dark:border-zinc-700 pt-4">
-                        <h3 className="text-sm font-medium text-stone-700 dark:text-stone-300 mb-2">
-                            {format(selectedDate, 'd MMMM yyyy, EEEE', { locale: tr })}
+                    <div className="mt-4 border-t border-n-border pt-4">
+                        <h3 className="text-sm font-medium text-n-text-sub mb-2">
+                            {format(selectedDate, 'd MMMM yyyy, EEEE', { locale: enUS })}
                         </h3>
                         {selectedEvents.length === 0 ? (
-                            <p className="text-sm text-stone-400">Bu tarihte planlı bakım yok</p>
+                            <p className="text-sm text-n-muted">No planned maintenance on this date</p>
                         ) : (
                             <div className="space-y-2 max-h-40 overflow-y-auto">
                                 {selectedEvents.map(event => (
                                     <div
                                         key={event.id}
-                                        className={`p-2 rounded-lg text-sm border-l-3 ${
-                                            event.type === 'overdue'
-                                                ? 'bg-red-50 dark:bg-red-900/20 border-red-500'
-                                                : 'bg-blue-50 dark:bg-blue-900/20 border-blue-500'
+                                        className={`p-3 rounded-lg text-sm border-l-[3px] bg-n-panel-alt ${
+                                            event.type === 'overdue' ? 'border-n-crit' : 'border-n-accent'
                                         }`}
                                     >
-                                        <p className="font-medium text-stone-900 dark:text-white">
-                                            {event.title || event.id}
-                                        </p>
-                                        <p className="text-xs text-stone-500 mt-0.5">
-                                            {event.facility}{event.system ? ` • ${event.system}` : ''}
+                                        <p className="font-medium text-n-text">{event.title || event.id}</p>
+                                        <p className="text-xs text-n-muted mt-0.5">
+                                            {event.facility}{event.system ? ` \u00B7 ${event.system}` : ''}
                                         </p>
                                         {event.type === 'overdue' && event.daysOverdue != null && (
-                                            <span className="text-xs text-red-600 font-medium">
-                                                {event.daysOverdue} gün gecikmiş
-                                            </span>
+                                            <span className="text-xs text-n-crit font-medium">{event.daysOverdue} days overdue</span>
                                         )}
                                         {event.type === 'upcoming' && event.daysRemaining != null && (
                                             <span className={`text-xs font-medium ${
-                                                event.daysRemaining <= 3 ? 'text-red-600' :
-                                                event.daysRemaining <= 7 ? 'text-yellow-600' : 'text-blue-600'
+                                                event.daysRemaining <= 3 ? 'text-n-crit' :
+                                                event.daysRemaining <= 7 ? 'text-n-warn' : 'text-n-accent'
                                             }`}>
-                                                {event.daysRemaining} gün kaldı
+                                                {event.daysRemaining} days remaining
                                             </span>
                                         )}
                                     </div>

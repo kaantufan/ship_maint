@@ -1,0 +1,75 @@
+import nodemailer from 'nodemailer';
+import logger from './logger';
+
+/**
+ * Email transport configuration.
+ * Uses SMTP env vars. In dev mode (no SMTP_HOST), logs emails to console.
+ * 
+ * Required env vars for production:
+ *   SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM
+ * 
+ * Optional:
+ *   SMTP_SECURE (default: true for port 465, false otherwise)
+ * 
+ * TODO: Configure your SMTP provider (Gmail, SendGrid, Mailgun, etc.)
+ */
+
+const isDevMode = !process.env.SMTP_HOST;
+
+let transporter: nodemailer.Transporter;
+
+if (isDevMode) {
+    // Dev mode: use Ethereal test account or console logging
+    logger.info('📧 Email: No SMTP_HOST configured — emails will be logged to console');
+    transporter = nodemailer.createTransport({
+        jsonTransport: true, // Returns email as JSON for logging
+    });
+} else {
+    const port = parseInt(process.env.SMTP_PORT || '587', 10);
+    transporter = nodemailer.createTransport({
+        host: process.env.SMTP_HOST,
+        port,
+        secure: process.env.SMTP_SECURE === 'true' || port === 465,
+        auth: {
+            user: process.env.SMTP_USER,
+            pass: process.env.SMTP_PASS,
+        },
+    });
+    logger.info(`📧 Email: SMTP transport configured (${process.env.SMTP_HOST}:${port})`);
+}
+
+export const emailFrom = process.env.SMTP_FROM || 'ShipMaint <noreply@shipmaint.io>';
+
+export async function sendMail(options: {
+    to: string;
+    subject: string;
+    html: string;
+    text?: string;
+}): Promise<boolean> {
+    try {
+        const info = await transporter.sendMail({
+            from: emailFrom,
+            ...options,
+        });
+
+        if (isDevMode) {
+            // Log the email content in dev mode
+            const parsed = JSON.parse(info.message);
+            logger.info('📧 [DEV] Email sent:', {
+                to: parsed.to,
+                subject: parsed.subject,
+                // Show first 200 chars of text content
+                preview: parsed.text?.substring(0, 200) || parsed.html?.substring(0, 200),
+            });
+        } else {
+            logger.info('📧 Email sent:', { to: options.to, subject: options.subject, messageId: info.messageId });
+        }
+
+        return true;
+    } catch (error) {
+        logger.error('📧 Email send failed:', { to: options.to, subject: options.subject, error });
+        return false;
+    }
+}
+
+export { transporter, isDevMode };

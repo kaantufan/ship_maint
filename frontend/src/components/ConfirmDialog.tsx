@@ -26,21 +26,20 @@ export default function ConfirmDialog({
     isDestructive = false,
     variant
 }: ConfirmDialogProps) {
-    // Use variant if provided, otherwise default based on isDestructive
     const effectiveVariant = variant ?? (isDestructive ? 'danger' : 'warning');
 
     return (
         <Modal isOpen={isOpen} onClose={onClose} title={title} size="sm">
             <div className="text-center">
-                <div className={`mx-auto w-12 h-12 rounded-xl flex items-center justify-center mb-4 ${effectiveVariant === 'danger'
-                        ? 'bg-red-100 dark:bg-red-900/30'
-                        : 'bg-yellow-100 dark:bg-yellow-900/30'
+                <div className={`mx-auto w-12 h-12 rounded-lg flex items-center justify-center mb-4 ${effectiveVariant === 'danger'
+                        ? 'bg-n-crit/10'
+                        : 'bg-n-warn/10'
                     }`}>
-                    <AlertTriangle className={`w-6 h-6 ${effectiveVariant === 'danger' ? 'text-red-600' : 'text-yellow-600'
+                    <AlertTriangle className={`w-6 h-6 ${effectiveVariant === 'danger' ? 'text-n-crit' : 'text-n-warn'
                         }`} />
                 </div>
 
-                <p className="text-stone-600 dark:text-stone-300 mb-6">
+                <p className="text-n-text-sub mb-6">
                     {message}
                 </p>
 
@@ -57,9 +56,9 @@ export default function ConfirmDialog({
                         type="button"
                         onClick={onConfirm}
                         disabled={isLoading}
-                        className={`px-4 py-2 rounded-lg font-medium text-white transition-colors ${effectiveVariant === 'danger'
-                                ? 'bg-red-600 hover:bg-red-700'
-                                : 'bg-yellow-600 hover:bg-yellow-700'
+                        className={`px-4 py-2 rounded-lg font-medium text-white transition-colors duration-200 ${effectiveVariant === 'danger'
+                                ? 'bg-n-crit hover:bg-n-crit/80'
+                                : 'bg-n-warn hover:bg-n-warn/80'
                             }`}
                     >
                         {isLoading ? (

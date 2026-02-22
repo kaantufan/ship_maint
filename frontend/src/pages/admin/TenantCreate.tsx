@@ -47,97 +47,97 @@ export default function TenantCreate() {
 
     return (
         <div className="max-w-2xl mx-auto space-y-6">
-            <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Create New Tenant</h1>
+            <h1 className="text-2xl font-bold text-n-text">Create New Tenant</h1>
 
             {error && (
-                <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-600 dark:text-red-400 text-sm">
+                <div className="p-3 bg-n-crit/10 border border-n-crit/30 rounded-lg text-n-crit text-sm">
                     {error}
                 </div>
             )}
 
             <form onSubmit={handleSubmit} className="space-y-6">
                 {/* Company Info */}
-                <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-6 space-y-4">
-                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Company Information</h2>
+                <div className="bg-n-panel rounded-lg border border-n-border shadow-panel p-6 space-y-4">
+                    <h2 className="text-lg font-semibold text-n-text">Company Information</h2>
 
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Company Name *</label>
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">Company Name *</label>
                             <input name="name" value={form.name} onChange={handleChange} required
-                                className="w-full px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white" />
+                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Subdomain *</label>
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">Subdomain *</label>
                             <input name="subdomain" value={form.subdomain} onChange={handleChange} required
                                 pattern="^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
                                 placeholder="acme"
-                                className="w-full px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white" />
-                            <p className="text-xs text-gray-400 mt-1">{form.subdomain || 'acme'}.yourdomain.com</p>
+                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
+                            <p className="text-xs text-n-muted mt-1">{form.subdomain || 'acme'}.yourdomain.com</p>
                         </div>
                     </div>
 
                     <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Billing Email</label>
+                        <label className="block text-sm font-medium text-n-text-sub mb-1">Billing Email</label>
                         <input name="billingEmail" type="email" value={form.billingEmail} onChange={handleChange}
-                            className="w-full px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white" />
+                            className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                     </div>
                 </div>
 
                 {/* Plan */}
-                <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-6 space-y-4">
-                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Plan & Limits</h2>
+                <div className="bg-n-panel rounded-lg border border-n-border shadow-panel p-6 space-y-4">
+                    <h2 className="text-lg font-semibold text-n-text">Plan & Limits</h2>
 
                     <div className="grid grid-cols-3 gap-4">
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Plan</label>
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">Plan</label>
                             <select name="plan" value={form.plan} onChange={handleChange}
-                                className="w-full px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white">
+                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime">
                                 <option value="basic">Basic</option>
                                 <option value="pro">Pro</option>
                                 <option value="enterprise">Enterprise</option>
                             </select>
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Max Users</label>
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">Max Users</label>
                             <input name="maxUsers" type="number" min={1} value={form.maxUsers} onChange={handleChange}
-                                className="w-full px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white" />
+                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Max Facilities</label>
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">Max Facilities</label>
                             <input name="maxFacilities" type="number" min={1} value={form.maxFacilities} onChange={handleChange}
-                                className="w-full px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white" />
+                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                         </div>
                     </div>
 
                     <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Trial Days</label>
+                        <label className="block text-sm font-medium text-n-text-sub mb-1">Trial Days</label>
                         <input name="trialDays" type="number" min={0} value={form.trialDays} onChange={handleChange}
-                            className="w-full max-w-xs px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white" />
-                        <p className="text-xs text-gray-400 mt-1">Set to 0 for no trial period</p>
+                            className="w-full max-w-xs px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
+                        <p className="text-xs text-n-muted mt-1">Set to 0 for no trial period</p>
                     </div>
                 </div>
 
                 {/* Initial Admin */}
-                <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-6 space-y-4">
-                    <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Initial Admin User (optional)</h2>
-                    <p className="text-sm text-gray-500 dark:text-gray-400">Create an admin user for this tenant during provisioning.</p>
+                <div className="bg-n-panel rounded-lg border border-n-border shadow-panel p-6 space-y-4">
+                    <h2 className="text-lg font-semibold text-n-text">Initial Admin User (optional)</h2>
+                    <p className="text-sm text-n-muted">Create an admin user for this tenant during provisioning.</p>
 
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Admin Email</label>
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">Admin Email</label>
                             <input name="adminEmail" type="email" value={form.adminEmail} onChange={handleChange}
-                                className="w-full px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white" />
+                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Admin Name</label>
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">Admin Name</label>
                             <input name="adminName" value={form.adminName} onChange={handleChange}
-                                className="w-full px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white" />
+                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                         </div>
                     </div>
                     <div>
-                        <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Admin Password</label>
+                        <label className="block text-sm font-medium text-n-text-sub mb-1">Admin Password</label>
                         <input name="adminPassword" type="password" value={form.adminPassword} onChange={handleChange}
-                            className="w-full max-w-sm px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-900 dark:text-white" />
+                            className="w-full max-w-sm px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                     </div>
                 </div>
 
@@ -146,14 +146,14 @@ export default function TenantCreate() {
                     <button
                         type="button"
                         onClick={() => navigate('/admin/tenants')}
-                        className="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+                        className="px-4 py-2 border border-n-border rounded-lg text-sm text-n-text-sub hover:bg-n-panel-alt transition-colors duration-200 ease-maritime"
                     >
                         Cancel
                     </button>
                     <button
                         type="submit"
                         disabled={loading}
-                        className="px-6 py-2 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white rounded-lg text-sm font-medium"
+                        className="px-6 py-2 bg-n-accent hover:bg-n-accent/80 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors duration-200 ease-maritime"
                     >
                         {loading ? 'Creating...' : 'Create Tenant'}
                     </button>

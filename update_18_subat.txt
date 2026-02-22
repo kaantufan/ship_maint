@@ -1,0 +1,255 @@
+UPDATE 18 SUBAT - PLANLI GELISTIRME LISTESI
+Hazirlanma tarihi: 2026-02-18
+Durum: Uygulama plani hazir, kodlama asamasina gecilebilir
+
+KAPSAM
+- Bu planda secilen feature seti:
+  2) Bekleme Nedeni Kodlari
+  3) Tekrar Ariza Uyarisi
+  6) Teknisyen Uzmanlik Eslestirme
+  7) Parca Muadil Notu
+- Hedef: Sistemi zorlamadan, mevcut mimariye minimum kirilimla fark yaratan ozellikler eklemek.
+
+GENEL STRATEJI
+- Once veritabani/model degisiklikleri
+- Sonra backend endpoint + servis mantigi
+- Sonra frontend ekran entegrasyonu
+- Son olarak test, regresyon kontrolu ve rollout
+
+------------------------------------------------------------
+FAZ 0 - HAZIRLIK (Kisa)
+------------------------------------------------------------
+[ ] 0.1 Mevcut branch durumunu temiz kontrol et (dirty files korunacak, geri alinmayacak)
+[ ] 0.2 Feature bazli alt gorev branch/commit plani olustur
+[ ] 0.3 DB migration isimlerini netlestir
+
+Oncelik:
+- Kritik kirilimlari engellemek icin once backend uyumu
+- UI degisiklikleri backend sabitlendikten sonra
+
+------------------------------------------------------------
+FAZ 1 - VERITABANI VE MODELLER
+------------------------------------------------------------
+
+1A) WorkOrder icin Bekleme Nedeni altyapisi
+[ ] WorkOrder modeline alanlar ekle:
+    - waitReasonCode String? (or: enum benzeri kod kullanimi)
+    - waitReasonNote String?
+    - waitingSince DateTime?
+[ ] Istege bagli enum yaklasimi (opsiyonel):
+    - WAITING_PART
+    - WAITING_CUSTOMER_APPROVAL
+    - WAITING_EXTERNAL_SERVICE
+    - WAITING_CAPACITY
+    - WAITING_OTHER
+[ ] Prisma migration olustur ve dosyalari commit et
+[ ] Geriye donuk uyumluluk:
+    - Eski kayitlar null kalabilir, kirilim yaratmaz
+
+1B) Part icin Muadil Notu altyapisi
+[ ] Part modeline alanlar ekle:
+    - substitutePartNumber String?
+    - substitutePartNote String?
+[ ] Prisma migration olustur
+[ ] Eski part kayitlari null kalacak sekilde uyumlu gecis
+
+1C) Performans Notu
+[ ] Yeni alanlar icin agir index gerekmiyor (baslangicta)
+[ ] Tekrar ariza kontrolu icin gerekirse sonraki asamada kompozit index:
+    - companyId + partId + createdAt (opsiyonel)
+
+------------------------------------------------------------
+FAZ 2 - BACKEND API GELISTIRME
+------------------------------------------------------------
+
+2A) Bekleme Nedeni Kodlari (Feature #2)
+[ ] Work order listeleme ve detay response'una alanlari dahil et
+[ ] Yeni endpoint:
+    - PATCH /work-orders/:id/waiting-reason
+    Body:
+    - waitReasonCode
+    - waitReasonNote
+    Davranis:
+    - Kod verildiginde waitingSince otomatik set edilir (ilk kez)
+    - Kod temizlenirse waitingSince null olur
+[ ] Validation:
+    - Kod allowed list icinde olmali
+    - Note max length siniri olmali (ornek 1000)
+[ ] Yetki:
+    - Atanmis kisi + yonetici duzeyi duzenleyebilsin
+
+2B) Tekrar Ariza Uyarisi (Feature #3)
+[ ] Mantik:
+    - Yeni corrective/emergency is emri olusturulurken,
+      ayni part + benzer title son X gun icinde var mi kontrol et
+[ ] Yardimci fonksiyon yaz:
+    - findRepeatIssueAlert(companyId, partId, title, windowDays=90)
+[ ] Endpoint secenegi:
+    - GET /work-orders/repeat-check?partId=...&title=...&days=...
+    Donus:
+    - hasRepeat: boolean
+    - count: number
+    - lastSeenAt: datetime | null
+[ ] Create response enhancement:
+    - work order create sonucuna repeatIssueAlert alanini ekle
+[ ] Not:
+    - Uyari bloklayici degil, bilgilendirici olacak
+
+2C) Teknisyen Uzmanlik Eslestirme (Feature #6)
+[ ] Yeni endpoint:
+    - GET /work-orders/technician-suggestions
+    Query:
+    - facilityId?
+    - systemId?
+    - partId?
+    - type?
+    - limit? (default 3)
+[ ] Skor yaklasimi (hafif algoritma):
+    - +5: ayni part'ta tamamlanmis is emri
+    - +3: ayni system'te tamamlanmis is emri
+    - +2: ayni facility'de tamamlanmis is emri
+    - +1: son 90 gunde genel tamamlama sayisi
+[ ] Sonuc:
+    - top 3-5 aday + skor + kisa aciklama
+[ ] Filtre:
+    - sadece aktif personel
+    - tenant scope zorunlu
+
+2D) Parca Muadil Notu (Feature #7)
+[ ] /parts create ve update endpointlerine yeni alanlari ekle
+[ ] /parts list ve detail response'unda bu alanlari don
+[ ] Validation:
+    - substitutePartNumber max 100
+    - substitutePartNote max 1000
+
+2E) Backend quality
+[ ] API response formati standard:
+    - success true/false tutarli kalmali
+[ ] Logger alanlari:
+    - onemli update islemlerinde feature bazli log
+
+------------------------------------------------------------
+FAZ 3 - FRONTEND ENTEGRASYON
+------------------------------------------------------------
+
+3A) Work Orders - Bekleme Nedeni
+[ ] WorkOrderDetail ekranina "Bekleme Nedeni" karti ekle
+[ ] Duruma gore rozet:
+    - Waiting Part
+    - Waiting Customer Approval
+    - Waiting External Service
+    - Waiting Capacity
+    - Other
+[ ] Duzenleme modal/panel:
+    - Kod secimi + aciklama notu
+    - "Beklemeyi Kaldir" aksiyonu
+
+3B) Work Orders - Tekrar Ariza Uyarisi
+[ ] Yeni is emri modalinda:
+    - type=CORRECTIVE veya EMERGENCY secildiginde
+    - part ve title girildikten sonra repeat-check cagrisi
+[ ] Uyari bant/tost:
+    - "Bu parca icin benzer ariza son 90 gunde X kez goruldu"
+[ ] Is emri olusturma sonrasinda response'tan gelen repeatIssueAlert varsa toast goster
+
+3C) Work Orders - Teknisyen onerisi
+[ ] Yeni is emri modalinda "Assigned To" altina onerilen teknisyen listesi
+[ ] "Oneriyi uygula" tek tik secenekleri
+[ ] Oneri gorunumu:
+    - isim
+    - skor
+    - neden onerildi (or: same part history)
+
+3D) Part formu - Muadil notu
+[ ] FacilityDetail part create/edit modalina alanlar ekle:
+    - Muadil Part Number
+    - Muadil Part Notu
+[ ] Part kartinda kucuk bilgi satiri:
+    - muadil numara varsa goster
+[ ] UX:
+    - alanlar opsiyonel
+    - bos birakilabilir
+
+------------------------------------------------------------
+FAZ 4 - TEST VE KALITE KONTROL
+------------------------------------------------------------
+
+4A) Backend testleri
+[ ] Validation testleri:
+    - invalid wait reason code -> 400
+    - overly long notes -> 400
+[ ] Repeat check testleri:
+    - ayni part/title var -> hasRepeat true
+    - yok -> hasRepeat false
+[ ] Technician suggestion testleri:
+    - bos veri -> empty list
+    - tarihsel veri -> skorlanmis sirali liste
+[ ] Parts substitute field testleri:
+    - create/update/read akisi
+
+4B) Frontend testleri (manuel + hizli)
+[ ] New Work Order modal:
+    - repeat alert gorunuyor mu
+    - suggestion listesi geliyor mu
+[ ] WorkOrderDetail:
+    - bekleme nedeni set/clear calisiyor mu
+[ ] FacilityDetail:
+    - muadil alanlari kaydediliyor ve geri geliyor mu
+
+4C) Regresyon
+[ ] npx tsc --noEmit (backend/frontend)
+[ ] Kritik endpoint smoke test:
+    - /work-orders
+    - /parts
+    - /work-orders/:id
+
+------------------------------------------------------------
+FAZ 5 - ROLLOUT PLANI
+------------------------------------------------------------
+
+[ ] 5.1 Feature flag opsiyonu (istege bagli)
+[ ] 5.2 Once staging/deneme tenantinda dogrulama
+[ ] 5.3 Kisa release note:
+    - Wait reason
+    - Repeat issue warning
+    - Technician suggestions
+    - Substitute part notes
+[ ] 5.4 Kullaniciya mini kullanim dokumani (1 sayfa)
+
+------------------------------------------------------------
+ONCELIK VE SURE TAHMINI
+------------------------------------------------------------
+
+Oncelik sirası:
+1) Feature #7 (Parca Muadil Notu) - en hizli kazanım
+2) Feature #2 (Bekleme Nedeni Kodlari) - operasyonel gorunurluk
+3) Feature #3 (Tekrar Ariza Uyarisi) - kalite farki
+4) Feature #6 (Teknisyen Onerisi) - akilli atama farki
+
+Tahmini efor (tek gelistirici):
+- #7: 0.5 gun
+- #2: 0.5 - 1 gun
+- #3: 1 gun
+- #6: 1 - 1.5 gun
+Toplam: 3 - 4 gun (test dahil)
+
+------------------------------------------------------------
+KARAR BEKLEYEN NOKTALAR (NEXT SESSION BASINDA NETLESTIR)
+------------------------------------------------------------
+
+[ ] Bekleme kodlari sabit mi, tenant bazli ozellestirilebilir mi?
+[ ] Tekrar ariza penceresi kac gun olsun? (varsayilan 90)
+[ ] Teknisyen onerisi sadece PERSONNEL mi yoksa tum aktif kullanicilar mi?
+[ ] Muadil notu sadece metin mi, yoksa Inventory item baglantisi da isteniyor mu?
+
+------------------------------------------------------------
+BITIS KRITERLERI (Definition of Done)
+------------------------------------------------------------
+
+[ ] Tum secili featureler API ve UI'da calisiyor
+[ ] Type-check temiz
+[ ] Temel test/smoke test geciyor
+[ ] Response formatlari tutarli
+[ ] Migration dosyalari commitli
+[ ] Kisa release note hazir
+

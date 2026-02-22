@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/database';
 import { config } from '../config';
+import logger from '../config/logger';
 
 // Extend Express Request type to include tenant info
 declare global {
@@ -131,7 +132,7 @@ export const resolveTenant = async (
         req.tenantSubdomain = company.subdomain;
         next();
     } catch (error) {
-        console.error('Tenant resolution error:', error);
+        logger.error('Tenant resolution error', { error });
         res.status(500).json({ success: false, error: 'Tenant resolution failed' });
     }
 };

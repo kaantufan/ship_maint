@@ -1,0 +1,109 @@
+import axios from 'axios';
+import { useAuthStore } from '../store/authStore';
+
+export const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
+
+const api = axios.create({
+    baseURL: API_BASE_URL,
+    timeout: 30000,
+    headers: {
+        'Content-Type': 'application/json',
+    },
+    withCredentials: true, // Send cookies with every request
+});
+
+// Flag to prevent multiple simultaneous refresh attempts
+let isRefreshing = false;
+let failedQueue: Array<{ resolve: (value?: any) => void; reject: (reason?: any) => void }> = [];
+
+const processQueue = (error: any, token: string | null = null) => {
+    failedQueue.forEach(({ resolve, reject }) => {
+        if (error) {
+            reject(error);
+        } else {
+            resolve(token);
+        }
+    });
+    failedQueue = [];
+};
+
+// Request interceptor — send Bearer token as fallback for API clients
+api.interceptors.request.use(
+    (config) => {
+        const token = useAuthStore.getState().token;
+        if (token) {
+            config.headers.Authorization = `Bearer ${token}`;
+        }
+        return config;
+    },
+    (error) => Promise.reject(error)
+);
+
+// Response interceptor — handle 401 with automatic token refresh
+api.interceptors.response.use(
+    (response) => response,
+    async (error) => {
+        const originalRequest = error.config;
+
+        // If 401 and not already retrying
+        if (error.response?.status === 401 && !originalRequest._retry) {
+            // Don't retry refresh or login endpoints
+            if (originalRequest.url?.includes('/auth/refresh') || originalRequest.url?.includes('/auth/login')) {
+                useAuthStore.getState().logout();
+                window.location.href = '/login';
+                return Promise.reject(error);
+            }
+
+            if (isRefreshing) {
+                // Queue this request until the refresh completes
+                return new Promise((resolve, reject) => {
+                    failedQueue.push({ resolve, reject });
+                }).then((token) => {
+                    if (token) {
+                        originalRequest.headers.Authorization = `Bearer ${token}`;
+                    }
+                    return api(originalRequest);
+                });
+            }
+
+            originalRequest._retry = true;
+            isRefreshing = true;
+
+            try {
+                // Try to refresh the token
+                const refreshToken = useAuthStore.getState().refreshToken;
+                const { data } = await api.post('/auth/refresh', { refreshToken });
+
+                if (data.success) {
+                    const { accessToken, refreshToken: newRefreshToken } = data.data;
+                    useAuthStore.getState().setTokens(accessToken, newRefreshToken);
+
+                    processQueue(null, accessToken);
+
+                    originalRequest.headers.Authorization = `Bearer ${accessToken}`;
+                    return api(originalRequest);
+                }
+            } catch (refreshError) {
+                processQueue(refreshError, null);
+                useAuthStore.getState().logout();
+                window.location.href = '/login';
+                return Promise.reject(refreshError);
+            } finally {
+                isRefreshing = false;
+            }
+        }
+
+        // Normalize structured error responses for backward compatibility.
+        // Backend sends { error: { code, message } } but existing catch blocks
+        // read error.response.data.error as a string.
+        if (error.response?.data?.error && typeof error.response.data.error === 'object') {
+            const structured = error.response.data.error;
+            error.response.data.errorCode = structured.code;
+            error.response.data.error = structured.message || structured.code || 'An error occurred';
+        }
+
+        return Promise.reject(error);
+    }
+);
+
+export default api;

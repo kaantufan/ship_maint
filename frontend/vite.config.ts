@@ -1,9 +1,156 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
 import path from 'path';
 
 export default defineConfig({
-    plugins: [react()],
+    plugins: [
+        react(),
+        VitePWA({
+            registerType: 'prompt', // User chooses when to update
+            includeAssets: ['favicon.svg', 'icons/icon.svg'],
+            workbox: {
+                // Precache: app shell (HTML, CSS, JS, fonts)
+                globPatterns: ['**/*.{js,css,html,svg,png,woff,woff2}'],
+                // Runtime caching strategies
+                runtimeCaching: [
+                    {
+                        // API calls: Network-First → stale data offline
+                        urlPattern: /\/api\/.*/i,
+                        handler: 'NetworkFirst',
+                        options: {
+                            cacheName: 'api-cache',
+                            expiration: {
+                                maxEntries: 200,
+                                maxAgeSeconds: 60 * 60 * 24, // 24 hours
+                            },
+                            cacheableResponse: {
+                                statuses: [0, 200],
+                            },
+                            networkTimeoutSeconds: 10,
+                        },
+                    },
+                    {
+                        // Google Fonts stylesheets: Stale-While-Revalidate
+                        urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+                        handler: 'StaleWhileRevalidate',
+                        options: {
+                            cacheName: 'google-fonts-stylesheets',
+                            expiration: {
+                                maxEntries: 4,
+                                maxAgeSeconds: 60 * 60 * 24 * 365, // 1 year
+                            },
+                        },
+                    },
+                    {
+                        // Google Fonts files: Cache-First (immutable)
+                        urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+                        handler: 'CacheFirst',
+                        options: {
+                            cacheName: 'google-fonts-webfonts',
+                            expiration: {
+                                maxEntries: 10,
+                                maxAgeSeconds: 60 * 60 * 24 * 365, // 1 year
+                            },
+                            cacheableResponse: {
+                                statuses: [0, 200],
+                            },
+                        },
+                    },
+                    {
+                        // External CDN scripts (QR printing etc): Stale-While-Revalidate
+                        urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/.*/i,
+                        handler: 'StaleWhileRevalidate',
+                        options: {
+                            cacheName: 'cdn-cache',
+                            expiration: {
+                                maxEntries: 10,
+                                maxAgeSeconds: 60 * 60 * 24 * 30, // 30 days
+                            },
+                        },
+                    },
+                    {
+                        // Images: Cache-First with expiration
+                        urlPattern: /\.(?:png|jpg|jpeg|gif|webp|avif|ico|bmp)$/i,
+                        handler: 'CacheFirst',
+                        options: {
+                            cacheName: 'image-cache',
+                            expiration: {
+                                maxEntries: 100,
+                                maxAgeSeconds: 60 * 60 * 24 * 7, // 7 days
+                            },
+                            cacheableResponse: {
+                                statuses: [0, 200],
+                            },
+                        },
+                    },
+                ],
+                // Skip waiting on demand (controlled via prompt)
+                skipWaiting: false,
+                clientsClaim: true,
+                // Fallback for navigation requests when offline
+                navigateFallback: 'index.html',
+                navigateFallbackDenylist: [/^\/api\//, /^\/scan\//],
+            },
+            manifest: {
+                name: 'ShipMaint — Gemi Bakım Yönetim Sistemi',
+                short_name: 'ShipMaint',
+                description: 'Denizcilik sektörü için bakım, envanter, uyumluluk ve iş emri yönetim platformu.',
+                start_url: '/',
+                display: 'standalone',
+                orientation: 'any',
+                background_color: '#0f172a',
+                theme_color: '#3b82f6',
+                categories: ['business', 'productivity', 'utilities'],
+                lang: 'tr',
+                dir: 'ltr',
+                icons: [
+                    { src: '/icons/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+                    { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+                    { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+                    { src: '/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+                ],
+                shortcuts: [
+                    {
+                        name: 'İş Emirleri',
+                        short_name: 'İş Emirleri',
+                        url: '/work-orders',
+                        icons: [{ src: '/icons/icon.svg', sizes: 'any' }],
+                    },
+                    {
+                        name: 'Bakım Kayıtları',
+                        short_name: 'Bakım',
+                        url: '/maintenance',
+                        icons: [{ src: '/icons/icon.svg', sizes: 'any' }],
+                    },
+                    {
+                        name: 'Envanter',
+                        short_name: 'Envanter',
+                        url: '/inventory',
+                        icons: [{ src: '/icons/icon.svg', sizes: 'any' }],
+                    },
+                    {
+                        name: 'Filo Durumu',
+                        short_name: 'Filo',
+                        url: '/fleet',
+                        icons: [{ src: '/icons/icon.svg', sizes: 'any' }],
+                    },
+                ],
+                screenshots: [
+                    {
+                        src: '/icons/icon.svg',
+                        sizes: '512x512',
+                        type: 'image/svg+xml',
+                        form_factor: 'wide',
+                        label: 'ShipMaint Dashboard',
+                    },
+                ],
+            },
+            devOptions: {
+                enabled: false, // Disable SW in dev mode
+            },
+        }),
+    ],
     resolve: {
         alias: {
             '@': path.resolve(__dirname, './src'),

@@ -1,36 +1,42 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import {
-    ClipboardList, Plus, Search, Calendar, Clock,
+    ClipboardList, Plus, Calendar, Clock,
     AlertTriangle, XCircle, ChevronRight,
     User, Building2, Wrench, LayoutList, Kanban
 } from 'lucide-react';
+import SearchInput from '../components/SearchInput';
 import { workOrdersAPI, facilitiesAPI, personnelAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin, hasPermission } from '../store/authStore';
+import { useTerminology } from '../hooks/useTerminology';
 import Modal from '../components/Modal';
 import EmptyState from '../components/EmptyState';
 import HintButton from '../components/HintButton';
+import StatusBadge from '../components/StatusBadge';
+import toast from 'react-hot-toast';
 
-const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
-    DRAFT: { label: 'Taslak', color: 'text-stone-500', bg: 'bg-stone-100 dark:bg-stone-800' },
-    OPEN: { label: 'Açık', color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-900/30' },
-    IN_PROGRESS: { label: 'Devam Ediyor', color: 'text-amber-600', bg: 'bg-amber-50 dark:bg-amber-900/30' },
-    COMPLETED: { label: 'Tamamlandı', color: 'text-green-600', bg: 'bg-green-50 dark:bg-green-900/30' },
-    CANCELLED: { label: 'İptal', color: 'text-red-500', bg: 'bg-red-50 dark:bg-red-900/30' }
+/* Label-only maps for filter dropdowns */
+const STATUS_CONFIG: Record<string, { label: string }> = {
+    DRAFT: { label: 'Draft' },
+    OPEN: { label: 'Open' },
+    IN_PROGRESS: { label: 'In Progress' },
+    COMPLETED: { label: 'Completed' },
+    CANCELLED: { label: 'Cancelled' },
+};
+const PRIORITY_CONFIG: Record<string, { label: string }> = {
+    LOW: { label: 'Low' },
+    MEDIUM: { label: 'Medium' },
+    HIGH: { label: 'High' },
+    CRITICAL: { label: 'Critical' },
 };
 
 const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
-    PLANNED: { label: 'Planlı', color: 'text-blue-600' },
-    CORRECTIVE: { label: 'Düzeltici', color: 'text-amber-600' },
-    EMERGENCY: { label: 'Acil', color: 'text-red-600' }
-};
-
-const PRIORITY_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
-    LOW: { label: 'Düşük', color: 'text-stone-500', bg: 'bg-stone-100 dark:bg-stone-800' },
-    MEDIUM: { label: 'Orta', color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-900/30' },
-    HIGH: { label: 'Yüksek', color: 'text-amber-600', bg: 'bg-amber-50 dark:bg-amber-900/30' },
-    CRITICAL: { label: 'Kritik', color: 'text-red-600', bg: 'bg-red-50 dark:bg-red-900/30' }
+    PLANNED: { label: 'Planned', color: 'text-n-accent' },
+    CORRECTIVE: { label: 'Corrective', color: 'text-n-warn' },
+    EMERGENCY: { label: 'Emergency', color: 'text-n-crit' }
 };
 
 interface WorkOrder {
@@ -47,6 +53,7 @@ interface WorkOrder {
     estimatedHours?: number;
     actualHours?: number;
     notes?: string;
+    waitReasonCode?: string;
     facility?: { id: string; name: string };
     system?: { id: string; name: string };
     part?: { id: string; name: string; partNumber?: string };
@@ -64,19 +71,15 @@ interface WorkOrder {
 
 export default function WorkOrders() {
     const { user } = useAuthStore();
+    const t = useTerminology();
     const navigate = useNavigate();
-    const [workOrders, setWorkOrders] = useState<WorkOrder[]>([]);
-    const [loading, setLoading] = useState(true);
     const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState('');
     const [typeFilter, setTypeFilter] = useState('');
     const [priorityFilter, setPriorityFilter] = useState('');
     const [facilityFilter, setFacilityFilter] = useState('');
-    const [facilities, setFacilities] = useState<any[]>([]);
-    const [personnel, setPersonnel] = useState<any[]>([]);
     const [showCreateModal, setShowCreateModal] = useState(false);
-    const [stats, setStats] = useState<any>(null);
 
     // Create form state
     const [form, setForm] = useState({
@@ -90,53 +93,59 @@ export default function WorkOrders() {
     const [newChecklistItem, setNewChecklistItem] = useState('');
     const [submitting, setSubmitting] = useState(false);
 
+    // Repeat issue alert state
+    const [repeatAlert, setRepeatAlert] = useState<{ hasRepeat: boolean; count: number; lastSeenAt: string | null } | null>(null);
+
+    // Technician suggestions state
+    const [techSuggestions, setTechSuggestions] = useState<Array<{ id: string; name: string; score: number; reasons: string[] }>>([]);
+
     const canCreate = hasPermission(user, 'WORK_ORDER_CREATE') || isAdmin(user);
+    const queryClient = useQueryClient();
 
-    const fetchWorkOrders = useCallback(async () => {
-        try {
-            setLoading(true);
-            const params: Record<string, any> = {};
-            if (statusFilter) params.status = statusFilter;
-            if (typeFilter) params.type = typeFilter;
-            if (priorityFilter) params.priority = priorityFilter;
-            if (facilityFilter) params.facilityId = facilityFilter;
-            if (searchQuery) params.search = searchQuery;
+    // React Query: fetch work orders
+    const workOrderParams = {
+        ...(statusFilter && { status: statusFilter }),
+        ...(typeFilter && { type: typeFilter }),
+        ...(priorityFilter && { priority: priorityFilter }),
+        ...(facilityFilter && { facilityId: facilityFilter }),
+        ...(searchQuery && { search: searchQuery }),
+    };
 
+    const { data: workOrdersData, isLoading: loading } = useQuery({
+        queryKey: queryKeys.workOrders.all(workOrderParams),
+        queryFn: async () => {
             const [woResponse, statsResponse] = await Promise.all([
-                workOrdersAPI.getAll(params),
+                workOrdersAPI.getAll(workOrderParams),
                 workOrdersAPI.getStats()
             ]);
+            return { workOrders: woResponse.data || [], stats: statsResponse.data };
+        },
+    });
 
-            setWorkOrders(woResponse.data || []);
-            setStats(statsResponse.data);
-        } catch (error) {
-            console.error('Failed to fetch work orders:', error);
-        } finally {
-            setLoading(false);
-        }
-    }, [statusFilter, typeFilter, priorityFilter, facilityFilter, searchQuery]);
+    const workOrders: WorkOrder[] = workOrdersData?.workOrders || [];
+    const stats = workOrdersData?.stats || null;
 
-    useEffect(() => {
-        fetchWorkOrders();
-    }, [fetchWorkOrders]);
+    // React Query: fetch facilities
+    const { data: facilitiesData } = useQuery({
+        queryKey: queryKeys.facilities.all(),
+        queryFn: async () => {
+            const res = await facilitiesAPI.getAll();
+            const list = res?.data ?? res;
+            return Array.isArray(list) ? list : [];
+        },
+    });
+    const facilities = Array.isArray(facilitiesData) ? facilitiesData : [];
 
-    useEffect(() => {
-        const loadFacilities = async () => {
-            try {
-                const res = await facilitiesAPI.getAll();
-                setFacilities(res.data || []);
-            } catch (e) { console.error(e); }
-        };
-        const loadPersonnel = async () => {
-            if (!isAdmin(user)) return;
-            try {
-                const res = await personnelAPI.getAll();
-                setPersonnel(res.data || []);
-            } catch (e) { console.error(e); }
-        };
-        loadFacilities();
-        loadPersonnel();
-    }, [user]);
+    // React Query: fetch personnel (admin only)
+    const { data: personnelData } = useQuery({
+        queryKey: queryKeys.personnel.all(),
+        queryFn: async () => {
+            const res = await personnelAPI.getAll();
+            return res.data || [];
+        },
+        enabled: isAdmin(user),
+    });
+    const personnel = personnelData || [];
 
     // Load systems when facility changes in form
     useEffect(() => {
@@ -164,6 +173,37 @@ export default function WorkOrders() {
         loadParts();
     }, [form.systemId]);
 
+    // Repeat issue check (debounced)
+    useEffect(() => {
+        setRepeatAlert(null);
+        if (!['CORRECTIVE', 'EMERGENCY'].includes(form.type) || !form.partId || !form.title.trim()) return;
+        const timer = setTimeout(async () => {
+            try {
+                const res = await workOrdersAPI.checkRepeatIssue(form.partId, form.title.trim());
+                if (res.data?.hasRepeat) setRepeatAlert(res.data);
+            } catch (_e) { /* ignore */ }
+        }, 500);
+        return () => clearTimeout(timer);
+    }, [form.type, form.partId, form.title]);
+
+    // Technician suggestions
+    useEffect(() => {
+        setTechSuggestions([]);
+        if (!form.facilityId && !form.systemId && !form.partId) return;
+        const timer = setTimeout(async () => {
+            try {
+                const res = await workOrdersAPI.getTechnicianSuggestions({
+                    facilityId: form.facilityId || undefined,
+                    systemId: form.systemId || undefined,
+                    partId: form.partId || undefined,
+                    limit: 3
+                });
+                setTechSuggestions(res.data || []);
+            } catch (_e) { /* ignore */ }
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [form.facilityId, form.systemId, form.partId]);
+
     const handleCreate = async () => {
         if (!form.title.trim()) return;
         try {
@@ -176,17 +216,17 @@ export default function WorkOrders() {
             if (form.description) payload.description = form.description;
             if (form.scheduledDate) payload.scheduledDate = form.scheduledDate;
             if (form.dueDate) payload.dueDate = form.dueDate;
-            if (form.estimatedHours) payload.estimatedHours = form.estimatedHours;
+            if (form.estimatedHours) payload.estimatedHours = Number(form.estimatedHours);
             if (form.facilityId) payload.facilityId = form.facilityId;
             if (form.systemId) payload.systemId = form.systemId;
             if (form.partId) payload.partId = form.partId;
             if (form.assignedToId) payload.assignedToId = form.assignedToId;
             if (form.notes) payload.notes = form.notes;
             if (form.checklist.length > 0) {
-                payload.checklist = form.checklist.map(desc => ({ description: desc }));
+                payload.checklist = form.checklist.map((desc: string) => ({ description: desc }));
             }
 
-            await workOrdersAPI.create(payload);
+            const result = await workOrdersAPI.create(payload);
             setShowCreateModal(false);
             setForm({
                 title: '', description: '', type: 'PLANNED', priority: 'MEDIUM',
@@ -194,10 +234,16 @@ export default function WorkOrders() {
                 facilityId: '', systemId: '', partId: '', assignedToId: '',
                 notes: '', checklist: []
             });
-            fetchWorkOrders();
+            setRepeatAlert(null);
+            setTechSuggestions([]);
+            toast.success('Work order created');
+            if (result.repeatIssueAlert?.hasRepeat) {
+                toast(`Repeat issue: this part had ${result.repeatIssueAlert.count} similar issue(s) in the last 90 days`, { icon: '⚠️', duration: 6000 });
+            }
+            queryClient.invalidateQueries({ queryKey: queryKeys.workOrders.all() });
         } catch (error: any) {
             console.error('Failed to create work order:', error);
-            alert(error.response?.data?.error || 'İş emri oluşturulamadı');
+            toast.error(error.response?.data?.error || 'Could not create work order');
         } finally {
             setSubmitting(false);
         }
@@ -211,7 +257,7 @@ export default function WorkOrders() {
 
     const formatDate = (dateStr?: string) => {
         if (!dateStr) return '-';
-        return new Date(dateStr).toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+        return new Date(dateStr).toLocaleDateString('en-US', { day: '2-digit', month: '2-digit', year: 'numeric' });
     };
 
     const getChecklistProgress = (checklist: WorkOrder['checklist']) => {
@@ -229,27 +275,36 @@ export default function WorkOrders() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="text-2xl font-bold text-stone-900 dark:text-white">İş Emirleri</h1>
-                        <HintButton hint="Planlı ve düzeltici bakım iş emirlerini buradan yönetirsiniz. İş emirleri Taslak → Açık → Devam Ediyor → Tamamlandı akışını izler. Kanban görünümüyle iş emirlerinizi kolayca takip edebilirsiniz. Parçalara tanımlanan bakım aralıklarına göre otomatik iş emirleri oluşturulur." />
+                        <h1 className="text-2xl font-bold text-n-text">Work Orders</h1>
+                        <HintButton hint={`Manage planned and corrective maintenance work orders here. Work orders follow the Draft → Open → In Progress → Completed workflow. Use the Kanban view to easily track your work orders. Automatic work orders are generated based on maintenance intervals defined for ${t.parts}.`} />
                     </div>
-                    <p className="text-sm text-stone-500 dark:text-stone-400 mt-1">Planlı ve düzeltici bakım iş emirleri</p>
+                    <p className="text-sm text-n-muted mt-1">Planned and corrective maintenance work orders</p>
                 </div>
                 <div className="flex items-center gap-2">
-                    {/* View toggle */}
-                    <div className="flex rounded-lg border border-stone-200 dark:border-zinc-700 overflow-hidden">
+                    {/* View toggle — pill style */}
+                    <div className="flex rounded-xl overflow-hidden p-0.5"
+                         style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.07)' }}>
                         <button
                             onClick={() => setViewMode('list')}
-                            className={`p-2 ${viewMode === 'list' ? 'bg-primary-50 dark:bg-primary-900/30 text-primary-600' : 'text-stone-500 hover:bg-stone-50 dark:hover:bg-zinc-800'}`}
-                            title="Liste görünümü"
+                            className="p-2 rounded-lg transition-all duration-180"
+                            style={viewMode === 'list' ? {
+                                background: 'rgba(28,111,212,0.18)',
+                                color: '#5BADF7',
+                            } : { color: 'rgb(var(--n-muted))' }}
+                            title="List view"
                         >
-                            <LayoutList size={18} />
+                            <LayoutList size={17} />
                         </button>
                         <button
                             onClick={() => setViewMode('kanban')}
-                            className={`p-2 ${viewMode === 'kanban' ? 'bg-primary-50 dark:bg-primary-900/30 text-primary-600' : 'text-stone-500 hover:bg-stone-50 dark:hover:bg-zinc-800'}`}
-                            title="Kanban görünümü"
+                            className="p-2 rounded-lg transition-all duration-180"
+                            style={viewMode === 'kanban' ? {
+                                background: 'rgba(28,111,212,0.18)',
+                                color: '#5BADF7',
+                            } : { color: 'rgb(var(--n-muted))' }}
+                            title="Kanban view"
                         >
-                            <Kanban size={18} />
+                            <Kanban size={17} />
                         </button>
                     </div>
                     {canCreate && (
@@ -258,7 +313,7 @@ export default function WorkOrders() {
                             className="btn-primary flex items-center gap-2"
                         >
                             <Plus size={18} />
-                            <span className="hidden sm:inline">Yeni İş Emri</span>
+                            <span className="hidden sm:inline">New Work Order</span>
                         </button>
                     )}
                 </div>
@@ -268,15 +323,15 @@ export default function WorkOrders() {
             {stats && (
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                     {[
-                        { label: 'Taslak', value: stats.draft, color: 'text-stone-600' },
-                        { label: 'Açık', value: stats.open, color: 'text-blue-600' },
-                        { label: 'Devam Eden', value: stats.inProgress, color: 'text-amber-600' },
-                        { label: 'Tamamlanan (30g)', value: stats.completed, color: 'text-green-600' },
-                        { label: 'Gecikmiş', value: stats.overdue, color: 'text-red-600' },
+                        { label: 'Draft', value: stats.draft, color: 'text-n-accent' },
+                        { label: 'Open', value: stats.open, color: 'text-n-accent' },
+                        { label: 'In Progress', value: stats.inProgress, color: 'text-n-warn' },
+                        { label: 'Completed (30d)', value: stats.completed, color: 'text-n-ok' },
+                        { label: 'Overdue', value: stats.overdue, color: 'text-n-crit' },
                     ].map((s) => (
-                        <div key={s.label} className="bg-white dark:bg-zinc-900 rounded-xl border border-stone-200 dark:border-zinc-800 p-3 text-center">
+                        <div key={s.label} className="card p-3 text-center">
                             <p className={`text-2xl font-bold ${s.color}`}>{s.value}</p>
-                            <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">{s.label}</p>
+                            <p className="text-xs text-n-muted mt-0.5">{s.label}</p>
                         </div>
                     ))}
                 </div>
@@ -284,36 +339,27 @@ export default function WorkOrders() {
 
             {/* Filters */}
             <div className="flex flex-wrap gap-3">
-                <div className="relative flex-1 min-w-[200px]">
-                    <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
-                    <input
-                        type="text"
-                        placeholder="İş emri ara..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="input pl-9 w-full"
-                    />
-                </div>
+                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder="Search work orders..." className="flex-1 min-w-[200px]" />
                 <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="input min-w-[130px]">
-                    <option value="">Tüm Durumlar</option>
+                    <option value="">All Statuses</option>
                     {Object.entries(STATUS_CONFIG).map(([k, v]) => (
                         <option key={k} value={k}>{v.label}</option>
                     ))}
                 </select>
                 <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="input min-w-[120px]">
-                    <option value="">Tüm Tipler</option>
+                    <option value="">All Types</option>
                     {Object.entries(TYPE_CONFIG).map(([k, v]) => (
                         <option key={k} value={k}>{v.label}</option>
                     ))}
                 </select>
                 <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="input min-w-[120px]">
-                    <option value="">Tüm Öncelikler</option>
+                    <option value="">All Priorities</option>
                     {Object.entries(PRIORITY_CONFIG).map(([k, v]) => (
                         <option key={k} value={k}>{v.label}</option>
                     ))}
                 </select>
                 <select value={facilityFilter} onChange={(e) => setFacilityFilter(e.target.value)} className="input min-w-[140px]">
-                    <option value="">Tüm Tesisler</option>
+                    <option value="">All {t.facilities}</option>
                     {facilities.map((f: any) => (
                         <option key={f.id} value={f.id}>{f.name}</option>
                     ))}
@@ -323,13 +369,13 @@ export default function WorkOrders() {
             {/* Content */}
             {loading ? (
                 <div className="flex justify-center py-16">
-                    <div className="w-8 h-8 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
+                    <div className="w-8 h-8 border-2 border-n-accent border-t-transparent rounded-full animate-spin" />
                 </div>
             ) : workOrders.length === 0 ? (
                 <EmptyState
                     icon={ClipboardList}
-                    title="İş emri bulunamadı"
-                    description="Henüz iş emri oluşturulmamış veya filtrelere uygun kayıt yok."
+                    title="No work orders found"
+                    description="No work orders have been created yet or no records match the filters."
                 />
             ) : viewMode === 'list' ? (
                 /* LIST VIEW */
@@ -342,30 +388,27 @@ export default function WorkOrders() {
                                 key={wo.id}
                                 initial={{ opacity: 0, y: 8 }}
                                 animate={{ opacity: 1, y: 0 }}
-                                className={`bg-white dark:bg-zinc-900 rounded-xl border ${overdue ? 'border-red-300 dark:border-red-800' : 'border-stone-200 dark:border-zinc-800'} p-4 hover:shadow-md transition-shadow cursor-pointer`}
+                                className="card p-4 cursor-pointer"
+                                style={overdue ? {
+                                    borderColor: 'rgba(195,138,44,0.25)',
+                                    background: 'rgba(195,138,44,0.03)',
+                                } : {}}
                                 onClick={() => navigate(`/work-orders/${wo.id}`)}
                             >
                                 <div className="flex items-start gap-4">
                                     <div className="flex-1 min-w-0">
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            <span className="text-xs font-mono text-stone-400">{wo.workOrderNumber}</span>
-                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_CONFIG[wo.status]?.bg} ${STATUS_CONFIG[wo.status]?.color}`}>
-                                                {STATUS_CONFIG[wo.status]?.label}
-                                            </span>
-                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${PRIORITY_CONFIG[wo.priority]?.bg} ${PRIORITY_CONFIG[wo.priority]?.color}`}>
-                                                {PRIORITY_CONFIG[wo.priority]?.label}
-                                            </span>
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="text-xs font-mono text-n-muted">{wo.workOrderNumber}</span>
+                                            <StatusBadge status={wo.status} />
+                                            <StatusBadge status={wo.priority} />
                                             <span className={`text-xs ${TYPE_CONFIG[wo.type]?.color}`}>
                                                 {TYPE_CONFIG[wo.type]?.label}
                                             </span>
-                                            {overdue && (
-                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-600">
-                                                    <AlertTriangle size={12} /> Gecikmiş
-                                                </span>
-                                            )}
+                                            {overdue && <StatusBadge status="OVERDUE" />}
+                                            {wo.waitReasonCode && <StatusBadge status={wo.waitReasonCode} />}
                                         </div>
-                                        <h3 className="text-sm font-semibold text-stone-900 dark:text-white mt-1.5">{wo.title}</h3>
-                                        <div className="flex items-center gap-4 mt-2 text-xs text-stone-500 dark:text-stone-400">
+                                        <h3 className="text-sm font-semibold text-n-text mt-1.5">{wo.title}</h3>
+                                        <div className="flex items-center gap-4 mt-2 text-xs text-n-muted">
                                             {wo.facility && (
                                                 <span className="flex items-center gap-1">
                                                     <Building2 size={12} /> {wo.facility.name}
@@ -382,7 +425,7 @@ export default function WorkOrders() {
                                                 </span>
                                             )}
                                             {wo.dueDate && (
-                                                <span className={`flex items-center gap-1 ${overdue ? 'text-red-500 font-medium' : ''}`}>
+                                                <span className={`flex items-center gap-1 ${overdue ? 'text-n-crit font-medium' : ''}`}>
                                                     <Calendar size={12} /> {formatDate(wo.dueDate)}
                                                 </span>
                                             )}
@@ -395,16 +438,16 @@ export default function WorkOrders() {
                                     </div>
                                     {progress && (
                                         <div className="text-right flex-shrink-0">
-                                            <p className="text-xs text-stone-500 mb-1">{progress.completed}/{progress.total}</p>
-                                            <div className="w-20 h-1.5 bg-stone-200 dark:bg-zinc-700 rounded-full overflow-hidden">
+                                            <p className="text-xs text-n-muted mb-1">{progress.completed}/{progress.total}</p>
+                                            <div className="w-20 h-1.5 bg-n-border/40 rounded-full overflow-hidden">
                                                 <div
-                                                    className="h-full bg-primary-500 rounded-full transition-all"
+                                                    className="h-full bg-n-accent rounded-full transition-all duration-200 ease-maritime"
                                                     style={{ width: `${progress.percent}%` }}
                                                 />
                                             </div>
                                         </div>
                                     )}
-                                    <ChevronRight size={18} className="text-stone-300 flex-shrink-0 mt-1" />
+                                    <ChevronRight size={18} className="text-n-muted flex-shrink-0 mt-1" />
                                 </div>
                             </motion.div>
                         );
@@ -415,12 +458,11 @@ export default function WorkOrders() {
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     {kanbanColumns.map((colStatus) => {
                         const colWOs = workOrders.filter(wo => wo.status === colStatus);
-                        const sc = STATUS_CONFIG[colStatus];
                         return (
                             <div key={colStatus} className="space-y-3">
-                                <div className={`flex items-center justify-between px-3 py-2 rounded-lg ${sc.bg}`}>
-                                    <span className={`text-sm font-semibold ${sc.color}`}>{sc.label}</span>
-                                    <span className={`text-xs font-medium ${sc.color}`}>{colWOs.length}</span>
+                                <div className="flex items-center justify-between px-3 py-2 rounded-lg" style={{ background: 'rgba(127,147,166,0.06)' }}>
+                                    <StatusBadge status={colStatus} size="sm" />
+                                    <span className="text-xs font-medium text-n-muted">{colWOs.length}</span>
                                 </div>
                                 <div className="space-y-2 min-h-[100px]">
                                     {colWOs.map((wo) => {
@@ -431,44 +473,42 @@ export default function WorkOrders() {
                                                 key={wo.id}
                                                 initial={{ opacity: 0 }}
                                                 animate={{ opacity: 1 }}
-                                                className={`bg-white dark:bg-zinc-900 rounded-lg border ${overdue ? 'border-red-300 dark:border-red-800' : 'border-stone-200 dark:border-zinc-800'} p-3 cursor-pointer hover:shadow-md transition-shadow`}
+                                                className={`card ${overdue ? '!border-n-crit' : ''} p-3 cursor-pointer hover:shadow-panel-hover transition-shadow duration-200 ease-maritime`}
                                                 onClick={() => navigate(`/work-orders/${wo.id}`)}
                                             >
                                                 <div className="flex items-center gap-2 mb-1.5">
-                                                    <span className="text-[10px] font-mono text-stone-400">{wo.workOrderNumber}</span>
-                                                    <span className={`text-[10px] px-1.5 py-0.5 rounded ${PRIORITY_CONFIG[wo.priority]?.bg} ${PRIORITY_CONFIG[wo.priority]?.color}`}>
-                                                        {PRIORITY_CONFIG[wo.priority]?.label}
-                                                    </span>
+                                                    <span className="text-[10px] font-mono text-n-muted">{wo.workOrderNumber}</span>
+                                                    <StatusBadge status={wo.priority} size="sm" />
                                                 </div>
-                                                <p className="text-sm font-medium text-stone-900 dark:text-white line-clamp-2">{wo.title}</p>
+                                                <p className="text-sm font-medium text-n-text line-clamp-2">{wo.title}</p>
                                                 <div className="flex items-center justify-between mt-2">
-                                                    <div className="flex items-center gap-2 text-[11px] text-stone-500">
+                                                    <div className="flex items-center gap-2 text-[11px] text-n-muted">
                                                         {wo.assignedTo && (
                                                             <span className="flex items-center gap-1">
                                                                 <User size={10} /> {wo.assignedTo.name.split(' ')[0]}
                                                             </span>
                                                         )}
                                                         {wo.dueDate && (
-                                                            <span className={overdue ? 'text-red-500' : ''}>
+                                                            <span className={overdue ? 'text-n-crit' : ''}>
                                                                 {formatDate(wo.dueDate)}
                                                             </span>
                                                         )}
                                                     </div>
                                                     {progress && (
-                                                        <span className="text-[10px] text-stone-400">{progress.completed}/{progress.total}</span>
+                                                        <span className="text-[10px] text-n-muted">{progress.completed}/{progress.total}</span>
                                                     )}
                                                 </div>
                                                 {progress && (
-                                                    <div className="w-full h-1 bg-stone-200 dark:bg-zinc-700 rounded-full mt-2 overflow-hidden">
-                                                        <div className="h-full bg-primary-500 rounded-full" style={{ width: `${progress.percent}%` }} />
+                                                    <div className="w-full h-1 bg-n-border/40 rounded-full mt-2 overflow-hidden">
+                                                        <div className="h-full bg-n-accent rounded-full" style={{ width: `${progress.percent}%` }} />
                                                     </div>
                                                 )}
                                             </motion.div>
                                         );
                                     })}
                                     {colWOs.length === 0 && (
-                                        <div className="text-center py-8 text-xs text-stone-400">
-                                            Bu sütunda iş emri yok
+                                        <div className="text-center py-8 text-xs text-n-muted">
+                                            No work orders in this column
                                         </div>
                                     )}
                                 </div>
@@ -482,26 +522,26 @@ export default function WorkOrders() {
             <Modal
                 isOpen={showCreateModal}
                 onClose={() => setShowCreateModal(false)}
-                title="Yeni İş Emri"
+                title="New Work Order"
                 size="lg"
             >
                 <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
                     {/* Title */}
                     <div>
-                        <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Başlık *</label>
+                        <label className="label">Title *</label>
                         <input
                             type="text"
                             value={form.title}
                             onChange={(e) => setForm({ ...form, title: e.target.value })}
                             className="input w-full"
-                            placeholder="İş emri başlığı"
+                            placeholder="Work order title"
                         />
                     </div>
 
                     {/* Type + Priority */}
                     <div className="grid grid-cols-2 gap-3">
                         <div>
-                            <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Tip</label>
+                            <label className="label">Type</label>
                             <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} className="input w-full">
                                 {Object.entries(TYPE_CONFIG).map(([k, v]) => (
                                     <option key={k} value={k}>{v.label}</option>
@@ -509,7 +549,7 @@ export default function WorkOrders() {
                             </select>
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Öncelik</label>
+                            <label className="label">Priority</label>
                             <select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} className="input w-full">
                                 {Object.entries(PRIORITY_CONFIG).map(([k, v]) => (
                                     <option key={k} value={k}>{v.label}</option>
@@ -520,54 +560,68 @@ export default function WorkOrders() {
 
                     {/* Description */}
                     <div>
-                        <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Açıklama</label>
+                        <label className="label">Description</label>
                         <textarea
                             value={form.description}
                             onChange={(e) => setForm({ ...form, description: e.target.value })}
                             className="input w-full"
                             rows={3}
-                            placeholder="İş emri açıklaması"
+                            placeholder="Work order description"
                         />
                     </div>
 
-                    {/* Facility → System → Part cascade */}
+                    {/* Repeat Issue Alert */}
+                    {repeatAlert?.hasRepeat && (
+                        <div className="flex items-start gap-2 p-3 rounded-lg bg-n-warn/10 border border-n-warn/20">
+                            <AlertTriangle size={16} className="text-n-warn flex-shrink-0 mt-0.5" />
+                            <div>
+                                <p className="text-sm font-medium text-n-warn">Repeat Issue Detected</p>
+                                <p className="text-xs text-n-warn/80 mt-0.5">
+                                    This part had {repeatAlert.count} similar corrective/emergency issue(s) in the last 90 days.
+                                    {repeatAlert.lastSeenAt && ` Last seen: ${new Date(repeatAlert.lastSeenAt).toLocaleDateString()}`}
+                                </p>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Facility -> System -> Part cascade */}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
-                            <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Tesis</label>
+                            <label className="label">{t.facility}</label>
                             <select
                                 value={form.facilityId}
                                 onChange={(e) => setForm({ ...form, facilityId: e.target.value, systemId: '', partId: '' })}
                                 className="input w-full"
                             >
-                                <option value="">Seçiniz</option>
+                                <option value="">Select</option>
                                 {facilities.map((f: any) => (
                                     <option key={f.id} value={f.id}>{f.name}</option>
                                 ))}
                             </select>
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Sistem</label>
+                            <label className="label">{t.system}</label>
                             <select
                                 value={form.systemId}
                                 onChange={(e) => setForm({ ...form, systemId: e.target.value, partId: '' })}
                                 className="input w-full"
                                 disabled={!form.facilityId}
                             >
-                                <option value="">Seçiniz</option>
+                                <option value="">Select</option>
                                 {systems.map((s: any) => (
                                     <option key={s.id} value={s.id}>{s.name}</option>
                                 ))}
                             </select>
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Parça</label>
+                            <label className="label">{t.part}</label>
                             <select
                                 value={form.partId}
                                 onChange={(e) => setForm({ ...form, partId: e.target.value })}
                                 className="input w-full"
                                 disabled={!form.systemId}
                             >
-                                <option value="">Seçiniz</option>
+                                <option value="">Select</option>
                                 {parts.map((p: any) => (
                                     <option key={p.id} value={p.id}>{p.name}</option>
                                 ))}
@@ -578,15 +632,15 @@ export default function WorkOrders() {
                     {/* Dates + Hours */}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
-                            <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Planlanan Tarih</label>
+                            <label className="label">Scheduled Date</label>
                             <input type="date" value={form.scheduledDate} onChange={(e) => setForm({ ...form, scheduledDate: e.target.value })} className="input w-full" />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Son Tarih</label>
+                            <label className="label">Due Date</label>
                             <input type="date" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} className="input w-full" />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Tahmini Süre (saat)</label>
+                            <label className="label">Estimated Duration (hours)</label>
                             <input type="number" step="0.5" min="0" value={form.estimatedHours} onChange={(e) => setForm({ ...form, estimatedHours: e.target.value })} className="input w-full" />
                         </div>
                     </div>
@@ -594,9 +648,9 @@ export default function WorkOrders() {
                     {/* Assigned To */}
                     {isAdmin(user) && (
                         <div>
-                            <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Atanan Kişi</label>
+                            <label className="label">Assigned Person</label>
                             <select value={form.assignedToId} onChange={(e) => setForm({ ...form, assignedToId: e.target.value })} className="input w-full">
-                                <option value="">Atanmadı</option>
+                                <option value="">Unassigned</option>
                                 {personnel.map((p: any) => (
                                     <option key={p.id} value={p.id}>{p.name} {p.rank ? `(${p.rank.name})` : ''}</option>
                                 ))}
@@ -604,17 +658,48 @@ export default function WorkOrders() {
                         </div>
                     )}
 
+                    {/* Technician Suggestions */}
+                    {isAdmin(user) && techSuggestions.length > 0 && (
+                        <div className="p-3 rounded-lg bg-n-accent/5 border border-n-accent/10">
+                            <p className="text-xs font-semibold text-n-text-sub mb-2">Suggested Technicians</p>
+                            <div className="space-y-1.5">
+                                {techSuggestions.map((tech) => (
+                                    <div key={tech.id} className="flex items-center justify-between py-1.5 px-2 rounded-lg bg-n-panel-alt">
+                                        <div className="min-w-0">
+                                            <p className="text-sm font-medium text-n-text">{tech.name}</p>
+                                            <p className="text-[11px] text-n-muted truncate">{tech.reasons.join(' · ')}</p>
+                                        </div>
+                                        <div className="flex items-center gap-2 flex-shrink-0 ml-2">
+                                            <span className="text-xs font-bold text-n-accent">Score: {tech.score}</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setForm({ ...form, assignedToId: tech.id })}
+                                                className={`text-xs px-2 py-1 rounded-lg transition-colors duration-200 ease-maritime ${
+                                                    form.assignedToId === tech.id
+                                                        ? 'bg-n-ok/10 text-n-ok'
+                                                        : 'bg-n-panel-alt text-n-text-sub hover:bg-n-border/30'
+                                                }`}
+                                            >
+                                                {form.assignedToId === tech.id ? 'Selected' : 'Select'}
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
                     {/* Checklist */}
                     <div>
-                        <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Kontrol Listesi</label>
+                        <label className="label">Checklist</label>
                         <div className="space-y-2">
                             {form.checklist.map((item, idx) => (
                                 <div key={idx} className="flex items-center gap-2">
-                                    <span className="text-xs text-stone-400 w-5">{idx + 1}.</span>
-                                    <span className="text-sm text-stone-700 dark:text-stone-300 flex-1">{item}</span>
+                                    <span className="text-xs text-n-muted w-5">{idx + 1}.</span>
+                                    <span className="text-sm text-n-text-sub flex-1">{item}</span>
                                     <button
                                         onClick={() => setForm({ ...form, checklist: form.checklist.filter((_, i) => i !== idx) })}
-                                        className="text-red-400 hover:text-red-600 text-xs"
+                                        className="text-n-crit/60 hover:text-n-crit text-xs transition-colors duration-200 ease-maritime"
                                     >
                                         <XCircle size={14} />
                                     </button>
@@ -632,7 +717,7 @@ export default function WorkOrders() {
                                         }
                                     }}
                                     className="input flex-1"
-                                    placeholder="Yeni adım ekle..."
+                                    placeholder="Add new step..."
                                 />
                                 <button
                                     onClick={() => {
@@ -651,7 +736,7 @@ export default function WorkOrders() {
 
                     {/* Notes */}
                     <div>
-                        <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Notlar</label>
+                        <label className="label">Notes</label>
                         <textarea
                             value={form.notes}
                             onChange={(e) => setForm({ ...form, notes: e.target.value })}
@@ -662,10 +747,10 @@ export default function WorkOrders() {
                     </div>
                 </div>
 
-                <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-stone-200 dark:border-zinc-700">
-                    <button onClick={() => setShowCreateModal(false)} className="btn-secondary">İptal</button>
+                <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-n-border">
+                    <button onClick={() => setShowCreateModal(false)} className="btn-secondary">Cancel</button>
                     <button onClick={handleCreate} disabled={submitting || !form.title.trim()} className="btn-primary">
-                        {submitting ? 'Oluşturuluyor...' : 'Oluştur'}
+                        {submitting ? 'Creating...' : 'Create'}
                     </button>
                 </div>
             </Modal>

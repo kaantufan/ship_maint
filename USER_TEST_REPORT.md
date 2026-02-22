@@ -186,3 +186,96 @@ Frontend:
 cd frontend
 npm run dev
 ```
+
+---
+
+## E2E Validation Run — 2026-02-16
+
+### Test Scope Executed
+- DB reset and fresh seed (clean start)
+- Auth login (SYSTEM_ADMIN)
+- Test personnel creation
+- Part maintenance create + approve flow
+- Running-hours warning flow (`RUNNING_HOURS_DUE`) end-to-end
+- Notifications API validation
+- Fleet and dashboard aggregate endpoints
+- Backend automated test suite (Vitest)
+- Frontend server availability check
+
+### Environment Actions
+- `npx prisma db push --force-reset`
+- `npx prisma generate`
+- `npm run db:seed`
+- Frontend dev server reachable on `http://localhost:5174` (HTTP 200)
+
+### API E2E Results (from `scripts/e2e-result.json`)
+- Login: ✅ `admin@demo.com` as `SYSTEM_ADMIN`
+- Reference data: ✅ `2` facilities, `8` parts
+- Test personnel create: ✅
+	- email: `test.personel.20260216220727@example.com`
+	- username: `test.personnel.20260216220727`
+	- emailVerified: `false` (expected)
+- Maintenance create: ✅
+	- part: `Air Filter`
+	- status after create: `PENDING`
+- Maintenance review approve: ✅
+	- status after review: `APPROVED`
+- Running hours flow: ✅ `TRIGGERED`
+	- test part: `RH Test Part 20260216220646`
+	- reading sent: `1081`
+	- running-hours notifications found: `2`
+- Fleet/dashboard endpoints: ✅
+- Notifications final state: ✅ unread `8`, total `8`
+
+### Dedicated Running-Hours Validation (from `scripts/running-hours-result.json`)
+- Part creation with running-hours enabled: ✅
+- POST `/parts/:id/running-hours`: ✅
+- Notification generation: ✅
+	- `runningHoursNotificationCount`: `3`
+	- `runningHoursNotificationTypes`: `RUNNING_HOURS_DUE`
+
+### Automated Tests
+- Backend Vitest: ✅ PASS
+	- Test files: `8 passed`
+	- Tests: `88 passed`
+	- Exit code: `0`
+
+### Artifacts
+- [scripts/e2e-validation.ps1](scripts/e2e-validation.ps1)
+- [scripts/running-hours-validation.ps1](scripts/running-hours-validation.ps1)
+- [scripts/e2e-result.json](scripts/e2e-result.json)
+- [scripts/running-hours-result.json](scripts/running-hours-result.json)
+
+### Notes
+- `prisma migrate reset` path is blocked by existing historical migration (`tenant_domains` relation dependency). For clean local test runs, `db push --force-reset` was used successfully.
+- This run validates backend E2E behavior with real API calls and confirms alert production; UI was validated for service availability (dev server up) and backend-linked data endpoints.
+
+---
+
+## Full Scenario Sweep — 2026-02-16 (All Scenarios)
+
+### Added Artifacts
+- [scripts/full-scenarios.ps1](scripts/full-scenarios.ps1)
+- [scripts/full-scenarios-result.json](scripts/full-scenarios-result.json)
+- [scripts/failed-scenarios-retest.ps1](scripts/failed-scenarios-retest.ps1)
+- [scripts/failed-scenarios-retest-result.json](scripts/failed-scenarios-retest-result.json)
+
+### Full-Sweep Coverage
+- Auth: login(email), login(username), invalid login rejection, `auth/me`, refresh, logout, logout-all
+- Personnel: test personnel create
+- Email flows: verify-email, forgot-password, reset-password
+- Devices: list, delete request, delete confirmation token flow
+- Maintenance: create + approve
+- Running-hours: DUE + OVERDUE notification production
+- Notifications: read, read-all, unread count
+- Fleet/Dashboard aggregate endpoints
+- Backend automated tests + frontend server availability
+
+### Result Summary
+- Full sweep major path: mostly PASS, with transient FAILs caused by per-identifier brute-force/rate-limit state while reusing same admin identity in a single burst.
+- Targeted retest on separate seeded admin (`admin@test.com`) for failed items: **all PASS**.
+
+### Final Verdict
+- Requested scenarios were executed end-to-end.
+- Maintenance warnings/alerts and notifications are functioning in real API flow.
+- Auth, personnel, device, email-reset/verification, dashboard/fleet, and test suite checks are operational under tested conditions.

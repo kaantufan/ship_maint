@@ -1,0 +1,72 @@
+﻿{
+    "login":  {
+                  "success":  true,
+                  "user":  "admin@demo.com",
+                  "role":  "SYSTEM_ADMIN",
+                  "companyId":  "demo-company"
+              },
+    "reference":  {
+                      "facilities":  2,
+                      "parts":  8,
+                      "notificationsBefore":  6
+                  },
+    "personnel":  {
+                      "created":  true,
+                      "id":  "914c3f16-47a8-41ff-af77-6cfd37080faa",
+                      "email":  "test.personel.20260216220727@example.com",
+                      "username":  "test.personnel.20260216220727",
+                      "emailVerified":  false
+                  },
+    "maintenanceCreate":  {
+                              "created":  true,
+                              "id":  "fc8257b4-f586-4762-be88-37f0c73619f2",
+                              "status":  "PENDING",
+                              "partId":  "92681f2d-1f6a-404d-a4dd-d31ef20e6b99",
+                              "partName":  "Air Filter"
+                          },
+    "maintenanceReview":  {
+                              "reviewed":  true,
+                              "status":  "APPROVED",
+                              "approvedBy":  "564ffae4-5d7f-4b95-bc6b-be4d4cbd2e0f"
+                          },
+    "runningHours":  {
+                         "result":  "TRIGGERED",
+                         "partId":  "e3b925ac-7311-4967-8077-88b491f8c06c",
+                         "partName":  "RH Test Part 20260216220646",
+                         "reading":  1081,
+                         "runningHoursNotifications":  2
+                     },
+    "uiData":  {
+                   "fleetSuccess":  true,
+                   "dashboardSuccess":  true
+               },
+    "notifications":  {
+                          "unreadCount":  8,
+                          "total":  8
+                      },
+    "automatedTests":  {
+                           "exitCode":  0,
+                           "sampleOutput":  [
+                                                "",
+                                                "\u001b[1m\u001b[46m RUN \u001b[49m\u001b[22m \u001b[36mv3.2.4 \u001b[39m\u001b[90mC:/Users/kaant/OneDrive/Desktop/Personal/gemi_maintaince/backend\u001b[39m",
+                                                "",
+                                                " \u001b[32mÔ£ô\u001b[39m src/services/inventoryService.test.ts \u001b[2m(\u001b[22m\u001b[2m9 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 8\u001b[2mms\u001b[22m\u001b[39m",
+                                                " \u001b[32mÔ£ô\u001b[39m src/middleware/errorHandler.test.ts \u001b[2m(\u001b[22m\u001b[2m6 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 6\u001b[2mms\u001b[22m\u001b[39m",
+                                                " \u001b[32mÔ£ô\u001b[39m src/middleware/planLimits.test.ts \u001b[2m(\u001b[22m\u001b[2m9 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 5\u001b[2mms\u001b[22m\u001b[39m",
+                                                " \u001b[32mÔ£ô\u001b[39m src/middleware/auth.test.ts \u001b[2m(\u001b[22m\u001b[2m18 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 11\u001b[2mms\u001b[22m\u001b[39m",
+                                                "\u001b[90mstdout\u001b[2m | src/middleware/sanitize.test.ts\u001b[2m \u003e \u001b[22m\u001b[2msanitizeInput middleware\u001b[2m \u003e \u001b[22m\u001b[2mblocks SQL injection attempts",
+                                                "\u001b[22m\u001b[39m22:07:29 \u001b[33mwarn\u001b[39m: SQL injection attempt detected {\"service\":\"ship-maintenance-api\",\"method\":\"POST\",\"path\":\"/api/test\"}",
+                                                "",
+                                                " \u001b[32mÔ£ô\u001b[39m src/config/cache.test.ts \u001b[2m(\u001b[22m\u001b[2m7 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 4\u001b[2mms\u001b[22m\u001b[39m",
+                                                " \u001b[32mÔ£ô\u001b[39m src/middleware/sanitize.test.ts \u001b[2m(\u001b[22m\u001b[2m12 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 6\u001b[2mms\u001b[22m\u001b[39m",
+                                                " \u001b[32mÔ£ô\u001b[39m src/middleware/validators.test.ts \u001b[2m(\u001b[22m\u001b[2m19 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 11\u001b[2mms\u001b[22m\u001b[39m",
+                                                " \u001b[32mÔ£ô\u001b[39m src/services/workOrderService.test.ts \u001b[2m(\u001b[22m\u001b[2m8 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 5\u001b[2mms\u001b[22m\u001b[39m",
+                                                "",
+                                                "\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m8 passed\u001b[39m\u001b[22m\u001b[90m (8)\u001b[39m",
+                                                "\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m88 passed\u001b[39m\u001b[22m\u001b[90m (88)\u001b[39m",
+                                                "\u001b[2m   Start at \u001b[22m 22:07:29",
+                                                "\u001b[2m   Duration \u001b[22m 494ms\u001b[2m (transform 446ms, setup 0ms, collect 1.27s, tests 56ms, environment 1ms, prepare 887ms)\u001b[22m",
+                                                ""
+                                            ]
+                       }
+}

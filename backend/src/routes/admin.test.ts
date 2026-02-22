@@ -1,0 +1,1118 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createMockReq, createMockRes } from '../__tests__/helpers';
+
+// ============================================
+// Hoisted mocks — available inside vi.mock factories
+// ============================================
+const { mockPrisma, mockBcrypt, mockJwt, mockLogger } = vi.hoisted(() => {
+    const mockPrisma = {
+        company: {
+            count: vi.fn().mockResolvedValue(0),
+            findUnique: vi.fn().mockResolvedValue(null),
+            findMany: vi.fn().mockResolvedValue([]),
+            create: vi.fn().mockResolvedValue({}),
+            update: vi.fn().mockResolvedValue({}),
+            groupBy: vi.fn().mockResolvedValue([]),
+        },
+        user: {
+            count: vi.fn().mockResolvedValue(0),
+            findFirst: vi.fn().mockResolvedValue(null),
+            create: vi.fn().mockResolvedValue({}),
+        },
+        tenantDomain: {
+            findUnique: vi.fn().mockResolvedValue(null),
+            create: vi.fn().mockResolvedValue({}),
+            delete: vi.fn().mockResolvedValue({}),
+            update: vi.fn().mockResolvedValue({}),
+        },
+        adminAuditLog: {
+            create: vi.fn().mockResolvedValue({}),
+            findMany: vi.fn().mockResolvedValue([]),
+            count: vi.fn().mockResolvedValue(0),
+        },
+        rank: {
+            createMany: vi.fn().mockResolvedValue({ count: 3 }),
+        },
+        facilityType: {
+            createMany: vi.fn().mockResolvedValue({ count: 3 }),
+        },
+        maintenanceType: {
+            createMany: vi.fn().mockResolvedValue({ count: 4 }),
+        },
+        $transaction: vi.fn(),
+    };
+
+    const mockBcrypt = {
+        hash: vi.fn().mockResolvedValue('hashed-password'),
+        compare: vi.fn().mockResolvedValue(false),
+    };
+
+    const mockJwt = {
+        sign: vi.fn().mockReturnValue('mock-impersonation-token'),
+        verify: vi.fn(),
+    };
+
+    const mockLogger = {
+        info: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+        debug: vi.fn(),
+    };
+
+    return { mockPrisma, mockBcrypt, mockJwt, mockLogger };
+});
+
+// ============================================
+// Module mocks
+// ============================================
+vi.mock('../config/database', () => ({
+    prisma: mockPrisma,
+}));
+
+vi.mock('../config', () => ({
+    config: {
+        jwtSecret: 'test-secret-key-at-least-16-chars',
+        nodeEnv: 'development',
+        appDomain: 'test-platform.com',
+        cookieSecure: false,
+        cookieDomain: '',
+    },
+}));
+
+vi.mock('../config/logger', () => ({
+    default: mockLogger,
+}));
+
+vi.mock('bcryptjs', () => ({
+    default: mockBcrypt,
+}));
+
+vi.mock('jsonwebtoken', () => ({
+    default: mockJwt,
+}));
+
+vi.mock('../middleware/auth', () => ({
+    authenticateAdmin: (req: any, _res: any, next: any) => next(),
+}));
+
+vi.mock('../middleware', () => ({
+    authenticateAdmin: (req: any, _res: any, next: any) => next(),
+}));
+
+// ============================================
+// Import the router under test
+// ============================================
+import router, { checkDomainHandler } from './admin';
+
+// ============================================
+// Helper: extract a route handler from the Express router
+// ============================================
+function getHandler(method: string, path: string): Function {
+    const layer = (router as any).stack.find((l: any) =>
+        l.route?.path === path && l.route?.methods[method]
+    );
+    if (!layer) {
+        throw new Error(`No route found for ${method.toUpperCase()} ${path}`);
+    }
+    const handlers = layer.route.stack.map((s: any) => s.handle);
+    return handlers[handlers.length - 1];
+}
+
+// ============================================
+// Mock admin user attached to requests
+// ============================================
+const MOCK_ADMIN_USER = {
+    id: 'admin-1',
+    email: 'admin@platform.com',
+    name: 'Platform Admin',
+    role: 'SUPER_ADMIN',
+};
+
+function buildAdminReq(overrides: Record<string, any> = {}) {
+    return createMockReq({
+        adminUser: MOCK_ADMIN_USER,
+        ip: '10.0.0.1',
+        ...overrides,
+    });
+}
+
+// ============================================
+// TESTS
+// ============================================
+describe('Admin Routes', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        // Restore default mock return values
+        mockPrisma.company.count.mockResolvedValue(0);
+        mockPrisma.company.findUnique.mockResolvedValue(null);
+        mockPrisma.company.findMany.mockResolvedValue([]);
+        mockPrisma.company.groupBy.mockResolvedValue([]);
+        mockPrisma.user.count.mockResolvedValue(0);
+        mockPrisma.user.findFirst.mockResolvedValue(null);
+        mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
+        mockPrisma.adminAuditLog.findMany.mockResolvedValue([]);
+        mockPrisma.adminAuditLog.count.mockResolvedValue(0);
+    });
+
+    // ==========================================
+    // GET /dashboard
+    // ==========================================
+    describe('GET /dashboard', () => {
+        const handler = getHandler('get', '/dashboard');
+
+        it('should return dashboard statistics', async () => {
+            mockPrisma.company.count
+                .mockResolvedValueOnce(50)   // totalTenants
+                .mockResolvedValueOnce(40)   // activeTenants
+                .mockResolvedValueOnce(5)    // suspendedTenants
+                .mockResolvedValueOnce(5);   // trialTenants
+            mockPrisma.user.count
+                .mockResolvedValueOnce(200)  // totalUsers
+                .mockResolvedValueOnce(180); // activeUsers
+            mockPrisma.company.groupBy.mockResolvedValue([
+                { plan: 'basic', _count: 20 },
+                { plan: 'pro', _count: 25 },
+                { plan: 'enterprise', _count: 5 },
+            ]);
+            mockPrisma.company.findMany.mockResolvedValue([
+                { id: 't-1', name: 'Acme', subdomain: 'acme', plan: 'pro', status: 'active', createdAt: new Date() },
+            ]);
+
+            const req = buildAdminReq({ method: 'GET' });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.totalTenants).toBe(50);
+            expect(res.body.data.activeTenants).toBe(40);
+            expect(res.body.data.suspendedTenants).toBe(5);
+            expect(res.body.data.trialTenants).toBe(5);
+            expect(res.body.data.totalUsers).toBe(200);
+            expect(res.body.data.activeUsers).toBe(180);
+            expect(res.body.data.planDistribution).toHaveLength(3);
+            expect(res.body.data.planDistribution[0]).toEqual({ plan: 'basic', count: 20 });
+            expect(res.body.data.recentTenants).toHaveLength(1);
+        });
+
+        it('should return 500 when database throws', async () => {
+            mockPrisma.company.count.mockRejectedValue(new Error('DB connection error'));
+
+            const req = buildAdminReq({ method: 'GET' });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.success).toBe(false);
+            expect(res.body.error).toBe('Failed to load dashboard');
+            expect(mockLogger.error).toHaveBeenCalledWith('Admin dashboard error', expect.anything());
+        });
+    });
+
+    // ==========================================
+    // GET /tenants
+    // ==========================================
+    describe('GET /tenants', () => {
+        const handler = getHandler('get', '/tenants');
+
+        it('should return paginated tenant list', async () => {
+            const tenants = [
+                { id: 't-1', name: 'Acme Corp', subdomain: 'acme', _count: { users: 10, facilities: 3, workOrders: 50 }, tenantDomains: [] },
+                { id: 't-2', name: 'Beta Co', subdomain: 'beta', _count: { users: 5, facilities: 1, workOrders: 10 }, tenantDomains: [] },
+            ];
+            mockPrisma.company.findMany.mockResolvedValue(tenants);
+            mockPrisma.company.count.mockResolvedValue(2);
+
+            const req = buildAdminReq({ method: 'GET', query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.success).toBe(true);
+            expect(res.body.data).toHaveLength(2);
+            expect(res.body.total).toBe(2);
+            expect(res.body.page).toBe(1);
+            expect(res.body.pageSize).toBe(20);
+            expect(res.body.totalPages).toBe(1);
+        });
+
+        it('should apply search filter to tenants', async () => {
+            mockPrisma.company.findMany.mockResolvedValue([]);
+            mockPrisma.company.count.mockResolvedValue(0);
+
+            const req = buildAdminReq({ method: 'GET', query: { search: 'acme' } });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.company.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: expect.objectContaining({
+                        OR: [
+                            { name: { contains: 'acme', mode: 'insensitive' } },
+                            { subdomain: { contains: 'acme', mode: 'insensitive' } },
+                        ],
+                    }),
+                })
+            );
+        });
+
+        it('should filter tenants by status and plan', async () => {
+            mockPrisma.company.findMany.mockResolvedValue([]);
+            mockPrisma.company.count.mockResolvedValue(0);
+
+            const req = buildAdminReq({ method: 'GET', query: { status: 'active', plan: 'pro' } });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.company.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: expect.objectContaining({
+                        status: 'active',
+                        plan: 'pro',
+                    }),
+                })
+            );
+        });
+
+        it('should respect pagination parameters', async () => {
+            mockPrisma.company.findMany.mockResolvedValue([]);
+            mockPrisma.company.count.mockResolvedValue(100);
+
+            const req = buildAdminReq({ method: 'GET', query: { page: '3', pageSize: '10' } });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.page).toBe(3);
+            expect(res.body.pageSize).toBe(10);
+            expect(res.body.totalPages).toBe(10);
+            expect(mockPrisma.company.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    skip: 20,
+                    take: 10,
+                })
+            );
+        });
+
+        it('should return 500 on database error', async () => {
+            mockPrisma.company.findMany.mockRejectedValue(new Error('DB error'));
+
+            const req = buildAdminReq({ method: 'GET', query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to list tenants');
+        });
+    });
+
+    // ==========================================
+    // GET /tenants/:id
+    // ==========================================
+    describe('GET /tenants/:id', () => {
+        const handler = getHandler('get', '/tenants/:id');
+
+        it('should return tenant detail when found', async () => {
+            const tenant = {
+                id: 't-1',
+                name: 'Acme Corp',
+                subdomain: 'acme',
+                plan: 'pro',
+                status: 'active',
+                _count: { users: 10, facilities: 3, workOrders: 50, inventoryItems: 100, documents: 20 },
+                tenantDomains: [{ id: 'd-1', domain: 'acme.com', type: 'custom', verified: true }],
+                users: [{ id: 'u-1', email: 'admin@acme.com', name: 'Admin', role: 'SYSTEM_ADMIN', isActive: true, createdAt: new Date() }],
+            };
+            mockPrisma.company.findUnique.mockResolvedValue(tenant);
+
+            const req = buildAdminReq({ method: 'GET', params: { id: 't-1' } });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.id).toBe('t-1');
+            expect(res.body.data.name).toBe('Acme Corp');
+            expect(res.body.data.users).toHaveLength(1);
+            expect(res.body.data.tenantDomains).toHaveLength(1);
+        });
+
+        it('should return 404 when tenant not found', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(null);
+
+            const req = buildAdminReq({ method: 'GET', params: { id: 'nonexistent' } });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.success).toBe(false);
+            expect(res.body.error).toBe('Tenant not found');
+        });
+
+        it('should return 500 on database error', async () => {
+            mockPrisma.company.findUnique.mockRejectedValue(new Error('DB error'));
+
+            const req = buildAdminReq({ method: 'GET', params: { id: 't-1' } });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to get tenant');
+        });
+    });
+
+    // ==========================================
+    // POST /tenants
+    // ==========================================
+    describe('POST /tenants', () => {
+        const handler = getHandler('post', '/tenants');
+
+        it('should create a tenant with admin user successfully', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(null); // subdomain not taken
+
+            const createdCompany = {
+                id: 'new-company-1',
+                name: 'New Corp',
+                subdomain: 'newcorp',
+                plan: 'pro',
+                status: 'active',
+                isActive: true,
+                maxUsers: 50,
+                maxFacilities: 20,
+            };
+            const createdAdmin = {
+                id: 'new-user-1',
+                email: 'admin@newcorp.com',
+                name: 'Company Administrator',
+            };
+
+            mockPrisma.$transaction.mockImplementation(async (fn: Function) => {
+                const tx = {
+                    company: { create: vi.fn().mockResolvedValue(createdCompany) },
+                    rank: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
+                    facilityType: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
+                    maintenanceType: { createMany: vi.fn().mockResolvedValue({ count: 4 }) },
+                    user: { create: vi.fn().mockResolvedValue(createdAdmin) },
+                };
+                return fn(tx);
+            });
+
+            const req = buildAdminReq({
+                method: 'POST',
+                body: {
+                    name: 'New Corp',
+                    subdomain: 'newcorp',
+                    plan: 'pro',
+                    adminEmail: 'admin@newcorp.com',
+                    adminName: 'Company Administrator',
+                    adminPassword: 'secure123',
+                },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.company.id).toBe('new-company-1');
+            expect(res.body.data.tenantAdmin.email).toBe('admin@newcorp.com');
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    data: expect.objectContaining({
+                        adminUserId: 'admin-1',
+                        action: 'TENANT_CREATE',
+                        targetCompanyId: 'new-company-1',
+                    }),
+                })
+            );
+        });
+
+        it('should create a tenant without admin user', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(null);
+
+            const createdCompany = {
+                id: 'new-company-2',
+                name: 'No Admin Corp',
+                subdomain: 'noadmin',
+                plan: 'basic',
+                status: 'active',
+            };
+
+            mockPrisma.$transaction.mockImplementation(async (fn: Function) => {
+                const tx = {
+                    company: { create: vi.fn().mockResolvedValue(createdCompany) },
+                    rank: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
+                    facilityType: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
+                    maintenanceType: { createMany: vi.fn().mockResolvedValue({ count: 4 }) },
+                    user: { create: vi.fn() },
+                };
+                return fn(tx);
+            });
+
+            const req = buildAdminReq({
+                method: 'POST',
+                body: {
+                    name: 'No Admin Corp',
+                    subdomain: 'noadmin',
+                },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.tenantAdmin).toBeNull();
+        });
+
+        it('should return 409 when subdomain is already taken', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ id: 'existing', subdomain: 'taken' });
+
+            const req = buildAdminReq({
+                method: 'POST',
+                body: { name: 'Test Corp', subdomain: 'taken' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error).toBe('Subdomain already taken');
+        });
+
+        it('should return 400 when subdomain is reserved', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(null);
+
+            const req = buildAdminReq({
+                method: 'POST',
+                body: { name: 'Admin Corp', subdomain: 'admin' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe('Subdomain is reserved');
+        });
+
+        it('should return 500 on transaction error', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(null);
+            mockPrisma.$transaction.mockRejectedValue(new Error('Transaction failed'));
+
+            const req = buildAdminReq({
+                method: 'POST',
+                body: { name: 'Fail Corp', subdomain: 'failcorp' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to create tenant');
+        });
+    });
+
+    // ==========================================
+    // PATCH /tenants/:id
+    // ==========================================
+    describe('PATCH /tenants/:id', () => {
+        const handler = getHandler('patch', '/tenants/:id');
+
+        it('should update tenant fields', async () => {
+            const updatedTenant = { id: 't-1', name: 'Updated Corp', plan: 'enterprise' };
+            mockPrisma.company.update.mockResolvedValue(updatedTenant);
+
+            const req = buildAdminReq({
+                method: 'PATCH',
+                params: { id: 't-1' },
+                body: { name: 'Updated Corp', plan: 'enterprise', maxUsers: 999 },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.name).toBe('Updated Corp');
+            expect(mockPrisma.company.update).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: { id: 't-1' },
+                    data: expect.objectContaining({
+                        name: 'Updated Corp',
+                        plan: 'enterprise',
+                        maxUsers: 999,
+                    }),
+                })
+            );
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    data: expect.objectContaining({
+                        action: 'TENANT_UPDATE',
+                    }),
+                })
+            );
+        });
+
+        it('should only update allowed fields, ignoring unknown fields', async () => {
+            mockPrisma.company.update.mockResolvedValue({ id: 't-1', name: 'Corp' });
+
+            const req = buildAdminReq({
+                method: 'PATCH',
+                params: { id: 't-1' },
+                body: { name: 'Corp', dangerousField: 'hack', passwordHash: 'evil' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.company.update).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    data: { name: 'Corp' },
+                })
+            );
+        });
+
+        it('should return 500 on database error', async () => {
+            mockPrisma.company.update.mockRejectedValue(new Error('DB error'));
+
+            const req = buildAdminReq({
+                method: 'PATCH',
+                params: { id: 't-1' },
+                body: { name: 'Fail Update' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to update tenant');
+        });
+    });
+
+    // ==========================================
+    // POST /tenants/:id/suspend
+    // ==========================================
+    describe('POST /tenants/:id/suspend', () => {
+        const handler = getHandler('post', '/tenants/:id/suspend');
+
+        it('should suspend a tenant with reason', async () => {
+            const suspendedTenant = {
+                id: 't-1',
+                name: 'Suspended Corp',
+                status: 'suspended',
+                isActive: false,
+                suspendedAt: new Date(),
+                suspendedReason: 'Non-payment',
+            };
+            mockPrisma.company.update.mockResolvedValue(suspendedTenant);
+
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: 't-1' },
+                body: { reason: 'Non-payment' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.status).toBe('suspended');
+            expect(mockPrisma.company.update).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: { id: 't-1' },
+                    data: expect.objectContaining({
+                        status: 'suspended',
+                        isActive: false,
+                        suspendedReason: 'Non-payment',
+                    }),
+                })
+            );
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    data: expect.objectContaining({
+                        action: 'TENANT_SUSPEND',
+                        metadata: { reason: 'Non-payment' },
+                    }),
+                })
+            );
+        });
+
+        it('should suspend a tenant with default reason when none provided', async () => {
+            mockPrisma.company.update.mockResolvedValue({
+                id: 't-1',
+                name: 'Corp',
+                status: 'suspended',
+            });
+
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: 't-1' },
+                body: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockPrisma.company.update).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    data: expect.objectContaining({
+                        suspendedReason: 'Suspended by platform admin',
+                    }),
+                })
+            );
+        });
+
+        it('should return 500 on database error during suspend', async () => {
+            mockPrisma.company.update.mockRejectedValue(new Error('DB error'));
+
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: 't-1' },
+                body: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to suspend tenant');
+        });
+    });
+
+    // ==========================================
+    // POST /tenants/:id/activate
+    // ==========================================
+    describe('POST /tenants/:id/activate', () => {
+        const handler = getHandler('post', '/tenants/:id/activate');
+
+        it('should activate a suspended tenant', async () => {
+            const activatedTenant = {
+                id: 't-1',
+                name: 'Reactivated Corp',
+                status: 'active',
+                isActive: true,
+                suspendedAt: null,
+                suspendedReason: null,
+            };
+            mockPrisma.company.update.mockResolvedValue(activatedTenant);
+
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: 't-1' },
+                body: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.status).toBe('active');
+            expect(res.body.data.isActive).toBe(true);
+            expect(mockPrisma.company.update).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: { id: 't-1' },
+                    data: {
+                        status: 'active',
+                        isActive: true,
+                        suspendedAt: null,
+                        suspendedReason: null,
+                    },
+                })
+            );
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    data: expect.objectContaining({
+                        action: 'TENANT_ACTIVATE',
+                    }),
+                })
+            );
+        });
+
+        it('should return 500 on database error during activation', async () => {
+            mockPrisma.company.update.mockRejectedValue(new Error('DB error'));
+
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: 't-1' },
+                body: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to activate tenant');
+        });
+    });
+
+    // ==========================================
+    // POST /tenants/:id/impersonate
+    // ==========================================
+    describe('POST /tenants/:id/impersonate', () => {
+        const handler = getHandler('post', '/tenants/:id/impersonate');
+
+        it('should generate an impersonation token for the tenant admin', async () => {
+            const company = { id: 't-1', name: 'Acme Corp', subdomain: 'acme' };
+            const targetUser = {
+                id: 'tenant-admin-1',
+                email: 'admin@acme.com',
+                name: 'Acme Admin',
+                role: 'SYSTEM_ADMIN',
+                companyId: 't-1',
+                isActive: true,
+                rank: null,
+            };
+
+            mockPrisma.company.findUnique.mockResolvedValue(company);
+            mockPrisma.user.findFirst.mockResolvedValue(targetUser);
+
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: 't-1' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.token).toBe('mock-impersonation-token');
+            expect(res.body.data.user.id).toBe('tenant-admin-1');
+            expect(res.body.data.user.email).toBe('admin@acme.com');
+            expect(res.body.data.user.companyName).toBe('Acme Corp');
+            expect(res.body.data.subdomain).toBe('acme');
+            expect(res.body.data.expiresIn).toBe('2h');
+            expect(mockJwt.sign).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    userId: 'tenant-admin-1',
+                    type: 'impersonation',
+                }),
+                'test-secret-key-at-least-16-chars',
+                { expiresIn: '2h' }
+            );
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    data: expect.objectContaining({
+                        action: 'IMPERSONATE',
+                        targetUserId: 'tenant-admin-1',
+                    }),
+                })
+            );
+        });
+
+        it('should return 404 when company not found', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(null);
+
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: 'nonexistent' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Tenant not found');
+        });
+
+        it('should return 404 when no active admin found for tenant', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ id: 't-1', name: 'Corp' });
+            mockPrisma.user.findFirst.mockResolvedValue(null);
+
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: 't-1' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('No active admin found for this tenant');
+        });
+
+        it('should return 500 on internal error', async () => {
+            mockPrisma.company.findUnique.mockRejectedValue(new Error('DB error'));
+
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: 't-1' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Impersonation failed');
+        });
+    });
+
+    // ==========================================
+    // POST /tenants/:id/domains
+    // ==========================================
+    describe('POST /tenants/:id/domains', () => {
+        const handler = getHandler('post', '/tenants/:id/domains');
+
+        it('should add a custom domain to a tenant', async () => {
+            const company = { id: 't-1', name: 'Acme Corp' };
+            mockPrisma.company.findUnique.mockResolvedValue(company);
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue(null); // domain not taken
+
+            const createdDomain = {
+                id: 'dom-1',
+                domain: 'maintenance.acme.com',
+                type: 'custom',
+                isPrimary: false,
+                verified: false,
+                dnsChallenge: 'verify-abc123',
+                companyId: 't-1',
+            };
+            mockPrisma.tenantDomain.create.mockResolvedValue(createdDomain);
+
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: 't-1' },
+                body: { domain: 'maintenance.acme.com' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.domain).toBe('maintenance.acme.com');
+            expect(res.body.data.verified).toBe(false);
+            expect(res.body.instructions).toBeDefined();
+            expect(res.body.instructions.record.type).toBe('CNAME');
+            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    data: expect.objectContaining({
+                        action: 'DOMAIN_ADD',
+                    }),
+                })
+            );
+        });
+
+        it('should return 404 when company not found for domain add', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(null);
+
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: 'nonexistent' },
+                body: { domain: 'custom.example.com' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Tenant not found');
+        });
+
+        it('should return 409 when domain is already registered', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ id: 't-1' });
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue({ id: 'existing-dom', domain: 'taken.com' });
+
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: 't-1' },
+                body: { domain: 'taken.com' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error).toBe('Domain already registered');
+        });
+
+        it('should return 500 on database error during domain creation', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ id: 't-1' });
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
+            mockPrisma.tenantDomain.create.mockRejectedValue(new Error('DB error'));
+
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: 't-1' },
+                body: { domain: 'fail.example.com' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to add domain');
+        });
+    });
+
+    // ==========================================
+    // GET /audit-logs
+    // ==========================================
+    describe('GET /audit-logs', () => {
+        const handler = getHandler('get', '/audit-logs');
+
+        it('should return paginated audit logs', async () => {
+            const logs = [
+                {
+                    id: 'log-1',
+                    adminUserId: 'admin-1',
+                    action: 'TENANT_CREATE',
+                    description: 'Created tenant',
+                    createdAt: new Date(),
+                    adminUser: { id: 'admin-1', name: 'Admin', email: 'admin@platform.com' },
+                },
+            ];
+            mockPrisma.adminAuditLog.findMany.mockResolvedValue(logs);
+            mockPrisma.adminAuditLog.count.mockResolvedValue(1);
+
+            const req = buildAdminReq({ method: 'GET', query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.success).toBe(true);
+            expect(res.body.data).toHaveLength(1);
+            expect(res.body.total).toBe(1);
+            expect(res.body.page).toBe(1);
+            expect(res.body.pageSize).toBe(50);
+        });
+
+        it('should filter audit logs by companyId and action', async () => {
+            mockPrisma.adminAuditLog.findMany.mockResolvedValue([]);
+            mockPrisma.adminAuditLog.count.mockResolvedValue(0);
+
+            const req = buildAdminReq({
+                method: 'GET',
+                query: { companyId: 't-1', action: 'TENANT_SUSPEND' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(mockPrisma.adminAuditLog.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: {
+                        targetCompanyId: 't-1',
+                        action: 'TENANT_SUSPEND',
+                    },
+                })
+            );
+        });
+
+        it('should return 500 on database error', async () => {
+            mockPrisma.adminAuditLog.findMany.mockRejectedValue(new Error('DB error'));
+
+            const req = buildAdminReq({ method: 'GET', query: {} });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to get audit logs');
+        });
+    });
+
+    // ==========================================
+    // checkDomainHandler (exported function)
+    // ==========================================
+    describe('checkDomainHandler', () => {
+        it('should return 200 OK for active company with custom domain', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ isActive: true });
+
+            const req = buildAdminReq({ method: 'GET', query: { domain: 'custom.acme.com' } });
+            const res = createMockRes() as any;
+            res.send = vi.fn().mockReturnThis();
+
+            await checkDomainHandler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.send).toHaveBeenCalledWith('OK');
+        });
+
+        it('should return 200 OK for verified tenant domain on active company', async () => {
+            mockPrisma.company.findUnique.mockResolvedValueOnce(null); // No company.customDomain match
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue({
+                domain: 'verified.example.com',
+                verified: true,
+                company: { isActive: true },
+            });
+
+            const req = buildAdminReq({ method: 'GET', query: { domain: 'verified.example.com' } });
+            const res = createMockRes() as any;
+            res.send = vi.fn().mockReturnThis();
+
+            await checkDomainHandler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.send).toHaveBeenCalledWith('OK');
+        });
+
+        it('should return 404 for unknown domain', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue(null);
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
+
+            const req = buildAdminReq({ method: 'GET', query: { domain: 'unknown.com' } });
+            const res = createMockRes() as any;
+            res.send = vi.fn().mockReturnThis();
+
+            await checkDomainHandler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.send).toHaveBeenCalledWith('Domain not found');
+        });
+
+        it('should return 400 when domain query parameter is missing', async () => {
+            const req = buildAdminReq({ method: 'GET', query: {} });
+            const res = createMockRes() as any;
+            res.send = vi.fn().mockReturnThis();
+
+            await checkDomainHandler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.send).toHaveBeenCalledWith('Missing domain');
+        });
+
+        it('should return 404 for inactive company custom domain', async () => {
+            mockPrisma.company.findUnique.mockResolvedValue({ isActive: false });
+            mockPrisma.tenantDomain.findUnique.mockResolvedValue(null);
+
+            const req = buildAdminReq({ method: 'GET', query: { domain: 'inactive.com' } });
+            const res = createMockRes() as any;
+            res.send = vi.fn().mockReturnThis();
+
+            await checkDomainHandler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.send).toHaveBeenCalledWith('Domain not found');
+        });
+
+        it('should return 500 on internal error', async () => {
+            mockPrisma.company.findUnique.mockRejectedValue(new Error('DB error'));
+
+            const req = buildAdminReq({ method: 'GET', query: { domain: 'error.com' } });
+            const res = createMockRes() as any;
+            res.send = vi.fn().mockReturnThis();
+
+            await checkDomainHandler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.send).toHaveBeenCalledWith('Error');
+        });
+    });
+});

@@ -1,19 +1,21 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { personnelAPI, ranksAPI, facilitiesAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
 import {
     Users,
     Plus,
     Edit,
     Trash2,
     Loader2,
-    Search,
     KeyRound,
     Shield,
     Building2
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import HintButton from '../components/HintButton';
+import SearchInput from '../components/SearchInput';
+import { useTerminology } from '../hooks/useTerminology';
 import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
@@ -26,6 +28,7 @@ interface PersonnelForm {
 }
 
 export default function Personnel() {
+    const t = useTerminology();
     const queryClient = useQueryClient();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editing, setEditing] = useState<any>(null);
@@ -36,56 +39,60 @@ export default function Personnel() {
     const { register, handleSubmit, reset } = useForm<PersonnelForm>();
 
     const { data: personnelData, isLoading } = useQuery({
-        queryKey: ['personnel'],
+        queryKey: queryKeys.personnel.all(),
         queryFn: () => personnelAPI.getAll()
     });
 
     const { data: ranksData } = useQuery({
-        queryKey: ['ranks'],
+        queryKey: queryKeys.ranks.all(),
         queryFn: () => ranksAPI.getAll()
     });
 
     const { data: facilitiesData } = useQuery({
-        queryKey: ['facilities'],
+        queryKey: queryKeys.facilities.all(),
         queryFn: () => facilitiesAPI.getAll()
     });
 
     const createMutation = useMutation({
         mutationFn: (d: any) => personnelAPI.create(d),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['personnel'] });
-            toast.success('Personel eklendi');
+        onSuccess: (response: any) => {
+            queryClient.invalidateQueries({ queryKey: queryKeys.personnel.all() });
+            const username = response?.data?.username;
+            toast.success(
+                `Personnel added!\n\nUsername: ${username || 'N/A'}\nA verification email has been sent to the user's email address.`,
+                { duration: 10000 }
+            );
             closeModal();
         },
-        onError: (err: any) => toast.error(err.response?.data?.error || 'Eklenemedi')
+        onError: (err: any) => toast.error(err.response?.data?.error || 'Could not add')
     });
 
     const updateMutation = useMutation({
         mutationFn: ({ id, data }: { id: string; data: any }) => personnelAPI.update(id, data),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['personnel'] });
-            toast.success('Güncellendi');
+            queryClient.invalidateQueries({ queryKey: queryKeys.personnel.all() });
+            toast.success('Updated');
             closeModal();
         },
-        onError: () => toast.error('Güncellenemedi')
+        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not update')
     });
 
     const deleteMutation = useMutation({
         mutationFn: (id: string) => personnelAPI.delete(id),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['personnel'] });
-            toast.success('Silindi');
+            queryClient.invalidateQueries({ queryKey: queryKeys.personnel.all() });
+            toast.success('Deleted');
             setDeleteId(null);
         },
-        onError: () => toast.error('Silinemedi')
+        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not delete')
     });
 
     const resetPasswordMutation = useMutation({
         mutationFn: (id: string) => personnelAPI.resetPassword(id),
-        onSuccess: (data: any) => {
-            toast.success(`Yeni şifre: ${data.data?.tempPassword || 'Gönderildi'}`, { duration: 10000 });
+        onSuccess: () => {
+            toast.success('Password has been reset and sent to the user\'s email.', { duration: 5000 });
         },
-        onError: () => toast.error('Şifre sıfırlanamadı')
+        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not reset password')
     });
 
     const openModal = (person?: any) => {
@@ -153,56 +160,58 @@ export default function Personnel() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="page-title">Personel Yönetimi</h1>
-                        <HintButton hint="Sistem kullanıcılarını buradan yönetin. Her personele rütbe atayarak yetki seviyesini belirleyebilir, tesis atamalarıyla erişim kapsamını sınırlayabilirsiniz. Sadece Sistem Yöneticisi bu sayfaya erişebilir." />
+                        <h1 className="page-title">Personnel Management</h1>
+                        <HintButton hint={`Manage system users here. You can set authorization levels by assigning ranks to each personnel, and limit access scope with ${t.facility.toLowerCase()} assignments. Only System Admins can access this page.`} />
                     </div>
-                    <p className="page-subtitle">Kullanıcılar ve yetkilendirme</p>
+                    <p className="page-subtitle">Users and authorization</p>
                 </div>
                 <button className="btn-primary" onClick={() => openModal()}>
-                    <Plus size={16} className="mr-2" /> Yeni Personel
+                    <Plus size={16} className="mr-2" /> New Personnel
                 </button>
             </div>
 
             {/* Search */}
-            <div className="relative max-w-md">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
-                <input type="text" value={search} onChange={e => setSearch(e.target.value)} placeholder="İsim veya email ile ara..." className="input pl-10" />
-            </div>
+            <SearchInput value={search} onChange={setSearch} placeholder="Search by name or email..." />
 
             {/* List */}
             {isLoading ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {[1, 2, 3].map(i => (
-                        <div key={i} className="h-48 skeleton rounded-xl" />
+                        <div key={i} className="h-48 skeleton rounded-lg" />
                     ))}
                 </div>
             ) : personnel.length === 0 ? (
                 <div className="card flex flex-col items-center py-16">
-                    <div className="p-4 rounded-xl bg-stone-50 dark:bg-zinc-700/50 mb-4">
-                        <Users size={32} className="text-stone-300 dark:text-stone-500" />
+                    <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
+                        <Users size={32} className="text-n-muted" />
                     </div>
-                    <p className="text-base font-semibold text-stone-900 dark:text-white">Personel bulunamadı</p>
-                    <p className="text-sm text-stone-400 mt-1">Yeni personel ekleyerek başlayın</p>
+                    <p className="text-base font-semibold text-n-text">No personnel found</p>
+                    <p className="text-sm text-n-muted mt-1">Start by adding new personnel</p>
                 </div>
             ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
                     {personnel.map((person: any) => (
-                        <div key={person.id} className="card group hover:shadow-lg transition-all duration-200">
+                        <div key={person.id} className="card group hover:shadow-panel-hover transition-all duration-200 ease-maritime">
                             <div className="flex items-start justify-between">
                                 <div className="flex items-center gap-3">
-                                    <div className="w-10 h-10 rounded-full bg-primary-100 dark:bg-primary-900/30 flex items-center justify-center text-primary-700 dark:text-primary-300 font-bold text-sm">
+                                    <div className="w-10 h-10 rounded-full bg-n-accent/10 flex items-center justify-center text-n-accent-light font-bold text-sm">
                                         {person.name?.charAt(0)?.toUpperCase() || '?'}
                                     </div>
                                     <div>
-                                        <h3 className="font-medium text-stone-900 dark:text-white">{person.name}</h3>
-                                        <p className="text-sm text-stone-500">{person.email}</p>
+                                        <h3 className="font-medium text-n-text">{person.name}</h3>
+                                        <p className="text-xs text-n-muted font-mono">{person.username || person.email}</p>
                                     </div>
                                 </div>
-                                <div className="flex gap-1">
-                                    <button onClick={() => openModal(person)} className="p-1.5 text-stone-400 hover:text-primary-700">
+                                <div className="flex items-center gap-1">
+                                    {person.emailVerified === false && (
+                                        <span className="px-1.5 py-0.5 text-[10px] font-medium bg-n-warn/15 text-n-warn rounded-md">
+                                            Unverified
+                                        </span>
+                                    )}
+                                    <button onClick={() => openModal(person)} className="p-1.5 text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime">
                                         <Edit className="w-4 h-4" />
                                     </button>
-                                    <button onClick={() => setDeleteId(person.id)} className="p-1.5 text-stone-400 hover:text-red-600">
+                                    <button onClick={() => setDeleteId(person.id)} className="p-1.5 text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime">
                                         <Trash2 className="w-4 h-4" />
                                     </button>
                                 </div>
@@ -210,42 +219,42 @@ export default function Personnel() {
 
                             <div className="mt-3 space-y-2">
                                 <div className="flex items-center gap-2">
-                                    <Shield className="w-3.5 h-3.5 text-stone-400" />
-                                    <span className="text-sm text-stone-600 dark:text-stone-400">{getRankName(person)}</span>
+                                    <Shield className="w-3.5 h-3.5 text-n-muted" />
+                                    <span className="text-sm text-n-text-sub">{getRankName(person)}</span>
                                     {(person.rank?.canApprove) && (
-                                        <span className="badge badge-success text-xs">Onay Yetkili</span>
+                                        <span className="badge badge-success text-xs">Approval Authorized</span>
                                     )}
                                 </div>
                                 <div className="flex items-center gap-2">
-                                    <Building2 className="w-3.5 h-3.5 text-stone-400" />
+                                    <Building2 className="w-3.5 h-3.5 text-n-muted" />
                                     <div className="flex flex-wrap gap-1">
                                         {(person.facilityAssignments || []).length > 0 ?
                                             (person.facilityAssignments || []).slice(0, 3).map((fa: any) => (
                                                 <span key={fa.facilityId || fa.facility?.id} className="badge badge-info text-xs">
-                                                    {fa.facility?.name || 'Tesis'}
+                                                     {fa.facility?.name || t.facility}
                                                 </span>
                                             ))
-                                            : <span className="text-xs text-stone-400">Atanmamış</span>
+                                            : <span className="text-xs text-n-muted">Unassigned</span>
                                         }
                                         {(person.facilityAssignments || []).length > 3 && (
-                                            <span className="text-xs text-stone-400">+{(person.facilityAssignments || []).length - 3}</span>
+                                            <span className="text-xs text-n-muted">+{(person.facilityAssignments || []).length - 3}</span>
                                         )}
                                     </div>
                                 </div>
-                                <div className="flex items-center gap-2 text-xs text-stone-400">
+                                <div className="flex items-center gap-2 text-xs text-n-muted">
                                     <span className={`badge ${person.role === 'SYSTEM_ADMIN' ? 'badge-danger' : 'badge-info'} text-xs`}>
-                                        {person.role === 'SYSTEM_ADMIN' ? 'Admin' : 'Personel'}
+                                        {person.role === 'SYSTEM_ADMIN' ? 'Admin' : 'Personnel'}
                                     </span>
                                 </div>
                             </div>
 
-                            <div className="mt-3 pt-3 border-t border-stone-100 dark:border-zinc-700/50">
+                            <div className="mt-3 pt-3 border-t border-n-border">
                                 <button
                                     onClick={() => resetPasswordMutation.mutate(person.id)}
-                                    className="text-xs text-stone-400 hover:text-primary-600 dark:hover:text-primary-400 flex items-center gap-1 transition-colors"
+                                    className="text-xs text-n-muted hover:text-n-accent-light flex items-center gap-1 transition-colors duration-200 ease-maritime"
                                     disabled={resetPasswordMutation.isPending}
                                 >
-                                    <KeyRound className="w-3 h-3" /> Şifre Sıfırla
+                                    <KeyRound className="w-3 h-3" /> Reset Password
                                 </button>
                             </div>
                         </div>
@@ -254,50 +263,50 @@ export default function Personnel() {
             )}
 
             {/* Create/Edit Modal */}
-            <Modal isOpen={isModalOpen} onClose={closeModal} title={editing ? 'Personel Düzenle' : 'Yeni Personel'} size="md">
+            <Modal isOpen={isModalOpen} onClose={closeModal} title={editing ? 'Edit Personnel' : 'New Personnel'} size="md">
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">Ad Soyad *</label>
-                        <input {...register('name', { required: true })} className="input" placeholder="Ahmet Yılmaz" />
+                        <label className="label">Full Name *</label>
+                        <input {...register('name', { required: true })} className="input" placeholder="John Doe" />
                     </div>
                     <div>
                         <label className="label">Email *</label>
-                        <input type="email" {...register('email', { required: true })} className="input" placeholder="ahmet@example.com" />
-                        {!editing && <p className="text-xs text-stone-400 mt-1">İlk giriş şifresi: password123</p>}
+                        <input type="email" {...register('email', { required: true })} className="input" placeholder="user@example.com" />
+                        {!editing && <p className="text-xs text-n-muted mt-1">A verification email will be sent. Login credentials will be generated after verification.</p>}
                     </div>
                     <div>
-                        <label className="label">Rütbe</label>
+                        <label className="label">Rank</label>
                         <select {...register('rankId')} className="select">
-                            <option value="">Seçiniz</option>
+                            <option value="">Select</option>
                             {ranks.map((r: any) => (
                                 <option key={r.id} value={r.id}>
-                                    {r.name} (Seviye {r.level}{r.canApprove ? ' ✓ Onay' : ''})
+                                    {r.name} (Level {r.level}{r.canApprove ? ' ✓ Approval' : ''})
                                 </option>
                             ))}
                         </select>
                     </div>
                     <div>
-                        <label className="label">Tesis Atamaları</label>
-                        <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto border rounded-lg p-3">
+                        <label className="label">{t.facility} Assignments</label>
+                        <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto border border-n-border rounded-lg p-3">
                             {facilities.map((f: any) => (
-                                <label key={f.id} className="flex items-center gap-2 text-sm cursor-pointer hover:bg-stone-50 dark:hover:bg-zinc-700/50 p-1 rounded">
+                                <label key={f.id} className="flex items-center gap-2 text-sm cursor-pointer hover:bg-n-panel-alt p-1 rounded-md transition-colors duration-200 ease-maritime">
                                     <input
                                         type="checkbox"
                                         checked={selectedFacilities.includes(f.id)}
                                         onChange={() => toggleFacility(f.id)}
                                         className="rounded"
                                     />
-                                    <span className="text-stone-700 dark:text-stone-300">{f.name}</span>
+                                    <span className="text-n-text-sub">{f.name}</span>
                                 </label>
                             ))}
-                            {facilities.length === 0 && <p className="text-xs text-stone-400 col-span-2">Henüz tesis eklenmemiş</p>}
+                            {facilities.length === 0 && <p className="text-xs text-n-muted col-span-2">No {t.facility.toLowerCase()} added yet</p>}
                         </div>
                     </div>
                     <div className="flex justify-end gap-3 pt-2">
-                        <button type="button" onClick={closeModal} className="btn-secondary">İptal</button>
+                        <button type="button" onClick={closeModal} className="btn-secondary">Cancel</button>
                         <button type="submit" disabled={createMutation.isPending || updateMutation.isPending} className="btn-primary">
                             {(createMutation.isPending || updateMutation.isPending) ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-                            {editing ? 'Güncelle' : 'Ekle'}
+                            {editing ? 'Update' : 'Add'}
                         </button>
                     </div>
                 </form>
@@ -307,9 +316,9 @@ export default function Personnel() {
                 isOpen={!!deleteId}
                 onClose={() => setDeleteId(null)}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title="Personel Sil"
-                message="Bu personeli silmek istediğinizden emin misiniz?"
-                confirmText="Sil"
+                title="Delete Personnel"
+                message="Are you sure you want to delete this personnel?"
+                confirmText="Delete"
                 isDestructive
             />
         </div>

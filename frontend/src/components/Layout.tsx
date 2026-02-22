@@ -1,6 +1,7 @@
 import { Outlet, NavLink, useNavigate, Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuthStore, getRankDisplayName, isAdmin } from '../store/authStore';
+import { useTerminology } from '../hooks/useTerminology';
 import { useAdminStore } from '../store/adminStore';
 import { useNetworkStore } from '../store/networkStore';
 import {
@@ -17,36 +18,69 @@ import {
     Truck,
     Settings,
     BookOpen,
-    Anchor,
     ChevronsLeft,
     ChevronsRight,
     ChevronDown,
+    Award,
+    ShieldCheck,
+    Shield,
+    Ship,
+    Monitor,
 } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { authAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
 import NotificationBell from './NotificationBell';
 import ThemeToggle from './ThemeToggle';
 import Breadcrumbs from './Breadcrumbs';
+import TrialBanner from './TrialBanner';
+import BottomNav from './BottomNav';
+import OfflineBanner from './OfflineBanner';
+import UpdatePrompt from './UpdatePrompt';
+import InstallPrompt from './InstallPrompt';
+import { requestPersistentStorage } from '../utils/pwa';
+import { useBranding } from '../hooks/useBranding';
+import NerythLogo from './NerythLogo';
 
-const navigation = [
-    { name: 'Dashboard', href: '/', icon: LayoutDashboard },
-    { name: 'Tesisler', href: '/facilities', icon: Building2 },
-    { name: 'İş Emirleri', href: '/work-orders', icon: ListChecks },
-    { name: 'Bakım', href: '/maintenance', icon: ClipboardList },
-    { name: 'Envanter', href: '/inventory', icon: Package },
-    { name: 'Tedarikçiler', href: '/suppliers', icon: Truck },
-    { name: 'Kılavuzlar', href: '/manuals', icon: BookOpen },
-];
-
+/* ── Navigation sections ── */
 const adminNavigation = [
-    { name: 'Personel', href: '/personnel', icon: Users },
-    { name: 'Ayarlar', href: '/settings', icon: Settings },
+    { name: 'personnel', href: '/personnel', icon: Users },
+    { name: 'settings', href: '/settings', icon: Settings },
 ];
 
 export default function Layout() {
     const { user, logout } = useAuthStore();
+    const t = useTerminology();
     const { impersonation, stopImpersonation } = useAdminStore();
     const { initialize } = useNetworkStore();
+    const { branding } = useBranding();
     const navigate = useNavigate();
+
+    /* Operations */
+    const operationsNav = [
+        { name: t.dashboard, href: '/', icon: LayoutDashboard },
+        { name: t.workOrders, href: '/work-orders', icon: ListChecks },
+        { name: t.maintenance, href: '/maintenance', icon: ClipboardList },
+    ];
+    /* Assets */
+    const assetsNav = [
+        { name: t.fleet, href: '/fleet', icon: Ship },
+        { name: t.facilities, href: '/facilities', icon: Building2 },
+        { name: t.inventory, href: '/inventory', icon: Package },
+        { name: t.suppliers, href: '/suppliers', icon: Truck },
+    ];
+    /* Compliance */
+    const complianceNav = [
+        { name: t.certificates, href: '/certificates', icon: Award },
+        { name: t.surveys, href: '/surveys', icon: ShieldCheck },
+        { name: t.compliance, href: '/compliance', icon: Shield },
+    ];
+    /* Reference */
+    const referenceNav = [
+        { name: t.manuals, href: '/manuals', icon: BookOpen },
+    ];
+
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [collapsed, setCollapsed] = useState(() => {
         return localStorage.getItem('sidebar-collapsed') === 'true';
@@ -54,15 +88,22 @@ export default function Layout() {
     const [profileOpen, setProfileOpen] = useState(false);
     const profileRef = useRef<HTMLDivElement>(null);
 
+    const { data: meData } = useQuery({
+        queryKey: queryKeys.auth.me(),
+        queryFn: authAPI.me,
+        staleTime: 5 * 60 * 1000,
+    });
+    const companyInfo = meData?.data?.company;
+
     useEffect(() => {
         initialize();
+        requestPersistentStorage();
     }, []);
 
     useEffect(() => {
         localStorage.setItem('sidebar-collapsed', String(collapsed));
     }, [collapsed]);
 
-    // Close profile dropdown on outside click
     useEffect(() => {
         const handler = (e: MouseEvent) => {
             if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
@@ -80,78 +121,169 @@ export default function Layout() {
 
     const getRoleDisplay = () => {
         if (!user) return '';
-        if (isAdmin(user)) return 'Sistem Yöneticisi';
-        return getRankDisplayName(user.rank) || 'Personel';
+        if (isAdmin(user)) return t.systemAdmin;
+        return getRankDisplayName(user.rank) || t.personnel;
     };
 
-    const sidebarWidth = collapsed ? 'w-20' : 'w-[280px]';
-    const contentMargin = collapsed ? 'lg:ml-20' : 'lg:ml-[280px]';
+    const sidebarWidth = collapsed ? 'w-[72px]' : 'w-[256px]';
+    const contentMargin = collapsed ? 'lg:ml-[72px]' : 'lg:ml-[256px]';
+
+    /* ── Sidebar nav item renderer — Glow Pill Active State ── */
+    const NavItem = ({ item }: { item: { name: string; href: string; icon: any } }) => (
+        <NavLink
+            key={item.name}
+            to={item.href}
+            end={item.href === '/'}
+            className={({ isActive }) => `
+                group flex items-center gap-3 rounded-xl transition-all duration-200 relative
+                ${collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'}
+                ${isActive
+                    ? 'text-white'
+                    : 'text-sidebar-text hover:text-sidebar-text-active'}
+            `}
+            onClick={() => setSidebarOpen(false)}
+            title={collapsed ? item.name : undefined}
+        >
+            {({ isActive }) => (
+                <>
+                    {/* Active pill background */}
+                    {isActive && (
+                        <motion.div
+                            layoutId="sidebar-pill"
+                            className="absolute inset-0 rounded-xl"
+                            style={{
+                                background: 'rgba(28, 111, 212, 0.16)',
+                                boxShadow: '0 0 18px rgba(28, 111, 212, 0.12)',
+                            }}
+                            transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
+                        />
+                    )}
+                    {/* Hover background */}
+                    {!isActive && (
+                        <span className="absolute inset-0 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity duration-200"
+                              style={{ background: 'rgba(230,238,245,0.04)' }} />
+                    )}
+                    {/* Left indicator */}
+                    {isActive && (
+                        <span
+                            className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-r-full"
+                            style={{
+                                background: 'linear-gradient(180deg, #5BADF7, #1C6FD4)',
+                                boxShadow: '0 0 7px rgba(28,111,212,0.6)',
+                            }}
+                        />
+                    )}
+                    <item.icon
+                        className={`relative w-[18px] h-[18px] flex-shrink-0 transition-colors duration-200 ${
+                            isActive ? 'text-[#5BADF7]' : 'group-hover:text-sidebar-text-active'
+                        }`}
+                        strokeWidth={1.8}
+                    />
+                    {!collapsed && (
+                        <span className={`relative font-medium text-[13px] tracking-tight ${
+                            isActive ? 'text-sidebar-text-active' : ''
+                        }`}>
+                            {item.name}
+                        </span>
+                    )}
+                </>
+            )}
+        </NavLink>
+    );
+
+    /* ── Section label ── */
+    const SectionLabel = ({ label }: { label: string }) => {
+        if (collapsed) return <div className="pt-3 mt-3" style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }} />;
+        return (
+            <p className="px-3 pt-4 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em]"
+               style={{ color: 'rgba(127,147,166,0.45)' }}>
+                {label}
+            </p>
+        );
+    };
 
     return (
-        <div className="min-h-screen bg-surface-50 dark:bg-zinc-950">
-            {/* ===== IMPERSONATION BANNER ===== */}
+        <div className="min-h-[100dvh] overflow-x-hidden">
+            {/* ===== PWA: Offline banner ===== */}
+            <OfflineBanner />
+
+            {/* ===== Impersonation banner ===== */}
             {impersonation.isImpersonating && (
-                <div className="fixed top-0 left-0 right-0 z-[60] bg-yellow-500 text-yellow-900 text-center py-1.5 text-sm font-medium">
+                <div className="fixed top-0 left-0 right-0 z-[60] text-white text-center py-2 text-sm font-medium"
+                     style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)' }}>
                     Impersonating: {impersonation.impersonatedCompanyName}
                     <button
-                        onClick={() => {
-                            stopImpersonation();
-                            logout();
-                            navigate('/admin');
-                        }}
-                        className="ml-4 px-2 py-0.5 bg-yellow-700 text-yellow-100 rounded text-xs hover:bg-yellow-800"
+                        onClick={() => { stopImpersonation(); logout(); navigate('/admin'); }}
+                        className="ml-4 px-2.5 py-0.5 bg-white/20 text-white rounded-lg text-xs hover:bg-white/30 transition-colors"
                     >
                         Exit Impersonation
                     </button>
                 </div>
             )}
 
-            {/* ===== MOBILE BACKDROP ===== */}
+            {/* ===== Mobile backdrop ===== */}
             <AnimatePresence>
                 {sidebarOpen && (
                     <motion.div
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
-                        transition={{ duration: 0.2 }}
-                        className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm lg:hidden"
+                        transition={{ duration: 0.22 }}
+                        className="fixed inset-0 z-40 lg:hidden"
+                        style={{ background: 'rgba(4, 3, 10, 0.7)', backdropFilter: 'blur(4px)' }}
                         onClick={() => setSidebarOpen(false)}
                     />
                 )}
             </AnimatePresence>
 
-            {/* ===== SIDEBAR ===== */}
+            {/* ===== SIDEBAR — Deep Navy + Steel-blue Wave ===== */}
             <aside
                 className={`
-                    fixed top-0 left-0 z-50 h-full bg-sidebar 
-                    transition-all duration-300 ease-in-out
+                    fixed top-0 left-0 z-50 h-full flex flex-col
+                    bg-sidebar bg-sidebar-gradient
+                    transition-[width,transform] duration-280 ease-cinematic
+                    sidebar-border-r overflow-hidden
+                    ${collapsed ? 'sidebar-collapsed' : 'sidebar-expanded'}
                     ${sidebarWidth}
                     ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}
                     lg:translate-x-0
-                    border-r border-zinc-800
+                    shadow-sidebar
                 `}
             >
+                {/* Wave layer — animated when expanded */}
+                <div className="sidebar-wave-layer" aria-hidden="true" />
                 {/* Logo */}
-                <div className={`flex items-center h-16 border-b border-zinc-800 ${collapsed ? 'justify-center px-2' : 'px-5'}`}>
-                    {!collapsed && (
+                <div
+                    className={`relative z-10 flex items-center h-14 flex-shrink-0 ${collapsed ? 'justify-center px-2' : 'px-4'}`}
+                    style={{ borderBottom: '1px solid rgba(230,238,245,0.07)' }}
+                >
+                    {!collapsed ? (
                         <div className="flex items-center gap-3 flex-1 min-w-0">
-                            <div className="w-9 h-9 rounded-lg bg-primary-700 flex items-center justify-center flex-shrink-0">
-                                <Anchor className="w-5 h-5 text-white" />
+                            <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0"
+                                 style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)', boxShadow: '0 0 14px rgba(28,111,212,0.40)' }}>
+                                {branding.logoUrl ? (
+                                    <img src={branding.logoUrl} alt={branding.appTitle} className="w-5 h-5 object-contain" />
+                                ) : (
+                                    <NerythLogo size={20} />
+                                )}
                             </div>
                             <div className="min-w-0">
-                                <span className="text-base font-semibold text-white tracking-tight block">ShipMaint</span>
-                                <span className="text-[10px] text-sidebar-text block -mt-0.5 truncate">Bakım Yönetim Sistemi</span>
+                                <span className="text-sm font-semibold text-sidebar-text-active tracking-tight block">{branding.appTitle}</span>
+                                <span className="text-[10px] block -mt-0.5 truncate" style={{ color: 'rgba(127,147,166,0.6)' }}>{t.maintenanceSystem}</span>
                             </div>
                         </div>
-                    )}
-                    {collapsed && (
-                        <div className="w-10 h-10 rounded-lg bg-primary-700 flex items-center justify-center">
-                            <Anchor className="w-5 h-5 text-white" />
+                    ) : (
+                        <div className="w-9 h-9 rounded-xl flex items-center justify-center"
+                             style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)', boxShadow: '0 0 14px rgba(28,111,212,0.40)' }}>
+                            {branding.logoUrl ? (
+                                <img src={branding.logoUrl} alt={branding.appTitle} className="w-5 h-5 object-contain" />
+                            ) : (
+                                <NerythLogo size={20} />
+                            )}
                         </div>
                     )}
-                    {/* Mobile close */}
                     <button
-                        className="text-white/70 p-1.5 hover:bg-white/10 rounded-lg lg:hidden ml-2"
+                        className="text-sidebar-text p-1.5 rounded-lg lg:hidden ml-2 hover:text-sidebar-text-active hover:bg-white/5 transition-colors"
                         onClick={() => setSidebarOpen(false)}
                     >
                         <X className="w-5 h-5" />
@@ -159,81 +291,71 @@ export default function Layout() {
                 </div>
 
                 {/* Navigation */}
-                <nav className="flex-1 overflow-y-auto sidebar-scroll p-3 space-y-1 mt-1">
-                    {/* Main section label */}
+                <nav className="relative z-10 flex-1 min-h-0 overflow-y-auto sidebar-scroll p-2 space-y-0.5 mt-1">
+                    {/* Operations */}
                     {!collapsed && (
-                        <p className="px-3 pt-1 pb-2 text-[10px] font-semibold text-sidebar-text/50 uppercase tracking-[0.12em]">
-                            Ana Menü
+                        <p className="px-3 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em]"
+                           style={{ color: 'rgba(127,147,166,0.45)' }}>
+                            {t.mainMenu}
                         </p>
                     )}
-                    {navigation.map((item) => (
-                        <NavLink
-                            key={item.name}
-                            to={item.href}
-                            end={item.href === '/'}
-                            className={({ isActive }) => `
-                                group flex items-center gap-3 rounded-lg transition-all duration-200 relative
-                                ${collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'}
-                                ${isActive
-                                    ? 'bg-zinc-800/80 text-white'
-                                    : 'text-sidebar-text hover:bg-zinc-800/50 hover:text-white'}
-                            `}
-                            onClick={() => setSidebarOpen(false)}
-                            title={collapsed ? item.name : undefined}
-                        >
-                            {({ isActive }) => (
-                                <>
-                                    {isActive && (
-                                        <motion.div
-                                            layoutId="sidebar-indicator"
-                                            className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-8 bg-primary-500 rounded-full"
-                                            transition={{ type: 'spring', stiffness: 500, damping: 35 }}
-                                        />
-                                    )}
-                                    <item.icon className={`w-[18px] h-[18px] flex-shrink-0 ${isActive ? 'text-primary-400' : ''}`} strokeWidth={1.8} />
-                                    {!collapsed && (
-                                        <span className="font-medium text-[13px]">{item.name}</span>
-                                    )}
-                                </>
-                            )}
-                        </NavLink>
-                    ))}
+                    {operationsNav.map(item => <NavItem key={item.href} item={item} />)}
 
-                    {/* Admin section */}
+                    {/* Assets */}
+                    <SectionLabel label="Assets" />
+                    {assetsNav.map(item => <NavItem key={item.href} item={item} />)}
+
+                    {/* Compliance */}
+                    <SectionLabel label="Compliance" />
+                    {complianceNav.map(item => <NavItem key={item.href} item={item} />)}
+
+                    {/* Reference */}
+                    <SectionLabel label="Reference" />
+                    {referenceNav.map(item => <NavItem key={item.href} item={item} />)}
+
+                    {/* Admin */}
                     {user && isAdmin(user) && (
                         <>
-                            {!collapsed && (
-                                <p className="px-3 pt-5 pb-2 text-[10px] font-semibold text-sidebar-text/50 uppercase tracking-[0.12em]">
-                                    Yönetim
-                                </p>
-                            )}
-                            {collapsed && <div className="pt-3 border-t border-zinc-800 mt-3" />}
-                            {adminNavigation.map((item) => (
+                            <SectionLabel label={t.management} />
+                            {adminNavigation.map(item => (
                                 <NavLink
                                     key={item.name}
                                     to={item.href}
                                     className={({ isActive }) => `
-                                        group flex items-center gap-3 rounded-lg transition-all duration-200 relative
+                                        group flex items-center gap-3 rounded-xl transition-all duration-200 relative
                                         ${collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'}
-                                        ${isActive
-                                            ? 'bg-zinc-800/80 text-white'
-                                            : 'text-sidebar-text hover:bg-zinc-800/50 hover:text-white'}
+                                        ${isActive ? 'text-white' : 'text-sidebar-text hover:text-sidebar-text-active'}
                                     `}
                                     onClick={() => setSidebarOpen(false)}
-                                    title={collapsed ? item.name : undefined}
+                                    title={collapsed ? t[item.name as keyof typeof t] : undefined}
                                 >
                                     {({ isActive }) => (
                                         <>
                                             {isActive && (
                                                 <motion.div
-                                                    layoutId="sidebar-indicator"
-                                                    className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-8 bg-primary-500 rounded-full"
-                                                    transition={{ type: 'spring', stiffness: 500, damping: 35 }}
+                                                    layoutId="sidebar-pill"
+                                                    className="absolute inset-0 rounded-xl"
+                                                    style={{
+                                                        background: 'rgba(28, 111, 212, 0.16)',
+                                                        boxShadow: '0 0 18px rgba(28, 111, 212, 0.12)',
+                                                    }}
+                                                    transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
                                                 />
                                             )}
-                                            <item.icon className={`w-[18px] h-[18px] flex-shrink-0 ${isActive ? 'text-primary-400' : ''}`} strokeWidth={1.8} />
+                                            {isActive && (
+                                                <span
+                                                    className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-r-full"
+                                                    style={{
+                                                        background: 'linear-gradient(180deg, #5BADF7, #1C6FD4)',
+                                                        boxShadow: '0 0 7px rgba(28,111,212,0.6)',
+                                                    }}
+                                                />
+                                            )}
+                                            <item.icon className={`relative w-[18px] h-[18px] flex-shrink-0 transition-colors duration-200 ${isActive ? 'text-[#5BADF7]' : 'group-hover:text-sidebar-text-active'}`} strokeWidth={1.8} />
                                             {!collapsed && (
-                                                <span className="font-medium text-[13px]">{item.name}</span>
+                                                <span className={`relative font-medium text-[13px] ${isActive ? 'text-sidebar-text-active' : ''}`}>
+                                                    {t[item.name as keyof typeof t]}
+                                                </span>
                                             )}
                                         </>
                                     )}
@@ -244,60 +366,68 @@ export default function Layout() {
                 </nav>
 
                 {/* Collapse toggle — desktop only */}
-                <div className="hidden lg:block border-t border-zinc-800">
+                <div className="relative z-10 hidden lg:block flex-shrink-0" style={{ borderTop: '1px solid rgba(230,238,245,0.06)' }}>
                     <button
                         onClick={() => setCollapsed(!collapsed)}
-                        className={`w-full flex items-center gap-3 px-3 py-3 text-sidebar-text hover:text-white hover:bg-zinc-800/50 transition-all duration-200 ${collapsed ? 'justify-center' : ''}`}
-                        title={collapsed ? 'Menüyü genişlet' : 'Menüyü daralt'}
+                        className={`w-full flex items-center gap-3 px-3 py-3 text-sidebar-text hover:text-sidebar-text-active transition-all duration-200 hover:bg-white/5 ${collapsed ? 'justify-center' : ''}`}
+                        title={collapsed ? t.expandMenu : t.collapseMenu}
                     >
                         {collapsed ? (
                             <ChevronsRight className="w-[18px] h-[18px]" />
                         ) : (
                             <>
                                 <ChevronsLeft className="w-[18px] h-[18px]" />
-                                <span className="text-[13px] font-medium">Menüyü Daralt</span>
+                                <span className="text-[13px] font-medium">{t.collapseMenu}</span>
                             </>
                         )}
                     </button>
                 </div>
 
                 {/* User section */}
-                <div className={`border-t border-zinc-800 ${collapsed ? 'p-2' : 'p-3'}`}>
+                <div className={`relative z-10 flex-shrink-0 ${collapsed ? 'p-2' : 'p-2'}`}
+                     style={{ borderTop: '1px solid rgba(230,238,245,0.06)' }}>
                     <Link
                         to="/account"
-                        className={`flex items-center gap-3 rounded-lg hover:bg-zinc-800/50 transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
+                        className={`flex items-center gap-3 rounded-xl hover:bg-white/5 transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
                         onClick={() => setSidebarOpen(false)}
                         title={collapsed ? user?.name : undefined}
                     >
-                        <div className="w-8 h-8 rounded-lg bg-primary-700 flex items-center justify-center flex-shrink-0 text-white text-xs font-bold">
+                        <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 text-white text-xs font-bold"
+                             style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)' }}>
                             {user?.name?.charAt(0)?.toUpperCase() || 'U'}
                         </div>
                         {!collapsed && (
                             <div className="flex-1 min-w-0">
-                                <p className="text-sm font-medium text-white truncate">{user?.name}</p>
+                                <p className="text-sm font-medium text-sidebar-text-active truncate">{user?.name}</p>
                                 <p className="text-[11px] text-sidebar-text truncate">{getRoleDisplay()}</p>
                             </div>
                         )}
                     </Link>
                     <button
                         onClick={handleLogout}
-                        className={`flex items-center gap-3 w-full mt-1 text-sidebar-text hover:bg-red-500/10 hover:text-red-400 rounded-lg transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
-                        title={collapsed ? 'Çıkış' : undefined}
+                        className={`flex items-center gap-3 w-full mt-0.5 text-sidebar-text hover:bg-n-crit/10 hover:text-n-crit rounded-xl transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
+                        title={collapsed ? t.logOut : undefined}
                     >
                         <LogOut className="w-[18px] h-[18px]" />
-                        {!collapsed && <span className="font-medium text-[13px]">Çıkış Yap</span>}
+                        {!collapsed && <span className="font-medium text-[13px]">{t.logOut}</span>}
                     </button>
                 </div>
             </aside>
 
             {/* ===== MAIN CONTENT ===== */}
-            <div className={`transition-all duration-300 ${contentMargin}`}>
-                {/* Top header */}
-                <header className="sticky top-0 z-30 h-16 glass">
+            <div className={`transition-all duration-280 ${contentMargin}`}>
+                {/* Trial banner */}
+                <TrialBanner
+                    trialEndsAt={companyInfo?.trialEndsAt}
+                    status={companyInfo?.status}
+                />
+
+                {/* ── Top header bar — Glass (theme-aware) ── */}
+                <header className="sticky top-0 z-30 h-14 header-glass">
                     <div className="h-full flex items-center px-4 lg:px-6 gap-4">
-                        {/* Mobile menu button */}
+                        {/* Mobile menu */}
                         <button
-                            className="p-2 -ml-1 text-stone-500 hover:text-stone-800 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-700/50 rounded-lg lg:hidden"
+                            className="p-2 -ml-1 text-n-muted hover:text-n-text hover:bg-n-panel/50 rounded-xl lg:hidden transition-all duration-200"
                             onClick={() => setSidebarOpen(true)}
                         >
                             <Menu className="w-5 h-5" />
@@ -315,50 +445,62 @@ export default function Layout() {
                             <ThemeToggle collapsed />
                             <NotificationBell />
 
-                            {/* Profile dropdown */}
+                            {/* Profile dropdown — Glass */}
                             <div className="relative hidden sm:block" ref={profileRef}>
                                 <button
                                     onClick={() => setProfileOpen(!profileOpen)}
-                                    className="flex items-center gap-2.5 pl-3 pr-2 py-1.5 rounded-lg hover:bg-stone-100 dark:hover:bg-zinc-800 transition-all duration-200"
+                                    className="flex items-center gap-2.5 pl-3 pr-2 py-1.5 rounded-xl transition-all duration-200"
+                                    style={{ background: profileOpen ? 'rgba(28,111,212,0.10)' : 'transparent' }}
+                                    onMouseEnter={e => { if (!profileOpen) (e.currentTarget as HTMLButtonElement).style.background = 'rgba(230,238,245,0.05)'; }}
+                                    onMouseLeave={e => { if (!profileOpen) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}
                                 >
-                                    <div className="w-7 h-7 rounded-lg bg-primary-700 flex items-center justify-center text-white text-xs font-bold">
+                                    <div className="w-7 h-7 rounded-xl flex items-center justify-center text-white text-xs font-bold flex-shrink-0"
+                                         style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)' }}>
                                         {user?.name?.charAt(0)?.toUpperCase() || 'U'}
                                     </div>
                                     <div className="text-left hidden md:block">
-                                        <p className="text-sm font-medium text-stone-900 dark:text-white leading-none">{user?.name}</p>
-                                        <p className="text-[11px] text-stone-500 dark:text-stone-400 leading-none mt-0.5">{user?.companyName}</p>
+                                        <p className="text-sm font-medium text-n-text leading-none">{user?.name}</p>
+                                        <p className="text-[11px] text-n-muted leading-none mt-0.5">{user?.companyName}</p>
                                     </div>
-                                    <ChevronDown size={14} className={`text-stone-400 transition-transform duration-200 ${profileOpen ? 'rotate-180' : ''}`} />
+                                    <ChevronDown size={14} className={`text-n-muted transition-transform duration-200 ${profileOpen ? 'rotate-180' : ''}`} />
                                 </button>
 
                                 <AnimatePresence>
                                     {profileOpen && (
                                         <motion.div
-                                            initial={{ opacity: 0, y: 4, scale: 0.97 }}
-                                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                                            exit={{ opacity: 0, y: 4, scale: 0.97 }}
-                                            transition={{ duration: 0.15 }}
-                                            className="absolute right-0 top-full mt-2 w-56 bg-white dark:bg-zinc-800 rounded-lg shadow-dropdown border border-stone-200 dark:border-zinc-700 overflow-hidden"
+                                            initial={{ opacity: 0, y: 6 }}
+                                            animate={{ opacity: 1, y: 0 }}
+                                            exit={{ opacity: 0, y: 6 }}
+                                            transition={{ duration: 0.16, ease: [0.4, 0, 0.2, 1] }}
+                                            className="absolute right-0 top-full mt-2 w-56 rounded-xl overflow-hidden shadow-dropdown dropdown-glass"
                                         >
-                                            <div className="p-3 border-b border-stone-100 dark:border-zinc-700">
-                                                <p className="text-sm font-medium text-stone-900 dark:text-white">{user?.name}</p>
-                                                <p className="text-xs text-stone-500 dark:text-stone-400">{getRoleDisplay()}</p>
+                                            <div className="p-3 divider">
+                                                <p className="text-sm font-medium text-n-text">{user?.name}</p>
+                                                <p className="text-xs text-n-muted">{getRoleDisplay()}</p>
                                             </div>
                                             <div className="p-1.5">
                                                 <Link
                                                     to="/account"
-                                                    className="flex items-center gap-2.5 px-3 py-2 rounded-md text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-zinc-700/50"
+                                                    className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-text-sub hover:bg-white/5 hover:text-n-text transition-colors duration-180"
                                                     onClick={() => setProfileOpen(false)}
                                                 >
                                                     <User size={15} />
-                                                    Hesabım
+                                                    {t.myAccount}
+                                                </Link>
+                                                <Link
+                                                    to="/devices"
+                                                    className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-text-sub hover:bg-white/5 hover:text-n-text transition-colors duration-180"
+                                                    onClick={() => setProfileOpen(false)}
+                                                >
+                                                    <Monitor size={15} />
+                                                    Devices
                                                 </Link>
                                                 <button
                                                     onClick={handleLogout}
-                                                    className="flex items-center gap-2.5 px-3 py-2 rounded-md text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 w-full"
+                                                    className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-crit hover:bg-n-crit/10 w-full transition-colors duration-180"
                                                 >
                                                     <LogOut size={15} />
-                                                    Çıkış Yap
+                                                    {t.logOut}
                                                 </button>
                                             </div>
                                         </motion.div>
@@ -370,10 +512,17 @@ export default function Layout() {
                 </header>
 
                 {/* Page content */}
-                <main className="p-4 lg:p-6 xl:p-8">
+                <main className="p-4 lg:p-6 xl:p-8 pb-24 lg:pb-8">
                     <Outlet />
                 </main>
             </div>
+
+            {/* ===== PWA: Bottom Navigation (mobile only) ===== */}
+            <BottomNav />
+
+            {/* ===== PWA: Update + Install Prompts ===== */}
+            <UpdatePrompt />
+            <InstallPrompt />
         </div>
     );
 }

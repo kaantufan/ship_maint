@@ -1,12 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { maintenanceAPI, facilitiesAPI, systemsAPI, partsAPI, maintenanceTypesAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
 import { useAuthStore } from '../store/authStore';
-import { canApprove } from '../store/authStore';
+import { canApprove, isAdmin } from '../store/authStore';
+import { useTerminology } from '../hooks/useTerminology';
 import {
     Wrench,
     Plus,
-    Search,
     Loader2,
     CheckCircle,
     XCircle,
@@ -16,32 +17,23 @@ import {
     User,
     Clock,
     FileText,
+    Pencil,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import SearchInput from '../components/SearchInput';
 import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import HintButton from '../components/HintButton';
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
-import { tr } from 'date-fns/locale';
+import { enUS } from 'date-fns/locale';
 import { motion } from 'framer-motion';
+import StatusBadge from '../components/StatusBadge';
 
 const STATUS_LABELS: Record<string, string> = {
-    PENDING: 'Onay Bekliyor',
-    APPROVED: 'Onaylı',
-    REJECTED: 'Reddedildi',
-};
-
-const STATUS_COLORS: Record<string, string> = {
-    PENDING: 'badge-warning',
-    APPROVED: 'badge-success',
-    REJECTED: 'badge-danger',
-};
-
-const STATUS_DOT: Record<string, string> = {
-    PENDING: 'bg-amber-500',
-    APPROVED: 'bg-emerald-500',
-    REJECTED: 'bg-red-500',
+    PENDING: 'Pending',
+    APPROVED: 'Approved',
+    REJECTED: 'Rejected',
 };
 
 interface MaintenanceForm {
@@ -51,52 +43,90 @@ interface MaintenanceForm {
     workDescription: string;
     notes: string;
     maintenanceTypeId: string;
+    runningHoursReading: string;
+}
+
+interface MaintenanceEditForm {
+    performedDate: string;
+    performedTime: string;
+    workDescription: string;
+    notes: string;
+    maintenanceTypeId: string;
+}
+
+interface RejectForm {
+    reviewComment: string;
 }
 
 export default function Maintenance() {
     const queryClient = useQueryClient();
     const { user } = useAuthStore();
+    const t = useTerminology();
     const [isCreateOpen, setIsCreateOpen] = useState(false);
+    const [isEditOpen, setIsEditOpen] = useState(false);
+    const [editingRecord, setEditingRecord] = useState<any>(null);
     const [viewingRecord, setViewingRecord] = useState<any>(null);
+    const [rejectRecordId, setRejectRecordId] = useState<string | null>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [statusFilter, setStatusFilter] = useState('');
     const [facilityFilter, setFacilityFilter] = useState('');
     const [search, setSearch] = useState('');
+    const [page, setPage] = useState(1);
+    const limit = 20;
 
     // For cascading selects in create form
     const [selectedFacilityId, setSelectedFacilityId] = useState('');
     const [selectedSystemId, setSelectedSystemId] = useState('');
 
-    const { register, handleSubmit, reset, setValue } = useForm<MaintenanceForm>();
+    const { register, handleSubmit, reset, setValue, watch } = useForm<MaintenanceForm>();
+    const {
+        register: registerEdit,
+        handleSubmit: handleSubmitEdit,
+        reset: resetEdit,
+        formState: { errors: editErrors }
+    } = useForm<MaintenanceEditForm>();
+    const {
+        register: registerReject,
+        handleSubmit: handleSubmitReject,
+        reset: resetReject,
+        formState: { errors: rejectErrors }
+    } = useForm<RejectForm>();
+
+    const watchedPartId = watch('partId');
+
+    useEffect(() => {
+        setPage(1);
+    }, [statusFilter, facilityFilter, search]);
 
     const { data: recordsData, isLoading } = useQuery({
-        queryKey: ['maintenance', statusFilter, facilityFilter],
+        queryKey: queryKeys.maintenance.all(statusFilter, facilityFilter, search, page, limit),
         queryFn: () => {
-            const params: any = {};
+            const params: any = { page, limit };
             if (statusFilter) params.status = statusFilter;
             if (facilityFilter) params.facilityId = facilityFilter;
+            if (search.trim()) params.q = search.trim();
             return maintenanceAPI.getAll(params);
         }
     });
 
     const { data: facilitiesData } = useQuery({
-        queryKey: ['facilities'],
+        queryKey: queryKeys.facilities.all(),
         queryFn: () => facilitiesAPI.getAll()
     });
 
     const { data: maintenanceTypesData } = useQuery({
-        queryKey: ['maintenance-types'],
+        queryKey: queryKeys.maintenance.types(),
         queryFn: () => maintenanceTypesAPI.getAll()
     });
 
     const { data: systemsData } = useQuery({
-        queryKey: ['systems', selectedFacilityId],
+        queryKey: queryKeys.systems.byFacility(selectedFacilityId),
         queryFn: () => systemsAPI.getAll(selectedFacilityId),
         enabled: !!selectedFacilityId
     });
 
     const { data: partsData } = useQuery({
-        queryKey: ['parts', selectedSystemId],
+        queryKey: queryKeys.parts.bySystem(selectedSystemId),
         queryFn: () => partsAPI.getAll({ systemId: selectedSystemId }),
         enabled: !!selectedSystemId
     });
@@ -104,34 +134,46 @@ export default function Maintenance() {
     const createMutation = useMutation({
         mutationFn: (d: any) => maintenanceAPI.create(d),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['maintenance'] });
-            queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-            toast.success('Bakım kaydı oluşturuldu');
+            queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.all() });
+            queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all() });
+            toast.success('Maintenance record created');
             closeCreate();
         },
-        onError: () => toast.error('Kayıt oluşturulamadı')
+        onError: (error: any) => toast.error(error.response?.data?.error || 'Failed to create record')
+    });
+
+    const updateMutation = useMutation({
+        mutationFn: ({ id, payload }: { id: string; payload: any }) => maintenanceAPI.update(id, payload),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.all() });
+            queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all() });
+            toast.success('Record updated');
+            closeEdit();
+        },
+        onError: (error: any) => toast.error(error.response?.data?.error || 'Failed to update record')
     });
 
     const reviewMutation = useMutation({
         mutationFn: ({ id, status, comment }: { id: string; status: 'APPROVED' | 'REJECTED'; comment?: string }) =>
             maintenanceAPI.review(id, status, comment),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['maintenance'] });
-            queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-            toast.success('Güncellendi');
+            queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.all() });
+            queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all() });
+            toast.success('Updated');
             setViewingRecord(null);
+            closeRejectModal();
         },
-        onError: () => toast.error('İşlem başarısız')
+        onError: (error: any) => toast.error(error.response?.data?.error || 'Operation failed')
     });
 
     const deleteMutation = useMutation({
         mutationFn: (id: string) => maintenanceAPI.delete(id),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['maintenance'] });
-            toast.success('Silindi');
+            queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.all() });
+            toast.success('Deleted');
             setDeleteId(null);
         },
-        onError: () => toast.error('Silinemedi')
+        onError: (error: any) => toast.error(error.response?.data?.error || 'Failed to delete')
     });
 
     const closeCreate = () => {
@@ -139,6 +181,34 @@ export default function Maintenance() {
         setSelectedFacilityId('');
         setSelectedSystemId('');
         reset();
+    };
+
+    const openEdit = (record: any) => {
+        setEditingRecord(record);
+        resetEdit({
+            performedDate: record.performedDate ? format(new Date(record.performedDate), 'yyyy-MM-dd') : '',
+            performedTime: record.performedTime || '',
+            workDescription: record.workDescription || '',
+            notes: record.notes || '',
+            maintenanceTypeId: record.maintenanceTypeId || ''
+        });
+        setIsEditOpen(true);
+    };
+
+    const closeEdit = () => {
+        setIsEditOpen(false);
+        setEditingRecord(null);
+        resetEdit();
+    };
+
+    const openRejectModal = (recordId: string) => {
+        setRejectRecordId(recordId);
+        resetReject({ reviewComment: '' });
+    };
+
+    const closeRejectModal = () => {
+        setRejectRecordId(null);
+        resetReject();
     };
 
     const onSubmit = (d: MaintenanceForm) => {
@@ -150,20 +220,46 @@ export default function Maintenance() {
         if (d.performedTime) payload.performedTime = d.performedTime;
         if (d.notes) payload.notes = d.notes;
         if (d.maintenanceTypeId) payload.maintenanceTypeId = d.maintenanceTypeId;
+        if (d.runningHoursReading) payload.runningHoursReading = parseFloat(d.runningHoursReading);
         createMutation.mutate(payload);
     };
 
-    const records = (recordsData?.data || []).filter((r: any) => {
-        if (!search) return true;
-        const q = search.toLowerCase();
-        return (
-            r.workDescription?.toLowerCase().includes(q) ||
-            r.part?.name?.toLowerCase().includes(q) ||
-            r.part?.system?.name?.toLowerCase().includes(q) ||
-            r.part?.system?.facility?.name?.toLowerCase().includes(q) ||
-            r.performedBy?.name?.toLowerCase().includes(q)
-        );
-    });
+    const onSubmitEdit = (d: MaintenanceEditForm) => {
+        if (!editingRecord?.id) return;
+        const payload: any = {
+            performedDate: d.performedDate,
+            workDescription: d.workDescription,
+        };
+        if (d.performedTime) payload.performedTime = d.performedTime;
+        if (d.notes) payload.notes = d.notes;
+        if (d.maintenanceTypeId) payload.maintenanceTypeId = d.maintenanceTypeId;
+        updateMutation.mutate({ id: editingRecord.id, payload });
+    };
+
+    const onSubmitReject = (d: RejectForm) => {
+        if (!rejectRecordId) return;
+        const comment = d.reviewComment?.trim();
+        if (!comment) {
+            toast.error('Rejection note is required');
+            return;
+        }
+        reviewMutation.mutate({ id: rejectRecordId, status: 'REJECTED', comment });
+    };
+
+    const canEditRecord = (record: any) => {
+        if (!user) return false;
+        if (record.status !== 'PENDING') return false;
+        if (!record.createdAt) return false;
+        const createdAt = new Date(record.createdAt);
+        if (Number.isNaN(createdAt.getTime())) return false;
+        const within24Hours = Date.now() - createdAt.getTime() <= 24 * 60 * 60 * 1000;
+        if (!within24Hours) return false;
+        const owner = record.performedById === user.id || record.performedBy?.id === user.id;
+        return owner || isAdmin(user);
+    };
+
+    const records = recordsData?.data || [];
+    const pagination = recordsData?.pagination;
 
     const facilities = facilitiesData?.data || [];
     const maintenanceTypes = maintenanceTypesData?.data || [];
@@ -171,10 +267,10 @@ export default function Maintenance() {
     const parts = partsData?.data || [];
 
     const statusCounts = {
-        all: recordsData?.data?.length || 0,
-        PENDING: recordsData?.data?.filter((r: any) => r.status === 'PENDING').length || 0,
-        APPROVED: recordsData?.data?.filter((r: any) => r.status === 'APPROVED').length || 0,
-        REJECTED: recordsData?.data?.filter((r: any) => r.status === 'REJECTED').length || 0,
+        all: records.length,
+        PENDING: records.filter((r: any) => r.status === 'PENDING').length,
+        APPROVED: records.filter((r: any) => r.status === 'APPROVED').length,
+        REJECTED: records.filter((r: any) => r.status === 'REJECTED').length,
     };
 
     return (
@@ -183,10 +279,10 @@ export default function Maintenance() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="page-title">Bakım Kayıtları</h1>
-                        <HintButton hint="Yapılan tüm bakım işlemlerinin kayıtlarını buradan takip edebilirsiniz. Yeni bakım kaydı oluşturabilir, mevcut kayıtları filtreleyebilir ve yetkili kullanıcılar kayıtları onaylayabilir veya reddedebilir." />
+                        <h1 className="page-title">Maintenance Records</h1>
+                        <HintButton hint="You can track all maintenance operation records here. You can create new maintenance records, filter existing records, and authorized users can approve or reject records." />
                     </div>
-                    <p className="page-subtitle">Bakım geçmişi ve onay süreçleri</p>
+                    <p className="page-subtitle">Maintenance history and approval processes</p>
                 </div>
                 <motion.button
                     whileHover={{ scale: 1.02 }}
@@ -194,23 +290,14 @@ export default function Maintenance() {
                     className="btn-primary"
                     onClick={() => setIsCreateOpen(true)}
                 >
-                    <Plus size={16} className="mr-2" /> Yeni Kayıt
+                    <Plus size={16} className="mr-2" /> New Record
                 </motion.button>
             </div>
 
             {/* Filters Bar */}
             <div className="card p-4">
                 <div className="flex flex-col md:flex-row gap-3">
-                    <div className="relative flex-1">
-                        <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
-                        <input
-                            type="text"
-                            value={search}
-                            onChange={e => setSearch(e.target.value)}
-                            placeholder="Parça, tesis veya açıklama ile ara..."
-                            className="input pl-10"
-                        />
-                    </div>
+                    <SearchInput value={search} onChange={setSearch} placeholder={`Search by ${t.part}, ${t.facility.toLowerCase()} or description...`} className="flex-1" />
                     <div className="flex gap-2">
                         <div className="relative">
                             <select
@@ -218,10 +305,10 @@ export default function Maintenance() {
                                 onChange={e => setStatusFilter(e.target.value)}
                                 className="select min-w-[160px]"
                             >
-                                <option value="">Tüm Durumlar ({statusCounts.all})</option>
-                                <option value="PENDING">Onay Bekliyor ({statusCounts.PENDING})</option>
-                                <option value="APPROVED">Onaylı ({statusCounts.APPROVED})</option>
-                                <option value="REJECTED">Reddedildi ({statusCounts.REJECTED})</option>
+                                <option value="">All Statuses ({statusCounts.all})</option>
+                                <option value="PENDING">Pending Approval ({statusCounts.PENDING})</option>
+                                <option value="APPROVED">Approved ({statusCounts.APPROVED})</option>
+                                <option value="REJECTED">Rejected ({statusCounts.REJECTED})</option>
                             </select>
                         </div>
                         <select
@@ -229,7 +316,7 @@ export default function Maintenance() {
                             onChange={e => setFacilityFilter(e.target.value)}
                             className="select min-w-[160px]"
                         >
-                            <option value="">Tüm Tesisler</option>
+                            <option value="">All {t.facilities}</option>
                             {facilities.map((f: any) => (
                                 <option key={f.id} value={f.id}>{f.name}</option>
                             ))}
@@ -249,20 +336,20 @@ export default function Maintenance() {
                                     <div className="h-3.5 w-1/3 skeleton" />
                                     <div className="h-3 w-1/4 skeleton" />
                                 </div>
-                                <div className="h-6 w-20 skeleton rounded-full" />
+                                <div className="h-6 w-20 skeleton rounded-lg" />
                             </div>
                         ))}
                     </div>
                 </div>
             ) : records.length === 0 ? (
                 <div className="card flex flex-col items-center py-16">
-                    <div className="p-4 rounded-xl bg-stone-50 dark:bg-zinc-700/50 mb-4">
-                        <Wrench size={32} className="text-stone-300 dark:text-stone-500" />
+                    <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
+                        <Wrench size={32} className="text-n-muted" />
                     </div>
-                    <p className="text-base font-semibold text-stone-900 dark:text-white">Bakım kaydı bulunamadı</p>
-                    <p className="text-sm text-stone-400 mt-1 mb-6">Yeni bir bakım kaydı oluşturarak başlayın</p>
+                    <p className="text-base font-semibold text-n-text">No maintenance records found</p>
+                    <p className="text-sm text-n-muted mt-1 mb-6">Start by creating a new maintenance record</p>
                     <button className="btn-primary btn-sm" onClick={() => setIsCreateOpen(true)}>
-                        <Plus size={14} className="mr-1.5" /> Yeni Kayıt Oluştur
+                        <Plus size={14} className="mr-1.5" /> Add First Maintenance Record
                     </button>
                 </div>
             ) : (
@@ -270,72 +357,78 @@ export default function Maintenance() {
                     <div className="overflow-x-auto">
                         <table className="w-full">
                             <thead>
-                                <tr className="border-b border-stone-100 dark:border-zinc-700/60">
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wider">Tarih</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wider">Tesis / Sistem</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wider">Parça</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wider">İşlem</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wider">Yapan</th>
-                                    <th className="text-center px-5 py-3.5 text-xs font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wider">Durum</th>
-                                    <th className="text-right px-5 py-3.5 text-xs font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wider"></th>
+                                <tr className="border-b border-n-border">
+                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">Date</th>
+                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t.facility} / {t.system}</th>
+                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t.part}</th>
+                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">Operation</th>
+                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">Performed By</th>
+                                    <th className="text-center px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">Status</th>
+                                    <th className="text-right px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider"></th>
                                 </tr>
                             </thead>
-                            <tbody className="divide-y divide-stone-50 dark:divide-zinc-700/30">
+                            <tbody className="divide-y divide-n-border/50">
                                 {records.map((record: any, i: number) => (
                                     <motion.tr
                                         key={record.id}
                                         initial={{ opacity: 0 }}
                                         animate={{ opacity: 1 }}
                                         transition={{ delay: i * 0.02 }}
-                                        className="group hover:bg-stone-50/80 dark:hover:bg-zinc-700/20 transition-colors"
+                                        className="group hover:bg-n-panel-alt transition-colors duration-200 ease-maritime"
                                     >
                                         <td className="px-5 py-3.5 text-sm whitespace-nowrap">
-                                            <div className="flex items-center gap-2 text-stone-900 dark:text-white">
-                                                <Calendar size={14} className="text-stone-400" />
-                                                {record.performedDate && format(new Date(record.performedDate), 'dd MMM yyyy', { locale: tr })}
+                                            <div className="flex items-center gap-2 text-n-text">
+                                                <Calendar size={14} className="text-n-muted" />
+                                                {record.performedDate && format(new Date(record.performedDate), 'dd MMM yyyy', { locale: enUS })}
                                             </div>
                                         </td>
                                         <td className="px-5 py-3.5">
-                                            <div className="text-sm font-medium text-stone-900 dark:text-white">
+                                            <div className="text-sm font-medium text-n-text">
                                                 {record.part?.system?.facility?.name || '-'}
                                             </div>
-                                            <div className="text-xs text-stone-400 mt-0.5">
+                                            <div className="text-xs text-n-muted mt-0.5">
                                                 {record.part?.system?.name || '-'}
                                             </div>
                                         </td>
-                                        <td className="px-5 py-3.5 text-sm font-medium text-stone-900 dark:text-white">
+                                        <td className="px-5 py-3.5 text-sm font-medium text-n-text">
                                             {record.part?.name || '-'}
                                         </td>
-                                        <td className="px-5 py-3.5 text-sm text-stone-500 dark:text-stone-400 max-w-[200px] truncate">
+                                        <td className="px-5 py-3.5 text-sm text-n-muted max-w-[200px] truncate">
                                             {record.workDescription}
                                         </td>
                                         <td className="px-5 py-3.5">
-                                            <div className="flex items-center gap-2 text-sm text-stone-500 dark:text-stone-400">
-                                                <div className="w-6 h-6 rounded-full bg-stone-100 dark:bg-zinc-700/40 flex items-center justify-center text-[10px] font-bold text-primary-700 dark:text-primary-400">
+                                            <div className="flex items-center gap-2 text-sm text-n-muted">
+                                                <div className="w-6 h-6 rounded-full bg-n-panel-alt flex items-center justify-center text-[10px] font-bold text-n-text-sub">
                                                     {record.performedBy?.name?.charAt(0) || '?'}
                                                 </div>
                                                 {record.performedBy?.name || '-'}
                                             </div>
                                         </td>
                                         <td className="px-5 py-3.5 text-center">
-                                            <span className={`badge ${STATUS_COLORS[record.status] || ''}`}>
-                                                <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${STATUS_DOT[record.status] || 'bg-stone-400'}`} />
-                                                {STATUS_LABELS[record.status] || record.status}
-                                            </span>
+                                            <StatusBadge status={record.status} />
                                         </td>
                                         <td className="px-5 py-3.5">
-                                            <div className="flex justify-end gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                                            <div className="flex justify-end gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 ease-maritime">
                                                 <button
                                                     onClick={() => setViewingRecord(record)}
-                                                    className="p-2 rounded-lg text-stone-400 hover:text-primary-700 hover:bg-stone-100 dark:hover:bg-zinc-700/40 transition-colors"
-                                                    title="Detay"
+                                                    className="p-2 rounded-lg text-n-muted hover:text-n-text-sub hover:bg-n-panel-alt transition-colors duration-200 ease-maritime"
+                                                    title="Detail"
                                                 >
                                                     <Eye size={15} />
                                                 </button>
+                                                {canEditRecord(record) && (
+                                                    <button
+                                                        onClick={() => openEdit(record)}
+                                                        className="p-2 rounded-lg text-n-muted hover:text-n-accent-light hover:bg-n-accent/10 transition-colors duration-200 ease-maritime"
+                                                        title="Edit"
+                                                    >
+                                                        <Pencil size={15} />
+                                                    </button>
+                                                )}
                                                 <button
                                                     onClick={() => setDeleteId(record.id)}
-                                                    className="p-2 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
-                                                    title="Sil"
+                                                    className="p-2 rounded-lg text-n-muted hover:text-n-crit hover:bg-n-crit/10 transition-colors duration-200 ease-maritime"
+                                                    title="Delete"
                                                 >
                                                     <Trash2 size={15} />
                                                 </button>
@@ -347,45 +440,63 @@ export default function Maintenance() {
                         </table>
                     </div>
 
-                    <div className="px-5 py-3 border-t border-stone-100 dark:border-zinc-700/60 flex items-center justify-between">
-                        <p className="text-xs text-stone-400">
-                            Toplam {records.length} kayıt
+                    <div className="px-5 py-3 border-t border-n-border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <p className="text-xs text-n-muted">
+                            {pagination
+                                ? `Page ${pagination.page} / ${Math.max(pagination.pages, 1)} • Total ${pagination.total} records`
+                                : `Total ${records.length} records`}
                         </p>
+                        <div className="flex items-center gap-2">
+                            <button
+                                className="btn-secondary text-xs px-3 py-1.5"
+                                onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+                                disabled={!pagination || pagination.page <= 1}
+                            >
+                                Previous
+                            </button>
+                            <button
+                                className="btn-secondary text-xs px-3 py-1.5"
+                                onClick={() => setPage((prev) => prev + 1)}
+                                disabled={!pagination || pagination.page >= pagination.pages}
+                            >
+                                Next
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}
 
             {/* Create Modal */}
-            <Modal isOpen={isCreateOpen} onClose={closeCreate} title="Yeni Bakım Kaydı" size="lg">
+            <Modal isOpen={isCreateOpen} onClose={closeCreate} title="New Maintenance Record" size="lg">
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
-                            <label className="label">Tesis *</label>
+                            <label className="label">{t.facility} *</label>
                             <select
                                 className="select"
                                 value={selectedFacilityId}
                                 onChange={e => { setSelectedFacilityId(e.target.value); setSelectedSystemId(''); setValue('partId', ''); }}
                             >
-                                <option value="">Seçiniz</option>
+                                <option value="">Select</option>
                                 {facilities.map((f: any) => <option key={f.id} value={f.id}>{f.name}</option>)}
                             </select>
                         </div>
                         <div>
-                            <label className="label">Sistem *</label>
+                            <label className="label">{t.system} *</label>
                             <select
                                 className="select"
                                 value={selectedSystemId}
                                 onChange={e => { setSelectedSystemId(e.target.value); setValue('partId', ''); }}
                                 disabled={!selectedFacilityId}
                             >
-                                <option value="">Seçiniz</option>
+                                <option value="">Select</option>
                                 {systems.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}
                             </select>
                         </div>
                         <div>
-                            <label className="label">Parça *</label>
+                            <label className="label">{t.part} *</label>
                             <select {...register('partId', { required: true })} className="select" disabled={!selectedSystemId}>
-                                <option value="">Seçiniz</option>
+                                <option value="">Select</option>
                                 {parts.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
                             </select>
                         </div>
@@ -393,116 +504,185 @@ export default function Maintenance() {
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
-                            <label className="label">Tarih *</label>
+                            <label className="label">Date *</label>
                             <input type="date" {...register('performedDate', { required: true })} className="input" />
                         </div>
                         <div>
-                            <label className="label">Saat</label>
+                            <label className="label">Time</label>
                             <input type="time" {...register('performedTime')} className="input" />
                         </div>
                         <div>
-                            <label className="label">Bakım Tipi</label>
+                            <label className="label">Maintenance Type</label>
                             <select {...register('maintenanceTypeId')} className="select">
-                                <option value="">Seçiniz</option>
-                                {maintenanceTypes.map((t: any) => (
-                                    <option key={t.id} value={t.id}>{t.name}</option>
+                                <option value="">Select</option>
+                                {maintenanceTypes.map((mt: any) => (
+                                    <option key={mt.id} value={mt.id}>{mt.name}</option>
                                 ))}
                             </select>
                         </div>
                     </div>
 
                     <div>
-                        <label className="label">Yapılan İş *</label>
-                        <textarea {...register('workDescription', { required: true })} className="input" rows={3} placeholder="Yapılan işlemin detayları..." />
+                        <label className="label">Work Done *</label>
+                        <textarea {...register('workDescription', { required: true })} className="input" rows={3} placeholder="Details of work performed..." />
+                    </div>
+
+                    {/* Running Hours Reading - shown when selected part has runningHoursEnabled */}
+                    {(() => {
+                        const selectedPart = parts.find((p: any) => p.id === watchedPartId);
+                        if (!selectedPart?.runningHoursEnabled) return null;
+                        return (
+                            <div className="bg-n-accent/10 p-4 rounded-lg border border-n-accent/20">
+                                <label className="label flex items-center gap-1.5">
+                                    <Clock size={14} className="text-n-accent" />
+                                    Counter Reading (hours) *
+                                </label>
+                                <input
+                                    type="number"
+                                    step="0.1"
+                                    {...register('runningHoursReading', { required: selectedPart?.runningHoursEnabled })}
+                                    className="input"
+                                    placeholder={`Current: ${Math.round(selectedPart?.currentRunningHours || 0)} hours`}
+                                />
+                                <p className="text-xs text-n-accent-light mt-1">
+                                    Enter the equipment counter value at the time of maintenance
+                                    {selectedPart?.nextMaintenanceHours != null && (
+                                        <span> • Next maintenance: {Math.round(selectedPart.nextMaintenanceHours)} hours</span>
+                                    )}
+                                </p>
+                            </div>
+                        );
+                    })()}
+
+                    <div>
+                        <label className="label">Notes</label>
+                        <textarea {...register('notes')} className="input" rows={2} placeholder="Additional notes..." />
+                    </div>
+
+                    <div className="flex justify-end gap-3 pt-3 border-t border-n-border">
+                        <button type="button" onClick={closeCreate} className="btn-secondary">Cancel</button>
+                        <button type="submit" disabled={createMutation.isPending} className="btn-primary">
+                            {createMutation.isPending ? <Loader2 size={16} className="animate-spin mr-2" /> : null}
+                            Save
+                        </button>
+                    </div>
+                </form>
+            </Modal>
+
+            <Modal isOpen={isEditOpen} onClose={closeEdit} title="Edit Maintenance Record" size="lg">
+                <form onSubmit={handleSubmitEdit(onSubmitEdit)} className="space-y-4">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                            <label className="label">Date *</label>
+                            <input type="date" {...registerEdit('performedDate', { required: true })} className="input" />
+                        </div>
+                        <div>
+                            <label className="label">Time</label>
+                            <input type="time" {...registerEdit('performedTime')} className="input" />
+                        </div>
+                        <div>
+                            <label className="label">Maintenance Type</label>
+                            <select {...registerEdit('maintenanceTypeId')} className="select">
+                                <option value="">Select</option>
+                                {maintenanceTypes.map((mt: any) => (
+                                    <option key={mt.id} value={mt.id}>{mt.name}</option>
+                                ))}
+                            </select>
+                        </div>
                     </div>
 
                     <div>
-                        <label className="label">Notlar</label>
-                        <textarea {...register('notes')} className="input" rows={2} placeholder="Ek notlar..." />
+                        <label className="label">Work Done *</label>
+                        <textarea
+                            {...registerEdit('workDescription', { required: 'Work description is required' })}
+                            className="input"
+                            rows={3}
+                        />
+                        {editErrors.workDescription && (
+                            <p className="text-xs text-n-crit mt-1">{editErrors.workDescription.message}</p>
+                        )}
                     </div>
 
-                    <div className="flex justify-end gap-3 pt-3 border-t border-stone-100 dark:border-zinc-700/50">
-                        <button type="button" onClick={closeCreate} className="btn-secondary">İptal</button>
-                        <button type="submit" disabled={createMutation.isPending} className="btn-primary">
-                            {createMutation.isPending ? <Loader2 size={16} className="animate-spin mr-2" /> : null}
-                            Kaydet
+                    <div>
+                        <label className="label">Notes</label>
+                        <textarea {...registerEdit('notes')} className="input" rows={2} />
+                    </div>
+
+                    <div className="flex justify-end gap-3 pt-3 border-t border-n-border">
+                        <button type="button" onClick={closeEdit} className="btn-secondary">Cancel</button>
+                        <button type="submit" disabled={updateMutation.isPending} className="btn-primary">
+                            {updateMutation.isPending ? <Loader2 size={16} className="animate-spin mr-2" /> : null}
+                            Update
                         </button>
                     </div>
                 </form>
             </Modal>
 
             {/* View / Review Modal */}
-            <Modal isOpen={!!viewingRecord} onClose={() => setViewingRecord(null)} title="Bakım Detayı" size="lg">
+            <Modal isOpen={!!viewingRecord} onClose={() => setViewingRecord(null)} title="Maintenance Detail" size="lg">
                 {viewingRecord && (
                     <div className="space-y-5">
                         {/* Status Banner */}
-                        <div className={`flex items-center gap-2 px-4 py-3 rounded-xl ${
-                            viewingRecord.status === 'APPROVED' ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' :
-                            viewingRecord.status === 'REJECTED' ? 'bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400' :
-                            'bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400'
-                        }`}>
-                            <span className={`w-2 h-2 rounded-full ${STATUS_DOT[viewingRecord.status]}`} />
-                            <span className="text-sm font-medium">{STATUS_LABELS[viewingRecord.status] || viewingRecord.status}</span>
+                        <div className="flex items-center">
+                            <StatusBadge status={viewingRecord.status} size="md" />
                         </div>
 
                         <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                            <DetailField label="Tesis" value={viewingRecord.part?.system?.facility?.name} icon={FileText} />
-                            <DetailField label="Sistem" value={viewingRecord.part?.system?.name} icon={Wrench} />
-                            <DetailField label="Parça" value={viewingRecord.part?.name} icon={Wrench} />
+                            <DetailField label={t.facility} value={viewingRecord.part?.system?.facility?.name} icon={FileText} />
+                            <DetailField label={t.system} value={viewingRecord.part?.system?.name} icon={Wrench} />
+                            <DetailField label={t.part} value={viewingRecord.part?.name} icon={Wrench} />
                             <DetailField
-                                label="Tarih"
+                                label="Date"
                                 value={
                                     viewingRecord.performedDate
-                                        ? format(new Date(viewingRecord.performedDate), 'dd MMMM yyyy', { locale: tr }) +
+                                        ? format(new Date(viewingRecord.performedDate), 'dd MMMM yyyy', { locale: enUS }) +
                                           (viewingRecord.performedTime ? ` - ${viewingRecord.performedTime}` : '')
                                         : '-'
                                 }
                                 icon={Calendar}
                             />
-                            <DetailField label="Yapan" value={viewingRecord.performedBy?.name} icon={User} />
-                            <DetailField label="Bakım Tipi" value={viewingRecord.maintenanceType?.name} icon={Clock} />
+                            <DetailField label="Performed By" value={viewingRecord.performedBy?.name} icon={User} />
+                            <DetailField label="Maintenance Type" value={viewingRecord.maintenanceType?.name} icon={Clock} />
                         </div>
 
                         <div>
-                            <p className="text-xs font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-2">Yapılan İş</p>
-                            <p className="text-sm bg-stone-50 dark:bg-zinc-700/40 rounded-xl p-4 leading-relaxed text-stone-700 dark:text-stone-300">{viewingRecord.workDescription}</p>
+                            <p className="text-xs font-semibold text-n-muted uppercase tracking-wider mb-2">Work Done</p>
+                            <p className="text-sm bg-n-panel-alt rounded-lg p-4 leading-relaxed text-n-text-sub">{viewingRecord.workDescription}</p>
                         </div>
 
                         {viewingRecord.notes && (
                             <div>
-                                <p className="text-xs font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-2">Notlar</p>
-                                <p className="text-sm bg-stone-50 dark:bg-zinc-700/40 rounded-xl p-4 leading-relaxed text-stone-700 dark:text-stone-300">{viewingRecord.notes}</p>
+                                <p className="text-xs font-semibold text-n-muted uppercase tracking-wider mb-2">Notes</p>
+                                <p className="text-sm bg-n-panel-alt rounded-lg p-4 leading-relaxed text-n-text-sub">{viewingRecord.notes}</p>
                             </div>
                         )}
 
                         {viewingRecord.reviewComment && (
                             <div>
-                                <p className="text-xs font-semibold text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-2">İnceleme Notu</p>
-                                <p className="text-sm bg-stone-50 dark:bg-zinc-700/40 rounded-xl p-4 leading-relaxed text-stone-700 dark:text-stone-300">{viewingRecord.reviewComment}</p>
+                                <p className="text-xs font-semibold text-n-muted uppercase tracking-wider mb-2">Review Note</p>
+                                <p className="text-sm bg-n-panel-alt rounded-lg p-4 leading-relaxed text-n-text-sub">{viewingRecord.reviewComment}</p>
                             </div>
                         )}
 
                         {/* Review buttons */}
                         {canApprove(user) && viewingRecord.status === 'PENDING' && (
-                            <div className="flex gap-3 pt-4 border-t border-stone-100 dark:border-zinc-700/50">
+                            <div className="flex gap-3 pt-4 border-t border-n-border">
                                 <button
                                     onClick={() => reviewMutation.mutate({ id: viewingRecord.id, status: 'APPROVED' })}
                                     className="flex-1 btn-success"
                                     disabled={reviewMutation.isPending}
                                 >
-                                    <CheckCircle size={16} className="mr-2" /> Onayla
+                                    <CheckCircle size={16} className="mr-2" /> Approve
                                 </button>
                                 <button
                                     onClick={() => {
-                                        const comment = prompt('Red sebebi:');
-                                        if (comment !== null) {
-                                            reviewMutation.mutate({ id: viewingRecord.id, status: 'REJECTED', comment });
-                                        }
+                                        setViewingRecord(null);
+                                        openRejectModal(viewingRecord.id);
                                     }}
-                                    className="flex-1 btn-secondary text-red-600 dark:text-red-400 border-red-200 dark:border-red-800/50 hover:bg-red-50 dark:hover:bg-red-500/10"
+                                    className="flex-1 btn-secondary text-n-crit border-n-crit/30 hover:bg-n-crit/10"
                                     disabled={reviewMutation.isPending}
                                 >
-                                    <XCircle size={16} className="mr-2" /> Reddet
+                                    <XCircle size={16} className="mr-2" /> Reject
                                 </button>
                             </div>
                         )}
@@ -510,13 +690,40 @@ export default function Maintenance() {
                 )}
             </Modal>
 
+            <Modal isOpen={!!rejectRecordId} onClose={closeRejectModal} title="Reject Maintenance Record" size="md">
+                <form onSubmit={handleSubmitReject(onSubmitReject)} className="space-y-4">
+                    <div>
+                        <label className="label">Rejection Note *</label>
+                        <textarea
+                            {...registerReject('reviewComment', {
+                                required: 'Rejection note is required',
+                                validate: (value) => value.trim().length > 0 || 'Rejection note is required'
+                            })}
+                            className="input"
+                            rows={4}
+                            placeholder="Explain why this record is being rejected..."
+                        />
+                        {rejectErrors.reviewComment && (
+                            <p className="text-xs text-n-crit mt-1">{rejectErrors.reviewComment.message}</p>
+                        )}
+                    </div>
+                    <div className="flex justify-end gap-3 pt-3 border-t border-n-border">
+                        <button type="button" onClick={closeRejectModal} className="btn-secondary">Cancel</button>
+                        <button type="submit" disabled={reviewMutation.isPending} className="btn-primary">
+                            {reviewMutation.isPending ? <Loader2 size={16} className="animate-spin mr-2" /> : null}
+                            Submit Rejection
+                        </button>
+                    </div>
+                </form>
+            </Modal>
+
             <ConfirmDialog
                 isOpen={!!deleteId}
                 onClose={() => setDeleteId(null)}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title="Bakım Kaydı Sil"
-                message="Bu kaydı silmek istediğinizden emin misiniz? Bu işlem geri alınamaz."
-                confirmText="Sil"
+                title="Delete Maintenance Record"
+                message="Are you sure you want to delete this record? This action cannot be undone."
+                confirmText="Delete"
                 isDestructive
             />
         </div>
@@ -526,12 +733,12 @@ export default function Maintenance() {
 function DetailField({ label, value, icon: Icon }: { label: string; value?: string; icon: any }) {
     return (
         <div className="flex items-start gap-2.5">
-            <div className="p-1.5 rounded-lg bg-stone-50 dark:bg-zinc-700/40 mt-0.5">
-                <Icon size={14} className="text-stone-400" />
+            <div className="p-1.5 rounded-lg bg-n-panel-alt mt-0.5">
+                <Icon size={14} className="text-n-muted" />
             </div>
             <div>
-                <p className="text-[11px] text-stone-400 dark:text-stone-500 uppercase tracking-wider font-medium">{label}</p>
-                <p className="text-sm font-medium text-stone-900 dark:text-white mt-0.5">{value || '-'}</p>
+                <p className="text-[11px] text-n-muted uppercase tracking-wider font-medium">{label}</p>
+                <p className="text-sm font-medium text-n-text mt-0.5">{value || '-'}</p>
             </div>
         </div>
     );

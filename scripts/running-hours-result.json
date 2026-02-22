@@ -1,0 +1,9 @@
+﻿{
+    "createdPart":  true,
+    "partId":  "f7bd803b-1129-4b4b-bb38-e6a3144280f6",
+    "nextMaintenanceHours":  1100,
+    "readingSent":  1090,
+    "runningHoursPostSuccess":  true,
+    "runningHoursNotificationCount":  3,
+    "runningHoursNotificationTypes":  "RUNNING_HOURS_DUE"
+}

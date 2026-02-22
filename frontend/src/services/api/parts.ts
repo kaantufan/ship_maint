@@ -1,0 +1,58 @@
+import api from '../client';
+
+export const partsAPI = {
+    getBySystem: async (systemId: string) => {
+        const { data } = await api.get('/parts', { params: { systemId } });
+        return data;
+    },
+    getAll: async (params?: Record<string, string>) => {
+        const { data } = await api.get('/parts', { params });
+        return data;
+    },
+    getById: async (id: string) => {
+        const { data } = await api.get(`/parts/${id}`);
+        return data;
+    },
+    create: async (partData: any) => {
+        const { data } = await api.post('/parts', partData);
+        return data;
+    },
+    update: async (id: string, partData: any) => {
+        const { data } = await api.put(`/parts/${id}`, partData);
+        return data;
+    },
+    delete: async (id: string) => {
+        const { data } = await api.delete(`/parts/${id}`);
+        return data;
+    }
+};
+
+export const runningHoursAPI = {
+    update: async (partId: string, reading: number, notes?: string) => {
+        const { data } = await api.post(`/parts/${partId}/running-hours`, { reading, notes });
+        return data;
+    },
+    getHistory: async (partId: string, params?: { page?: number; limit?: number }) => {
+        const { data } = await api.get(`/parts/${partId}/running-hours`, { params });
+        return data;
+    }
+};
+
+export const bomAPI = {
+    getByPart: async (partId: string) => {
+        const { data } = await api.get(`/parts/${partId}/bom`);
+        return data;
+    },
+    create: async (partId: string, bomData: { inventoryItemId: string; quantity: number; notes?: string }) => {
+        const { data } = await api.post(`/parts/${partId}/bom`, bomData);
+        return data;
+    },
+    update: async (partId: string, bomId: string, bomData: { quantity?: number; notes?: string }) => {
+        const { data } = await api.put(`/parts/${partId}/bom/${bomId}`, bomData);
+        return data;
+    },
+    delete: async (partId: string, bomId: string) => {
+        const { data } = await api.delete(`/parts/${partId}/bom/${bomId}`);
+        return data;
+    }
+};

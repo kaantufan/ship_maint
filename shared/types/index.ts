@@ -25,6 +25,8 @@ export enum NotificationType {
   MAINTENANCE_OVERDUE = 'MAINTENANCE_OVERDUE',
   MAINTENANCE_APPROVED = 'MAINTENANCE_APPROVED',
   MAINTENANCE_REJECTED = 'MAINTENANCE_REJECTED',
+  RUNNING_HOURS_DUE = 'RUNNING_HOURS_DUE',
+  RUNNING_HOURS_OVERDUE = 'RUNNING_HOURS_OVERDUE',
   LOW_STOCK = 'LOW_STOCK',
   SYSTEM_ALERT = 'SYSTEM_ALERT',
   WORK_ORDER_ASSIGNED = 'WORK_ORDER_ASSIGNED',
@@ -114,6 +116,25 @@ export interface AdminUser extends BaseEntity {
   isActive: boolean;
 }
 
+// Configurable terminology for tenants
+export interface Terminology {
+  facility: string;
+  facilities: string;
+  system: string;
+  systems: string;
+  part: string;
+  parts: string;
+}
+
+export const DEFAULT_TERMINOLOGY: Terminology = {
+  facility: 'Tesis',
+  facilities: 'Tesisler',
+  system: 'Sistem',
+  systems: 'Sistemler',
+  part: 'Parça',
+  parts: 'Parçalar',
+};
+
 // Company (Tenant)
 export interface Company extends BaseEntity {
   name: string;
@@ -124,6 +145,7 @@ export interface Company extends BaseEntity {
   maxFacilities: number;
   billingEmail?: string;
   features: Record<string, boolean>;
+  terminology?: Partial<Terminology>;
   subscriptionStartDate?: Date;
   subscriptionEndDate?: Date;
   trialEndsAt?: Date;
@@ -197,8 +219,16 @@ export interface Part extends BaseEntity {
   warningDaysBefore: number;
   lastMaintenanceDate?: Date;
   nextMaintenanceDate?: Date;
+  // Running Hours fields
+  runningHoursEnabled: boolean;
+  currentRunningHours: number;
+  maintenanceIntervalHours?: number;
+  warningHoursBefore: number;
+  lastMaintenanceHours?: number;
+  nextMaintenanceHours?: number;
   systemId: string;
   companyId: string;
+  version: number;
 }
 
 // Maintenance Type (dinamik bakım tipi)
@@ -223,6 +253,20 @@ export interface MaintenanceRecord extends BaseEntity {
   approvedAt?: Date;
   maintenanceTypeId?: string;
   maintenanceType?: MaintenanceType;
+  runningHoursReading?: number;
+  companyId: string;
+}
+
+// Running Hours Log (Çalışma Saati Kaydı)
+export interface RunningHoursLog {
+  id: string;
+  reading: number;
+  notes?: string;
+  recordedAt: Date;
+  createdAt: Date;
+  partId: string;
+  recordedById: string;
+  recordedBy?: { id: string; name: string };
   companyId: string;
 }
 
@@ -238,6 +282,7 @@ export interface InventoryItem extends BaseEntity {
   companyId: string;
   supplierId?: string;
   supplier?: Supplier;
+  version: number;
 }
 
 // Stock Movement (stok hareketi)
@@ -263,6 +308,19 @@ export interface Supplier extends BaseEntity {
   phone?: string;
   address?: string;
   companyId: string;
+}
+
+// Bill of Material (Malzeme Listesi)
+export interface BillOfMaterial {
+  id: string;
+  quantity: number;
+  notes?: string;
+  partId: string;
+  inventoryItemId: string;
+  inventoryItem?: InventoryItem;
+  companyId: string;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 // Notification
@@ -369,6 +427,7 @@ export interface WorkOrder extends BaseEntity {
   completedById?: string;
   maintenanceRecordId?: string;
   companyId: string;
+  version: number;
 }
 
 // Work Order Checklist
@@ -400,6 +459,8 @@ export const PERMISSIONS = {
   FINANCE_MANAGE: 'FINANCE_MANAGE',
   DOCUMENT_MANAGE: 'DOCUMENT_MANAGE',
   PERSONNEL_MANAGE: 'PERSONNEL_MANAGE',
+  RUNNING_HOURS_UPDATE: 'RUNNING_HOURS_UPDATE',
+  BOM_MANAGE: 'BOM_MANAGE',
 } as const;
 
 export type Permission = typeof PERMISSIONS[keyof typeof PERMISSIONS];

@@ -24,14 +24,14 @@ async function main() {
     console.log('  ✅ Platform Admin created: admin@platform.com / superadmin123');
 
     // ============================================
-    // DEMO ŞİRKET 1
+    // DEMO COMPANY 1
     // ============================================
     const company = await prisma.company.upsert({
         where: { id: 'demo-company' },
         update: {},
         create: {
             id: 'demo-company',
-            name: 'Demo Denizcilik A.Ş.',
+            name: 'Demo Maritime Co.',
             subdomain: 'demo',
             isActive: true,
             status: 'active',
@@ -42,14 +42,14 @@ async function main() {
     });
 
     // ============================================
-    // DEMO ŞİRKET 2 (Cross-tenant test için)
+    // DEMO COMPANY 2 (Cross-tenant test)
     // ============================================
     const company2 = await prisma.company.upsert({
         where: { id: 'test-company' },
         update: {},
         create: {
             id: 'test-company',
-            name: 'Test Lojistik Ltd.',
+            name: 'Test Logistics Ltd.',
             subdomain: 'test',
             isActive: true,
             status: 'active',
@@ -67,7 +67,7 @@ async function main() {
         create: {
             email: 'admin@test.com',
             passwordHash: company2AdminPassword,
-            name: 'Test Şirket Admini',
+            name: 'Test Company Admin',
             role: UserRole.SYSTEM_ADMIN,
             companyId: company2.id
         }
@@ -75,32 +75,32 @@ async function main() {
     console.log('  ✅ Test Company created: test.yourdomain.com — admin@test.com / admin123');
 
     // ============================================
-    // TESİS TİPLERİ
+    // FACILITY TYPES
     // ============================================
     const vesselType = await prisma.facilityType.upsert({
-        where: { name_companyId: { name: 'Gemi', companyId: company.id } },
+        where: { name_companyId: { name: 'Vessel', companyId: company.id } },
         update: {},
-        create: { name: 'Gemi', description: 'Deniz taşıtları', companyId: company.id }
+        create: { name: 'Vessel', description: 'Maritime vessels', companyId: company.id }
     });
     const workshopType = await prisma.facilityType.upsert({
         where: { name_companyId: { name: 'Workshop', companyId: company.id } },
         update: {},
-        create: { name: 'Workshop', description: 'Bakım atölyesi', companyId: company.id }
+        create: { name: 'Workshop', description: 'Maintenance workshop', companyId: company.id }
     });
     await prisma.facilityType.upsert({
-        where: { name_companyId: { name: 'Tesis', companyId: company.id } },
+        where: { name_companyId: { name: 'Facility', companyId: company.id } },
         update: {},
-        create: { name: 'Tesis', description: 'Kara tesisi / fabrika', companyId: company.id }
+        create: { name: 'Facility', description: 'Onshore facility / plant', companyId: company.id }
     });
 
     // ============================================
-    // DİNAMİK RÜTBELER
+    // DYNAMIC RANKS
     // ============================================
     const chiefRank = await prisma.rank.upsert({
-        where: { name_companyId: { name: 'Baş Mühendis', companyId: company.id } },
+        where: { name_companyId: { name: 'Chief Engineer', companyId: company.id } },
         update: {},
         create: {
-            name: 'Baş Mühendis',
+            name: 'Chief Engineer',
             level: 1,
             canApprove: true,
             department: Department.TECHNICAL,
@@ -114,10 +114,10 @@ async function main() {
         }
     });
     const secondRank = await prisma.rank.upsert({
-        where: { name_companyId: { name: '2. Mühendis', companyId: company.id } },
+        where: { name_companyId: { name: '2nd Engineer', companyId: company.id } },
         update: {},
         create: {
-            name: '2. Mühendis',
+            name: '2nd Engineer',
             level: 2,
             canApprove: false,
             department: Department.TECHNICAL,
@@ -130,10 +130,10 @@ async function main() {
         }
     });
     await prisma.rank.upsert({
-        where: { name_companyId: { name: '3. Mühendis', companyId: company.id } },
+        where: { name_companyId: { name: '3rd Engineer', companyId: company.id } },
         update: {},
         create: {
-            name: '3. Mühendis',
+            name: '3rd Engineer',
             level: 3,
             canApprove: false,
             department: Department.TECHNICAL,
@@ -162,10 +162,10 @@ async function main() {
         }
     });
     await prisma.rank.upsert({
-        where: { name_companyId: { name: 'Stajyer Mühendis', companyId: company.id } },
+        where: { name_companyId: { name: 'Cadet Engineer', companyId: company.id } },
         update: {},
         create: {
-            name: 'Stajyer Mühendis',
+            name: 'Cadet Engineer',
             level: 5,
             canApprove: false,
             department: Department.TECHNICAL,
@@ -179,31 +179,31 @@ async function main() {
     });
 
     // ============================================
-    // BAKIM TİPLERİ
+    // MAINTENANCE TYPES
     // ============================================
     const periodicType = await prisma.maintenanceType.upsert({
-        where: { name_companyId: { name: 'Periyodik Bakım', companyId: company.id } },
+        where: { name_companyId: { name: 'Periodic Maintenance', companyId: company.id } },
         update: {},
-        create: { name: 'Periyodik Bakım', description: 'Planlı periyodik bakım', color: '#3B82F6', companyId: company.id }
+        create: { name: 'Periodic Maintenance', description: 'Planned periodic maintenance', color: '#3B82F6', companyId: company.id }
     });
     await prisma.maintenanceType.upsert({
-        where: { name_companyId: { name: 'Arıza Giderme', companyId: company.id } },
+        where: { name_companyId: { name: 'Corrective Maintenance', companyId: company.id } },
         update: {},
-        create: { name: 'Arıza Giderme', description: 'Arıza nedeniyle yapılan bakım', color: '#EF4444', companyId: company.id }
+        create: { name: 'Corrective Maintenance', description: 'Maintenance due to breakdown', color: '#EF4444', companyId: company.id }
     });
     await prisma.maintenanceType.upsert({
-        where: { name_companyId: { name: 'Revizyon', companyId: company.id } },
+        where: { name_companyId: { name: 'Overhaul', companyId: company.id } },
         update: {},
-        create: { name: 'Revizyon', description: 'Kapsamlı revizyon bakımı', color: '#F59E0B', companyId: company.id }
+        create: { name: 'Overhaul', description: 'Comprehensive overhaul', color: '#F59E0B', companyId: company.id }
     });
     await prisma.maintenanceType.upsert({
-        where: { name_companyId: { name: 'Acil Müdahale', companyId: company.id } },
+        where: { name_companyId: { name: 'Emergency Repair', companyId: company.id } },
         update: {},
-        create: { name: 'Acil Müdahale', description: 'Acil durum müdahalesi', color: '#DC2626', companyId: company.id }
+        create: { name: 'Emergency Repair', description: 'Emergency intervention', color: '#DC2626', companyId: company.id }
     });
 
     // ============================================
-    // KULLANICILAR
+    // USERS
     // ============================================
     const adminPassword = await bcrypt.hash('admin123', 10);
     const admin = await prisma.user.upsert({
@@ -212,7 +212,7 @@ async function main() {
         create: {
             email: 'admin@demo.com',
             passwordHash: adminPassword,
-            name: 'Sistem Yöneticisi',
+            name: 'System Administrator',
             role: UserRole.SYSTEM_ADMIN,
             companyId: company.id
         }
@@ -247,7 +247,7 @@ async function main() {
     });
 
     // ============================================
-    // TESİSLER (eski Vessel)
+    // FACILITIES
     // ============================================
     const facility = await prisma.facility.create({
         data: {
@@ -261,7 +261,7 @@ async function main() {
 
     const workshop = await prisma.facility.create({
         data: {
-            name: 'İstanbul Bakım Atölyesi',
+            name: 'Istanbul Maintenance Workshop',
             identifier: 'WSH-001',
             companyId: company.id,
             facilityTypeId: workshopType.id
@@ -269,12 +269,12 @@ async function main() {
     });
 
     // ============================================
-    // SİSTEMLER (direkt facility'ye bağlı)
+    // SYSTEMS
     // ============================================
     const mainEngineSystem = await prisma.system.create({
         data: {
-            name: 'Ana Makine Sistemi',
-            description: 'Geminin ana tahrik sistemi',
+            name: 'Main Engine System',
+            description: 'Main propulsion system',
             facilityId: facility.id,
             companyId: company.id
         }
@@ -282,8 +282,8 @@ async function main() {
 
     const generatorSystem = await prisma.system.create({
         data: {
-            name: 'Jeneratör Sistemi',
-            description: 'Elektrik üretim sistemi',
+            name: 'Generator System',
+            description: 'Power generation system',
             facilityId: facility.id,
             companyId: company.id
         }
@@ -291,15 +291,15 @@ async function main() {
 
     const workshopSystem = await prisma.system.create({
         data: {
-            name: 'Torna Tezgahı',
-            description: 'CNC torna tezgahı',
+            name: 'Lathe Machine',
+            description: 'CNC lathe machine',
             facilityId: workshop.id,
             companyId: company.id
         }
     });
 
     // ============================================
-    // PARÇALAR (direkt sisteme bağlı, makine kaldırıldı)
+    // PARTS
     // ============================================
     const daysFromNow = (d: number) => {
         const date = new Date();
@@ -309,9 +309,9 @@ async function main() {
 
     const oilFilter = await prisma.part.create({
         data: {
-            name: 'Yağ Filtresi',
+            name: 'Oil Filter',
             partNumber: 'OF-001',
-            description: 'Ana motor yağ filtresi',
+            description: 'Main engine oil filter',
             criticality: CriticalLevel.HIGH,
             maintenanceIntervalDays: 30,
             warningDaysBefore: 5,
@@ -324,24 +324,24 @@ async function main() {
 
     const fuelPump = await prisma.part.create({
         data: {
-            name: 'Yakıt Pompası',
+            name: 'Fuel Pump',
             partNumber: 'FP-001',
-            description: 'Yüksek basınç yakıt pompası',
+            description: 'High pressure fuel pump',
             criticality: CriticalLevel.CRITICAL,
             maintenanceIntervalDays: 90,
             warningDaysBefore: 14,
             systemId: mainEngineSystem.id,
             companyId: company.id,
             lastMaintenanceDate: daysFromNow(-95),
-            nextMaintenanceDate: daysFromNow(-5) // 5 gün GECİKMİŞ!
+            nextMaintenanceDate: daysFromNow(-5) // 5 days OVERDUE!
         }
     });
 
     const coolingFan = await prisma.part.create({
         data: {
-            name: 'Soğutma Fanı',
+            name: 'Cooling Fan',
             partNumber: 'CF-001',
-            description: 'Motor soğutma fanı',
+            description: 'Engine cooling fan',
             criticality: CriticalLevel.MEDIUM,
             maintenanceIntervalDays: 60,
             warningDaysBefore: 7,
@@ -354,24 +354,24 @@ async function main() {
 
     const genFilter = await prisma.part.create({
         data: {
-            name: 'Hava Filtresi',
+            name: 'Air Filter',
             partNumber: 'AF-001',
-            description: 'Jeneratör hava filtresi',
+            description: 'Generator air filter',
             criticality: CriticalLevel.MEDIUM,
             maintenanceIntervalDays: 45,
             warningDaysBefore: 7,
             systemId: generatorSystem.id,
             companyId: company.id,
             lastMaintenanceDate: daysFromNow(-40),
-            nextMaintenanceDate: daysFromNow(5) // 5 gün sonra - UYARI
+            nextMaintenanceDate: daysFromNow(5) // 5 days - WARNING
         }
     });
 
     await prisma.part.create({
         data: {
-            name: 'Kesici Uç Seti',
+            name: 'Cutting Tool Set',
             partNumber: 'KU-001',
-            description: 'CNC torna kesici uçları',
+            description: 'CNC lathe cutting inserts',
             criticality: CriticalLevel.HIGH,
             maintenanceIntervalDays: 14,
             warningDaysBefore: 3,
@@ -383,7 +383,7 @@ async function main() {
     });
 
     // ============================================
-    // PERSONEL ATAMALARI
+    // PERSONNEL ASSIGNMENTS
     // ============================================
     await prisma.facilityAssignment.create({
         data: { userId: chief.id, facilityId: facility.id, companyId: company.id }
@@ -395,7 +395,7 @@ async function main() {
         data: { userId: chief.id, facilityId: workshop.id, companyId: company.id }
     });
 
-    // Parça atamaları
+    // Part assignments
     await prisma.partAssignment.createMany({
         data: [
             { userId: chief.id, partId: oilFilter.id, companyId: company.id },
@@ -408,12 +408,12 @@ async function main() {
     });
 
     // ============================================
-    // ENVANTER ÖĞELERİ
+    // INVENTORY ITEMS
     // ============================================
     const supplier = await prisma.supplier.create({
         data: {
-            name: 'Deniz Yedek Parça A.Ş.',
-            contactInfo: 'Tuzla Tersane Bölgesi',
+            name: 'Maritime Spare Parts Co.',
+            contactInfo: 'Tuzla Shipyard District',
             email: 'info@denizyedek.com',
             phone: '+90 216 555 0100',
             address: 'Tuzla, İstanbul',
@@ -423,13 +423,13 @@ async function main() {
 
     const invOilFilter = await prisma.inventoryItem.create({
         data: {
-            name: 'Yağ Filtresi (Yedek)',
+            name: 'Oil Filter (Spare)',
             partNumber: 'OF-001-SPR',
-            description: 'Ana motor yağ filtresi yedek parçası',
-            unit: 'adet',
+            description: 'Main engine oil filter spare part',
+            unit: 'pcs',
             currentStock: 5,
             minimumStock: 2,
-            location: 'Depo A - Raf 1',
+            location: 'Warehouse A - Shelf 1',
             companyId: company.id,
             supplierId: supplier.id
         }
@@ -437,13 +437,13 @@ async function main() {
 
     await prisma.inventoryItem.create({
         data: {
-            name: 'Hava Filtresi (Yedek)',
+            name: 'Air Filter (Spare)',
             partNumber: 'AF-001-SPR',
-            description: 'Jeneratör hava filtresi yedek parçası',
-            unit: 'adet',
+            description: 'Generator air filter spare part',
+            unit: 'pcs',
             currentStock: 3,
             minimumStock: 2,
-            location: 'Depo A - Raf 2',
+            location: 'Warehouse A - Shelf 2',
             companyId: company.id,
             supplierId: supplier.id
         }
@@ -451,13 +451,13 @@ async function main() {
 
     await prisma.inventoryItem.create({
         data: {
-            name: 'Motor Yağı 15W-40',
+            name: 'Engine Oil 15W-40',
             partNumber: 'MY-15W40',
-            description: 'Ana motor yağı',
+            description: 'Main engine oil',
             unit: 'litre',
             currentStock: 200,
             minimumStock: 50,
-            location: 'Depo B - Tank 1',
+            location: 'Warehouse B - Tank 1',
             companyId: company.id,
             supplierId: supplier.id
         }
@@ -465,43 +465,43 @@ async function main() {
 
     await prisma.inventoryItem.create({
         data: {
-            name: 'Conta Seti',
+            name: 'Gasket Set',
             partNumber: 'CS-001',
-            description: 'Motor genel conta seti',
-            unit: 'adet',
+            description: 'Engine general gasket set',
+            unit: 'pcs',
             currentStock: 1,
-            minimumStock: 2, // DÜŞÜK STOK uyarısı tetiklemeli
-            location: 'Depo A - Raf 3',
+            minimumStock: 2, // Should trigger LOW STOCK alert
+            location: 'Warehouse A - Shelf 3',
             companyId: company.id
         }
     });
 
-    // Demo stok hareketi
+    // Demo stock movement
     await prisma.stockMovement.create({
         data: {
             type: 'IN',
             quantity: 5,
             previousStock: 0,
             newStock: 5,
-            reason: 'İlk stok girişi',
+            reason: 'Initial stock entry',
             inventoryItemId: invOilFilter.id,
             performedById: admin.id,
             companyId: company.id
         }
     });
 
-    // Belge şablonu (global — companyId null)
+    // Document template (global — companyId null)
     await prisma.documentTemplate.create({
         data: {
-            name: 'Bakım Raporu Şablonu',
-            description: 'Standart bakım raporu formu',
+            name: 'Maintenance Report Template',
+            description: 'Standard maintenance report form',
             filePath: 'templates/maintenance-report.pdf',
             fileType: 'application/pdf'
         }
     });
 
     // ============================================
-    // İŞ EMİRLERİ (Work Orders)
+    // WORK ORDERS
     // ============================================
     const currentYear = new Date().getFullYear();
 
@@ -511,8 +511,8 @@ async function main() {
             type: 'PLANNED',
             priority: 'HIGH',
             status: 'OPEN',
-            title: 'Yağ Filtresi Periyodik Bakım',
-            description: 'Ana motor yağ filtresi periyodik değişimi ve kontrolü',
+            title: 'Oil Filter Periodic Maintenance',
+            description: 'Main engine oil filter periodic replacement and inspection',
             scheduledDate: daysFromNow(3),
             dueDate: daysFromNow(5),
             estimatedHours: 2,
@@ -524,11 +524,11 @@ async function main() {
             companyId: company.id,
             checklist: {
                 create: [
-                    { description: 'Eski filtreyi sök', sortOrder: 1, companyId: company.id },
-                    { description: 'Conta yüzeyini temizle', sortOrder: 2, companyId: company.id },
-                    { description: 'Yeni filtreyi tak', sortOrder: 3, companyId: company.id },
-                    { description: 'Yağ seviyesini kontrol et', sortOrder: 4, companyId: company.id },
-                    { description: 'Sızdırmazlık testi yap', sortOrder: 5, companyId: company.id }
+                    { description: 'Remove old filter', sortOrder: 1, companyId: company.id },
+                    { description: 'Clean gasket surface', sortOrder: 2, companyId: company.id },
+                    { description: 'Install new filter', sortOrder: 3, companyId: company.id },
+                    { description: 'Check oil level', sortOrder: 4, companyId: company.id },
+                    { description: 'Perform leak test', sortOrder: 5, companyId: company.id }
                 ]
             }
         }
@@ -540,8 +540,8 @@ async function main() {
             type: 'CORRECTIVE',
             priority: 'CRITICAL',
             status: 'IN_PROGRESS',
-            title: 'Yakıt Pompası Arıza Giderme',
-            description: 'Yüksek basınç yakıt pompasında basınç düşümü tespit edildi',
+            title: 'Fuel Pump Corrective Maintenance',
+            description: 'Pressure drop detected in high pressure fuel pump',
             scheduledDate: daysFromNow(-2),
             dueDate: daysFromNow(1),
             estimatedHours: 6,
@@ -553,11 +553,11 @@ async function main() {
             companyId: company.id,
             checklist: {
                 create: [
-                    { description: 'Pompayı sök', sortOrder: 1, isCompleted: true, completedById: engineer.id, completedAt: new Date(), companyId: company.id },
-                    { description: 'Valf ve contaları kontrol et', sortOrder: 2, companyId: company.id },
-                    { description: 'Arızalı parçaları değiştir', sortOrder: 3, companyId: company.id },
-                    { description: 'Pompayı geri monte et', sortOrder: 4, companyId: company.id },
-                    { description: 'Basınç testini gerçekleştir', sortOrder: 5, companyId: company.id }
+                    { description: 'Disassemble pump', sortOrder: 1, isCompleted: true, completedById: engineer.id, completedAt: new Date(), companyId: company.id },
+                    { description: 'Inspect valves and gaskets', sortOrder: 2, companyId: company.id },
+                    { description: 'Replace faulty parts', sortOrder: 3, companyId: company.id },
+                    { description: 'Reassemble pump', sortOrder: 4, companyId: company.id },
+                    { description: 'Perform pressure test', sortOrder: 5, companyId: company.id }
                 ]
             }
         }
@@ -569,8 +569,8 @@ async function main() {
             type: 'PLANNED',
             priority: 'MEDIUM',
             status: 'DRAFT',
-            title: 'Jenöratör Hava Filtresi Değişimi',
-            description: 'Periyodik hava filtresi değişimi',
+            title: 'Generator Air Filter Replacement',
+            description: 'Periodic air filter replacement',
             scheduledDate: daysFromNow(5),
             dueDate: daysFromNow(7),
             estimatedHours: 1,
@@ -584,29 +584,29 @@ async function main() {
 
     console.log('✅ Database seeded successfully!');
     console.log(`
-Demo Kullanıcılar:
+Demo Users:
 Platform Admin: admin@platform.com / superadmin123
 
-Demo Şirket (demo.yourdomain.com):
+Demo Company (demo.yourdomain.com):
 - Admin: admin@demo.com / admin123
-- Baş Mühendis: chief@demo.com / chief123
-- 2. Mühendis: engineer@demo.com / engineer123
+- Chief Engineer: chief@demo.com / chief123
+- 2nd Engineer: engineer@demo.com / engineer123
 
-Test Şirket (test.yourdomain.com):
+Test Company (test.yourdomain.com):
 - Admin: admin@test.com / admin123
 
-Demo Tesisler:
-- MV Marmara Star (Gemi, ID: 9876543)
-  ├─ Ana Makine Sistemi → 3 parça
-  └─ Jeneratör Sistemi → 1 parça
-- İstanbul Bakım Atölyesi (Workshop, ID: WSH-001)
-  └─ Torna Tezgahı → 1 parça
+Demo Facilities:
+- MV Marmara Star (Vessel, ID: 9876543)
+  ├─ Main Engine System → 3 parts
+  └─ Generator System → 1 part
+- Istanbul Maintenance Workshop (Workshop, ID: WSH-001)
+  └─ Lathe Machine → 1 part
 
-Tesis Tipleri: Gemi, Workshop, Tesis
-Rütbeler: Baş Mühendis (onay yetkili), 2. Mühendis, 3. Mühendis, ETO, Stajyer Mühendis
-Bakım Tipleri: Periyodik Bakım, Arıza Giderme, Revizyon, Acil Müdahale
-Envanter: 4 kalem (1 düşük stoklu)
-İş Emirleri: 3 adet (1 Açık, 1 Devam Eden, 1 Taslak)
+Facility Types: Vessel, Workshop, Facility
+Ranks: Chief Engineer (approval auth), 2nd Engineer, 3rd Engineer, ETO, Cadet Engineer
+Maintenance Types: Periodic Maintenance, Corrective Maintenance, Overhaul, Emergency Repair
+Inventory: 4 items (1 low stock)
+Work Orders: 3 total (1 Open, 1 In Progress, 1 Draft)
     `);
 }
 

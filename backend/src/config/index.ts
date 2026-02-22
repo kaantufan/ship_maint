@@ -7,7 +7,7 @@ const envPath = path.resolve(process.cwd(), '.env');
 if (fs.existsSync(envPath)) {
     dotenv.config();
 } else {
-    console.log('ℹ️  No .env file found — using environment variables directly');
+    console.info('No .env file found — using environment variables directly');
 }
 
 export const config = {
@@ -20,16 +20,35 @@ export const config = {
 
     // JWT — No default fallback, must be set explicitly
     jwtSecret: process.env.JWT_SECRET || '',
-    jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
+    jwtAccessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN || '15m',   // Short-lived access token
+    jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',  // Long-lived refresh token
+    // Legacy alias for backward compat
+    jwtExpiresIn: process.env.JWT_EXPIRES_IN || '15m',
 
     // File Upload
     uploadDir: process.env.UPLOAD_DIR || './uploads',
     maxFileSize: parseInt(process.env.MAX_FILE_SIZE || '10485760', 10), // 10MB default
 
+    // S3-compatible object storage (AWS S3, Hetzner Object Storage, MinIO, etc.)
+    s3: {
+        bucket: process.env.S3_BUCKET || '',
+        region: process.env.S3_REGION || 'eu-central-1',
+        endpoint: process.env.S3_ENDPOINT || '',         // e.g. https://fsn1.your-objectstorage.com for Hetzner
+        accessKeyId: process.env.S3_ACCESS_KEY_ID || '',
+        secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || '',
+    },
+
+    // Sentry
+    sentryDsn: process.env.SENTRY_DSN || '',
+
     // App / Domain
     appUrl: process.env.APP_URL || 'http://localhost:5173',
     appDomain: process.env.APP_DOMAIN || '', // e.g. "yourdomain.com" — empty = skip subdomain resolution
     allowedOrigins: process.env.ALLOWED_ORIGINS || '',
+
+    // Cookie settings
+    cookieDomain: process.env.COOKIE_DOMAIN || '',       // e.g. ".yourdomain.com" for subdomain cookies
+    cookieSecure: process.env.NODE_ENV === 'production',
 
     // Allowed file types
     allowedFileTypes: [

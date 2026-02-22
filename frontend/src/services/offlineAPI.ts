@@ -31,7 +31,7 @@ function getAuthData(): { state?: { user?: { id?: string; companyId?: string } }
 }
 
 // ============================================
-// FACILITIES (eski Vessels)
+// FACILITIES (formerly Vessels)
 // ============================================
 export const offlineFacilitiesAPI = {
     getAll: async () => {
@@ -128,7 +128,7 @@ export const offlineSystemsAPI = {
 };
 
 // ============================================
-// PARTS (direkt sisteme bağlı)
+// PARTS (directly linked to system)
 // ============================================
 export const offlinePartsAPI = {
     getAll: async (params?: { systemId?: string; facilityId?: string }) => {

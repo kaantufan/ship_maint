@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
-import { prisma } from '../config/database';
+import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
+import logger from '../config/logger';
+import { NotificationType } from '@prisma/client';
 
 const router = Router();
 
@@ -8,24 +10,32 @@ const router = Router();
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-        const { unreadOnly, limit = 20, page = 1 } = req.query;
+        const db = getTenantPrisma(user.companyId);
+        const { unreadOnly, type, limit = 20, page = 1 } = req.query;
 
         const whereClause: any = { userId: user.id };
         if (unreadOnly === 'true') {
             whereClause.isRead = false;
         }
+        if (typeof type === 'string') {
+            if (!(type in NotificationType)) {
+                res.status(400).json({ success: false, error: 'Invalid notification type' });
+                return;
+            }
+            whereClause.type = type as NotificationType;
+        }
 
         const skip = (Number(page) - 1) * Number(limit);
 
         const [notifications, total, unreadCount] = await Promise.all([
-            prisma.notification.findMany({
+            db.notification.findMany({
                 where: whereClause,
                 orderBy: { createdAt: 'desc' },
                 skip,
                 take: Number(limit)
             }),
-            prisma.notification.count({ where: whereClause }),
-            prisma.notification.count({ where: { userId: user.id, isRead: false } })
+            db.notification.count({ where: whereClause }),
+            db.notification.count({ where: { userId: user.id, isRead: false } })
         ]);
 
         res.json({
@@ -40,7 +50,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             }
         });
     } catch (error) {
-        console.error('Error fetching notifications:', error);
+        logger.error('Error fetching notifications', { error });
         res.status(500).json({ success: false, error: 'Failed to fetch notifications' });
     }
 });
@@ -48,7 +58,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 // Get unread count
 router.get('/unread-count', authenticate, async (req: Request, res: Response) => {
     try {
-        const count = await prisma.notification.count({
+        const db = getTenantPrisma(req.user!.companyId);
+        const count = await db.notification.count({
             where: { userId: req.user!.id, isRead: false }
         });
         res.json({ success: true, data: { count } });
@@ -60,7 +71,8 @@ router.get('/unread-count', authenticate, async (req: Request, res: Response) =>
 // Mark notification as read
 router.patch('/:id/read', authenticate, async (req: Request, res: Response) => {
     try {
-        const notification = await prisma.notification.findFirst({
+        const db = getTenantPrisma(req.user!.companyId);
+        const notification = await db.notification.findFirst({
             where: { id: req.params.id, userId: req.user!.id }
         });
 
@@ -69,7 +81,7 @@ router.patch('/:id/read', authenticate, async (req: Request, res: Response) => {
             return;
         }
 
-        await prisma.notification.update({
+        await db.notification.update({
             where: { id: req.params.id },
             data: { isRead: true }
         });
@@ -83,7 +95,8 @@ router.patch('/:id/read', authenticate, async (req: Request, res: Response) => {
 // Mark all notifications as read
 router.patch('/read-all', authenticate, async (req: Request, res: Response) => {
     try {
-        await prisma.notification.updateMany({
+        const db = getTenantPrisma(req.user!.companyId);
+        await db.notification.updateMany({
             where: { userId: req.user!.id, isRead: false },
             data: { isRead: true }
         });
@@ -97,7 +110,8 @@ router.patch('/read-all', authenticate, async (req: Request, res: Response) => {
 // Delete a notification
 router.delete('/:id', authenticate, async (req: Request, res: Response) => {
     try {
-        const notification = await prisma.notification.findFirst({
+        const db = getTenantPrisma(req.user!.companyId);
+        const notification = await db.notification.findFirst({
             where: { id: req.params.id, userId: req.user!.id }
         });
 
@@ -106,7 +120,7 @@ router.delete('/:id', authenticate, async (req: Request, res: Response) => {
             return;
         }
 
-        await prisma.notification.delete({ where: { id: req.params.id } });
+        await db.notification.delete({ where: { id: req.params.id } });
 
         res.json({ success: true, message: 'Notification deleted' });
     } catch (error) {

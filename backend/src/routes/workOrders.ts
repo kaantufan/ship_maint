@@ -1,37 +1,57 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
-import { prisma } from '../config/database';
+import { getTenantPrisma, TenantPrismaClient } from '../config/tenantPrisma';
 import { authenticate, hasPermission } from '../middleware';
 import { UserRole, WorkOrderStatus } from '@prisma/client';
-import { createNotification } from '../utils/notifications';
+import logger from '../config/logger';
+import {
+    createWorkOrder,
+    updateWorkOrder,
+    changeWorkOrderStatus,
+    completeWorkOrder,
+    assignWorkOrder,
+    getWorkOrderStats,
+    updateWaitingReason,
+    findRepeatIssueAlert,
+    getTechnicianSuggestions,
+    OptimisticLockError,
+    InvalidStatusTransitionError,
+    BusinessRuleError
+} from '../services/workOrderService';
 import {
     validateWorkOrderCreate,
     validateWorkOrderUpdate,
     validateWorkOrderStatusChange,
-    validateChecklistItem
+    validateChecklistItem,
+    validateWorkOrderComplete,
+    validateWorkOrderAssign,
+    validateWaitingReason,
+    validateRepeatCheck
 } from '../middleware/validators';
 
 const router = Router();
 
-// ============================================
-// HELPER: Generate next work order number
-// ============================================
-async function generateWorkOrderNumber(companyId: string): Promise<string> {
-    const year = new Date().getFullYear();
-    const prefix = `WO-${year}-`;
+// ─── Error helper ──────────────────────────────────────────────────────
 
-    const lastWO = await prisma.workOrder.findFirst({
-        where: {
-            companyId,
-            workOrderNumber: { startsWith: prefix }
-        },
-        orderBy: { workOrderNumber: 'desc' }
-    });
-
-    if (!lastWO) return `${prefix}0001`;
-
-    const lastNum = parseInt(lastWO.workOrderNumber.replace(prefix, ''), 10);
-    return `${prefix}${String(lastNum + 1).padStart(4, '0')}`;
+function handleServiceError(res: Response, error: unknown, fallbackMessage: string) {
+    if (error instanceof OptimisticLockError) {
+        res.status(409).json({ success: false, error: error.message });
+    } else if (error instanceof InvalidStatusTransitionError) {
+        res.status(400).json({ success: false, error: error.message });
+    } else if (error instanceof BusinessRuleError) {
+        // Map business errors to appropriate HTTP status
+        const msg = error.message;
+        if (msg.includes('not found')) {
+            res.status(404).json({ success: false, error: msg });
+        } else if (msg.includes('Cannot') || msg.includes('must be')) {
+            res.status(400).json({ success: false, error: msg });
+        } else {
+            res.status(422).json({ success: false, error: msg });
+        }
+    } else {
+        logger.error(fallbackMessage, { error });
+        res.status(500).json({ success: false, error: fallbackMessage });
+    }
 }
 
 // ============================================
@@ -40,6 +60,7 @@ async function generateWorkOrderNumber(companyId: string): Promise<string> {
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
         const {
             status,
             type,
@@ -51,9 +72,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             search
         } = req.query;
 
-        const whereClause: any = {
-            companyId: user.companyId
-        };
+        const whereClause: any = { deletedAt: null };
 
         if (status) whereClause.status = status as string;
         if (type) whereClause.type = type as string;
@@ -71,22 +90,25 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         // Personnel only see work orders assigned to them or in their facilities
         if (user.role === UserRole.PERSONNEL) {
-            const facilityAssignments = await prisma.facilityAssignment.findMany({
-                where: { userId: user.id },
-                select: { facilityId: true }
-            });
-            const facilityIds = facilityAssignments.map(a => a.facilityId);
-
-            whereClause.OR = [
+            const personnelFilter = [
                 { assignedToId: user.id },
-                { facilityId: { in: facilityIds } }
+                { facility: { assignments: { some: { userId: user.id } } } }
             ];
+
+            if (whereClause.OR) {
+                // Preserve existing search OR and combine with personnel scope
+                const searchOR = whereClause.OR;
+                delete whereClause.OR;
+                whereClause.AND = [{ OR: searchOR }, { OR: personnelFilter }];
+            } else {
+                whereClause.OR = personnelFilter;
+            }
         }
 
         const skip = (Number(page) - 1) * Number(limit);
 
         const [workOrders, total] = await Promise.all([
-            prisma.workOrder.findMany({
+            db.workOrder.findMany({
                 where: whereClause,
                 include: {
                     facility: { select: { id: true, name: true } },
@@ -105,7 +127,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                 skip,
                 take: Number(limit)
             }),
-            prisma.workOrder.count({ where: whereClause })
+            db.workOrder.count({ where: whereClause })
         ]);
 
         res.json({
@@ -119,10 +141,75 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             }
         });
     } catch (error) {
-        console.error('Error fetching work orders:', error);
+        logger.error('Error fetching work orders', { error });
         res.status(500).json({ success: false, error: 'Failed to fetch work orders' });
     }
 });
+
+// ============================================
+// REPEAT ISSUE CHECK (must be before /:id)
+// ============================================
+router.get('/repeat-check',
+    authenticate,
+    validateRepeatCheck,
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
+            const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
+            const { partId, title, days } = req.query;
+
+            const result = await findRepeatIssueAlert(
+                db,
+                user.companyId,
+                partId as string,
+                title as string,
+                days ? Number(days) : 90
+            );
+
+            res.json({ success: true, data: result });
+        } catch (error) {
+            logger.error('Error checking repeat issues', { error });
+            res.status(500).json({ success: false, error: 'Failed to check repeat issues' });
+        }
+    }
+);
+
+// ============================================
+// TECHNICIAN SUGGESTIONS (must be before /:id)
+// ============================================
+router.get('/technician-suggestions',
+    authenticate,
+    async (req: Request, res: Response) => {
+        try {
+            const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
+            const { facilityId, systemId, partId, limit } = req.query;
+
+            if (!facilityId && !systemId && !partId) {
+                res.status(400).json({ success: false, error: 'At least one filter (facilityId, systemId, partId) is required' });
+                return;
+            }
+
+            const suggestions = await getTechnicianSuggestions(db, user.companyId, {
+                facilityId: facilityId as string | undefined,
+                systemId: systemId as string | undefined,
+                partId: partId as string | undefined,
+                limit: limit ? Number(limit) : 3
+            });
+
+            res.json({ success: true, data: suggestions });
+        } catch (error) {
+            logger.error('Error fetching technician suggestions', { error });
+            res.status(500).json({ success: false, error: 'Failed to fetch technician suggestions' });
+        }
+    }
+);
 
 // ============================================
 // GET single work order
@@ -130,11 +217,12 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 router.get('/:id', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
 
-        const workOrder = await prisma.workOrder.findFirst({
+        const workOrder = await db.workOrder.findFirst({
             where: {
                 id: req.params.id,
-                companyId: user.companyId
+                deletedAt: null
             },
             include: {
                 facility: { select: { id: true, name: true } },
@@ -194,86 +282,22 @@ router.post('/',
             }
 
             const user = req.user!;
-            const {
-                type, priority, title, description,
-                scheduledDate, dueDate, estimatedHours,
-                facilityId, systemId, partId, assignedToId,
-                checklist, notes
-            } = req.body;
+            const db = getTenantPrisma(user.companyId);
+            const workOrder = await createWorkOrder(db, req.body, user);
 
-            // Verify facility belongs to company
-            if (facilityId) {
-                const facility = await prisma.facility.findFirst({
-                    where: { id: facilityId, companyId: user.companyId }
-                });
-                if (!facility) {
-                    res.status(404).json({ success: false, error: 'Facility not found' });
-                    return;
-                }
-            }
-
-            const workOrderNumber = await generateWorkOrderNumber(user.companyId);
-
-            const workOrder = await prisma.workOrder.create({
-                data: {
-                    workOrderNumber,
-                    type: type || 'PLANNED',
-                    priority: priority || 'MEDIUM',
-                    status: 'DRAFT',
-                    title,
-                    description,
-                    scheduledDate: scheduledDate ? new Date(scheduledDate) : null,
-                    dueDate: dueDate ? new Date(dueDate) : null,
-                    estimatedHours: estimatedHours ? parseFloat(estimatedHours) : null,
-                    notes,
-                    facilityId: facilityId || null,
-                    systemId: systemId || null,
-                    partId: partId || null,
-                    assignedToId: assignedToId || null,
-                    createdById: user.id,
-                    companyId: user.companyId,
-                    checklist: checklist && checklist.length > 0 ? {
-                        create: checklist.map((item: { description: string }, idx: number) => ({
-                            description: item.description,
-                            sortOrder: idx + 1,
-                            companyId: user.companyId
-                        }))
-                    } : undefined
-                },
-                include: {
-                    facility: { select: { id: true, name: true } },
-                    system: { select: { id: true, name: true } },
-                    part: { select: { id: true, name: true } },
-                    assignedTo: { select: { id: true, name: true } },
-                    createdBy: { select: { id: true, name: true } },
-                    checklist: { orderBy: { sortOrder: 'asc' } }
-                }
-            });
-
-            // Notify assigned user
-            if (assignedToId && assignedToId !== user.id) {
+            // Check for repeat issues on corrective/emergency orders with a part
+            let repeatIssueAlert = null;
+            if (req.body.partId && ['CORRECTIVE', 'EMERGENCY'].includes(req.body.type)) {
                 try {
-                    await createNotification(
-                        assignedToId,
-                        'WORK_ORDER_ASSIGNED',
-                        'Yeni İş Emri Atandı',
-                        `${workOrder.workOrderNumber} - ${title}`,
-                        {
-                            workOrderId: workOrder.id,
-                            workOrderNumber: workOrder.workOrderNumber,
-                            facilityName: workOrder.facility?.name
-                        },
-                        user.companyId
+                    repeatIssueAlert = await findRepeatIssueAlert(
+                        db, user.companyId, req.body.partId, req.body.title
                     );
-                } catch (e) {
-                    console.error('Failed to send work order notification:', e);
-                }
+                } catch (_e) { /* non-critical, ignore */ }
             }
 
-            res.status(201).json({ success: true, data: workOrder });
+            res.status(201).json({ success: true, data: workOrder, repeatIssueAlert });
         } catch (error) {
-            console.error('Error creating work order:', error);
-            res.status(500).json({ success: false, error: 'Failed to create work order' });
+            handleServiceError(res, error, 'Failed to create work order');
         }
     }
 );
@@ -294,74 +318,11 @@ router.put('/:id',
             }
 
             const user = req.user!;
-            const {
-                type, priority, title, description,
-                scheduledDate, dueDate, estimatedHours,
-                facilityId, systemId, partId, assignedToId, notes
-            } = req.body;
-
-            const existing = await prisma.workOrder.findFirst({
-                where: { id: req.params.id, companyId: user.companyId }
-            });
-
-            if (!existing) {
-                res.status(404).json({ success: false, error: 'Work order not found' });
-                return;
-            }
-
-            if (['COMPLETED', 'CANCELLED'].includes(existing.status)) {
-                res.status(400).json({ success: false, error: 'Cannot edit completed or cancelled work order' });
-                return;
-            }
-
-            const updateData: any = {};
-            if (type !== undefined) updateData.type = type;
-            if (priority !== undefined) updateData.priority = priority;
-            if (title !== undefined) updateData.title = title;
-            if (description !== undefined) updateData.description = description;
-            if (scheduledDate !== undefined) updateData.scheduledDate = scheduledDate ? new Date(scheduledDate) : null;
-            if (dueDate !== undefined) updateData.dueDate = dueDate ? new Date(dueDate) : null;
-            if (estimatedHours !== undefined) updateData.estimatedHours = estimatedHours ? parseFloat(estimatedHours) : null;
-            if (notes !== undefined) updateData.notes = notes;
-            if (facilityId !== undefined) updateData.facilityId = facilityId || null;
-            if (systemId !== undefined) updateData.systemId = systemId || null;
-            if (partId !== undefined) updateData.partId = partId || null;
-
-            // Handle assignee change with notification
-            if (assignedToId !== undefined && assignedToId !== existing.assignedToId) {
-                updateData.assignedToId = assignedToId || null;
-                if (assignedToId && assignedToId !== user.id) {
-                    try {
-                        await createNotification(
-                            assignedToId,
-                            'WORK_ORDER_ASSIGNED',
-                            'İş Emri Size Atandı',
-                            `${existing.workOrderNumber} - ${title || existing.title}`,
-                            { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
-                            user.companyId
-                        );
-                    } catch (e) {
-                        console.error('Failed to send reassignment notification:', e);
-                    }
-                }
-            }
-
-            const updated = await prisma.workOrder.update({
-                where: { id: req.params.id },
-                data: updateData,
-                include: {
-                    facility: { select: { id: true, name: true } },
-                    system: { select: { id: true, name: true } },
-                    part: { select: { id: true, name: true } },
-                    assignedTo: { select: { id: true, name: true } },
-                    createdBy: { select: { id: true, name: true } },
-                    checklist: { orderBy: { sortOrder: 'asc' } }
-                }
-            });
-
+            const db = getTenantPrisma(user.companyId);
+            const updated = await updateWorkOrder(db, req.params.id, req.body, user);
             res.json({ success: true, data: updated });
         } catch (error) {
-            res.status(500).json({ success: false, error: 'Failed to update work order' });
+            handleServiceError(res, error, 'Failed to update work order');
         }
     }
 );
@@ -381,73 +342,12 @@ router.patch('/:id/status',
             }
 
             const user = req.user!;
-            const { status } = req.body;
-
-            const existing = await prisma.workOrder.findFirst({
-                where: { id: req.params.id, companyId: user.companyId },
-                include: { part: true }
-            });
-
-            if (!existing) {
-                res.status(404).json({ success: false, error: 'Work order not found' });
-                return;
-            }
-
-            // Validate status transitions
-            const validTransitions: Record<string, string[]> = {
-                'DRAFT': ['OPEN', 'CANCELLED'],
-                'OPEN': ['IN_PROGRESS', 'CANCELLED'],
-                'IN_PROGRESS': ['COMPLETED', 'OPEN', 'CANCELLED'],
-                'COMPLETED': [],
-                'CANCELLED': ['DRAFT']
-            };
-
-            if (!validTransitions[existing.status]?.includes(status)) {
-                res.status(400).json({
-                    success: false,
-                    error: `Cannot transition from ${existing.status} to ${status}`
-                });
-                return;
-            }
-
-            const updateData: any = { status };
-
-            if (status === 'COMPLETED') {
-                updateData.completedDate = new Date();
-                updateData.completedById = user.id;
-            }
-
-            const updated = await prisma.workOrder.update({
-                where: { id: req.params.id },
-                data: updateData,
-                include: {
-                    facility: { select: { id: true, name: true } },
-                    part: { select: { id: true, name: true } },
-                    assignedTo: { select: { id: true, name: true } },
-                    createdBy: { select: { id: true, name: true } },
-                    checklist: { orderBy: { sortOrder: 'asc' } }
-                }
-            });
-
-            // Notify creator when completed by someone else
-            if (status === 'COMPLETED' && existing.createdById !== user.id) {
-                try {
-                    await createNotification(
-                        existing.createdById,
-                        'WORK_ORDER_COMPLETED',
-                        'İş Emri Tamamlandı',
-                        `${existing.workOrderNumber} - ${existing.title}`,
-                        { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
-                        user.companyId
-                    );
-                } catch (e) {
-                    console.error('Failed to send completion notification:', e);
-                }
-            }
-
+            const db = getTenantPrisma(user.companyId);
+            const { status, version } = req.body;
+            const updated = await changeWorkOrderStatus(db, req.params.id, status, version || 0, user);
             res.json({ success: true, data: updated });
         } catch (error) {
-            res.status(500).json({ success: false, error: 'Failed to update work order status' });
+            handleServiceError(res, error, 'Failed to update work order status');
         }
     }
 );
@@ -457,86 +357,15 @@ router.patch('/:id/status',
 // ============================================
 router.post('/:id/complete',
     authenticate,
+    validateWorkOrderComplete,
     async (req: Request, res: Response) => {
         try {
             const user = req.user!;
-            const { workDescription, actualHours, notes } = req.body;
-
-            const existing = await prisma.workOrder.findFirst({
-                where: { id: req.params.id, companyId: user.companyId },
-                include: { part: true, checklist: true }
-            });
-
-            if (!existing) {
-                res.status(404).json({ success: false, error: 'Work order not found' });
-                return;
-            }
-
-            if (existing.status !== 'IN_PROGRESS') {
-                res.status(400).json({ success: false, error: 'Work order must be IN_PROGRESS to complete' });
-                return;
-            }
-
-            // Create maintenance record if part is linked
-            let maintenanceRecordId: string | null = null;
-
-            if (existing.partId) {
-                const record = await prisma.maintenanceRecord.create({
-                    data: {
-                        partId: existing.partId,
-                        performedDate: new Date(),
-                        workDescription: workDescription || existing.title,
-                        notes: notes || existing.description,
-                        performedById: user.id,
-                        status: 'PENDING',
-                        companyId: user.companyId
-                    }
-                });
-                maintenanceRecordId = record.id;
-            }
-
-            // Update work order
-            const updated = await prisma.workOrder.update({
-                where: { id: req.params.id },
-                data: {
-                    status: 'COMPLETED',
-                    completedDate: new Date(),
-                    completedById: user.id,
-                    actualHours: actualHours ? parseFloat(actualHours) : null,
-                    notes: notes || existing.notes,
-                    maintenanceRecordId
-                },
-                include: {
-                    facility: { select: { id: true, name: true } },
-                    system: { select: { id: true, name: true } },
-                    part: { select: { id: true, name: true } },
-                    assignedTo: { select: { id: true, name: true } },
-                    createdBy: { select: { id: true, name: true } },
-                    maintenanceRecord: true,
-                    checklist: { orderBy: { sortOrder: 'asc' } }
-                }
-            });
-
-            // Notify creator
-            if (existing.createdById !== user.id) {
-                try {
-                    await createNotification(
-                        existing.createdById,
-                        'WORK_ORDER_COMPLETED',
-                        'İş Emri Tamamlandı',
-                        `${existing.workOrderNumber} - ${existing.title}`,
-                        { workOrderId: existing.id },
-                        user.companyId
-                    );
-                } catch (e) {
-                    console.error('Failed to send completion notification:', e);
-                }
-            }
-
+            const db = getTenantPrisma(user.companyId);
+            const updated = await completeWorkOrder(db, req.params.id, req.body, user);
             res.json({ success: true, data: updated });
         } catch (error) {
-            console.error('Error completing work order:', error);
-            res.status(500).json({ success: false, error: 'Failed to complete work order' });
+            handleServiceError(res, error, 'Failed to complete work order');
         }
     }
 );
@@ -547,56 +376,57 @@ router.post('/:id/complete',
 router.patch('/:id/assign',
     authenticate,
     hasPermission('WORK_ORDER_MANAGE'),
+    validateWorkOrderAssign,
     async (req: Request, res: Response) => {
         try {
             const user = req.user!;
-            const { assignedToId } = req.body;
+            const db = getTenantPrisma(user.companyId);
+            const { assignedToId, version } = req.body;
+            const updated = await assignWorkOrder(db, req.params.id, assignedToId, version || 0, user);
+            res.json({ success: true, data: updated });
+        } catch (error) {
+            handleServiceError(res, error, 'Failed to assign work order');
+        }
+    }
+);
 
-            const existing = await prisma.workOrder.findFirst({
-                where: { id: req.params.id, companyId: user.companyId }
+// ============================================
+// SET/CLEAR waiting reason
+// ============================================
+router.patch('/:id/waiting-reason',
+    authenticate,
+    validateWaitingReason,
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
+            const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
+
+            // Check permission: assignee or manager
+            const workOrder = await db.workOrder.findFirst({
+                where: { id: req.params.id, deletedAt: null }
             });
-
-            if (!existing) {
+            if (!workOrder) {
                 res.status(404).json({ success: false, error: 'Work order not found' });
                 return;
             }
 
-            if (['COMPLETED', 'CANCELLED'].includes(existing.status)) {
-                res.status(400).json({ success: false, error: 'Cannot assign completed or cancelled work order' });
+            const isAssignee = workOrder.assignedToId === user.id;
+            const isAdmin = user.role === UserRole.SYSTEM_ADMIN;
+            if (!isAssignee && !isAdmin) {
+                res.status(403).json({ success: false, error: 'Only assignee or admin can set waiting reason' });
                 return;
             }
 
-            const updated = await prisma.workOrder.update({
-                where: { id: req.params.id },
-                data: {
-                    assignedToId: assignedToId || null,
-                    status: assignedToId && existing.status === 'DRAFT' ? 'OPEN' : existing.status
-                },
-                include: {
-                    facility: { select: { id: true, name: true } },
-                    assignedTo: { select: { id: true, name: true } },
-                    createdBy: { select: { id: true, name: true } }
-                }
-            });
-
-            if (assignedToId && assignedToId !== user.id) {
-                try {
-                    await createNotification(
-                        assignedToId,
-                        'WORK_ORDER_ASSIGNED',
-                        'İş Emri Size Atandı',
-                        `${existing.workOrderNumber} - ${existing.title}`,
-                        { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
-                        user.companyId
-                    );
-                } catch (e) {
-                    console.error('Failed to send assignment notification:', e);
-                }
-            }
-
+            const updated = await updateWaitingReason(db, req.params.id, req.body, user);
             res.json({ success: true, data: updated });
         } catch (error) {
-            res.status(500).json({ success: false, error: 'Failed to assign work order' });
+            handleServiceError(res, error, 'Failed to update waiting reason');
         }
     }
 );
@@ -616,10 +446,11 @@ router.post('/:id/checklist',
             }
 
             const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
             const { description } = req.body;
 
-            const workOrder = await prisma.workOrder.findFirst({
-                where: { id: req.params.id, companyId: user.companyId }
+            const workOrder = await db.workOrder.findFirst({
+                where: { id: req.params.id, deletedAt: null }
             });
 
             if (!workOrder) {
@@ -628,13 +459,13 @@ router.post('/:id/checklist',
             }
 
             // Get max sort order
-            const maxSort = await prisma.workOrderChecklist.findFirst({
+            const maxSort = await db.workOrderChecklist.findFirst({
                 where: { workOrderId: req.params.id },
                 orderBy: { sortOrder: 'desc' },
                 select: { sortOrder: true }
             });
 
-            const item = await prisma.workOrderChecklist.create({
+            const item = await db.workOrderChecklist.create({
                 data: {
                     description,
                     sortOrder: (maxSort?.sortOrder || 0) + 1,
@@ -658,9 +489,10 @@ router.patch('/:id/checklist/:checklistId',
     async (req: Request, res: Response) => {
         try {
             const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
 
-            const workOrder = await prisma.workOrder.findFirst({
-                where: { id: req.params.id, companyId: user.companyId }
+            const workOrder = await db.workOrder.findFirst({
+                where: { id: req.params.id, deletedAt: null }
             });
 
             if (!workOrder) {
@@ -668,7 +500,7 @@ router.patch('/:id/checklist/:checklistId',
                 return;
             }
 
-            const item = await prisma.workOrderChecklist.findFirst({
+            const item = await db.workOrderChecklist.findFirst({
                 where: { id: req.params.checklistId, workOrderId: req.params.id }
             });
 
@@ -677,7 +509,7 @@ router.patch('/:id/checklist/:checklistId',
                 return;
             }
 
-            const updated = await prisma.workOrderChecklist.update({
+            const updated = await db.workOrderChecklist.update({
                 where: { id: req.params.checklistId },
                 data: {
                     isCompleted: !item.isCompleted,
@@ -704,9 +536,10 @@ router.delete('/:id/checklist/:checklistId',
     async (req: Request, res: Response) => {
         try {
             const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
 
-            const workOrder = await prisma.workOrder.findFirst({
-                where: { id: req.params.id, companyId: user.companyId }
+            const workOrder = await db.workOrder.findFirst({
+                where: { id: req.params.id, deletedAt: null }
             });
 
             if (!workOrder) {
@@ -714,7 +547,7 @@ router.delete('/:id/checklist/:checklistId',
                 return;
             }
 
-            await prisma.workOrderChecklist.delete({
+            await db.workOrderChecklist.delete({
                 where: { id: req.params.checklistId }
             });
 
@@ -734,9 +567,10 @@ router.delete('/:id',
     async (req: Request, res: Response) => {
         try {
             const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
 
-            const workOrder = await prisma.workOrder.findFirst({
-                where: { id: req.params.id, companyId: user.companyId }
+            const workOrder = await db.workOrder.findFirst({
+                where: { id: req.params.id, deletedAt: null }
             });
 
             if (!workOrder) {
@@ -750,11 +584,14 @@ router.delete('/:id',
             }
 
             // Delete checklist items first (cascade should handle, but being explicit)
-            await prisma.workOrderChecklist.deleteMany({
+            await db.workOrderChecklist.deleteMany({
                 where: { workOrderId: req.params.id }
             });
 
-            await prisma.workOrder.delete({ where: { id: req.params.id } });
+            await db.workOrder.update({
+                where: { id: req.params.id },
+                data: { deletedAt: new Date() }
+            });
             res.json({ success: true, message: 'Work order deleted' });
         } catch (error) {
             res.status(500).json({ success: false, error: 'Failed to delete work order' });
@@ -768,31 +605,9 @@ router.delete('/:id',
 router.get('/stats/summary', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-
-        const [draft, open, inProgress, completed, overdue] = await Promise.all([
-            prisma.workOrder.count({ where: { companyId: user.companyId, status: 'DRAFT' } }),
-            prisma.workOrder.count({ where: { companyId: user.companyId, status: 'OPEN' } }),
-            prisma.workOrder.count({ where: { companyId: user.companyId, status: 'IN_PROGRESS' } }),
-            prisma.workOrder.count({
-                where: {
-                    companyId: user.companyId,
-                    status: 'COMPLETED',
-                    completedDate: { gte: new Date(new Date().setDate(new Date().getDate() - 30)) }
-                }
-            }),
-            prisma.workOrder.count({
-                where: {
-                    companyId: user.companyId,
-                    status: { in: ['OPEN', 'IN_PROGRESS'] },
-                    dueDate: { lt: new Date() }
-                }
-            })
-        ]);
-
-        res.json({
-            success: true,
-            data: { draft, open, inProgress, completed, overdue }
-        });
+        const db = getTenantPrisma(user.companyId);
+        const stats = await getWorkOrderStats(db);
+        res.json({ success: true, data: stats });
     } catch (error) {
         res.status(500).json({ success: false, error: 'Failed to fetch work order stats' });
     }

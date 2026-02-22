@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useEffect } from 'react';
 import { useAuthStore, isAdmin } from './store/authStore';
 import { useNetworkStore } from './store/networkStore';
+import ErrorBoundary from './components/ErrorBoundary';
 
 // Pages
 import Login from './pages/Login';
@@ -18,6 +19,17 @@ import SettingsPage from './pages/Settings';
 import Manuals from './pages/Manuals';
 import WorkOrders from './pages/WorkOrders';
 import WorkOrderDetail from './pages/WorkOrderDetail';
+import Certificates from './pages/Certificates';
+import Surveys from './pages/Surveys';
+import FleetDashboard from './pages/FleetDashboard';
+import Compliance from './pages/Compliance';
+import Register from './pages/Register';
+import Onboarding from './pages/Onboarding';
+import Pricing from './pages/Pricing';
+import EmailVerification from './pages/EmailVerification';
+import ForgotPassword from './pages/ForgotPassword';
+import ResetPassword from './pages/ResetPassword';
+import DeviceManagement from './pages/DeviceManagement';
 import Layout from './components/Layout';
 
 // Admin Pages
@@ -27,12 +39,13 @@ import AdminDashboard from './pages/admin/AdminDashboard';
 import TenantList from './pages/admin/TenantList';
 import TenantCreate from './pages/admin/TenantCreate';
 import TenantDetail from './pages/admin/TenantDetail';
+import NotFound from './pages/NotFound';
 
 // Page transition wrapper
 const pageTransition = {
     initial: { opacity: 0, y: 10 },
-    animate: { opacity: 1, y: 0, transition: { duration: 0.25, ease: [0.25, 0.46, 0.45, 0.94] as const } },
-    exit: { opacity: 0, y: -6, transition: { duration: 0.15, ease: [0.25, 0.46, 0.45, 0.94] as const } },
+    animate: { opacity: 1, y: 0, transition: { duration: 0.22, ease: [0.4, 0, 0.2, 1] as const } },
+    exit: { opacity: 0, y: -6, transition: { duration: 0.18, ease: [0.4, 0, 0.2, 1] as const } },
 };
 
 function AnimatedPage({ children }: { children: React.ReactNode }) {
@@ -77,6 +90,13 @@ function AnimatedRoutes() {
         <AnimatePresence mode="wait">
             <Routes location={location} key={location.pathname}>
                 <Route path="/login" element={<AnimatedPage><Login /></AnimatedPage>} />
+                <Route path="/register" element={<AnimatedPage><Register /></AnimatedPage>} />
+                <Route path="/verify-email" element={<AnimatedPage><EmailVerification /></AnimatedPage>} />
+                <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
+                <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
+                <Route path="/onboarding" element={
+                    <ProtectedRoute><AnimatedPage><Onboarding /></AnimatedPage></ProtectedRoute>
+                } />
 
                 <Route
                     path="/"
@@ -87,20 +107,24 @@ function AnimatedRoutes() {
                     }
                 >
                     <Route index element={<AnimatedPage><Dashboard /></AnimatedPage>} />
+                    <Route path="fleet" element={<AnimatedPage><FleetDashboard /></AnimatedPage>} />
                     <Route path="facilities" element={<AnimatedPage><Facilities /></AnimatedPage>} />
                     <Route path="facilities/:id" element={<AnimatedPage><FacilityDetail /></AnimatedPage>} />
                     <Route path="work-orders" element={<AnimatedPage><WorkOrders /></AnimatedPage>} />
                     <Route path="work-orders/:id" element={<AnimatedPage><WorkOrderDetail /></AnimatedPage>} />
                     <Route path="maintenance" element={<AnimatedPage><Maintenance /></AnimatedPage>} />
+                    <Route path="certificates" element={<AnimatedPage><Certificates /></AnimatedPage>} />
+                    <Route path="surveys" element={<AnimatedPage><Surveys /></AnimatedPage>} />
+                    <Route path="compliance" element={<AnimatedPage><Compliance /></AnimatedPage>} />
                     <Route path="inventory" element={<AnimatedPage><Inventory /></AnimatedPage>} />
                     <Route path="suppliers" element={<AnimatedPage><Suppliers /></AnimatedPage>} />
                     <Route path="manuals" element={<AnimatedPage><Manuals /></AnimatedPage>} />
                     <Route path="personnel" element={<AdminRoute><AnimatedPage><Personnel /></AnimatedPage></AdminRoute>} />
                     <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
                     <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
+                    <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
+                    <Route path="pricing" element={<AnimatedPage><Pricing /></AnimatedPage>} />
                 </Route>
-
-                <Route path="*" element={<Navigate to="/" replace />} />
 
                 {/* Admin routes */}
                 <Route path="/admin/login" element={<AnimatedPage><AdminLogin /></AnimatedPage>} />
@@ -110,6 +134,9 @@ function AnimatedRoutes() {
                     <Route path="tenants/new" element={<TenantCreate />} />
                     <Route path="tenants/:id" element={<TenantDetail />} />
                 </Route>
+
+                {/* 404 catch-all — must be last */}
+                <Route path="*" element={<AnimatedPage><NotFound /></AnimatedPage>} />
             </Routes>
         </AnimatePresence>
     );
@@ -121,9 +148,11 @@ function App() {
     }, []);
 
     return (
-        <BrowserRouter>
-            <AnimatedRoutes />
-        </BrowserRouter>
+        <ErrorBoundary>
+            <BrowserRouter>
+                <AnimatedRoutes />
+            </BrowserRouter>
+        </ErrorBoundary>
     );
 }
 

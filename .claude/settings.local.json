@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run lint)",
+      "Bash(npm run build)",
+      "Bash(npm install:*)",
+      "Bash(powershell -Command \"irm https://storage.googleapis.com/anthropic-artifacts/claude-code/install.ps1 | iex\")",
+      "Bash(winget search:*)",
+      "Bash(winget install:*)",
+      "Bash(npx prisma migrate dev:*)",
+      "Bash(npx prisma migrate deploy:*)",
+      "Bash(npx prisma migrate resolve:*)",
+      "Bash(npx prisma db execute:*)",
+      "Bash(npx prisma generate:*)",
+      "Bash(npx tsc:*)"
+    ]
+  }
+}

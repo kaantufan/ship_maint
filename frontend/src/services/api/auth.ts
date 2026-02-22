@@ -1,0 +1,58 @@
+import api from '../client';
+
+export const authAPI = {
+    login: async (identifier: string, password: string) => {
+        const { data } = await api.post('/auth/login', { identifier, password });
+        return data;
+    },
+    refresh: async (refreshToken?: string) => {
+        const { data } = await api.post('/auth/refresh', { refreshToken });
+        return data;
+    },
+    logout: async () => {
+        try {
+            await api.post('/auth/logout');
+        } catch {
+            // Ignore errors on logout
+        }
+    },
+    logoutAll: async () => {
+        const { data } = await api.post('/auth/logout-all');
+        return data;
+    },
+    me: async () => {
+        const { data } = await api.get('/auth/me');
+        return data;
+    },
+    getMyMaintenance: async (params?: Record<string, any>) => {
+        const stringParams = params ? Object.fromEntries(
+            Object.entries(params).map(([k, v]) => [k, String(v)])
+        ) : undefined;
+        const { data } = await api.get('/auth/my-maintenance', { params: stringParams });
+        return data;
+    },
+    changePassword: async (currentPassword: string, newPassword: string) => {
+        const { data } = await api.post('/auth/change-password', { currentPassword, newPassword });
+        return data;
+    },
+    branding: async () => {
+        const { data } = await api.get('/auth/branding');
+        return data;
+    },
+    updateTerminology: async (terminology: Record<string, string>) => {
+        const { data } = await api.put('/auth/terminology', terminology);
+        return data;
+    },
+    verifyEmail: async (token: string) => {
+        const { data } = await api.post('/auth/verify-email', { token });
+        return data;
+    },
+    forgotPassword: async (email: string) => {
+        const { data } = await api.post('/auth/forgot-password', { email });
+        return data;
+    },
+    resetPassword: async (token: string, newPassword: string) => {
+        const { data } = await api.post('/auth/reset-password', { token, newPassword });
+        return data;
+    }
+};

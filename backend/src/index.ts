@@ -1,18 +1,27 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
-import cron from 'node-cron';
 import path from 'path';
+import crypto from 'crypto';
 import { config, validateConfig } from './config';
 import { prisma } from './config/database';
+import logger from './config/logger';
+import { initSentry, flushSentry } from './config/sentry';
+import { initJobQueue, stopJobQueue } from './services/jobQueue';
 import routes from './routes';
-import { errorHandler, notFoundHandler, resolveTenant } from './middleware';
+import { errorHandler, notFoundHandler, resolveTenant, auditMiddleware, sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './middleware';
+import { normalizeErrorResponse } from './middleware/errorFormat';
 import { checkMaintenanceNotifications } from './utils/notifications';
 import { generatePlannedWorkOrders } from './utils/workOrderScheduler';
+import { getStorageService, LocalStorageService } from './services/storageService';
 
 // Validate configuration
 validateConfig();
+
+// Initialize Sentry BEFORE anything else
+initSentry();
 
 const app = express();
 
@@ -38,7 +47,8 @@ const generalLimiter = rateLimit({
     message: { success: false, error: 'Too many requests, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: tenantKeyGenerator
+    keyGenerator: tenantKeyGenerator,
+    validate: false,
 });
 
 const authLimiter = rateLimit({
@@ -47,7 +57,8 @@ const authLimiter = rateLimit({
     message: { success: false, error: 'Too many login attempts, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: tenantKeyGenerator
+    keyGenerator: tenantKeyGenerator,
+    validate: false,
 });
 
 // CORS — dynamically allow tenant subdomains + custom domains
@@ -88,20 +99,61 @@ app.use(cors(corsOptions));
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
+app.use(cookieParser());
+
+// Input sanitization — after body parsers, before any route handling
+app.use(enforceJsonContentType);
+app.use(validatePayloadStructure);
+app.use(sanitizeInput);
+
+// Normalize all error responses to { success: false, error: { code, message } }
+app.use(normalizeErrorResponse);
+
+// Request ID for log correlation
+app.use((req, res, next) => {
+    (req as any).requestId = crypto.randomUUID();
+    res.setHeader('X-Request-ID', (req as any).requestId);
+    next();
+});
 
 // Tenant resolution BEFORE rate limiting so tenantId is available for key generator
 app.use(resolveTenant);
+
+// Audit middleware — logs all mutating requests
+app.use(auditMiddleware);
 
 // Rate limiters (per-tenant scoped)
 app.use('/api', generalLimiter);
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/admin/login', authLimiter);
 
-// Static files for uploads
-const uploadPath = path.isAbsolute(config.uploadDir)
-    ? config.uploadDir
-    : path.join(__dirname, '..', config.uploadDir);
-app.use('/uploads', express.static(uploadPath));
+// Signed URL file download for local storage (dev mode)
+// In production with S3, files are served via pre-signed S3 URLs
+app.get('/api/files/download', (req, res) => {
+    const { key, expires, sig } = req.query;
+    if (!key || !expires || !sig) {
+        res.status(400).json({ success: false, error: 'Missing parameters' });
+        return;
+    }
+
+    const storage = getStorageService();
+    if (storage instanceof LocalStorageService) {
+        const filePath = storage.verifyAndGetPath(
+            key as string,
+            expires as string,
+            sig as string
+        );
+
+        if (!filePath) {
+            res.status(403).json({ success: false, error: 'Invalid or expired download link' });
+            return;
+        }
+
+        res.sendFile(filePath);
+    } else {
+        res.status(400).json({ success: false, error: 'Direct download not available for this storage backend' });
+    }
+});
 
 // API routes
 app.use('/api', routes);
@@ -124,52 +176,34 @@ const startServer = async () => {
     try {
         // Test database connection
         await prisma.$connect();
-        console.log('✅ Database connected');
+        logger.info('Database connected');
 
         app.listen(config.port, () => {
-            console.log(`🚀 Server running on port ${config.port}`);
-            console.log(`📝 Environment: ${config.nodeEnv}`);
+            logger.info(`Server running on port ${config.port}`, { env: config.nodeEnv });
             if (config.appDomain) {
-                console.log(`🌐 Domain: ${config.appDomain}`);
+                logger.info(`Domain: ${config.appDomain}`);
             }
         });
 
-        // Check maintenance notifications on startup
+        // Run initial checks on startup (fire-and-forget)
         try {
             await checkMaintenanceNotifications();
         } catch (err) {
-            console.error('⚠️ Notification check failed:', err);
+            logger.warn('Notification check failed on startup', { error: err });
         }
 
-        // Generate planned work orders on startup
         try {
             await generatePlannedWorkOrders();
         } catch (err) {
-            console.error('⚠️ Work order generation failed:', err);
+            logger.warn('Work order generation failed on startup', { error: err });
         }
 
-        // Cron: Check maintenance notifications every 6 hours
-        cron.schedule('0 */6 * * *', async () => {
-            try {
-                console.log('🔔 Running scheduled maintenance notification check...');
-                await checkMaintenanceNotifications();
-            } catch (err) {
-                console.error('⚠️ Periodic notification check failed:', err);
-            }
-        });
-
-        // Cron: Generate planned work orders daily at 06:00
-        cron.schedule('0 6 * * *', async () => {
-            try {
-                console.log('🔧 Running scheduled work order generation...');
-                await generatePlannedWorkOrders();
-            } catch (err) {
-                console.error('⚠️ Work order generation failed:', err);
-            }
-        });
+        // Initialize pg-boss job queue for recurring background jobs
+        // Replaces node-cron with persistent, reliable job scheduling
+        await initJobQueue();
 
     } catch (error) {
-        console.error('❌ Failed to start server:', error);
+        logger.error('Failed to start server', { error });
         process.exit(1);
     }
 };
@@ -178,13 +212,17 @@ startServer();
 
 // Graceful shutdown
 process.on('SIGTERM', async () => {
-    console.log('SIGTERM received, shutting down...');
+    logger.info('SIGTERM received, shutting down...');
+    await stopJobQueue();
+    await flushSentry();
     await prisma.$disconnect();
     process.exit(0);
 });
 
 process.on('SIGINT', async () => {
-    console.log('SIGINT received, shutting down...');
+    logger.info('SIGINT received, shutting down...');
+    await stopJobQueue();
+    await flushSentry();
     await prisma.$disconnect();
     process.exit(0);
 });

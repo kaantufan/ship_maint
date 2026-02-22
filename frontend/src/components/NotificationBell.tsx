@@ -1,197 +1,284 @@
 import { useState, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { notificationsAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
 import { Bell, Check, CheckCheck, Trash2, AlertTriangle, Clock, CheckCircle, XCircle, Info } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
-import { motion, AnimatePresence } from 'framer-motion';
+
+type NotificationFilter = 'ALL' | 'UNREAD' | 'CRITICAL';
+
+const CRITICAL_TYPES = new Set([
+    'MAINTENANCE_OVERDUE',
+    'RUNNING_HOURS_OVERDUE',
+    'WORK_ORDER_OVERDUE',
+    'CERTIFICATE_EXPIRED',
+    'SURVEY_OVERDUE'
+]);
 
 const NOTIFICATION_ICONS: Record<string, typeof Bell> = {
     MAINTENANCE_DUE: Clock,
     MAINTENANCE_OVERDUE: AlertTriangle,
     MAINTENANCE_APPROVED: CheckCircle,
     MAINTENANCE_REJECTED: XCircle,
+    RUNNING_HOURS_DUE: Clock,
+    RUNNING_HOURS_OVERDUE: AlertTriangle,
+    WORK_ORDER_ASSIGNED: Clock,
+    WORK_ORDER_COMPLETED: CheckCircle,
+    WORK_ORDER_OVERDUE: AlertTriangle,
     SYSTEM_ALERT: Info
 };
 
-const NOTIFICATION_COLORS: Record<string, string> = {
-    MAINTENANCE_DUE: 'text-amber-500 bg-stone-100 dark:bg-zinc-700/40',
-    MAINTENANCE_OVERDUE: 'text-red-500 bg-stone-100 dark:bg-zinc-700/40',
-    MAINTENANCE_APPROVED: 'text-green-500 bg-stone-100 dark:bg-zinc-700/40',
-    MAINTENANCE_REJECTED: 'text-red-500 bg-stone-100 dark:bg-zinc-700/40',
-    SYSTEM_ALERT: 'text-blue-500 bg-stone-100 dark:bg-zinc-700/40'
+/* Severity: icon color + left-bar color */
+const SEVERITY: Record<string, { icon: string; bar: string; dot: string }> = {
+    MAINTENANCE_DUE:        { icon: 'text-n-warn',  bar: 'bg-n-warn',  dot: 'bg-n-warn' },
+    MAINTENANCE_OVERDUE:    { icon: 'text-n-crit',  bar: 'bg-n-crit',  dot: 'bg-n-crit' },
+    MAINTENANCE_APPROVED:   { icon: 'text-n-ok',    bar: 'bg-n-ok',    dot: 'bg-n-ok' },
+    MAINTENANCE_REJECTED:   { icon: 'text-n-crit',  bar: 'bg-n-crit',  dot: 'bg-n-crit' },
+    RUNNING_HOURS_DUE:      { icon: 'text-n-warn',  bar: 'bg-n-warn',  dot: 'bg-n-warn' },
+    RUNNING_HOURS_OVERDUE:  { icon: 'text-n-crit',  bar: 'bg-n-crit',  dot: 'bg-n-crit' },
+    WORK_ORDER_ASSIGNED:    { icon: 'text-n-accent', bar: 'bg-n-accent', dot: 'bg-n-accent' },
+    WORK_ORDER_COMPLETED:   { icon: 'text-n-ok',    bar: 'bg-n-ok',    dot: 'bg-n-ok' },
+    WORK_ORDER_OVERDUE:     { icon: 'text-n-crit',  bar: 'bg-n-crit',  dot: 'bg-n-crit' },
+    SYSTEM_ALERT:           { icon: 'text-n-accent', bar: 'bg-n-accent', dot: 'bg-n-accent' },
 };
+const DEFAULT_SEVERITY = { icon: 'text-n-muted', bar: 'bg-n-muted', dot: 'bg-n-muted' };
 
 export default function NotificationBell() {
     const [isOpen, setIsOpen] = useState(false);
+    const [filter, setFilter] = useState<NotificationFilter>('ALL');
     const dropdownRef = useRef<HTMLDivElement>(null);
     const queryClient = useQueryClient();
 
-    // Queries
     const { data: unreadData } = useQuery({
-        queryKey: ['notifications-unread-count'],
+        queryKey: queryKeys.notifications.unreadCount(),
         queryFn: () => notificationsAPI.getUnreadCount(),
-        refetchInterval: 30000 // Check every 30 seconds
+        refetchInterval: 30000
     });
 
     const { data: notificationsData, isLoading } = useQuery({
-        queryKey: ['notifications'],
-        queryFn: () => notificationsAPI.getAll({ limit: 15 }),
-        enabled: isOpen, // Only fetch when dropdown is open
+        queryKey: queryKeys.notifications.all(filter),
+        queryFn: () => notificationsAPI.getAll({
+            limit: filter === 'CRITICAL' ? 50 : 15,
+            unreadOnly: filter === 'UNREAD' ? 'true' : undefined
+        }),
+        enabled: isOpen,
         refetchInterval: isOpen ? 15000 : false
     });
 
-    // Mutations
     const markReadMutation = useMutation({
         mutationFn: (id: string) => notificationsAPI.markAsRead(id),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['notifications'] });
-            queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+            queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all() });
+            queryClient.invalidateQueries({ queryKey: queryKeys.notifications.unreadCount() });
         }
     });
 
     const markAllReadMutation = useMutation({
         mutationFn: () => notificationsAPI.markAllRead(),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['notifications'] });
-            queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+            queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all() });
+            queryClient.invalidateQueries({ queryKey: queryKeys.notifications.unreadCount() });
         }
     });
 
     const deleteMutation = useMutation({
         mutationFn: (id: string) => notificationsAPI.delete(id),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['notifications'] });
-            queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+            queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all() });
+            queryClient.invalidateQueries({ queryKey: queryKeys.notifications.unreadCount() });
         }
     });
 
-    // Close dropdown on outside click
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
             if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
                 setIsOpen(false);
             }
         };
-        if (isOpen) {
-            document.addEventListener('mousedown', handleClickOutside);
-        }
+        if (isOpen) document.addEventListener('mousedown', handleClickOutside);
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, [isOpen]);
 
     const unreadCount = unreadData?.data?.count || 0;
-    const notifications = notificationsData?.data || [];
+    const rawNotifications = notificationsData?.data || [];
+    const notifications = filter === 'CRITICAL'
+        ? rawNotifications.filter((item: any) => CRITICAL_TYPES.has(item.type))
+        : rawNotifications;
 
     return (
         <div className="relative" ref={dropdownRef}>
-            {/* Bell Button */}
+            {/* Bell button */}
             <button
                 onClick={() => setIsOpen(!isOpen)}
-                className="relative p-2 text-stone-500 hover:text-zinc-800 dark:hover:text-stone-200 hover:bg-stone-100/80 dark:hover:bg-zinc-700/50 rounded-lg transition-all duration-200"
+                className="relative p-2 text-n-muted hover:text-n-text-sub hover:bg-n-panel-alt rounded-lg transition-colors duration-200"
             >
                 <Bell className="w-5 h-5" />
                 {unreadCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 w-5 h-5 bg-accent-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center shadow-sm animate-pulse">
+                    <span className="absolute -top-0.5 -right-0.5 w-4.5 h-4.5 min-w-[18px] min-h-[18px] bg-n-crit text-white text-[9px] font-bold rounded-full flex items-center justify-center shadow-sm">
                         {unreadCount > 9 ? '9+' : unreadCount}
                     </span>
                 )}
             </button>
 
-            {/* Dropdown */}
-            <AnimatePresence>
-                {isOpen && (
-                    <motion.div
-                        initial={{ opacity: 0, y: 8, scale: 0.96 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: 8, scale: 0.96 }}
-                        transition={{ duration: 0.15 }}
-                        className="absolute right-0 mt-2 w-96 max-h-[480px] bg-white dark:bg-zinc-800 rounded-lg shadow-elevated border border-stone-200 dark:border-zinc-700 overflow-hidden z-50"
-                    >
-                        {/* Header */}
-                        <div className="flex items-center justify-between px-4 py-3 border-b border-stone-100 dark:border-zinc-700">
-                            <h3 className="font-semibold text-stone-900 dark:text-white text-sm">
-                                Bildirimler
-                                {unreadCount > 0 && (
-                                    <span className="ml-2 text-xs bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 px-2 py-0.5 rounded-full">
-                                        {unreadCount} yeni
-                                    </span>
-                                )}
-                            </h3>
+            {isOpen && (
+                <div
+                    className="absolute right-0 mt-2 w-[400px] max-h-[500px] rounded-xl overflow-hidden z-50 animate-slide-up flex flex-col"
+                    style={{
+                        background: 'rgb(var(--n-panel) / 0.98)',
+                        backdropFilter: 'blur(20px)',
+                        boxShadow: 'var(--n-shadow-dropdown)',
+                        border: '1px solid rgba(230,238,245,0.08)',
+                    }}
+                >
+                    {/* ── Panel Header ── */}
+                    <div className="flex items-center justify-between px-4 py-3.5 flex-shrink-0"
+                         style={{ borderBottom: '1px solid rgba(230,238,245,0.06)' }}>
+                        <div className="flex items-center gap-2.5">
+                            <h3 className="font-semibold text-n-text text-sm tracking-tight">Notifications</h3>
                             {unreadCount > 0 && (
-                                <button
-                                    onClick={() => markAllReadMutation.mutate()}
-                                    className="text-xs text-primary-700 hover:text-primary-700 font-medium flex items-center gap-1"
-                                >
-                                    <CheckCheck className="w-3.5 h-3.5" />
-                                    Tümünü okundu işaretle
-                                </button>
+                                <span className="text-[11px] bg-n-crit/15 text-n-crit px-2 py-0.5 rounded-full font-semibold leading-none">
+                                    {unreadCount}
+                                </span>
                             )}
                         </div>
+                        {unreadCount > 0 && (
+                            <button
+                                onClick={() => markAllReadMutation.mutate()}
+                                className="flex items-center gap-1.5 text-xs text-n-muted hover:text-n-text-sub font-medium transition-colors duration-200 px-2 py-1 rounded-lg hover:bg-n-panel-alt"
+                            >
+                                <CheckCheck className="w-3.5 h-3.5" />
+                                Mark all read
+                            </button>
+                        )}
+                    </div>
 
-                        {/* Notification List */}
-                        <div className="overflow-y-auto max-h-[380px] divide-y divide-stone-100 dark:divide-zinc-700/50">
-                            {isLoading ? (
-                                <div className="p-8 text-center text-sm text-stone-400">
-                                    Yükleniyor...
-                                </div>
-                            ) : notifications.length === 0 ? (
-                                <div className="p-8 text-center">
-                                    <Bell className="w-8 h-8 mx-auto text-stone-300 mb-2" />
-                                    <p className="text-sm text-stone-400">Bildirim yok</p>
-                                </div>
-                            ) : (
-                                notifications.map((notif: any) => {
-                                    const IconComponent = NOTIFICATION_ICONS[notif.type] || Bell;
-                                    const colorClass = NOTIFICATION_COLORS[notif.type] || 'text-stone-500 bg-stone-50';
+                    {/* ── Pill Tabs ── */}
+                    <div className="flex items-center gap-1.5 px-4 py-2.5 flex-shrink-0"
+                         style={{ borderBottom: '1px solid rgba(230,238,245,0.05)' }}>
+                        <PillTab active={filter === 'ALL'} label="All" onClick={() => setFilter('ALL')} />
+                        <PillTab active={filter === 'UNREAD'} label="Unread" badge={unreadCount > 0 ? unreadCount : undefined} onClick={() => setFilter('UNREAD')} />
+                        <PillTab active={filter === 'CRITICAL'} label="Critical" onClick={() => setFilter('CRITICAL')} />
+                    </div>
 
-                                    return (
-                                        <div
-                                            key={notif.id}
-                                            className={`px-4 py-3 hover:bg-stone-50 dark:hover:bg-zinc-700/30 transition-colors ${
-                                                !notif.isRead ? 'bg-primary-50/30 dark:bg-primary-900/10' : ''
-                                            }`}
-                                        >
-                                            <div className="flex gap-3">
-                                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${colorClass}`}>
-                                                    <IconComponent className="w-4 h-4" />
-                                                </div>
-                                                <div className="flex-1 min-w-0">
-                                                    <p className={`text-sm ${!notif.isRead ? 'font-semibold text-stone-900 dark:text-white' : 'text-stone-700 dark:text-stone-300'}`}>
-                                                        {notif.title}
-                                                    </p>
-                                                    <p className="text-xs text-stone-500 mt-0.5 line-clamp-2">
-                                                        {notif.message}
-                                                    </p>
-                                                    <p className="text-[11px] text-stone-400 mt-1">
-                                                        {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true })}
-                                                    </p>
-                                                </div>
-                                                <div className="flex items-start gap-1 flex-shrink-0">
-                                                    {!notif.isRead && (
-                                                        <button
-                                                            onClick={(e) => { e.stopPropagation(); markReadMutation.mutate(notif.id); }}
-                                                            className="p-1 text-stone-400 hover:text-green-600 rounded"
-                                                            title="Okundu işaretle"
-                                                        >
-                                                            <Check className="w-3.5 h-3.5" />
-                                                        </button>
-                                                    )}
-                                                    <button
-                                                        onClick={(e) => { e.stopPropagation(); deleteMutation.mutate(notif.id); }}
-                                                        className="p-1 text-stone-400 hover:text-red-500 rounded"
-                                                        title="Sil"
-                                                    >
-                                                        <Trash2 className="w-3.5 h-3.5" />
-                                                    </button>
-                                                </div>
+                    {/* ── Notification List ── */}
+                    <div className="overflow-y-auto flex-1">
+                        {isLoading ? (
+                            <div className="p-8 text-center text-sm text-n-muted">Loading…</div>
+                        ) : notifications.length === 0 ? (
+                            <div className="p-10 text-center">
+                                <div className="w-10 h-10 mx-auto rounded-full flex items-center justify-center mb-3"
+                                     style={{ background: 'rgba(127,147,166,0.08)' }}>
+                                    <Bell className="w-5 h-5 text-n-muted opacity-40" />
+                                </div>
+                                <p className="text-sm text-n-muted">No notifications</p>
+                            </div>
+                        ) : (
+                            notifications.map((notif: any, idx: number) => {
+                                const IconComponent = NOTIFICATION_ICONS[notif.type] || Bell;
+                                const sev = SEVERITY[notif.type] || DEFAULT_SEVERITY;
+                                const isLast = idx === notifications.length - 1;
+
+                                return (
+                                    <div
+                                        key={notif.id}
+                                        className={`group relative flex gap-0 transition-colors duration-180 ${!notif.isRead ? '' : ''}`}
+                                        style={{
+                                            background: !notif.isRead ? 'rgba(28,111,212,0.05)' : 'transparent',
+                                            borderBottom: isLast ? 'none' : '1px solid rgba(230,238,245,0.05)',
+                                        }}
+                                        onMouseEnter={e => (e.currentTarget.style.background = 'rgb(var(--n-panel-alt))')}
+                                        onMouseLeave={e => (e.currentTarget.style.background = !notif.isRead ? 'rgba(28,111,212,0.05)' : 'transparent')}
+                                    >
+                                        {/* Severity left bar */}
+                                        <div className={`w-[3px] flex-shrink-0 rounded-r-full my-2.5 ml-1 ${sev.bar} opacity-70`} />
+
+                                        {/* Icon */}
+                                        <div className="flex-shrink-0 pt-3 pl-3">
+                                            <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${sev.icon}`}
+                                                 style={{ background: 'rgba(127,147,166,0.08)' }}>
+                                                <IconComponent className="w-3.5 h-3.5" />
                                             </div>
                                         </div>
-                                    );
-                                })
-                            )}
-                        </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
+
+                                        {/* Content */}
+                                        <div className="flex-1 min-w-0 px-3 py-3">
+                                            <p className={`text-sm leading-snug ${!notif.isRead ? 'font-semibold text-n-text' : 'font-medium text-n-text-sub'}`}>
+                                                {notif.title}
+                                            </p>
+                                            <p className="text-xs text-n-muted mt-0.5 line-clamp-2 leading-relaxed">
+                                                {notif.message}
+                                            </p>
+                                            <p className="text-[11px] mt-1.5" style={{ color: 'rgba(127,147,166,0.55)' }}>
+                                                {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true })}
+                                            </p>
+                                        </div>
+
+                                        {/* Actions — appear on hover */}
+                                        <div className="flex items-center gap-0.5 pr-2 opacity-0 group-hover:opacity-100 transition-opacity duration-180 flex-shrink-0">
+                                            {!notif.isRead && (
+                                                <button
+                                                    onClick={(e) => { e.stopPropagation(); markReadMutation.mutate(notif.id); }}
+                                                    className="p-1.5 text-n-muted hover:text-n-ok rounded-lg transition-colors duration-180 hover:bg-n-panel"
+                                                    title="Mark as read"
+                                                >
+                                                    <Check className="w-3.5 h-3.5" />
+                                                </button>
+                                            )}
+                                            <button
+                                                onClick={(e) => { e.stopPropagation(); deleteMutation.mutate(notif.id); }}
+                                                className="p-1.5 text-n-muted hover:text-n-crit rounded-lg transition-colors duration-180 hover:bg-n-panel"
+                                                title="Delete"
+                                            >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                        </div>
+
+                                        {/* Unread dot */}
+                                        {!notif.isRead && (
+                                            <div className="absolute top-3.5 right-2">
+                                                <span className={`w-1.5 h-1.5 rounded-full block ${sev.dot}`} style={{ opacity: 0.7 }} />
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })
+                        )}
+                    </div>
+                </div>
+            )}
         </div>
+    );
+}
+
+function PillTab({
+    active,
+    label,
+    badge,
+    onClick,
+}: {
+    active: boolean;
+    label: string;
+    badge?: number;
+    onClick: () => void;
+}) {
+    return (
+        <button
+            onClick={onClick}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all duration-180"
+            style={active ? {
+                background: 'rgba(28,111,212,0.18)',
+                color: '#5BADF7',
+            } : {
+                background: 'rgba(127,147,166,0.08)',
+                color: 'rgb(var(--n-muted))',
+            }}
+        >
+            {label}
+            {badge !== undefined && badge > 0 && (
+                <span className="text-[9px] font-bold bg-n-crit/80 text-white px-1 py-0.5 rounded-full leading-none">
+                    {badge > 9 ? '9+' : badge}
+                </span>
+            )}
+        </button>
     );
 }

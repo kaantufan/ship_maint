@@ -1,0 +1,1004 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import {
+    createWorkOrder,
+    updateWorkOrder,
+    changeWorkOrderStatus,
+    completeWorkOrder,
+    assignWorkOrder,
+    getWorkOrderStats,
+    updateWaitingReason,
+    findRepeatIssueAlert,
+    getTechnicianSuggestions,
+    generateWorkOrderNumber,
+    OptimisticLockError,
+    InvalidStatusTransitionError,
+    BusinessRuleError,
+    CreateWorkOrderInput,
+    UpdateWorkOrderInput,
+    CompleteWorkOrderInput,
+} from './workOrderService';
+import { buildWorkOrder } from '../__tests__/helpers/factories';
+
+// Mock logger
+vi.mock('../config/logger', () => ({
+    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
+
+// Mock notifications — fire-and-forget calls should not interfere with tests
+vi.mock('../utils/notifications', () => ({
+    createNotification: vi.fn().mockResolvedValue(undefined),
+}));
+
+// ─── Helper: create a mock db ─────────────────────────────────────────
+
+function createMockDb() {
+    const db: any = {
+        workOrder: {
+            findFirst: vi.fn().mockResolvedValue(null),
+            findMany: vi.fn().mockResolvedValue([]),
+            create: vi.fn().mockResolvedValue({}),
+            update: vi.fn().mockResolvedValue({}),
+            count: vi.fn().mockResolvedValue(0),
+        },
+        facility: {
+            findFirst: vi.fn().mockResolvedValue(null),
+        },
+        maintenanceRecord: {
+            create: vi.fn().mockResolvedValue({ id: 'mr-1' }),
+        },
+        user: {
+            findMany: vi.fn().mockResolvedValue([]),
+        },
+        $transaction: vi.fn().mockImplementation(async (fn: any) => fn(db)),
+    };
+    return db;
+}
+
+const testUser = { id: 'user-1', companyId: 'company-1' };
+
+// ─────────────────────────────────────────────────────────────────────
+// generateWorkOrderNumber
+// ─────────────────────────────────────────────────────────────────────
+
+describe('generateWorkOrderNumber', () => {
+    let db: ReturnType<typeof createMockDb>;
+    const year = new Date().getFullYear();
+
+    beforeEach(() => {
+        db = createMockDb();
+    });
+
+    it('returns WO-YYYY-0001 when no existing work orders', async () => {
+        db.workOrder.findFirst.mockResolvedValue(null);
+
+        const number = await generateWorkOrderNumber(db, 'company-1');
+        expect(number).toBe(`WO-${year}-0001`);
+    });
+
+    it('increments from the last work order number', async () => {
+        db.workOrder.findFirst.mockResolvedValue({ workOrderNumber: `WO-${year}-0042` });
+
+        const number = await generateWorkOrderNumber(db, 'company-1');
+        expect(number).toBe(`WO-${year}-0043`);
+    });
+
+    it('zero-pads the sequence to 4 digits', async () => {
+        db.workOrder.findFirst.mockResolvedValue({ workOrderNumber: `WO-${year}-0009` });
+
+        const number = await generateWorkOrderNumber(db, 'company-1');
+        expect(number).toBe(`WO-${year}-0010`);
+    });
+
+    it('handles large sequence numbers', async () => {
+        db.workOrder.findFirst.mockResolvedValue({ workOrderNumber: `WO-${year}-9999` });
+
+        const number = await generateWorkOrderNumber(db, 'company-1');
+        expect(number).toBe(`WO-${year}-10000`);
+    });
+
+    it('scopes query by companyId when provided', async () => {
+        db.workOrder.findFirst.mockResolvedValue(null);
+
+        await generateWorkOrderNumber(db, 'company-42');
+        expect(db.workOrder.findFirst).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: expect.objectContaining({ companyId: 'company-42' }),
+            })
+        );
+    });
+
+    it('works without companyId', async () => {
+        db.workOrder.findFirst.mockResolvedValue(null);
+
+        const number = await generateWorkOrderNumber(db);
+        expect(number).toBe(`WO-${year}-0001`);
+        expect(db.workOrder.findFirst).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: expect.not.objectContaining({ companyId: expect.anything() }),
+            })
+        );
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────
+// createWorkOrder
+// ─────────────────────────────────────────────────────────────────────
+
+describe('createWorkOrder', () => {
+    let db: ReturnType<typeof createMockDb>;
+
+    beforeEach(() => {
+        db = createMockDb();
+    });
+
+    it('creates a work order with default type/priority/status', async () => {
+        const created = buildWorkOrder({ status: 'DRAFT', type: 'PLANNED', priority: 'MEDIUM' });
+        db.workOrder.findFirst.mockResolvedValue(null); // for generateWorkOrderNumber
+        db.workOrder.create.mockResolvedValue(created);
+
+        const result = await createWorkOrder(db, { title: 'Fix pump' }, testUser);
+
+        expect(result).toEqual(created);
+        expect(db.workOrder.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    title: 'Fix pump',
+                    type: 'PLANNED',
+                    priority: 'MEDIUM',
+                    status: 'DRAFT',
+                    createdById: testUser.id,
+                    companyId: testUser.companyId,
+                }),
+            })
+        );
+    });
+
+    it('creates a work order with custom type, priority and dates', async () => {
+        const created = buildWorkOrder({ type: 'EMERGENCY', priority: 'CRITICAL' });
+        db.workOrder.findFirst.mockResolvedValue(null);
+        db.workOrder.create.mockResolvedValue(created);
+
+        const input: CreateWorkOrderInput = {
+            title: 'Emergency repair',
+            type: 'EMERGENCY' as any,
+            priority: 'CRITICAL' as any,
+            scheduledDate: '2026-03-01',
+            dueDate: '2026-03-15',
+            estimatedHours: 8,
+        };
+
+        await createWorkOrder(db, input, testUser);
+
+        expect(db.workOrder.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    type: 'EMERGENCY',
+                    priority: 'CRITICAL',
+                    scheduledDate: new Date('2026-03-01'),
+                    dueDate: new Date('2026-03-15'),
+                    estimatedHours: 8,
+                }),
+            })
+        );
+    });
+
+    it('validates facility existence when facilityId is provided', async () => {
+        // First call is facility check, it returns null (not found)
+        db.facility.findFirst.mockResolvedValue(null);
+
+        await expect(
+            createWorkOrder(db, { title: 'Fix', facilityId: 'bad-id' }, testUser)
+        ).rejects.toThrow(BusinessRuleError);
+        await expect(
+            createWorkOrder(db, { title: 'Fix', facilityId: 'bad-id' }, testUser)
+        ).rejects.toThrow('Facility not found');
+    });
+
+    it('passes when facility exists', async () => {
+        db.facility.findFirst.mockResolvedValue({ id: 'f-1', name: 'Engine Room', deletedAt: null });
+        db.workOrder.findFirst.mockResolvedValue(null); // for WO number generation
+        db.workOrder.create.mockResolvedValue(buildWorkOrder());
+
+        await expect(
+            createWorkOrder(db, { title: 'Fix', facilityId: 'f-1' }, testUser)
+        ).resolves.toBeDefined();
+    });
+
+    it('creates checklist items when provided', async () => {
+        db.workOrder.findFirst.mockResolvedValue(null);
+        db.workOrder.create.mockResolvedValue(buildWorkOrder());
+
+        const input: CreateWorkOrderInput = {
+            title: 'Inspection',
+            checklist: [
+                { description: 'Check oil level' },
+                { description: 'Inspect belts' },
+            ],
+        };
+
+        await createWorkOrder(db, input, testUser);
+
+        const createCall = db.workOrder.create.mock.calls[0][0];
+        expect(createCall.data.checklist).toBeDefined();
+        expect(createCall.data.checklist.create).toHaveLength(2);
+        expect(createCall.data.checklist.create[0]).toEqual(
+            expect.objectContaining({ description: 'Check oil level', sortOrder: 1, companyId: testUser.companyId })
+        );
+        expect(createCall.data.checklist.create[1]).toEqual(
+            expect.objectContaining({ description: 'Inspect belts', sortOrder: 2 })
+        );
+    });
+
+    it('does not create checklist when array is empty', async () => {
+        db.workOrder.findFirst.mockResolvedValue(null);
+        db.workOrder.create.mockResolvedValue(buildWorkOrder());
+
+        await createWorkOrder(db, { title: 'Fix', checklist: [] }, testUser);
+
+        const createCall = db.workOrder.create.mock.calls[0][0];
+        expect(createCall.data.checklist).toBeUndefined();
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────
+// updateWorkOrder
+// ─────────────────────────────────────────────────────────────────────
+
+describe('updateWorkOrder', () => {
+    let db: ReturnType<typeof createMockDb>;
+
+    beforeEach(() => {
+        db = createMockDb();
+    });
+
+    it('throws BusinessRuleError when work order not found', async () => {
+        db.workOrder.findFirst.mockResolvedValue(null);
+
+        await expect(
+            updateWorkOrder(db, 'wo-999', { version: 0, title: 'Updated' }, testUser)
+        ).rejects.toThrow(BusinessRuleError);
+    });
+
+    it('throws BusinessRuleError when work order is COMPLETED', async () => {
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'COMPLETED', version: 1 }));
+
+        await expect(
+            updateWorkOrder(db, 'wo-1', { version: 1, title: 'X' }, testUser)
+        ).rejects.toThrow('Cannot edit completed or cancelled work order');
+    });
+
+    it('throws BusinessRuleError when work order is CANCELLED', async () => {
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'CANCELLED', version: 1 }));
+
+        await expect(
+            updateWorkOrder(db, 'wo-1', { version: 1, title: 'X' }, testUser)
+        ).rejects.toThrow('Cannot edit completed or cancelled work order');
+    });
+
+    it('throws OptimisticLockError when version mismatch', async () => {
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'DRAFT', version: 3 }));
+
+        await expect(
+            updateWorkOrder(db, 'wo-1', { version: 2, title: 'X' }, testUser)
+        ).rejects.toThrow(OptimisticLockError);
+    });
+
+    it('updates work order and increments version', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1 });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue({ ...existing, title: 'Updated', version: 2 });
+
+        const result = await updateWorkOrder(
+            db,
+            existing.id,
+            { version: 1, title: 'Updated', priority: 'HIGH' as any },
+            testUser
+        );
+
+        expect(db.workOrder.update).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: { id: existing.id },
+                data: expect.objectContaining({
+                    version: { increment: 1 },
+                    title: 'Updated',
+                    priority: 'HIGH',
+                }),
+            })
+        );
+        expect(result.title).toBe('Updated');
+    });
+
+    it('clears nullable fields when set to null', async () => {
+        const existing = buildWorkOrder({ status: 'DRAFT', version: 0, scheduledDate: new Date(), estimatedHours: 5 });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue({ ...existing, scheduledDate: null, estimatedHours: null });
+
+        await updateWorkOrder(
+            db,
+            existing.id,
+            { version: 0, scheduledDate: null, estimatedHours: null },
+            testUser
+        );
+
+        const updateCall = db.workOrder.update.mock.calls[0][0];
+        expect(updateCall.data.scheduledDate).toBeNull();
+        expect(updateCall.data.estimatedHours).toBeNull();
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────
+// changeWorkOrderStatus
+// ─────────────────────────────────────────────────────────────────────
+
+describe('changeWorkOrderStatus', () => {
+    let db: ReturnType<typeof createMockDb>;
+
+    beforeEach(() => {
+        db = createMockDb();
+    });
+
+    it('throws BusinessRuleError when work order not found', async () => {
+        db.workOrder.findFirst.mockResolvedValue(null);
+
+        await expect(
+            changeWorkOrderStatus(db, 'wo-999', 'OPEN' as any, 0, testUser)
+        ).rejects.toThrow(BusinessRuleError);
+    });
+
+    it('throws OptimisticLockError on version mismatch', async () => {
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'DRAFT', version: 5 }));
+
+        await expect(
+            changeWorkOrderStatus(db, 'wo-1', 'OPEN' as any, 4, testUser)
+        ).rejects.toThrow(OptimisticLockError);
+    });
+
+    it('throws InvalidStatusTransitionError for DRAFT -> COMPLETED', async () => {
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'DRAFT', version: 0 }));
+
+        await expect(
+            changeWorkOrderStatus(db, 'wo-1', 'COMPLETED' as any, 0, testUser)
+        ).rejects.toThrow(InvalidStatusTransitionError);
+    });
+
+    it('throws InvalidStatusTransitionError for COMPLETED -> OPEN', async () => {
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'COMPLETED', version: 0 }));
+
+        await expect(
+            changeWorkOrderStatus(db, 'wo-1', 'OPEN' as any, 0, testUser)
+        ).rejects.toThrow(InvalidStatusTransitionError);
+    });
+
+    it('allows DRAFT -> OPEN transition', async () => {
+        const existing = buildWorkOrder({ status: 'DRAFT', version: 0 });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue({ ...existing, status: 'OPEN' });
+
+        const result = await changeWorkOrderStatus(db, existing.id, 'OPEN' as any, 0, testUser);
+
+        expect(db.workOrder.update).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    status: 'OPEN',
+                    version: { increment: 1 },
+                }),
+            })
+        );
+        expect(result.status).toBe('OPEN');
+    });
+
+    it('allows OPEN -> IN_PROGRESS transition', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1 });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue({ ...existing, status: 'IN_PROGRESS' });
+
+        await changeWorkOrderStatus(db, existing.id, 'IN_PROGRESS' as any, 1, testUser);
+        expect(db.workOrder.update).toHaveBeenCalled();
+    });
+
+    it('sets completedDate and completedById when transitioning to COMPLETED', async () => {
+        const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 2 });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue({ ...existing, status: 'COMPLETED' });
+
+        await changeWorkOrderStatus(db, existing.id, 'COMPLETED' as any, 2, testUser);
+
+        const updateCall = db.workOrder.update.mock.calls[0][0];
+        expect(updateCall.data.completedDate).toBeInstanceOf(Date);
+        expect(updateCall.data.completedById).toBe(testUser.id);
+    });
+
+    it('does not set completedDate for non-COMPLETED transitions', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 0 });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue({ ...existing, status: 'IN_PROGRESS' });
+
+        await changeWorkOrderStatus(db, existing.id, 'IN_PROGRESS' as any, 0, testUser);
+
+        const updateCall = db.workOrder.update.mock.calls[0][0];
+        expect(updateCall.data.completedDate).toBeUndefined();
+        expect(updateCall.data.completedById).toBeUndefined();
+    });
+
+    it('allows CANCELLED -> DRAFT transition', async () => {
+        const existing = buildWorkOrder({ status: 'CANCELLED', version: 3 });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue({ ...existing, status: 'DRAFT' });
+
+        const result = await changeWorkOrderStatus(db, existing.id, 'DRAFT' as any, 3, testUser);
+        expect(result.status).toBe('DRAFT');
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────
+// completeWorkOrder
+// ─────────────────────────────────────────────────────────────────────
+
+describe('completeWorkOrder', () => {
+    let db: ReturnType<typeof createMockDb>;
+
+    beforeEach(() => {
+        db = createMockDb();
+    });
+
+    it('throws BusinessRuleError when work order not found', async () => {
+        db.workOrder.findFirst.mockResolvedValue(null);
+
+        await expect(
+            completeWorkOrder(db, 'wo-999', { version: 0 }, testUser)
+        ).rejects.toThrow('Work order not found');
+    });
+
+    it('throws BusinessRuleError when work order is not IN_PROGRESS', async () => {
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'OPEN', version: 1 }));
+
+        await expect(
+            completeWorkOrder(db, 'wo-1', { version: 1 }, testUser)
+        ).rejects.toThrow('Work order must be IN_PROGRESS to complete');
+    });
+
+    it('throws BusinessRuleError when work order is DRAFT', async () => {
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'DRAFT', version: 0 }));
+
+        await expect(
+            completeWorkOrder(db, 'wo-1', { version: 0 }, testUser)
+        ).rejects.toThrow('Work order must be IN_PROGRESS to complete');
+    });
+
+    it('throws OptimisticLockError on version mismatch', async () => {
+        db.workOrder.findFirst.mockResolvedValue(
+            buildWorkOrder({ status: 'IN_PROGRESS', version: 5 })
+        );
+
+        await expect(
+            completeWorkOrder(db, 'wo-1', { version: 4 }, testUser)
+        ).rejects.toThrow(OptimisticLockError);
+    });
+
+    it('completes the work order with actualHours within a transaction', async () => {
+        const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 2, partId: null });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        const completed = { ...existing, status: 'COMPLETED', actualHours: 6 };
+        db.workOrder.update.mockResolvedValue(completed);
+
+        const result = await completeWorkOrder(
+            db,
+            existing.id,
+            { version: 2, actualHours: 6, workDescription: 'Fixed it' },
+            testUser
+        );
+
+        expect(db.$transaction).toHaveBeenCalled();
+        expect(db.workOrder.update).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    status: 'COMPLETED',
+                    completedById: testUser.id,
+                    actualHours: 6,
+                    version: { increment: 1 },
+                }),
+            })
+        );
+        expect(result.status).toBe('COMPLETED');
+    });
+
+    it('creates maintenance record when partId is linked', async () => {
+        const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 1, partId: 'part-42' });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.maintenanceRecord.create.mockResolvedValue({ id: 'mr-new' });
+        db.workOrder.update.mockResolvedValue({ ...existing, status: 'COMPLETED', maintenanceRecordId: 'mr-new' });
+
+        await completeWorkOrder(
+            db,
+            existing.id,
+            { version: 1, workDescription: 'Replaced part' },
+            testUser
+        );
+
+        expect(db.maintenanceRecord.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({
+                    partId: 'part-42',
+                    workDescription: 'Replaced part',
+                    performedById: testUser.id,
+                    companyId: testUser.companyId,
+                }),
+            })
+        );
+    });
+
+    it('does not create maintenance record when partId is null', async () => {
+        const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 0, partId: null });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue({ ...existing, status: 'COMPLETED' });
+
+        await completeWorkOrder(db, existing.id, { version: 0 }, testUser);
+
+        expect(db.maintenanceRecord.create).not.toHaveBeenCalled();
+    });
+
+    it('uses work order title as default workDescription when not provided', async () => {
+        const existing = buildWorkOrder({
+            status: 'IN_PROGRESS',
+            version: 0,
+            partId: 'part-1',
+            title: 'Replace gasket',
+            description: 'Engine room gasket',
+        });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.maintenanceRecord.create.mockResolvedValue({ id: 'mr-x' });
+        db.workOrder.update.mockResolvedValue({ ...existing, status: 'COMPLETED' });
+
+        await completeWorkOrder(db, existing.id, { version: 0 }, testUser);
+
+        const mrCreateCall = db.maintenanceRecord.create.mock.calls[0][0];
+        expect(mrCreateCall.data.workDescription).toBe('Replace gasket');
+        expect(mrCreateCall.data.notes).toBe('Engine room gasket');
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────
+// assignWorkOrder
+// ─────────────────────────────────────────────────────────────────────
+
+describe('assignWorkOrder', () => {
+    let db: ReturnType<typeof createMockDb>;
+
+    beforeEach(() => {
+        db = createMockDb();
+    });
+
+    it('throws BusinessRuleError when work order not found', async () => {
+        db.workOrder.findFirst.mockResolvedValue(null);
+
+        await expect(
+            assignWorkOrder(db, 'wo-999', 'user-2', 0, testUser)
+        ).rejects.toThrow(BusinessRuleError);
+    });
+
+    it('throws BusinessRuleError when COMPLETED', async () => {
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'COMPLETED', version: 1 }));
+
+        await expect(
+            assignWorkOrder(db, 'wo-1', 'user-2', 1, testUser)
+        ).rejects.toThrow('Cannot assign completed or cancelled work order');
+    });
+
+    it('throws BusinessRuleError when CANCELLED', async () => {
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'CANCELLED', version: 1 }));
+
+        await expect(
+            assignWorkOrder(db, 'wo-1', 'user-2', 1, testUser)
+        ).rejects.toThrow('Cannot assign completed or cancelled work order');
+    });
+
+    it('throws OptimisticLockError on version mismatch', async () => {
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'OPEN', version: 3 }));
+
+        await expect(
+            assignWorkOrder(db, 'wo-1', 'user-2', 2, testUser)
+        ).rejects.toThrow(OptimisticLockError);
+    });
+
+    it('auto-promotes DRAFT to OPEN when assignee is set', async () => {
+        const existing = buildWorkOrder({ status: 'DRAFT', version: 0 });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue({ ...existing, status: 'OPEN', assignedToId: 'user-2' });
+
+        await assignWorkOrder(db, existing.id, 'user-2', 0, testUser);
+
+        const updateCall = db.workOrder.update.mock.calls[0][0];
+        expect(updateCall.data.status).toBe('OPEN');
+        expect(updateCall.data.assignedToId).toBe('user-2');
+    });
+
+    it('keeps current status when assigning in non-DRAFT state', async () => {
+        const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 1 });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue({ ...existing, assignedToId: 'user-3' });
+
+        await assignWorkOrder(db, existing.id, 'user-3', 1, testUser);
+
+        const updateCall = db.workOrder.update.mock.calls[0][0];
+        expect(updateCall.data.status).toBe('IN_PROGRESS');
+    });
+
+    it('can unassign by passing null', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 0, assignedToId: 'user-2' });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue({ ...existing, assignedToId: null });
+
+        await assignWorkOrder(db, existing.id, null, 0, testUser);
+
+        const updateCall = db.workOrder.update.mock.calls[0][0];
+        expect(updateCall.data.assignedToId).toBeNull();
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────
+// getWorkOrderStats
+// ─────────────────────────────────────────────────────────────────────
+
+describe('getWorkOrderStats', () => {
+    let db: ReturnType<typeof createMockDb>;
+
+    beforeEach(() => {
+        db = createMockDb();
+    });
+
+    it('returns aggregated stats from multiple count queries', async () => {
+        // Set up the 5 count calls to return different values
+        db.workOrder.count
+            .mockResolvedValueOnce(3)   // draft
+            .mockResolvedValueOnce(5)   // open
+            .mockResolvedValueOnce(2)   // in_progress
+            .mockResolvedValueOnce(10)  // completed (last 30d)
+            .mockResolvedValueOnce(1);  // overdue
+
+        const stats = await getWorkOrderStats(db);
+
+        expect(stats).toEqual({
+            draft: 3,
+            open: 5,
+            inProgress: 2,
+            completed: 10,
+            overdue: 1,
+        });
+    });
+
+    it('returns all zeros when no work orders exist', async () => {
+        db.workOrder.count.mockResolvedValue(0);
+
+        const stats = await getWorkOrderStats(db);
+
+        expect(stats).toEqual({
+            draft: 0,
+            open: 0,
+            inProgress: 0,
+            completed: 0,
+            overdue: 0,
+        });
+    });
+
+    it('calls count exactly 5 times', async () => {
+        db.workOrder.count.mockResolvedValue(0);
+
+        await getWorkOrderStats(db);
+
+        expect(db.workOrder.count).toHaveBeenCalledTimes(5);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────
+// updateWaitingReason
+// ─────────────────────────────────────────────────────────────────────
+
+describe('updateWaitingReason', () => {
+    let db: ReturnType<typeof createMockDb>;
+
+    beforeEach(() => {
+        db = createMockDb();
+    });
+
+    it('throws BusinessRuleError when work order not found', async () => {
+        db.workOrder.findFirst.mockResolvedValue(null);
+
+        await expect(
+            updateWaitingReason(db, 'wo-999', { waitReasonCode: 'PARTS' }, testUser)
+        ).rejects.toThrow('Work order not found');
+    });
+
+    it('throws BusinessRuleError when work order is COMPLETED', async () => {
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'COMPLETED' }));
+
+        await expect(
+            updateWaitingReason(db, 'wo-1', { waitReasonCode: 'PARTS' }, testUser)
+        ).rejects.toThrow('Cannot set waiting reason on completed or cancelled work order');
+    });
+
+    it('throws BusinessRuleError when work order is CANCELLED', async () => {
+        db.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ status: 'CANCELLED' }));
+
+        await expect(
+            updateWaitingReason(db, 'wo-1', { waitReasonCode: 'PARTS' }, testUser)
+        ).rejects.toThrow('Cannot set waiting reason on completed or cancelled work order');
+    });
+
+    it('sets waitReasonCode, waitReasonNote and waitingSince when code provided', async () => {
+        const existing = buildWorkOrder({ status: 'IN_PROGRESS', waitingSince: null });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue(existing);
+
+        await updateWaitingReason(
+            db,
+            existing.id,
+            { waitReasonCode: 'PARTS', waitReasonNote: 'Waiting for spare pump' },
+            testUser
+        );
+
+        const updateCall = db.workOrder.update.mock.calls[0][0];
+        expect(updateCall.data.waitReasonCode).toBe('PARTS');
+        expect(updateCall.data.waitReasonNote).toBe('Waiting for spare pump');
+        expect(updateCall.data.waitingSince).toBeInstanceOf(Date);
+    });
+
+    it('preserves existing waitingSince if already set', async () => {
+        const existingSince = new Date('2026-01-15');
+        const existing = buildWorkOrder({ status: 'IN_PROGRESS', waitingSince: existingSince });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue(existing);
+
+        await updateWaitingReason(
+            db,
+            existing.id,
+            { waitReasonCode: 'APPROVAL' },
+            testUser
+        );
+
+        const updateCall = db.workOrder.update.mock.calls[0][0];
+        expect(updateCall.data.waitingSince).toEqual(existingSince);
+    });
+
+    it('clears all wait fields when code is empty string', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', waitReasonCode: 'PARTS', waitingSince: new Date() });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue(existing);
+
+        await updateWaitingReason(db, existing.id, { waitReasonCode: '' }, testUser);
+
+        const updateCall = db.workOrder.update.mock.calls[0][0];
+        expect(updateCall.data.waitReasonCode).toBeNull();
+        expect(updateCall.data.waitReasonNote).toBeNull();
+        expect(updateCall.data.waitingSince).toBeNull();
+    });
+
+    it('clears all wait fields when code is null', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN' });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue(existing);
+
+        await updateWaitingReason(db, existing.id, { waitReasonCode: null }, testUser);
+
+        const updateCall = db.workOrder.update.mock.calls[0][0];
+        expect(updateCall.data.waitReasonCode).toBeNull();
+        expect(updateCall.data.waitReasonNote).toBeNull();
+        expect(updateCall.data.waitingSince).toBeNull();
+    });
+
+    it('increments version on update', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN' });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.workOrder.update.mockResolvedValue(existing);
+
+        await updateWaitingReason(db, existing.id, { waitReasonCode: 'OTHER' }, testUser);
+
+        const updateCall = db.workOrder.update.mock.calls[0][0];
+        expect(updateCall.data.version).toEqual({ increment: 1 });
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────
+// findRepeatIssueAlert
+// ─────────────────────────────────────────────────────────────────────
+
+describe('findRepeatIssueAlert', () => {
+    let db: ReturnType<typeof createMockDb>;
+
+    beforeEach(() => {
+        db = createMockDb();
+    });
+
+    it('returns hasRepeat=false when no matching orders found', async () => {
+        db.workOrder.findMany.mockResolvedValue([]);
+
+        const result = await findRepeatIssueAlert(db, 'company-1', 'part-1', 'Fix');
+
+        expect(result).toEqual({ hasRepeat: false, count: 0, lastSeenAt: null });
+    });
+
+    it('returns hasRepeat=true with count and lastSeenAt when matches exist', async () => {
+        const d1 = new Date('2026-02-10');
+        const d2 = new Date('2026-01-05');
+        db.workOrder.findMany.mockResolvedValue([
+            { id: 'wo-a', createdAt: d1, title: 'Fix' },
+            { id: 'wo-b', createdAt: d2, title: 'Fix again' },
+        ]);
+
+        const result = await findRepeatIssueAlert(db, 'company-1', 'part-1', 'Fix');
+
+        expect(result.hasRepeat).toBe(true);
+        expect(result.count).toBe(2);
+        expect(result.lastSeenAt).toEqual(d1);
+    });
+
+    it('queries CORRECTIVE and EMERGENCY types within the default 90-day window', async () => {
+        db.workOrder.findMany.mockResolvedValue([]);
+
+        await findRepeatIssueAlert(db, 'company-1', 'part-42', 'Issue');
+
+        expect(db.workOrder.findMany).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: expect.objectContaining({
+                    partId: 'part-42',
+                    deletedAt: null,
+                    type: { in: ['CORRECTIVE', 'EMERGENCY'] },
+                    createdAt: { gte: expect.any(Date) },
+                }),
+            })
+        );
+    });
+
+    it('accepts custom window days', async () => {
+        db.workOrder.findMany.mockResolvedValue([]);
+
+        await findRepeatIssueAlert(db, 'company-1', 'part-1', 'Issue', 30);
+
+        // The windowStart date should be roughly 30 days ago
+        const callArgs = db.workOrder.findMany.mock.calls[0][0];
+        const windowStart = callArgs.where.createdAt.gte as Date;
+        const daysDiff = Math.round((Date.now() - windowStart.getTime()) / 86400000);
+        expect(daysDiff).toBeGreaterThanOrEqual(29);
+        expect(daysDiff).toBeLessThanOrEqual(31);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────
+// getTechnicianSuggestions
+// ─────────────────────────────────────────────────────────────────────
+
+describe('getTechnicianSuggestions', () => {
+    let db: ReturnType<typeof createMockDb>;
+
+    beforeEach(() => {
+        db = createMockDb();
+    });
+
+    it('returns empty array when no personnel exist', async () => {
+        db.user.findMany.mockResolvedValue([]);
+
+        const result = await getTechnicianSuggestions(db, 'company-1', { partId: 'p1' });
+
+        expect(result).toEqual([]);
+    });
+
+    it('returns empty when no technician has a positive score', async () => {
+        db.user.findMany.mockResolvedValue([{ id: 'u1', name: 'Tech A' }]);
+        db.workOrder.findMany.mockResolvedValue([]); // No completed orders
+
+        const result = await getTechnicianSuggestions(db, 'company-1', { partId: 'p1' });
+
+        expect(result).toEqual([]);
+    });
+
+    it('scores +5 per same part completion', async () => {
+        db.user.findMany.mockResolvedValue([{ id: 'u1', name: 'Tech A' }]);
+        db.workOrder.findMany.mockResolvedValue([
+            { assignedToId: 'u1', partId: 'p1', systemId: null, facilityId: null },
+            { assignedToId: 'u1', partId: 'p1', systemId: null, facilityId: null },
+        ]);
+
+        const result = await getTechnicianSuggestions(db, 'company-1', { partId: 'p1' });
+
+        expect(result).toHaveLength(1);
+        // 2 part matches * 5 = 10, plus 2 recent completions (min(2,5)) = 2, total = 12
+        expect(result[0].score).toBe(12);
+        expect(result[0].reasons).toContain('2 completed on same part');
+    });
+
+    it('scores +3 per same system completion', async () => {
+        db.user.findMany.mockResolvedValue([{ id: 'u1', name: 'Tech A' }]);
+        db.workOrder.findMany.mockResolvedValue([
+            { assignedToId: 'u1', partId: null, systemId: 's1', facilityId: null },
+        ]);
+
+        const result = await getTechnicianSuggestions(db, 'company-1', { systemId: 's1' });
+
+        // 1 system * 3 = 3, plus 1 recent = 1, total = 4
+        expect(result[0].score).toBe(4);
+    });
+
+    it('scores +2 per same facility completion', async () => {
+        db.user.findMany.mockResolvedValue([{ id: 'u1', name: 'Tech A' }]);
+        db.workOrder.findMany.mockResolvedValue([
+            { assignedToId: 'u1', partId: null, systemId: null, facilityId: 'f1' },
+        ]);
+
+        const result = await getTechnicianSuggestions(db, 'company-1', { facilityId: 'f1' });
+
+        // 1 facility * 2 = 2, plus 1 recent = 1, total = 3
+        expect(result[0].score).toBe(3);
+    });
+
+    it('caps recent completions bonus at 5', async () => {
+        db.user.findMany.mockResolvedValue([{ id: 'u1', name: 'Tech A' }]);
+        // 10 completions on other parts (no matching part/system/facility)
+        const orders = Array.from({ length: 10 }, () => ({
+            assignedToId: 'u1',
+            partId: 'other',
+            systemId: 'other',
+            facilityId: 'other',
+        }));
+        db.workOrder.findMany.mockResolvedValue(orders);
+
+        const result = await getTechnicianSuggestions(db, 'company-1', { partId: 'p1' });
+
+        // Only gets bonus from recent completions: min(10, 5) = 5
+        expect(result[0].score).toBe(5);
+        expect(result[0].reasons).toContain('10 total completions (90d)');
+    });
+
+    it('sorts by score descending and limits results', async () => {
+        db.user.findMany.mockResolvedValue([
+            { id: 'u1', name: 'Low Tech' },
+            { id: 'u2', name: 'High Tech' },
+            { id: 'u3', name: 'Mid Tech' },
+        ]);
+        db.workOrder.findMany.mockResolvedValue([
+            { assignedToId: 'u1', partId: 'p1', systemId: null, facilityId: null },  // u1: 5+1=6
+            { assignedToId: 'u2', partId: 'p1', systemId: null, facilityId: null },  // u2: 15+3=18 (3 orders)
+            { assignedToId: 'u2', partId: 'p1', systemId: null, facilityId: null },
+            { assignedToId: 'u2', partId: 'p1', systemId: null, facilityId: null },
+            { assignedToId: 'u3', partId: 'p1', systemId: null, facilityId: null },  // u3: 10+2=12 (2 orders)
+            { assignedToId: 'u3', partId: 'p1', systemId: null, facilityId: null },
+        ]);
+
+        const result = await getTechnicianSuggestions(db, 'company-1', { partId: 'p1', limit: 2 });
+
+        expect(result).toHaveLength(2);
+        expect(result[0].name).toBe('High Tech');
+        expect(result[1].name).toBe('Mid Tech');
+    });
+
+    it('filters out zero-score technicians', async () => {
+        db.user.findMany.mockResolvedValue([
+            { id: 'u1', name: 'Active Tech' },
+            { id: 'u2', name: 'Idle Tech' },
+        ]);
+        db.workOrder.findMany.mockResolvedValue([
+            { assignedToId: 'u1', partId: 'p1', systemId: null, facilityId: null },
+        ]);
+
+        const result = await getTechnicianSuggestions(db, 'company-1', { partId: 'p1' });
+
+        expect(result).toHaveLength(1);
+        expect(result[0].id).toBe('u1');
+    });
+
+    it('defaults limit to 3', async () => {
+        db.user.findMany.mockResolvedValue(
+            Array.from({ length: 10 }, (_, i) => ({ id: `u${i}`, name: `Tech ${i}` }))
+        );
+        db.workOrder.findMany.mockResolvedValue(
+            Array.from({ length: 10 }, (_, i) => ({
+                assignedToId: `u${i}`,
+                partId: 'p1',
+                systemId: null,
+                facilityId: null,
+            }))
+        );
+
+        const result = await getTechnicianSuggestions(db, 'company-1', { partId: 'p1' });
+
+        expect(result.length).toBeLessThanOrEqual(3);
+    });
+});

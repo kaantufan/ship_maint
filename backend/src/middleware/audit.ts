@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/database';
 import { LogAction, Prisma } from '@prisma/client';
+import logger from '../config/logger';
 
 /**
  * Audit logging utility.
@@ -13,7 +14,8 @@ export const logActivity = async (
     entityId: string | null,
     description: string,
     metadata?: Prisma.InputJsonValue,
-    companyId?: string
+    companyId?: string,
+    ipAddress?: string
 ): Promise<void> => {
     try {
         await prisma.activityLog.create({
@@ -24,14 +26,27 @@ export const logActivity = async (
                 entityId,
                 description,
                 metadata: metadata || undefined,
-                companyId: companyId || undefined
+                companyId: companyId || '',
+                ipAddress: ipAddress || undefined
             }
         });
     } catch (error) {
         // Don't let audit logging failures break the app
-        console.error('Audit log failed:', error);
+        logger.error('Audit log failed', { error });
     }
 };
+
+/**
+ * Extract client IP address from request, handling reverse proxies.
+ */
+export function getClientIp(req: Request): string {
+    const forwarded = req.headers['x-forwarded-for'];
+    if (forwarded) {
+        const first = Array.isArray(forwarded) ? forwarded[0] : forwarded.split(',')[0];
+        return first.trim();
+    }
+    return req.ip || req.socket?.remoteAddress || 'unknown';
+}
 
 /**
  * Request logging middleware for tracking API access patterns.
@@ -53,6 +68,8 @@ export const auditMiddleware = (
                     : req.method === 'DELETE' ? LogAction.DELETE
                     : LogAction.UPDATE;
 
+                const clientIp = getClientIp(req);
+
                 setImmediate(() => {
                     logActivity(
                         req.user!.id,
@@ -60,8 +77,9 @@ export const auditMiddleware = (
                         req.baseUrl + req.path,
                         req.params.id || null,
                         `${req.method} ${req.originalUrl}`,
-                        { statusCode: res.statusCode, ip: req.ip },
-                        req.user!.companyId
+                        { statusCode: res.statusCode, ip: clientIp },
+                        req.user!.companyId,
+                        clientIp
                     ).catch(() => { /* swallow */ });
                 });
             }

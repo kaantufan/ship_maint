@@ -1,0 +1,190 @@
+﻿{
+    "resolve_admin_password":  {
+                                   "status":  "PASS",
+                                   "data":  {
+                                                "passwordResolved":  true,
+                                                "activePassword":  "newpass123"
+                                            }
+                               },
+    "health":  {
+                   "status":  "PASS",
+                   "data":  {
+                                "status":  "ok",
+                                "version":  "1.0.0",
+                                "uptime":  855,
+                                "timestamp":  "2026-02-16T20:18:05.780Z",
+                                "memory":  {
+                                               "used":  52,
+                                               "total":  57
+                                           },
+                                "database":  {
+                                                 "status":  "ok",
+                                                 "latencyMs":  1
+                                             }
+                            }
+               },
+    "prepare_admin_username":  {
+                                   "status":  "PASS",
+                                   "data":  {
+                                                "id":  "564ffae4-5d7f-4b95-bc6b-be4d4cbd2e0f",
+                                                "email":  "admin@demo.com",
+                                                "username":  "demo.admin",
+                                                "emailVerificationToken":  null,
+                                                "passwordResetToken":  null,
+                                                "emailVerified":  false,
+                                                "companyId":  "demo-company"
+                                            }
+                               },
+    "login_email_success":  {
+                                "status":  "PASS",
+                                "data":  {
+                                             "success":  true,
+                                             "user":  "admin@demo.com",
+                                             "role":  "SYSTEM_ADMIN"
+                                         }
+                            },
+    "login_username_success":  {
+                                   "status":  "PASS",
+                                   "data":  {
+                                                "success":  true,
+                                                "user":  "admin@demo.com",
+                                                "username":  "demo.admin"
+                                            }
+                               },
+    "login_invalid_rejected":  {
+                                   "status":  "PASS",
+                                   "data":  {
+                                                "rejected":  true
+                                            }
+                               },
+    "auth_me":  {
+                    "status":  "PASS",
+                    "data":  {
+                                 "success":  true,
+                                 "data":  {
+                                              "id":  "564ffae4-5d7f-4b95-bc6b-be4d4cbd2e0f",
+                                              "email":  "admin@demo.com",
+                                              "username":  "demo.admin",
+                                              "name":  "System Administrator",
+                                              "role":  "SYSTEM_ADMIN",
+                                              "emailVerified":  false,
+                                              "rankId":  null,
+                                              "rank":  null,
+                                              "companyId":  "demo-company",
+                                              "company":  {
+                                                              "name":  "Demo Maritime Co.",
+                                                              "terminology":  {
+
+                                                                              },
+                                                              "status":  "active",
+                                                              "plan":  "enterprise",
+                                                              "trialEndsAt":  null
+                                                          },
+                                              "facilityAssignments":  [
+
+                                                                      ],
+                                              "partAssignments":  [
+
+                                                                  ]
+                                          }
+                             }
+                },
+    "refresh_token":  {
+                          "status":  "PASS",
+                          "data":  {
+                                       "success":  true,
+                                       "hasAccessToken":  true
+                                   }
+                      },
+    "create_personnel":  {
+                             "status":  "PASS",
+                             "data":  {
+                                          "success":  true,
+                                          "id":  "54b86108-1505-45f3-bf15-80adabbd7b5d",
+                                          "email":  "full.scenario.20260216221806@example.com",
+                                          "username":  "full.scenario.user"
+                                      }
+                         },
+    "verify_email_flow":  {
+                              "status":  "PASS",
+                              "data":  {
+                                           "success":  true,
+                                           "emailVerified":  true
+                                       }
+                          },
+    "forgot_reset_password_flow":  {
+                                       "status":  "FAIL",
+                                       "error":  "Uzak sunucu hata döndürdü: (429) Too Many Requests."
+                                   },
+    "devices_list":  {
+                         "status":  "PASS",
+                         "data":  {
+                                      "success":  true,
+                                      "count":  0
+                                  }
+                     },
+    "devices_delete_confirm":  {
+                                   "status":  "FAIL",
+                                   "error":  "No device session found"
+                               },
+    "maintenance_create_review":  {
+                                      "status":  "PASS",
+                                      "data":  {
+                                                   "created":  true,
+                                                   "initialStatus":  "PENDING",
+                                                   "reviewed":  true,
+                                                   "finalStatus":  "APPROVED"
+                                               }
+                                  },
+    "running_hours_due_overdue":  {
+                                      "status":  "PASS",
+                                      "data":  {
+                                                   "dueNotifications":  2,
+                                                   "overdueNotifications":  2,
+                                                   "partId":  "1b531197-1d3a-4809-ab2b-90007aaec7ed"
+                                               }
+                                  },
+    "notifications_read_and_readall":  {
+                                           "status":  "PASS",
+                                           "data":  {
+                                                        "readOne":  true,
+                                                        "readAll":  true,
+                                                        "unreadAfter":  0
+                                                    }
+                                       },
+    "fleet_dashboard_endpoints":  {
+                                      "status":  "PASS",
+                                      "data":  {
+                                                   "fleet":  true,
+                                                   "dashboard":  true
+                                               }
+                                  },
+    "logout_and_logout_all":  {
+                                  "status":  "FAIL",
+                                  "error":  "Uzak sunucu hata döndürdü: (429) Too Many Requests."
+                              },
+    "backend_tests":  {
+                          "status":  "PASS",
+                          "data":  {
+                                       "exitCode":  0,
+                                       "tail":  [
+                                                    "\u001b[22m\u001b[39m22:18:08 \u001b[33mwarn\u001b[39m: SQL injection attempt detected {\"service\":\"ship-maintenance-api\",\"method\":\"POST\",\"path\":\"/api/test\"}",
+                                                    "",
+                                                    " \u001b[32mÔ£ô\u001b[39m src/middleware/sanitize.test.ts \u001b[2m(\u001b[22m\u001b[2m12 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 5\u001b[2mms\u001b[22m\u001b[39m",
+                                                    " \u001b[32mÔ£ô\u001b[39m src/services/workOrderService.test.ts \u001b[2m(\u001b[22m\u001b[2m8 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 3\u001b[2mms\u001b[22m\u001b[39m",
+                                                    "",
+                                                    "\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m8 passed\u001b[39m\u001b[22m\u001b[90m (8)\u001b[39m",
+                                                    "\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m88 passed\u001b[39m\u001b[22m\u001b[90m (88)\u001b[39m",
+                                                    "\u001b[2m   Start at \u001b[22m 22:18:08",
+                                                    "\u001b[2m   Duration \u001b[22m 457ms\u001b[2m (transform 315ms, setup 0ms, collect 1.08s, tests 48ms, environment 1ms, prepare 871ms)\u001b[22m",
+                                                    ""
+                                                ]
+                                   }
+                      },
+    "frontend_up":  {
+                        "status":  "PASS",
+                        "data":  {
+                                     "statusCode":  200
+                                 }
+                    }
+}

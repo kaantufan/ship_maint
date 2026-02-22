@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <!-- Rounded square background -->
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"   stop-color="#1C6FD4"/>
+      <stop offset="100%" stop-color="#1055A8"/>
+    </linearGradient>
+    <!-- N body gradient -->
+    <linearGradient id="nb" x1="60" y1="56" x2="452" y2="456" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"   stop-color="#1C3A5C"/>
+      <stop offset="55%"  stop-color="#0F2440"/>
+      <stop offset="100%" stop-color="#071829"/>
+    </linearGradient>
+    <!-- Rim gradient -->
+    <linearGradient id="nr" x1="60" y1="56" x2="452" y2="456" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"   stop-color="#80CAFF"/>
+      <stop offset="45%"  stop-color="#5BADF7"/>
+      <stop offset="100%" stop-color="#2B8FE0"/>
+    </linearGradient>
+    <!-- Shine gradient -->
+    <linearGradient id="ns" x1="0" y1="56" x2="0" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"   stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background tile -->
+  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
+
+  <!-- ── N letter body ── -->
+  <!-- Left pillar  (x 60–154, y 56–456) -->
+  <rect x="60"  y="56" width="94" height="400" rx="14" fill="url(#nb)"/>
+  <!-- Diagonal (154,56)→(224,56)→(452,456)→(358,456) -->
+  <polygon points="154,56 224,56 452,456 358,456" fill="url(#nb)"/>
+  <!-- Right pillar (x 358–452, y 56–456) -->
+  <rect x="358" y="56" width="94" height="400" rx="14" fill="url(#nb)"/>
+
+  <!-- ── Cyan rim highlights ── -->
+  <!-- Left pillar outer left edge -->
+  <rect x="60"  y="56" width="20"  height="400" rx="8"  fill="url(#nr)" opacity="0.88"/>
+  <!-- Left pillar top -->
+  <rect x="60"  y="56" width="94"  height="20"  rx="8"  fill="url(#nr)" opacity="0.95"/>
+  <!-- Diagonal outer left edge -->
+  <line x1="154" y1="56" x2="358" y2="456" stroke="url(#nr)" stroke-width="18" stroke-linecap="round" opacity="0.72"/>
+  <!-- Right pillar outer right edge -->
+  <rect x="432" y="56" width="20"  height="400" rx="8"  fill="url(#nr)" opacity="0.88"/>
+  <!-- Right pillar top -->
+  <rect x="358" y="56" width="94"  height="20"  rx="8"  fill="url(#nr)" opacity="0.95"/>
+
+  <!-- ── Top-face gloss ── -->
+  <rect x="60"  y="56" width="94" height="100" fill="url(#ns)"/>
+  <rect x="358" y="56" width="94" height="100" fill="url(#ns)"/>
+  <!-- Inner left-face stripe -->
+  <rect x="68"  y="66" width="14" height="375" rx="7" fill="white" opacity="0.07"/>
+
+  <!-- ── Gear: base of left pillar ── -->
+  <g transform="translate(107,400)" opacity="0.92">
+    <circle r="30"  fill="#0A1C30" stroke="#5BADF7" stroke-width="8"/>
+    <circle r="12"  fill="#5BADF7"/>
+    <rect x="-5.5" y="-41" width="11" height="16" rx="3.5" fill="#5BADF7"/>
+    <rect x="-5.5" y="25"  width="11" height="16" rx="3.5" fill="#5BADF7"/>
+    <rect x="-41"  y="-5.5" width="16" height="11" rx="3.5" fill="#5BADF7"/>
+    <rect x="25"   y="-5.5" width="16" height="11" rx="3.5" fill="#5BADF7"/>
+  </g>
+
+  <!-- ── Gear: base of right pillar ── -->
+  <g transform="translate(405,400)" opacity="0.92">
+    <circle r="30"  fill="#0A1C30" stroke="#5BADF7" stroke-width="8"/>
+    <circle r="12"  fill="#5BADF7"/>
+    <rect x="-5.5" y="-41" width="11" height="16" rx="3.5" fill="#5BADF7"/>
+    <rect x="-5.5" y="25"  width="11" height="16" rx="3.5" fill="#5BADF7"/>
+    <rect x="-41"  y="-5.5" width="16" height="11" rx="3.5" fill="#5BADF7"/>
+    <rect x="25"   y="-5.5" width="16" height="11" rx="3.5" fill="#5BADF7"/>
+  </g>
+
+  <!-- ── Bottom glow reflection ── -->
+  <ellipse cx="256" cy="456" rx="160" ry="14" fill="#1C6FD4" opacity="0.18"/>
+</svg>

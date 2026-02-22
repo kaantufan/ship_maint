@@ -1,0 +1,101 @@
+/**
+ * UpdatePrompt — Shows a toast/banner when a new service worker version is available.
+ * Uses the useServiceWorkerUpdate hook.
+ */
+import { motion, AnimatePresence } from 'framer-motion';
+import { Download, X, RefreshCw, CheckCircle2 } from 'lucide-react';
+import { useServiceWorkerUpdate } from '../hooks/useServiceWorkerUpdate';
+import { hapticFeedback } from '../utils/pwa';
+
+export default function UpdatePrompt() {
+    const {
+        needRefresh,
+        offlineReady,
+        updateServiceWorker,
+        dismissUpdate,
+        dismissOfflineReady,
+    } = useServiceWorkerUpdate();
+
+    return (
+        <AnimatePresence>
+            {/* Update Available */}
+            {needRefresh && (
+                <motion.div
+                    className="fixed bottom-20 lg:bottom-6 left-4 right-4 lg:left-auto lg:right-6 lg:w-96 z-50
+                               bg-n-accent text-white rounded-lg shadow-elevated
+                               p-4 flex items-start gap-3"
+                    initial={{ y: 100, opacity: 0, scale: 0.9 }}
+                    animate={{ y: 0, opacity: 1, scale: 1 }}
+                    exit={{ y: 100, opacity: 0, scale: 0.9 }}
+                    transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+                >
+                    <div className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center flex-shrink-0">
+                        <Download className="w-5 h-5" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                        <p className="font-semibold text-sm">Update Available</p>
+                        <p className="text-xs text-white/70 mt-0.5">
+                            A new version is ready. Restart to update.
+                        </p>
+                        <div className="flex gap-2 mt-3">
+                            <button
+                                onClick={() => {
+                                    hapticFeedback('success');
+                                    updateServiceWorker();
+                                }}
+                                className="flex items-center gap-1.5 px-3 py-1.5 bg-white text-n-accent
+                                           rounded-lg text-xs font-semibold hover:bg-white/90 transition-colors duration-200"
+                            >
+                                <RefreshCw className="w-3.5 h-3.5" />
+                                Update
+                            </button>
+                            <button
+                                onClick={() => {
+                                    hapticFeedback('tap');
+                                    dismissUpdate();
+                                }}
+                                className="px-3 py-1.5 text-white/60 hover:text-white
+                                           rounded-lg text-xs font-medium transition-colors duration-200"
+                            >
+                                Not Now
+                            </button>
+                        </div>
+                    </div>
+                    <button
+                        onClick={dismissUpdate}
+                        className="text-white/50 hover:text-white p-0.5 transition-colors duration-200"
+                    >
+                        <X className="w-4 h-4" />
+                    </button>
+                </motion.div>
+            )}
+
+            {/* Offline Ready */}
+            {offlineReady && !needRefresh && (
+                <motion.div
+                    className="fixed bottom-20 lg:bottom-6 left-4 right-4 lg:left-auto lg:right-6 lg:w-80 z-50
+                               bg-n-ok text-white rounded-lg shadow-elevated
+                               p-4 flex items-center gap-3"
+                    initial={{ y: 100, opacity: 0, scale: 0.9 }}
+                    animate={{ y: 0, opacity: 1, scale: 1 }}
+                    exit={{ y: 100, opacity: 0, scale: 0.9 }}
+                    transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+                >
+                    <CheckCircle2 className="w-6 h-6 flex-shrink-0" />
+                    <div className="flex-1 min-w-0">
+                        <p className="font-semibold text-sm">Offline Ready</p>
+                        <p className="text-xs text-white/70 mt-0.5">
+                            The app can also work without internet.
+                        </p>
+                    </div>
+                    <button
+                        onClick={dismissOfflineReady}
+                        className="text-white/50 hover:text-white p-0.5 transition-colors duration-200"
+                    >
+                        <X className="w-4 h-4" />
+                    </button>
+                </motion.div>
+            )}
+        </AnimatePresence>
+    );
+}

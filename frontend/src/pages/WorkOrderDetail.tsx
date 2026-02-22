@@ -1,77 +1,73 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import {
     ArrowLeft, Calendar, Clock, User, Building2, Wrench, Settings2,
     CheckCircle2, Circle, Plus, Trash2, Play, XCircle,
-    AlertTriangle, FileText, Package
+    AlertTriangle, FileText, Package, PauseCircle
 } from 'lucide-react';
 import { workOrdersAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin, hasPermission } from '../store/authStore';
+import { useTerminology } from '../hooks/useTerminology';
 import ConfirmDialog from '../components/ConfirmDialog';
 import HintButton from '../components/HintButton';
-
-const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
-    DRAFT: { label: 'Taslak', color: 'text-stone-500', bg: 'bg-stone-100 dark:bg-stone-800' },
-    OPEN: { label: 'Açık', color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-900/30' },
-    IN_PROGRESS: { label: 'Devam Ediyor', color: 'text-amber-600', bg: 'bg-amber-50 dark:bg-amber-900/30' },
-    COMPLETED: { label: 'Tamamlandı', color: 'text-green-600', bg: 'bg-green-50 dark:bg-green-900/30' },
-    CANCELLED: { label: 'İptal', color: 'text-red-500', bg: 'bg-red-50 dark:bg-red-900/30' }
-};
+import StatusBadge from '../components/StatusBadge';
+import toast from 'react-hot-toast';
 
 const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
-    PLANNED: { label: 'Planlı Bakım', color: 'text-blue-600' },
-    CORRECTIVE: { label: 'Düzeltici Bakım', color: 'text-amber-600' },
-    EMERGENCY: { label: 'Acil Müdahale', color: 'text-red-600' }
-};
-
-const PRIORITY_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
-    LOW: { label: 'Düşük', color: 'text-stone-500', bg: 'bg-stone-100 dark:bg-stone-800' },
-    MEDIUM: { label: 'Orta', color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-900/30' },
-    HIGH: { label: 'Yüksek', color: 'text-amber-600', bg: 'bg-amber-50 dark:bg-amber-900/30' },
-    CRITICAL: { label: 'Kritik', color: 'text-red-600', bg: 'bg-red-50 dark:bg-red-900/30' }
+    PLANNED: { label: 'Planned Maintenance', color: 'text-n-accent' },
+    CORRECTIVE: { label: 'Corrective Maintenance', color: 'text-n-warn' },
+    EMERGENCY: { label: 'Emergency Response', color: 'text-n-crit' }
 };
 
 export default function WorkOrderDetail() {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
+    const queryClient = useQueryClient();
     const { user } = useAuthStore();
-    const [workOrder, setWorkOrder] = useState<any>(null);
-    const [loading, setLoading] = useState(true);
+    const t = useTerminology();
     const [newChecklistItem, setNewChecklistItem] = useState('');
     const [showCompleteModal, setShowCompleteModal] = useState(false);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [completionForm, setCompletionForm] = useState({ workDescription: '', actualHours: '', notes: '' });
     const [submitting, setSubmitting] = useState(false);
 
+    // Waiting reason state
+    const [editingWaitReason, setEditingWaitReason] = useState(false);
+    const [waitReasonCode, setWaitReasonCode] = useState('');
+    const [waitReasonNote, setWaitReasonNote] = useState('');
+    const [waitReasonSaving, setWaitReasonSaving] = useState(false);
+
+    const { data: workOrder, isLoading: loading } = useQuery({
+        queryKey: queryKeys.workOrders.detail(id!),
+        queryFn: async () => {
+            const res = await workOrdersAPI.getById(id!);
+            return res.data;
+        },
+        enabled: !!id,
+    });
+
+    const invalidate = () => queryClient.invalidateQueries({ queryKey: queryKeys.workOrders.detail(id!) });
+
     const canManage = hasPermission(user, 'WORK_ORDER_MANAGE') || isAdmin(user);
     const isAssignee = workOrder?.assignedToId === user?.id;
     const canEdit = canManage || isAssignee;
     const isFinished = workOrder?.status === 'COMPLETED' || workOrder?.status === 'CANCELLED';
 
-    const fetchWorkOrder = async () => {
-        if (!id) return;
-        try {
-            setLoading(true);
-            const res = await workOrdersAPI.getById(id);
-            setWorkOrder(res.data);
-        } catch (error) {
-            console.error('Failed to fetch work order:', error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        fetchWorkOrder();
-    }, [id]);
-
     const handleStatusChange = async (newStatus: string) => {
         try {
-            await workOrdersAPI.changeStatus(id!, newStatus);
-            fetchWorkOrder();
+            await workOrdersAPI.changeStatus(id!, newStatus, workOrder?.version);
+            toast.success('Status updated');
+            invalidate();
         } catch (error: any) {
-            alert(error.response?.data?.error || 'Durum değiştirilemedi');
+            if (error.response?.status === 409) {
+                toast.error('This record has been modified by another user. Refreshing page...');
+                invalidate();
+                return;
+            }
+            toast.error(error.response?.data?.error || 'Could not change status');
         }
     };
 
@@ -80,13 +76,21 @@ export default function WorkOrderDetail() {
             setSubmitting(true);
             await workOrdersAPI.complete(id!, {
                 workDescription: completionForm.workDescription || workOrder.title,
-                actualHours: completionForm.actualHours || undefined,
-                notes: completionForm.notes || undefined
+                actualHours: completionForm.actualHours ? Number(completionForm.actualHours) : undefined,
+                notes: completionForm.notes || undefined,
+                version: workOrder?.version
             });
             setShowCompleteModal(false);
-            fetchWorkOrder();
+            toast.success('Work order completed');
+            invalidate();
         } catch (error: any) {
-            alert(error.response?.data?.error || 'İş emri tamamlanamadı');
+            if (error.response?.status === 409) {
+                toast.error('This work order has been modified by another user. Refreshing page...');
+                invalidate();
+                setShowCompleteModal(false);
+                return;
+            }
+            toast.error(error.response?.data?.error || 'Work order could not be completed');
         } finally {
             setSubmitting(false);
         }
@@ -97,16 +101,17 @@ export default function WorkOrderDetail() {
         try {
             await workOrdersAPI.addChecklistItem(id!, newChecklistItem.trim());
             setNewChecklistItem('');
-            fetchWorkOrder();
+            invalidate();
         } catch (error) {
             console.error('Failed to add checklist item:', error);
+            toast.error('Could not add checklist item');
         }
     };
 
     const handleToggleChecklist = async (checklistId: string) => {
         try {
             await workOrdersAPI.toggleChecklistItem(id!, checklistId);
-            fetchWorkOrder();
+            invalidate();
         } catch (error) {
             console.error('Failed to toggle checklist item:', error);
         }
@@ -115,29 +120,53 @@ export default function WorkOrderDetail() {
     const handleDeleteChecklist = async (checklistId: string) => {
         try {
             await workOrdersAPI.deleteChecklistItem(id!, checklistId);
-            fetchWorkOrder();
+            invalidate();
         } catch (error) {
             console.error('Failed to delete checklist item:', error);
         }
     };
 
+    const handleSaveWaitReason = async () => {
+        try {
+            setWaitReasonSaving(true);
+            await workOrdersAPI.setWaitingReason(id!, {
+                waitReasonCode: waitReasonCode || null,
+                waitReasonNote: waitReasonNote || null
+            });
+            toast.success(waitReasonCode ? 'Waiting reason set' : 'Waiting reason cleared');
+            setEditingWaitReason(false);
+            invalidate();
+        } catch (error: any) {
+            toast.error(error.response?.data?.error || 'Could not update waiting reason');
+        } finally {
+            setWaitReasonSaving(false);
+        }
+    };
+
+    const openWaitReasonEdit = () => {
+        setWaitReasonCode(workOrder?.waitReasonCode || '');
+        setWaitReasonNote(workOrder?.waitReasonNote || '');
+        setEditingWaitReason(true);
+    };
+
     const handleDelete = async () => {
         try {
             await workOrdersAPI.delete(id!);
+            toast.success('Work order deleted');
             navigate('/work-orders');
         } catch (error: any) {
-            alert(error.response?.data?.error || 'İş emri silinemedi');
+            toast.error(error.response?.data?.error || 'Work order could not be deleted');
         }
     };
 
     const formatDate = (dateStr?: string) => {
         if (!dateStr) return '-';
-        return new Date(dateStr).toLocaleDateString('tr-TR', { day: '2-digit', month: 'long', year: 'numeric' });
+        return new Date(dateStr).toLocaleDateString('en-US', { day: '2-digit', month: 'long', year: 'numeric' });
     };
 
     const formatDateTime = (dateStr?: string) => {
         if (!dateStr) return '-';
-        return new Date(dateStr).toLocaleString('tr-TR', {
+        return new Date(dateStr).toLocaleString('en-US', {
             day: '2-digit', month: '2-digit', year: 'numeric',
             hour: '2-digit', minute: '2-digit'
         });
@@ -148,7 +177,7 @@ export default function WorkOrderDetail() {
     if (loading) {
         return (
             <div className="flex justify-center py-16">
-                <div className="w-8 h-8 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
+                <div className="w-8 h-8 border-2 border-n-accent border-t-transparent rounded-full animate-spin" />
             </div>
         );
     }
@@ -156,8 +185,8 @@ export default function WorkOrderDetail() {
     if (!workOrder) {
         return (
             <div className="text-center py-16">
-                <p className="text-stone-500">İş emri bulunamadı</p>
-                <button onClick={() => navigate('/work-orders')} className="btn-primary mt-4">Geri Dön</button>
+                <p className="text-n-muted">Work order not found</p>
+                <button onClick={() => navigate('/work-orders')} className="btn-primary mt-4">Go Back</button>
             </div>
         );
     }
@@ -173,26 +202,18 @@ export default function WorkOrderDetail() {
                 <div className="flex items-start gap-3">
                     <button
                         onClick={() => navigate('/work-orders')}
-                        className="p-2 rounded-lg hover:bg-stone-100 dark:hover:bg-zinc-800 text-stone-500 mt-0.5"
+                        className="p-2 rounded-lg hover:bg-n-panel-alt text-n-muted mt-0.5 transition-colors duration-200 ease-maritime"
                     >
                         <ArrowLeft size={20} />
                     </button>
                     <div>
                         <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-mono text-stone-400">{workOrder.workOrderNumber}</span>
-                            <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${STATUS_CONFIG[workOrder.status]?.bg} ${STATUS_CONFIG[workOrder.status]?.color}`}>
-                                {STATUS_CONFIG[workOrder.status]?.label}
-                            </span>
-                            <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${PRIORITY_CONFIG[workOrder.priority]?.bg} ${PRIORITY_CONFIG[workOrder.priority]?.color}`}>
-                                {PRIORITY_CONFIG[workOrder.priority]?.label}
-                            </span>
-                            {isOverdue && (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-600">
-                                    <AlertTriangle size={12} /> Gecikmiş
-                                </span>
-                            )}
+                            <span className="text-sm font-mono text-n-muted">{workOrder.workOrderNumber}</span>
+                            <StatusBadge status={workOrder.status} size="md" />
+                            <StatusBadge status={workOrder.priority} size="md" />
+                            {isOverdue && <StatusBadge status="OVERDUE" size="md" />}
                         </div>
-                        <h1 className="text-xl font-bold text-stone-900 dark:text-white mt-1">{workOrder.title}</h1>
+                        <h1 className="text-xl font-bold text-n-text mt-1">{workOrder.title}</h1>
                         <p className={`text-sm mt-0.5 ${TYPE_CONFIG[workOrder.type]?.color}`}>
                             {TYPE_CONFIG[workOrder.type]?.label}
                         </p>
@@ -204,26 +225,26 @@ export default function WorkOrderDetail() {
                     <div className="flex items-center gap-2 flex-shrink-0">
                         {workOrder.status === 'DRAFT' && (
                             <button onClick={() => handleStatusChange('OPEN')} className="btn-primary flex items-center gap-1.5 text-sm">
-                                <Play size={14} /> Başlat
+                                <Play size={14} /> Start
                             </button>
                         )}
                         {workOrder.status === 'OPEN' && (
                             <button onClick={() => handleStatusChange('IN_PROGRESS')} className="btn-primary flex items-center gap-1.5 text-sm">
-                                <Play size={14} /> Devam Et
+                                <Play size={14} /> Continue
                             </button>
                         )}
                         {workOrder.status === 'IN_PROGRESS' && (
-                            <button onClick={() => setShowCompleteModal(true)} className="btn-primary flex items-center gap-1.5 text-sm bg-green-600 hover:bg-green-700">
-                                <CheckCircle2 size={14} /> Tamamla
+                            <button onClick={() => setShowCompleteModal(true)} className="btn-success flex items-center gap-1.5 text-sm">
+                                <CheckCircle2 size={14} /> Complete
                             </button>
                         )}
                         {workOrder.status !== 'CANCELLED' && canManage && (
-                            <button onClick={() => handleStatusChange('CANCELLED')} className="btn-secondary text-red-500 flex items-center gap-1.5 text-sm">
-                                <XCircle size={14} /> İptal
+                            <button onClick={() => handleStatusChange('CANCELLED')} className="btn-secondary text-n-crit flex items-center gap-1.5 text-sm">
+                                <XCircle size={14} /> Cancel
                             </button>
                         )}
                         {canManage && (
-                            <button onClick={() => setShowDeleteConfirm(true)} className="p-2 rounded-lg text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20">
+                            <button onClick={() => setShowDeleteConfirm(true)} className="p-2 rounded-lg text-n-crit/60 hover:bg-n-crit/10 hover:text-n-crit transition-colors duration-200 ease-maritime">
                                 <Trash2 size={16} />
                             </button>
                         )}
@@ -236,20 +257,20 @@ export default function WorkOrderDetail() {
                 <div className="lg:col-span-2 space-y-6">
                     {/* Description */}
                     {workOrder.description && (
-                        <div className="bg-white dark:bg-zinc-900 rounded-xl border border-stone-200 dark:border-zinc-800 p-5">
-                            <h3 className="text-sm font-semibold text-stone-900 dark:text-white mb-2">Açıklama</h3>
-                            <p className="text-sm text-stone-600 dark:text-stone-400 whitespace-pre-line">{workOrder.description}</p>
+                        <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
+                            <h3 className="text-sm font-semibold text-n-text mb-2">Description</h3>
+                            <p className="text-sm text-n-muted whitespace-pre-line">{workOrder.description}</p>
                         </div>
                     )}
 
                     {/* Checklist */}
-                    <div className="bg-white dark:bg-zinc-900 rounded-xl border border-stone-200 dark:border-zinc-800 p-5">
+                    <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
                         <div className="flex items-center justify-between mb-4">
-                            <h3 className="text-sm font-semibold text-stone-900 dark:text-white flex items-center gap-1.5">
-                                Kontrol Listesi
-                                <HintButton hint="İş emrinin adım adım kontrol listesidir. Her adımı tamamladıkça işaretleyin. İlerleme yüzdesi iş emrinin ne kadarının tamamlandığını takip etmenizi sağlar." />
+                            <h3 className="text-sm font-semibold text-n-text flex items-center gap-1.5">
+                                Checklist
+                                <HintButton hint="This is the step-by-step checklist for the work order. Mark each step as you complete it. The progress percentage helps you track how much of the work order is done." />
                                 {checklistTotal > 0 && (
-                                    <span className="ml-2 text-xs font-normal text-stone-500">
+                                    <span className="ml-2 text-xs font-normal text-n-muted">
                                         {checklistCompleted}/{checklistTotal} ({checklistPercent}%)
                                     </span>
                                 )}
@@ -258,9 +279,9 @@ export default function WorkOrderDetail() {
 
                         {/* Progress bar */}
                         {checklistTotal > 0 && (
-                            <div className="w-full h-2 bg-stone-200 dark:bg-zinc-700 rounded-full mb-4 overflow-hidden">
+                            <div className="w-full h-2 bg-n-border/40 rounded-full mb-4 overflow-hidden">
                                 <motion.div
-                                    className="h-full bg-primary-500 rounded-full"
+                                    className="h-full bg-n-accent rounded-full"
                                     initial={{ width: 0 }}
                                     animate={{ width: `${checklistPercent}%` }}
                                     transition={{ duration: 0.5 }}
@@ -278,21 +299,21 @@ export default function WorkOrderDetail() {
                                         className={`flex-shrink-0 ${isFinished ? 'cursor-default' : 'cursor-pointer'}`}
                                     >
                                         {item.isCompleted ? (
-                                            <CheckCircle2 size={20} className="text-green-500" />
+                                            <CheckCircle2 size={20} className="text-n-ok" />
                                         ) : (
-                                            <Circle size={20} className="text-stone-300 dark:text-zinc-600 group-hover:text-primary-400" />
+                                            <Circle size={20} className="text-n-border group-hover:text-n-muted transition-colors duration-200 ease-maritime" />
                                         )}
                                     </button>
-                                    <span className={`text-sm flex-1 ${item.isCompleted ? 'line-through text-stone-400 dark:text-stone-500' : 'text-stone-700 dark:text-stone-300'}`}>
+                                    <span className={`text-sm flex-1 ${item.isCompleted ? 'line-through text-n-muted' : 'text-n-text-sub'}`}>
                                         {item.description}
                                     </span>
                                     {item.isCompleted && item.completedBy && (
-                                        <span className="text-[10px] text-stone-400">{item.completedBy.name}</span>
+                                        <span className="text-[10px] text-n-muted">{item.completedBy.name}</span>
                                     )}
                                     {!isFinished && canEdit && (
                                         <button
                                             onClick={() => handleDeleteChecklist(item.id)}
-                                            className="opacity-0 group-hover:opacity-100 text-red-400 hover:text-red-600 transition-opacity"
+                                            className="opacity-0 group-hover:opacity-100 text-n-crit/60 hover:text-n-crit transition-all duration-200 ease-maritime"
                                         >
                                             <Trash2 size={14} />
                                         </button>
@@ -303,14 +324,14 @@ export default function WorkOrderDetail() {
 
                         {/* Add new item */}
                         {!isFinished && canEdit && (
-                            <div className="flex gap-2 mt-3 pt-3 border-t border-stone-100 dark:border-zinc-800">
+                            <div className="flex gap-2 mt-3 pt-3 border-t border-n-border">
                                 <input
                                     type="text"
                                     value={newChecklistItem}
                                     onChange={(e) => setNewChecklistItem(e.target.value)}
                                     onKeyDown={(e) => e.key === 'Enter' && handleAddChecklistItem()}
                                     className="input flex-1"
-                                    placeholder="Yeni adım ekle..."
+                                    placeholder="Add new step..."
                                 />
                                 <button onClick={handleAddChecklistItem} className="btn-secondary px-3">
                                     <Plus size={16} />
@@ -319,23 +340,23 @@ export default function WorkOrderDetail() {
                         )}
 
                         {checklistTotal === 0 && (
-                            <p className="text-sm text-stone-400 dark:text-stone-500 text-center py-4">
-                                Kontrol listesi boş
+                            <p className="text-sm text-n-muted text-center py-4">
+                                Checklist is empty
                             </p>
                         )}
                     </div>
 
                     {/* Stock Movements */}
                     {workOrder.stockMovements?.length > 0 && (
-                        <div className="bg-white dark:bg-zinc-900 rounded-xl border border-stone-200 dark:border-zinc-800 p-5">
-                            <h3 className="text-sm font-semibold text-stone-900 dark:text-white mb-3 flex items-center gap-2">
-                                <Package size={16} /> Kullanılan Malzemeler
+                        <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
+                            <h3 className="text-sm font-semibold text-n-text mb-3 flex items-center gap-2">
+                                <Package size={16} /> Materials Used
                             </h3>
                             <div className="space-y-2">
                                 {workOrder.stockMovements.map((sm: any) => (
-                                    <div key={sm.id} className="flex items-center justify-between text-sm p-2 rounded-lg bg-stone-50 dark:bg-zinc-800/50">
-                                        <span className="text-stone-700 dark:text-stone-300">{sm.inventoryItem?.name}</span>
-                                        <span className="text-stone-500">{sm.quantity} {sm.inventoryItem?.unit}</span>
+                                    <div key={sm.id} className="flex items-center justify-between text-sm p-2 rounded-lg bg-n-panel-alt">
+                                        <span className="text-n-text-sub">{sm.inventoryItem?.name}</span>
+                                        <span className="text-n-muted">{sm.quantity} {sm.inventoryItem?.unit}</span>
                                     </div>
                                 ))}
                             </div>
@@ -344,9 +365,9 @@ export default function WorkOrderDetail() {
 
                     {/* Notes */}
                     {workOrder.notes && (
-                        <div className="bg-white dark:bg-zinc-900 rounded-xl border border-stone-200 dark:border-zinc-800 p-5">
-                            <h3 className="text-sm font-semibold text-stone-900 dark:text-white mb-2">Notlar</h3>
-                            <p className="text-sm text-stone-600 dark:text-stone-400 whitespace-pre-line">{workOrder.notes}</p>
+                        <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
+                            <h3 className="text-sm font-semibold text-n-text mb-2">Notes</h3>
+                            <p className="text-sm text-n-muted whitespace-pre-line">{workOrder.notes}</p>
                         </div>
                     )}
                 </div>
@@ -354,63 +375,140 @@ export default function WorkOrderDetail() {
                 {/* Sidebar */}
                 <div className="space-y-4">
                     {/* Details card */}
-                    <div className="bg-white dark:bg-zinc-900 rounded-xl border border-stone-200 dark:border-zinc-800 p-5 space-y-4">
-                        <h3 className="text-sm font-semibold text-stone-900 dark:text-white flex items-center gap-1.5">Detaylar <HintButton hint="İş emrinin tesis, sistem, parça, tarih ve atama bilgilerini gösterir. İş emri tamamlandığında otomatik olarak bir bakım kaydı oluşturulur." /></h3>
+                    <div className="bg-n-panel rounded-lg border border-n-border p-5 space-y-4 shadow-panel">
+                        <h3 className="text-sm font-semibold text-n-text flex items-center gap-1.5">Details <HintButton hint={`Shows the work order's ${t.facility.toLowerCase()}, ${t.system.toLowerCase()}, ${t.part.toLowerCase()}, date, and assignment information. When a work order is completed, a maintenance record is automatically created.`} /></h3>
 
                         <div className="space-y-3">
                             {workOrder.facility && (
-                                <DetailRow icon={<Building2 size={14} />} label="Tesis" value={workOrder.facility.name} />
+                                <DetailRow icon={<Building2 size={14} />} label={t.facility} value={workOrder.facility.name} />
                             )}
                             {workOrder.system && (
-                                <DetailRow icon={<Settings2 size={14} />} label="Sistem" value={workOrder.system.name} />
+                                <DetailRow icon={<Settings2 size={14} />} label={t.system} value={workOrder.system.name} />
                             )}
                             {workOrder.part && (
-                                <DetailRow icon={<Wrench size={14} />} label="Parça" value={`${workOrder.part.name}${workOrder.part.partNumber ? ` (${workOrder.part.partNumber})` : ''}`} />
+                                <DetailRow icon={<Wrench size={14} />} label={t.part} value={`${workOrder.part.name}${workOrder.part.partNumber ? ` (${workOrder.part.partNumber})` : ''}`} />
                             )}
-                            <DetailRow icon={<User size={14} />} label="Oluşturan" value={workOrder.createdBy?.name || '-'} />
+                            <DetailRow icon={<User size={14} />} label="Created By" value={workOrder.createdBy?.name || '-'} />
                             {workOrder.assignedTo && (
-                                <DetailRow icon={<User size={14} />} label="Atanan" value={`${workOrder.assignedTo.name}${workOrder.assignedTo.rank ? ` · ${workOrder.assignedTo.rank.name}` : ''}`} />
+                                <DetailRow icon={<User size={14} />} label="Assigned To" value={`${workOrder.assignedTo.name}${workOrder.assignedTo.rank ? ` · ${workOrder.assignedTo.rank.name}` : ''}`} />
                             )}
                             {workOrder.completedBy && (
-                                <DetailRow icon={<CheckCircle2 size={14} />} label="Tamamlayan" value={workOrder.completedBy.name} />
+                                <DetailRow icon={<CheckCircle2 size={14} />} label="Completed By" value={workOrder.completedBy.name} />
                             )}
                         </div>
 
-                        <div className="border-t border-stone-100 dark:border-zinc-800 pt-3 space-y-3">
-                            <DetailRow icon={<Calendar size={14} />} label="Planlanan" value={formatDate(workOrder.scheduledDate)} />
+                        <div className="border-t border-n-border pt-3 space-y-3">
+                            <DetailRow icon={<Calendar size={14} />} label="Scheduled" value={formatDate(workOrder.scheduledDate)} />
                             <DetailRow
                                 icon={<Calendar size={14} />}
-                                label="Son Tarih"
+                                label="Due Date"
                                 value={formatDate(workOrder.dueDate)}
-                                valueClass={isOverdue ? 'text-red-500 font-medium' : undefined}
+                                valueClass={isOverdue ? 'text-n-crit font-medium' : undefined}
                             />
                             {workOrder.completedDate && (
-                                <DetailRow icon={<Calendar size={14} />} label="Tamamlanma" value={formatDate(workOrder.completedDate)} />
+                                <DetailRow icon={<Calendar size={14} />} label="Completion" value={formatDate(workOrder.completedDate)} />
                             )}
                             {workOrder.estimatedHours && (
-                                <DetailRow icon={<Clock size={14} />} label="Tahmini" value={`${workOrder.estimatedHours} saat`} />
+                                <DetailRow icon={<Clock size={14} />} label="Estimated" value={`${workOrder.estimatedHours} hours`} />
                             )}
                             {workOrder.actualHours && (
-                                <DetailRow icon={<Clock size={14} />} label="Gerçek" value={`${workOrder.actualHours} saat`} />
+                                <DetailRow icon={<Clock size={14} />} label="Actual" value={`${workOrder.actualHours} hours`} />
                             )}
                         </div>
 
-                        <div className="border-t border-stone-100 dark:border-zinc-800 pt-3">
-                            <DetailRow icon={<FileText size={14} />} label="Oluşturulma" value={formatDateTime(workOrder.createdAt)} />
+                        <div className="border-t border-n-border pt-3">
+                            <DetailRow icon={<FileText size={14} />} label="Created At" value={formatDateTime(workOrder.createdAt)} />
                         </div>
                     </div>
 
+                    {/* Waiting Reason card */}
+                    {(!isFinished || workOrder.waitReasonCode) && (
+                        <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
+                            <h3 className="text-sm font-semibold text-n-text mb-3 flex items-center gap-1.5">
+                                <PauseCircle size={16} /> Waiting Reason
+                            </h3>
+
+                            {editingWaitReason ? (
+                                <div className="space-y-3">
+                                    <div>
+                                        <label className="label text-xs">Reason</label>
+                                        <select
+                                            value={waitReasonCode}
+                                            onChange={(e) => setWaitReasonCode(e.target.value)}
+                                            className="input"
+                                        >
+                                            <option value="">No waiting reason</option>
+                                            <option value="WAITING_PART">Waiting for Part</option>
+                                            <option value="WAITING_CUSTOMER_APPROVAL">Waiting for Customer Approval</option>
+                                            <option value="WAITING_EXTERNAL_SERVICE">Waiting for External Service</option>
+                                            <option value="WAITING_CAPACITY">Waiting for Capacity</option>
+                                            <option value="WAITING_OTHER">Other</option>
+                                        </select>
+                                    </div>
+                                    {waitReasonCode && (
+                                        <div>
+                                            <label className="label text-xs">Note</label>
+                                            <textarea
+                                                value={waitReasonNote}
+                                                onChange={(e) => setWaitReasonNote(e.target.value)}
+                                                className="input"
+                                                rows={2}
+                                                placeholder="Additional details..."
+                                            />
+                                        </div>
+                                    )}
+                                    <div className="flex gap-2">
+                                        <button onClick={handleSaveWaitReason} disabled={waitReasonSaving} className="btn-primary btn-sm flex-1">
+                                            {waitReasonSaving ? 'Saving...' : 'Save'}
+                                        </button>
+                                        <button onClick={() => setEditingWaitReason(false)} className="btn-secondary btn-sm">Cancel</button>
+                                    </div>
+                                </div>
+                            ) : workOrder.waitReasonCode ? (
+                                <div className="space-y-2">
+                                    <StatusBadge status={workOrder.waitReasonCode} size="md" />
+                                    {workOrder.waitReasonNote && (
+                                        <p className="text-xs text-n-muted">{workOrder.waitReasonNote}</p>
+                                    )}
+                                    {workOrder.waitingSince && (
+                                        <p className="text-xs text-n-muted">
+                                            Waiting since {Math.max(0, Math.ceil((Date.now() - new Date(workOrder.waitingSince).getTime()) / (1000 * 60 * 60 * 24)))} days
+                                        </p>
+                                    )}
+                                    {canEdit && !isFinished && (
+                                        <div className="flex gap-2 pt-1">
+                                            <button onClick={openWaitReasonEdit} className="text-xs text-n-accent hover:text-n-accent-light underline transition-colors duration-200 ease-maritime">Edit</button>
+                                            <button
+                                                onClick={() => { setWaitReasonCode(''); setWaitReasonNote(''); handleSaveWaitReason(); }}
+                                                className="text-xs text-n-crit hover:text-n-crit/80 underline transition-colors duration-200 ease-maritime"
+                                            >Clear</button>
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                                <div>
+                                    {canEdit && (
+                                        <button onClick={openWaitReasonEdit} className="btn-secondary btn-sm w-full">
+                                            Set Waiting Reason
+                                        </button>
+                                    )}
+                                    {!canEdit && (
+                                        <p className="text-xs text-n-muted text-center">No waiting reason set</p>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
                     {/* Linked maintenance record */}
                     {workOrder.maintenanceRecord && (
-                        <div className="bg-white dark:bg-zinc-900 rounded-xl border border-stone-200 dark:border-zinc-800 p-5">
-                            <h3 className="text-sm font-semibold text-stone-900 dark:text-white mb-2">Bakım Kaydı</h3>
-                            <p className="text-sm text-stone-600 dark:text-stone-400">
-                                Tarih: {formatDate(workOrder.maintenanceRecord.performedDate)}
+                        <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
+                            <h3 className="text-sm font-semibold text-n-text mb-2">Maintenance Record</h3>
+                            <p className="text-sm text-n-muted">
+                                Date: {formatDate(workOrder.maintenanceRecord.performedDate)}
                             </p>
                             <p className="text-sm">
-                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium mt-1 ${workOrder.maintenanceRecord.status === 'APPROVED' ? 'bg-green-50 text-green-600' : workOrder.maintenanceRecord.status === 'REJECTED' ? 'bg-red-50 text-red-600' : 'bg-amber-50 text-amber-600'}`}>
-                                    {workOrder.maintenanceRecord.status === 'APPROVED' ? 'Onaylı' : workOrder.maintenanceRecord.status === 'REJECTED' ? 'Reddedildi' : 'Onay Bekliyor'}
-                                </span>
+                                <StatusBadge status={workOrder.maintenanceRecord.status} size="sm" className="mt-1" />
                             </p>
                         </div>
                     )}
@@ -419,16 +517,16 @@ export default function WorkOrderDetail() {
 
             {/* Complete Modal */}
             {showCompleteModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
                     <motion.div
                         initial={{ opacity: 0, scale: 0.95 }}
                         animate={{ opacity: 1, scale: 1 }}
-                        className="bg-white dark:bg-zinc-900 rounded-xl border border-stone-200 dark:border-zinc-800 shadow-xl max-w-lg w-full p-6"
+                        className="bg-n-panel rounded-lg border border-n-border shadow-elevated max-w-lg w-full p-6"
                     >
-                        <h3 className="text-lg font-semibold text-stone-900 dark:text-white mb-4">İş Emrini Tamamla</h3>
+                        <h3 className="text-lg font-semibold text-n-text mb-4">Complete Work Order</h3>
                         <div className="space-y-4">
                             <div>
-                                <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Yapılan İşlem Açıklaması</label>
+                                <label className="label">Work Description</label>
                                 <textarea
                                     value={completionForm.workDescription}
                                     onChange={(e) => setCompletionForm({ ...completionForm, workDescription: e.target.value })}
@@ -438,7 +536,7 @@ export default function WorkOrderDetail() {
                                 />
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Gerçek Süre (saat)</label>
+                                <label className="label">Actual Duration (hours)</label>
                                 <input
                                     type="number"
                                     step="0.5"
@@ -449,7 +547,7 @@ export default function WorkOrderDetail() {
                                 />
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-stone-700 dark:text-stone-300 mb-1">Notlar</label>
+                                <label className="label">Notes</label>
                                 <textarea
                                     value={completionForm.notes}
                                     onChange={(e) => setCompletionForm({ ...completionForm, notes: e.target.value })}
@@ -458,10 +556,10 @@ export default function WorkOrderDetail() {
                                 />
                             </div>
                         </div>
-                        <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-stone-200 dark:border-zinc-700">
-                            <button onClick={() => setShowCompleteModal(false)} className="btn-secondary">İptal</button>
-                            <button onClick={handleComplete} disabled={submitting} className="btn-primary bg-green-600 hover:bg-green-700">
-                                {submitting ? 'Tamamlanıyor...' : 'Tamamla'}
+                        <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-n-border">
+                            <button onClick={() => setShowCompleteModal(false)} className="btn-secondary">Cancel</button>
+                            <button onClick={handleComplete} disabled={submitting} className="btn-success">
+                                {submitting ? 'Completing...' : 'Complete'}
                             </button>
                         </div>
                     </motion.div>
@@ -473,9 +571,9 @@ export default function WorkOrderDetail() {
                 isOpen={showDeleteConfirm}
                 onClose={() => setShowDeleteConfirm(false)}
                 onConfirm={handleDelete}
-                title="İş Emrini Sil"
-                message={`"${workOrder.workOrderNumber} - ${workOrder.title}" iş emrini silmek istediğinizden emin misiniz?`}
-                confirmText="Sil"
+                title="Delete Work Order"
+                message={`Are you sure you want to delete work order "${workOrder.workOrderNumber} - ${workOrder.title}"?`}
+                confirmText="Delete"
                 isDestructive
             />
         </div>
@@ -490,9 +588,9 @@ function DetailRow({ icon, label, value, valueClass }: {
 }) {
     return (
         <div className="flex items-center gap-2">
-            <span className="text-stone-400 flex-shrink-0">{icon}</span>
-            <span className="text-xs text-stone-500 dark:text-stone-400 min-w-[70px]">{label}</span>
-            <span className={`text-sm text-stone-700 dark:text-stone-300 ${valueClass || ''}`}>{value}</span>
+            <span className="text-n-muted flex-shrink-0">{icon}</span>
+            <span className="text-xs text-n-muted min-w-[70px]">{label}</span>
+            <span className={`text-sm text-n-text-sub ${valueClass || ''}`}>{value}</span>
         </div>
     );
 }

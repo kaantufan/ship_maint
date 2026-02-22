@@ -7,12 +7,13 @@ import { promisify } from 'util';
 import { prisma } from '../config/database';
 import { config } from '../config';
 import { authenticateAdmin } from '../middleware/auth';
+import logger from '../config/logger';
 
 const resolveCname = promisify(dns.resolveCname);
 const router = Router();
 
-// All routes require admin authentication
-router.use(authenticateAdmin);
+// Note: authenticateAdmin is applied at the mount point in routes/index.ts
+// Do NOT add it here again to avoid double-execution
 
 // ============================================
 // DASHBOARD
@@ -58,13 +59,13 @@ router.get('/dashboard', async (req: Request, res: Response) => {
             }
         });
     } catch (error) {
-        console.error('Admin dashboard error:', error);
+        logger.error('Admin dashboard error', { error });
         res.status(500).json({ success: false, error: 'Failed to load dashboard' });
     }
 });
 
 // ============================================
-// TENANT YÖNETIMI
+// TENANT MANAGEMENT
 // ============================================
 
 // List all tenants
@@ -117,7 +118,7 @@ router.get('/tenants', async (req: Request, res: Response) => {
             totalPages: Math.ceil(total / pageSize)
         });
     } catch (error) {
-        console.error('List tenants error:', error);
+        logger.error('List tenants error', { error });
         res.status(500).json({ success: false, error: 'Failed to list tenants' });
     }
 });
@@ -153,7 +154,7 @@ router.get('/tenants/:id', async (req: Request, res: Response) => {
 
         res.json({ success: true, data: tenant });
     } catch (error) {
-        console.error('Get tenant error:', error);
+        logger.error('Get tenant error', { error });
         res.status(500).json({ success: false, error: 'Failed to get tenant' });
     }
 });
@@ -210,28 +211,28 @@ router.post('/tenants',
                 // 2. Create default ranks
                 await tx.rank.createMany({
                     data: [
-                        { name: 'Baş Mühendis', level: 1, canApprove: true, department: 'TECHNICAL', permissions: ['MAINTENANCE_VIEW', 'MAINTENANCE_CREATE', 'MAINTENANCE_APPROVE', 'WORK_ORDER_VIEW', 'WORK_ORDER_CREATE', 'WORK_ORDER_MANAGE', 'INVENTORY_VIEW', 'INVENTORY_MANAGE', 'DOCUMENT_MANAGE'], companyId: company.id },
-                        { name: '2. Mühendis', level: 2, canApprove: false, department: 'TECHNICAL', permissions: ['MAINTENANCE_VIEW', 'MAINTENANCE_CREATE', 'WORK_ORDER_VIEW', 'WORK_ORDER_CREATE', 'INVENTORY_VIEW'], companyId: company.id },
-                        { name: 'Teknisyen', level: 3, canApprove: false, department: 'TECHNICAL', permissions: ['MAINTENANCE_VIEW', 'MAINTENANCE_CREATE', 'WORK_ORDER_VIEW', 'INVENTORY_VIEW'], companyId: company.id }
+                        { name: 'Chief Engineer', level: 1, canApprove: true, department: 'TECHNICAL', permissions: ['MAINTENANCE_VIEW', 'MAINTENANCE_CREATE', 'MAINTENANCE_APPROVE', 'WORK_ORDER_VIEW', 'WORK_ORDER_CREATE', 'WORK_ORDER_MANAGE', 'INVENTORY_VIEW', 'INVENTORY_MANAGE', 'DOCUMENT_MANAGE'], companyId: company.id },
+                        { name: '2nd Engineer', level: 2, canApprove: false, department: 'TECHNICAL', permissions: ['MAINTENANCE_VIEW', 'MAINTENANCE_CREATE', 'WORK_ORDER_VIEW', 'WORK_ORDER_CREATE', 'INVENTORY_VIEW'], companyId: company.id },
+                        { name: 'Technician', level: 3, canApprove: false, department: 'TECHNICAL', permissions: ['MAINTENANCE_VIEW', 'MAINTENANCE_CREATE', 'WORK_ORDER_VIEW', 'INVENTORY_VIEW'], companyId: company.id }
                     ]
                 });
 
                 // 3. Create default facility types
                 await tx.facilityType.createMany({
                     data: [
-                        { name: 'Gemi', description: 'Deniz taşıtları', companyId: company.id },
-                        { name: 'Workshop', description: 'Bakım atölyesi', companyId: company.id },
-                        { name: 'Tesis', description: 'Kara tesisi / fabrika', companyId: company.id }
+                        { name: 'Vessel', description: 'Maritime vessels', companyId: company.id },
+                        { name: 'Workshop', description: 'Maintenance workshop', companyId: company.id },
+                        { name: 'Facility', description: 'Shore facility / factory', companyId: company.id }
                     ]
                 });
 
                 // 4. Create default maintenance types
                 await tx.maintenanceType.createMany({
                     data: [
-                        { name: 'Periyodik Bakım', description: 'Planlı periyodik bakım', color: '#3B82F6', companyId: company.id },
-                        { name: 'Arıza Giderme', description: 'Arıza nedeniyle yapılan bakım', color: '#EF4444', companyId: company.id },
-                        { name: 'Revizyon', description: 'Kapsamlı revizyon', color: '#F59E0B', companyId: company.id },
-                        { name: 'Acil Müdahale', description: 'Acil durum müdahalesi', color: '#DC2626', companyId: company.id }
+                        { name: 'Periodic Maintenance', description: 'Scheduled periodic maintenance', color: '#3B82F6', companyId: company.id },
+                        { name: 'Corrective Maintenance', description: 'Maintenance due to failure', color: '#EF4444', companyId: company.id },
+                        { name: 'Overhaul', description: 'Comprehensive overhaul', color: '#F59E0B', companyId: company.id },
+                        { name: 'Emergency Repair', description: 'Emergency repair', color: '#DC2626', companyId: company.id }
                     ]
                 });
 
@@ -243,7 +244,7 @@ router.post('/tenants',
                         data: {
                             email: adminEmail,
                             passwordHash,
-                            name: adminName || 'Şirket Yöneticisi',
+                            name: adminName || 'Company Administrator',
                             role: 'SYSTEM_ADMIN',
                             companyId: company.id
                         }
@@ -277,7 +278,7 @@ router.post('/tenants',
                 }
             });
         } catch (error) {
-            console.error('Create tenant error:', error);
+            logger.error('Create tenant error', { error });
             res.status(500).json({ success: false, error: 'Failed to create tenant' });
         }
     }
@@ -316,7 +317,7 @@ router.patch('/tenants/:id',
 
             res.json({ success: true, data: tenant });
         } catch (error) {
-            console.error('Update tenant error:', error);
+            logger.error('Update tenant error', { error });
             res.status(500).json({ success: false, error: 'Failed to update tenant' });
         }
     }
@@ -454,7 +455,7 @@ router.post('/tenants/:id/impersonate', async (req: Request, res: Response) => {
             }
         });
     } catch (error) {
-        console.error('Impersonate error:', error);
+        logger.error('Impersonate error', { error });
         res.status(500).json({ success: false, error: 'Impersonation failed' });
     }
 });
@@ -528,7 +529,7 @@ router.post('/tenants/:id/domains',
                 }
             });
         } catch (error) {
-            console.error('Add domain error:', error);
+            logger.error('Add domain error', { error });
             res.status(500).json({ success: false, error: 'Failed to add domain' });
         }
     }
@@ -604,7 +605,7 @@ router.post('/tenants/:id/domains/:domainId/verify', async (req: Request, res: R
 
         res.json({ success: true, data: updated });
     } catch (error) {
-        console.error('Verify domain error:', error);
+        logger.error('Verify domain error', { error });
         res.status(500).json({ success: false, error: 'Domain verification failed' });
     }
 });

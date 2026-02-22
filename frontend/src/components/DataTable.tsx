@@ -28,18 +28,10 @@ interface DataTableProps<T> {
 type SortDir = 'asc' | 'desc' | null;
 
 export default function DataTable<T extends Record<string, any>>({
-    columns,
-    data,
-    keyField = 'id',
-    pageSize = 10,
-    currentPage: externalPage,
-    totalItems: externalTotal,
-    onPageChange,
-    onRowClick,
-    emptyMessage = 'Veri bulunamadı',
-    loading = false,
-    compact = false,
-    serverPagination = false,
+    columns, data, keyField = 'id', pageSize = 10,
+    currentPage: externalPage, totalItems: externalTotal,
+    onPageChange, onRowClick, emptyMessage = 'No data found',
+    loading = false, compact = false, serverPagination = false,
 }: DataTableProps<T>) {
     const [sortKey, setSortKey] = useState<string | null>(null);
     const [sortDir, setSortDir] = useState<SortDir>(null);
@@ -89,16 +81,23 @@ export default function DataTable<T extends Record<string, any>>({
     const cellPadding = compact ? 'px-4 py-2.5' : 'px-5 py-3.5';
     const headerPadding = compact ? 'px-4 py-2.5' : 'px-5 py-3';
 
+    const tableStyle = {
+        background: 'rgb(var(--n-panel))',
+        borderRadius: '12px',
+        overflow: 'hidden' as const,
+        boxShadow: 'var(--n-shadow-panel)',
+    };
+
     if (loading) {
         return (
-            <div className="bg-white dark:bg-zinc-800 rounded-xl border border-stone-200 dark:border-zinc-700/60 overflow-hidden">
+            <div style={tableStyle}>
                 <div className="animate-pulse">
-                    <div className="h-12 bg-stone-50 dark:bg-zinc-700/50 border-b border-stone-100 dark:border-zinc-700" />
+                    <div className="h-12 border-b" style={{ background: 'rgb(var(--n-panel-alt))', borderColor: 'rgba(255,255,255,0.06)' }} />
                     {Array.from({ length: 5 }).map((_, i) => (
-                        <div key={i} className="flex gap-4 p-4 border-b border-stone-50 dark:border-zinc-700/30">
-                            <div className="h-4 bg-stone-100 dark:bg-zinc-700 rounded flex-1" />
-                            <div className="h-4 bg-stone-100 dark:bg-zinc-700 rounded w-24" />
-                            <div className="h-4 bg-stone-100 dark:bg-zinc-700 rounded w-32" />
+                        <div key={i} className="flex gap-4 p-4 border-b" style={{ borderColor: 'rgba(255,255,255,0.05)' }}>
+                            <div className="h-4 rounded-lg flex-1" style={{ background: 'rgb(var(--n-border) / 0.4)' }} />
+                            <div className="h-4 rounded-lg w-24" style={{ background: 'rgb(var(--n-border) / 0.4)' }} />
+                            <div className="h-4 rounded-lg w-32" style={{ background: 'rgb(var(--n-border) / 0.4)' }} />
                         </div>
                     ))}
                 </div>
@@ -107,16 +106,16 @@ export default function DataTable<T extends Record<string, any>>({
     }
 
     return (
-        <div className="bg-white dark:bg-zinc-800 rounded-xl border border-stone-200 dark:border-zinc-700/60 overflow-hidden">
+        <div style={tableStyle}>
             <div className="overflow-x-auto">
                 <table className="w-full">
                     <thead>
-                        <tr className="bg-stone-50/80 dark:bg-zinc-700/30 border-b border-stone-200 dark:border-zinc-700/60">
+                        <tr style={{ background: 'rgb(var(--n-panel-alt))', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
                             {columns.map((col) => (
                                 <th
                                     key={col.key}
-                                    className={`${headerPadding} text-left text-xs font-medium text-stone-500 dark:text-stone-400 uppercase tracking-wider ${
-                                        col.sortable ? 'cursor-pointer select-none hover:text-stone-700 dark:hover:text-stone-200 transition-colors' : ''
+                                    className={`${headerPadding} text-left text-xs font-semibold text-n-muted uppercase tracking-wider ${
+                                        col.sortable ? 'cursor-pointer select-none hover:text-n-text-sub transition-colors duration-180' : ''
                                     } ${col.headerClassName || ''}`}
                                     onClick={col.sortable ? () => handleSort(col.key) : undefined}
                                 >
@@ -126,12 +125,12 @@ export default function DataTable<T extends Record<string, any>>({
                                             <span className="flex-shrink-0">
                                                 {sortKey === col.key ? (
                                                     sortDir === 'asc' ? (
-                                                        <ChevronUp size={14} className="text-primary-600" />
+                                                        <ChevronUp size={14} className="text-[#5BADF7]" />
                                                     ) : (
-                                                        <ChevronDown size={14} className="text-primary-600" />
+                                                        <ChevronDown size={14} className="text-[#5BADF7]" />
                                                     )
                                                 ) : (
-                                                    <ChevronsUpDown size={14} className="text-stone-300 dark:text-zinc-600" />
+                                                    <ChevronsUpDown size={14} className="text-n-muted opacity-40" />
                                                 )}
                                             </span>
                                         )}
@@ -140,11 +139,11 @@ export default function DataTable<T extends Record<string, any>>({
                             ))}
                         </tr>
                     </thead>
-                    <tbody className="divide-y divide-stone-50 dark:divide-zinc-700/40">
+                    <tbody>
                         {paginatedData.length === 0 ? (
                             <tr>
                                 <td colSpan={columns.length} className="px-5 py-16 text-center">
-                                    <p className="text-sm text-stone-400 dark:text-stone-500">{emptyMessage}</p>
+                                    <p className="text-sm text-n-muted">{emptyMessage}</p>
                                 </td>
                             </tr>
                         ) : (
@@ -152,14 +151,17 @@ export default function DataTable<T extends Record<string, any>>({
                                 <tr
                                     key={item[keyField] || index}
                                     onClick={onRowClick ? () => onRowClick(item) : undefined}
-                                    className={`
-                                        transition-colors duration-100
-                                        ${onRowClick ? 'cursor-pointer' : ''}
-                                        hover:bg-stone-50/60 dark:hover:bg-zinc-700/20
-                                    `}
+                                    className={`transition-colors duration-180 ${onRowClick ? 'cursor-pointer' : ''}`}
+                                    style={{ borderTop: index === 0 ? 'none' : '1px solid rgba(255,255,255,0.05)' }}
+                                    onMouseEnter={e => {
+                                        (e.currentTarget as HTMLTableRowElement).style.background = 'rgb(var(--n-panel-alt))';
+                                    }}
+                                    onMouseLeave={e => {
+                                        (e.currentTarget as HTMLTableRowElement).style.background = 'transparent';
+                                    }}
                                 >
                                     {columns.map((col) => (
-                                        <td key={col.key} className={`${cellPadding} text-sm text-stone-700 dark:text-stone-300 ${col.className || ''}`}>
+                                        <td key={col.key} className={`${cellPadding} text-sm text-n-text-sub ${col.className || ''}`}>
                                             {col.render ? col.render(item, index) : item[col.key]}
                                         </td>
                                     ))}
@@ -172,31 +174,41 @@ export default function DataTable<T extends Record<string, any>>({
 
             {/* Pagination */}
             {totalPages > 1 && (
-                <div className="flex items-center justify-between px-5 py-3 border-t border-stone-100 dark:border-zinc-700/60 bg-stone-50/50 dark:bg-zinc-800/50">
-                    <p className="text-xs text-stone-500 dark:text-stone-400">
-                        Toplam <span className="font-semibold text-stone-700 dark:text-stone-200">{totalItems}</span> kayıt
-                        {' · '}Sayfa <span className="font-semibold text-stone-700 dark:text-stone-200">{page}</span> / {totalPages}
+                <div className="flex items-center justify-between px-5 py-3"
+                     style={{ borderTop: '1px solid rgba(255,255,255,0.06)', background: 'rgb(var(--n-panel-alt))' }}>
+                    <p className="text-xs text-n-muted">
+                        Total <span className="font-semibold text-n-text-sub">{totalItems}</span> records
+                        {' · '}Page <span className="font-semibold text-n-text-sub">{page}</span> / {totalPages}
                     </p>
                     <div className="flex items-center gap-1">
                         <button
                             onClick={() => goToPage(page - 1)}
                             disabled={page === 1}
-                            className="p-1.5 rounded-md hover:bg-stone-200 dark:hover:bg-zinc-600 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                            className="p-1.5 rounded-lg text-n-muted disabled:opacity-30 disabled:cursor-not-allowed transition-colors duration-180 hover:text-n-text"
+                            style={{ background: 'transparent' }}
+                            onMouseEnter={e => { if (page !== 1) (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.05)'; }}
+                            onMouseLeave={e => (e.currentTarget as HTMLButtonElement).style.background = 'transparent'}
                         >
                             <ChevronLeft size={16} />
                         </button>
                         {generatePageNumbers(page, totalPages).map((p, i) => (
                             p === '...' ? (
-                                <span key={`dot-${i}`} className="px-1 text-stone-400">…</span>
+                                <span key={`dot-${i}`} className="px-1 text-n-muted opacity-40">&hellip;</span>
                             ) : (
                                 <button
                                     key={p}
                                     onClick={() => goToPage(p as number)}
-                                    className={`min-w-[32px] h-8 rounded-md text-xs font-medium transition-colors ${
+                                    className={`min-w-[32px] h-8 rounded-lg text-xs font-medium transition-all duration-180 ${
                                         page === p
-                                            ? 'bg-primary-700 text-white'
-                                            : 'text-stone-600 dark:text-stone-400 hover:bg-stone-200 dark:hover:bg-zinc-600'
+                                            ? 'text-white'
+                                            : 'text-n-muted hover:text-n-text'
                                     }`}
+                                    style={page === p ? {
+                                        background: 'linear-gradient(135deg, #1560B5, #1C6FD4)',
+                                        boxShadow: '0 0 12px rgba(28,111,212,0.40)',
+                                    } : {}}
+                                    onMouseEnter={e => { if (page !== p) (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.05)'; }}
+                                    onMouseLeave={e => { if (page !== p) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}
                                 >
                                     {p}
                                 </button>
@@ -205,7 +217,10 @@ export default function DataTable<T extends Record<string, any>>({
                         <button
                             onClick={() => goToPage(page + 1)}
                             disabled={page === totalPages}
-                            className="p-1.5 rounded-md hover:bg-stone-200 dark:hover:bg-zinc-600 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                            className="p-1.5 rounded-lg text-n-muted disabled:opacity-30 disabled:cursor-not-allowed transition-colors duration-180 hover:text-n-text"
+                            style={{ background: 'transparent' }}
+                            onMouseEnter={e => { if (page !== totalPages) (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.05)'; }}
+                            onMouseLeave={e => (e.currentTarget as HTMLButtonElement).style.background = 'transparent'}
                         >
                             <ChevronRight size={16} />
                         </button>

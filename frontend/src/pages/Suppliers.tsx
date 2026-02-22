@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { suppliersAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin } from '../store/authStore';
 import {
     Truck,
@@ -17,6 +18,7 @@ import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 import HintButton from '../components/HintButton';
+import { useTerminology } from '../hooks/useTerminology';
 
 interface SupplierForm {
     name: string;
@@ -28,6 +30,7 @@ interface SupplierForm {
 
 export default function Suppliers() {
     const user = useAuthStore((state) => state.user);
+    const t = useTerminology();
     const queryClient = useQueryClient();
     const canManage = isAdmin(user);
 
@@ -38,38 +41,38 @@ export default function Suppliers() {
     const { register, handleSubmit, reset, formState: { errors } } = useForm<SupplierForm>();
 
     const { data, isLoading } = useQuery({
-        queryKey: ['suppliers'],
+        queryKey: queryKeys.suppliers.all(),
         queryFn: () => suppliersAPI.getAll()
     });
 
     const createMutation = useMutation({
         mutationFn: (data: SupplierForm) => suppliersAPI.create(data),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['suppliers'] });
-            toast.success('Tedarikçi eklendi');
+            queryClient.invalidateQueries({ queryKey: queryKeys.suppliers.all() });
+            toast.success('Supplier added');
             closeModal();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Eklenemedi')
+        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not add')
     });
 
     const updateMutation = useMutation({
         mutationFn: ({ id, data }: { id: string; data: any }) => suppliersAPI.update(id, data),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['suppliers'] });
-            toast.success('Güncellendi');
+            queryClient.invalidateQueries({ queryKey: queryKeys.suppliers.all() });
+            toast.success('Updated');
             closeModal();
         },
-        onError: () => toast.error('Güncellenemedi')
+        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not update')
     });
 
     const deleteMutation = useMutation({
         mutationFn: (id: string) => suppliersAPI.delete(id),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['suppliers'] });
-            toast.success('Silindi');
+            queryClient.invalidateQueries({ queryKey: queryKeys.suppliers.all() });
+            toast.success('Deleted');
             setDeleteId(null);
         },
-        onError: () => toast.error('Silinemedi')
+        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not delete')
     });
 
     const openModal = (supplier?: any) => {
@@ -96,10 +99,17 @@ export default function Suppliers() {
     };
 
     const onSubmit = (data: SupplierForm) => {
+        const cleaned = {
+            name: data.name,
+            contactInfo: data.contactInfo?.trim() || undefined,
+            email: data.email?.trim() || undefined,
+            phone: data.phone?.trim() || undefined,
+            address: data.address?.trim() || undefined,
+        };
         if (editingSupplier) {
-            updateMutation.mutate({ id: editingSupplier.id, data });
+            updateMutation.mutate({ id: editingSupplier.id, data: cleaned });
         } else {
-            createMutation.mutate(data);
+            createMutation.mutate(cleaned as SupplierForm);
         }
     };
 
@@ -111,15 +121,15 @@ export default function Suppliers() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="page-title">Tedarikçiler</h1>
-                        <HintButton hint="Yedek parça ve malzeme tedarikçilerinizi buradan yönetirsiniz. Tedarikçi bilgilerini kaydederek envanter öğeleriyle ilişkilendirebilirsiniz." />
+                        <h1 className="page-title">Suppliers</h1>
+                        <HintButton hint={`Manage your spare ${t.part.toLowerCase()} and material suppliers here. You can associate supplier information with inventory items by saving their details.`} />
                     </div>
-                    <p className="page-subtitle">{suppliers.length} tedarikçi kayıtlı</p>
+                    <p className="page-subtitle">{suppliers.length} suppliers registered</p>
                 </div>
                 {canManage && (
                     <button className="btn-primary" onClick={() => openModal()}>
                         <Plus className="w-5 h-5 mr-2" />
-                        Yeni Tedarikçi
+                        New Supplier
                     </button>
                 )}
             </div>
@@ -128,43 +138,43 @@ export default function Suppliers() {
             {isLoading ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {[1, 2, 3].map(i => (
-                        <div key={i} className="h-40 skeleton rounded-xl" />
+                        <div key={i} className="h-40 skeleton rounded-lg" />
                     ))}
                 </div>
             ) : suppliers.length === 0 ? (
                 <div className="card flex flex-col items-center py-16">
-                    <div className="p-4 rounded-xl bg-stone-50 dark:bg-zinc-700/50 mb-4">
-                        <Truck size={32} className="text-stone-300 dark:text-stone-500" />
+                    <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
+                        <Truck size={32} className="text-n-muted" />
                     </div>
-                    <p className="text-base font-semibold text-stone-900 dark:text-white">Henüz tedarikçi eklenmedi</p>
-                    <p className="text-sm text-stone-400 mt-1 mb-6">Yeni bir tedarikçi ekleyerek başlayın</p>
+                    <p className="text-base font-semibold text-n-text">No suppliers added yet</p>
+                    <p className="text-sm text-n-muted mt-1 mb-6">Start by adding a new supplier</p>
                     {canManage && (
                         <button className="btn-primary mt-4" onClick={() => openModal()}>
                             <Plus className="w-4 h-4 mr-2" />
-                            İlk Tedarikçiyi Ekle
+                            Add First Supplier
                         </button>
                     )}
                 </div>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {suppliers.map((s: any) => (
-                        <div key={s.id} className="card p-5 hover:shadow-lg transition-all duration-200 group">
+                        <div key={s.id} className="card p-5 hover:shadow-panel-hover transition-all duration-200 ease-maritime group">
                             <div className="flex items-start justify-between">
                                 <div className="flex items-center gap-3">
-                                    <div className="w-10 h-10 rounded-lg bg-stone-100 dark:bg-zinc-700/40 flex items-center justify-center">
-                                        <Truck className="w-5 h-5 text-orange-600" />
+                                    <div className="w-10 h-10 rounded-lg bg-n-panel-alt flex items-center justify-center">
+                                        <Truck className="w-5 h-5 text-n-warn" />
                                     </div>
                                     <div>
-                                        <h3 className="font-semibold text-stone-900 dark:text-white text-sm">{s.name}</h3>
-                                        {s.contactInfo && <p className="text-xs text-stone-500">{s.contactInfo}</p>}
+                                        <h3 className="font-semibold text-n-text text-sm">{s.name}</h3>
+                                        {s.contactInfo && <p className="text-xs text-n-muted">{s.contactInfo}</p>}
                                     </div>
                                 </div>
                                 {canManage && (
                                     <div className="flex gap-1">
-                                        <button onClick={() => openModal(s)} className="p-1.5 text-stone-400 hover:text-primary-700 rounded-lg transition-all">
+                                        <button onClick={() => openModal(s)} className="p-1.5 text-n-muted hover:text-n-text-sub rounded-lg transition-all duration-200 ease-maritime">
                                             <Edit className="w-3.5 h-3.5" />
                                         </button>
-                                        <button onClick={() => setDeleteId(s.id)} className="p-1.5 text-stone-400 hover:text-red-600 rounded-lg transition-all">
+                                        <button onClick={() => setDeleteId(s.id)} className="p-1.5 text-n-muted hover:text-n-crit rounded-lg transition-all duration-200 ease-maritime">
                                             <Trash2 className="w-3.5 h-3.5" />
                                         </button>
                                     </div>
@@ -172,17 +182,17 @@ export default function Suppliers() {
                             </div>
                             <div className="mt-3 space-y-1">
                                 {s.email && (
-                                    <p className="text-xs text-stone-500 flex items-center gap-1.5">
+                                    <p className="text-xs text-n-muted flex items-center gap-1.5">
                                         <Mail className="w-3 h-3" /> {s.email}
                                     </p>
                                 )}
                                 {s.phone && (
-                                    <p className="text-xs text-stone-500 flex items-center gap-1.5">
+                                    <p className="text-xs text-n-muted flex items-center gap-1.5">
                                         <Phone className="w-3 h-3" /> {s.phone}
                                     </p>
                                 )}
                                 {s.address && (
-                                    <p className="text-xs text-stone-500 flex items-center gap-1.5">
+                                    <p className="text-xs text-n-muted flex items-center gap-1.5">
                                         <MapPin className="w-3 h-3" /> {s.address}
                                     </p>
                                 )}
@@ -193,15 +203,15 @@ export default function Suppliers() {
             )}
 
             {/* Add/Edit Modal */}
-            <Modal isOpen={isModalOpen} onClose={closeModal} title={editingSupplier ? 'Tedarikçi Düzenle' : 'Yeni Tedarikçi'}>
+            <Modal isOpen={isModalOpen} onClose={closeModal} title={editingSupplier ? 'Edit Supplier' : 'New Supplier'}>
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">Tedarikçi Adı *</label>
-                        <input {...register('name', { required: 'Ad zorunludur' })} className="input" placeholder="ABC Tedarik" />
-                        {errors.name && <p className="text-sm text-red-500 mt-1">{errors.name.message}</p>}
+                        <label className="label">Supplier Name *</label>
+                        <input {...register('name', { required: 'Name is required' })} className="input" placeholder="ABC Supply" />
+                        {errors.name && <p className="text-sm text-n-crit mt-1">{errors.name.message}</p>}
                     </div>
                     <div>
-                        <label className="label">İletişim Kişisi</label>
+                        <label className="label">Contact Person</label>
                         <input {...register('contactInfo')} className="input" placeholder="Ali Veli" />
                     </div>
                     <div className="grid grid-cols-2 gap-4">
@@ -216,13 +226,13 @@ export default function Suppliers() {
                     </div>
                     <div>
                         <label className="label">Adres</label>
-                        <textarea {...register('address')} className="input" rows={2} placeholder="İstanbul, Türkiye" />
+                        <textarea {...register('address')} className="input" rows={2} placeholder="Istanbul, Turkey" />
                     </div>
                     <div className="flex justify-end gap-3 pt-4">
-                        <button type="button" onClick={closeModal} className="btn-secondary">İptal</button>
+                        <button type="button" onClick={closeModal} className="btn-secondary">Cancel</button>
                         <button type="submit" className="btn-primary" disabled={createMutation.isPending || updateMutation.isPending}>
                             {(createMutation.isPending || updateMutation.isPending) && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-                            {editingSupplier ? 'Güncelle' : 'Ekle'}
+                            {editingSupplier ? 'Update' : 'Add'}
                         </button>
                     </div>
                 </form>
@@ -233,9 +243,9 @@ export default function Suppliers() {
                 isOpen={!!deleteId}
                 onClose={() => setDeleteId(null)}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title="Tedarikçi Sil"
-                message="Bu tedarikçiyi silmek istediğinizden emin misiniz?"
-                confirmText="Sil"
+                title="Delete Supplier"
+                message="Are you sure you want to delete this supplier?"
+                confirmText="Delete"
                 isDestructive
             />
         </div>

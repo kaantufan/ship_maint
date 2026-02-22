@@ -1,29 +1,35 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import { validationResult, body } from 'express-validator';
-import { prisma } from '../config/database';
-import { authenticate, authorize } from '../middleware';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import { authenticate, authorize, checkUserLimit } from '../middleware';
 import { UserRole } from '@prisma/client';
 import { generateSecurePassword } from '../utils/password';
+import { generateUsername } from '../utils/usernameGenerator';
+import { sendVerificationEmail, sendPasswordEmail } from '../services/emailService';
+import logger from '../config/logger';
 
 const router = Router();
 
 // List all personnel in company
 router.get('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: Request, res: Response) => {
     try {
-        const users = await prisma.user.findMany({
+        const db = getTenantPrisma(req.user!.companyId);
+        const users = await db.user.findMany({
             where: {
-                companyId: req.user!.companyId,
                 role: UserRole.PERSONNEL
             },
             select: {
                 id: true,
                 email: true,
+                username: true,
                 name: true,
                 role: true,
                 rankId: true,
                 rank: { select: { id: true, name: true, level: true, canApprove: true } },
                 isActive: true,
+                emailVerified: true,
                 createdAt: true,
                 facilityAssignments: {
                     include: {
@@ -41,7 +47,7 @@ router.get('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: Requ
 
         res.json({ success: true, data: users });
     } catch (error) {
-        console.error('Error fetching personnel:', error);
+        logger.error('Error fetching personnel', { error });
         res.status(500).json({ success: false, error: 'Failed to fetch personnel' });
     }
 });
@@ -49,20 +55,22 @@ router.get('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: Requ
 // Get single personnel detail
 router.get('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: Request, res: Response) => {
     try {
-        const user = await prisma.user.findFirst({
+        const db = getTenantPrisma(req.user!.companyId);
+        const user = await db.user.findFirst({
             where: {
                 id: req.params.id,
-                companyId: req.user!.companyId,
                 role: UserRole.PERSONNEL
             },
             select: {
                 id: true,
                 email: true,
+                username: true,
                 name: true,
                 role: true,
                 rankId: true,
                 rank: { select: { id: true, name: true, level: true, canApprove: true } },
                 isActive: true,
+                emailVerified: true,
                 createdAt: true,
                 facilityAssignments: {
                     include: {
@@ -99,6 +107,7 @@ router.get('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: R
 router.post('/',
     authenticate,
     authorize(UserRole.SYSTEM_ADMIN),
+    checkUserLimit,
     body('name').trim().isLength({ min: 2, max: 100 }),
     body('email').isEmail().normalizeEmail(),
     body('rankId').optional().isUUID(),
@@ -112,21 +121,22 @@ router.post('/',
                 return;
             }
 
+            const db = getTenantPrisma(req.user!.companyId);
             const { name, email, rankId, facilityIds = [], partIds = [] } = req.body;
 
-            // Check email uniqueness within company
-            const existing = await prisma.user.findUnique({
-                where: { email_companyId: { email, companyId: req.user!.companyId } }
+            // Check email uniqueness within company (composite unique key includes companyId)
+            const existing = await db.user.findFirst({
+                where: { email }
             });
             if (existing) {
                 res.status(409).json({ success: false, error: 'Email already in use' });
                 return;
             }
 
-            // Verify rank belongs to company
+            // Verify rank belongs to company (extension scopes)
             if (rankId) {
-                const rank = await prisma.rank.findFirst({
-                    where: { id: rankId, companyId: req.user!.companyId }
+                const rank = await db.rank.findFirst({
+                    where: { id: rankId }
                 });
                 if (!rank) {
                     res.status(400).json({ success: false, error: 'Invalid rank' });
@@ -134,10 +144,10 @@ router.post('/',
                 }
             }
 
-            // Verify facilities belong to company
+            // Verify facilities belong to company (extension scopes)
             if (facilityIds.length > 0) {
-                const facilityCount = await prisma.facility.count({
-                    where: { id: { in: facilityIds }, companyId: req.user!.companyId }
+                const facilityCount = await db.facility.count({
+                    where: { id: { in: facilityIds }, deletedAt: null }
                 });
                 if (facilityCount !== facilityIds.length) {
                     res.status(400).json({ success: false, error: 'Invalid facility assignments' });
@@ -145,13 +155,10 @@ router.post('/',
                 }
             }
 
-            // Verify parts belong to company
+            // Verify parts belong to company (extension scopes)
             if (partIds.length > 0) {
-                const partCount = await prisma.part.count({
-                    where: {
-                        id: { in: partIds },
-                        system: { facility: { companyId: req.user!.companyId } }
-                    }
+                const partCount = await db.part.count({
+                    where: { id: { in: partIds }, deletedAt: null }
                 });
                 if (partCount !== partIds.length) {
                     res.status(400).json({ success: false, error: 'Invalid part assignments' });
@@ -162,15 +169,26 @@ router.post('/',
             const generatedPassword = generateSecurePassword(12);
             const passwordHash = await bcrypt.hash(generatedPassword, 10);
 
-            const user = await prisma.$transaction(async (tx) => {
+            // Generate unique username
+            const username = await generateUsername(name, req.user!.companyId, db);
+
+            // Generate email verification token
+            const verificationToken = crypto.randomBytes(32).toString('hex');
+            const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
+
+            const user = await db.$transaction(async (tx: any) => {
                 const newUser = await tx.user.create({
                     data: {
                         name,
                         email,
+                        username,
                         passwordHash,
                         role: UserRole.PERSONNEL,
                         rankId: rankId || null,
-                        companyId: req.user!.companyId
+                        companyId: req.user!.companyId,
+                        emailVerified: false,
+                        emailVerificationToken: verificationToken,
+                        emailVerificationExpires: verificationExpires
                     }
                 });
 
@@ -197,18 +215,24 @@ router.post('/',
                 return newUser;
             });
 
+            // Send verification email (non-blocking)
+            sendVerificationEmail(email, verificationToken, name).catch((err) => {
+                logger.error('Failed to send verification email', { email, error: err });
+            });
+
             res.status(201).json({
                 success: true,
                 data: {
                     id: user.id,
                     name: user.name,
                     email: user.email,
+                    username,
                     rankId: user.rankId,
-                    generatedPassword
+                    emailVerified: false
                 }
             });
         } catch (error) {
-            console.error('Error creating personnel:', error);
+            logger.error('Error creating personnel', { error });
             res.status(500).json({ success: false, error: 'Failed to create personnel' });
         }
     }
@@ -231,10 +255,11 @@ router.put('/:id',
                 return;
             }
 
-            const existingUser = await prisma.user.findFirst({
+            const db = getTenantPrisma(req.user!.companyId);
+
+            const existingUser = await db.user.findFirst({
                 where: {
                     id: req.params.id,
-                    companyId: req.user!.companyId,
                     role: UserRole.PERSONNEL
                 }
             });
@@ -246,7 +271,7 @@ router.put('/:id',
 
             const { name, rankId, facilityIds, partIds, isActive } = req.body;
 
-            await prisma.$transaction(async (tx) => {
+            await db.$transaction(async (tx) => {
                 const updateData: any = {};
                 if (name !== undefined) updateData.name = name;
                 if (rankId !== undefined) updateData.rankId = rankId;
@@ -284,15 +309,17 @@ router.put('/:id',
                 }
             });
 
-            const updatedUser = await prisma.user.findUnique({
+            const updatedUser = await db.user.findFirst({
                 where: { id: req.params.id },
                 select: {
                     id: true,
                     name: true,
                     email: true,
+                    username: true,
                     rankId: true,
                     rank: { select: { id: true, name: true, level: true, canApprove: true } },
                     isActive: true,
+                    emailVerified: true,
                     facilityAssignments: {
                         include: { facility: { select: { id: true, name: true } } }
                     },
@@ -304,7 +331,7 @@ router.put('/:id',
 
             res.json({ success: true, data: updatedUser });
         } catch (error) {
-            console.error('Error updating personnel:', error);
+            logger.error('Error updating personnel', { error });
             res.status(500).json({ success: false, error: 'Failed to update personnel' });
         }
     }
@@ -313,10 +340,10 @@ router.put('/:id',
 // Deactivate personnel (soft delete)
 router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: Request, res: Response) => {
     try {
-        const existingUser = await prisma.user.findFirst({
+        const db = getTenantPrisma(req.user!.companyId);
+        const existingUser = await db.user.findFirst({
             where: {
                 id: req.params.id,
-                companyId: req.user!.companyId,
                 role: UserRole.PERSONNEL
             }
         });
@@ -326,7 +353,7 @@ router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req
             return;
         }
 
-        await prisma.user.update({
+        await db.user.update({
             where: { id: req.params.id },
             data: { isActive: false }
         });
@@ -340,10 +367,10 @@ router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req
 // Reset password
 router.post('/:id/reset-password', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: Request, res: Response) => {
     try {
-        const existingUser = await prisma.user.findFirst({
+        const db = getTenantPrisma(req.user!.companyId);
+        const existingUser = await db.user.findFirst({
             where: {
-                id: req.params.id,
-                companyId: req.user!.companyId
+                id: req.params.id
             }
         });
 
@@ -355,14 +382,24 @@ router.post('/:id/reset-password', authenticate, authorize(UserRole.SYSTEM_ADMIN
         const generatedPassword = generateSecurePassword(12);
         const passwordHash = await bcrypt.hash(generatedPassword, 10);
 
-        await prisma.user.update({
+        await db.user.update({
             where: { id: req.params.id },
             data: { passwordHash }
         });
 
+        // Send new password via email (non-blocking)
+        sendPasswordEmail(
+            existingUser.email,
+            existingUser.username || existingUser.email,
+            generatedPassword,
+            existingUser.name
+        ).catch((err) => {
+            logger.error('Failed to send reset password email', { error: err });
+        });
+
         res.json({
             success: true,
-            data: { generatedPassword }
+            message: 'Password has been reset and sent to the user\'s email.'
         });
     } catch (error) {
         res.status(500).json({ success: false, error: 'Failed to reset password' });

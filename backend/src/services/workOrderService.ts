@@ -1,0 +1,672 @@
+import { WorkOrderStatus, WorkOrderType, WorkOrderPriority } from '@prisma/client';
+import { TenantPrismaClient } from '../config/tenantPrisma';
+import { createNotification } from '../utils/notifications';
+import logger from '../config/logger';
+
+// ─── Types ─────────────────────────────────────────────────────────────
+
+export interface CreateWorkOrderInput {
+    type?: WorkOrderType;
+    priority?: WorkOrderPriority;
+    title: string;
+    description?: string;
+    scheduledDate?: string;
+    dueDate?: string;
+    estimatedHours?: number;
+    notes?: string;
+    facilityId?: string;
+    systemId?: string;
+    partId?: string;
+    assignedToId?: string;
+    checklist?: { description: string }[];
+}
+
+export interface UpdateWorkOrderInput {
+    type?: WorkOrderType;
+    priority?: WorkOrderPriority;
+    title?: string;
+    description?: string;
+    scheduledDate?: string | null;
+    dueDate?: string | null;
+    estimatedHours?: number | null;
+    notes?: string;
+    facilityId?: string | null;
+    systemId?: string | null;
+    partId?: string | null;
+    assignedToId?: string | null;
+    version: number; // Required for optimistic locking
+}
+
+export interface CompleteWorkOrderInput {
+    workDescription?: string;
+    actualHours?: number;
+    notes?: string;
+    version: number;
+}
+
+export class OptimisticLockError extends Error {
+    constructor(message = 'Record was modified by another user. Please refresh and try again.') {
+        super(message);
+        this.name = 'OptimisticLockError';
+    }
+}
+
+export class InvalidStatusTransitionError extends Error {
+    constructor(from: string, to: string) {
+        super(`Cannot transition from ${from} to ${to}`);
+        this.name = 'InvalidStatusTransitionError';
+    }
+}
+
+export class BusinessRuleError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'BusinessRuleError';
+    }
+}
+
+// ─── Status Transition Matrix ──────────────────────────────────────────
+
+const VALID_TRANSITIONS: Record<string, string[]> = {
+    'DRAFT': ['OPEN', 'CANCELLED'],
+    'OPEN': ['IN_PROGRESS', 'CANCELLED'],
+    'IN_PROGRESS': ['COMPLETED', 'OPEN', 'CANCELLED'],
+    'COMPLETED': [],
+    'CANCELLED': ['DRAFT']
+};
+
+// ─── Standard include for work order responses ─────────────────────────
+
+const WO_INCLUDE = {
+    facility: { select: { id: true, name: true } },
+    system: { select: { id: true, name: true } },
+    part: { select: { id: true, name: true } },
+    assignedTo: { select: { id: true, name: true } },
+    createdBy: { select: { id: true, name: true } },
+    completedBy: { select: { id: true, name: true } },
+    maintenanceRecord: true,
+    checklist: { orderBy: { sortOrder: 'asc' as const } }
+};
+
+// ─── Service ───────────────────────────────────────────────────────────
+
+/**
+ * Generate next sequential work order number for a company.
+ * Pattern: WO-YYYY-NNNN
+ */
+export async function generateWorkOrderNumber(
+    db: any,
+    companyId?: string
+): Promise<string> {
+    const year = new Date().getFullYear();
+    const prefix = `WO-${year}-`;
+
+    const where: any = { workOrderNumber: { startsWith: prefix } };
+    if (companyId) where.companyId = companyId;
+
+    const lastWO = await db.workOrder.findFirst({
+        where,
+        orderBy: { workOrderNumber: 'desc' }
+    });
+
+    if (!lastWO) return `${prefix}0001`;
+
+    const lastNum = parseInt(lastWO.workOrderNumber.replace(prefix, ''), 10);
+    return `${prefix}${String(lastNum + 1).padStart(4, '0')}`;
+}
+
+/**
+ * Create a new work order.
+ */
+export async function createWorkOrder(
+    db: TenantPrismaClient,
+    input: CreateWorkOrderInput,
+    user: { id: string; companyId: string }
+) {
+    // Verify facility if provided
+    if (input.facilityId) {
+        const facility = await db.facility.findFirst({
+            where: { id: input.facilityId, deletedAt: null }
+        });
+        if (!facility) {
+            throw new BusinessRuleError('Facility not found');
+        }
+    }
+
+    const workOrderNumber = await generateWorkOrderNumber(db, user.companyId);
+
+    const workOrder = await db.workOrder.create({
+        data: {
+            workOrderNumber,
+            type: input.type || 'PLANNED',
+            priority: input.priority || 'MEDIUM',
+            status: 'DRAFT',
+            title: input.title,
+            description: input.description,
+            scheduledDate: input.scheduledDate ? new Date(input.scheduledDate) : null,
+            dueDate: input.dueDate ? new Date(input.dueDate) : null,
+            estimatedHours: input.estimatedHours ? parseFloat(String(input.estimatedHours)) : null,
+            notes: input.notes,
+            facilityId: input.facilityId || null,
+            systemId: input.systemId || null,
+            partId: input.partId || null,
+            assignedToId: input.assignedToId || null,
+            createdById: user.id,
+            companyId: user.companyId,
+            checklist: input.checklist && input.checklist.length > 0 ? {
+                create: input.checklist.map((item, idx) => ({
+                    description: item.description,
+                    sortOrder: idx + 1,
+                    companyId: user.companyId
+                }))
+            } : undefined
+        },
+        include: WO_INCLUDE
+    });
+
+    // Notify assignee (fire-and-forget)
+    if (input.assignedToId && input.assignedToId !== user.id) {
+        sendNotificationSafe(
+            input.assignedToId,
+            'WORK_ORDER_ASSIGNED',
+            'Work Order Assigned to You',
+            `${workOrder.workOrderNumber} - ${input.title}`,
+            { workOrderId: workOrder.id, workOrderNumber: workOrder.workOrderNumber },
+            user.companyId
+        );
+    }
+
+    return workOrder;
+}
+
+/**
+ * Update a work order with optimistic locking.
+ * @throws OptimisticLockError if version doesn't match
+ * @throws BusinessRuleError if work order is COMPLETED or CANCELLED
+ */
+export async function updateWorkOrder(
+    db: TenantPrismaClient,
+    id: string,
+    input: UpdateWorkOrderInput,
+    user: { id: string; companyId: string }
+) {
+    const existing = await db.workOrder.findFirst({
+        where: { id, deletedAt: null }
+    });
+
+    if (!existing) {
+        throw new BusinessRuleError('Work order not found');
+    }
+
+    if (['COMPLETED', 'CANCELLED'].includes(existing.status)) {
+        throw new BusinessRuleError('Cannot edit completed or cancelled work order');
+    }
+
+    // Optimistic lock check
+    if (input.version !== (existing as any).version) {
+        throw new OptimisticLockError();
+    }
+
+    const updateData: any = { version: { increment: 1 } };
+    if (input.type !== undefined) updateData.type = input.type;
+    if (input.priority !== undefined) updateData.priority = input.priority;
+    if (input.title !== undefined) updateData.title = input.title;
+    if (input.description !== undefined) updateData.description = input.description;
+    if (input.scheduledDate !== undefined) updateData.scheduledDate = input.scheduledDate ? new Date(input.scheduledDate) : null;
+    if (input.dueDate !== undefined) updateData.dueDate = input.dueDate ? new Date(input.dueDate) : null;
+    if (input.estimatedHours !== undefined) updateData.estimatedHours = input.estimatedHours ? parseFloat(String(input.estimatedHours)) : null;
+    if (input.notes !== undefined) updateData.notes = input.notes;
+    if (input.facilityId !== undefined) updateData.facilityId = input.facilityId || null;
+    if (input.systemId !== undefined) updateData.systemId = input.systemId || null;
+    if (input.partId !== undefined) updateData.partId = input.partId || null;
+
+    // Handle assignee change with notification
+    if (input.assignedToId !== undefined && input.assignedToId !== existing.assignedToId) {
+        updateData.assignedToId = input.assignedToId || null;
+        if (input.assignedToId && input.assignedToId !== user.id) {
+            sendNotificationSafe(
+                input.assignedToId,
+                'WORK_ORDER_ASSIGNED',
+                'Work Order Assigned to You',
+                `${existing.workOrderNumber} - ${input.title || existing.title}`,
+                { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+                user.companyId
+            );
+        }
+    }
+
+    const updated = await db.workOrder.update({
+        where: { id },
+        data: updateData,
+        include: WO_INCLUDE
+    });
+
+    return updated;
+}
+
+/**
+ * Change work order status with transition validation and optimistic locking.
+ * @throws InvalidStatusTransitionError if transition is not allowed
+ * @throws OptimisticLockError if version doesn't match
+ */
+export async function changeWorkOrderStatus(
+    db: TenantPrismaClient,
+    id: string,
+    newStatus: WorkOrderStatus,
+    expectedVersion: number,
+    user: { id: string; companyId: string }
+) {
+    const existing = await db.workOrder.findFirst({
+        where: { id, deletedAt: null },
+        include: { part: true }
+    });
+
+    if (!existing) {
+        throw new BusinessRuleError('Work order not found');
+    }
+
+    // Version check
+    if (expectedVersion !== (existing as any).version) {
+        throw new OptimisticLockError();
+    }
+
+    // Transition validation
+    if (!VALID_TRANSITIONS[existing.status]?.includes(newStatus)) {
+        throw new InvalidStatusTransitionError(existing.status, newStatus);
+    }
+
+    const updateData: any = {
+        status: newStatus,
+        version: { increment: 1 }
+    };
+
+    if (newStatus === 'COMPLETED') {
+        updateData.completedDate = new Date();
+        updateData.completedById = user.id;
+    }
+
+    const updated = await db.workOrder.update({
+        where: { id },
+        data: updateData,
+        include: WO_INCLUDE
+    });
+
+    // Notify creator when completed by someone else
+    if (newStatus === 'COMPLETED' && existing.createdById !== user.id) {
+        sendNotificationSafe(
+            existing.createdById,
+            'WORK_ORDER_COMPLETED',
+            'Work Order Completed',
+            `${existing.workOrderNumber} - ${existing.title}`,
+            { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+            user.companyId
+        );
+    }
+
+    return updated;
+}
+
+/**
+ * Complete a work order and optionally create a linked maintenance record.
+ * This is an atomic operation — both the work order update and 
+ * maintenance record creation happen in a single transaction.
+ * 
+ * @throws BusinessRuleError if not in IN_PROGRESS state
+ * @throws OptimisticLockError if version doesn't match
+ */
+export async function completeWorkOrder(
+    db: TenantPrismaClient,
+    id: string,
+    input: CompleteWorkOrderInput,
+    user: { id: string; companyId: string }
+) {
+    const existing = await db.workOrder.findFirst({
+        where: { id, deletedAt: null },
+        include: { part: true, checklist: true }
+    });
+
+    if (!existing) {
+        throw new BusinessRuleError('Work order not found');
+    }
+
+    if (existing.status !== 'IN_PROGRESS') {
+        throw new BusinessRuleError('Work order must be IN_PROGRESS to complete');
+    }
+
+    if (input.version !== (existing as any).version) {
+        throw new OptimisticLockError();
+    }
+
+    // Atomic transaction: maintenance record + work order update
+    const result = await db.$transaction(async (tx: any) => {
+        let maintenanceRecordId: string | null = null;
+
+        // Create maintenance record if part is linked
+        if (existing.partId) {
+            const record = await tx.maintenanceRecord.create({
+                data: {
+                    partId: existing.partId,
+                    performedDate: new Date(),
+                    workDescription: input.workDescription || existing.title,
+                    notes: input.notes || existing.description,
+                    performedById: user.id,
+                    status: 'PENDING',
+                    companyId: user.companyId
+                }
+            });
+            maintenanceRecordId = record.id;
+        }
+
+        // Update work order with version increment
+        const updated = await tx.workOrder.update({
+            where: { id },
+            data: {
+                status: 'COMPLETED',
+                completedDate: new Date(),
+                completedById: user.id,
+                actualHours: input.actualHours ? parseFloat(String(input.actualHours)) : null,
+                notes: input.notes || existing.notes,
+                maintenanceRecordId,
+                version: { increment: 1 }
+            },
+            include: WO_INCLUDE
+        });
+
+        return updated;
+    });
+
+    // Notify creator (fire-and-forget, outside transaction)
+    if (existing.createdById !== user.id) {
+        sendNotificationSafe(
+            existing.createdById,
+            'WORK_ORDER_COMPLETED',
+            'Work Order Completed',
+            `${existing.workOrderNumber} - ${existing.title}`,
+            { workOrderId: existing.id },
+            user.companyId
+        );
+    }
+
+    return result;
+}
+
+/**
+ * Assign a work order to a user. Auto-promotes DRAFT → OPEN.
+ * @throws OptimisticLockError if version doesn't match
+ */
+export async function assignWorkOrder(
+    db: TenantPrismaClient,
+    id: string,
+    assignedToId: string | null,
+    expectedVersion: number,
+    user: { id: string; companyId: string }
+) {
+    const existing = await db.workOrder.findFirst({
+        where: { id, deletedAt: null }
+    });
+
+    if (!existing) {
+        throw new BusinessRuleError('Work order not found');
+    }
+
+    if (['COMPLETED', 'CANCELLED'].includes(existing.status)) {
+        throw new BusinessRuleError('Cannot assign completed or cancelled work order');
+    }
+
+    if (expectedVersion !== (existing as any).version) {
+        throw new OptimisticLockError();
+    }
+
+    const updated = await db.workOrder.update({
+        where: { id },
+        data: {
+            assignedToId: assignedToId || null,
+            status: assignedToId && existing.status === 'DRAFT' ? 'OPEN' : existing.status,
+            version: { increment: 1 }
+        } as any,
+        include: WO_INCLUDE
+    });
+
+    if (assignedToId && assignedToId !== user.id) {
+        sendNotificationSafe(
+            assignedToId,
+            'WORK_ORDER_ASSIGNED',
+            'Work Order Assigned to You',
+            `${existing.workOrderNumber} - ${existing.title}`,
+            { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+            user.companyId
+        );
+    }
+
+    return updated;
+}
+
+/**
+ * Get work order stats for dashboard.
+ */
+export async function getWorkOrderStats(db: TenantPrismaClient) {
+    const [draft, open, inProgress, completed, overdue] = await Promise.all([
+        db.workOrder.count({ where: { status: 'DRAFT', deletedAt: null } }),
+        db.workOrder.count({ where: { status: 'OPEN', deletedAt: null } }),
+        db.workOrder.count({ where: { status: 'IN_PROGRESS', deletedAt: null } }),
+        db.workOrder.count({
+            where: {
+                status: 'COMPLETED',
+                deletedAt: null,
+                completedDate: { gte: new Date(new Date().setDate(new Date().getDate() - 30)) }
+            }
+        }),
+        db.workOrder.count({
+            where: {
+                status: { in: ['OPEN', 'IN_PROGRESS'] },
+                deletedAt: null,
+                dueDate: { lt: new Date() }
+            }
+        })
+    ]);
+
+    return { draft, open, inProgress, completed, overdue };
+}
+
+// ─── Feature: Waiting Reason ──────────────────────────────────────────
+
+/**
+ * Set or clear the waiting reason on a work order.
+ * - When waitReasonCode is provided: sets code + note, auto-sets waitingSince if first time
+ * - When waitReasonCode is null/empty: clears all 3 fields
+ * @throws BusinessRuleError if work order not found or is COMPLETED/CANCELLED
+ */
+export async function updateWaitingReason(
+    db: TenantPrismaClient,
+    id: string,
+    input: { waitReasonCode?: string | null; waitReasonNote?: string | null },
+    _user: { id: string; companyId: string }
+) {
+    const existing = await db.workOrder.findFirst({
+        where: { id, deletedAt: null }
+    });
+
+    if (!existing) {
+        throw new BusinessRuleError('Work order not found');
+    }
+
+    if (['COMPLETED', 'CANCELLED'].includes(existing.status)) {
+        throw new BusinessRuleError('Cannot set waiting reason on completed or cancelled work order');
+    }
+
+    const code = input.waitReasonCode?.trim() || null;
+    const note = input.waitReasonNote?.trim() || null;
+
+    let waitingSince: Date | null;
+    if (code) {
+        // Keep existing waitingSince if already set, otherwise set now
+        waitingSince = (existing as any).waitingSince || new Date();
+    } else {
+        // Clearing the wait reason
+        waitingSince = null;
+    }
+
+    const updated = await db.workOrder.update({
+        where: { id },
+        data: {
+            waitReasonCode: code,
+            waitReasonNote: code ? note : null,
+            waitingSince,
+            version: { increment: 1 }
+        } as any,
+        include: WO_INCLUDE
+    });
+
+    return updated;
+}
+
+// ─── Feature: Repeat Issue Alert ─────────────────────────────────────
+
+/**
+ * Check if there's a repeat issue for the same part within a time window.
+ * Looks for CORRECTIVE or EMERGENCY work orders on the same part.
+ */
+export async function findRepeatIssueAlert(
+    db: TenantPrismaClient,
+    _companyId: string,
+    partId: string,
+    _title: string,
+    windowDays: number = 90
+): Promise<{ hasRepeat: boolean; count: number; lastSeenAt: Date | null }> {
+    const windowStart = new Date();
+    windowStart.setDate(windowStart.getDate() - windowDays);
+
+    const repeatOrders = await db.workOrder.findMany({
+        where: {
+            partId,
+            deletedAt: null,
+            type: { in: ['CORRECTIVE', 'EMERGENCY'] },
+            createdAt: { gte: windowStart }
+        },
+        select: { id: true, createdAt: true, title: true },
+        orderBy: { createdAt: 'desc' }
+    });
+
+    const count = repeatOrders.length;
+    const lastSeenAt = count > 0 ? repeatOrders[0].createdAt : null;
+
+    return { hasRepeat: count > 0, count, lastSeenAt };
+}
+
+// ─── Feature: Technician Suggestions ─────────────────────────────────
+
+interface TechnicianSuggestion {
+    id: string;
+    name: string;
+    score: number;
+    reasons: string[];
+}
+
+/**
+ * Suggest best-fit technicians based on their work order history.
+ * Scoring: +5 same part, +3 same system, +2 same facility, +1 per recent completion (max 5)
+ */
+export async function getTechnicianSuggestions(
+    db: TenantPrismaClient,
+    _companyId: string,
+    params: {
+        facilityId?: string;
+        systemId?: string;
+        partId?: string;
+        limit?: number;
+    }
+): Promise<TechnicianSuggestion[]> {
+    const limit = params.limit || 3;
+    const ninetyDaysAgo = new Date();
+    ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
+
+    // Get all active PERSONNEL users
+    const personnel = await db.user.findMany({
+        where: {
+            role: 'PERSONNEL',
+            isActive: true,
+            deletedAt: null
+        },
+        select: { id: true, name: true }
+    });
+
+    if (personnel.length === 0) return [];
+
+    // Get completed work orders for scoring (last 90 days)
+    const completedOrders = await db.workOrder.findMany({
+        where: {
+            status: 'COMPLETED',
+            deletedAt: null,
+            assignedToId: { not: null },
+            completedDate: { gte: ninetyDaysAgo }
+        },
+        select: {
+            assignedToId: true,
+            facilityId: true,
+            systemId: true,
+            partId: true
+        }
+    });
+
+    // Score each technician
+    const scored: TechnicianSuggestion[] = personnel.map(person => {
+        let score = 0;
+        const reasons: string[] = [];
+        const personOrders = completedOrders.filter(wo => wo.assignedToId === person.id);
+
+        if (params.partId) {
+            const partCount = personOrders.filter(wo => wo.partId === params.partId).length;
+            if (partCount > 0) {
+                score += partCount * 5;
+                reasons.push(`${partCount} completed on same part`);
+            }
+        }
+
+        if (params.systemId) {
+            const systemCount = personOrders.filter(wo => wo.systemId === params.systemId).length;
+            if (systemCount > 0) {
+                score += systemCount * 3;
+                reasons.push(`${systemCount} completed on same system`);
+            }
+        }
+
+        if (params.facilityId) {
+            const facilityCount = personOrders.filter(wo => wo.facilityId === params.facilityId).length;
+            if (facilityCount > 0) {
+                score += facilityCount * 2;
+                reasons.push(`${facilityCount} completed on same facility`);
+            }
+        }
+
+        // General recent completions bonus (max +5)
+        const recentCount = personOrders.length;
+        if (recentCount > 0) {
+            const bonus = Math.min(recentCount, 5);
+            score += bonus;
+            reasons.push(`${recentCount} total completions (90d)`);
+        }
+
+        return { id: person.id, name: person.name, score, reasons };
+    });
+
+    // Filter out zero-score, sort descending, take top N
+    return scored
+        .filter(s => s.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit);
+}
+
+// ─── Helpers ───────────────────────────────────────────────────────────
+
+/** Fire-and-forget notification — never throws */
+function sendNotificationSafe(
+    userId: string,
+    type: string,
+    title: string,
+    message: string,
+    metadata: Record<string, any>,
+    companyId: string
+): void {
+    createNotification(userId, type as any, title, message, metadata, companyId)
+        .catch(e => logger.error('Failed to send notification', { error: e, type, userId }));
+}

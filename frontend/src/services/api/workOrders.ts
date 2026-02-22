@@ -1,0 +1,69 @@
+import api from '../client';
+
+export const workOrdersAPI = {
+    getAll: async (params?: Record<string, any>) => {
+        const stringParams = params ? Object.fromEntries(
+            Object.entries(params).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => [k, String(v)])
+        ) : undefined;
+        const { data } = await api.get('/work-orders', { params: stringParams });
+        return data;
+    },
+    getById: async (id: string) => {
+        const { data } = await api.get(`/work-orders/${id}`);
+        return data;
+    },
+    create: async (workOrderData: Record<string, any>) => {
+        const { data } = await api.post('/work-orders', workOrderData);
+        return data;
+    },
+    update: async (id: string, workOrderData: Record<string, any>) => {
+        const { data } = await api.put(`/work-orders/${id}`, workOrderData);
+        return data;
+    },
+    delete: async (id: string) => {
+        const { data } = await api.delete(`/work-orders/${id}`);
+        return data;
+    },
+    changeStatus: async (id: string, status: string, version?: number) => {
+        const { data } = await api.patch(`/work-orders/${id}/status`, { status, version });
+        return data;
+    },
+    complete: async (id: string, completionData: Record<string, any>) => {
+        const { data } = await api.post(`/work-orders/${id}/complete`, completionData);
+        return data;
+    },
+    assign: async (id: string, assignedToId: string | null, version?: number) => {
+        const { data } = await api.patch(`/work-orders/${id}/assign`, { assignedToId, version });
+        return data;
+    },
+    addChecklistItem: async (id: string, description: string) => {
+        const { data } = await api.post(`/work-orders/${id}/checklist`, { description });
+        return data;
+    },
+    toggleChecklistItem: async (workOrderId: string, checklistId: string) => {
+        const { data } = await api.patch(`/work-orders/${workOrderId}/checklist/${checklistId}`);
+        return data;
+    },
+    deleteChecklistItem: async (workOrderId: string, checklistId: string) => {
+        const { data } = await api.delete(`/work-orders/${workOrderId}/checklist/${checklistId}`);
+        return data;
+    },
+    getStats: async () => {
+        const { data } = await api.get('/work-orders/stats/summary');
+        return data;
+    },
+    setWaitingReason: async (id: string, reasonData: { waitReasonCode?: string | null; waitReasonNote?: string | null }) => {
+        const { data } = await api.patch(`/work-orders/${id}/waiting-reason`, reasonData);
+        return data;
+    },
+    checkRepeatIssue: async (partId: string, title: string, days?: number) => {
+        const { data } = await api.get('/work-orders/repeat-check', {
+            params: { partId, title, ...(days ? { days } : {}) }
+        });
+        return data;
+    },
+    getTechnicianSuggestions: async (params: { facilityId?: string; systemId?: string; partId?: string; limit?: number }) => {
+        const { data } = await api.get('/work-orders/technician-suggestions', { params });
+        return data;
+    }
+};

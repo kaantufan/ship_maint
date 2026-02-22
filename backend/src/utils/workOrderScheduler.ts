@@ -1,26 +1,7 @@
 import { prisma } from '../config/database';
 import { createNotification, createBulkNotifications } from './notifications';
-
-/**
- * Generate next work order number for a company
- */
-async function generateWorkOrderNumber(companyId: string): Promise<string> {
-    const year = new Date().getFullYear();
-    const prefix = `WO-${year}-`;
-
-    const lastWO = await prisma.workOrder.findFirst({
-        where: {
-            companyId,
-            workOrderNumber: { startsWith: prefix }
-        },
-        orderBy: { workOrderNumber: 'desc' }
-    });
-
-    if (!lastWO) return `${prefix}0001`;
-
-    const lastNum = parseInt(lastWO.workOrderNumber.replace(prefix, ''), 10);
-    return `${prefix}${String(lastNum + 1).padStart(4, '0')}`;
-}
+import { generateWorkOrderNumber } from '../services/workOrderService';
+import logger from '../config/logger';
 
 /**
  * Check parts approaching maintenance date and create planned work orders automatically.
@@ -28,13 +9,29 @@ async function generateWorkOrderNumber(companyId: string): Promise<string> {
  */
 export async function generatePlannedWorkOrders() {
     const now = new Date();
-    console.log('🔧 Checking for planned work order generation...');
+    logger.info('Checking for planned work order generation');
 
     // Find all parts that need maintenance within their warning window
     // and don't already have an open/in-progress work order
+    // Only include parts belonging to active, non-suspended tenants with valid subscriptions
     const partsNeedingWork = await prisma.part.findMany({
         where: {
-            nextMaintenanceDate: { not: null }
+            nextMaintenanceDate: { not: null },
+            deletedAt: null,
+            system: {
+                deletedAt: null,
+                facility: {
+                    deletedAt: null,
+                    company: {
+                        isActive: true,
+                        status: { not: 'suspended' },
+                        OR: [
+                            { subscriptionEndDate: null },
+                            { subscriptionEndDate: { gte: now } }
+                        ]
+                    }
+                }
+            }
         },
         include: {
             system: {
@@ -79,7 +76,7 @@ export async function generatePlannedWorkOrders() {
         const company = facility.company;
 
         try {
-            const workOrderNumber = await generateWorkOrderNumber(company.id);
+            const workOrderNumber = await generateWorkOrderNumber(prisma, company.id);
 
             // Find the first assigned user or leave unassigned
             const assignedUserId = part.assignments.length > 0
@@ -109,8 +106,8 @@ export async function generatePlannedWorkOrders() {
                     type: 'PLANNED',
                     priority,
                     status: assignedUserId ? 'OPEN' : 'DRAFT',
-                    title: `${part.name} - Planlı Bakım`,
-                    description: `${facility.name} > ${part.system.name} > ${part.name} için planlı bakım.\nSon bakım: ${part.lastMaintenanceDate?.toLocaleDateString('tr-TR') || 'Bilinmiyor'}\nBakım periyodu: ${part.maintenanceIntervalDays} gün`,
+                    title: `${part.name} - Planned Maintenance`,
+                    description: `Planned maintenance for ${facility.name} > ${part.system.name} > ${part.name}.\nLast maintenance: ${part.lastMaintenanceDate?.toLocaleDateString('en-US') || 'Unknown'}\nMaintenance interval: ${part.maintenanceIntervalDays} days`,
                     scheduledDate: part.nextMaintenanceDate,
                     dueDate: part.nextMaintenanceDate,
                     facilityId: facility.id,
@@ -129,8 +126,8 @@ export async function generatePlannedWorkOrders() {
                 await createNotification(
                     assignedUserId,
                     'WORK_ORDER_ASSIGNED',
-                    'Otomatik İş Emri Oluşturuldu',
-                    `${workOrderNumber} - ${part.name} planlı bakım`,
+                    'Automatic Work Order Created',
+                    `${workOrderNumber} - ${part.name} planned maintenance`,
                     {
                         workOrderId: workOrder.id,
                         workOrderNumber,
@@ -157,22 +154,26 @@ export async function generatePlannedWorkOrders() {
                 await createBulkNotifications(
                     adminIds,
                     'WORK_ORDER_ASSIGNED',
-                    'Otomatik İş Emri Oluşturuldu',
-                    `${workOrderNumber} - ${part.name} planlı bakım (${daysUntilDue < 0 ? 'GECİKMİŞ' : daysUntilDue + ' gün kaldı'})`,
+                    'Automatic Work Order Created',
+                    `${workOrderNumber} - ${part.name} planned maintenance (${daysUntilDue < 0 ? 'OVERDUE' : daysUntilDue + ' days remaining'})`,
                     { workOrderId: workOrder.id, workOrderNumber },
                     company.id
                 );
             }
         } catch (error) {
-            console.error(`Failed to create work order for part ${part.name}:`, error);
+            logger.error(`Failed to create work order for part ${part.name}`, { error });
         }
     }
 
-    // Check for overdue work orders
+    // Check for overdue work orders (only for active tenants)
     const overdueWorkOrders = await prisma.workOrder.findMany({
         where: {
             status: { in: ['OPEN', 'IN_PROGRESS'] },
-            dueDate: { lt: now }
+            dueDate: { lt: now },
+            company: {
+                isActive: true,
+                status: { not: 'suspended' }
+            }
         },
         include: {
             assignedTo: { select: { id: true } },
@@ -199,7 +200,7 @@ export async function generatePlannedWorkOrders() {
                 await createNotification(
                     wo.assignedTo.id,
                     'WORK_ORDER_OVERDUE',
-                    'İş Emri Süresi Geçti',
+                    'Work Order Overdue',
                     `${wo.workOrderNumber} - ${wo.title}`,
                     { workOrderId: wo.id, workOrderNumber: wo.workOrderNumber },
                     wo.companyId
@@ -208,5 +209,5 @@ export async function generatePlannedWorkOrders() {
         }
     }
 
-    console.log(`🔧 Work order generation complete. Created: ${createdCount}, Overdue: ${overdueWorkOrders.length}`);
+    logger.info('Work order generation complete', { createdCount, overdueCount: overdueWorkOrders.length });
 }

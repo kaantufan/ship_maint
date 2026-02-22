@@ -1,10 +1,11 @@
 import { Router, Request, Response } from 'express';
-import { prisma } from '../config/database';
+import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, authorize } from '../middleware';
 import { UserRole, DocumentCategory } from '@prisma/client';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import logger from '../config/logger';
 
 // Multer config for manual uploads
 const storage = multer.diskStorage({
@@ -38,8 +39,9 @@ const router = Router();
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
         const { category, facilityId, systemId, partId, search } = req.query;
+        const db = getTenantPrisma(req.user!.companyId);
 
-        const where: any = { companyId: req.user!.companyId };
+        const where: any = {};
         if (category) where.category = category as string;
         if (facilityId) where.facilityId = facilityId as string;
         if (systemId) where.systemId = systemId as string;
@@ -51,7 +53,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             ];
         }
 
-        const documents = await prisma.document.findMany({
+        const documents = await db.document.findMany({
             where,
             include: {
                 uploadedBy: { select: { id: true, name: true } },
@@ -64,7 +66,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         res.json({ success: true, data: documents });
     } catch (error) {
-        console.error('Manuals fetch error:', error);
+        logger.error('Manuals fetch error', { error });
         res.status(500).json({ success: false, error: 'Failed to fetch documents' });
     }
 });
@@ -72,8 +74,9 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 // Get single document
 router.get('/:id', authenticate, async (req: Request, res: Response) => {
     try {
-        const doc = await prisma.document.findFirst({
-            where: { id: req.params.id, companyId: req.user!.companyId },
+        const db = getTenantPrisma(req.user!.companyId);
+        const doc = await db.document.findFirst({
+            where: { id: req.params.id },
             include: {
                 uploadedBy: { select: { id: true, name: true } },
                 facility: { select: { id: true, name: true } },
@@ -99,6 +102,7 @@ router.post('/', authenticate, upload.single('file'),
                 res.status(400).json({ success: false, error: 'File is required' });
                 return;
             }
+            const db = getTenantPrisma(req.user!.companyId);
             const { title, description, category, facilityId, systemId, partId } = req.body;
 
             if (!title || !category) {
@@ -111,12 +115,15 @@ router.post('/', authenticate, upload.single('file'),
                 return;
             }
 
-            const doc = await prisma.document.create({
+            // Store relative path instead of absolute for portability
+            const relativePath = path.relative(path.join(__dirname, '../../'), req.file.path);
+
+            const doc = await db.document.create({
                 data: {
                     title,
                     description,
                     fileName: req.file.originalname,
-                    filePath: req.file.path,
+                    filePath: relativePath,
                     fileType: req.file.mimetype,
                     fileSize: req.file.size,
                     category: category as DocumentCategory,
@@ -133,7 +140,7 @@ router.post('/', authenticate, upload.single('file'),
 
             res.status(201).json({ success: true, data: doc });
         } catch (error) {
-            console.error('Manual upload error:', error);
+            logger.error('Manual upload error', { error });
             res.status(500).json({ success: false, error: 'Failed to upload document' });
         }
     }
@@ -143,8 +150,9 @@ router.post('/', authenticate, upload.single('file'),
 router.put('/:id', authenticate,
     async (req: Request, res: Response) => {
         try {
-            const existing = await prisma.document.findFirst({
-                where: { id: req.params.id, companyId: req.user!.companyId }
+            const db = getTenantPrisma(req.user!.companyId);
+            const existing = await db.document.findFirst({
+                where: { id: req.params.id }
             });
             if (!existing) {
                 res.status(404).json({ success: false, error: 'Document not found' });
@@ -152,7 +160,7 @@ router.put('/:id', authenticate,
             }
 
             const { title, description, category, facilityId, systemId, partId } = req.body;
-            const doc = await prisma.document.update({
+            const doc = await db.document.update({
                 where: { id: req.params.id },
                 data: {
                     title, description,
@@ -174,19 +182,26 @@ router.put('/:id', authenticate,
 router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
     async (req: Request, res: Response) => {
         try {
-            const existing = await prisma.document.findFirst({
-                where: { id: req.params.id, companyId: req.user!.companyId }
+            const db = getTenantPrisma(req.user!.companyId);
+            const existing = await db.document.findFirst({
+                where: { id: req.params.id }
             });
             if (!existing) {
                 res.status(404).json({ success: false, error: 'Document not found' });
                 return;
             }
 
-            if (fs.existsSync(existing.filePath)) {
-                fs.unlinkSync(existing.filePath);
+            if (existing.filePath) {
+                // Resolve relative path to absolute for file deletion
+                const absolutePath = path.isAbsolute(existing.filePath)
+                    ? existing.filePath
+                    : path.join(__dirname, '../../', existing.filePath);
+                if (fs.existsSync(absolutePath)) {
+                    fs.unlinkSync(absolutePath);
+                }
             }
 
-            await prisma.document.delete({ where: { id: req.params.id } });
+            await db.document.delete({ where: { id: req.params.id } });
             res.json({ success: true, message: 'Document deleted' });
         } catch (error) {
             res.status(500).json({ success: false, error: 'Failed to delete document' });
@@ -197,18 +212,23 @@ router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
 // Download document
 router.get('/:id/download', authenticate, async (req: Request, res: Response) => {
     try {
-        const doc = await prisma.document.findFirst({
-            where: { id: req.params.id, companyId: req.user!.companyId }
+        const db = getTenantPrisma(req.user!.companyId);
+        const doc = await db.document.findFirst({
+            where: { id: req.params.id }
         });
         if (!doc) {
             res.status(404).json({ success: false, error: 'Document not found' });
             return;
         }
-        if (!fs.existsSync(doc.filePath)) {
+        // Resolve relative path to absolute for download
+        const absolutePath = path.isAbsolute(doc.filePath)
+            ? doc.filePath
+            : path.join(__dirname, '../../', doc.filePath);
+        if (!fs.existsSync(absolutePath)) {
             res.status(404).json({ success: false, error: 'File not found on server' });
             return;
         }
-        res.download(doc.filePath, doc.fileName);
+        res.download(absolutePath, doc.fileName);
     } catch (error) {
         res.status(500).json({ success: false, error: 'Failed to download document' });
     }

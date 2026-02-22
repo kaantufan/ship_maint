@@ -1,0 +1,255 @@
+import { Request, Response, NextFunction } from 'express';
+import logger from '../config/logger';
+
+// ─── XSS & Injection Prevention Middleware ─────────────────────────────
+
+/**
+ * Dangerous HTML tags and patterns commonly used in XSS attacks.
+ * We strip these rather than encoding to keep data clean for API consumers.
+ */
+const XSS_PATTERNS: RegExp[] = [
+    /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi,
+    /<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi,
+    /<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi,
+    /<embed\b[^>]*>/gi,
+    /<link\b[^>]*>/gi,
+    /javascript\s*:/gi,
+    /vbscript\s*:/gi,
+    /data\s*:\s*text\/html/gi,
+    /on\w+\s*=\s*["'][^"']*["']/gi, // onclick="...", onerror="..." etc.
+    /on\w+\s*=\s*[^\s>]+/gi,        // onclick=alert(1)
+];
+
+/**
+ * Common SQL injection patterns. We only flag obvious attack vectors;
+ * parameterized queries (Prisma) are the primary defense.
+ */
+const SQL_INJECTION_PATTERNS: RegExp[] = [
+    /(\b(UNION\s+(ALL\s+)?SELECT|INSERT\s+INTO|DELETE\s+FROM|DROP\s+(TABLE|DATABASE)|ALTER\s+TABLE|EXEC(\s+|\()sp_|xp_)\b)/gi,
+    /(--|#|\/\*)\s*$/gm,                    // SQL single-line / multi-line comment terminators at end
+    /'\s*(OR|AND)\s+'?\d*'?\s*=\s*'?\d*/gi, // ' OR '1'='1
+    /;\s*(DROP|DELETE|INSERT|UPDATE|ALTER|CREATE|EXEC)\b/gi,
+];
+
+/**
+ * Path traversal patterns — prevent directory traversal in string inputs.
+ */
+const PATH_TRAVERSAL_PATTERN = /(\.\.[\/\\])+/g;
+
+/**
+ * NoSQL injection markers — prevent object injection via $-prefixed keys.
+ */
+const NOSQL_INJECTION_KEYS = ['$gt', '$gte', '$lt', '$lte', '$ne', '$in', '$nin', '$regex', '$where', '$exists'];
+
+// ─── Helper Functions ──────────────────────────────────────────────────
+
+/**
+ * Strip XSS-dangerous patterns from a string value.
+ * Returns cleaned string.
+ */
+function stripXSS(value: string): string {
+    let clean = value;
+    for (const pattern of XSS_PATTERNS) {
+        clean = clean.replace(pattern, '');
+    }
+    // Encode any remaining angle brackets that slipped through
+    clean = clean.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return clean;
+}
+
+/**
+ * Check if a string contains SQL injection attempts.
+ * Returns true if suspicious.
+ */
+function hasSQLInjection(value: string): boolean {
+    return SQL_INJECTION_PATTERNS.some(pattern => {
+        pattern.lastIndex = 0; // Reset regex state
+        return pattern.test(value);
+    });
+}
+
+/**
+ * Sanitize path traversal sequences from a string.
+ */
+function removePathTraversal(value: string): string {
+    return value.replace(PATH_TRAVERSAL_PATTERN, '');
+}
+
+/**
+ * Check if an object has NoSQL injection keys ($gt, $where, etc.).
+ */
+function hasNoSQLInjection(obj: Record<string, unknown>): boolean {
+    for (const key of Object.keys(obj)) {
+        if (NOSQL_INJECTION_KEYS.includes(key.toLowerCase())) {
+            return true;
+        }
+        const val = obj[key];
+        if (val && typeof val === 'object' && !Array.isArray(val)) {
+            if (hasNoSQLInjection(val as Record<string, unknown>)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * Recursively sanitize all string values in a nested object/array.
+ * Returns a new sanitized copy.
+ */
+function sanitizeDeep(input: unknown, depth = 0): unknown {
+    // Prevent deeply nested payloads (DoS protection)
+    if (depth > 10) {
+        return input;
+    }
+
+    if (typeof input === 'string') {
+        let clean = input.trim();
+        clean = stripXSS(clean);
+        clean = removePathTraversal(clean);
+        return clean;
+    }
+
+    if (Array.isArray(input)) {
+        return input.map(item => sanitizeDeep(item, depth + 1));
+    }
+
+    if (input && typeof input === 'object') {
+        const result: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(input)) {
+            // Sanitize keys too — prevent prototype pollution
+            const cleanKey = key.replace(/[^\w.@\-\/]/g, '');
+            if (cleanKey === '__proto__' || cleanKey === 'constructor' || cleanKey === 'prototype') {
+                continue; // Skip prototype pollution vectors
+            }
+            result[cleanKey] = sanitizeDeep(value, depth + 1);
+        }
+        return result;
+    }
+
+    return input;
+}
+
+// ─── Middleware ─────────────────────────────────────────────────────────
+
+/**
+ * Sanitize request body, query, and params.
+ * - Strips XSS patterns from all string values
+ * - Removes path traversal sequences
+ * - Blocks NoSQL injection objects
+ * - Prevents prototype pollution
+ * - Logs suspicious requests for monitoring
+ *
+ * Must be applied AFTER body parsers (express.json / express.urlencoded).
+ */
+export function sanitizeInput(req: Request, res: Response, next: NextFunction): void {
+    const requestId = (req as any).requestId || '';
+
+    try {
+        // --- SQL Injection Detection (log + block) ---
+        const rawBody = JSON.stringify(req.body);
+        const rawQuery = JSON.stringify(req.query);
+        const rawParams = JSON.stringify(req.params);
+
+        const combined = `${rawBody} ${rawQuery} ${rawParams}`;
+        if (hasSQLInjection(combined)) {
+            logger.warn('SQL injection attempt detected', {
+                requestId,
+                method: req.method,
+                path: req.path,
+                ip: req.ip,
+                userAgent: req.headers['user-agent']
+            });
+            res.status(400).json({ success: false, error: 'Invalid input detected' });
+            return;
+        }
+
+        // --- NoSQL Injection Detection ---
+        if (req.body && typeof req.body === 'object' && hasNoSQLInjection(req.body)) {
+            logger.warn('NoSQL injection attempt detected', {
+                requestId,
+                method: req.method,
+                path: req.path,
+                ip: req.ip
+            });
+            res.status(400).json({ success: false, error: 'Invalid input detected' });
+            return;
+        }
+
+        // --- Sanitize body, query, params ---
+        if (req.body && typeof req.body === 'object') {
+            req.body = sanitizeDeep(req.body);
+        }
+
+        if (req.query && typeof req.query === 'object') {
+            // req.query is read-only in newer Express, so we mutate in place
+            const sanitizedQuery = sanitizeDeep(req.query) as Record<string, unknown>;
+            for (const key of Object.keys(req.query)) {
+                delete (req.query as any)[key];
+            }
+            Object.assign(req.query, sanitizedQuery);
+        }
+
+        next();
+    } catch (error) {
+        logger.error('Sanitization middleware error', { error, requestId });
+        next(); // Don't block requests on sanitization failures
+    }
+}
+
+/**
+ * Validate JSON Content-Type on mutating requests.
+ * Prevents content-type confusion attacks.
+ */
+export function enforceJsonContentType(req: Request, res: Response, next: NextFunction): void {
+    const mutatingMethods = ['POST', 'PUT', 'PATCH'];
+    if (mutatingMethods.includes(req.method) && req.body && Object.keys(req.body).length > 0) {
+        const contentType = req.headers['content-type'] || '';
+        // Allow multipart/form-data for file uploads
+        if (!contentType.includes('application/json') && !contentType.includes('multipart/form-data')) {
+            res.status(415).json({
+                success: false,
+                error: 'Content-Type must be application/json or multipart/form-data'
+            });
+            return;
+        }
+    }
+    next();
+}
+
+/**
+ * Limit request body size and nesting depth.
+ * Adds another layer of protection against payload-based DoS.
+ */
+export function validatePayloadStructure(req: Request, res: Response, next: NextFunction): void {
+    if (req.body && typeof req.body === 'object') {
+        const bodyStr = JSON.stringify(req.body);
+        // Block extremely large payloads (express.json limit handles bytes,
+        // this catches deeply nested but small-byte payloads)
+        if (bodyStr.length > 500_000) {
+            res.status(413).json({ success: false, error: 'Payload too large' });
+            return;
+        }
+
+        // Check nesting depth
+        if (getObjectDepth(req.body) > 10) {
+            res.status(400).json({ success: false, error: 'Payload structure too deeply nested' });
+            return;
+        }
+    }
+    next();
+}
+
+function getObjectDepth(obj: unknown, current = 0): number {
+    if (current > 15) return current; // Bail out early
+    if (!obj || typeof obj !== 'object') return current;
+
+    let maxDepth = current;
+    const entries = Array.isArray(obj) ? obj : Object.values(obj);
+    for (const value of entries) {
+        if (value && typeof value === 'object') {
+            maxDepth = Math.max(maxDepth, getObjectDepth(value, current + 1));
+        }
+    }
+    return maxDepth;
+}
