@@ -1,4 +1,4 @@
-# Ship Maintenance Tracking System - AI Development Notes
+# Neryth - AI Development Notes
 
 > This file records decisions, technical choices, and future work during project development.  
 > Purpose: Maintain project context for continuity with different AI models or developers.

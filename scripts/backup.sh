@@ -17,7 +17,7 @@ if [ -f "${PROJECT_DIR}/.env" ]; then
 fi
 
 POSTGRES_USER="${POSTGRES_USER:-postgres}"
-POSTGRES_DB="${POSTGRES_DB:-facility_maintenance}"
+POSTGRES_DB="${POSTGRES_DB:-neryth}"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 
 echo "📦 Starting backup — ${DATE}"

@@ -6,7 +6,7 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: facility_maintenance
+      POSTGRES_DB: neryth
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     volumes:
@@ -30,7 +30,7 @@ services:
     environment:
       NODE_ENV: development
       PORT: 3001
-      DATABASE_URL: postgresql://postgres:postgres@db:5432/facility_maintenance?schema=public
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/neryth?schema=public
       JWT_SECRET: dev-secret-change-in-production-minimum-32-chars
       JWT_EXPIRES_IN: 7d
       UPLOAD_DIR: /app/uploads

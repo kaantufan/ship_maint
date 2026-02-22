@@ -20,7 +20,7 @@ fi
 
 source .env
 
-echo "🚀 Deploying Facility Maintenance System"
+echo "🚀 Deploying Neryth"
 echo "   Domain: ${APP_DOMAIN}"
 echo ""
 

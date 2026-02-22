@@ -34,7 +34,7 @@ const prodFormat = combine(
 
 const logger = winston.createLogger({
     level: process.env.LOG_LEVEL || (process.env.NODE_ENV === 'production' ? 'info' : 'debug'),
-    defaultMeta: { service: 'ship-maintenance-api' },
+    defaultMeta: { service: 'neryth-api' },
     format: process.env.NODE_ENV === 'production' ? prodFormat : devFormat,
     transports: [
         new winston.transports.Console(),

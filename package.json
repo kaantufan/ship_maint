@@ -1,7 +1,7 @@
 {
-  "name": "facility-maintenance-system",
+  "name": "neryth",
   "version": "1.0.0",
-  "description": "Facility Maintenance & Inventory Management System — Multi-tenant SaaS",
+  "description": "Neryth — Multi-tenant Maintenance & Inventory Management Platform",
   "private": true,
   "scripts": {
     "install:all": "npm install && cd backend && npm install && cd ../frontend && npm install",

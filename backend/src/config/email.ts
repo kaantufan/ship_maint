@@ -38,7 +38,7 @@ if (isDevMode) {
     logger.info(`📧 Email: SMTP transport configured (${process.env.SMTP_HOST}:${port})`);
 }
 
-export const emailFrom = process.env.SMTP_FROM || 'ShipMaint <noreply@shipmaint.io>';
+export const emailFrom = process.env.SMTP_FROM || 'Neryth <noreply@neryth.io>';
 
 export async function sendMail(options: {
     to: string;

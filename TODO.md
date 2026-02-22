@@ -1,4 +1,4 @@
-# Ship Maintenance Tracking System — Master TODO
+# Neryth — Master TODO
 
 > **Generated:** 2026-02-08  
 > **Scope:** Refactor, bugfix, and new feature implementation based on gap analysis of existing codebase.  

@@ -837,7 +837,7 @@ describe('webhookService', () => {
             await sendTestWebhook('sub-1');
 
             const headers = mockFetch.mock.calls[0][1].headers;
-            expect(headers['User-Agent']).toBe('ShipMaint-Webhook/1.0');
+            expect(headers['User-Agent']).toBe('Neryth-Webhook/1.0');
         });
     });
 

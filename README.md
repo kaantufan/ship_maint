@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="frontend/public/icons/icon-192x192.png" alt="ShipMaint" width="80" />
+  <img src="frontend/public/icons/icon-192x192.png" alt="Neryth" width="80" />
 </p>
 
-<h1 align="center">ShipMaint</h1>
+<h1 align="center">Neryth</h1>
 
 <p align="center">
-  <strong>Multi-tenant Ship Maintenance & Inventory Management Platform</strong>
+  <strong>Multi-tenant Maintenance & Inventory Management Platform</strong>
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
 
 ## Overview
 
-ShipMaint is an enterprise-grade, **multi-tenant SaaS platform** for managing vessel maintenance operations, inventory, work orders, compliance, and crew assignments. Built with a modern TypeScript stack, it features **PWA offline support**, **white-label branding**, **Row-Level Security**, and **auto-HTTPS wildcard subdomains** — ready for production deployment.
+Neryth is an enterprise-grade, **multi-tenant SaaS platform** for managing vessel maintenance operations, inventory, work orders, compliance, and crew assignments. Built with a modern TypeScript stack, it features **PWA offline support**, **white-label branding**, **Row-Level Security**, and **auto-HTTPS wildcard subdomains** — ready for production deployment.
 
 ---
 
@@ -208,7 +208,7 @@ src/
 ## Project Structure
 
 ```
-ship_maint/
+neryth/
 ├── backend/                    # Express API server
 │   ├── prisma/
 │   │   ├── schema.prisma       # 32 models, 15 enums
@@ -370,7 +370,7 @@ Base URL: `http://localhost:3001/api/v1`
 
 | Variable | Required | Description |
 |---|---|---|
-| `APP_DOMAIN` | Yes | Primary domain (e.g., `shipmaint.com`) |
+| `APP_DOMAIN` | Yes | Primary domain (e.g., `neryth.io`) |
 | `POSTGRES_PASSWORD` | Yes | PostgreSQL password |
 | `ACME_EMAIL` | Yes | Let's Encrypt email for certs |
 | `DNS_PROVIDER` | No | DNS provider for wildcard certs |
@@ -498,5 +498,5 @@ Proprietary — All rights reserved.
 ---
 
 <p align="center">
-  Built with ❤️ for the maritime industry
+  Built with ❤️ by Neryth
 </p>

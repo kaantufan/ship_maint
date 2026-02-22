@@ -1152,7 +1152,7 @@ describe('Branding Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.data.primaryColor).toBe('#0f766e');
-            expect(res.body.data.appTitle).toBe('ShipMaint');
+            expect(res.body.data.appTitle).toBe('Neryth');
         });
 
         it('returns company branding for valid subdomain', async () => {

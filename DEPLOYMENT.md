@@ -49,8 +49,8 @@ curl -fsSL https://get.docker.com | sh
 apt install docker-compose-plugin -y
 
 # Clone repo
-git clone https://github.com/your-org/facility-maintenance.git
-cd facility-maintenance
+git clone https://github.com/KaanTufan/ship_maint.git
+cd ship_maint
 ```
 
 ### 2. Configure Environment

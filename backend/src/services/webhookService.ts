@@ -158,7 +158,7 @@ async function deliverWebhook(job: {
                 'X-Webhook-Event': payload.event,
                 'X-Webhook-Delivery': crypto.randomUUID(),
                 'X-Webhook-Timestamp': payload.timestamp,
-                'User-Agent': 'ShipMaint-Webhook/1.0',
+                'User-Agent': 'Neryth-Webhook/1.0',
             },
             body: bodyStr,
             signal: controller.signal,

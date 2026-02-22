@@ -53,7 +53,7 @@ jobs:
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
-          POSTGRES_DB: ship_maint_test
+          POSTGRES_DB: neryth_test
         ports:
           - 5432:5432
         options: >-
@@ -82,19 +82,19 @@ jobs:
       - name: Run migrations
         working-directory: backend
         env:
-          DATABASE_URL: postgresql://test:test@localhost:5432/ship_maint_test
+          DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
         run: npx prisma migrate deploy
 
       - name: Sync schema (fill gaps not covered by migrations)
         working-directory: backend
         env:
-          DATABASE_URL: postgresql://test:test@localhost:5432/ship_maint_test
+          DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
         run: npx prisma db push --accept-data-loss --skip-generate
 
       - name: Run tests
         working-directory: backend
         env:
-          DATABASE_URL: postgresql://test:test@localhost:5432/ship_maint_test
+          DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
           JWT_SECRET: ci-test-secret-key-not-for-production
           NODE_ENV: test
         run: npm run test -- --reporter=verbose
@@ -102,7 +102,7 @@ jobs:
       - name: Run tests with coverage
         working-directory: backend
         env:
-          DATABASE_URL: postgresql://test:test@localhost:5432/ship_maint_test
+          DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
           JWT_SECRET: ci-test-secret-key-not-for-production
           NODE_ENV: test
         run: npm run test:coverage
@@ -162,10 +162,10 @@ jobs:
 
       - name: Build Docker images
         run: |
-          docker build -f Dockerfile.backend -t ship-maint-backend:${{ github.sha }} .
-          docker build -f Dockerfile.frontend -t ship-maint-frontend:${{ github.sha }} .
+          docker build -f Dockerfile.backend -t neryth-backend:${{ github.sha }} .
+          docker build -f Dockerfile.frontend -t neryth-frontend:${{ github.sha }} .
 
       - name: Verify images
         run: |
-          docker images ship-maint-backend
-          docker images ship-maint-frontend
+          docker images neryth-backend
+          docker images neryth-frontend

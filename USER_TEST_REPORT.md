@@ -1,6 +1,6 @@
 # User Testing & Code Review Report — 2026-02-08
 
-> **Sistem:** Ship Maintenance Tracking System (Gemi Bakım Takip Sistemi)
+> **Sistem:** Neryth (Gemi Bakım Takip Sistemi)
 > **Tester:** Otomatik kod analizi ve geliştirme
 
 ---

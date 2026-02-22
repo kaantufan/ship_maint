@@ -171,7 +171,7 @@ model Company {
   loginBgImage    String?  // Login sayfası arka plan görseli key
   faviconUrl      String?  // Favicon key
   emailLogoUrl    String?  // Email template logo key
-  appTitle        String?  @default("ShipMaint") // Uygulama başlığı
+  appTitle        String?  @default("Neryth") // Uygulama başlığı
   supportEmail    String?  // Destek email
   supportUrl      String?  // Destek sayfası URL
 

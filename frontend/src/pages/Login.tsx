@@ -96,11 +96,11 @@ export default function Login() {
                 <div className="relative z-10 space-y-8">
                     <div>
                         <h2 className="text-3xl font-bold text-white leading-snug">
-                            Facility Maintenance<br />
-                            <span className="text-n-accent-light">Management System</span>
+                            Neryth<br />
+                            <span className="text-n-accent-light">Maintenance Platform</span>
                         </h2>
                         <p className="text-[#7F93A6] mt-3 text-sm leading-relaxed max-w-sm">
-                            Digitize, plan, and track your facility maintenance processes.
+                            Digitize, plan, and track your maintenance processes.
                             Reliable, fast, and professional.
                         </p>
                     </div>
@@ -128,7 +128,7 @@ export default function Login() {
 
                 {/* Footer */}
                 <div className="relative z-10">
-                    <p className="text-xs text-n-muted">&copy; {new Date().getFullYear()} {appTitle} &middot; Facility Maintenance Management System</p>
+                    <p className="text-xs text-n-muted">&copy; {new Date().getFullYear()} {appTitle} &middot; Neryth Maintenance Platform</p>
                 </div>
             </div>
 

@@ -135,7 +135,7 @@ export default function Register() {
                         </h2>
                         <p className="text-primary-300 mt-3 text-sm leading-relaxed max-w-sm">
                             Access all Pro plan features without a credit card.
-                            Digitize your facility maintenance processes right away.
+                            Digitize your maintenance processes right away.
                         </p>
                     </div>
 
@@ -163,7 +163,7 @@ export default function Register() {
                 </div>
 
                 <div className="relative z-10">
-                    <p className="text-xs text-primary-400">© 2026 Neryth · Facility Maintenance Management System</p>
+                    <p className="text-xs text-primary-400">© 2026 Neryth · Maintenance Management Platform</p>
                 </div>
             </div>
 

@@ -1,7 +1,7 @@
 import { sendMail } from '../config/email';
 import logger from '../config/logger';
 
-const APP_NAME = process.env.APP_NAME || 'ShipMaint';
+const APP_NAME = process.env.APP_NAME || 'Neryth';
 const APP_URL = process.env.APP_URL || 'http://localhost:5173';
 
 // ============================================

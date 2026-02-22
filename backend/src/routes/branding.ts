@@ -46,7 +46,7 @@ const DEFAULT_BRANDING = {
     primaryColor: '#0f766e',
     secondaryColor: '#09090b',
     accentColor: '#06B6D4',
-    appTitle: 'ShipMaint',
+    appTitle: 'Neryth',
     logoUrl: null,
     faviconUrl: null,
     loginBgImage: null,

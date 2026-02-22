@@ -1,8 +1,8 @@
-# Facility Maintenance System - Development Startup Script
+# Neryth - Development Startup Script
 # Runs both backend and frontend with colored logs
 
 Write-Host ""
-Write-Host "Facility Maintenance System - Starting Development Servers" -ForegroundColor Cyan
+Write-Host "Neryth - Starting Development Servers" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host ""
 

@@ -137,7 +137,7 @@ router.post('/', async (req: Request, res: Response) => {
                     headers: {
                         'Content-Type': 'application/json',
                         'X-Webhook-Event': 'verification',
-                        'User-Agent': 'ShipMaint-Webhook/1.0',
+                        'User-Agent': 'Neryth-Webhook/1.0',
                     },
                     body: JSON.stringify({
                         event: 'verification',
