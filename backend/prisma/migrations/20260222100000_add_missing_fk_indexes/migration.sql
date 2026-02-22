@@ -14,6 +14,7 @@ DO $$ BEGIN
     EXECUTE 'CREATE INDEX IF NOT EXISTS "idx_work_orders_created_by" ON "work_orders" ("createdById")';
     EXECUTE 'CREATE INDEX IF NOT EXISTS "idx_work_orders_completed_by" ON "work_orders" ("completedById") WHERE "completedById" IS NOT NULL';
   END IF;
+EXCEPTION WHEN undefined_column THEN NULL;
 END $$;
 
 -- WorkOrderChecklist: completedById, workOrderId
@@ -22,6 +23,7 @@ DO $$ BEGIN
     EXECUTE 'CREATE INDEX IF NOT EXISTS "idx_work_order_checklists_completed_by" ON "work_order_checklists" ("completedById") WHERE "completedById" IS NOT NULL';
     EXECUTE 'CREATE INDEX IF NOT EXISTS "idx_work_order_checklists_work_order" ON "work_order_checklists" ("workOrderId")';
   END IF;
+EXCEPTION WHEN undefined_column THEN NULL;
 END $$;
 
 -- RunningHoursLog: recordedById
@@ -29,6 +31,7 @@ DO $$ BEGIN
   IF to_regclass('public.running_hours_logs') IS NOT NULL THEN
     EXECUTE 'CREATE INDEX IF NOT EXISTS "idx_running_hours_logs_recorded_by" ON "running_hours_logs" ("recordedById")';
   END IF;
+EXCEPTION WHEN undefined_column THEN NULL;
 END $$;
 
 -- Document: uploadedById, maintenanceRecordId, facilityId, systemId, partId, workOrderId
@@ -57,4 +60,5 @@ DO $$ BEGIN
     EXECUTE 'CREATE INDEX IF NOT EXISTS "idx_stock_movements_work_order" ON "stock_movements" ("workOrderId") WHERE "workOrderId" IS NOT NULL';
     EXECUTE 'CREATE INDEX IF NOT EXISTS "idx_stock_movements_maintenance_record" ON "stock_movements" ("maintenanceRecordId") WHERE "maintenanceRecordId" IS NOT NULL';
   END IF;
+EXCEPTION WHEN undefined_column THEN NULL;
 END $$;
