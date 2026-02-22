@@ -2,8 +2,11 @@
 -- These columns are used in JOIN/WHERE but lack indexes
 
 -- MaintenanceRecord: performedById, approvedById
-CREATE INDEX IF NOT EXISTS "idx_maintenance_records_performed_by" ON "maintenance_records" ("performedById");
-CREATE INDEX IF NOT EXISTS "idx_maintenance_records_approved_by" ON "maintenance_records" ("approvedById") WHERE "approvedById" IS NOT NULL;
+DO $$ BEGIN
+  CREATE INDEX IF NOT EXISTS "idx_maintenance_records_performed_by" ON "maintenance_records" ("performedById");
+  CREATE INDEX IF NOT EXISTS "idx_maintenance_records_approved_by" ON "maintenance_records" ("approvedById") WHERE "approvedById" IS NOT NULL;
+EXCEPTION WHEN undefined_column THEN NULL;
+END $$;
 
 -- WorkOrder: createdById, completedById
 DO $$ BEGIN
@@ -29,15 +32,24 @@ DO $$ BEGIN
 END $$;
 
 -- Document: uploadedById, maintenanceRecordId, facilityId, systemId, partId, workOrderId
-CREATE INDEX IF NOT EXISTS "idx_documents_uploaded_by" ON "documents" ("uploadedById") WHERE "uploadedById" IS NOT NULL;
-CREATE INDEX IF NOT EXISTS "idx_documents_maintenance_record" ON "documents" ("maintenanceRecordId") WHERE "maintenanceRecordId" IS NOT NULL;
-CREATE INDEX IF NOT EXISTS "idx_documents_facility" ON "documents" ("facilityId") WHERE "facilityId" IS NOT NULL;
-CREATE INDEX IF NOT EXISTS "idx_documents_system" ON "documents" ("systemId") WHERE "systemId" IS NOT NULL;
-CREATE INDEX IF NOT EXISTS "idx_documents_part" ON "documents" ("partId") WHERE "partId" IS NOT NULL;
-CREATE INDEX IF NOT EXISTS "idx_documents_work_order" ON "documents" ("workOrderId") WHERE "workOrderId" IS NOT NULL;
+DO $$ BEGIN
+  CREATE INDEX IF NOT EXISTS "idx_documents_uploaded_by" ON "documents" ("uploadedById") WHERE "uploadedById" IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS "idx_documents_maintenance_record" ON "documents" ("maintenanceRecordId") WHERE "maintenanceRecordId" IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS "idx_documents_facility" ON "documents" ("facilityId") WHERE "facilityId" IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS "idx_documents_system" ON "documents" ("systemId") WHERE "systemId" IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS "idx_documents_part" ON "documents" ("partId") WHERE "partId" IS NOT NULL;
+EXCEPTION WHEN undefined_column THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE INDEX IF NOT EXISTS "idx_documents_work_order" ON "documents" ("workOrderId") WHERE "workOrderId" IS NOT NULL;
+EXCEPTION WHEN undefined_column THEN NULL;
+END $$;
 
 -- Photo: maintenanceRecordId
-CREATE INDEX IF NOT EXISTS "idx_photos_maintenance_record" ON "photos" ("maintenanceRecordId");
+DO $$ BEGIN
+  CREATE INDEX IF NOT EXISTS "idx_photos_maintenance_record" ON "photos" ("maintenanceRecordId");
+EXCEPTION WHEN undefined_column THEN NULL;
+END $$;
 
 -- StockMovement: workOrderId, maintenanceRecordId
 DO $$ BEGIN
