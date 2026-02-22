@@ -44,9 +44,9 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 
 -- 3. Helper function: Get current tenant ID (returns NULL if not set)
 CREATE OR REPLACE FUNCTION get_current_company_id()
-RETURNS UUID AS $$
+RETURNS TEXT AS $$
 BEGIN
-    RETURN NULLIF(current_setting('app.current_company_id', true), '')::UUID;
+    RETURN NULLIF(current_setting('app.current_company_id', true), '');
 EXCEPTION WHEN OTHERS THEN
     RETURN NULL;
 END;
