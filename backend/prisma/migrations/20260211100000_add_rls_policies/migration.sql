@@ -1,6 +1,23 @@
--- Row-Level Security (RLS) Policies
+﻿-- Row-Level Security (RLS) Policies
 -- Defense-in-depth: Application layer (Prisma extension) + Database layer (RLS)
 -- ====================================================================
+
+-- 0. Ensure tenant_domains table exists (may not have been created in earlier migrations)
+CREATE TABLE IF NOT EXISTS "tenant_domains" (
+    "id"           TEXT NOT NULL,
+    "domain"       TEXT NOT NULL,
+    "type"         TEXT NOT NULL DEFAULT 'custom',
+    "isPrimary"    BOOLEAN NOT NULL DEFAULT false,
+    "verified"     BOOLEAN NOT NULL DEFAULT false,
+    "verifiedAt"   TIMESTAMP(3),
+    "dnsChallenge" TEXT,
+    "createdAt"    TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt"    TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "companyId"    TEXT NOT NULL,
+    CONSTRAINT "tenant_domains_pkey" PRIMARY KEY ("id")
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "tenant_domains_domain_key" ON "tenant_domains"("domain");
+CREATE INDEX IF NOT EXISTS "tenant_domains_companyId_idx" ON "tenant_domains"("companyId");
 
 -- 1. Create a dedicated app role for tenant-scoped operations
 -- The migration/admin role retains BYPASSRLS
@@ -46,7 +63,7 @@ ALTER TABLE tenant_domains ENABLE ROW LEVEL SECURITY;
 ALTER TABLE facility_types ENABLE ROW LEVEL SECURITY;
 ALTER TABLE facility_assignments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE part_assignments ENABLE ROW LEVEL SECURITY;
-ALTER TABLE refresh_tokens ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN IF to_regclass('public.refresh_tokens') IS NOT NULL THEN EXECUTE 'ALTER TABLE refresh_tokens ENABLE ROW LEVEL SECURITY'; END IF; END $$;
 
 -- Facility hierarchy
 ALTER TABLE facilities ENABLE ROW LEVEL SECURITY;
@@ -58,8 +75,8 @@ ALTER TABLE maintenance_types ENABLE ROW LEVEL SECURITY;
 ALTER TABLE maintenance_records ENABLE ROW LEVEL SECURITY;
 
 -- Work Orders
-ALTER TABLE work_orders ENABLE ROW LEVEL SECURITY;
-ALTER TABLE work_order_checklists ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN IF to_regclass('public.work_orders') IS NOT NULL THEN EXECUTE 'ALTER TABLE work_orders ENABLE ROW LEVEL SECURITY'; END IF; END $$;
+DO $$ BEGIN IF to_regclass('public.work_order_checklists') IS NOT NULL THEN EXECUTE 'ALTER TABLE work_order_checklists ENABLE ROW LEVEL SECURITY'; END IF; END $$;
 
 -- Inventory
 ALTER TABLE inventory_items ENABLE ROW LEVEL SECURITY;
@@ -76,7 +93,7 @@ ALTER TABLE activity_logs ENABLE ROW LEVEL SECURITY;
 
 -- Optional companyId tables
 ALTER TABLE document_templates ENABLE ROW LEVEL SECURITY;
-ALTER TABLE login_attempts ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN IF to_regclass('public.login_attempts') IS NOT NULL THEN EXECUTE 'ALTER TABLE login_attempts ENABLE ROW LEVEL SECURITY'; END IF; END $$;
 
 -- ====================================================================
 -- 5. Force RLS for table owners too (prevents bypass by connection role)
@@ -89,14 +106,14 @@ ALTER TABLE tenant_domains FORCE ROW LEVEL SECURITY;
 ALTER TABLE facility_types FORCE ROW LEVEL SECURITY;
 ALTER TABLE facility_assignments FORCE ROW LEVEL SECURITY;
 ALTER TABLE part_assignments FORCE ROW LEVEL SECURITY;
-ALTER TABLE refresh_tokens FORCE ROW LEVEL SECURITY;
+DO $$ BEGIN IF to_regclass('public.refresh_tokens') IS NOT NULL THEN EXECUTE 'ALTER TABLE refresh_tokens FORCE ROW LEVEL SECURITY'; END IF; END $$;
 ALTER TABLE facilities FORCE ROW LEVEL SECURITY;
 ALTER TABLE systems FORCE ROW LEVEL SECURITY;
 ALTER TABLE parts FORCE ROW LEVEL SECURITY;
 ALTER TABLE maintenance_types FORCE ROW LEVEL SECURITY;
 ALTER TABLE maintenance_records FORCE ROW LEVEL SECURITY;
-ALTER TABLE work_orders FORCE ROW LEVEL SECURITY;
-ALTER TABLE work_order_checklists FORCE ROW LEVEL SECURITY;
+DO $$ BEGIN IF to_regclass('public.work_orders') IS NOT NULL THEN EXECUTE 'ALTER TABLE work_orders FORCE ROW LEVEL SECURITY'; END IF; END $$;
+DO $$ BEGIN IF to_regclass('public.work_order_checklists') IS NOT NULL THEN EXECUTE 'ALTER TABLE work_order_checklists FORCE ROW LEVEL SECURITY'; END IF; END $$;
 ALTER TABLE inventory_items FORCE ROW LEVEL SECURITY;
 ALTER TABLE stock_movements FORCE ROW LEVEL SECURITY;
 ALTER TABLE suppliers FORCE ROW LEVEL SECURITY;
@@ -105,7 +122,7 @@ ALTER TABLE photos FORCE ROW LEVEL SECURITY;
 ALTER TABLE notifications FORCE ROW LEVEL SECURITY;
 ALTER TABLE activity_logs FORCE ROW LEVEL SECURITY;
 ALTER TABLE document_templates FORCE ROW LEVEL SECURITY;
-ALTER TABLE login_attempts FORCE ROW LEVEL SECURITY;
+DO $$ BEGIN IF to_regclass('public.login_attempts') IS NOT NULL THEN EXECUTE 'ALTER TABLE login_attempts FORCE ROW LEVEL SECURITY'; END IF; END $$;
 
 -- ====================================================================
 -- 6. Create RLS Policies — tenant isolation
@@ -155,10 +172,16 @@ CREATE POLICY tenant_isolation_update ON part_assignments FOR UPDATE USING ("com
 CREATE POLICY tenant_isolation_delete ON part_assignments FOR DELETE USING ("companyId" = get_current_company_id());
 
 -- ─── refresh_tokens ────────────────────────────────────────────────
-CREATE POLICY tenant_isolation_select ON refresh_tokens FOR SELECT USING ("companyId" = get_current_company_id());
-CREATE POLICY tenant_isolation_insert ON refresh_tokens FOR INSERT WITH CHECK ("companyId" = get_current_company_id());
-CREATE POLICY tenant_isolation_update ON refresh_tokens FOR UPDATE USING ("companyId" = get_current_company_id());
-CREATE POLICY tenant_isolation_delete ON refresh_tokens FOR DELETE USING ("companyId" = get_current_company_id());
+DO $$ BEGIN
+  IF to_regclass('public.refresh_tokens') IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename='refresh_tokens' AND policyname='tenant_isolation_select') THEN
+      EXECUTE 'CREATE POLICY tenant_isolation_select ON refresh_tokens FOR SELECT USING ("companyId" = get_current_company_id())';
+      EXECUTE 'CREATE POLICY tenant_isolation_insert ON refresh_tokens FOR INSERT WITH CHECK ("companyId" = get_current_company_id())';
+      EXECUTE 'CREATE POLICY tenant_isolation_update ON refresh_tokens FOR UPDATE USING ("companyId" = get_current_company_id())';
+      EXECUTE 'CREATE POLICY tenant_isolation_delete ON refresh_tokens FOR DELETE USING ("companyId" = get_current_company_id())';
+    END IF;
+  END IF;
+END $$;
 
 -- ─── facilities ────────────────────────────────────────────────────
 CREATE POLICY tenant_isolation_select ON facilities FOR SELECT USING ("companyId" = get_current_company_id());
@@ -191,16 +214,28 @@ CREATE POLICY tenant_isolation_update ON maintenance_records FOR UPDATE USING ("
 CREATE POLICY tenant_isolation_delete ON maintenance_records FOR DELETE USING ("companyId" = get_current_company_id());
 
 -- ─── work_orders ───────────────────────────────────────────────────
-CREATE POLICY tenant_isolation_select ON work_orders FOR SELECT USING ("companyId" = get_current_company_id());
-CREATE POLICY tenant_isolation_insert ON work_orders FOR INSERT WITH CHECK ("companyId" = get_current_company_id());
-CREATE POLICY tenant_isolation_update ON work_orders FOR UPDATE USING ("companyId" = get_current_company_id());
-CREATE POLICY tenant_isolation_delete ON work_orders FOR DELETE USING ("companyId" = get_current_company_id());
+DO $$ BEGIN
+  IF to_regclass('public.work_orders') IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename='work_orders' AND policyname='tenant_isolation_select') THEN
+      EXECUTE 'CREATE POLICY tenant_isolation_select ON work_orders FOR SELECT USING ("companyId" = get_current_company_id())';
+      EXECUTE 'CREATE POLICY tenant_isolation_insert ON work_orders FOR INSERT WITH CHECK ("companyId" = get_current_company_id())';
+      EXECUTE 'CREATE POLICY tenant_isolation_update ON work_orders FOR UPDATE USING ("companyId" = get_current_company_id())';
+      EXECUTE 'CREATE POLICY tenant_isolation_delete ON work_orders FOR DELETE USING ("companyId" = get_current_company_id())';
+    END IF;
+  END IF;
+END $$;
 
 -- ─── work_order_checklists ─────────────────────────────────────────
-CREATE POLICY tenant_isolation_select ON work_order_checklists FOR SELECT USING ("companyId" = get_current_company_id());
-CREATE POLICY tenant_isolation_insert ON work_order_checklists FOR INSERT WITH CHECK ("companyId" = get_current_company_id());
-CREATE POLICY tenant_isolation_update ON work_order_checklists FOR UPDATE USING ("companyId" = get_current_company_id());
-CREATE POLICY tenant_isolation_delete ON work_order_checklists FOR DELETE USING ("companyId" = get_current_company_id());
+DO $$ BEGIN
+  IF to_regclass('public.work_order_checklists') IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename='work_order_checklists' AND policyname='tenant_isolation_select') THEN
+      EXECUTE 'CREATE POLICY tenant_isolation_select ON work_order_checklists FOR SELECT USING ("companyId" = get_current_company_id())';
+      EXECUTE 'CREATE POLICY tenant_isolation_insert ON work_order_checklists FOR INSERT WITH CHECK ("companyId" = get_current_company_id())';
+      EXECUTE 'CREATE POLICY tenant_isolation_update ON work_order_checklists FOR UPDATE USING ("companyId" = get_current_company_id())';
+      EXECUTE 'CREATE POLICY tenant_isolation_delete ON work_order_checklists FOR DELETE USING ("companyId" = get_current_company_id())';
+    END IF;
+  END IF;
+END $$;
 
 -- ─── inventory_items ───────────────────────────────────────────────
 CREATE POLICY tenant_isolation_select ON inventory_items FOR SELECT USING ("companyId" = get_current_company_id());
@@ -256,15 +291,16 @@ CREATE POLICY tenant_isolation_delete ON document_templates FOR DELETE
     USING ("companyId" IS NULL OR "companyId" = get_current_company_id());
 
 -- ─── login_attempts (nullable companyId) ───────────────────────────
--- Allow access to own company attempts or unassociated attempts
-CREATE POLICY tenant_isolation_select ON login_attempts FOR SELECT
-    USING ("companyId" IS NULL OR "companyId" = get_current_company_id());
-CREATE POLICY tenant_isolation_insert ON login_attempts FOR INSERT
-    WITH CHECK (TRUE); -- Any session can create login attempts
-CREATE POLICY tenant_isolation_update ON login_attempts FOR UPDATE
-    USING ("companyId" IS NULL OR "companyId" = get_current_company_id());
-CREATE POLICY tenant_isolation_delete ON login_attempts FOR DELETE
-    USING ("companyId" IS NULL OR "companyId" = get_current_company_id());
+DO $$ BEGIN
+  IF to_regclass('public.login_attempts') IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename='login_attempts' AND policyname='tenant_isolation_select') THEN
+      EXECUTE 'CREATE POLICY tenant_isolation_select ON login_attempts FOR SELECT USING ("companyId" IS NULL OR "companyId" = get_current_company_id())';
+      EXECUTE 'CREATE POLICY tenant_isolation_insert ON login_attempts FOR INSERT WITH CHECK (TRUE)';
+      EXECUTE 'CREATE POLICY tenant_isolation_update ON login_attempts FOR UPDATE USING ("companyId" IS NULL OR "companyId" = get_current_company_id())';
+      EXECUTE 'CREATE POLICY tenant_isolation_delete ON login_attempts FOR DELETE USING ("companyId" IS NULL OR "companyId" = get_current_company_id())';
+    END IF;
+  END IF;
+END $$;
 
 -- ====================================================================
 -- 7. Performance indexes for RLS policy evaluation
