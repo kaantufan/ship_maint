@@ -15,8 +15,11 @@ CREATE INDEX IF NOT EXISTS idx_inventory_items_low_stock
 ON inventory_items ("companyId") WHERE "currentStock" <= "minimumStock" AND "deletedAt" IS NULL;
 
 -- Work orders: assigned user lookup (work order detail page)
-CREATE INDEX IF NOT EXISTS idx_work_orders_assigned_to
-ON work_orders ("assignedToId", status) WHERE "deletedAt" IS NULL;
+DO $$ BEGIN
+  IF to_regclass('public.work_orders') IS NOT NULL THEN
+    EXECUTE 'CREATE INDEX IF NOT EXISTS idx_work_orders_assigned_to ON work_orders ("assignedToId", status) WHERE "deletedAt" IS NULL';
+  END IF;
+END $$;
 
 -- Notifications: user's unread notifications (notification bell)
 CREATE INDEX IF NOT EXISTS idx_notifications_user_unread

@@ -2,7 +2,7 @@
 -- Defense-in-depth: Application layer (Prisma extension) + Database layer (RLS)
 -- ====================================================================
 
--- 0. Ensure tenant_domains table exists (may not have been created in earlier migrations)
+-- 0a. Ensure tenant_domains table exists (may not have been created in earlier migrations)
 CREATE TABLE IF NOT EXISTS "tenant_domains" (
     "id"           TEXT NOT NULL,
     "domain"       TEXT NOT NULL,
@@ -18,6 +18,42 @@ CREATE TABLE IF NOT EXISTS "tenant_domains" (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "tenant_domains_domain_key" ON "tenant_domains"("domain");
 CREATE INDEX IF NOT EXISTS "tenant_domains_companyId_idx" ON "tenant_domains"("companyId");
+
+-- 0b. Add missing companyId columns to tables that were created without them.
+--     On fresh CI databases these tables exist from earlier migrations but lack companyId.
+--     We use DO blocks to add the column only if it doesn't already exist.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='systems' AND column_name='companyId') THEN
+    ALTER TABLE "systems" ADD COLUMN "companyId" TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='parts' AND column_name='companyId') THEN
+    ALTER TABLE "parts" ADD COLUMN "companyId" TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='maintenance_records' AND column_name='companyId') THEN
+    ALTER TABLE "maintenance_records" ADD COLUMN "companyId" TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='part_assignments' AND column_name='companyId') THEN
+    ALTER TABLE "part_assignments" ADD COLUMN "companyId" TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='facility_assignments' AND column_name='companyId') THEN
+    ALTER TABLE "facility_assignments" ADD COLUMN "companyId" TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='stock_movements' AND column_name='companyId') THEN
+    ALTER TABLE "stock_movements" ADD COLUMN "companyId" TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='photos' AND column_name='companyId') THEN
+    ALTER TABLE "photos" ADD COLUMN "companyId" TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='notifications' AND column_name='companyId') THEN
+    ALTER TABLE "notifications" ADD COLUMN "companyId" TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='activity_logs' AND column_name='companyId') THEN
+    ALTER TABLE "activity_logs" ADD COLUMN "companyId" TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='document_templates' AND column_name='companyId') THEN
+    ALTER TABLE "document_templates" ADD COLUMN "companyId" TEXT;
+  END IF;
+END $$;
 
 -- 1. Create a dedicated app role for tenant-scoped operations
 -- The migration/admin role retains BYPASSRLS
@@ -310,7 +346,7 @@ END $$;
 
 CREATE INDEX IF NOT EXISTS idx_users_company_email ON users("companyId", email);
 CREATE INDEX IF NOT EXISTS idx_facilities_company_active ON facilities("companyId", "isActive");
-CREATE INDEX IF NOT EXISTS idx_work_orders_company_status_due ON work_orders("companyId", status, "dueDate");
+DO $$ BEGIN IF to_regclass('public.work_orders') IS NOT NULL THEN EXECUTE 'CREATE INDEX IF NOT EXISTS idx_work_orders_company_status_due ON work_orders("companyId", status, "dueDate")'; END IF; END $$;
 CREATE INDEX IF NOT EXISTS idx_maintenance_records_company_status ON maintenance_records("companyId", status);
 CREATE INDEX IF NOT EXISTS idx_inventory_company_stock ON inventory_items("companyId", "currentStock");
 CREATE INDEX IF NOT EXISTS idx_notifications_company_user_read ON notifications("companyId", "userId", "isRead");

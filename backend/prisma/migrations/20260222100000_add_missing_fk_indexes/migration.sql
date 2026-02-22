@@ -6,15 +6,27 @@ CREATE INDEX IF NOT EXISTS "idx_maintenance_records_performed_by" ON "maintenanc
 CREATE INDEX IF NOT EXISTS "idx_maintenance_records_approved_by" ON "maintenance_records" ("approvedById") WHERE "approvedById" IS NOT NULL;
 
 -- WorkOrder: createdById, completedById
-CREATE INDEX IF NOT EXISTS "idx_work_orders_created_by" ON "work_orders" ("createdById");
-CREATE INDEX IF NOT EXISTS "idx_work_orders_completed_by" ON "work_orders" ("completedById") WHERE "completedById" IS NOT NULL;
+DO $$ BEGIN
+  IF to_regclass('public.work_orders') IS NOT NULL THEN
+    EXECUTE 'CREATE INDEX IF NOT EXISTS "idx_work_orders_created_by" ON "work_orders" ("createdById")';
+    EXECUTE 'CREATE INDEX IF NOT EXISTS "idx_work_orders_completed_by" ON "work_orders" ("completedById") WHERE "completedById" IS NOT NULL';
+  END IF;
+END $$;
 
 -- WorkOrderChecklist: completedById, workOrderId
-CREATE INDEX IF NOT EXISTS "idx_work_order_checklists_completed_by" ON "work_order_checklists" ("completedById") WHERE "completedById" IS NOT NULL;
-CREATE INDEX IF NOT EXISTS "idx_work_order_checklists_work_order" ON "work_order_checklists" ("workOrderId");
+DO $$ BEGIN
+  IF to_regclass('public.work_order_checklists') IS NOT NULL THEN
+    EXECUTE 'CREATE INDEX IF NOT EXISTS "idx_work_order_checklists_completed_by" ON "work_order_checklists" ("completedById") WHERE "completedById" IS NOT NULL';
+    EXECUTE 'CREATE INDEX IF NOT EXISTS "idx_work_order_checklists_work_order" ON "work_order_checklists" ("workOrderId")';
+  END IF;
+END $$;
 
 -- RunningHoursLog: recordedById
-CREATE INDEX IF NOT EXISTS "idx_running_hours_logs_recorded_by" ON "running_hours_logs" ("recordedById");
+DO $$ BEGIN
+  IF to_regclass('public.running_hours_logs') IS NOT NULL THEN
+    EXECUTE 'CREATE INDEX IF NOT EXISTS "idx_running_hours_logs_recorded_by" ON "running_hours_logs" ("recordedById")';
+  END IF;
+END $$;
 
 -- Document: uploadedById, maintenanceRecordId, facilityId, systemId, partId, workOrderId
 CREATE INDEX IF NOT EXISTS "idx_documents_uploaded_by" ON "documents" ("uploadedById") WHERE "uploadedById" IS NOT NULL;
@@ -28,5 +40,9 @@ CREATE INDEX IF NOT EXISTS "idx_documents_work_order" ON "documents" ("workOrder
 CREATE INDEX IF NOT EXISTS "idx_photos_maintenance_record" ON "photos" ("maintenanceRecordId");
 
 -- StockMovement: workOrderId, maintenanceRecordId
-CREATE INDEX IF NOT EXISTS "idx_stock_movements_work_order" ON "stock_movements" ("workOrderId") WHERE "workOrderId" IS NOT NULL;
-CREATE INDEX IF NOT EXISTS "idx_stock_movements_maintenance_record" ON "stock_movements" ("maintenanceRecordId") WHERE "maintenanceRecordId" IS NOT NULL;
+DO $$ BEGIN
+  IF to_regclass('public.stock_movements') IS NOT NULL THEN
+    EXECUTE 'CREATE INDEX IF NOT EXISTS "idx_stock_movements_work_order" ON "stock_movements" ("workOrderId") WHERE "workOrderId" IS NOT NULL';
+    EXECUTE 'CREATE INDEX IF NOT EXISTS "idx_stock_movements_maintenance_record" ON "stock_movements" ("maintenanceRecordId") WHERE "maintenanceRecordId" IS NOT NULL';
+  END IF;
+END $$;
