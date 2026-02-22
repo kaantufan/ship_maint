@@ -1,4 +1,4 @@
-﻿-- Row-Level Security (RLS) Policies
+-- Row-Level Security (RLS) Policies
 -- Defense-in-depth: Application layer (Prisma extension) + Database layer (RLS)
 -- ====================================================================
 
