@@ -1,0 +1,1 @@
+-- This migration is intentionally empty (superseded by accent_color_blue_turquoise)
