@@ -375,7 +375,7 @@ describe('POST / - create work order', () => {
     });
 
     it('should handle InvalidStatusTransitionError from service', async () => {
-        (createWorkOrder as any).mockRejectedValue(new InvalidStatusTransitionError());
+        (createWorkOrder as any).mockRejectedValue(new InvalidStatusTransitionError('DRAFT', 'COMPLETED'));
 
         const req = createMockReq({
             user: createMockUser(),
@@ -528,7 +528,7 @@ describe('PATCH /:id/status - change status', () => {
     });
 
     it('should handle InvalidStatusTransitionError as 400', async () => {
-        (changeWorkOrderStatus as any).mockRejectedValue(new InvalidStatusTransitionError());
+        (changeWorkOrderStatus as any).mockRejectedValue(new InvalidStatusTransitionError('DRAFT', 'COMPLETED'));
 
         const req = createMockReq({
             user: createMockUser(),

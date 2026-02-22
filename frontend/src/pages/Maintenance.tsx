@@ -30,12 +30,6 @@ import { enUS } from 'date-fns/locale';
 import { motion } from 'framer-motion';
 import StatusBadge from '../components/StatusBadge';
 
-const STATUS_LABELS: Record<string, string> = {
-    PENDING: 'Pending',
-    APPROVED: 'Approved',
-    REJECTED: 'Rejected',
-};
-
 interface MaintenanceForm {
     partId: string;
     performedDate: string;

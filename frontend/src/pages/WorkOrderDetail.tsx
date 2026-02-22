@@ -5,7 +5,7 @@ import { motion } from 'framer-motion';
 import {
     ArrowLeft, Calendar, Clock, User, Building2, Wrench, Settings2,
     CheckCircle2, Circle, Plus, Trash2, Play, XCircle,
-    AlertTriangle, FileText, Package, PauseCircle
+    FileText, Package, PauseCircle
 } from 'lucide-react';
 import { workOrdersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';

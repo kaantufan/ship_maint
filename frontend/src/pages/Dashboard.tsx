@@ -9,7 +9,6 @@ import {
     Calendar,
     Activity,
     ChevronRight,
-    Gauge,
     Award,
     ShieldCheck,
     Ship,
@@ -35,12 +34,6 @@ const CHART_COLORS = {
     rejected: '#9E3D3D',
     overdue:  '#9E3D3D',
     upcoming: '#1C6FD4',
-};
-
-const statusLabels: Record<string, string> = {
-    PENDING:  'Pending',
-    APPROVED: 'Approved',
-    REJECTED: 'Rejected',
 };
 
 /* ── Metric chip used in hero strip ── */
@@ -134,11 +127,6 @@ export default function Dashboard() {
 
     const dueThisWeek = upcoming.filter((item: any) => item.daysRemaining <= 7).length;
     const scheduledMonth = upcoming.length;
-
-    const totalScheduled = scheduledMonth + stats.pendingApprovals + (overdue.length > 0 ? overdue.length : 0);
-    const completionPct = totalScheduled > 0
-        ? Math.round(((totalScheduled - stats.overdueMaintenance - stats.pendingApprovals) / totalScheduled) * 100)
-        : 100;
 
     const pieData = [
         { name: 'Pending', value: stats.pendingApprovals, color: CHART_COLORS.pending },
