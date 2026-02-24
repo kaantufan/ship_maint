@@ -259,7 +259,7 @@ export default function WorkOrderDetail() {
                     {workOrder.description && (
                         <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
                             <h3 className="text-sm font-semibold text-n-text mb-2">Description</h3>
-                            <p className="text-sm text-n-muted whitespace-pre-line">{workOrder.description}</p>
+                            <p className="text-sm text-n-text-sub whitespace-pre-line leading-relaxed">{workOrder.description}</p>
                         </div>
                     )}
 

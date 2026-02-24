@@ -120,7 +120,7 @@ export default function Register() {
                 <div className="relative z-10">
                     <Link to="/login" className="flex items-center gap-3">
                         <div className="w-10 h-10 rounded-xl flex items-center justify-center"
-                             style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)', boxShadow: '0 0 14px rgba(28,111,212,0.40)' }}>
+                            style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)', boxShadow: '0 0 14px rgba(28,111,212,0.40)' }}>
                             <NerythLogo size={22} />
                         </div>
                         <span className="text-xl font-semibold text-white">Neryth</span>
@@ -133,7 +133,7 @@ export default function Register() {
                             14 Days<br />
                             <span className="text-n-accent-light">Try Free</span>
                         </h2>
-                        <p className="text-primary-300 mt-3 text-sm leading-relaxed max-w-sm">
+                        <p className="text-navy-300 mt-3 text-sm leading-relaxed max-w-sm">
                             Access all Pro plan features without a credit card.
                             Digitize your maintenance processes right away.
                         </p>
@@ -156,14 +156,14 @@ export default function Register() {
                                 className="flex items-center gap-2.5"
                             >
                                 <CheckCircle2 size={16} className="text-n-ok shrink-0" />
-                                <span className="text-sm text-primary-200">{feature}</span>
+                                <span className="text-sm text-navy-200">{feature}</span>
                             </motion.div>
                         ))}
                     </div>
                 </div>
 
                 <div className="relative z-10">
-                    <p className="text-xs text-primary-400">© 2026 Neryth · Maintenance Management Platform</p>
+                    <p className="text-xs text-navy-400">© 2026 Neryth · Maintenance Management Platform</p>
                 </div>
             </div>
 
@@ -171,7 +171,7 @@ export default function Register() {
             <div className="flex-1 flex items-center justify-center bg-n-panel-alt p-6 relative overflow-auto">
                 <div className="absolute top-6 left-6 lg:hidden flex items-center gap-2">
                     <div className="w-8 h-8 rounded-xl flex items-center justify-center"
-                         style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)', boxShadow: '0 0 10px rgba(28,111,212,0.40)' }}>
+                        style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)', boxShadow: '0 0 10px rgba(28,111,212,0.40)' }}>
                         <NerythLogo size={18} />
                     </div>
                     <span className="font-semibold text-n-text">Neryth</span>

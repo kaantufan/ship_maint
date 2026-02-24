@@ -126,7 +126,7 @@ export default function Layout() {
     };
 
     const sidebarWidth = collapsed ? 'w-[72px]' : 'w-[256px]';
-    const contentMargin = collapsed ? 'lg:ml-[72px]' : 'lg:ml-[256px]';
+    const contentMargin = collapsed ? 'md:ml-[72px]' : 'md:ml-[256px]';
 
     /* ── Sidebar nav item renderer — Glow Pill Active State ── */
     const NavItem = ({ item }: { item: { name: string; href: string; icon: any } }) => (
@@ -138,8 +138,8 @@ export default function Layout() {
                 group flex items-center gap-3 rounded-xl transition-all duration-200 relative
                 ${collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'}
                 ${isActive
-                    ? 'text-white'
-                    : 'text-sidebar-text hover:text-sidebar-text-active'}
+                    ? 'text-n-accent font-bold'
+                    : 'text-n-muted hover:text-n-text'}
             `}
             onClick={() => setSidebarOpen(false)}
             title={collapsed ? item.name : undefined}
@@ -161,7 +161,7 @@ export default function Layout() {
                     {/* Hover background */}
                     {!isActive && (
                         <span className="absolute inset-0 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity duration-200"
-                              style={{ background: 'rgba(230,238,245,0.04)' }} />
+                            style={{ background: 'rgba(230,238,245,0.04)' }} />
                     )}
                     {/* Left indicator */}
                     {isActive && (
@@ -174,15 +174,13 @@ export default function Layout() {
                         />
                     )}
                     <item.icon
-                        className={`relative w-[18px] h-[18px] flex-shrink-0 transition-colors duration-200 ${
-                            isActive ? 'text-[#5BADF7]' : 'group-hover:text-sidebar-text-active'
-                        }`}
+                        className={`relative w-[18px] h-[18px] flex-shrink-0 transition-colors duration-200 ${isActive ? 'text-[#5BADF7]' : 'group-hover:text-sidebar-text-active'
+                            }`}
                         strokeWidth={1.8}
                     />
                     {!collapsed && (
-                        <span className={`relative font-medium text-[13px] tracking-tight ${
-                            isActive ? 'text-sidebar-text-active' : ''
-                        }`}>
+                        <span className={`relative font-medium text-[13px] tracking-tight ${isActive ? 'text-n-accent' : ''
+                            }`}>
                             {item.name}
                         </span>
                     )}
@@ -196,21 +194,36 @@ export default function Layout() {
         if (collapsed) return <div className="pt-3 mt-3" style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }} />;
         return (
             <p className="px-3 pt-4 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em]"
-               style={{ color: 'rgba(127,147,166,0.45)' }}>
+                style={{ color: 'rgba(127,147,166,0.45)' }}>
                 {label}
             </p>
         );
     };
 
     return (
-        <div className="min-h-[100dvh] overflow-x-hidden">
+        <div className="min-h-[100dvh] overflow-x-hidden relative">
+            {/* Global Cinematic Ocean Background */}
+            <video
+                autoPlay
+                loop
+                muted
+                playsInline
+                className="fixed inset-0 w-full h-full object-cover z-[-2] opacity-80 dark:opacity-50 transition-opacity duration-1000"
+            >
+                {/* Temporary placeholder looping ocean video - User can swap this out */}
+                <source src="https://assets.mixkit.co/videos/preview/mixkit-waves-in-the-water-1164-large.mp4" type="video/mp4" />
+            </video>
+
+            {/* Deep gradient overlay to ensure text contrast over the video */}
+            <div className="fixed inset-0 z-[-1] bg-n-bg/70 dark:bg-n-bg/70 backdrop-blur-[2px] pointer-events-none transition-colors duration-500" />
+
             {/* ===== PWA: Offline banner ===== */}
             <OfflineBanner />
 
             {/* ===== Impersonation banner ===== */}
             {impersonation.isImpersonating && (
                 <div className="fixed top-0 left-0 right-0 z-[60] text-white text-center py-2 text-sm font-medium"
-                     style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)' }}>
+                    style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)' }}>
                     Impersonating: {impersonation.impersonatedCompanyName}
                     <button
                         onClick={() => { stopImpersonation(); logout(); navigate('/admin'); }}
@@ -229,7 +242,7 @@ export default function Layout() {
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
                         transition={{ duration: 0.22 }}
-                        className="fixed inset-0 z-40 lg:hidden"
+                        className="fixed inset-0 z-40 md:hidden"
                         style={{ background: 'rgba(4, 3, 10, 0.7)', backdropFilter: 'blur(4px)' }}
                         onClick={() => setSidebarOpen(false)}
                     />
@@ -240,18 +253,17 @@ export default function Layout() {
             <aside
                 className={`
                     fixed top-0 left-0 z-50 h-full flex flex-col
-                    bg-sidebar bg-sidebar-gradient
+                    bg-white/60 dark:bg-zinc-900/60 backdrop-blur-2xl
                     transition-[width,transform] duration-280 ease-cinematic
                     sidebar-border-r overflow-hidden
                     ${collapsed ? 'sidebar-collapsed' : 'sidebar-expanded'}
                     ${sidebarWidth}
                     ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}
-                    lg:translate-x-0
+                    md:translate-x-0
                     shadow-sidebar
                 `}
             >
-                {/* Wave layer — animated when expanded */}
-                <div className="sidebar-wave-layer" aria-hidden="true" />
+                {/* Wave layer removed for video background */}
                 {/* Logo */}
                 <div
                     className={`relative z-10 flex items-center h-14 flex-shrink-0 ${collapsed ? 'justify-center px-2' : 'px-4'}`}
@@ -260,7 +272,7 @@ export default function Layout() {
                     {!collapsed ? (
                         <div className="flex items-center gap-3 flex-1 min-w-0">
                             <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0"
-                                 style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)', boxShadow: '0 0 14px rgba(28,111,212,0.40)' }}>
+                                style={{ background: 'var(--n-accent)', boxShadow: '0 0 14px rgb(var(--n-accent) / 0.40)' }}>
                                 {branding.logoUrl ? (
                                     <img src={branding.logoUrl} alt={branding.appTitle} className="w-5 h-5 object-contain" />
                                 ) : (
@@ -268,13 +280,13 @@ export default function Layout() {
                                 )}
                             </div>
                             <div className="min-w-0">
-                                <span className="text-sm font-semibold text-sidebar-text-active tracking-tight block">{branding.appTitle}</span>
-                                <span className="text-[10px] block -mt-0.5 truncate" style={{ color: 'rgba(127,147,166,0.6)' }}>{t.maintenanceSystem}</span>
+                                <span className="text-sm font-semibold text-n-text tracking-tight block">{branding.appTitle}</span>
+                                <span className="text-[10px] block -mt-0.5 truncate text-n-muted">{t.maintenanceSystem}</span>
                             </div>
                         </div>
                     ) : (
                         <div className="w-9 h-9 rounded-xl flex items-center justify-center"
-                             style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)', boxShadow: '0 0 14px rgba(28,111,212,0.40)' }}>
+                            style={{ background: 'var(--n-accent)', boxShadow: '0 0 14px rgb(var(--n-accent) / 0.40)' }}>
                             {branding.logoUrl ? (
                                 <img src={branding.logoUrl} alt={branding.appTitle} className="w-5 h-5 object-contain" />
                             ) : (
@@ -283,7 +295,7 @@ export default function Layout() {
                         </div>
                     )}
                     <button
-                        className="text-sidebar-text p-1.5 rounded-lg lg:hidden ml-2 hover:text-sidebar-text-active hover:bg-white/5 transition-colors"
+                        className="text-n-muted p-1.5 rounded-lg md:hidden ml-2 hover:text-n-accent hover:bg-n-panel-alt/50 transition-colors"
                         onClick={() => setSidebarOpen(false)}
                     >
                         <X className="w-5 h-5" />
@@ -295,7 +307,7 @@ export default function Layout() {
                     {/* Operations */}
                     {!collapsed && (
                         <p className="px-3 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em]"
-                           style={{ color: 'rgba(127,147,166,0.45)' }}>
+                            style={{ color: 'rgba(127,147,166,0.45)' }}>
                             {t.mainMenu}
                         </p>
                     )}
@@ -324,7 +336,7 @@ export default function Layout() {
                                     className={({ isActive }) => `
                                         group flex items-center gap-3 rounded-xl transition-all duration-200 relative
                                         ${collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'}
-                                        ${isActive ? 'text-white' : 'text-sidebar-text hover:text-sidebar-text-active'}
+                                        ${isActive ? 'text-n-accent font-bold' : 'text-n-muted hover:text-n-text'}
                                     `}
                                     onClick={() => setSidebarOpen(false)}
                                     title={collapsed ? t[item.name as keyof typeof t] : undefined}
@@ -353,7 +365,7 @@ export default function Layout() {
                                             )}
                                             <item.icon className={`relative w-[18px] h-[18px] flex-shrink-0 transition-colors duration-200 ${isActive ? 'text-[#5BADF7]' : 'group-hover:text-sidebar-text-active'}`} strokeWidth={1.8} />
                                             {!collapsed && (
-                                                <span className={`relative font-medium text-[13px] ${isActive ? 'text-sidebar-text-active' : ''}`}>
+                                                <span className={`relative font-medium text-[13px] ${isActive ? 'text-n-accent' : ''}`}>
                                                     {t[item.name as keyof typeof t]}
                                                 </span>
                                             )}
@@ -366,10 +378,10 @@ export default function Layout() {
                 </nav>
 
                 {/* Collapse toggle — desktop only */}
-                <div className="relative z-10 hidden lg:block flex-shrink-0" style={{ borderTop: '1px solid rgba(230,238,245,0.06)' }}>
+                <div className="relative z-10 hidden md:block flex-shrink-0" style={{ borderTop: '1px solid rgba(230,238,245,0.06)' }}>
                     <button
                         onClick={() => setCollapsed(!collapsed)}
-                        className={`w-full flex items-center gap-3 px-3 py-3 text-sidebar-text hover:text-sidebar-text-active transition-all duration-200 hover:bg-white/5 ${collapsed ? 'justify-center' : ''}`}
+                        className={`w-full flex items-center gap-3 px-3 py-3 text-n-muted hover:text-n-text transition-all duration-200 hover:bg-n-panel-alt/50 ${collapsed ? 'justify-center' : ''}`}
                         title={collapsed ? t.expandMenu : t.collapseMenu}
                     >
                         {collapsed ? (
@@ -385,27 +397,27 @@ export default function Layout() {
 
                 {/* User section */}
                 <div className={`relative z-10 flex-shrink-0 ${collapsed ? 'p-2' : 'p-2'}`}
-                     style={{ borderTop: '1px solid rgba(230,238,245,0.06)' }}>
+                    style={{ borderTop: '1px solid rgba(230,238,245,0.06)' }}>
                     <Link
                         to="/account"
                         className={`flex items-center gap-3 rounded-xl hover:bg-white/5 transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
                         onClick={() => setSidebarOpen(false)}
                         title={collapsed ? user?.name : undefined}
                     >
-                        <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 text-white text-xs font-bold"
-                             style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)' }}>
+                        <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 text-white dark:text-black text-xs font-bold"
+                            style={{ background: 'var(--n-accent)' }}>
                             {user?.name?.charAt(0)?.toUpperCase() || 'U'}
                         </div>
                         {!collapsed && (
                             <div className="flex-1 min-w-0">
-                                <p className="text-sm font-medium text-sidebar-text-active truncate">{user?.name}</p>
-                                <p className="text-[11px] text-sidebar-text truncate">{getRoleDisplay()}</p>
+                                <p className="text-sm font-medium text-n-text truncate">{user?.name}</p>
+                                <p className="text-[11px] text-n-muted truncate">{getRoleDisplay()}</p>
                             </div>
                         )}
                     </Link>
                     <button
                         onClick={handleLogout}
-                        className={`flex items-center gap-3 w-full mt-0.5 text-sidebar-text hover:bg-n-crit/10 hover:text-n-crit rounded-xl transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
+                        className={`flex items-center gap-3 w-full mt-0.5 text-n-muted hover:bg-n-crit/10 hover:text-n-crit rounded-xl transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
                         title={collapsed ? t.logOut : undefined}
                     >
                         <LogOut className="w-[18px] h-[18px]" />
@@ -427,7 +439,7 @@ export default function Layout() {
                     <div className="h-full flex items-center px-4 lg:px-6 gap-4">
                         {/* Mobile menu */}
                         <button
-                            className="p-2 -ml-1 text-n-muted hover:text-n-text hover:bg-n-panel/50 rounded-xl lg:hidden transition-all duration-200"
+                            className="p-2 -ml-1 text-n-muted hover:text-n-text hover:bg-n-panel/50 rounded-xl md:hidden transition-all duration-200"
                             onClick={() => setSidebarOpen(true)}
                         >
                             <Menu className="w-5 h-5" />
@@ -455,7 +467,7 @@ export default function Layout() {
                                     onMouseLeave={e => { if (!profileOpen) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}
                                 >
                                     <div className="w-7 h-7 rounded-xl flex items-center justify-center text-white text-xs font-bold flex-shrink-0"
-                                         style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)' }}>
+                                        style={{ background: 'var(--n-accent)' }}>
                                         {user?.name?.charAt(0)?.toUpperCase() || 'U'}
                                     </div>
                                     <div className="text-left hidden md:block">
@@ -513,7 +525,11 @@ export default function Layout() {
 
                 {/* Page content */}
                 <main className="p-4 lg:p-6 xl:p-8 pb-24 lg:pb-8">
-                    <Outlet />
+                    <AnimatePresence mode="wait">
+                        <motion.div key={location.pathname}>
+                            <Outlet />
+                        </motion.div>
+                    </AnimatePresence>
                 </main>
             </div>
 

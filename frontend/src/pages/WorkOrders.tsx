@@ -283,7 +283,7 @@ export default function WorkOrders() {
                 <div className="flex items-center gap-2">
                     {/* View toggle — pill style */}
                     <div className="flex rounded-xl overflow-hidden p-0.5"
-                         style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.07)' }}>
+                        style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.07)' }}>
                         <button
                             onClick={() => setViewMode('list')}
                             className="p-2 rounded-lg transition-all duration-180"
@@ -338,27 +338,27 @@ export default function WorkOrders() {
             )}
 
             {/* Filters */}
-            <div className="flex flex-wrap gap-3">
-                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder="Search work orders..." className="flex-1 min-w-[200px]" />
-                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="input min-w-[130px]">
+            <div className="flex flex-col sm:flex-row flex-wrap gap-3">
+                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder="Search work orders..." className="flex-1 w-full sm:w-auto min-w-[200px]" />
+                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="input w-full sm:w-auto min-w-[130px]">
                     <option value="">All Statuses</option>
                     {Object.entries(STATUS_CONFIG).map(([k, v]) => (
                         <option key={k} value={k}>{v.label}</option>
                     ))}
                 </select>
-                <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="input min-w-[120px]">
+                <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="input w-full sm:w-auto min-w-[120px]">
                     <option value="">All Types</option>
                     {Object.entries(TYPE_CONFIG).map(([k, v]) => (
                         <option key={k} value={k}>{v.label}</option>
                     ))}
                 </select>
-                <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="input min-w-[120px]">
+                <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="input w-full sm:w-auto min-w-[120px]">
                     <option value="">All Priorities</option>
                     {Object.entries(PRIORITY_CONFIG).map(([k, v]) => (
                         <option key={k} value={k}>{v.label}</option>
                     ))}
                 </select>
-                <select value={facilityFilter} onChange={(e) => setFacilityFilter(e.target.value)} className="input min-w-[140px]">
+                <select value={facilityFilter} onChange={(e) => setFacilityFilter(e.target.value)} className="input w-full sm:w-auto min-w-[140px]">
                     <option value="">All {t.facilities}</option>
                     {facilities.map((f: any) => (
                         <option key={f.id} value={f.id}>{f.name}</option>
@@ -674,11 +674,10 @@ export default function WorkOrders() {
                                             <button
                                                 type="button"
                                                 onClick={() => setForm({ ...form, assignedToId: tech.id })}
-                                                className={`text-xs px-2 py-1 rounded-lg transition-colors duration-200 ease-maritime ${
-                                                    form.assignedToId === tech.id
+                                                className={`text-xs px-2 py-1 rounded-lg transition-colors duration-200 ease-maritime ${form.assignedToId === tech.id
                                                         ? 'bg-n-ok/10 text-n-ok'
                                                         : 'bg-n-panel-alt text-n-text-sub hover:bg-n-border/30'
-                                                }`}
+                                                    }`}
                                             >
                                                 {form.assignedToId === tech.id ? 'Selected' : 'Select'}
                                             </button>

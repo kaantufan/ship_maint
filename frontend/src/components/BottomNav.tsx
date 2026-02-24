@@ -57,7 +57,7 @@ export default function BottomNav() {
                     <>
                         {/* Backdrop */}
                         <motion.div
-                            className="fixed inset-0 bg-black/50 z-40 lg:hidden"
+                            className="fixed inset-0 bg-black/50 z-40 md:hidden"
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}
@@ -66,7 +66,7 @@ export default function BottomNav() {
                         />
                         {/* Menu */}
                         <motion.div
-                            className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] left-4 right-4 z-50 lg:hidden
+                            className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] left-4 right-4 z-50 md:hidden
                                        dropdown-glass rounded-xl
                                        p-3 grid grid-cols-2 gap-2"
                             initial={{ opacity: 0, y: 20 }}
@@ -103,7 +103,7 @@ export default function BottomNav() {
 
             {/* Bottom Navigation Bar — Glass */}
             <motion.nav
-                className="fixed bottom-0 left-0 right-0 z-30 lg:hidden bottom-nav-glass"
+                className="fixed bottom-0 left-0 right-0 z-30 md:hidden bottom-nav-glass"
                 style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
                 initial={false}
                 animate={{
