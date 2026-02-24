@@ -205,7 +205,7 @@ export default function Register() {
                                         minLength: { value: 2, message: 'At least 2 characters' },
                                     })}
                                     className="input"
-                                    placeholder="Acme Shipping Co."
+                                    placeholder="Neryth Shipping Co."
                                 />
                                 {errors.companyName && (
                                     <p className="text-xs text-n-crit mt-1 font-medium">{errors.companyName.message}</p>
