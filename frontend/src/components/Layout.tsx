@@ -202,7 +202,6 @@ export default function Layout() {
 
     return (
         <div className="min-h-[100dvh] overflow-x-hidden relative">
-            {/* Global Cinematic Ocean Background */}
             <video
                 autoPlay
                 loop
@@ -210,8 +209,7 @@ export default function Layout() {
                 playsInline
                 className="fixed inset-0 w-full h-full object-cover z-[-2] opacity-80 dark:opacity-50 transition-opacity duration-1000"
             >
-                {/* Temporary placeholder looping ocean video - User can swap this out */}
-                <source src="https://assets.mixkit.co/videos/preview/mixkit-waves-in-the-water-1164-large.mp4" type="video/mp4" />
+                <source src="/background.mp4" type="video/mp4" />
             </video>
 
             {/* Deep gradient overlay to ensure text contrast over the video */}
