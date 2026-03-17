@@ -32,7 +32,7 @@ cd backend && npx prisma migrate dev && npx prisma db seed && cd ..
 npm run dev
 ```
 
-**Demo users**: `admin@demo.com / admin123`, `chief@demo.com / chief123`
+**Demo users**: `ops.admin@demo.com / DemoAdmin!2026`, `chief.eng@demo.com / ChiefDemo!2026`, `second.eng@demo.com / SecondDemo!2026`
 
 ---
 

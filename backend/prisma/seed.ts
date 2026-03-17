@@ -9,19 +9,19 @@ async function main() {
     // ============================================
     // PLATFORM ADMIN (Super Admin)
     // ============================================
-    const platformAdminPassword = await bcrypt.hash('superadmin123', 10);
+    const platformAdminPassword = await bcrypt.hash('NerythSuper!2026', 10);
     await prisma.adminUser.upsert({
-        where: { email: 'admin@platform.com' },
+        where: { email: 'platform.admin@neryth.com' },
         update: {},
         create: {
-            email: 'admin@platform.com',
+            email: 'platform.admin@neryth.com',
             passwordHash: platformAdminPassword,
-            name: 'Platform Admin',
+            name: 'Neryth Platform Admin',
             role: AdminRole.PLATFORM_ADMIN,
             isActive: true
         }
     });
-    console.log('  ✅ Platform Admin created: admin@platform.com / superadmin123');
+    console.log('  ✅ Platform Admin created: platform.admin@neryth.com / NerythSuper!2026');
 
     // ============================================
     // DEMO COMPANY 1
@@ -60,19 +60,19 @@ async function main() {
     });
 
     // Company 2 admin
-    const company2AdminPassword = await bcrypt.hash('admin123', 10);
+    const company2AdminPassword = await bcrypt.hash('TestAdmin!2026', 10);
     await prisma.user.upsert({
         where: { email_companyId: { email: 'admin@test.com', companyId: company2.id } },
         update: {},
         create: {
             email: 'admin@test.com',
             passwordHash: company2AdminPassword,
-            name: 'Test Company Admin',
+            name: 'Test Operations Admin',
             role: UserRole.SYSTEM_ADMIN,
             companyId: company2.id
         }
     });
-    console.log('  ✅ Test Company created: test.yourdomain.com — admin@test.com / admin123');
+    console.log('  ✅ Test Company created: test.yourdomain.com — admin@test.com / TestAdmin!2026');
 
     // ============================================
     // FACILITY TYPES
@@ -205,41 +205,41 @@ async function main() {
     // ============================================
     // USERS
     // ============================================
-    const adminPassword = await bcrypt.hash('admin123', 10);
+    const adminPassword = await bcrypt.hash('DemoAdmin!2026', 10);
     const admin = await prisma.user.upsert({
-        where: { email_companyId: { email: 'admin@demo.com', companyId: company.id } },
+        where: { email_companyId: { email: 'ops.admin@demo.com', companyId: company.id } },
         update: {},
         create: {
-            email: 'admin@demo.com',
+            email: 'ops.admin@demo.com',
             passwordHash: adminPassword,
-            name: 'System Administrator',
+            name: 'Demo Operations Admin',
             role: UserRole.SYSTEM_ADMIN,
             companyId: company.id
         }
     });
 
-    const chiefPassword = await bcrypt.hash('chief123', 10);
+    const chiefPassword = await bcrypt.hash('ChiefDemo!2026', 10);
     const chief = await prisma.user.upsert({
-        where: { email_companyId: { email: 'chief@demo.com', companyId: company.id } },
+        where: { email_companyId: { email: 'chief.eng@demo.com', companyId: company.id } },
         update: {},
         create: {
-            email: 'chief@demo.com',
+            email: 'chief.eng@demo.com',
             passwordHash: chiefPassword,
-            name: 'Ahmet Yılmaz',
+            name: 'Deniz Aras',
             role: UserRole.PERSONNEL,
             rankId: chiefRank.id,
             companyId: company.id
         }
     });
 
-    const engineerPassword = await bcrypt.hash('engineer123', 10);
+    const engineerPassword = await bcrypt.hash('SecondDemo!2026', 10);
     const engineer = await prisma.user.upsert({
-        where: { email_companyId: { email: 'engineer@demo.com', companyId: company.id } },
+        where: { email_companyId: { email: 'second.eng@demo.com', companyId: company.id } },
         update: {},
         create: {
-            email: 'engineer@demo.com',
+            email: 'second.eng@demo.com',
             passwordHash: engineerPassword,
-            name: 'Mehmet Kaya',
+            name: 'Mert Kaan',
             role: UserRole.PERSONNEL,
             rankId: secondRank.id,
             companyId: company.id
@@ -585,15 +585,15 @@ async function main() {
     console.log('✅ Database seeded successfully!');
     console.log(`
 Demo Users:
-Platform Admin: admin@platform.com / superadmin123
+Platform Admin: platform.admin@neryth.com / NerythSuper!2026
 
 Demo Company (demo.yourdomain.com):
-- Admin: admin@demo.com / admin123
-- Chief Engineer: chief@demo.com / chief123
-- 2nd Engineer: engineer@demo.com / engineer123
+- Admin: ops.admin@demo.com / DemoAdmin!2026
+- Chief Engineer: chief.eng@demo.com / ChiefDemo!2026
+- 2nd Engineer: second.eng@demo.com / SecondDemo!2026
 
 Test Company (test.yourdomain.com):
-- Admin: admin@test.com / admin123
+- Admin: admin@test.com / TestAdmin!2026
 
 Demo Facilities:
 - MV Marmara Star (Vessel, ID: 9876543)

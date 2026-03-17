@@ -251,9 +251,9 @@ export default function Login() {
                                 <p className="text-[10px] text-n-muted text-center mb-3 font-semibold uppercase tracking-[0.12em]">Demo Accounts</p>
                                 <div className="space-y-1.5">
                                     {[
-                                        { role: 'Admin', creds: 'admin@demo.com / admin123' },
-                                        { role: 'Chief Engineer', creds: 'chief@demo.com / chief123' },
-                                        { role: '2nd Engineer', creds: 'engineer@demo.com / engineer123' },
+                                        { role: 'Admin', creds: 'ops.admin@demo.com / DemoAdmin!2026' },
+                                        { role: 'Chief Engineer', creds: 'chief.eng@demo.com / ChiefDemo!2026' },
+                                        { role: '2nd Engineer', creds: 'second.eng@demo.com / SecondDemo!2026' },
                                     ].map((demo) => (
                                         <div key={demo.role} className="flex items-center justify-between p-2 bg-n-panel-alt rounded-lg">
                                             <span className="text-xs font-medium text-n-text-sub">{demo.role}</span>

@@ -3,52 +3,52 @@
 @tailwind utilities;
 
 /* ============================================
-   NERYTH 3.1 — Navy Cinematic Design System
-   Deep Navy · Steel-Blue · Glass Surfaces
-   ============================================ */
+    NERYTH 3.2 — Premium Purple Design System
+    Deep Graphite · Violet Accent · Calm Glass
+    ============================================ */
 
-/* ── Light Mode — Warm Beige + Navy Blue ── */
+/* ── Light Mode — Cool Slate + Violet ── */
 :root {
-    --n-bg-0: 245 243 238;
-    /* #F5F3EE */
-    --n-bg-1: 250 248 245;
-    /* #FAF8F5 */
+    --n-bg-0: 241 244 250;
+    /* #F1F4FA */
+    --n-bg-1: 232 237 247;
+    /* #E8EDF7 */
     --n-panel: 255 255 255;
-    --n-panel-alt: 250 248 245;
-    --n-border: 226 219 204;
-    /* #E2DBCC */
-    --n-text-0: 15 23 42;
-    /* #0F172A */
-    --n-text-1: 30 41 59;
-    /* #1E293B */
-    --n-muted: 71 85 105;
-    /* #475569 */
-    --n-accent: 30 58 138;
-    /* #1E3A8A - Navy Blue */
-    --n-accent-light: 29 78 216;
-    /* #1D4ED8 */
-    --n-warn: 195 138 44;
-    --n-crit: 158 61 61;
-    --n-ok: 47 125 109;
+    --n-panel-alt: 246 248 253;
+    --n-border: 209 216 232;
+    /* #D1D8E8 */
+    --n-text-0: 25 32 50;
+    /* #192032 */
+    --n-text-1: 57 67 92;
+    /* #39435C */
+    --n-muted: 98 109 136;
+    /* #626D88 */
+    --n-accent: 102 81 255;
+    /* #6651FF */
+    --n-accent-light: 131 113 255;
+    /* #8371FF */
+    --n-warn: 191 132 53;
+    --n-crit: 205 79 97;
+    --n-ok: 42 148 112;
 
-    --color-brand-50: 239 246 255;
-    --color-brand-100: 219 234 254;
-    --color-brand-200: 191 219 254;
-    --color-brand-300: 147 197 253;
-    --color-brand-400: 96 165 250;
-    --color-brand-500: 59 130 246;
-    --color-brand-600: 37 99 235;
-    --color-brand-700: 29 78 216;
-    --color-brand-800: 30 64 175;
-    --color-brand-900: 30 58 138;
-    --color-brand-950: 23 37 84;
+    --color-brand-50: 242 240 255;
+    --color-brand-100: 232 227 255;
+    --color-brand-200: 212 202 255;
+    --color-brand-300: 186 171 255;
+    --color-brand-400: 158 138 255;
+    --color-brand-500: 131 113 255;
+    --color-brand-600: 112 90 246;
+    --color-brand-700: 93 70 226;
+    --color-brand-800: 76 58 188;
+    --color-brand-900: 62 49 150;
+    --color-brand-950: 42 34 104;
 
     --n-stroke-soft: rgba(0, 0, 0, 0.06);
-    --n-glow-accent: rgba(30, 58, 138, 0.18);
+    --n-glow-accent: rgba(102, 81, 255, 0.2);
 
     --n-shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.05);
     --n-shadow-panel: 0 1px 4px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
-    --n-shadow-panel-hover: 0 6px 20px rgba(30, 58, 138, 0.10), 0 2px 6px rgba(0, 0, 0, 0.06);
+    --n-shadow-panel-hover: 0 8px 24px rgba(102, 81, 255, 0.14), 0 2px 8px rgba(12, 18, 31, 0.08);
     --n-shadow-elevated: 0 12px 40px -4px rgba(0, 0, 0, 0.14);
     --n-shadow-dropdown: 0 12px 36px -8px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.04);
 
@@ -65,54 +65,53 @@
     -moz-osx-font-smoothing: grayscale;
 }
 
-/* ── Dark Mode — Deep Zinc + Racing Yellow ── */
+/* ── Dark Mode — Graphite + Violet ── */
 .dark {
-    --n-bg-0: 24 24 27;
-    /* #18181B - zinc-900 */
-    --n-bg-1: 39 39 42;
-    /* #27272A - zinc-800 */
-    --n-panel: 24 24 27;
-    /* #18181B */
-    --n-panel-alt: 39 39 42;
-    /* #27272A */
-    --n-border: 63 63 70;
-    /* #3F3F46 - zinc-700 */
-    --n-text-0: 244 244 245;
-    /* #F4F4F5 - zinc-100 */
-    --n-text-1: 212 212 216;
-    /* #D4D4D8 - zinc-300 */
-    --n-muted: 161 161 170;
-    /* #A1A1AA - zinc-400 */
-    --n-accent: 250 204 21;
-    /* #FACC15 - Racing Yellow */
-    --n-accent-light: 253 224 71;
-    /* #FDE047 */
-    --n-warn: 217 119 6;
-    /* #D97706 - amber-600 */
-    --n-crit: 220 38 38;
-    /* #DC2626 - red-600 */
-    --n-ok: 16 185 129;
-    /* #10B981 - emerald-500 */
+    --n-bg-0: 11 14 24;
+    /* #0B0E18 */
+    --n-bg-1: 17 22 36;
+    /* #111624 */
+    --n-panel: 18 24 40;
+    /* #121828 */
+    --n-panel-alt: 24 31 51;
+    /* #181F33 */
+    --n-border: 73 84 119;
+    /* #495477 */
+    --n-text-0: 236 240 255;
+    /* #ECF0FF */
+    --n-text-1: 185 194 221;
+    /* #B9C2DD */
+    --n-muted: 140 151 182;
+    /* #8C97B6 */
+    --n-accent: 136 117 255;
+    /* #8875FF */
+    --n-accent-light: 165 151 255;
+    /* #A597FF */
+    --n-warn: 229 167 81;
+    /* #E5A751 */
+    --n-crit: 243 112 133;
+    /* #F37085 */
+    --n-ok: 94 209 166;
+    /* #5ED1A6 */
 
-    --color-brand-950: 254 252 232;
-    --color-brand-900: 254 249 195;
-    --color-brand-800: 254 240 138;
-    --color-brand-700: 253 224 71;
-    --color-brand-600: 250 204 21;
-    --color-brand-500: 234 179 8;
-    --color-brand-400: 202 138 4;
-    --color-brand-300: 161 98 7;
-    --color-brand-200: 113 63 18;
-    --color-brand-100: 113 63 18;
-    --color-brand-50: 66 32 6;
+    --color-brand-950: 234 229 255;
+    --color-brand-900: 214 205 255;
+    --color-brand-800: 192 177 255;
+    --color-brand-700: 165 151 255;
+    --color-brand-600: 136 117 255;
+    --color-brand-500: 112 90 246;
+    --color-brand-400: 93 70 226;
+    --color-brand-300: 76 58 188;
+    --color-brand-200: 62 49 150;
+    --color-brand-100: 46 38 112;
+    --color-brand-50: 28 24 70;
 
     --n-stroke-soft: rgba(255, 255, 255, 0.05);
-    --n-glow-accent: rgba(250, 204, 21, 0.20);
-    /* Racing yellow glow */
+    --n-glow-accent: rgba(136, 117, 255, 0.24);
 
     --n-shadow-subtle: 0 1px 3px rgba(0, 0, 0, 0.5);
     --n-shadow-panel: 0 2px 8px rgba(0, 0, 0, 0.65), 0 1px 3px rgba(0, 0, 0, 0.45);
-    --n-shadow-panel-hover: 0 8px 32px rgba(250, 204, 21, 0.15), 0 4px 12px rgba(0, 0, 0, 0.65);
+    --n-shadow-panel-hover: 0 10px 36px rgba(136, 117, 255, 0.18), 0 4px 12px rgba(0, 0, 0, 0.62);
     --n-shadow-elevated: 0 16px 48px -4px rgba(0, 0, 0, 0.80), 0 0 0 1px rgba(255, 255, 255, 0.05);
     --n-shadow-dropdown: 0 12px 36px rgba(0, 0, 0, 0.70), 0 0 0 1px rgba(255, 255, 255, 0.05);
 }
@@ -124,6 +123,11 @@ body {
     margin: 0;
     min-height: 100dvh;
     background-color: rgb(var(--n-bg-0));
+    background-image:
+        radial-gradient(1200px 640px at 84% -4%, rgb(var(--n-accent) / 0.12), transparent 65%),
+        radial-gradient(900px 520px at 8% 0%, rgb(var(--n-accent-light) / 0.08), transparent 60%),
+        linear-gradient(180deg, rgb(var(--n-bg-0)), rgb(var(--n-bg-1)) 60%, rgb(var(--n-bg-0)));
+    background-attachment: fixed;
     color: rgb(var(--n-text-0));
     padding-top: env(safe-area-inset-top, 0px);
     padding-left: env(safe-area-inset-left, 0px);
@@ -138,7 +142,7 @@ body::after {
     z-index: 9999;
     /* So it covers the whole app softly */
     pointer-events: none;
-    opacity: 0.05;
+    opacity: 0.028;
     mix-blend-mode: overlay;
     background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.7' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
     background-repeat: repeat;
@@ -173,33 +177,33 @@ body::after {
 
 /* Dark mode fallback backgrounds if .ocean-bg isn't present */
 .dark body {
-    background-color: #18181B;
+    background-color: rgb(var(--n-bg-0));
 }
 
 /* ── Dark mode overrides for glass elements ── */
 .dark .header-glass {
-    background: rgba(24, 24, 27, 0.75);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    background: rgb(var(--n-bg-0) / 0.84);
+    border-bottom: 1px solid rgb(var(--n-border) / 0.24);
 }
 
 .dark .sidebar-border-r {
-    border-right: 1px solid rgba(255, 255, 255, 0.05);
+    border-right: 1px solid rgb(var(--n-border) / 0.24);
 }
 
 .dark .dropdown-glass {
-    background: rgba(39, 39, 42, 0.98);
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgb(var(--n-panel) / 0.96);
+    border: 1px solid rgb(var(--n-border) / 0.24);
 }
 
 /* ── Select option elements — navy surface in dark mode ── */
 .dark select option {
-    background-color: #27272A;
-    color: #F4F4F5;
+    background-color: rgb(var(--n-panel-alt));
+    color: rgb(var(--n-text-0));
 }
 
 select option {
-    background-color: #ffffff;
-    color: #0F1E2D;
+    background-color: rgb(var(--n-panel));
+    color: rgb(var(--n-text-0));
 }
 
 /* ============================================
@@ -237,12 +241,12 @@ select option {
 }
 
 .sidebar-scroll::-webkit-scrollbar-thumb {
-    background: rgba(28, 111, 212, 0.15);
+    background: rgb(var(--n-accent) / 0.22);
     border-radius: 999px;
 }
 
 .sidebar-scroll::-webkit-scrollbar-thumb:hover {
-    background: rgba(28, 111, 212, 0.30);
+    background: rgb(var(--n-accent) / 0.4);
 }
 
 /* ============================================
@@ -289,19 +293,18 @@ select option {
 
     /* ── Surface Panel (Primary) ── */
     .card {
-        background-color: rgba(255, 255, 255, 0.6);
+        background-color: rgb(var(--n-panel) / 0.78);
         border: 1px solid var(--n-stroke-soft);
-        border-radius: 2rem;
+        border-radius: 20px;
         box-shadow: var(--n-shadow-panel);
         padding: 1.25rem;
-        backdrop-filter: blur(24px) saturate(1.5);
-        -webkit-backdrop-filter: blur(24px) saturate(1.5);
-        transition: all 400ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+        backdrop-filter: blur(16px) saturate(1.16);
+        -webkit-backdrop-filter: blur(16px) saturate(1.16);
+        transition: background-color 220ms ease, border-color 220ms ease, box-shadow 220ms ease, transform 220ms ease;
     }
 
     .dark .card {
-        background-color: rgba(24, 24, 27, 0.5);
-        /* zinc-900/50 approx */
+        background-color: rgb(var(--n-panel) / 0.72);
     }
 
     .card-interactive {
@@ -310,7 +313,7 @@ select option {
 
     .card-interactive:hover {
         box-shadow: var(--n-shadow-panel-hover);
-        transform: scale(1.03);
+        transform: translateY(-2px);
     }
 
     /* ── Elevated Panel (modals, dropdowns) ── */
@@ -331,15 +334,15 @@ select option {
 
     /* ── Header Glass (theme-aware) ── */
     .header-glass {
-        background: rgba(250, 248, 245, 0.88);
-        border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+        background: rgb(var(--n-bg-0) / 0.76);
+        border-bottom: 1px solid rgb(var(--n-border) / 0.26);
         backdrop-filter: blur(16px);
         -webkit-backdrop-filter: blur(16px);
     }
 
     /* ── Sidebar border (theme-aware) ── */
     .sidebar-border-r {
-        border-right: 1px solid rgba(0, 0, 0, 0.08);
+        border-right: 1px solid rgb(var(--n-border) / 0.26);
     }
 
     /* ── Glass Panel (modals, dropdowns) ── */
@@ -397,11 +400,11 @@ select option {
         @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 font-medium text-sm select-none disabled:opacity-50 disabled:cursor-not-allowed;
         border-radius: 10px;
         border: 1px solid transparent;
-        transition: all 400ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+        transition: background-color 180ms ease, border-color 180ms ease, box-shadow 220ms ease, color 180ms ease, transform 180ms ease;
     }
 
     .btn:hover:not(:disabled) {
-        transform: scale(1.03);
+        transform: translateY(-1px);
     }
 
     .btn-primary {
@@ -411,13 +414,8 @@ select option {
         border-color: transparent;
     }
 
-    .dark .btn-primary {
-        color: #000000;
-    }
-
     .btn-primary:hover:not(:disabled) {
-        box-shadow: 0 0 24px rgba(var(--n-accent), 0.50), 0 4px 12px rgba(0, 0, 0, 0.35);
-        transform: scale(1.03);
+        box-shadow: 0 8px 24px rgb(var(--n-accent) / 0.34), 0 3px 12px rgba(0, 0, 0, 0.28);
     }
 
     .btn-primary:active:not(:disabled) {
@@ -495,7 +493,7 @@ select option {
     .input:focus {
         outline: none;
         border-color: rgb(var(--n-accent) / 0.5);
-        box-shadow: 0 0 0 3px rgba(28, 111, 212, 0.12);
+        box-shadow: 0 0 0 3px rgb(var(--n-accent) / 0.18);
     }
 
     .select {
@@ -554,7 +552,7 @@ select option {
     /* ── Sidebar Nav Pill (active state) ── */
     .nav-pill-active {
         background-color: rgb(var(--n-accent) / 0.14);
-        box-shadow: 0 0 16px rgba(28, 111, 212, 0.12);
+        box-shadow: 0 0 16px rgb(var(--n-accent) / 0.18);
     }
 }
 
@@ -690,8 +688,8 @@ select option {
    OVERDUE ACCENT BAR (amber left accent)
    ============================================ */
 .card-accent-warn::before {
-    background: linear-gradient(180deg, #E9B04A, rgb(var(--n-warn)));
-    box-shadow: 0 0 8px rgba(195, 138, 44, 0.4);
+    background: linear-gradient(180deg, rgb(var(--n-warn) / 0.8), rgb(var(--n-warn)));
+    box-shadow: 0 0 8px rgb(var(--n-warn) / 0.35);
 }
 
 /* ============================================
@@ -725,19 +723,19 @@ select option {
 }
 
 .icon-container-red {
-    background-color: rgba(158, 61, 61, 0.1);
+    background-color: rgb(var(--n-crit) / 0.14);
 }
 
 .icon-container-amber {
-    background-color: rgba(195, 138, 44, 0.1);
+    background-color: rgb(var(--n-warn) / 0.16);
 }
 
 .icon-container-green {
-    background-color: rgba(47, 125, 109, 0.1);
+    background-color: rgb(var(--n-ok) / 0.16);
 }
 
 .icon-container-cyan {
-    background-color: rgba(28, 111, 212, 0.1);
+    background-color: rgb(var(--n-accent) / 0.14);
 }
 
 /* ============================================
@@ -753,11 +751,11 @@ select option {
    STEEL-BLUE GLOW UTILITIES (replaces purple)
    ============================================ */
 .glow-accent-sm {
-    box-shadow: 0 0 16px rgb(var(--n-accent) / 0.20);
+    box-shadow: 0 0 16px rgb(var(--n-accent) / 0.25);
 }
 
 .glow-accent {
-    box-shadow: 0 0 32px rgb(var(--n-accent) / 0.20);
+    box-shadow: 0 0 32px rgb(var(--n-accent) / 0.28);
 }
 
 /* Legacy aliases — kept for compat */
@@ -868,7 +866,7 @@ select option {
 
 .calendar-select:focus {
     outline: none;
-    box-shadow: 0 0 0 2px rgba(28, 111, 212, 0.25);
+    box-shadow: 0 0 0 2px rgb(var(--n-accent) / 0.34);
 }
 
 /* ============================================
@@ -895,7 +893,7 @@ select option {
     button,
     a,
     [role="button"] {
-        -webkit-tap-highlight-color: rgba(28, 111, 212, 0.1);
+        -webkit-tap-highlight-color: rgb(var(--n-accent) / 0.18);
     }
 }
 

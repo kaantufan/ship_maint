@@ -128,8 +128,9 @@ docker compose up --build
 
 | Role | Email | Password |
 |---|---|---|
-| Admin | `admin@demo.com` | `admin123` |
-| Chief Engineer | `chief@demo.com` | `chief123` |
+| Admin | `ops.admin@demo.com` | `DemoAdmin!2026` |
+| Chief Engineer | `chief.eng@demo.com` | `ChiefDemo!2026` |
+| 2nd Engineer | `second.eng@demo.com` | `SecondDemo!2026` |
 
 ---
 
