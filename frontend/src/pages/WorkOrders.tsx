@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
 import {
     ClipboardList, Plus, Calendar, Clock,
@@ -72,6 +73,7 @@ interface WorkOrder {
 export default function WorkOrders() {
     const { user } = useAuthStore();
     const t = useTerminology();
+    const { t: i18t } = useTranslation();
     const navigate = useNavigate();
     const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
     const [searchQuery, setSearchQuery] = useState('');
@@ -275,15 +277,15 @@ export default function WorkOrders() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="text-2xl font-bold text-n-text">Work Orders</h1>
+                        <h1 className="text-2xl font-bold text-n-text">{i18t('workOrders.title')}</h1>
                         <HintButton hint={`Manage planned and corrective maintenance work orders here. Work orders follow the Draft → Open → In Progress → Completed workflow. Use the Kanban view to easily track your work orders. Automatic work orders are generated based on maintenance intervals defined for ${t.parts}.`} />
                     </div>
-                    <p className="text-sm text-n-muted mt-1">Planned and corrective maintenance work orders</p>
+                    <p className="text-sm text-n-muted mt-1">{i18t('workOrders.subtitle')}</p>
                 </div>
                 <div className="flex items-center gap-2">
                     {/* View toggle — pill style */}
                     <div className="flex rounded-xl overflow-hidden p-0.5"
-                        style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.07)' }}>
+                        style={{ background: 'rgb(var(--n-panel-alt))', border: '1px solid var(--n-stroke-soft)' }}>
                         <button
                             onClick={() => setViewMode('list')}
                             className="p-2 rounded-lg transition-all duration-180"
@@ -313,7 +315,7 @@ export default function WorkOrders() {
                             className="btn-primary flex items-center gap-2"
                         >
                             <Plus size={18} />
-                            <span className="hidden sm:inline">New Work Order</span>
+                            <span className="hidden sm:inline">{i18t('workOrders.create')}</span>
                         </button>
                     )}
                 </div>
@@ -339,21 +341,21 @@ export default function WorkOrders() {
 
             {/* Filters */}
             <div className="flex flex-col sm:flex-row flex-wrap gap-3">
-                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder="Search work orders..." className="flex-1 w-full sm:w-auto min-w-[200px]" />
+                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={i18t('workOrders.searchPlaceholder')} className="flex-1 w-full sm:w-auto min-w-[200px]" />
                 <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="input w-full sm:w-auto min-w-[130px]">
-                    <option value="">All Statuses</option>
+                    <option value="">{i18t('workOrders.allStatuses')}</option>
                     {Object.entries(STATUS_CONFIG).map(([k, v]) => (
                         <option key={k} value={k}>{v.label}</option>
                     ))}
                 </select>
                 <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="input w-full sm:w-auto min-w-[120px]">
-                    <option value="">All Types</option>
+                    <option value="">{i18t('workOrders.allTypes')}</option>
                     {Object.entries(TYPE_CONFIG).map(([k, v]) => (
                         <option key={k} value={k}>{v.label}</option>
                     ))}
                 </select>
                 <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="input w-full sm:w-auto min-w-[120px]">
-                    <option value="">All Priorities</option>
+                    <option value="">{i18t('workOrders.allPriorities')}</option>
                     {Object.entries(PRIORITY_CONFIG).map(([k, v]) => (
                         <option key={k} value={k}>{v.label}</option>
                     ))}
@@ -374,8 +376,8 @@ export default function WorkOrders() {
             ) : workOrders.length === 0 ? (
                 <EmptyState
                     icon={ClipboardList}
-                    title="No work orders found"
-                    description="No work orders have been created yet or no records match the filters."
+                    title={i18t('workOrders.noWorkOrders')}
+                    description={i18t('workOrders.noWorkOrdersDesc')}
                 />
             ) : viewMode === 'list' ? (
                 /* LIST VIEW */
@@ -508,7 +510,7 @@ export default function WorkOrders() {
                                     })}
                                     {colWOs.length === 0 && (
                                         <div className="text-center py-8 text-xs text-n-muted">
-                                            No work orders in this column
+                                            {i18t('workOrders.noWorkOrdersInColumn')}
                                         </div>
                                     )}
                                 </div>
@@ -522,7 +524,7 @@ export default function WorkOrders() {
             <Modal
                 isOpen={showCreateModal}
                 onClose={() => setShowCreateModal(false)}
-                title="New Work Order"
+                title={i18t('workOrders.create')}
                 size="lg"
             >
                 <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
@@ -747,9 +749,9 @@ export default function WorkOrders() {
                 </div>
 
                 <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-n-border">
-                    <button onClick={() => setShowCreateModal(false)} className="btn-secondary">Cancel</button>
+                    <button onClick={() => setShowCreateModal(false)} className="btn-secondary">{i18t('common.cancel')}</button>
                     <button onClick={handleCreate} disabled={submitting || !form.title.trim()} className="btn-primary">
-                        {submitting ? 'Creating...' : 'Create'}
+                        {submitting ? i18t('workOrders.creating') : i18t('common.create')}
                     </button>
                 </div>
             </Modal>

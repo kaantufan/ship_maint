@@ -18,10 +18,7 @@ import notificationRoutes from './notifications';
 import workOrderRoutes from './workOrders';
 import runningHoursRoutes from './runningHours';
 import bomRoutes from './bom';
-import certificateRoutes from './certificates';
-import surveyRoutes from './surveys';
 import fleetRoutes from './fleet';
-import complianceRoutes from './compliance';
 import qrCodeRoutes from './qrCodes';
 import scanRoutes from './scan';
 import registrationRoutes from './registration';
@@ -110,10 +107,7 @@ v1.use('/notifications', notificationRoutes);
 v1.use('/work-orders', workOrderRoutes);
 v1.use('/parts', runningHoursRoutes); // Running hours sub-routes under /parts/:partId/running-hours
 v1.use('/parts', bomRoutes); // BOM sub-routes under /parts/:partId/bom
-v1.use('/certificates', certificateRoutes);
-v1.use('/surveys', surveyRoutes);
 v1.use('/fleet', fleetRoutes);
-v1.use('/compliance', complianceRoutes);
 v1.use('/qr', qrCodeRoutes);
 v1.use('/branding', brandingRoutes);
 v1.use('/api-keys', apiKeyRoutes);

@@ -5,7 +5,7 @@ import logger from '../config/logger';
 /**
  * Seeds realistic demo data for a company so users can explore the product.
  * Creates: 2 facilities, systems, parts, maintenance records, work orders,
- * inventory items, certificates, and surveys.
+ * inventory items.
  */
 export async function seedDemoData(companyId: string, userId: string) {
     const daysFromNow = (d: number) => {
@@ -372,95 +372,6 @@ export async function seedDemoData(companyId: string, userId: string) {
     ]);
 
     // ============================================
-    // CERTIFICATES
-    // ============================================
-    try {
-        await Promise.all([
-            prisma.certificate.create({
-                data: {
-                    name: 'Safety Management Certificate (SMC)',
-                    certificateNo: 'SMC-2024-001',
-                    issuedBy: 'Turkish Lloyd',
-                    issuedDate: daysFromNow(-365),
-                    expiryDate: daysFromNow(30),  // Expiring soon
-                    status: 'ACTIVE',
-                    facilityId: vessel.id,
-                    companyId,
-                },
-            }),
-            prisma.certificate.create({
-                data: {
-                    name: 'International Tonnage Certificate (ITC)',
-                    certificateNo: 'ITC-2023-001',
-                    issuedBy: 'Turkish Lloyd',
-                    issuedDate: daysFromNow(-730),
-                    expiryDate: daysFromNow(365),
-                    status: 'ACTIVE',
-                    facilityId: vessel.id,
-                    companyId,
-                },
-            }),
-            prisma.certificate.create({
-                data: {
-                    name: 'MARPOL Certificate (IOPP)',
-                    certificateNo: 'IOPP-2024-001',
-                    issuedBy: 'Bureau Veritas',
-                    issuedDate: daysFromNow(-200),
-                    expiryDate: daysFromNow(-10), // EXPIRED
-                    status: 'EXPIRED',
-                    facilityId: vessel.id,
-                    companyId,
-                },
-            }),
-        ]);
-    } catch (certError) {
-        logger.warn('Demo certificates creation skipped (model may not exist)', { error: certError });
-    }
-
-    // ============================================
-    // SURVEYS
-    // ============================================
-    try {
-        await Promise.all([
-            prisma.survey.create({
-                data: {
-                    description: 'Annual Class Survey',
-                    surveyType: 'ANNUAL',
-                    classSociety: 'TURKISH_LLOYD',
-                    dueDate: daysFromNow(45),
-                    status: 'SCHEDULED',
-                    facilityId: vessel.id,
-                    companyId,
-                },
-            }),
-            prisma.survey.create({
-                data: {
-                    description: 'Intermediate Survey',
-                    surveyType: 'INTERMEDIATE',
-                    classSociety: 'BUREAU_VERITAS',
-                    dueDate: daysFromNow(180),
-                    status: 'SCHEDULED',
-                    facilityId: vessel.id,
-                    companyId,
-                },
-            }),
-            prisma.survey.create({
-                data: {
-                    description: 'Bottom Survey',
-                    surveyType: 'BOTTOM',
-                    classSociety: 'TURKISH_LLOYD',
-                    dueDate: daysFromNow(-5), // OVERDUE
-                    status: 'OVERDUE',
-                    facilityId: vessel.id,
-                    companyId,
-                },
-            }),
-        ]);
-    } catch (surveyError) {
-        logger.warn('Demo surveys creation skipped (model may not exist)', { error: surveyError });
-    }
-
-    // ============================================
     // NOTIFICATIONS
     // ============================================
     await Promise.all([
@@ -501,8 +412,6 @@ export async function seedDemoData(companyId: string, userId: string) {
         workOrders: 3,
         inventoryItems: 3,
         maintenanceRecords: 3,
-        certificates: 3,
-        surveys: 3,
         notifications: 3,
     };
 }

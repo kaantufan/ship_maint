@@ -19,6 +19,7 @@ import toast from 'react-hot-toast';
 import HintButton from '../components/HintButton';
 import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
+import CountrySelect from '../components/CountrySelect';
 import { useForm } from 'react-hook-form';
 
 interface FacilityForm {
@@ -38,7 +39,8 @@ export default function Facilities() {
     const [editingFacility, setEditingFacility] = useState<any>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
 
-    const { register, handleSubmit, reset, formState: { errors } } = useForm<FacilityForm>();
+    const { register, handleSubmit, reset, setValue, watch, formState: { errors } } = useForm<FacilityForm>();
+    const flagValue = watch('flag') || '';
 
     const { data, isLoading, isError } = useQuery({
         queryKey: queryKeys.facilities.all(),
@@ -196,7 +198,7 @@ export default function Facilities() {
                             className="group relative rounded-xl overflow-hidden cursor-default transition-all duration-220"
                             style={{
                                 background: 'rgb(var(--n-panel))',
-                                border: '1px solid rgba(255,255,255,0.07)',
+                                border: '1px solid var(--n-stroke-soft)',
                                 boxShadow: 'var(--n-shadow-panel)',
                             }}
                             onMouseEnter={e => {
@@ -219,7 +221,7 @@ export default function Facilities() {
                                     <div className="flex items-center gap-3">
                                         <div className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0"
                                              style={{ background: 'rgba(28,111,212,0.12)', border: '1px solid rgba(28,111,212,0.18)' }}>
-                                            <Building2 size={20} className="text-[#5BADF7]" />
+                                            <Building2 size={20} className="text-n-accent" />
                                         </div>
                                         <div>
                                             <h3 className="font-semibold text-n-text text-sm tracking-tight">
@@ -238,7 +240,7 @@ export default function Facilities() {
                                                 onClick={(e) => { e.stopPropagation(); openModal(facility); }}
                                                 className="p-1.5 text-n-muted hover:text-n-text rounded-lg transition-all duration-180"
                                                 style={{ background: 'transparent' }}
-                                                onMouseEnter={e => (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.07)'}
+                                                onMouseEnter={e => (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'}
                                                 onMouseLeave={e => (e.currentTarget as HTMLButtonElement).style.background = 'transparent'}
                                             >
                                                 <Edit className="w-3.5 h-3.5" />
@@ -258,17 +260,17 @@ export default function Facilities() {
 
                                 {/* Stats row */}
                                 <div className="mt-4 grid grid-cols-2 gap-2">
-                                    <div className="rounded-lg px-3 py-2" style={{ background: 'rgba(255,255,255,0.04)' }}>
+                                    <div className="rounded-lg px-3 py-2" style={{ background: 'rgb(var(--n-panel-alt))' }}>
                                         <p className="text-[10px] text-n-muted uppercase tracking-wider font-semibold">{t.systems}</p>
                                         <p className="text-lg font-bold text-n-text tabular-nums mt-0.5">{facility._count?.systems || 0}</p>
                                     </div>
-                                    <div className="rounded-lg px-3 py-2" style={{ background: 'rgba(255,255,255,0.04)' }}>
+                                    <div className="rounded-lg px-3 py-2" style={{ background: 'rgb(var(--n-panel-alt))' }}>
                                         <p className="text-[10px] text-n-muted uppercase tracking-wider font-semibold">{t.parts}</p>
                                         <p className="text-lg font-bold text-n-text tabular-nums mt-0.5">{facility._count?.parts || 0}</p>
                                     </div>
                                 </div>
 
-                                <div className="mt-4 pt-3" style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                                <div className="mt-4 pt-3" style={{ borderTop: '1px solid var(--n-stroke-soft)' }}>
                                     <Link
                                         to={`/facilities/${facility.id}`}
                                         className="flex items-center justify-between w-full text-xs font-semibold transition-all duration-180 rounded-lg px-2 py-1.5"
@@ -276,7 +278,7 @@ export default function Facilities() {
                                         onMouseEnter={e => {
                                             const el = e.currentTarget as HTMLAnchorElement;
                                             el.style.background = 'rgba(28,111,212,0.09)';
-                                            el.style.color = '#5BADF7';
+                                            el.style.color = 'var(--n-accent)';
                                         }}
                                         onMouseLeave={e => {
                                             const el = e.currentTarget as HTMLAnchorElement;
@@ -337,10 +339,10 @@ export default function Facilities() {
                         </div>
                         <div>
                             <label className="label">Flag / Location</label>
-                            <input
-                                {...register('flag')}
-                                className="input"
-                                placeholder="Turkey"
+                            <CountrySelect
+                                value={flagValue}
+                                onChange={(val) => setValue('flag', val)}
+                                placeholder="Select country..."
                             />
                         </div>
                     </div>

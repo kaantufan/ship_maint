@@ -36,6 +36,8 @@ function createValidatorChain(): any {
     fn.isIn = () => createValidatorChain();
     fn.isFloat = () => createValidatorChain();
     fn.isISO8601 = () => createValidatorChain();
+    fn.isURL = () => createValidatorChain();
+    fn.matches = () => createValidatorChain();
     fn.isString = () => createValidatorChain();
     fn.notEmpty = () => createValidatorChain();
     fn.toInt = () => createValidatorChain();

@@ -19,6 +19,7 @@ export const queryKeys = {
         upcoming: () => ['dashboard', 'upcoming'] as const,
         overdue: () => ['dashboard', 'overdue'] as const,
         activity: () => ['dashboard', 'activity'] as const,
+        recentActions: () => ['dashboard', 'recent-actions'] as const,
     },
 
     // Fleet
@@ -82,31 +83,6 @@ export const queryKeys = {
     // Ranks
     ranks: {
         all: () => ['ranks'] as const,
-    },
-
-    // Certificates
-    certificates: {
-        all: (...filters: any[]) => ['certificates', ...filters] as const,
-        summary: () => ['certificates-summary'] as const,
-        expiring: () => ['expiring-certs'] as const,
-    },
-
-    // Surveys
-    surveys: {
-        all: (...filters: any[]) => ['surveys', ...filters] as const,
-        summary: () => ['surveys-summary'] as const,
-        upcoming: () => ['upcoming-surveys'] as const,
-    },
-
-    // Compliance
-    compliance: {
-        frameworks: () => ['compliance-frameworks'] as const,
-        framework: (frameworkId: string | null, facilityId: string | null) =>
-            ['compliance-framework', frameworkId, facilityId] as const,
-        score: (facilityId: string | null, frameworkId: string | null) =>
-            ['compliance-score', facilityId, frameworkId] as const,
-        pscReadiness: (facilityId: string | null) =>
-            ['psc-readiness', facilityId] as const,
     },
 
     // Notifications

@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom';
 import {
     Ship, Building2, Wrench, AlertTriangle, ChevronRight,
     SlidersHorizontal, Activity, BarChart3, Shield,
-    Clock, XCircle, Award, ShieldCheck,
+    Clock,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import SearchInput from '../components/SearchInput';
@@ -25,10 +25,6 @@ const SEVERITY_CONFIG: Record<string, { color: string; label: string }> = {
 
 const ALERT_TYPE_ICONS: Record<string, any> = {
     overdue_maintenance: Clock,
-    expired_certificate: XCircle,
-    expiring_certificate: Award,
-    overdue_survey: ShieldCheck,
-    upcoming_survey: ShieldCheck,
 };
 
 export default function FleetDashboard() {
@@ -58,7 +54,7 @@ export default function FleetDashboard() {
 
     const overview = overviewData?.data || {
         totalFacilities: 0, totalSystems: 0, totalParts: 0,
-        overdueMaintenance: 0, expiredCerts: 0, overdueSurveys: 0,
+        overdueMaintenance: 0,
         overallHealth: 100, healthStatus: 'good',
     };
     const healthScores: any[] = healthData?.data || [];
@@ -127,8 +123,6 @@ export default function FleetDashboard() {
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <StatCard title="Total Facilities" value={overview.totalFacilities} icon={Building2} color="blue" delay={0} subtitle={`${overview.totalSystems} systems`} />
                 <StatCard title="Overdue Maintenance" value={overview.overdueMaintenance} icon={Wrench} color="red" delay={0.05} subtitle="Emergency response" />
-                <StatCard title="Expired Certificate" value={overview.expiredCerts} icon={Award} color="amber" delay={0.1} subtitle="Renewal required" />
-                <StatCard title="Overdue Survey" value={overview.overdueSurveys} icon={ShieldCheck} color="blue" delay={0.15} subtitle="Planning required" />
             </div>
 
             {/* Filter Bar + View Toggle */}
@@ -202,10 +196,8 @@ export default function FleetDashboard() {
                                         </div>
 
                                         {/* Mini Stats */}
-                                        <div className="grid grid-cols-3 gap-2 mt-4">
+                                        <div className="grid grid-cols-1 gap-2 mt-4">
                                             <MiniStat label="Overdue" value={facility.overdueMaintenanceCount} color={facility.overdueMaintenanceCount > 0 ? 'text-n-crit' : 'text-n-muted'} />
-                                            <MiniStat label="Certificate" value={facility.expiredCertCount} color={facility.expiredCertCount > 0 ? 'text-n-warn' : 'text-n-muted'} />
-                                            <MiniStat label="Survey" value={facility.overdueSurveyCount} color={facility.overdueSurveyCount > 0 ? 'text-n-accent' : 'text-n-muted'} />
                                         </div>
 
                                         {/* Footer */}

@@ -238,4 +238,96 @@ router.get('/activity', authenticate, async (req: Request, res: Response) => {
     }
 });
 
+// Recent actions — maintenance records + work orders from other personnel (company-scoped)
+router.get('/recent-actions', authenticate, async (req: Request, res: Response) => {
+    try {
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+        const isPersonnel = user.role === UserRole.PERSONNEL;
+
+        const ck = cacheKey(user.companyId, 'dashboard', 'recent-actions', isPersonnel ? user.id : 'admin');
+        const cached = cache.get<any>(ck);
+        if (cached) {
+            res.json({ success: true, data: cached });
+            return;
+        }
+
+        // Build facility filter for personnel (only see assigned facilities)
+        let maintenanceWhere: any = {};
+        let workOrderWhere: any = { deletedAt: null };
+
+        if (isPersonnel) {
+            maintenanceWhere.part = {
+                system: {
+                    facility: {
+                        assignments: { some: { userId: user.id } }
+                    }
+                }
+            };
+            workOrderWhere.facility = {
+                assignments: { some: { userId: user.id } }
+            };
+        }
+
+        // Fetch recent maintenance records and work orders in parallel
+        const [recentMaintenance, recentWorkOrders] = await Promise.all([
+            db.maintenanceRecord.findMany({
+                where: maintenanceWhere,
+                include: {
+                    part: {
+                        select: { name: true, system: { select: { facility: { select: { name: true } } } } }
+                    },
+                    performedBy: { select: { name: true } },
+                },
+                orderBy: { createdAt: 'desc' },
+                take: 10,
+            }),
+            db.workOrder.findMany({
+                where: workOrderWhere,
+                include: {
+                    createdBy: { select: { name: true } },
+                    facility: { select: { name: true } },
+                },
+                orderBy: { createdAt: 'desc' },
+                take: 10,
+            }),
+        ]);
+
+        // Merge and sort by date
+        const actions = [
+            ...recentMaintenance.map(m => ({
+                id: m.id,
+                type: 'maintenance' as const,
+                title: m.workDescription.length > 60
+                    ? m.workDescription.substring(0, 60) + '…'
+                    : m.workDescription,
+                subtitle: m.part.name,
+                facilityName: m.part.system.facility.name,
+                performedBy: m.performedBy.name,
+                performedAt: m.createdAt,
+                status: m.status,
+            })),
+            ...recentWorkOrders.map(wo => ({
+                id: wo.id,
+                type: 'workOrder' as const,
+                title: wo.title,
+                subtitle: wo.type,
+                facilityName: wo.facility?.name || '',
+                performedBy: wo.createdBy.name,
+                performedAt: wo.createdAt,
+                status: wo.status,
+            })),
+        ]
+            .sort((a, b) => new Date(b.performedAt).getTime() - new Date(a.performedAt).getTime())
+            .slice(0, 10);
+
+        cache.set(ck, actions, 30);
+
+        res.json({ success: true, data: actions });
+    } catch (error) {
+        logger.error('Error fetching recent actions', { error });
+        res.status(500).json({ success: false, error: 'Failed to fetch recent actions' });
+    }
+});
+
 export default router;

@@ -4,7 +4,9 @@
       "Bash(npx vite build:*)",
       "Bash(wc:*)",
       "Bash(npx vitest run)",
-      "Bash(npx vitest:*)"
+      "Bash(npx vitest:*)",
+      "Bash(grep -rn 'prisma.\\\\$queryRaw\\\\|prisma.\\\\$executeRaw' backend/src/ --include=\"*.ts\")",
+      "Bash(grep -n \"router\\\\.\\\\\\(get\\\\|post\\\\|put\\\\|patch\\\\|delete\\\\\\)\" backend/src/routes/*.ts)"
     ]
   }
 }

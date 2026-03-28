@@ -72,6 +72,42 @@ export async function sendVerificationEmail(
 }
 
 // ============================================
+// Email: Welcome (account created with credentials)
+// ============================================
+
+export async function sendWelcomeEmail(
+    to: string,
+    username: string,
+    password: string,
+    name: string
+): Promise<boolean> {
+    const loginUrl = `${APP_URL}/login`;
+    const html = wrapHtml('Welcome to ' + APP_NAME, `
+        <p>Hi <strong>${name}</strong>,</p>
+        <p>Your account has been created. Below are your login credentials:</p>
+        <div class="info-box">
+            <p class="info-label">Username</p>
+            <p class="info-value">${username}</p>
+        </div>
+        <div class="info-box">
+            <p class="info-label">Temporary Password</p>
+            <p class="info-value">${password}</p>
+        </div>
+        <p class="warning"><strong>Important:</strong> Please change your password after your first login. This password will not be shown again.</p>
+        <p style="text-align: center;">
+            <a href="${loginUrl}" class="btn">Go to Login</a>
+        </p>
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — Welcome! Your account is ready`,
+        html,
+        text: `Hi ${name}, welcome to ${APP_NAME}! Your username: ${username}, password: ${password}. Login at: ${loginUrl}. Please change your password after your first login.`,
+    });
+}
+
+// ============================================
 // Email: Password delivery (after verification)
 // ============================================
 

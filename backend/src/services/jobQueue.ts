@@ -3,7 +3,6 @@ import { config } from '../config';
 import logger from '../config/logger';
 import { checkMaintenanceNotifications } from '../utils/notifications';
 import { generatePlannedWorkOrders } from '../utils/workOrderScheduler';
-import { checkCertificateExpiry, checkSurveyDue } from '../utils/certificateSurveyChecks';
 import { registerWebhookWorker } from './webhookService';
 
 let boss: PgBoss | null = null;
@@ -12,8 +11,6 @@ let boss: PgBoss | null = null;
 const JOBS = {
     MAINTENANCE_NOTIFICATIONS: 'maintenance-notifications',
     WORK_ORDER_GENERATION: 'work-order-generation',
-    CERTIFICATE_EXPIRY_CHECK: 'certificate-expiry-check',
-    SURVEY_DUE_CHECK: 'survey-due-check',
 } as const;
 
 /**
@@ -120,30 +117,6 @@ async function registerJobHandlers(): Promise<void> {
         }
     });
 
-    // Certificate expiry check
-    await boss.work(JOBS.CERTIFICATE_EXPIRY_CHECK, { localConcurrency: 1 }, async () => {
-        logger.info('Job running: certificate expiry check');
-        try {
-            await checkCertificateExpiry();
-            logger.info('Job completed: certificate expiry check');
-        } catch (error) {
-            logger.error('Job failed: certificate expiry check', { error });
-            throw error;
-        }
-    });
-
-    // Survey due date check
-    await boss.work(JOBS.SURVEY_DUE_CHECK, { localConcurrency: 1 }, async () => {
-        logger.info('Job running: survey due date check');
-        try {
-            await checkSurveyDue();
-            logger.info('Job completed: survey due date check');
-        } catch (error) {
-            logger.error('Job failed: survey due date check', { error });
-            throw error;
-        }
-    });
-
     logger.info('Job handlers registered', { jobs: Object.values(JOBS) });
 }
 
@@ -161,16 +134,6 @@ async function scheduleRecurringJobs(): Promise<void> {
 
     // Generate planned work orders daily at 06:00 UTC
     await boss.schedule(JOBS.WORK_ORDER_GENERATION, '0 6 * * *', {}, {
-        tz: 'UTC',
-    });
-
-    // Check certificate expiry daily at 06:00 UTC
-    await boss.schedule(JOBS.CERTIFICATE_EXPIRY_CHECK, '0 6 * * *', {}, {
-        tz: 'UTC',
-    });
-
-    // Check survey due dates daily at 06:00 UTC
-    await boss.schedule(JOBS.SURVEY_DUE_CHECK, '5 6 * * *', {}, {
         tz: 'UTC',
     });
 

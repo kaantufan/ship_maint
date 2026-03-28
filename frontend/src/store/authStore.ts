@@ -28,9 +28,6 @@ export interface Terminology {
     inventory: string;
     suppliers: string;
     manuals: string;
-    certificates: string;
-    surveys: string;
-    compliance: string;
     personnel: string;
     settings: string;
     // UI labels
@@ -60,9 +57,6 @@ export const DEFAULT_TERMINOLOGY: Terminology = {
     inventory: 'Inventory',
     suppliers: 'Suppliers',
     manuals: 'Manuals',
-    certificates: 'Certificates',
-    surveys: 'Surveys',
-    compliance: 'Compliance',
     personnel: 'Personnel',
     settings: 'Settings',
     // UI labels

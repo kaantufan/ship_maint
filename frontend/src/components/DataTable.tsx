@@ -92,9 +92,9 @@ export default function DataTable<T extends Record<string, any>>({
         return (
             <div style={tableStyle}>
                 <div className="animate-pulse">
-                    <div className="h-12 border-b" style={{ background: 'rgb(var(--n-panel-alt))', borderColor: 'rgba(255,255,255,0.06)' }} />
+                    <div className="h-12 border-b" style={{ background: 'rgb(var(--n-panel-alt))', borderColor: 'var(--n-stroke-soft)' }} />
                     {Array.from({ length: 5 }).map((_, i) => (
-                        <div key={i} className="flex gap-4 p-4 border-b" style={{ borderColor: 'rgba(255,255,255,0.05)' }}>
+                        <div key={i} className="flex gap-4 p-4 border-b" style={{ borderColor: 'var(--n-stroke-soft)' }}>
                             <div className="h-4 rounded-lg flex-1" style={{ background: 'rgb(var(--n-border) / 0.4)' }} />
                             <div className="h-4 rounded-lg w-24" style={{ background: 'rgb(var(--n-border) / 0.4)' }} />
                             <div className="h-4 rounded-lg w-32" style={{ background: 'rgb(var(--n-border) / 0.4)' }} />
@@ -110,7 +110,7 @@ export default function DataTable<T extends Record<string, any>>({
             <div className="overflow-x-auto">
                 <table className="w-full">
                     <thead>
-                        <tr style={{ background: 'rgb(var(--n-panel-alt))', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+                        <tr style={{ background: 'rgb(var(--n-panel-alt))', borderBottom: '1px solid var(--n-stroke-soft)' }}>
                             {columns.map((col) => (
                                 <th
                                     key={col.key}
@@ -125,9 +125,9 @@ export default function DataTable<T extends Record<string, any>>({
                                             <span className="flex-shrink-0">
                                                 {sortKey === col.key ? (
                                                     sortDir === 'asc' ? (
-                                                        <ChevronUp size={14} className="text-[#5BADF7]" />
+                                                        <ChevronUp size={14} className="text-n-accent" />
                                                     ) : (
-                                                        <ChevronDown size={14} className="text-[#5BADF7]" />
+                                                        <ChevronDown size={14} className="text-n-accent" />
                                                     )
                                                 ) : (
                                                     <ChevronsUpDown size={14} className="text-n-muted opacity-40" />
@@ -152,7 +152,7 @@ export default function DataTable<T extends Record<string, any>>({
                                     key={item[keyField] || index}
                                     onClick={onRowClick ? () => onRowClick(item) : undefined}
                                     className={`transition-colors duration-180 ${onRowClick ? 'cursor-pointer' : ''}`}
-                                    style={{ borderTop: index === 0 ? 'none' : '1px solid rgba(255,255,255,0.05)' }}
+                                    style={{ borderTop: index === 0 ? 'none' : '1px solid var(--n-stroke-soft)' }}
                                     onMouseEnter={e => {
                                         (e.currentTarget as HTMLTableRowElement).style.background = 'rgb(var(--n-panel-alt))';
                                     }}
@@ -175,7 +175,7 @@ export default function DataTable<T extends Record<string, any>>({
             {/* Pagination */}
             {totalPages > 1 && (
                 <div className="flex items-center justify-between px-5 py-3"
-                     style={{ borderTop: '1px solid rgba(255,255,255,0.06)', background: 'rgb(var(--n-panel-alt))' }}>
+                     style={{ borderTop: '1px solid var(--n-stroke-soft)', background: 'rgb(var(--n-panel-alt))' }}>
                     <p className="text-xs text-n-muted">
                         Total <span className="font-semibold text-n-text-sub">{totalItems}</span> records
                         {' · '}Page <span className="font-semibold text-n-text-sub">{page}</span> / {totalPages}
@@ -186,7 +186,7 @@ export default function DataTable<T extends Record<string, any>>({
                             disabled={page === 1}
                             className="p-1.5 rounded-lg text-n-muted disabled:opacity-30 disabled:cursor-not-allowed transition-colors duration-180 hover:text-n-text"
                             style={{ background: 'transparent' }}
-                            onMouseEnter={e => { if (page !== 1) (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.05)'; }}
+                            onMouseEnter={e => { if (page !== 1) (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'; }}
                             onMouseLeave={e => (e.currentTarget as HTMLButtonElement).style.background = 'transparent'}
                         >
                             <ChevronLeft size={16} />
@@ -207,7 +207,7 @@ export default function DataTable<T extends Record<string, any>>({
                                         background: 'linear-gradient(135deg, #1560B5, #1C6FD4)',
                                         boxShadow: '0 0 12px rgba(28,111,212,0.40)',
                                     } : {}}
-                                    onMouseEnter={e => { if (page !== p) (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.05)'; }}
+                                    onMouseEnter={e => { if (page !== p) (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'; }}
                                     onMouseLeave={e => { if (page !== p) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}
                                 >
                                     {p}
@@ -219,7 +219,7 @@ export default function DataTable<T extends Record<string, any>>({
                             disabled={page === totalPages}
                             className="p-1.5 rounded-lg text-n-muted disabled:opacity-30 disabled:cursor-not-allowed transition-colors duration-180 hover:text-n-text"
                             style={{ background: 'transparent' }}
-                            onMouseEnter={e => { if (page !== totalPages) (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.05)'; }}
+                            onMouseEnter={e => { if (page !== totalPages) (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'; }}
                             onMouseLeave={e => (e.currentTarget as HTMLButtonElement).style.background = 'transparent'}
                         >
                             <ChevronRight size={16} />

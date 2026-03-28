@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { personnelAPI, ranksAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import {
@@ -17,6 +18,7 @@ import HintButton from '../components/HintButton';
 import SearchInput from '../components/SearchInput';
 import { useTerminology } from '../hooks/useTerminology';
 import Modal from '../components/Modal';
+import CredentialsModal from '../components/CredentialsModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 
@@ -29,12 +31,16 @@ interface PersonnelForm {
 
 export default function Personnel() {
     const t = useTerminology();
+    const { t: i18t } = useTranslation();
     const queryClient = useQueryClient();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editing, setEditing] = useState<any>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [search, setSearch] = useState('');
     const [selectedFacilities, setSelectedFacilities] = useState<string[]>([]);
+    const [createdCredentials, setCreatedCredentials] = useState<{
+        name: string; username: string; password: string; email: string;
+    } | null>(null);
 
     const { register, handleSubmit, reset } = useForm<PersonnelForm>();
 
@@ -57,11 +63,17 @@ export default function Personnel() {
         mutationFn: (d: any) => personnelAPI.create(d),
         onSuccess: (response: any) => {
             queryClient.invalidateQueries({ queryKey: queryKeys.personnel.all() });
-            const username = response?.data?.username;
-            toast.success(
-                `Personnel added!\n\nUsername: ${username || 'N/A'}\nA verification email has been sent to the user's email address.`,
-                { duration: 10000 }
-            );
+            const data = response?.data;
+            if (data?.password) {
+                setCreatedCredentials({
+                    name: data.name || '',
+                    username: data.username || '',
+                    password: data.password,
+                    email: data.email || '',
+                });
+            } else {
+                toast.success('Personnel added! A verification email has been sent.', { duration: 5000 });
+            }
             closeModal();
         },
         onError: (err: any) => toast.error(err.response?.data?.error || 'Could not add')
@@ -89,8 +101,19 @@ export default function Personnel() {
 
     const resetPasswordMutation = useMutation({
         mutationFn: (id: string) => personnelAPI.resetPassword(id),
-        onSuccess: () => {
-            toast.success('Password has been reset and sent to the user\'s email.', { duration: 5000 });
+        onSuccess: (response: any, personId: string) => {
+            const newPassword = response?.data?.password;
+            if (newPassword) {
+                const person = personnel.find((p: any) => p.id === personId);
+                setCreatedCredentials({
+                    name: person?.name || '',
+                    username: person?.username || person?.email || '',
+                    password: newPassword,
+                    email: person?.email || '',
+                });
+            } else {
+                toast.success('Password has been reset and sent to the user\'s email.', { duration: 5000 });
+            }
         },
         onError: (error: any) => toast.error(error.response?.data?.error || 'Could not reset password')
     });
@@ -160,18 +183,18 @@ export default function Personnel() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="page-title">Personnel Management</h1>
+                        <h1 className="page-title">{i18t('personnel.title')}</h1>
                         <HintButton hint={`Manage system users here. You can set authorization levels by assigning ranks to each personnel, and limit access scope with ${t.facility.toLowerCase()} assignments. Only System Admins can access this page.`} />
                     </div>
-                    <p className="page-subtitle">Users and authorization</p>
+                    <p className="page-subtitle">{i18t('personnel.subtitle')}</p>
                 </div>
                 <button className="btn-primary" onClick={() => openModal()}>
-                    <Plus size={16} className="mr-2" /> New Personnel
+                    <Plus size={16} className="mr-2" /> {i18t('personnel.create')}
                 </button>
             </div>
 
             {/* Search */}
-            <SearchInput value={search} onChange={setSearch} placeholder="Search by name or email..." />
+            <SearchInput value={search} onChange={setSearch} placeholder={i18t('personnel.searchPlaceholder')} />
 
             {/* List */}
             {isLoading ? (
@@ -185,8 +208,8 @@ export default function Personnel() {
                     <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
                         <Users size={32} className="text-n-muted" />
                     </div>
-                    <p className="text-base font-semibold text-n-text">No personnel found</p>
-                    <p className="text-sm text-n-muted mt-1">Start by adding new personnel</p>
+                    <p className="text-base font-semibold text-n-text">{i18t('personnel.noPersonnel')}</p>
+                    <p className="text-sm text-n-muted mt-1">{i18t('personnel.startAdding')}</p>
                 </div>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
@@ -254,7 +277,7 @@ export default function Personnel() {
                                     className="text-xs text-n-muted hover:text-n-accent-light flex items-center gap-1 transition-colors duration-200 ease-maritime"
                                     disabled={resetPasswordMutation.isPending}
                                 >
-                                    <KeyRound className="w-3 h-3" /> Reset Password
+                                    <KeyRound className="w-3 h-3" /> {i18t('personnel.resetPassword')}
                                 </button>
                             </div>
                         </div>
@@ -263,19 +286,19 @@ export default function Personnel() {
             )}
 
             {/* Create/Edit Modal */}
-            <Modal isOpen={isModalOpen} onClose={closeModal} title={editing ? 'Edit Personnel' : 'New Personnel'} size="md">
+            <Modal isOpen={isModalOpen} onClose={closeModal} title={editing ? i18t('personnel.editPersonnel') : i18t('personnel.newPersonnel')} size="md">
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">Full Name *</label>
+                        <label className="label">{i18t('personnel.fullName')} *</label>
                         <input {...register('name', { required: true })} className="input" placeholder="John Doe" />
                     </div>
                     <div>
-                        <label className="label">Email *</label>
+                        <label className="label">{i18t('common.email')} *</label>
                         <input type="email" {...register('email', { required: true })} className="input" placeholder="user@example.com" />
                         {!editing && <p className="text-xs text-n-muted mt-1">A verification email will be sent. Login credentials will be generated after verification.</p>}
                     </div>
                     <div>
-                        <label className="label">Rank</label>
+                        <label className="label">{i18t('personnel.rank')}</label>
                         <select {...register('rankId')} className="select">
                             <option value="">Select</option>
                             {ranks.map((r: any) => (
@@ -303,10 +326,10 @@ export default function Personnel() {
                         </div>
                     </div>
                     <div className="flex justify-end gap-3 pt-2">
-                        <button type="button" onClick={closeModal} className="btn-secondary">Cancel</button>
+                        <button type="button" onClick={closeModal} className="btn-secondary">{i18t('common.cancel')}</button>
                         <button type="submit" disabled={createMutation.isPending || updateMutation.isPending} className="btn-primary">
                             {(createMutation.isPending || updateMutation.isPending) ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-                            {editing ? 'Update' : 'Add'}
+                            {editing ? i18t('common.update') : i18t('common.add')}
                         </button>
                     </div>
                 </form>
@@ -316,10 +339,16 @@ export default function Personnel() {
                 isOpen={!!deleteId}
                 onClose={() => setDeleteId(null)}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title="Delete Personnel"
-                message="Are you sure you want to delete this personnel?"
-                confirmText="Delete"
+                title={i18t('personnel.deletePersonnel')}
+                message={i18t('personnel.deletePersonnelConfirm')}
+                confirmText={i18t('common.delete')}
                 isDestructive
+            />
+
+            <CredentialsModal
+                isOpen={!!createdCredentials}
+                onClose={() => setCreatedCredentials(null)}
+                credentials={createdCredentials}
             />
         </div>
     );

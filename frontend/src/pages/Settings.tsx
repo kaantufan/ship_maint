@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { facilityTypesAPI, ranksAPI, maintenanceTypesAPI, authAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin as checkIsAdmin } from '../store/authStore';
@@ -13,7 +14,8 @@ import {
     Wrench,
     Languages,
     Palette,
-    Zap
+    Zap,
+    Globe
 } from 'lucide-react';
 import HintButton from '../components/HintButton';
 import toast from 'react-hot-toast';
@@ -23,32 +25,34 @@ import { useForm } from 'react-hook-form';
 import { useTerminology } from '../hooks/useTerminology';
 import BrandingSettings from '../components/BrandingSettings';
 import ApiIntegrationsSettings from '../components/ApiIntegrationsSettings';
+import LanguageSelector from '../components/LanguageSelector';
 
-type ActiveTab = 'facilityTypes' | 'ranks' | 'maintenanceTypes' | 'terminology' | 'branding' | 'apiIntegrations';
+type ActiveTab = 'facilityTypes' | 'ranks' | 'maintenanceTypes' | 'terminology' | 'branding' | 'apiIntegrations' | 'language';
 
 export default function SettingsPage() {
     const [activeTab, setActiveTab] = useState<ActiveTab>('facilityTypes');
-    const t = useTerminology();
+    const { t: i18t } = useTranslation();
     const { user } = useAuthStore();
     const isAdminUser = user && checkIsAdmin(user);
 
     const tabs = [
-        { id: 'facilityTypes' as ActiveTab, label: `${t.facility} Types`, icon: Building2 },
-        { id: 'ranks' as ActiveTab, label: 'Ranks', icon: Shield },
-        { id: 'maintenanceTypes' as ActiveTab, label: 'Maintenance Types', icon: Wrench },
-        { id: 'terminology' as ActiveTab, label: 'Terminology', icon: Languages },
-        ...(isAdminUser ? [{ id: 'branding' as ActiveTab, label: 'Brand', icon: Palette }] : []),
-        ...(isAdminUser ? [{ id: 'apiIntegrations' as ActiveTab, label: 'API & Integrations', icon: Zap }] : []),
+        { id: 'facilityTypes' as ActiveTab, label: i18t('settings.facilityTypes'), icon: Building2 },
+        { id: 'ranks' as ActiveTab, label: i18t('settings.ranks'), icon: Shield },
+        { id: 'maintenanceTypes' as ActiveTab, label: i18t('settings.maintenanceTypes'), icon: Wrench },
+        { id: 'terminology' as ActiveTab, label: i18t('settings.terminology'), icon: Languages },
+        { id: 'language' as ActiveTab, label: i18t('settings.language'), icon: Globe },
+        ...(isAdminUser ? [{ id: 'branding' as ActiveTab, label: i18t('settings.branding'), icon: Palette }] : []),
+        ...(isAdminUser ? [{ id: 'apiIntegrations' as ActiveTab, label: i18t('settings.apiKeys'), icon: Zap }] : []),
     ];
 
     return (
         <div className="space-y-6">
             <div>
                 <div className="flex items-center gap-2">
-                    <h1 className="page-title">Settings</h1>
-                    <HintButton hint="Configure core system definitions used across the application." />
+                    <h1 className="page-title">{i18t('settings.title')}</h1>
+                    <HintButton hint={i18t('settings.configureHint')} />
                 </div>
-                <p className="page-subtitle">System configuration and definitions</p>
+                <p className="page-subtitle">{i18t('settings.subtitle')}</p>
             </div>
 
             {/* Tabs */}
@@ -74,6 +78,7 @@ export default function SettingsPage() {
             {activeTab === 'ranks' && <RanksTab />}
             {activeTab === 'maintenanceTypes' && <MaintenanceTypesTab />}
             {activeTab === 'terminology' && <TerminologyTab />}
+            {activeTab === 'language' && <LanguageTab />}
             {activeTab === 'branding' && isAdminUser && <BrandingSettings />}
             {activeTab === 'apiIntegrations' && isAdminUser && <ApiIntegrationsSettings />}
         </div>
@@ -529,6 +534,22 @@ function TerminologyTab() {
                     <p>Hierarchy: <span className="font-medium text-n-text">{form.facility} → {form.system} → {form.part}</span></p>
                     <p>Plural: <span className="font-medium text-n-text">{form.facilities}, {form.systems}, {form.parts}</span></p>
                 </div>
+            </div>
+        </div>
+    );
+}
+
+// ==========================================
+// LANGUAGE TAB
+// ==========================================
+function LanguageTab() {
+    const { t } = useTranslation();
+    return (
+        <div className="space-y-4">
+            <p className="text-sm text-n-muted">{t('settings.language')}</p>
+            <div className="card p-6">
+                <label className="label mb-3">{t('settings.language')}</label>
+                <LanguageSelector />
             </div>
         </div>
     );

@@ -267,7 +267,7 @@ function PillTab({
             className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all duration-180"
             style={active ? {
                 background: 'rgba(28,111,212,0.18)',
-                color: '#5BADF7',
+                color: 'var(--n-accent)',
             } : {
                 background: 'rgba(127,147,166,0.08)',
                 color: 'rgb(var(--n-muted))',

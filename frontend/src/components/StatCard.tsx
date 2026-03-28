@@ -14,12 +14,12 @@ interface StatCardProps {
 }
 
 const colorMap: Record<string, { iconBg: string; iconColor: string; glow?: string }> = {
-    blue:   { iconBg: 'rgba(28,111,212,0.12)', iconColor: 'text-[#5BADF7]', glow: 'rgba(28,111,212,0.16)' },
+    blue:   { iconBg: 'rgba(28,111,212,0.12)', iconColor: 'text-n-accent', glow: 'rgba(28,111,212,0.16)' },
     green:  { iconBg: 'rgba(47,125,109,0.10)', iconColor: 'text-n-ok' },
     amber:  { iconBg: 'rgba(195,138,44,0.10)', iconColor: 'text-n-warn' },
     red:    { iconBg: 'rgba(158,61,61,0.10)',  iconColor: 'text-n-crit' },
-    purple: { iconBg: 'rgba(28,111,212,0.12)', iconColor: 'text-[#5BADF7]', glow: 'rgba(28,111,212,0.16)' },
-    cyan:   { iconBg: 'rgba(47,125,109,0.12)', iconColor: 'text-[#3D9B88]', glow: 'rgba(47,125,109,0.14)' },
+    purple: { iconBg: 'rgba(28,111,212,0.12)', iconColor: 'text-n-accent', glow: 'rgba(28,111,212,0.16)' },
+    cyan:   { iconBg: 'rgba(47,125,109,0.12)', iconColor: 'text-n-ok', glow: 'rgba(47,125,109,0.14)' },
 };
 
 export default function StatCard({ title, value, icon: Icon, color, trend, subtitle, onClick, delay = 0 }: StatCardProps) {
@@ -35,7 +35,7 @@ export default function StatCard({ title, value, icon: Icon, color, trend, subti
                 ${onClick ? 'cursor-pointer' : ''}
             `}
             style={{
-                border: '1px solid rgba(255,255,255,0.07)',
+                border: '1px solid var(--n-stroke-soft)',
                 boxShadow: 'var(--n-shadow-panel)',
                 animationDelay: delay ? `${delay}s` : undefined,
             }}

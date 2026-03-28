@@ -19,10 +19,7 @@ import SettingsPage from './pages/Settings';
 import Manuals from './pages/Manuals';
 import WorkOrders from './pages/WorkOrders';
 import WorkOrderDetail from './pages/WorkOrderDetail';
-import Certificates from './pages/Certificates';
-import Surveys from './pages/Surveys';
 import FleetDashboard from './pages/FleetDashboard';
-import Compliance from './pages/Compliance';
 import Register from './pages/Register';
 import Onboarding from './pages/Onboarding';
 import Pricing from './pages/Pricing';
@@ -112,9 +109,6 @@ function AnimatedRoutes() {
                 <Route path="work-orders" element={<AnimatedPage><WorkOrders /></AnimatedPage>} />
                 <Route path="work-orders/:id" element={<AnimatedPage><WorkOrderDetail /></AnimatedPage>} />
                 <Route path="maintenance" element={<AnimatedPage><Maintenance /></AnimatedPage>} />
-                <Route path="certificates" element={<AnimatedPage><Certificates /></AnimatedPage>} />
-                <Route path="surveys" element={<AnimatedPage><Surveys /></AnimatedPage>} />
-                <Route path="compliance" element={<AnimatedPage><Compliance /></AnimatedPage>} />
                 <Route path="inventory" element={<AnimatedPage><Inventory /></AnimatedPage>} />
                 <Route path="suppliers" element={<AnimatedPage><Suppliers /></AnimatedPage>} />
                 <Route path="manuals" element={<AnimatedPage><Manuals /></AnimatedPage>} />

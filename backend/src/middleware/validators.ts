@@ -1,4 +1,4 @@
-﻿import { body, param, query } from 'express-validator';
+﻿import { body, param, query, ValidationChain } from 'express-validator';
 
 // Common validation chains
 export const validateUUID = (field: string, location: 'param' | 'body' | 'query' = 'param') => {
@@ -517,6 +517,54 @@ export const validateWaitingReason = [
         .isIn(ALLOWED_WAIT_REASON_CODES)
         .withMessage(`waitReasonCode must be one of: ${ALLOWED_WAIT_REASON_CODES.join(', ')}`),
     validateOptionalString('waitReasonNote', 1000)
+];
+
+// Hex color validation
+export const validateHexColor = (field: string) =>
+    body(field)
+        .optional({ values: 'falsy' })
+        .matches(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/)
+        .withMessage(`${field} must be a valid hex color (#RGB or #RRGGBB)`);
+
+// Branding update validations
+export const validateBrandingUpdate = [
+    validateHexColor('primaryColor'),
+    validateHexColor('secondaryColor'),
+    validateHexColor('accentColor'),
+    validateOptionalString('appTitle', 100),
+    body('supportEmail').optional({ values: 'falsy' }).isEmail().withMessage('supportEmail must be a valid email'),
+    validateOptionalString('supportUrl', 500),
+];
+
+// API Key create validations
+export const validateApiKeyCreate = [
+    validateRequiredString('name', 100),
+    body('permissions')
+        .optional()
+        .isArray()
+        .withMessage('permissions must be an array'),
+    body('rateLimit')
+        .optional({ values: 'falsy' })
+        .isInt({ min: 1, max: 100000 })
+        .withMessage('rateLimit must be between 1 and 100000')
+        .toInt(),
+    body('expiresAt')
+        .optional({ values: 'falsy' })
+        .isISO8601()
+        .withMessage('expiresAt must be a valid date'),
+];
+
+// Webhook create validations
+export const validateWebhookCreate = [
+    body('url')
+        .notEmpty()
+        .withMessage('url is required')
+        .isURL({ protocols: ['https'], require_protocol: true })
+        .withMessage('url must be a valid HTTPS URL'),
+    body('events')
+        .isArray({ min: 1 })
+        .withMessage('events must be a non-empty array'),
+    validateOptionalString('secret', 200),
 ];
 
 // Repeat Issue Check query validations

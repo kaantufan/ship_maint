@@ -866,7 +866,7 @@ describe('API_PERMISSIONS', () => {
         expect(API_PERMISSIONS).toContain('read:facilities');
         expect(API_PERMISSIONS).toContain('write:facilities');
         expect(API_PERMISSIONS).toContain('read:maintenance');
-        expect(API_PERMISSIONS).toContain('read:compliance');
+        expect(API_PERMISSIONS).toContain('read:fleet');
     });
 });
 

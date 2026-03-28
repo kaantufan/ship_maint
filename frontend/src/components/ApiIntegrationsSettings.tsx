@@ -65,20 +65,7 @@ const PERMISSION_GROUPS = [
         ]
     },
     {
-        label: 'Certificates', perms: [
-            { key: 'read:certificates', label: 'Read' },
-            { key: 'write:certificates', label: 'Write' },
-        ]
-    },
-    {
-        label: 'Surveys', perms: [
-            { key: 'read:surveys', label: 'Read' },
-            { key: 'write:surveys', label: 'Write' },
-        ]
-    },
-    {
         label: 'Other', perms: [
-            { key: 'read:compliance', label: 'Compliance Read' },
             { key: 'read:fleet', label: 'Fleet Read' },
         ]
     },
@@ -99,14 +86,6 @@ const WEBHOOK_EVENT_GROUPS = [
     {
         label: 'Inventory',
         events: ['inventory.low-stock', 'inventory.movement'],
-    },
-    {
-        label: 'Certificates',
-        events: ['certificate.created', 'certificate.expiring', 'certificate.expired', 'certificate.renewed'],
-    },
-    {
-        label: 'Surveys',
-        events: ['survey.scheduled', 'survey.due-soon', 'survey.completed', 'survey.overdue'],
     },
 ];
 

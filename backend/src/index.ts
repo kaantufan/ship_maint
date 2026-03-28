@@ -13,6 +13,7 @@ import { initJobQueue, stopJobQueue } from './services/jobQueue';
 import routes from './routes';
 import { errorHandler, notFoundHandler, resolveTenant, auditMiddleware, sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './middleware';
 import { normalizeErrorResponse } from './middleware/errorFormat';
+import { csrfTokenSetter, csrfProtection } from './middleware/csrf';
 import { checkMaintenanceNotifications } from './utils/notifications';
 import { generatePlannedWorkOrders } from './utils/workOrderScheduler';
 import { getStorageService, LocalStorageService } from './services/storageService';
@@ -61,15 +62,19 @@ const authLimiter = rateLimit({
     validate: false,
 });
 
-// CORS — dynamically allow tenant subdomains + custom domains
+// CORS — strict origin whitelist per tenant subdomain + verified custom domains
 const corsOptions: cors.CorsOptions = {
     credentials: true,
-    origin: (origin, callback) => {
-        // Allow requests with no origin (mobile apps, curl, etc.)
+    origin: async (origin, callback) => {
+        // Block null origins (data: URLs, sandboxed iframes)
+        if (origin === 'null') return callback(new Error('Origin not allowed'));
+
+        // Allow requests with no origin (server-to-server, mobile apps, curl)
         if (!origin) return callback(null, true);
 
+        // Allow all in development (localhost origins)
         if (config.nodeEnv !== 'production') {
-            return callback(null, true); // Allow all in development
+            return callback(null, true);
         }
 
         const allowedOrigins = config.allowedOrigins
@@ -86,16 +91,33 @@ const corsOptions: cors.CorsOptions = {
         });
 
         if (isAllowed) {
-            callback(null, true);
-        } else {
-            // Also allow verified custom domains (checked via TenantDomain table)
-            // For now, in production we accept the origin if it matches a known tenant
-            // The tenant middleware will reject invalid domains anyway
-            callback(null, true);
+            return callback(null, true);
         }
+
+        // Check verified custom domains from database
+        try {
+            const customDomain = new URL(origin).hostname;
+            const tenantDomain = await prisma.tenantDomain.findFirst({
+                where: { domain: customDomain, verified: true },
+            });
+            if (tenantDomain) {
+                return callback(null, true);
+            }
+        } catch {
+            // Invalid URL — reject
+        }
+
+        // Reject all other origins
+        callback(new Error('Origin not allowed by CORS'));
     }
 };
 app.use(cors(corsOptions));
+
+// Ensure Vary: Origin is always set for proper CDN/proxy cache behavior
+app.use((_req, res, next) => {
+    res.setHeader('Vary', 'Origin');
+    next();
+});
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
@@ -118,6 +140,10 @@ app.use((req, res, next) => {
 
 // Tenant resolution BEFORE rate limiting so tenantId is available for key generator
 app.use(resolveTenant);
+
+// CSRF protection — set token cookie and validate on state-changing requests
+app.use(csrfTokenSetter);
+app.use(csrfProtection);
 
 // Audit middleware — logs all mutating requests
 app.use(auditMiddleware);

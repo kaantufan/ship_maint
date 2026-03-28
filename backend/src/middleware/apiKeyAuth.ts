@@ -27,19 +27,45 @@ declare global {
     }
 }
 
-// ─── In-memory sliding window rate limiter ────────────────────────
+// ─── In-memory sliding window rate limiter with cleanup ──────────
 interface RateBucket {
     count: number;
     windowStart: number;
 }
 const rateBuckets = new Map<string, RateBucket>();
+const RATE_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+const MAX_BUCKETS = 10000;
+const CLEANUP_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+
+// Periodic cleanup of expired buckets to prevent memory leak
+setInterval(() => {
+    const now = Date.now();
+    let cleaned = 0;
+    for (const [key, bucket] of rateBuckets.entries()) {
+        if (now - bucket.windowStart > RATE_WINDOW_MS) {
+            rateBuckets.delete(key);
+            cleaned++;
+        }
+    }
+    if (cleaned > 0) {
+        logger.debug(`Rate bucket cleanup: removed ${cleaned} expired entries, ${rateBuckets.size} remaining`);
+    }
+}, CLEANUP_INTERVAL_MS).unref();
 
 function checkRateLimit(keyId: string, limit: number): boolean {
     const now = Date.now();
-    const windowMs = 60 * 60 * 1000; // 1 hour
     const bucket = rateBuckets.get(keyId);
 
-    if (!bucket || now - bucket.windowStart > windowMs) {
+    if (!bucket || now - bucket.windowStart > RATE_WINDOW_MS) {
+        // Enforce max bucket count to prevent memory exhaustion
+        if (rateBuckets.size >= MAX_BUCKETS && !rateBuckets.has(keyId)) {
+            const sorted = [...rateBuckets.entries()].sort((a, b) => a[1].windowStart - b[1].windowStart);
+            const toRemove = Math.floor(sorted.length / 2);
+            for (let i = 0; i < toRemove; i++) {
+                rateBuckets.delete(sorted[i][0]);
+            }
+            logger.warn(`Rate bucket size cap hit: evicted ${toRemove} oldest entries`);
+        }
         rateBuckets.set(keyId, { count: 1, windowStart: now });
         return true;
     }
@@ -56,7 +82,7 @@ function getRemainingRequests(keyId: string, limit: number): number {
     const bucket = rateBuckets.get(keyId);
     if (!bucket) return limit;
     const now = Date.now();
-    if (now - bucket.windowStart > 60 * 60 * 1000) return limit;
+    if (now - bucket.windowStart > RATE_WINDOW_MS) return limit;
     return Math.max(0, limit - bucket.count);
 }
 
@@ -231,9 +257,6 @@ export const API_PERMISSIONS = [
     'read:maintenance', 'write:maintenance',
     'read:work-orders', 'write:work-orders',
     'read:inventory', 'write:inventory',
-    'read:certificates', 'write:certificates',
-    'read:surveys', 'write:surveys',
-    'read:compliance',
     'read:fleet',
 ] as const;
 

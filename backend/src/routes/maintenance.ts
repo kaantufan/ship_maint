@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
+import multer from 'multer';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, validateMaintenanceCreate, validateMaintenanceReview, validateMaintenanceUpdate } from '../middleware';
 import { UserRole, MaintenanceStatus } from '@prisma/client';
@@ -11,8 +12,24 @@ import {
     deleteMaintenanceRecord
 } from '../services/maintenanceService';
 import { BusinessRuleError, OptimisticLockError } from '../services/workOrderService';
+import { getStorageService } from '../services/storageService';
 
 const router = Router();
+const storageService = getStorageService();
+
+// Multer config for photo uploads
+const photoUpload = multer({
+    storage: multer.memoryStorage(),
+    fileFilter: (_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
+        const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+        if (allowedTypes.includes(file.mimetype)) {
+            cb(null, true);
+        } else {
+            cb(new Error('Invalid file type. Allowed: JPEG, PNG, WebP'));
+        }
+    },
+    limits: { fileSize: 10 * 1024 * 1024 }, // 10MB max per file
+});
 
 // List maintenance records (company-scoped via extension)
 router.get('/', authenticate, async (req: Request, res: Response) => {
@@ -325,6 +342,142 @@ router.delete('/:id', authenticate, async (req: Request, res: Response) => {
             return;
         }
         res.status(500).json({ success: false, error: 'Failed to delete maintenance record' });
+    }
+});
+
+// ============================================
+// Photo endpoints
+// ============================================
+
+// Upload photos for a maintenance record (max 5 per record)
+router.post('/:id/photos',
+    authenticate,
+    photoUpload.array('photos', 5),
+    async (req: Request, res: Response) => {
+        try {
+            const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
+
+            // Verify record exists and belongs to tenant
+            const record = await db.maintenanceRecord.findFirst({
+                where: { id: req.params.id },
+                include: { photos: true }
+            });
+
+            if (!record) {
+                res.status(404).json({ success: false, error: 'Maintenance record not found' });
+                return;
+            }
+
+            const files = req.files as Express.Multer.File[];
+            if (!files || files.length === 0) {
+                res.status(400).json({ success: false, error: 'No files uploaded' });
+                return;
+            }
+
+            // Check max 5 photos per record
+            const existingCount = record.photos.length;
+            if (existingCount + files.length > 5) {
+                res.status(400).json({
+                    success: false,
+                    error: `Maximum 5 photos per record. Currently ${existingCount}, trying to add ${files.length}.`
+                });
+                return;
+            }
+
+            const uploadedPhotos = [];
+            for (const file of files) {
+                const filePath = await storageService.upload(
+                    user.companyId,
+                    'maintenance-photos',
+                    file.originalname,
+                    file.buffer,
+                    file.mimetype
+                );
+
+                const photo = await db.photo.create({
+                    data: {
+                        fileName: file.originalname,
+                        filePath,
+                        maintenanceRecordId: req.params.id,
+                        companyId: user.companyId,
+                    }
+                });
+
+                uploadedPhotos.push(photo);
+            }
+
+            res.status(201).json({ success: true, data: uploadedPhotos });
+        } catch (error) {
+            logger.error('Error uploading photos', { error });
+            res.status(500).json({ success: false, error: 'Failed to upload photos' });
+        }
+    }
+);
+
+// Get photos for a maintenance record (with signed URLs)
+router.get('/:id/photos', authenticate, async (req: Request, res: Response) => {
+    try {
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+
+        const record = await db.maintenanceRecord.findFirst({
+            where: { id: req.params.id },
+            include: { photos: { orderBy: { createdAt: 'asc' } } }
+        });
+
+        if (!record) {
+            res.status(404).json({ success: false, error: 'Maintenance record not found' });
+            return;
+        }
+
+        // Generate signed URLs for each photo
+        const photosWithUrls = await Promise.all(
+            record.photos.map(async (photo) => ({
+                ...photo,
+                url: await storageService.getSignedUrl(photo.filePath, 3600), // 1 hour
+            }))
+        );
+
+        res.json({ success: true, data: photosWithUrls });
+    } catch (error) {
+        logger.error('Error fetching photos', { error });
+        res.status(500).json({ success: false, error: 'Failed to fetch photos' });
+    }
+});
+
+// Delete a photo
+router.delete('/:id/photos/:photoId', authenticate, async (req: Request, res: Response) => {
+    try {
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+
+        const photo = await db.photo.findFirst({
+            where: {
+                id: req.params.photoId,
+                maintenanceRecordId: req.params.id,
+            }
+        });
+
+        if (!photo) {
+            res.status(404).json({ success: false, error: 'Photo not found' });
+            return;
+        }
+
+        // Delete from storage
+        try {
+            await storageService.delete(photo.filePath);
+        } catch (storageErr) {
+            logger.warn('Failed to delete photo from storage', { key: photo.filePath, error: storageErr });
+        }
+
+        // Delete from database
+        await db.photo.delete({ where: { id: photo.id } });
+
+        res.json({ success: true, message: 'Photo deleted' });
+    } catch (error) {
+        logger.error('Error deleting photo', { error });
+        res.status(500).json({ success: false, error: 'Failed to delete photo' });
     }
 });
 

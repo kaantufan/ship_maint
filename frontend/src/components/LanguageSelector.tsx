@@ -1,0 +1,122 @@
+import { useState, useRef, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ChevronDown, Globe } from 'lucide-react';
+
+const LANGUAGES = [
+    { code: 'en', name: 'English', flag: 'GB' },
+    { code: 'tr', name: 'Turkce', flag: 'TR' },
+    { code: 'es', name: 'Espanol', flag: 'ES' },
+    { code: 'fr', name: 'Francais', flag: 'FR' },
+    { code: 'de', name: 'Deutsch', flag: 'DE' },
+    { code: 'pt', name: 'Portugues', flag: 'PT' },
+    { code: 'ar', name: 'Arabic', flag: 'SA' },
+    { code: 'zh', name: 'Chinese', flag: 'CN' },
+    { code: 'ja', name: 'Japanese', flag: 'JP' },
+    { code: 'ru', name: 'Russian', flag: 'RU' },
+    { code: 'ko', name: 'Korean', flag: 'KR' },
+];
+
+// Simple flag emoji from country code
+function getFlagEmoji(countryCode: string): string {
+    const codePoints = countryCode
+        .toUpperCase()
+        .split('')
+        .map((char) => 127397 + char.charCodeAt(0));
+    return String.fromCodePoint(...codePoints);
+}
+
+interface LanguageSelectorProps {
+    variant?: 'default' | 'compact';
+    className?: string;
+}
+
+export default function LanguageSelector({ variant = 'default', className = '' }: LanguageSelectorProps) {
+    const { i18n } = useTranslation();
+    const [isOpen, setIsOpen] = useState(false);
+    const ref = useRef<HTMLDivElement>(null);
+
+    const currentLang = LANGUAGES.find((l) => l.code === i18n.language) || LANGUAGES[0];
+
+    useEffect(() => {
+        const handler = (e: MouseEvent) => {
+            if (ref.current && !ref.current.contains(e.target as Node)) {
+                setIsOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handler);
+        return () => document.removeEventListener('mousedown', handler);
+    }, []);
+
+    const handleSelect = (code: string) => {
+        i18n.changeLanguage(code);
+        setIsOpen(false);
+    };
+
+    if (variant === 'compact') {
+        return (
+            <div className={`relative ${className}`} ref={ref}>
+                <button
+                    onClick={() => setIsOpen(!isOpen)}
+                    className="flex items-center gap-1.5 p-2 rounded-xl text-n-muted hover:text-n-text hover:bg-n-panel-alt/50 transition-all duration-200"
+                    title={currentLang.name}
+                >
+                    <Globe size={16} />
+                    <span className="text-xs font-medium">{currentLang.code.toUpperCase()}</span>
+                </button>
+                {isOpen && (
+                    <div className="absolute right-0 top-full mt-1 w-48 rounded-xl overflow-hidden shadow-dropdown dropdown-glass z-50">
+                        <div className="p-1.5 max-h-[320px] overflow-y-auto">
+                            {LANGUAGES.map((lang) => (
+                                <button
+                                    key={lang.code}
+                                    onClick={() => handleSelect(lang.code)}
+                                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors duration-180 ${
+                                        lang.code === i18n.language
+                                            ? 'bg-n-accent/10 text-n-accent font-medium'
+                                            : 'text-n-text-sub hover:bg-n-panel-alt/70 hover:text-n-text'
+                                    }`}
+                                >
+                                    <span className="text-base">{getFlagEmoji(lang.flag)}</span>
+                                    <span>{lang.name}</span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                )}
+            </div>
+        );
+    }
+
+    return (
+        <div className={`relative ${className}`} ref={ref}>
+            <button
+                onClick={() => setIsOpen(!isOpen)}
+                className="flex items-center gap-2 px-3 py-2 rounded-xl border border-n-border bg-n-panel hover:bg-n-panel-alt transition-all duration-200 min-w-[180px]"
+            >
+                <span className="text-base">{getFlagEmoji(currentLang.flag)}</span>
+                <span className="text-sm font-medium text-n-text flex-1 text-left">{currentLang.name}</span>
+                <ChevronDown size={14} className={`text-n-muted transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {isOpen && (
+                <div className="absolute left-0 top-full mt-1 w-full rounded-xl overflow-hidden shadow-dropdown dropdown-glass z-50">
+                    <div className="p-1.5 max-h-[320px] overflow-y-auto">
+                        {LANGUAGES.map((lang) => (
+                            <button
+                                key={lang.code}
+                                onClick={() => handleSelect(lang.code)}
+                                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors duration-180 ${
+                                    lang.code === i18n.language
+                                        ? 'bg-n-accent/10 text-n-accent font-medium'
+                                        : 'text-n-text-sub hover:bg-n-panel-alt/70 hover:text-n-text'
+                                }`}
+                            >
+                                <span className="text-base">{getFlagEmoji(lang.flag)}</span>
+                                <span>{lang.name}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}

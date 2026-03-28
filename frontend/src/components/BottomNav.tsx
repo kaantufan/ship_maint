@@ -41,9 +41,6 @@ export default function BottomNav() {
 
     const MORE_ITEMS: NavItem[] = [
         { name: t.suppliers, href: '/suppliers', icon: Package },
-        { name: t.certificates, href: '/certificates', icon: ClipboardList },
-        { name: t.surveys, href: '/surveys', icon: ListChecks },
-        { name: t.compliance, href: '/compliance', icon: Ship },
     ];
 
     const isHidden = scrollDirection === 'down';
@@ -137,7 +134,7 @@ export default function BottomNav() {
                                                 <motion.div
                                                     className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full"
                                                     style={{
-                                                        background: '#5BADF7',
+                                                        background: 'var(--n-accent)',
                                                         boxShadow: '0 0 6px rgba(28,111,212,0.6)',
                                                     }}
                                                     layoutId="bottomNavIndicator"

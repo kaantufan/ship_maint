@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { dashboardAPI, fleetAPI } from '../services/api';
+import { useTranslation } from 'react-i18next';
+import { dashboardAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import {
     AlertTriangle,
@@ -14,8 +15,6 @@ import {
 import { formatDistanceToNow, format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
 import { Link, useNavigate } from 'react-router-dom';
-import { useTerminology } from '../hooks/useTerminology';
-
 // UI Components
 import GlassCard from '../components/ui/GlassCard';
 import CustomTable, { Column } from '../components/ui/CustomTable';
@@ -23,12 +22,12 @@ import AnimatedButton from '../components/ui/AnimatedButton';
 
 // Existing Components
 import MaintenanceCalendar from '../components/MaintenanceCalendar';
-import HealthScoreGauge from '../components/HealthScoreGauge';
+import LastActions from '../components/LastActions';
 import StatusBadge, { DaysBadge } from '../components/StatusBadge';
 
 export default function Dashboard() {
-    const t = useTerminology();
     const navigate = useNavigate();
+    const { t } = useTranslation();
 
     const { isLoading: statsLoading } = useQuery({
         queryKey: queryKeys.dashboard.stats(),
@@ -46,12 +45,12 @@ export default function Dashboard() {
         queryKey: queryKeys.dashboard.activity(),
         queryFn: () => dashboardAPI.getActivity(10),
     });
-    const { data: fleetOverviewData } = useQuery({
-        queryKey: queryKeys.fleet.overview(),
-        queryFn: () => fleetAPI.getOverview(),
+    const { data: recentActionsData } = useQuery({
+        queryKey: queryKeys.dashboard.recentActions(),
+        queryFn: () => dashboardAPI.getRecentActions(),
     });
 
-    const fleetOverview = fleetOverviewData?.data || null;
+    const recentActions = recentActionsData?.data || [];
 
     const upcoming = upcomingData?.data || [];
     const overdue = overdueData?.data || [];
@@ -137,11 +136,11 @@ export default function Dashboard() {
             <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
                 <div>
                     <h1 className="text-3xl font-light tracking-tight text-n-text mb-1">
-                        Fleet <strong className="font-bold">Overview</strong>
+                        {t('dashboard.fleetOverview')}
                     </h1>
                     <p className="text-sm text-n-text-sub flex items-center gap-2">
                         <span className="w-2 h-2 rounded-full bg-n-accent animate-pulse" />
-                        Live tracking & analytics
+                        {t('dashboard.liveTracking')}
                     </p>
                 </div>
                 <div className="flex items-center gap-4">
@@ -150,7 +149,7 @@ export default function Dashboard() {
                     </span>
                     <AnimatedButton onClick={() => navigate('/work-orders')}>
                         <Plus size={16} />
-                        New Work Order
+                        {t('dashboard.newWorkOrder')}
                     </AnimatedButton>
                 </div>
             </div>
@@ -160,24 +159,15 @@ export default function Dashboard() {
                ================================================================ */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
-                {/* ── Health Score (Sağlık Skoru) ── */}
-                <GlassCard className="flex flex-col items-center justify-center py-8 text-center relative overflow-hidden">
-                    {/* Soft background glow */}
-                    <div className="absolute inset-0 bg-radial-gradient from-n-accent/10 to-transparent opacity-50 pointer-events-none" />
-
-                    <h3 className="text-sm font-semibold tracking-widest uppercase text-n-muted mb-6">
-                        System Health
-                    </h3>
-
-                    <div className="relative z-10 scale-125 mb-4">
-                        <HealthScoreGauge score={fleetOverview?.overallHealth || 100} size="lg" />
+                {/* ── Last Actions (Timeline) ── */}
+                <GlassCard className="flex flex-col p-1">
+                    <div className="flex items-center justify-between p-5 border-b border-n-border/10">
+                        <h3 className="text-sm font-semibold tracking-widest uppercase text-n-muted flex items-center gap-2">
+                            <Clock size={16} /> {t('dashboard.recentActivity')}
+                        </h3>
                     </div>
-
-                    <div className="mt-4 z-10">
-                        <p className="text-2xl font-bold text-n-text tabular-nums">
-                            {fleetOverview?.totalFacilities || 0}
-                        </p>
-                        <p className="text-xs text-n-muted uppercase tracking-wider">Active {t.facilities}</p>
+                    <div className="p-3 overflow-y-auto max-h-[400px]">
+                        <LastActions actions={recentActions} />
                     </div>
                 </GlassCard>
 
@@ -185,10 +175,10 @@ export default function Dashboard() {
                 <GlassCard className="lg:col-span-2 flex flex-col p-6">
                     <div className="flex items-center justify-between mb-4">
                         <h3 className="text-sm font-semibold tracking-widest uppercase text-n-muted flex items-center gap-2">
-                            <Calendar size={16} /> Schedule
+                            <Calendar size={16} /> {t('dashboard.schedule')}
                         </h3>
-                        <Link to="/maintenance" className="text-xs font-semibold text-n-accent hover:text-white transition-colors flex items-center gap-1">
-                            Full Calendar <ChevronRight size={14} />
+                        <Link to="/maintenance" className="text-xs font-semibold text-n-accent hover:text-n-text transition-colors flex items-center gap-1">
+                            {t('dashboard.fullCalendar')} <ChevronRight size={14} />
                         </Link>
                     </div>
                     {/* The MaintenanceCalendar already has a dot indicator system implicitly through its events mapping */}
@@ -207,11 +197,11 @@ export default function Dashboard() {
                 <GlassCard className="flex flex-col p-1">
                     <div className="flex items-center justify-between p-5 border-b border-n-border/10">
                         <h3 className="text-sm font-semibold tracking-widest uppercase text-n-muted flex items-center gap-2">
-                            <Inbox size={16} /> Action Center
+                            <Inbox size={16} /> {t('dashboard.actionCenter')}
                         </h3>
                         {unhandledActivities.length > 0 && (
                             <span className="bg-n-accent text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
-                                {unhandledActivities.length} PENDING
+                                {unhandledActivities.length} {t('dashboard.pending')}
                             </span>
                         )}
                     </div>
@@ -220,8 +210,8 @@ export default function Dashboard() {
                         {unhandledActivities.length === 0 ? (
                             <div className="flex flex-col items-center justify-center py-16 text-center">
                                 <CheckCircle2 size={32} className="text-n-muted/30 mb-3" />
-                                <p className="text-sm text-n-muted">Inbox zero.</p>
-                                <p className="text-xs text-n-muted/50 mt-1">No pending approvals or requests.</p>
+                                <p className="text-sm text-n-muted">{t('dashboard.inboxZero')}</p>
+                                <p className="text-xs text-n-muted/50 mt-1">{t('dashboard.noPendingApprovals')}</p>
                             </div>
                         ) : (
                             <CustomTable
@@ -238,9 +228,9 @@ export default function Dashboard() {
                     <div className="flex items-center justify-between p-5 border-b border-n-border/10">
                         <h3 className="text-sm font-semibold tracking-widest uppercase text-n-muted flex items-center gap-2">
                             {overdue.length > 0 ? (
-                                <><AlertTriangle size={16} className="text-n-warn" /> Critical Attention</>
+                                <><AlertTriangle size={16} className="text-n-warn" /> {t('dashboard.criticalAttention')}</>
                             ) : (
-                                <><Clock size={16} /> Upcoming Tasks</>
+                                <><Clock size={16} /> {t('dashboard.upcomingTasks')}</>
                             )}
                         </h3>
                     </div>
@@ -263,8 +253,8 @@ export default function Dashboard() {
                         ) : (
                             <div className="flex flex-col items-center justify-center py-16 text-center">
                                 <ClipboardList size={32} className="text-n-muted/30 mb-3" />
-                                <p className="text-sm text-n-muted">All clear.</p>
-                                <p className="text-xs text-n-muted/50 mt-1">No upcoming or overdue tasks.</p>
+                                <p className="text-sm text-n-muted">{t('dashboard.allClear')}</p>
+                                <p className="text-xs text-n-muted/50 mt-1">{t('dashboard.noUpcomingOrOverdue')}</p>
                             </div>
                         )}
                     </div>

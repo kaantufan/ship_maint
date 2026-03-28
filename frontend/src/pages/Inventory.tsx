@@ -210,8 +210,8 @@ export default function Inventory() {
                     onClick={() => setShowLowStock(!showLowStock)}
                     className="px-3.5 py-2 rounded-xl text-sm font-medium transition-all duration-180 flex items-center gap-1.5"
                     style={{
-                        background: showLowStock ? 'rgba(195,138,44,0.12)' : 'rgba(255,255,255,0.04)',
-                        border: showLowStock ? '1px solid rgba(195,138,44,0.3)' : '1px solid rgba(255,255,255,0.07)',
+                        background: showLowStock ? 'rgba(195,138,44,0.12)' : 'rgb(var(--n-panel-alt))',
+                        border: showLowStock ? '1px solid rgba(195,138,44,0.3)' : '1px solid var(--n-stroke-soft)',
                         color: showLowStock ? 'rgb(195,138,44)' : 'rgb(var(--n-text-1))',
                     }}
                 >
@@ -222,8 +222,8 @@ export default function Inventory() {
                     onClick={() => setShowShortageOnly(!showShortageOnly)}
                     className="px-3.5 py-2 rounded-xl text-sm font-medium transition-all duration-180 flex items-center gap-1.5"
                     style={{
-                        background: showShortageOnly ? 'rgba(195,138,44,0.15)' : 'rgba(255,255,255,0.04)',
-                        border: showShortageOnly ? '1px solid rgba(195,138,44,0.4)' : '1px solid rgba(255,255,255,0.07)',
+                        background: showShortageOnly ? 'rgba(195,138,44,0.15)' : 'rgb(var(--n-panel-alt))',
+                        border: showShortageOnly ? '1px solid rgba(195,138,44,0.4)' : '1px solid var(--n-stroke-soft)',
                         color: showShortageOnly ? 'rgb(195,138,44)' : 'rgb(var(--n-text-1))',
                     }}
                 >

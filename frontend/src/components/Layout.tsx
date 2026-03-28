@@ -21,9 +21,6 @@ import {
     ChevronsLeft,
     ChevronsRight,
     ChevronDown,
-    Award,
-    ShieldCheck,
-    Shield,
     Ship,
     Monitor,
 } from 'lucide-react';
@@ -69,12 +66,6 @@ export default function Layout() {
         { name: t.facilities, href: '/facilities', icon: Building2 },
         { name: t.inventory, href: '/inventory', icon: Package },
         { name: t.suppliers, href: '/suppliers', icon: Truck },
-    ];
-    /* Compliance */
-    const complianceNav = [
-        { name: t.certificates, href: '/certificates', icon: Award },
-        { name: t.surveys, href: '/surveys', icon: ShieldCheck },
-        { name: t.compliance, href: '/compliance', icon: Shield },
     ];
     /* Reference */
     const referenceNav = [
@@ -314,10 +305,6 @@ export default function Layout() {
                     {/* Assets */}
                     <SectionLabel label="Assets" />
                     {assetsNav.map(item => <NavItem key={item.href} item={item} />)}
-
-                    {/* Compliance */}
-                    <SectionLabel label="Compliance" />
-                    {complianceNav.map(item => <NavItem key={item.href} item={item} />)}
 
                     {/* Reference */}
                     <SectionLabel label="Reference" />

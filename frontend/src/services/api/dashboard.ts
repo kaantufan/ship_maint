@@ -16,6 +16,10 @@ export const dashboardAPI = {
     getActivity: async (limit?: number) => {
         const { data } = await api.get('/dashboard/activity', { params: limit ? { limit } : undefined });
         return data;
+    },
+    getRecentActions: async () => {
+        const { data } = await api.get('/dashboard/recent-actions');
+        return data;
     }
 };
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { maintenanceAPI, facilitiesAPI, systemsAPI, partsAPI, maintenanceTypesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore } from '../store/authStore';
@@ -29,6 +30,7 @@ import { format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
 import { motion } from 'framer-motion';
 import StatusBadge from '../components/StatusBadge';
+import PhotoUploader from '../components/PhotoUploader';
 
 interface MaintenanceForm {
     partId: string;
@@ -56,6 +58,7 @@ export default function Maintenance() {
     const queryClient = useQueryClient();
     const { user } = useAuthStore();
     const t = useTerminology();
+    const { t: i18t } = useTranslation();
     const [isCreateOpen, setIsCreateOpen] = useState(false);
     const [isEditOpen, setIsEditOpen] = useState(false);
     const [editingRecord, setEditingRecord] = useState<any>(null);
@@ -273,10 +276,10 @@ export default function Maintenance() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="page-title">Maintenance Records</h1>
+                        <h1 className="page-title">{i18t('maintenance.title')}</h1>
                         <HintButton hint="You can track all maintenance operation records here. You can create new maintenance records, filter existing records, and authorized users can approve or reject records." />
                     </div>
-                    <p className="page-subtitle">Maintenance history and approval processes</p>
+                    <p className="page-subtitle">{i18t('maintenance.subtitle')}</p>
                 </div>
                 <motion.button
                     whileHover={{ scale: 1.02 }}
@@ -284,7 +287,7 @@ export default function Maintenance() {
                     className="btn-primary"
                     onClick={() => setIsCreateOpen(true)}
                 >
-                    <Plus size={16} className="mr-2" /> New Record
+                    <Plus size={16} className="mr-2" /> {i18t('maintenance.create')}
                 </motion.button>
             </div>
 
@@ -299,10 +302,10 @@ export default function Maintenance() {
                                 onChange={e => setStatusFilter(e.target.value)}
                                 className="select min-w-[160px]"
                             >
-                                <option value="">All Statuses ({statusCounts.all})</option>
-                                <option value="PENDING">Pending Approval ({statusCounts.PENDING})</option>
-                                <option value="APPROVED">Approved ({statusCounts.APPROVED})</option>
-                                <option value="REJECTED">Rejected ({statusCounts.REJECTED})</option>
+                                <option value="">{i18t('maintenance.allStatuses')} ({statusCounts.all})</option>
+                                <option value="PENDING">{i18t('maintenance.pending')} ({statusCounts.PENDING})</option>
+                                <option value="APPROVED">{i18t('maintenance.approved')} ({statusCounts.APPROVED})</option>
+                                <option value="REJECTED">{i18t('maintenance.rejected')} ({statusCounts.REJECTED})</option>
                             </select>
                         </div>
                         <select
@@ -340,10 +343,10 @@ export default function Maintenance() {
                     <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
                         <Wrench size={32} className="text-n-muted" />
                     </div>
-                    <p className="text-base font-semibold text-n-text">No maintenance records found</p>
-                    <p className="text-sm text-n-muted mt-1 mb-6">Start by creating a new maintenance record</p>
+                    <p className="text-base font-semibold text-n-text">{i18t('maintenance.noRecords')}</p>
+                    <p className="text-sm text-n-muted mt-1 mb-6">{i18t('maintenance.noRecordsDesc')}</p>
                     <button className="btn-primary btn-sm" onClick={() => setIsCreateOpen(true)}>
-                        <Plus size={14} className="mr-1.5" /> Add First Maintenance Record
+                        <Plus size={14} className="mr-1.5" /> {i18t('maintenance.addFirstRecord')}
                     </button>
                 </div>
             ) : (
@@ -461,7 +464,7 @@ export default function Maintenance() {
             )}
 
             {/* Create Modal */}
-            <Modal isOpen={isCreateOpen} onClose={closeCreate} title="New Maintenance Record" size="lg">
+            <Modal isOpen={isCreateOpen} onClose={closeCreate} title={i18t('maintenance.newMaintenanceRecord')} size="lg">
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
@@ -563,7 +566,7 @@ export default function Maintenance() {
                 </form>
             </Modal>
 
-            <Modal isOpen={isEditOpen} onClose={closeEdit} title="Edit Maintenance Record" size="lg">
+            <Modal isOpen={isEditOpen} onClose={closeEdit} title={i18t('maintenance.editMaintenanceRecord')} size="lg">
                 <form onSubmit={handleSubmitEdit(onSubmitEdit)} className="space-y-4">
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
@@ -613,7 +616,7 @@ export default function Maintenance() {
             </Modal>
 
             {/* View / Review Modal */}
-            <Modal isOpen={!!viewingRecord} onClose={() => setViewingRecord(null)} title="Maintenance Detail" size="lg">
+            <Modal isOpen={!!viewingRecord} onClose={() => setViewingRecord(null)} title={i18t('maintenance.detail')} size="lg">
                 {viewingRecord && (
                     <div className="space-y-5">
                         {/* Status Banner */}
@@ -658,6 +661,14 @@ export default function Maintenance() {
                             </div>
                         )}
 
+                        {/* Photos */}
+                        <div className="pt-2 border-t border-n-border">
+                            <PhotoUploader
+                                recordId={viewingRecord.id}
+                                disabled={viewingRecord.status === 'APPROVED'}
+                            />
+                        </div>
+
                         {/* Review buttons */}
                         {canApprove(user) && viewingRecord.status === 'PENDING' && (
                             <div className="flex gap-3 pt-4 border-t border-n-border">
@@ -666,7 +677,7 @@ export default function Maintenance() {
                                     className="flex-1 btn-success"
                                     disabled={reviewMutation.isPending}
                                 >
-                                    <CheckCircle size={16} className="mr-2" /> Approve
+                                    <CheckCircle size={16} className="mr-2" /> {i18t('maintenance.approve')}
                                 </button>
                                 <button
                                     onClick={() => {
@@ -676,7 +687,7 @@ export default function Maintenance() {
                                     className="flex-1 btn-secondary text-n-crit border-n-crit/30 hover:bg-n-crit/10"
                                     disabled={reviewMutation.isPending}
                                 >
-                                    <XCircle size={16} className="mr-2" /> Reject
+                                    <XCircle size={16} className="mr-2" /> {i18t('maintenance.reject')}
                                 </button>
                             </div>
                         )}
@@ -684,7 +695,7 @@ export default function Maintenance() {
                 )}
             </Modal>
 
-            <Modal isOpen={!!rejectRecordId} onClose={closeRejectModal} title="Reject Maintenance Record" size="md">
+            <Modal isOpen={!!rejectRecordId} onClose={closeRejectModal} title={i18t('maintenance.reject')} size="md">
                 <form onSubmit={handleSubmitReject(onSubmitReject)} className="space-y-4">
                     <div>
                         <label className="label">Rejection Note *</label>
@@ -715,9 +726,9 @@ export default function Maintenance() {
                 isOpen={!!deleteId}
                 onClose={() => setDeleteId(null)}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title="Delete Maintenance Record"
-                message="Are you sure you want to delete this record? This action cannot be undone."
-                confirmText="Delete"
+                title={i18t('maintenance.deleteRecord')}
+                message={i18t('maintenance.deleteRecordConfirm')}
+                confirmText={i18t('common.delete')}
                 isDestructive
             />
         </div>

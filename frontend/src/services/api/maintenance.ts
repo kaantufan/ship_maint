@@ -27,7 +27,24 @@ export const maintenanceAPI = {
     review: async (id: string, status: string, comment?: string) => {
         const { data } = await api.patch(`/maintenance/${id}/review`, { status, reviewComment: comment });
         return data;
-    }
+    },
+    // Photo endpoints
+    getPhotos: async (recordId: string) => {
+        const { data } = await api.get(`/maintenance/${recordId}/photos`);
+        return data;
+    },
+    uploadPhotos: async (recordId: string, files: File[]) => {
+        const formData = new FormData();
+        files.forEach(file => formData.append('photos', file));
+        const { data } = await api.post(`/maintenance/${recordId}/photos`, formData, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        return data;
+    },
+    deletePhoto: async (recordId: string, photoId: string) => {
+        const { data } = await api.delete(`/maintenance/${recordId}/photos/${photoId}`);
+        return data;
+    },
 };
 
 export const maintenanceTypesAPI = {

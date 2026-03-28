@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { motion } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 import { authAPI } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { usePublicBranding } from '../hooks/useBranding';
 import { Eye, EyeOff, Loader2, Shield, BarChart3, Wrench } from 'lucide-react';
 import NerythLogo from '../components/NerythLogo';
+import LanguageSelector from '../components/LanguageSelector';
 import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
 
@@ -15,18 +17,21 @@ interface LoginForm {
     password: string;
 }
 
-const features = [
-    { icon: Shield, title: 'Secure Access', desc: 'Role-based authorization system' },
-    { icon: BarChart3, title: 'Real-time Reporting', desc: 'Detailed maintenance and inventory tracking' },
-    { icon: Wrench, title: 'Smart Maintenance', desc: 'Automatic maintenance planning and notifications' },
-];
+// Features are defined inside the component to use t()
 
 export default function Login() {
     const navigate = useNavigate();
+    const { t } = useTranslation();
     const login = useAuthStore((state) => state.login);
     const [showPassword, setShowPassword] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const { branding } = usePublicBranding();
+
+    const features = [
+        { icon: Shield, title: t('auth.secureAccess'), desc: t('auth.secureAccessDesc') },
+        { icon: BarChart3, title: t('auth.realTimeReporting'), desc: t('auth.realTimeReportingDesc') },
+        { icon: Wrench, title: t('auth.smartMaintenance'), desc: t('auth.smartMaintenanceDesc') },
+    ];
 
     const appTitle = branding.appTitle || 'Neryth';
     const logoUrl = branding.logoUrl;
@@ -41,13 +46,13 @@ export default function Login() {
 
             if (response.success && response.data) {
                 login(response.data.accessToken, response.data.refreshToken, response.data.user);
-                toast.success('Welcome!');
+                toast.success(t('auth.welcomeMessage'));
                 navigate('/');
             } else {
-                toast.error('Login failed');
+                toast.error(t('auth.loginFailed'));
             }
         } catch (error: any) {
-            const message = error.response?.data?.error || 'Login failed';
+            const message = error.response?.data?.error || t('auth.loginFailed');
             toast.error(message);
         } finally {
             setIsLoading(false);
@@ -97,11 +102,10 @@ export default function Login() {
                     <div>
                         <h2 className="text-3xl font-bold text-white leading-snug">
                             Neryth<br />
-                            <span className="text-n-accent-light">Maintenance Platform</span>
+                            <span className="text-n-accent-light">{t('auth.maintenancePlatform')}</span>
                         </h2>
                         <p className="text-[#7F93A6] mt-3 text-sm leading-relaxed max-w-sm">
-                            Digitize, plan, and track your maintenance processes.
-                            Reliable, fast, and professional.
+                            {t('auth.platformDescription')}
                         </p>
                     </div>
 
@@ -160,23 +164,26 @@ export default function Login() {
                     className="w-full max-w-[400px] relative z-10"
                 >
                     {/* Header */}
-                    <div className="mb-8">
-                        <h1 className="text-2xl font-bold text-n-text">Welcome</h1>
-                        <p className="text-n-muted mt-1 text-sm">Sign in to your account</p>
+                    <div className="mb-8 flex items-start justify-between">
+                        <div>
+                            <h1 className="text-2xl font-bold text-n-text">{t('auth.welcome')}</h1>
+                            <p className="text-n-muted mt-1 text-sm">{t('auth.signInToAccount')}</p>
+                        </div>
+                        <LanguageSelector variant="compact" />
                     </div>
 
                     {/* Form Card */}
                     <div className="card p-7">
                         <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
                             <div>
-                                <label className="label">Email or Username</label>
+                                <label className="label">{t('auth.emailOrUsername')}</label>
                                 <input
                                     type="text"
                                     {...register('identifier', {
-                                        required: 'Email or username is required',
+                                        required: t('auth.emailOrUsernameRequired'),
                                         minLength: {
                                             value: 2,
-                                            message: 'Enter a valid email or username'
+                                            message: t('auth.enterValidCredentials')
                                         }
                                     })}
                                     className="input"
@@ -189,15 +196,15 @@ export default function Login() {
                             </div>
 
                             <div>
-                                <label className="label">Password</label>
+                                <label className="label">{t('auth.password')}</label>
                                 <div className="relative">
                                     <input
                                         type={showPassword ? 'text' : 'password'}
                                         {...register('password', {
-                                            required: 'Password is required',
+                                            required: t('auth.passwordRequired'),
                                             minLength: {
                                                 value: 6,
-                                                message: 'Password must be at least 6 characters'
+                                                message: t('auth.passwordMinLength')
                                             }
                                         })}
                                         className="input pr-10"
@@ -217,7 +224,7 @@ export default function Login() {
                                 )}
                                 <div className="flex justify-end mt-1.5">
                                     <Link to="/forgot-password" className="text-xs text-n-accent-light hover:text-n-accent font-medium transition-colors duration-200 ease-maritime">
-                                        Forgot Password?
+                                        {t('auth.forgotPassword')}
                                     </Link>
                                 </div>
                             </div>
@@ -230,25 +237,25 @@ export default function Login() {
                                 {isLoading ? (
                                     <>
                                         <Loader2 size={16} className="mr-2 animate-spin" />
-                                        Signing in...
+                                        {t('auth.signingIn')}
                                     </>
                                 ) : (
-                                    'Sign In'
+                                    t('auth.signIn')
                                 )}
                             </button>
                         </form>
 
                         <p className="text-xs text-center text-n-muted mt-5">
-                            Don't have an account?{' '}
+                            {t('auth.noAccount')}{' '}
                             <Link to="/register" className="text-n-accent-light hover:text-n-accent font-medium transition-colors duration-200 ease-maritime">
-                                Try Free
+                                {t('auth.tryFree')}
                             </Link>
                         </p>
 
                         {/* Demo Credentials */}
                         {import.meta.env.DEV && (
                             <div className="mt-6 pt-5 border-t border-n-border">
-                                <p className="text-[10px] text-n-muted text-center mb-3 font-semibold uppercase tracking-[0.12em]">Demo Accounts</p>
+                                <p className="text-[10px] text-n-muted text-center mb-3 font-semibold uppercase tracking-[0.12em]">{t('auth.demoAccounts')}</p>
                                 <div className="space-y-1.5">
                                     {[
                                         { role: 'Admin', creds: 'ops.admin@demo.com / DemoAdmin!2026' },

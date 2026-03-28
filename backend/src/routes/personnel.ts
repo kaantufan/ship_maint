@@ -7,7 +7,8 @@ import { authenticate, authorize, checkUserLimit } from '../middleware';
 import { UserRole } from '@prisma/client';
 import { generateSecurePassword } from '../utils/password';
 import { generateUsername } from '../utils/usernameGenerator';
-import { sendVerificationEmail, sendPasswordEmail } from '../services/emailService';
+import { verifyEmailMx } from '../utils/emailVerifier';
+import { sendVerificationEmail, sendPasswordEmail, sendWelcomeEmail } from '../services/emailService';
 import logger from '../config/logger';
 
 const router = Router();
@@ -124,6 +125,13 @@ router.post('/',
             const db = getTenantPrisma(req.user!.companyId);
             const { name, email, rankId, facilityIds = [], partIds = [] } = req.body;
 
+            // Verify email domain has valid MX records
+            const hasMx = await verifyEmailMx(email);
+            if (!hasMx) {
+                res.status(400).json({ success: false, error: 'Invalid email domain. No mail server found for this address.' });
+                return;
+            }
+
             // Check email uniqueness within company (composite unique key includes companyId)
             const existing = await db.user.findFirst({
                 where: { email }
@@ -220,6 +228,11 @@ router.post('/',
                 logger.error('Failed to send verification email', { email, error: err });
             });
 
+            // Send welcome email with credentials (non-blocking)
+            sendWelcomeEmail(email, username, generatedPassword, name).catch((err) => {
+                logger.error('Failed to send welcome email', { email, error: err });
+            });
+
             res.status(201).json({
                 success: true,
                 data: {
@@ -227,6 +240,7 @@ router.post('/',
                     name: user.name,
                     email: user.email,
                     username,
+                    password: generatedPassword,
                     rankId: user.rankId,
                     emailVerified: false
                 }
@@ -399,6 +413,9 @@ router.post('/:id/reset-password', authenticate, authorize(UserRole.SYSTEM_ADMIN
 
         res.json({
             success: true,
+            data: {
+                password: generatedPassword
+            },
             message: 'Password has been reset and sent to the user\'s email.'
         });
     } catch (error) {

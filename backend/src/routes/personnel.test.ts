@@ -25,6 +25,18 @@ function createValidatorChain(): any {
     fn.isUUID = () => createValidatorChain();
     fn.isArray = () => createValidatorChain();
     fn.isBoolean = () => createValidatorChain();
+    fn.isInt = () => createValidatorChain();
+    fn.isIn = () => createValidatorChain();
+    fn.isFloat = () => createValidatorChain();
+    fn.isISO8601 = () => createValidatorChain();
+    fn.isURL = () => createValidatorChain();
+    fn.matches = () => createValidatorChain();
+    fn.isString = () => createValidatorChain();
+    fn.notEmpty = () => createValidatorChain();
+    fn.toInt = () => createValidatorChain();
+    fn.toFloat = () => createValidatorChain();
+    fn.withMessage = () => createValidatorChain();
+    fn.custom = () => createValidatorChain();
     fn.run = vi.fn();
     return fn;
 }
@@ -42,9 +54,13 @@ vi.mock('../utils/password', () => ({
 vi.mock('../utils/usernameGenerator', () => ({
     generateUsername: vi.fn().mockResolvedValue('john.doe'),
 }));
+vi.mock('../utils/emailVerifier', () => ({
+    verifyEmailMx: vi.fn().mockResolvedValue(true),
+}));
 vi.mock('../services/emailService', () => ({
     sendVerificationEmail: vi.fn().mockResolvedValue(undefined),
     sendPasswordEmail: vi.fn().mockResolvedValue(undefined),
+    sendWelcomeEmail: vi.fn().mockResolvedValue(undefined),
 }));
 
 import { getTenantPrisma } from '../config/tenantPrisma';
