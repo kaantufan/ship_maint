@@ -193,18 +193,8 @@ export default function Layout() {
 
     return (
         <div className="min-h-[100dvh] overflow-x-hidden relative">
-            <video
-                autoPlay
-                loop
-                muted
-                playsInline
-                className="fixed inset-0 w-full h-full object-cover z-[-2] opacity-60 dark:opacity-35 transition-opacity duration-1000"
-            >
-                <source src="/background.mp4" type="video/mp4" />
-            </video>
-
-            {/* Deep gradient overlay to ensure text contrast over the video */}
-            <div className="fixed inset-0 z-[-1] bg-n-bg/72 dark:bg-n-bg/78 backdrop-blur-[2px] pointer-events-none transition-colors duration-500" />
+            {/* Solid theme background — no video/animation */}
+            <div className="fixed inset-0 z-[-1] bg-n-bg pointer-events-none transition-colors duration-500" />
 
             {/* ===== PWA: Offline banner ===== */}
             <OfflineBanner />
