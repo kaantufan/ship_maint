@@ -124,8 +124,7 @@ export default function NotificationBell() {
                 <div
                     className="absolute right-0 mt-2 w-[400px] max-h-[500px] rounded-xl overflow-hidden z-50 animate-slide-up flex flex-col"
                     style={{
-                        background: 'rgb(var(--n-panel) / 0.98)',
-                        backdropFilter: 'blur(20px)',
+                        background: 'rgb(var(--n-panel))',
                         boxShadow: 'var(--n-shadow-dropdown)',
                         border: '1px solid rgba(230,238,245,0.08)',
                     }}

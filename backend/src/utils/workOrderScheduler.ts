@@ -59,6 +59,19 @@ export async function generatePlannedWorkOrders() {
 
     let createdCount = 0;
 
+    // Pre-fetch all company admins in one batch to avoid N+1
+    const companyIds = [...new Set(partsNeedingWork.map(p => p.system.facility.companyId))];
+    const allAdmins = companyIds.length > 0 ? await prisma.user.findMany({
+        where: { companyId: { in: companyIds }, role: 'SYSTEM_ADMIN', isActive: true },
+        select: { id: true, companyId: true }
+    }) : [];
+    const adminsByCompany = new Map<string, string[]>();
+    for (const admin of allAdmins) {
+        const list = adminsByCompany.get(admin.companyId) || [];
+        list.push(admin.id);
+        adminsByCompany.set(admin.companyId, list);
+    }
+
     for (const part of partsNeedingWork) {
         if (!part.nextMaintenanceDate) continue;
 
@@ -75,6 +88,10 @@ export async function generatePlannedWorkOrders() {
         const facility = part.system.facility;
         const company = facility.company;
 
+        // Use pre-fetched admin from cache
+        const companyAdminIds = adminsByCompany.get(company.id) || [];
+        if (companyAdminIds.length === 0) continue;
+
         try {
             const workOrderNumber = await generateWorkOrderNumber(prisma, company.id);
 
@@ -82,18 +99,6 @@ export async function generatePlannedWorkOrders() {
             const assignedUserId = part.assignments.length > 0
                 ? part.assignments[0].user.id
                 : null;
-
-            // Find a system admin to be the creator
-            const admin = await prisma.user.findFirst({
-                where: {
-                    companyId: company.id,
-                    role: 'SYSTEM_ADMIN',
-                    isActive: true
-                },
-                select: { id: true }
-            });
-
-            if (!admin) continue;
 
             const priority = daysUntilDue < 0 ? 'CRITICAL'
                 : daysUntilDue <= 2 ? 'HIGH'
@@ -114,7 +119,7 @@ export async function generatePlannedWorkOrders() {
                     systemId: part.system.id,
                     partId: part.id,
                     assignedToId: assignedUserId,
-                    createdById: admin.id,
+                    createdById: companyAdminIds[0],
                     companyId: company.id
                 }
             });
@@ -139,17 +144,8 @@ export async function generatePlannedWorkOrders() {
                 );
             }
 
-            // Notify all admins
-            const companyAdmins = await prisma.user.findMany({
-                where: {
-                    companyId: company.id,
-                    role: 'SYSTEM_ADMIN',
-                    isActive: true
-                },
-                select: { id: true }
-            });
-
-            const adminIds = companyAdmins.map(a => a.id).filter(id => id !== assignedUserId);
+            // Notify all admins (from cache, no extra query)
+            const adminIds = companyAdminIds.filter(id => id !== assignedUserId);
             if (adminIds.length > 0) {
                 await createBulkNotifications(
                     adminIds,
@@ -181,31 +177,40 @@ export async function generatePlannedWorkOrders() {
         }
     });
 
-    for (const wo of overdueWorkOrders) {
-        if (wo.assignedTo) {
-            // Check if we already sent an overdue notification today
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
+    // Batch check: which overdue WOs already have today's notification
+    const assignedOverdue = overdueWorkOrders.filter(wo => wo.assignedTo);
+    if (assignedOverdue.length > 0) {
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
 
-            const existingNotif = await prisma.notification.findFirst({
-                where: {
-                    userId: wo.assignedTo.id,
-                    type: 'WORK_ORDER_OVERDUE',
-                    createdAt: { gte: today },
-                    metadata: { path: ['workOrderId'], equals: wo.id }
-                }
-            });
+        const existingNotifs = await prisma.notification.findMany({
+            where: {
+                type: 'WORK_ORDER_OVERDUE',
+                createdAt: { gte: today },
+                userId: { in: assignedOverdue.map(wo => wo.assignedTo!.id) }
+            },
+            select: { userId: true, metadata: true }
+        });
 
-            if (!existingNotif) {
-                await createNotification(
-                    wo.assignedTo.id,
-                    'WORK_ORDER_OVERDUE',
-                    'Work Order Overdue',
-                    `${wo.workOrderNumber} - ${wo.title}`,
-                    { workOrderId: wo.id, workOrderNumber: wo.workOrderNumber },
-                    wo.companyId
-                );
-            }
+        const alreadyNotified = new Set(
+            existingNotifs
+                .filter(n => n.metadata && typeof n.metadata === 'object' && 'workOrderId' in (n.metadata as any))
+                .map(n => `${n.userId}:${(n.metadata as any).workOrderId}`)
+        );
+
+        const notificationsToCreate = assignedOverdue
+            .filter(wo => !alreadyNotified.has(`${wo.assignedTo!.id}:${wo.id}`))
+            .map(wo => ({
+                userId: wo.assignedTo!.id,
+                type: 'WORK_ORDER_OVERDUE' as const,
+                title: 'Work Order Overdue',
+                message: `${wo.workOrderNumber} - ${wo.title}`,
+                metadata: { workOrderId: wo.id, workOrderNumber: wo.workOrderNumber },
+                companyId: wo.companyId
+            }));
+
+        if (notificationsToCreate.length > 0) {
+            await prisma.notification.createMany({ data: notificationsToCreate });
         }
     }
 

@@ -222,7 +222,7 @@ export default function Layout() {
                         exit={{ opacity: 0 }}
                         transition={{ duration: 0.22 }}
                         className="fixed inset-0 z-40 md:hidden"
-                        style={{ background: 'rgb(var(--n-bg-0) / 0.72)', backdropFilter: 'blur(4px)' }}
+                        style={{ background: 'rgb(var(--n-bg-0) / 0.80)' }}
                         onClick={() => setSidebarOpen(false)}
                     />
                 )}
@@ -232,7 +232,7 @@ export default function Layout() {
             <aside
                 className={`
                     fixed top-0 left-0 z-50 h-full flex flex-col
-                    bg-n-panel/70 dark:bg-n-panel/74 backdrop-blur-2xl
+                    bg-n-panel/95 dark:bg-n-panel/96
                     transition-[width,transform] duration-280 ease-cinematic
                     sidebar-border-r overflow-hidden
                     ${collapsed ? 'sidebar-collapsed' : 'sidebar-expanded'}

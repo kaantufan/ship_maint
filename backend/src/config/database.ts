@@ -12,7 +12,7 @@ const globalForPrisma = globalThis as unknown as {
 
 export const prisma = globalForPrisma.prisma ?? new PrismaClient({
     log: process.env.NODE_ENV === 'development'
-        ? ['query', 'error', 'warn']
+        ? ['error', 'warn']
         : ['error'],
     // Datasource URL is configured via env var (DATABASE_URL)
     // Connection pool size can be tuned via ?connection_limit=N in the URL

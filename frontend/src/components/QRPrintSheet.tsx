@@ -30,11 +30,12 @@ export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QR
     const activeFacilityId = selectedFacilityId || propFacilityId || '';
 
     // Get facilities for selector
-    const { data: facilities = [] } = useQuery({
+    const { data: facilitiesResponse } = useQuery({
         queryKey: queryKeys.facilities.all(),
-        queryFn: () => facilitiesAPI.getAll().then((r: any) => r.data || r),
+        queryFn: () => facilitiesAPI.getAll(),
         enabled: !propFacilityId,
     });
+    const facilities = facilitiesResponse?.data || [];
 
     // Get labels data
     const { data: labelsData, isLoading } = useQuery({

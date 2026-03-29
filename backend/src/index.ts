@@ -211,22 +211,24 @@ const startServer = async () => {
             }
         });
 
-        // Run initial checks on startup (fire-and-forget)
-        try {
-            await checkMaintenanceNotifications();
-        } catch (err) {
-            logger.warn('Notification check failed on startup', { error: err });
-        }
-
-        try {
-            await generatePlannedWorkOrders();
-        } catch (err) {
-            logger.warn('Work order generation failed on startup', { error: err });
-        }
-
         // Initialize pg-boss job queue for recurring background jobs
         // Replaces node-cron with persistent, reliable job scheduling
         await initJobQueue();
+
+        // Defer maintenance checks — run 30 seconds after startup so the server
+        // is responsive immediately and DB isn't hammered during boot
+        setTimeout(async () => {
+            try {
+                await checkMaintenanceNotifications();
+            } catch (err) {
+                logger.warn('Notification check failed on startup', { error: err });
+            }
+            try {
+                await generatePlannedWorkOrders();
+            } catch (err) {
+                logger.warn('Work order generation failed on startup', { error: err });
+            }
+        }, 30_000);
 
     } catch (error) {
         logger.error('Failed to start server', { error });

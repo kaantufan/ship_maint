@@ -1,5 +1,4 @@
 import { ReactNode } from 'react';
-import { motion } from 'framer-motion';
 
 export interface Column<T> {
     header: string | ReactNode;
@@ -52,20 +51,17 @@ export function CustomTable<T>({
                             </td>
                         </tr>
                     ) : (
-                        data.map((row, rowIndex) => (
-                            <motion.tr
+                        data.map((row) => (
+                            <tr
                                 key={keyExtractor(row)}
-                                initial={{ opacity: 0, y: 8 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{ duration: 0.4, delay: rowIndex * 0.05, ease: [0.25, 0.46, 0.45, 0.94] }}
                                 onClick={() => onRowClick?.(row)}
                                 className={`
-                                    group transition-all relative
+                                    group relative
                                     ${onRowClick ? 'cursor-pointer' : ''}
                                 `}
                             >
                                 {/* Hover background pill effect */}
-                                <td colSpan={columns.length} className="absolute inset-x-2 inset-y-[2px] z-[-1] pointer-events-none rounded-2xl bg-n-panel-alt/0 group-hover:bg-n-panel-alt/80 transition-colors duration-400" />
+                                <td colSpan={columns.length} className="absolute inset-x-2 inset-y-[2px] z-[-1] pointer-events-none rounded-2xl bg-n-panel-alt/0 group-hover:bg-n-panel-alt/80 transition-colors duration-200" />
 
                                 {columns.map((col, colIndex) => {
                                     const cellData = typeof col.accessor === 'function' ? col.accessor(row) : row[col.accessor] as ReactNode;
@@ -84,7 +80,7 @@ export function CustomTable<T>({
                                         </td>
                                     );
                                 })}
-                            </motion.tr>
+                            </tr>
                         ))
                     )}
                 </tbody>

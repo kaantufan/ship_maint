@@ -130,24 +130,17 @@ export default function WorkOrders() {
     // React Query: fetch facilities
     const { data: facilitiesData } = useQuery({
         queryKey: queryKeys.facilities.all(),
-        queryFn: async () => {
-            const res = await facilitiesAPI.getAll();
-            const list = res?.data ?? res;
-            return Array.isArray(list) ? list : [];
-        },
+        queryFn: () => facilitiesAPI.getAll(),
     });
-    const facilities = Array.isArray(facilitiesData) ? facilitiesData : [];
+    const facilities = facilitiesData?.data || [];
 
     // React Query: fetch personnel (admin only)
     const { data: personnelData } = useQuery({
         queryKey: queryKeys.personnel.all(),
-        queryFn: async () => {
-            const res = await personnelAPI.getAll();
-            return res.data || [];
-        },
+        queryFn: () => personnelAPI.getAll(),
         enabled: isAdmin(user),
     });
-    const personnel = personnelData || [];
+    const personnel = personnelData?.data || [];
 
     // Load systems when facility changes in form
     useEffect(() => {

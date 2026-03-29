@@ -32,7 +32,7 @@ export const FormInput = forwardRef<HTMLInputElement, FormInputProps>(
                         className={`
                             w-full bg-n-panel-alt/50 border border-n-border/50 text-n-text rounded-xl 
                             px-4 py-2.5 outline-none transition-all duration-300
-                            placeholder:text-n-muted/50 backdrop-blur-md
+                            placeholder:text-n-muted/50
                             focus:border-n-accent/50 focus:bg-n-panel-alt
                             ${error ? 'border-n-crit/50 focus:border-n-crit' : ''}
                             ${icon ? 'pl-10' : ''}

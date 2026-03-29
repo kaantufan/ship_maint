@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { dashboardAPI } from '../services/api';
@@ -56,16 +57,17 @@ export default function Dashboard() {
     const overdue = overdueData?.data || [];
     const activities = activityData?.data || [];
 
-    const calendarUpcoming = upcoming.map((item: any) => ({
+    const calendarUpcoming = useMemo(() => upcoming.map((item: any) => ({
         id: item.id, title: item.title || item.name, date: item.date,
         facility: item.facility, system: item.system, type: 'upcoming' as const,
         daysRemaining: item.daysRemaining,
-    }));
-    const calendarOverdue = overdue.map((item: any) => ({
+    })), [upcoming]);
+
+    const calendarOverdue = useMemo(() => overdue.map((item: any) => ({
         id: item.id, title: item.name, date: item.dueDate,
         facility: item.facility, system: item.system, type: 'overdue' as const,
         daysOverdue: item.daysOverdue,
-    }));
+    })), [overdue]);
 
     /* ── Columns for Critical Status Table ── */
     const criticalColumns: Column<any>[] = [
@@ -126,7 +128,7 @@ export default function Dashboard() {
         );
     }
 
-    const unhandledActivities = activities.filter((a: any) => a.status === 'PENDING' || a.status === 'REJECTED');
+    const unhandledActivities = useMemo(() => activities.filter((a: any) => a.status === 'PENDING' || a.status === 'REJECTED'), [activities]);
 
     return (
         <div className="space-y-8 animate-fade-in relative z-10">

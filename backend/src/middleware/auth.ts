@@ -4,6 +4,29 @@ import { config } from '../config';
 import { prisma } from '../config/database';
 import { UserRole } from '@prisma/client';
 
+// Short-lived user cache to avoid hitting DB on every single API call
+// Cache TTL: 60 seconds — user data refreshed once per minute max
+const userCache = new Map<string, { data: any; expiresAt: number }>();
+const USER_CACHE_TTL_MS = 60_000;
+
+function getCachedUser(userId: string) {
+    const entry = userCache.get(userId);
+    if (entry && entry.expiresAt > Date.now()) return entry.data;
+    if (entry) userCache.delete(userId);
+    return null;
+}
+
+function setCachedUser(userId: string, data: any) {
+    userCache.set(userId, { data, expiresAt: Date.now() + USER_CACHE_TTL_MS });
+    // Evict stale entries periodically (keep map from growing)
+    if (userCache.size > 200) {
+        const now = Date.now();
+        for (const [key, val] of userCache) {
+            if (val.expiresAt < now) userCache.delete(key);
+        }
+    }
+}
+
 // Extend Express Request type to include user and admin
 declare global {
     namespace Express {
@@ -78,28 +101,33 @@ export const authenticate = async (
             return;
         }
 
-        const user = await prisma.user.findUnique({
-            where: { id: decoded.userId },
-            select: {
-                id: true,
-                email: true,
-                name: true,
-                role: true,
-                rankId: true,
-                rank: {
-                    select: {
-                        id: true,
-                        name: true,
-                        level: true,
-                        canApprove: true,
-                        department: true,
-                        permissions: true
-                    }
-                },
-                companyId: true,
-                isActive: true
-            }
-        });
+        // Check in-memory cache first to avoid DB hit on every request
+        let user = getCachedUser(decoded.userId);
+        if (!user) {
+            user = await prisma.user.findUnique({
+                where: { id: decoded.userId },
+                select: {
+                    id: true,
+                    email: true,
+                    name: true,
+                    role: true,
+                    rankId: true,
+                    rank: {
+                        select: {
+                            id: true,
+                            name: true,
+                            level: true,
+                            canApprove: true,
+                            department: true,
+                            permissions: true
+                        }
+                    },
+                    companyId: true,
+                    isActive: true
+                }
+            });
+            if (user && user.isActive) setCachedUser(decoded.userId, user);
+        }
 
         if (!user || !user.isActive) {
             res.status(401).json({ success: false, error: 'User not found or inactive' });

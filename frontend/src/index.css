@@ -127,27 +127,26 @@ body {
         radial-gradient(1200px 640px at 84% -4%, rgb(var(--n-accent) / 0.12), transparent 65%),
         radial-gradient(900px 520px at 8% 0%, rgb(var(--n-accent-light) / 0.08), transparent 60%),
         linear-gradient(180deg, rgb(var(--n-bg-0)), rgb(var(--n-bg-1)) 60%, rgb(var(--n-bg-0)));
-    background-attachment: fixed;
+    /* background-attachment: fixed — removed, causes repaint on every scroll */
     color: rgb(var(--n-text-0));
     padding-top: env(safe-area-inset-top, 0px);
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);
 }
 
-/* Cinematic noise overlay globally */
+/* Noise overlay disabled — mix-blend-mode + fixed overlay causes constant repaints
 body::after {
     content: '';
     position: fixed;
     inset: 0;
     z-index: 9999;
-    /* So it covers the whole app softly */
     pointer-events: none;
     opacity: 0.028;
     mix-blend-mode: overlay;
-    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.7' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,...");
     background-repeat: repeat;
     background-size: 256px 256px;
-}
+} */
 
 @keyframes waveSlow {
     0% {
@@ -166,8 +165,7 @@ body::after {
     position: fixed;
     inset: -20px;
     z-index: -3;
-    /* behind main panels */
-    animation: waveSlow 40s infinite alternate ease-in-out;
+    /* animation removed — 40s transform animation causes constant GPU compositing */
     opacity: 0.15;
 }
 
@@ -293,14 +291,13 @@ select option {
 
     /* ── Surface Panel (Primary) ── */
     .card {
-        background-color: rgb(var(--n-panel) / 0.78);
+        background-color: rgb(var(--n-panel) / 0.92);
         border: 1px solid var(--n-stroke-soft);
         border-radius: 20px;
         box-shadow: var(--n-shadow-panel);
         padding: 1.25rem;
-        backdrop-filter: blur(16px) saturate(1.16);
-        -webkit-backdrop-filter: blur(16px) saturate(1.16);
-        transition: background-color 220ms ease, border-color 220ms ease, box-shadow 220ms ease, transform 220ms ease;
+        /* backdrop-filter removed — opacity bump compensates visually */
+        transition: background-color 220ms ease, border-color 220ms ease;
     }
 
     .dark .card {
@@ -326,18 +323,16 @@ select option {
 
     /* ── Glass Surface (header, sidebar) ── */
     .glass {
-        background-color: rgb(var(--n-bg-0) / 0.88);
+        background-color: rgb(var(--n-bg-0) / 0.95);
         border-bottom: 1px solid var(--n-stroke-soft);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
+        /* backdrop-filter removed — higher opacity compensates */
     }
 
     /* ── Header Glass (theme-aware) ── */
     .header-glass {
-        background: rgb(var(--n-bg-0) / 0.76);
+        background: rgb(var(--n-bg-0) / 0.94);
         border-bottom: 1px solid rgb(var(--n-border) / 0.26);
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
+        /* backdrop-filter removed — higher opacity compensates */
     }
 
     /* ── Sidebar border (theme-aware) ── */
@@ -347,47 +342,42 @@ select option {
 
     /* ── Glass Panel (modals, dropdowns) ── */
     .glass-panel {
-        background-color: rgb(var(--n-panel) / 0.97);
+        background-color: rgb(var(--n-panel) / 0.98);
         border: 1px solid var(--n-stroke-soft);
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
+        /* backdrop-filter removed for performance */
     }
 
     /* ── Glass Modal ── */
     .glass-modal {
-        background-color: rgb(var(--n-panel) / 0.98);
+        background-color: rgb(var(--n-panel));
         border: 1px solid var(--n-stroke-soft);
         border-radius: 16px;
-        backdrop-filter: blur(20px);
-        -webkit-backdrop-filter: blur(20px);
+        /* backdrop-filter removed — fully opaque panel */
         box-shadow: var(--n-shadow-elevated);
     }
 
-    /* ── Dropdown Glass — near-opaque, no bleed ── */
+    /* ── Dropdown Glass — fully opaque ── */
     .dropdown-glass {
-        background: rgb(var(--n-panel) / 0.98);
+        background: rgb(var(--n-panel));
         border: 1px solid var(--n-stroke-soft);
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
+        /* backdrop-filter removed */
     }
 
     /* ── Hint Glass (tooltip popovers) — opaque ── */
     .hint-glass {
-        background: rgb(var(--n-panel) / 0.98);
+        background: rgb(var(--n-panel));
         border: 1px solid var(--n-stroke-soft);
         border-radius: 12px;
         overflow: hidden;
-        backdrop-filter: blur(20px);
-        -webkit-backdrop-filter: blur(20px);
+        /* backdrop-filter removed */
         box-shadow: var(--n-shadow-dropdown);
     }
 
     /* ── Bottom Navigation Glass ── */
     .bottom-nav-glass {
-        background: rgb(var(--n-bg-0) / 0.94);
+        background: rgb(var(--n-bg-0) / 0.97);
         border-top: 1px solid var(--n-stroke-soft);
-        backdrop-filter: blur(20px);
-        -webkit-backdrop-filter: blur(20px);
+        /* backdrop-filter removed */
         box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.12);
     }
 
@@ -819,7 +809,7 @@ select option {
         radial-gradient(ellipse 55% 35% at 25% 25%, rgb(var(--n-accent)) 0%, transparent 65%),
         radial-gradient(ellipse 40% 55% at 75% 60%, rgb(var(--n-accent-light) / 0.8) 0%, transparent 60%),
         radial-gradient(ellipse 50% 30% at 50% 85%, rgb(var(--n-accent)) 0%, transparent 60%);
-    animation: sidebar-wave 28s ease-in-out infinite alternate;
+    /* animation removed — 28s infinite animation causes constant GPU compositing */
 }
 
 .sidebar-expanded .sidebar-wave-layer {

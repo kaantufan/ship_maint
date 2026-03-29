@@ -1,7 +1,6 @@
-import { ReactNode } from 'react';
-import { motion, HTMLMotionProps } from 'framer-motion';
+import { ReactNode, HTMLAttributes } from 'react';
 
-interface GlassCardProps extends HTMLMotionProps<'div'> {
+interface GlassCardProps extends HTMLAttributes<HTMLDivElement> {
     children: ReactNode;
     className?: string;
     interactive?: boolean;
@@ -25,15 +24,12 @@ export function GlassCard({
     if (warnAccent) classes += ' card-accent-warn';
 
     return (
-        <motion.div
+        <div
             className={`${classes} ${className}`}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: [0.25, 0.46, 0.45, 0.94] }}
             {...props}
         >
             {children}
-        </motion.div>
+        </div>
     );
 }
 
