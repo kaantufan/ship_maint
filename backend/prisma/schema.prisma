@@ -7,8 +7,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 // ============================================
@@ -33,7 +34,8 @@ model AdminUser {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  auditLogs AdminAuditLog[]
+  auditLogs    AdminAuditLog[]
+  godAuditLogs GodAuditLog[] @relation("GodAuditLogs")
 
   @@map("admin_users")
 }
@@ -101,6 +103,52 @@ model AdminAuditLog {
   @@map("admin_audit_logs")
 }
 
+// God-only audit log — şirketler tarafından görülemez
+model GodAuditLog {
+  id              String   @id @default(uuid())
+  action          String   // IMPERSONATE, VIEW_COMPANY, VIEW_ERRORS, VIEW_USER_SESSION, etc.
+  adminUserId     String
+  adminUser       AdminUser @relation("GodAuditLogs", fields: [adminUserId], references: [id])
+  targetCompanyId String?
+  targetUserId    String?
+  description     String
+  metadata        Json?    // { impersonatedAs: userId, duration: "12m", pagesVisited: [...] }
+  ipAddress       String?
+  userAgent       String?
+  sessionId       String?  // Impersonation session tracking
+  createdAt       DateTime @default(now())
+
+  @@index([adminUserId])
+  @@index([targetCompanyId])
+  @@index([createdAt])
+  @@map("god_audit_logs")
+}
+
+// Şirket bazlı hata izleme — sadece God görebilir
+model ErrorTrackingLog {
+  id          String   @id @default(uuid())
+  type        String   // LOGIN_FAILED, REGISTRATION_ERROR, API_ERROR, PERMISSION_DENIED, TOKEN_EXPIRED, etc.
+  severity    String   @default("info") // info, warning, error, critical
+  message     String
+  stackTrace  String?
+  endpoint    String?  // /api/auth/login
+  method      String?  // POST
+  statusCode  Int?     // 401, 403, 500
+  userId      String?  // Hangi kullanıcı hatayı aldı (varsa)
+  companyId   String?  // Hangi şirkette oldu
+  ipAddress   String?
+  userAgent   String?
+  metadata    Json?    // { attemptedEmail: "...", errorCode: "INVALID_PASSWORD", etc. }
+  createdAt   DateTime @default(now())
+
+  @@index([companyId])
+  @@index([type])
+  @@index([severity])
+  @@index([createdAt])
+  @@index([companyId, type, createdAt])
+  @@map("error_tracking_logs")
+}
+
 // ============================================
 // KULLANICI VE YETKİ SİSTEMİ
 // ============================================
@@ -127,8 +175,15 @@ model Rank {
   canApprove  Boolean    @default(false)
   department  Department @default(GENERAL)
   permissions String[]   @default([])
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+
+  // Hiyerarşik yetki delegasyonu alanları
+  canManagePersonnel   Boolean @default(false)   // Personel yönetim yetkisi
+  maxManageableLevel   Int?                       // Yönetebileceği max rank level (null = yönetemez)
+  canAssignPermissions Boolean @default(false)   // Yetki atama yetkisi
+  canCreateRanks       Boolean @default(false)   // Yeni rank oluşturabilir mi
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   companyId String
   company   Company @relation(fields: [companyId], references: [id])
@@ -216,6 +271,7 @@ model Company {
   apiKeys                ApiKey[]
   webhookSubscriptions   WebhookSubscription[]
   deviceSessions         DeviceSession[]
+  feedback               Feedback[]
 
   @@map("companies")
 }
@@ -290,6 +346,7 @@ model User {
   refreshTokens       RefreshToken[]
   runningHoursLogs    RunningHoursLog[]
   deviceSessions      DeviceSession[]
+  feedback            Feedback[]
 
   @@unique([email, companyId])
   @@unique([username, companyId])
@@ -1220,4 +1277,45 @@ model WebhookSubscription {
 
   @@index([companyId])
   @@map("webhook_subscriptions")
+}
+
+// ============================================
+// FEEDBACK — Kullanıcı geri bildirimleri
+// ============================================
+
+enum FeedbackType {
+  BUG
+  FEATURE_REQUEST
+  IMPROVEMENT
+  OTHER
+}
+
+enum FeedbackStatus {
+  NEW
+  REVIEWED
+  IN_PROGRESS
+  RESOLVED
+  DISMISSED
+}
+
+model Feedback {
+  id          String         @id @default(uuid())
+  type        FeedbackType
+  title       String
+  description String
+  status      FeedbackStatus @default(NEW)
+  adminNote   String?
+
+  userId    String
+  user      User    @relation(fields: [userId], references: [id])
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([companyId])
+  @@index([userId])
+  @@index([status])
+  @@map("feedback")
 }

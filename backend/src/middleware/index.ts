@@ -1,5 +1,6 @@
-export { authenticate, authenticateAdmin, authorize, checkFacilityAccess, checkPartAccess, hasPermission } from './auth';
+export { authenticate, authenticateAdmin, authorize, checkFacilityAccess, checkPartAccess, hasPermission, canManagePersonnelMiddleware } from './auth';
 export { errorHandler, notFoundHandler } from './errorHandler';
+export { errorTracker, trackError } from './errorTracker';
 export { resolveTenant } from './tenant';
 export { auditMiddleware, logActivity } from './audit';
 export { checkUserLimit, checkFacilityLimit, checkFeature, PLAN_LIMITS } from './planLimits';

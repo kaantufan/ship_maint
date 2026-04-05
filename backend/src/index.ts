@@ -11,7 +11,7 @@ import logger from './config/logger';
 import { initSentry, flushSentry } from './config/sentry';
 import { initJobQueue, stopJobQueue } from './services/jobQueue';
 import routes from './routes';
-import { errorHandler, notFoundHandler, resolveTenant, auditMiddleware, sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './middleware';
+import { errorHandler, errorTracker, notFoundHandler, resolveTenant, auditMiddleware, sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './middleware';
 import { normalizeErrorResponse } from './middleware/errorFormat';
 import { csrfTokenSetter, csrfProtection } from './middleware/csrf';
 import { checkMaintenanceNotifications } from './utils/notifications';
@@ -32,8 +32,40 @@ app.set('trust proxy', 1);
 // Security headers
 app.use(helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
-    contentSecurityPolicy: false // Caddy handles CSP
+    contentSecurityPolicy: {
+        directives: {
+            defaultSrc: ["'self'"],
+            scriptSrc: ["'self'"],
+            styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+            fontSrc: ["'self'", "https://fonts.gstatic.com"],
+            imgSrc: ["'self'", "data:", "https:"],
+            connectSrc: ["'self'", "https:"],
+            frameSrc: ["'none'"],
+            objectSrc: ["'none'"],
+            baseUri: ["'self'"],
+            formAction: ["'self'"],
+            upgradeInsecureRequests: [],
+        },
+    },
+    // Prevent clickjacking
+    frameguard: { action: 'deny' },
+    // Prevent MIME type sniffing
+    noSniff: true,
+    // Referrer policy — only send origin for cross-origin requests
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    // HSTS — force HTTPS for 1 year including subdomains
+    hsts: {
+        maxAge: 31536000,
+        includeSubDomains: true,
+        preload: true,
+    },
 }));
+
+// Permissions-Policy: disable dangerous browser features
+app.use((_req, res, next) => {
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+    next();
+});
 
 // Rate limiting — per-tenant key generator
 const tenantKeyGenerator = (req: express.Request): string => {
@@ -195,6 +227,7 @@ if (config.nodeEnv === 'production') {
 
 // Error handling
 app.use(notFoundHandler);
+app.use(errorTracker);
 app.use(errorHandler);
 
 // Start server

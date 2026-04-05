@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { facilityTypesAPI, ranksAPI, maintenanceTypesAPI, authAPI } from '../services/api';
+import { useSearchParams } from 'react-router-dom';
+import { facilityTypesAPI, ranksAPI, maintenanceTypesAPI, authAPI, feedbackAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin as checkIsAdmin } from '../store/authStore';
 import {
@@ -15,7 +16,13 @@ import {
     Languages,
     Palette,
     Zap,
-    Globe
+    Globe,
+    MessageSquare,
+    Bug,
+    Lightbulb,
+    TrendingUp,
+    HelpCircle,
+    Clock
 } from 'lucide-react';
 import HintButton from '../components/HintButton';
 import toast from 'react-hot-toast';
@@ -27,13 +34,20 @@ import BrandingSettings from '../components/BrandingSettings';
 import ApiIntegrationsSettings from '../components/ApiIntegrationsSettings';
 import LanguageSelector from '../components/LanguageSelector';
 
-type ActiveTab = 'facilityTypes' | 'ranks' | 'maintenanceTypes' | 'terminology' | 'branding' | 'apiIntegrations' | 'language';
+type ActiveTab = 'facilityTypes' | 'ranks' | 'maintenanceTypes' | 'terminology' | 'branding' | 'apiIntegrations' | 'language' | 'feedback';
 
 export default function SettingsPage() {
-    const [activeTab, setActiveTab] = useState<ActiveTab>('facilityTypes');
+    const [searchParams] = useSearchParams();
+    const initialTab = (searchParams.get('tab') as ActiveTab) || 'facilityTypes';
+    const [activeTab, setActiveTab] = useState<ActiveTab>(initialTab);
     const { t: i18t } = useTranslation();
     const { user } = useAuthStore();
     const isAdminUser = user && checkIsAdmin(user);
+
+    useEffect(() => {
+        const tab = searchParams.get('tab') as ActiveTab;
+        if (tab) setActiveTab(tab);
+    }, [searchParams]);
 
     const tabs = [
         { id: 'facilityTypes' as ActiveTab, label: i18t('settings.facilityTypes'), icon: Building2 },
@@ -43,6 +57,7 @@ export default function SettingsPage() {
         { id: 'language' as ActiveTab, label: i18t('settings.language'), icon: Globe },
         ...(isAdminUser ? [{ id: 'branding' as ActiveTab, label: i18t('settings.branding'), icon: Palette }] : []),
         ...(isAdminUser ? [{ id: 'apiIntegrations' as ActiveTab, label: i18t('settings.apiKeys'), icon: Zap }] : []),
+        ...(isAdminUser ? [{ id: 'feedback' as ActiveTab, label: 'Feedback', icon: MessageSquare }] : []),
     ];
 
     return (
@@ -81,6 +96,7 @@ export default function SettingsPage() {
             {activeTab === 'language' && <LanguageTab />}
             {activeTab === 'branding' && isAdminUser && <BrandingSettings />}
             {activeTab === 'apiIntegrations' && isAdminUser && <ApiIntegrationsSettings />}
+            {activeTab === 'feedback' && isAdminUser && <FeedbackTab />}
         </div>
     );
 }
@@ -199,6 +215,24 @@ function FacilityTypesTab() {
 }
 
 // ==========================================
+// RANK PERMISSIONS DEFINITION
+// ==========================================
+const RANK_PERMISSIONS = [
+    { id: 'WORK_ORDER_CREATE', label: 'Create Work Orders', description: 'Can create new work orders' },
+    { id: 'WORK_ORDER_MANAGE', label: 'Manage Work Orders', description: 'Can edit and delete work orders' },
+    { id: 'WORK_ORDER_APPROVE', label: 'Approve Work Orders', description: 'Can approve pending work orders' },
+    { id: 'MAINTENANCE_CREATE', label: 'Create Maintenance', description: 'Can create maintenance records' },
+    { id: 'MAINTENANCE_APPROVE', label: 'Approve Maintenance', description: 'Can approve maintenance records' },
+    { id: 'INVENTORY_MANAGE', label: 'Manage Inventory', description: 'Can add, edit, delete inventory items' },
+    { id: 'INVENTORY_VIEW', label: 'View Inventory', description: 'Can view inventory and stock levels' },
+    { id: 'FACILITY_MANAGE', label: 'Manage Facilities', description: 'Can create and edit facilities' },
+    { id: 'PERSONNEL_MANAGE', label: 'Manage Personnel', description: 'Can manage users and assignments' },
+    { id: 'REPORT_VIEW', label: 'View Reports', description: 'Can view reports and analytics' },
+    { id: 'REPORT_EXPORT', label: 'Export Reports', description: 'Can export data and reports' },
+    { id: 'SETTINGS_VIEW', label: 'View Settings', description: 'Can view system settings' },
+];
+
+// ==========================================
 // RANKS TAB
 // ==========================================
 function RanksTab() {
@@ -206,7 +240,13 @@ function RanksTab() {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editing, setEditing] = useState<any>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
-    const { register, handleSubmit, reset } = useForm<{ name: string; level: number; canApprove: boolean }>();
+    const [selectedPermissions, setSelectedPermissions] = useState<string[]>([]);
+    
+    const { register, handleSubmit, reset } = useForm<{ 
+        name: string; 
+        level: number; 
+        permissions: string[];
+    }>();
 
     const { data, isLoading } = useQuery({
         queryKey: queryKeys.ranks.all(),
@@ -214,7 +254,7 @@ function RanksTab() {
     });
 
     const createMutation = useMutation({
-        mutationFn: (d: { name: string; level: number; canApprove?: boolean }) => ranksAPI.create(d),
+        mutationFn: (d: { name: string; level: number; permissions?: string[] }) => ranksAPI.create(d),
         onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.ranks.all() }); toast.success('Added'); close(); },
         onError: (error: any) => toast.error(error.response?.data?.error || 'Could not add')
     });
@@ -232,16 +272,36 @@ function RanksTab() {
     });
 
     const open = (item?: any) => {
-        if (item) { setEditing(item); reset({ name: item.name, level: item.level, canApprove: item.canApprove }); }
-        else { setEditing(null); reset({ name: '', level: 1, canApprove: false }); }
+        if (item) { 
+            setEditing(item); 
+            reset({ name: item.name, level: item.level, permissions: item.permissions || [] }); 
+            setSelectedPermissions(item.permissions || []);
+        }
+        else { 
+            setEditing(null); 
+            reset({ name: '', level: 1, permissions: [] }); 
+            setSelectedPermissions([]);
+        }
         setIsModalOpen(true);
     };
-    const close = () => { setIsModalOpen(false); setEditing(null); reset(); };
+    const close = () => { setIsModalOpen(false); setEditing(null); setSelectedPermissions([]); reset(); };
 
-    const onSubmit = (d: { name: string; level: number; canApprove: boolean }) => {
-        const payload = { ...d, level: Number(d.level) };
+    const onSubmit = (d: { name: string; level: number; permissions: string[] }) => {
+        const payload = { 
+            name: d.name, 
+            level: Number(d.level),
+            permissions: selectedPermissions,
+        };
         if (editing) updateMutation.mutate({ id: editing.id, data: payload });
         else createMutation.mutate(payload);
+    };
+
+    const togglePermission = (permId: string) => {
+        setSelectedPermissions(prev => 
+            prev.includes(permId) 
+                ? prev.filter(p => p !== permId)
+                : [...prev, permId]
+        );
     };
 
     const items = (data?.data || []).sort((a: any, b: any) => a.level - b.level);
@@ -251,7 +311,7 @@ function RanksTab() {
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                     <p className="text-sm text-n-muted">{items.length} rank(s) defined</p>
-                    <HintButton hint="Define personnel ranks and authority levels. Ranks with 'Approval authority' enabled can approve maintenance records." />
+                    <HintButton hint="Define personnel ranks and authority levels. Select permissions by ticking checkboxes for each rank. Higher level ranks inherit permissions from lower levels." />
                 </div>
                 <button className="btn-primary btn-sm" onClick={() => open()}>
                     <Plus className="w-4 h-4 mr-1" /> New Rank
@@ -267,7 +327,7 @@ function RanksTab() {
                             <tr className="bg-n-panel-alt border-b border-n-border">
                                 <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">Name</th>
                                 <th className="text-center px-4 py-3 text-sm font-medium text-n-muted">Level</th>
-                                <th className="text-center px-4 py-3 text-sm font-medium text-n-muted">Approval Authority</th>
+                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">Permissions</th>
                                 <th className="text-right px-4 py-3 text-sm font-medium text-n-muted">Actions</th>
                             </tr>
                         </thead>
@@ -276,10 +336,24 @@ function RanksTab() {
                                 <tr key={item.id} className="hover:bg-n-panel-alt transition-colors duration-200 ease-maritime">
                                     <td className="px-4 py-3 font-medium text-n-text">{item.name}</td>
                                     <td className="px-4 py-3 text-center text-sm text-n-muted">{item.level}</td>
-                                    <td className="px-4 py-3 text-center">
-                                        <span className={`badge ${item.canApprove ? 'badge-success' : 'badge-danger'}`}>
-                                            {item.canApprove ? 'Yes' : 'No'}
-                                        </span>
+                                    <td className="px-4 py-3">
+                                        <div className="flex flex-wrap gap-1">
+                                            {(item.permissions || []).length > 0 ? (
+                                                (item.permissions || []).slice(0, 4).map((perm: string) => {
+                                                    const permDef = RANK_PERMISSIONS.find(p => p.id === perm);
+                                                    return (
+                                                        <span key={perm} className="badge badge-info text-[10px]">
+                                                            {permDef?.label || perm}
+                                                        </span>
+                                                    );
+                                                })
+                                            ) : (
+                                                <span className="text-xs text-n-muted">No permissions</span>
+                                            )}
+                                            {(item.permissions || []).length > 4 && (
+                                                <span className="text-xs text-n-muted">+{(item.permissions || []).length - 4} more</span>
+                                            )}
+                                        </div>
                                     </td>
                                     <td className="px-4 py-3">
                                         <div className="flex justify-end gap-2">
@@ -294,21 +368,58 @@ function RanksTab() {
                 </div>
             )}
 
-            <Modal isOpen={isModalOpen} onClose={close} title={editing ? 'Edit Rank' : 'New Rank'} size="sm">
+            <Modal isOpen={isModalOpen} onClose={close} title={editing ? 'Edit Rank' : 'New Rank'} size="lg">
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+                    <div className="grid grid-cols-2 gap-4">
+                        <div>
+                            <label className="label">Name *</label>
+                            <input {...register('name', { required: true })} className="input" placeholder="Chief Engineer" />
+                        </div>
+                        <div>
+                            <label className="label">Level *</label>
+                            <input type="number" {...register('level', { required: true, valueAsNumber: true })} className="input" min={1} max={100} />
+                            <p className="text-xs text-n-muted mt-1">Low number = high authority</p>
+                        </div>
+                    </div>
+                    
+                    {/* Permissions Grid */}
                     <div>
-                        <label className="label">Name *</label>
-                        <input {...register('name', { required: true })} className="input" placeholder="Chief Engineer" />
+                        <label className="label">Permissions</label>
+                        <p className="text-xs text-n-muted mb-3">Tick checkboxes to grant permissions to this rank</p>
+                        <div className="grid grid-cols-2 md:grid-cols-3 gap-3 max-h-72 overflow-y-auto p-3 bg-n-panel-alt/50 rounded-xl border border-n-border/50">
+                            {RANK_PERMISSIONS.map((perm) => {
+                                const isSelected = selectedPermissions.includes(perm.id);
+                                return (
+                                    <label 
+                                        key={perm.id} 
+                                        className={`flex items-start gap-2 p-3 rounded-lg cursor-pointer transition-all ${
+                                            isSelected 
+                                                ? 'bg-n-accent/10 border border-n-accent/30' 
+                                                : 'bg-n-panel border border-transparent hover:border-n-border/50'
+                                        }`}
+                                    >
+                                        <div className="flex items-center h-5">
+                                            <input
+                                                type="checkbox"
+                                                checked={isSelected}
+                                                onChange={() => togglePermission(perm.id)}
+                                                className="w-4 h-4 rounded border-n-border text-n-accent focus:ring-n-accent/25"
+                                            />
+                                        </div>
+                                        <div className="flex-1">
+                                            <p className={`text-sm font-medium ${isSelected ? 'text-n-accent' : 'text-n-text'}`}>
+                                                {perm.label}
+                                            </p>
+                                            <p className="text-[10px] text-n-muted leading-tight mt-0.5">
+                                                {perm.description}
+                                            </p>
+                                        </div>
+                                    </label>
+                                );
+                            })}
+                        </div>
                     </div>
-                    <div>
-                        <label className="label">Level *</label>
-                        <input type="number" {...register('level', { required: true, valueAsNumber: true })} className="input" min={1} max={100} />
-                        <p className="text-xs text-n-muted mt-1">Low number = high authority</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <input type="checkbox" {...register('canApprove')} id="canApprove" className="rounded" />
-                        <label htmlFor="canApprove" className="text-sm text-n-text-sub">Can approve maintenance records</label>
-                    </div>
+
                     <div className="flex justify-end gap-3 pt-2">
                         <button type="button" onClick={close} className="btn-secondary">Cancel</button>
                         <button type="submit" className="btn-primary">{editing ? 'Update' : 'Add'}</button>
@@ -551,6 +662,286 @@ function LanguageTab() {
                 <label className="label mb-3">{t('settings.language')}</label>
                 <LanguageSelector />
             </div>
+        </div>
+    );
+}
+
+// ==========================================
+// FEEDBACK TAB (Admin only)
+// ==========================================
+
+const typeIcons: Record<string, any> = {
+    BUG: Bug,
+    FEATURE_REQUEST: Lightbulb,
+    IMPROVEMENT: TrendingUp,
+    OTHER: HelpCircle,
+};
+
+const typeLabels: Record<string, string> = {
+    BUG: 'Bug',
+    FEATURE_REQUEST: 'Feature',
+    IMPROVEMENT: 'Improvement',
+    OTHER: 'Other',
+};
+
+const typeColors: Record<string, string> = {
+    BUG: 'var(--n-crit)',
+    FEATURE_REQUEST: 'var(--n-warn)',
+    IMPROVEMENT: 'var(--n-ok)',
+    OTHER: 'var(--n-muted)',
+};
+
+const statusLabels: Record<string, string> = {
+    NEW: 'New',
+    REVIEWED: 'Reviewed',
+    IN_PROGRESS: 'In Progress',
+    RESOLVED: 'Resolved',
+    DISMISSED: 'Dismissed',
+};
+
+const statusColors: Record<string, string> = {
+    NEW: 'var(--n-accent)',
+    REVIEWED: 'var(--n-warn)',
+    IN_PROGRESS: 'var(--n-info)',
+    RESOLVED: 'var(--n-ok)',
+    DISMISSED: 'var(--n-muted)',
+};
+
+function FeedbackTab() {
+    const queryClient = useQueryClient();
+    const [filterStatus, setFilterStatus] = useState<string>('');
+    const [filterType, setFilterType] = useState<string>('');
+    const [selectedFeedback, setSelectedFeedback] = useState<any>(null);
+    const [adminNote, setAdminNote] = useState('');
+
+    const { data: feedbackData, isLoading } = useQuery({
+        queryKey: ['feedback', filterStatus, filterType],
+        queryFn: () => feedbackAPI.list({
+            ...(filterStatus ? { status: filterStatus } : {}),
+            ...(filterType ? { type: filterType } : {}),
+            limit: 50,
+        }),
+    });
+
+    const { data: statsData } = useQuery({
+        queryKey: ['feedback-stats'],
+        queryFn: () => feedbackAPI.stats(),
+    });
+
+    const updateMutation = useMutation({
+        mutationFn: ({ id, updates }: { id: string; updates: { status?: string; adminNote?: string } }) =>
+            feedbackAPI.update(id, updates),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['feedback'] });
+            queryClient.invalidateQueries({ queryKey: ['feedback-stats'] });
+            toast.success('Feedback updated');
+            setSelectedFeedback(null);
+        },
+        onError: () => toast.error('Failed to update'),
+    });
+
+    const deleteMutation = useMutation({
+        mutationFn: (id: string) => feedbackAPI.delete(id),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['feedback'] });
+            queryClient.invalidateQueries({ queryKey: ['feedback-stats'] });
+            toast.success('Feedback deleted');
+            setSelectedFeedback(null);
+        },
+        onError: () => toast.error('Failed to delete'),
+    });
+
+    const stats = statsData?.data;
+    const feedbackList = feedbackData?.data || [];
+
+    return (
+        <div className="space-y-5">
+            {/* Stats cards */}
+            {stats && (
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                    {['NEW', 'REVIEWED', 'IN_PROGRESS', 'RESOLVED', 'DISMISSED'].map(status => (
+                        <button
+                            key={status}
+                            onClick={() => setFilterStatus(filterStatus === status ? '' : status)}
+                            className={`card p-3 text-center transition-all duration-200 ${
+                                filterStatus === status ? 'ring-2 ring-[rgb(var(--n-accent))]' : ''
+                            }`}
+                        >
+                            <p className="text-2xl font-bold text-n-text">{stats.byStatus?.[status] || 0}</p>
+                            <p className="text-xs text-n-muted mt-0.5">{statusLabels[status]}</p>
+                        </button>
+                    ))}
+                </div>
+            )}
+
+            {/* Filters */}
+            <div className="flex gap-2 flex-wrap">
+                <select
+                    value={filterType}
+                    onChange={(e) => setFilterType(e.target.value)}
+                    className="input text-sm w-auto"
+                >
+                    <option value="">All Types</option>
+                    <option value="BUG">Bug</option>
+                    <option value="FEATURE_REQUEST">Feature Request</option>
+                    <option value="IMPROVEMENT">Improvement</option>
+                    <option value="OTHER">Other</option>
+                </select>
+                {(filterStatus || filterType) && (
+                    <button
+                        onClick={() => { setFilterStatus(''); setFilterType(''); }}
+                        className="text-xs text-n-accent hover:text-n-accent-light font-medium px-3 py-2"
+                    >
+                        Clear filters
+                    </button>
+                )}
+            </div>
+
+            {/* Feedback list */}
+            {isLoading ? (
+                <div className="flex justify-center py-12">
+                    <Loader2 className="w-6 h-6 animate-spin text-n-muted" />
+                </div>
+            ) : feedbackList.length === 0 ? (
+                <div className="card p-12 text-center">
+                    <MessageSquare size={40} className="mx-auto text-n-muted mb-3" />
+                    <p className="text-n-muted text-sm">No feedback yet</p>
+                </div>
+            ) : (
+                <div className="space-y-2">
+                    {feedbackList.map((fb: any) => {
+                        const TypeIcon = typeIcons[fb.type] || HelpCircle;
+                        return (
+                            <div
+                                key={fb.id}
+                                onClick={() => {
+                                    setSelectedFeedback(fb);
+                                    setAdminNote(fb.adminNote || '');
+                                }}
+                                className="card p-4 cursor-pointer hover:ring-1 hover:ring-[rgb(var(--n-accent)/0.3)] transition-all duration-200"
+                            >
+                                <div className="flex items-start gap-3">
+                                    <div
+                                        className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5"
+                                        style={{ background: `rgb(${typeColors[fb.type]} / 0.12)` }}
+                                    >
+                                        <TypeIcon size={18} style={{ color: `rgb(${typeColors[fb.type]})` }} />
+                                    </div>
+                                    <div className="flex-1 min-w-0">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <h4 className="text-sm font-semibold text-n-text truncate">{fb.title}</h4>
+                                            <span
+                                                className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
+                                                style={{
+                                                    background: `rgb(${statusColors[fb.status]} / 0.12)`,
+                                                    color: `rgb(${statusColors[fb.status]})`,
+                                                }}
+                                            >
+                                                {statusLabels[fb.status]}
+                                            </span>
+                                        </div>
+                                        <p className="text-xs text-n-muted mt-1 line-clamp-2">{fb.description}</p>
+                                        <div className="flex items-center gap-3 mt-2 text-[11px] text-n-muted">
+                                            <span>{fb.user?.name}</span>
+                                            <span className="flex items-center gap-1">
+                                                <Clock size={11} />
+                                                {new Date(fb.createdAt).toLocaleDateString()}
+                                            </span>
+                                            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium"
+                                                style={{ background: `rgb(${typeColors[fb.type]} / 0.1)`, color: `rgb(${typeColors[fb.type]})` }}>
+                                                {typeLabels[fb.type]}
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            )}
+
+            {/* Detail modal */}
+            {selectedFeedback && (
+                <Modal isOpen={!!selectedFeedback} onClose={() => setSelectedFeedback(null)} title="Feedback Detail">
+                    <div className="space-y-4">
+                        <div>
+                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">Type</p>
+                            <span className="text-sm font-medium text-n-text">{typeLabels[selectedFeedback.type]}</span>
+                        </div>
+                        <div>
+                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">Title</p>
+                            <p className="text-sm font-semibold text-n-text">{selectedFeedback.title}</p>
+                        </div>
+                        <div>
+                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">Description</p>
+                            <p className="text-sm text-n-text-sub whitespace-pre-wrap">{selectedFeedback.description}</p>
+                        </div>
+                        <div>
+                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">From</p>
+                            <p className="text-sm text-n-text">{selectedFeedback.user?.name} ({selectedFeedback.user?.email})</p>
+                        </div>
+                        <div>
+                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">Date</p>
+                            <p className="text-sm text-n-text">{new Date(selectedFeedback.createdAt).toLocaleString()}</p>
+                        </div>
+
+                        {/* Status update */}
+                        <div>
+                            <label className="label">Status</label>
+                            <select
+                                value={selectedFeedback.status}
+                                onChange={(e) => {
+                                    updateMutation.mutate({
+                                        id: selectedFeedback.id,
+                                        updates: { status: e.target.value },
+                                    });
+                                }}
+                                className="input text-sm"
+                            >
+                                {Object.entries(statusLabels).map(([val, label]) => (
+                                    <option key={val} value={val}>{label}</option>
+                                ))}
+                            </select>
+                        </div>
+
+                        {/* Admin note */}
+                        <div>
+                            <label className="label">Admin Note</label>
+                            <textarea
+                                value={adminNote}
+                                onChange={(e) => setAdminNote(e.target.value)}
+                                rows={3}
+                                className="input text-sm resize-none"
+                                placeholder="Add an internal note..."
+                            />
+                            <button
+                                onClick={() => updateMutation.mutate({
+                                    id: selectedFeedback.id,
+                                    updates: { adminNote },
+                                })}
+                                disabled={updateMutation.isPending}
+                                className="btn-accent text-xs px-4 py-2 mt-2"
+                            >
+                                {updateMutation.isPending ? 'Saving...' : 'Save Note'}
+                            </button>
+                        </div>
+
+                        {/* Delete */}
+                        <div className="pt-3 border-t border-n-border">
+                            <button
+                                onClick={() => {
+                                    if (confirm('Delete this feedback?')) {
+                                        deleteMutation.mutate(selectedFeedback.id);
+                                    }
+                                }}
+                                className="text-xs text-n-crit hover:text-n-crit/80 font-medium"
+                            >
+                                Delete Feedback
+                            </button>
+                        </div>
+                    </div>
+                </Modal>
+            )}
         </div>
     );
 }

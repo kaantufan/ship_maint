@@ -16,6 +16,11 @@ function getCachedUser(userId: string) {
     return null;
 }
 
+/** @internal Exposed for testing only — clears the in-memory user cache */
+export function _clearUserCacheForTesting(): void {
+    userCache.clear();
+}
+
 function setCachedUser(userId: string, data: any) {
     userCache.set(userId, { data, expiresAt: Date.now() + USER_CACHE_TTL_MS });
     // Evict stale entries periodically (keep map from growing)
@@ -44,6 +49,10 @@ declare global {
                     canApprove: boolean;
                     department: string;
                     permissions: string[];
+                    canManagePersonnel: boolean;
+                    maxManageableLevel: number | null;
+                    canAssignPermissions: boolean;
+                    canCreateRanks: boolean;
                 } | null;
                 companyId: string;
             };
@@ -53,6 +62,8 @@ declare global {
                 name: string;
                 role: string;
             };
+            isGodSession?: boolean;
+            godAdminId?: string;
         }
     }
 }
@@ -63,6 +74,8 @@ interface JwtPayload {
     role: UserRole;
     companyId: string;
     type?: 'user' | 'admin' | 'impersonation';
+    godAdminId?: string;
+    isGodSession?: boolean;
 }
 
 interface AdminJwtPayload {
@@ -101,6 +114,12 @@ export const authenticate = async (
             return;
         }
 
+        // Detect god (impersonation) sessions
+        if (decoded.type === 'impersonation' && decoded.isGodSession) {
+            req.isGodSession = true;
+            req.godAdminId = decoded.godAdminId;
+        }
+
         // Check in-memory cache first to avoid DB hit on every request
         let user = getCachedUser(decoded.userId);
         if (!user) {
@@ -119,7 +138,11 @@ export const authenticate = async (
                             level: true,
                             canApprove: true,
                             department: true,
-                            permissions: true
+                            permissions: true,
+                            canManagePersonnel: true,
+                            maxManageableLevel: true,
+                            canAssignPermissions: true,
+                            canCreateRanks: true
                         }
                     },
                     companyId: true,
@@ -135,11 +158,11 @@ export const authenticate = async (
         }
 
         // CRITICAL: Tenant-Token Cross-Validation
-        // If tenant was resolved from subdomain/domain, verify the user belongs to that tenant
-        if (req.tenantId && user.companyId !== req.tenantId) {
-            res.status(403).json({ 
-                success: false, 
-                error: 'Access denied: token does not match this domain' 
+        // God sessions bypass tenant-token cross-validation (they impersonate across tenants)
+        if (!req.isGodSession && req.tenantId && user.companyId !== req.tenantId) {
+            res.status(403).json({
+                success: false,
+                error: 'Access denied: token does not match this domain'
             });
             return;
         }
@@ -273,6 +296,30 @@ export const hasPermission = (...requiredPermissions: string[]) => {
 
         next();
     };
+};
+
+// Personnel management authorization — SYSTEM_ADMIN or rank with canManagePersonnel
+export const canManagePersonnelMiddleware = (
+    req: Request, res: Response, next: NextFunction
+): void => {
+    if (!req.user) {
+        res.status(401).json({ success: false, error: 'Not authenticated' });
+        return;
+    }
+
+    // SYSTEM_ADMIN always passes
+    if (req.user.role === UserRole.SYSTEM_ADMIN) {
+        next();
+        return;
+    }
+
+    // PERSONNEL — rank check
+    if (req.user.role === UserRole.PERSONNEL && req.user.rank?.canManagePersonnel) {
+        next();
+        return;
+    }
+
+    res.status(403).json({ success: false, error: 'Insufficient permissions' });
 };
 
 // Check facility access middleware

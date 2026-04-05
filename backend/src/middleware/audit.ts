@@ -58,6 +58,7 @@ export const auditMiddleware = (
     next: NextFunction
 ): void => {
     // Only log after response is sent, and only for mutating methods
+    // God sessions are also logged with isGodSession flag for full audit trail
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
         const originalSend = res.json.bind(res);
 
@@ -77,7 +78,12 @@ export const auditMiddleware = (
                         req.baseUrl + req.path,
                         req.params.id || null,
                         `${req.method} ${req.originalUrl}`,
-                        { statusCode: res.statusCode, ip: clientIp },
+                        {
+                            statusCode: res.statusCode,
+                            ip: clientIp,
+                            isGodSession: req.isGodSession || false,
+                            godAdminId: req.godAdminId || undefined
+                        },
                         req.user!.companyId,
                         clientIp
                     ).catch(() => { /* swallow */ });

@@ -169,6 +169,11 @@ export interface Rank extends BaseEntity {
   canApprove: boolean;
   department: Department;
   permissions: string[];
+  // Hiyerarşik yetki delegasyonu
+  canManagePersonnel: boolean;
+  maxManageableLevel: number | null;
+  canAssignPermissions: boolean;
+  canCreateRanks: boolean;
   companyId: string;
 }
 
@@ -461,6 +466,22 @@ export const PERMISSIONS = {
   PERSONNEL_MANAGE: 'PERSONNEL_MANAGE',
   RUNNING_HOURS_UPDATE: 'RUNNING_HOURS_UPDATE',
   BOM_MANAGE: 'BOM_MANAGE',
+
+  // Personel Yönetim İzinleri
+  PERSONNEL_VIEW: 'PERSONNEL_VIEW',
+  PERSONNEL_CREATE: 'PERSONNEL_CREATE',
+  PERSONNEL_UPDATE: 'PERSONNEL_UPDATE',
+  PERSONNEL_DEACTIVATE: 'PERSONNEL_DEACTIVATE',
+  PERSONNEL_RESET_PASSWORD: 'PERSONNEL_RESET_PASSWORD',
+
+  // Rank Yönetim İzinleri
+  RANK_VIEW: 'RANK_VIEW',
+  RANK_CREATE: 'RANK_CREATE',
+  RANK_UPDATE: 'RANK_UPDATE',
+  RANK_DELETE: 'RANK_DELETE',
+
+  // Facility Atama İzinleri
+  ASSIGNMENT_MANAGE: 'ASSIGNMENT_MANAGE',
 } as const;
 
 export type Permission = typeof PERMISSIONS[keyof typeof PERMISSIONS];

@@ -1,7 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { useEffect } from 'react';
-import { useAuthStore, isAdmin } from './store/authStore';
+import { useAuthStore, isAdmin, canManagePersonnel } from './store/authStore';
 import { useNetworkStore } from './store/networkStore';
 import ErrorBoundary from './components/ErrorBoundary';
 
@@ -80,6 +80,17 @@ function AdminRoute({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
 }
 
+// Personnel Manager Route — SYSTEM_ADMIN or rank with canManagePersonnel
+function PersonnelManagerRoute({ children }: { children: React.ReactNode }) {
+    const user = useAuthStore((state) => state.user);
+
+    if (!canManagePersonnel(user)) {
+        return <Navigate to="/" replace />;
+    }
+
+    return <>{children}</>;
+}
+
 function AnimatedRoutes() {
     const location = useLocation();
 
@@ -112,7 +123,7 @@ function AnimatedRoutes() {
                 <Route path="inventory" element={<AnimatedPage><Inventory /></AnimatedPage>} />
                 <Route path="suppliers" element={<AnimatedPage><Suppliers /></AnimatedPage>} />
                 <Route path="manuals" element={<AnimatedPage><Manuals /></AnimatedPage>} />
-                <Route path="personnel" element={<AdminRoute><AnimatedPage><Personnel /></AnimatedPage></AdminRoute>} />
+                <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
                 <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
                 <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
                 <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />

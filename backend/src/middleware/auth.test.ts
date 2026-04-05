@@ -21,11 +21,12 @@ vi.mock('../config/database', () => ({
 }));
 
 // Now import the module under test
-import { authenticate, authenticateAdmin, authorize, hasPermission } from './auth';
+import { authenticate, authenticateAdmin, authorize, hasPermission, _clearUserCacheForTesting } from './auth';
 
 describe('authenticate middleware', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        _clearUserCacheForTesting();
     });
 
     it('returns 401 when no token provided', async () => {
@@ -308,6 +309,10 @@ describe('hasPermission middleware', () => {
                     id: 'r1', name: 'Tech', level: 2, canApprove: false,
                     department: 'Maintenance',
                     permissions: ['MAINTENANCE_VIEW'],
+                    canManagePersonnel: false,
+                    maxManageableLevel: null,
+                    canAssignPermissions: false,
+                    canCreateRanks: false,
                 },
             }),
         });
@@ -327,6 +332,10 @@ describe('hasPermission middleware', () => {
                     id: 'r1', name: 'Tech', level: 2, canApprove: false,
                     department: 'Maintenance',
                     permissions: ['MAINTENANCE_VIEW'],
+                    canManagePersonnel: false,
+                    maxManageableLevel: null,
+                    canAssignPermissions: false,
+                    canCreateRanks: false,
                 },
             }),
         });

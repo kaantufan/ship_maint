@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { facilitiesAPI, facilityTypesAPI } from '../services/api';
+import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
@@ -13,6 +13,15 @@ import {
     Loader2,
     Settings,
     ChevronRight,
+    Ship,
+    Factory,
+    Anchor,
+    Building,
+    Warehouse,
+    Waves,
+    Zap,
+    Wrench,
+    Check,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
@@ -21,12 +30,29 @@ import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import CountrySelect from '../components/CountrySelect';
 import { useForm } from 'react-hook-form';
+import { cn } from '../lib/utils';
+
+// ==========================================
+// FACILITY CATEGORIES - Predefined List (8-10 categories)
+// ==========================================
+const FACILITY_CATEGORIES = [
+    { id: 'container-vessel', name: 'Container Vessel', icon: Ship },
+    { id: 'bulk-carrier', name: 'Bulk Carrier', icon: Warehouse },
+    { id: 'tanker', name: 'Tanker / Oil Tanker', icon: Waves },
+    { id: 'lng-carrier', name: 'LNG / LPG Carrier', icon: Zap },
+    { id: 'passenger-ship', name: 'Passenger / Cruise Ship', icon: Building },
+    { id: 'offshore', name: 'Offshore Platform / Rig', icon: Factory },
+    { id: 'tugboat', name: 'Tugboat / Support Vessel', icon: Anchor },
+    { id: 'fishing', name: 'Fishing Vessel', icon: Ship },
+    { id: 'shipyard', name: 'Shipyard / Dry Dock', icon: Wrench },
+    { id: 'other', name: 'Other / Unspecified', icon: Building2 },
+];
 
 interface FacilityForm {
     name: string;
     identifier?: string;
     flag?: string;
-    facilityTypeId?: string;
+    categoryId?: string;
 }
 
 export default function Facilities() {
@@ -41,15 +67,11 @@ export default function Facilities() {
 
     const { register, handleSubmit, reset, setValue, watch, formState: { errors } } = useForm<FacilityForm>();
     const flagValue = watch('flag') || '';
+    const categoryId = watch('categoryId') || '';
 
     const { data, isLoading, isError } = useQuery({
         queryKey: queryKeys.facilities.all(),
         queryFn: () => facilitiesAPI.getAll()
-    });
-
-    const { data: facilityTypes } = useQuery({
-        queryKey: queryKeys.facilities.types(),
-        queryFn: () => facilityTypesAPI.getAll()
     });
 
     const createMutation = useMutation({
@@ -95,11 +117,11 @@ export default function Facilities() {
                 name: facility.name,
                 identifier: facility.identifier || '',
                 flag: facility.flag || '',
-                facilityTypeId: facility.facilityTypeId || ''
+                categoryId: facility.categoryId || ''
             });
         } else {
             setEditingFacility(null);
-            reset({ name: '', identifier: '', flag: '', facilityTypeId: '' });
+            reset({ name: '', identifier: '', flag: '', categoryId: '' });
         }
         setIsModalOpen(true);
     };
@@ -111,18 +133,28 @@ export default function Facilities() {
     };
 
     const onSubmit = (formData: FacilityForm) => {
-        // Clean empty strings to undefined so backend receives null/absent instead of ""
         const cleaned: FacilityForm = {
             name: formData.name,
             identifier: formData.identifier?.trim() || undefined,
             flag: formData.flag?.trim() || undefined,
-            facilityTypeId: formData.facilityTypeId || undefined,
+            categoryId: formData.categoryId || undefined,
         };
         if (editingFacility) {
             updateMutation.mutate({ id: editingFacility.id, data: cleaned });
         } else {
             createMutation.mutate(cleaned);
         }
+    };
+
+    const getCategoryName = (categoryId: string | undefined) => {
+        if (!categoryId) return 'General';
+        const category = FACILITY_CATEGORIES.find(c => c.id === categoryId);
+        return category?.name || 'General';
+    };
+
+    const getCategoryIcon = (categoryId: string | undefined) => {
+        const category = FACILITY_CATEGORIES.find(c => c.id === categoryId);
+        return category?.icon || Building2;
     };
 
     if (isLoading) {
@@ -151,7 +183,6 @@ export default function Facilities() {
     }
 
     const facilities = data?.data || [];
-    const types = facilityTypes?.data || [];
 
     return (
         <div className="space-y-6">
@@ -189,113 +220,114 @@ export default function Facilities() {
                 </div>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {facilities.map((facility: any, i: number) => (
-                        <motion.div
-                            key={facility.id}
-                            initial={{ opacity: 0, y: 12 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            transition={{ delay: i * 0.05 }}
-                            className="group relative rounded-xl overflow-hidden cursor-default transition-all duration-220"
-                            style={{
-                                background: 'rgb(var(--n-panel))',
-                                border: '1px solid var(--n-stroke-soft)',
-                                boxShadow: 'var(--n-shadow-panel)',
-                            }}
-                            onMouseEnter={e => {
-                                const el = e.currentTarget as HTMLDivElement;
-                                el.style.transform = 'translateY(-2px)';
-                                el.style.boxShadow = '0 8px 32px rgba(28,111,212,0.12), 0 4px 12px rgba(0,0,0,0.4)';
-                            }}
-                            onMouseLeave={e => {
-                                const el = e.currentTarget as HTMLDivElement;
-                                el.style.transform = 'translateY(0)';
-                                el.style.boxShadow = 'var(--n-shadow-panel)';
-                            }}
-                        >
-                            {/* Subtle radial gradient top corner */}
-                            <div className="absolute top-0 right-0 w-32 h-20 pointer-events-none"
-                                 style={{ background: 'radial-gradient(ellipse at 100% 0%, rgba(28,111,212,0.07) 0%, transparent 70%)' }} />
+                    {facilities.map((facility: any, i: number) => {
+                        const CategoryIcon = getCategoryIcon(facility.categoryId);
+                        return (
+                            <motion.div
+                                key={facility.id}
+                                initial={{ opacity: 0, y: 12 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                transition={{ delay: i * 0.05 }}
+                                className="group relative rounded-xl overflow-hidden cursor-default transition-all duration-220"
+                                style={{
+                                    background: 'rgb(var(--n-panel))',
+                                    border: '1px solid var(--n-stroke-soft)',
+                                    boxShadow: 'var(--n-shadow-panel)',
+                                }}
+                                onMouseEnter={e => {
+                                    const el = e.currentTarget as HTMLDivElement;
+                                    el.style.transform = 'translateY(-2px)';
+                                    el.style.boxShadow = '0 8px 32px rgba(28,111,212,0.12), 0 4px 12px rgba(0,0,0,0.4)';
+                                }}
+                                onMouseLeave={e => {
+                                    const el = e.currentTarget as HTMLDivElement;
+                                    el.style.transform = 'translateY(0)';
+                                    el.style.boxShadow = 'var(--n-shadow-panel)';
+                                }}
+                            >
+                                <div className="absolute top-0 right-0 w-32 h-20 pointer-events-none"
+                                     style={{ background: 'radial-gradient(ellipse at 100% 0%, rgba(28,111,212,0.07) 0%, transparent 70%)' }} />
 
-                            <div className="p-5">
-                                <div className="flex items-start justify-between">
-                                    <div className="flex items-center gap-3">
-                                        <div className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0"
-                                             style={{ background: 'rgba(28,111,212,0.12)', border: '1px solid rgba(28,111,212,0.18)' }}>
-                                            <Building2 size={20} className="text-n-accent" />
+                                <div className="p-5">
+                                    <div className="flex items-start justify-between">
+                                        <div className="flex items-center gap-3">
+                                            <div className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0"
+                                                 style={{ background: 'rgba(28,111,212,0.12)', border: '1px solid rgba(28,111,212,0.18)' }}>
+                                                <CategoryIcon size={20} className="text-n-accent" />
+                                            </div>
+                                            <div>
+                                                <h3 className="font-semibold text-n-text text-sm tracking-tight">
+                                                    {facility.name}
+                                                </h3>
+                                                <p className="text-xs text-n-muted mt-0.5">
+                                                    {getCategoryName(facility.categoryId)}
+                                                    {facility.identifier && ` · ${facility.identifier}`}
+                                                    {facility.flag && ` · ${facility.flag}`}
+                                                </p>
+                                            </div>
                                         </div>
-                                        <div>
-                                            <h3 className="font-semibold text-n-text text-sm tracking-tight">
-                                                {facility.name}
-                                            </h3>
-                                            <p className="text-xs text-n-muted mt-0.5">
-                                                {facility.facilityType?.name || 'General'}
-                                                {facility.identifier && ` · ${facility.identifier}`}
-                                                {facility.flag && ` · ${facility.flag}`}
-                                            </p>
+                                        {canManage && (
+                                            <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+                                                <button
+                                                    onClick={(e) => { e.stopPropagation(); openModal(facility); }}
+                                                    className="p-1.5 text-n-muted hover:text-n-text rounded-lg transition-all duration-180"
+                                                    style={{ background: 'transparent' }}
+                                                    onMouseEnter={e => (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'}
+                                                    onMouseLeave={e => (e.currentTarget as HTMLButtonElement).style.background = 'transparent'}
+                                                >
+                                                    <Edit className="w-3.5 h-3.5" />
+                                                </button>
+                                                <button
+                                                    onClick={(e) => { e.stopPropagation(); setDeleteId(facility.id); }}
+                                                    className="p-1.5 text-n-muted hover:text-n-crit rounded-lg transition-all duration-180"
+                                                    style={{ background: 'transparent' }}
+                                                    onMouseEnter={e => (e.currentTarget as HTMLButtonElement).style.background = 'rgba(158,61,61,0.1)'}
+                                                    onMouseLeave={e => (e.currentTarget as HTMLButtonElement).style.background = 'transparent'}
+                                                >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="mt-4 grid grid-cols-2 gap-2">
+                                        <div className="rounded-lg px-3 py-2" style={{ background: 'rgb(var(--n-panel-alt))' }}>
+                                            <p className="text-[10px] text-n-muted uppercase tracking-wider font-semibold">{t.systems}</p>
+                                            <p className="text-lg font-bold text-n-text tabular-nums mt-0.5">{facility._count?.systems || 0}</p>
+                                        </div>
+                                        <div className="rounded-lg px-3 py-2" style={{ background: 'rgb(var(--n-panel-alt))' }}>
+                                            <p className="text-[10px] text-n-muted uppercase tracking-wider font-semibold">{t.parts}</p>
+                                            <p className="text-lg font-bold text-n-text tabular-nums mt-0.5">{facility._count?.parts || 0}</p>
                                         </div>
                                     </div>
-                                    {canManage && (
-                                        <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-                                            <button
-                                                onClick={(e) => { e.stopPropagation(); openModal(facility); }}
-                                                className="p-1.5 text-n-muted hover:text-n-text rounded-lg transition-all duration-180"
-                                                style={{ background: 'transparent' }}
-                                                onMouseEnter={e => (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'}
-                                                onMouseLeave={e => (e.currentTarget as HTMLButtonElement).style.background = 'transparent'}
-                                            >
-                                                <Edit className="w-3.5 h-3.5" />
-                                            </button>
-                                            <button
-                                                onClick={(e) => { e.stopPropagation(); setDeleteId(facility.id); }}
-                                                className="p-1.5 text-n-muted hover:text-n-crit rounded-lg transition-all duration-180"
-                                                style={{ background: 'transparent' }}
-                                                onMouseEnter={e => (e.currentTarget as HTMLButtonElement).style.background = 'rgba(158,61,61,0.1)'}
-                                                onMouseLeave={e => (e.currentTarget as HTMLButtonElement).style.background = 'transparent'}
-                                            >
-                                                <Trash2 className="w-3.5 h-3.5" />
-                                            </button>
-                                        </div>
-                                    )}
-                                </div>
 
-                                {/* Stats row */}
-                                <div className="mt-4 grid grid-cols-2 gap-2">
-                                    <div className="rounded-lg px-3 py-2" style={{ background: 'rgb(var(--n-panel-alt))' }}>
-                                        <p className="text-[10px] text-n-muted uppercase tracking-wider font-semibold">{t.systems}</p>
-                                        <p className="text-lg font-bold text-n-text tabular-nums mt-0.5">{facility._count?.systems || 0}</p>
-                                    </div>
-                                    <div className="rounded-lg px-3 py-2" style={{ background: 'rgb(var(--n-panel-alt))' }}>
-                                        <p className="text-[10px] text-n-muted uppercase tracking-wider font-semibold">{t.parts}</p>
-                                        <p className="text-lg font-bold text-n-text tabular-nums mt-0.5">{facility._count?.parts || 0}</p>
+                                    <div className="mt-4 pt-3" style={{ borderTop: '1px solid var(--n-stroke-soft)' }}>
+                                        <Link
+                                            to={`/facilities/${facility.id}`}
+                                            className="flex items-center justify-between w-full text-xs font-semibold transition-all duration-180 rounded-lg px-2 py-1.5"
+                                            style={{ color: 'rgb(var(--n-muted))' }}
+                                            onMouseEnter={e => {
+                                                const el = e.currentTarget as HTMLAnchorElement;
+                                                el.style.background = 'rgba(28,111,212,0.09)';
+                                                el.style.color = 'var(--n-accent)';
+                                            }}
+                                            onMouseLeave={e => {
+                                                const el = e.currentTarget as HTMLAnchorElement;
+                                                el.style.background = 'transparent';
+                                                el.style.color = 'rgb(var(--n-muted))';
+                                            }}
+                                        >
+                                            <span className="flex items-center gap-1.5">
+                                                <Settings size={13} />
+                                                Manage {t.facility}
+                                            </span>
+                                            <ChevronRight size={13} />
+                                        </Link>
                                     </div>
                                 </div>
-
-                                <div className="mt-4 pt-3" style={{ borderTop: '1px solid var(--n-stroke-soft)' }}>
-                                    <Link
-                                        to={`/facilities/${facility.id}`}
-                                        className="flex items-center justify-between w-full text-xs font-semibold transition-all duration-180 rounded-lg px-2 py-1.5"
-                                        style={{ color: 'rgb(var(--n-muted))' }}
-                                        onMouseEnter={e => {
-                                            const el = e.currentTarget as HTMLAnchorElement;
-                                            el.style.background = 'rgba(28,111,212,0.09)';
-                                            el.style.color = 'var(--n-accent)';
-                                        }}
-                                        onMouseLeave={e => {
-                                            const el = e.currentTarget as HTMLAnchorElement;
-                                            el.style.background = 'transparent';
-                                            el.style.color = 'rgb(var(--n-muted))';
-                                        }}
-                                    >
-                                        <span className="flex items-center gap-1.5">
-                                            <Settings size={13} />
-                                            Manage {t.facility}
-                                        </span>
-                                        <ChevronRight size={13} />
-                                    </Link>
-                                </div>
-                            </div>
-                        </motion.div>
-                    ))}
+                            </motion.div>
+                        );
+                    })}
                 </div>
             )}
 
@@ -318,14 +350,45 @@ export default function Facilities() {
                         )}
                     </div>
 
+                    {/* Category Selection - Grid Cards */}
                     <div>
-                        <label className="label">{t.facility} Type</label>
-                        <select {...register('facilityTypeId')} className="select">
-                            <option value="">Select...</option>
-                            {types.map((ft: any) => (
-                                <option key={ft.id} value={ft.id}>{ft.name}</option>
-                            ))}
-                        </select>
+                        <label className="label">{t.facility} Category</label>
+                        <div className="grid grid-cols-2 gap-2 max-h-64 overflow-y-auto p-1">
+                            {FACILITY_CATEGORIES.map((category) => {
+                                const Icon = category.icon;
+                                const isSelected = categoryId === category.id;
+                                return (
+                                    <button
+                                        key={category.id}
+                                        type="button"
+                                        onClick={() => setValue('categoryId', category.id)}
+                                        className={cn(
+                                            'flex items-center gap-2 p-3 rounded-lg text-left transition-all',
+                                            'border border-[rgb(var(--n-border))]/50',
+                                            isSelected
+                                                ? 'bg-[rgb(var(--n-accent))]/10 border-[rgb(var(--n-accent))]/50 ring-1 ring-[rgb(var(--n-accent))]/30'
+                                                : 'bg-[rgb(var(--n-panel-alt))]/50 hover:bg-[rgb(var(--n-panel-alt))]'
+                                        )}
+                                    >
+                                        <div className={cn(
+                                            'p-1.5 rounded-md flex-shrink-0',
+                                            isSelected ? 'bg-[rgb(var(--n-accent))]/20' : 'bg-[rgb(var(--n-panel))]'
+                                        )}>
+                                            <Icon size={16} className={isSelected ? 'text-[rgb(var(--n-accent))]' : 'text-[rgb(var(--n-muted))]'} />
+                                        </div>
+                                        <div className="flex-1 min-w-0">
+                                            <p className={cn(
+                                                'text-sm font-medium truncate',
+                                                isSelected ? 'text-[rgb(var(--n-accent))]' : 'text-[rgb(var(--n-text-0))]'
+                                            )}>
+                                                {category.name}
+                                            </p>
+                                        </div>
+                                        {isSelected && <Check size={14} className="text-[rgb(var(--n-accent))] flex-shrink-0" />}
+                                    </button>
+                                );
+                            })}
+                        </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-4">

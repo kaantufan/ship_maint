@@ -104,11 +104,17 @@ async function main() {
             level: 1,
             canApprove: true,
             department: Department.TECHNICAL,
+            canManagePersonnel: true,
+            maxManageableLevel: 5,
+            canAssignPermissions: true,
+            canCreateRanks: false,
             permissions: [
                 'MAINTENANCE_VIEW', 'MAINTENANCE_CREATE', 'MAINTENANCE_APPROVE',
                 'WORK_ORDER_VIEW', 'WORK_ORDER_CREATE', 'WORK_ORDER_MANAGE',
                 'INVENTORY_VIEW', 'INVENTORY_MANAGE',
-                'DOCUMENT_MANAGE'
+                'DOCUMENT_MANAGE',
+                'PERSONNEL_VIEW', 'PERSONNEL_CREATE', 'PERSONNEL_UPDATE',
+                'RANK_VIEW'
             ],
             companyId: company.id
         }
@@ -121,10 +127,15 @@ async function main() {
             level: 2,
             canApprove: false,
             department: Department.TECHNICAL,
+            canManagePersonnel: false,
+            maxManageableLevel: null,
+            canAssignPermissions: false,
+            canCreateRanks: false,
             permissions: [
                 'MAINTENANCE_VIEW', 'MAINTENANCE_CREATE',
                 'WORK_ORDER_VIEW', 'WORK_ORDER_CREATE',
-                'INVENTORY_VIEW'
+                'INVENTORY_VIEW',
+                'PERSONNEL_VIEW'
             ],
             companyId: company.id
         }

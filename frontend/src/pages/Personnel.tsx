@@ -11,7 +11,8 @@ import {
     Loader2,
     KeyRound,
     Shield,
-    Building2
+    Building2,
+    Check,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import HintButton from '../components/HintButton';
@@ -21,6 +22,7 @@ import Modal from '../components/Modal';
 import CredentialsModal from '../components/CredentialsModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
+import { cn } from '../lib/utils';
 
 interface PersonnelForm {
     name: string;
@@ -42,7 +44,8 @@ export default function Personnel() {
         name: string; username: string; password: string; email: string;
     } | null>(null);
 
-    const { register, handleSubmit, reset } = useForm<PersonnelForm>();
+    const { register, handleSubmit, reset, setValue, watch } = useForm<PersonnelForm>();
+    const selectedRankId = watch('rankId');
 
     const { data: personnelData, isLoading } = useQuery({
         queryKey: queryKeys.personnel.all(),
@@ -297,17 +300,54 @@ export default function Personnel() {
                         <input type="email" {...register('email', { required: true })} className="input" placeholder="user@example.com" />
                         {!editing && <p className="text-xs text-n-muted mt-1">A verification email will be sent. Login credentials will be generated after verification.</p>}
                     </div>
+                    
+                    {/* Rank Selection - Grid Cards */}
                     <div>
                         <label className="label">{i18t('personnel.rank')}</label>
-                        <select {...register('rankId')} className="select">
-                            <option value="">Select</option>
-                            {ranks.map((r: any) => (
-                                <option key={r.id} value={r.id}>
-                                    {r.name} (Level {r.level}{r.canApprove ? ' ✓ Approval' : ''})
-                                </option>
-                            ))}
-                        </select>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto p-1">
+                            {ranks.map((rank: any) => {
+                                const isSelected = selectedRankId === rank.id;
+                                return (
+                                    <button
+                                        key={rank.id}
+                                        type="button"
+                                        onClick={() => setValue('rankId', rank.id)}
+                                        className={cn(
+                                            'flex items-center gap-3 p-3 rounded-lg text-left transition-all',
+                                            'border border-[rgb(var(--n-border))]/50',
+                                            isSelected
+                                                ? 'bg-[rgb(var(--n-accent))]/10 border-[rgb(var(--n-accent))]/50 ring-1 ring-[rgb(var(--n-accent))]/30'
+                                                : 'bg-[rgb(var(--n-panel-alt))]/50 hover:bg-[rgb(var(--n-panel-alt))]'
+                                        )}
+                                    >
+                                        <div className={cn(
+                                            'p-2 rounded-lg flex-shrink-0',
+                                            isSelected ? 'bg-[rgb(var(--n-accent))]/20' : 'bg-[rgb(var(--n-panel))]'
+                                        )}>
+                                            <Shield size={18} className={isSelected ? 'text-[rgb(var(--n-accent))]' : 'text-[rgb(var(--n-muted))]'} />
+                                        </div>
+                                        <div className="flex-1 min-w-0">
+                                            <p className={cn(
+                                                'font-medium text-sm truncate',
+                                                isSelected ? 'text-[rgb(var(--n-accent))]' : 'text-[rgb(var(--n-text-0))]'
+                                            )}>
+                                                {rank.name}
+                                            </p>
+                                            <p className="text-xs text-[rgb(var(--n-muted))]">
+                                                Level {rank.level}
+                                                {rank.permissions?.length > 0 && ` · ${rank.permissions.length} permissions`}
+                                            </p>
+                                        </div>
+                                        {isSelected && <Check size={16} className="text-[rgb(var(--n-accent))] flex-shrink-0" />}
+                                    </button>
+                                );
+                            })}
+                            {ranks.length === 0 && (
+                                <p className="text-xs text-n-muted col-span-2 py-4 text-center">No ranks defined yet. Create ranks in Settings first.</p>
+                            )}
+                        </div>
                     </div>
+
                     <div>
                         <label className="label">{t.facility} Assignments</label>
                         <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto border border-n-border rounded-lg p-3">

@@ -30,6 +30,12 @@ const { mockPrisma, mockBcrypt, mockJwt, mockLogger } = vi.hoisted(() => {
             findMany: vi.fn().mockResolvedValue([]),
             count: vi.fn().mockResolvedValue(0),
         },
+        adminUser: {
+            findUnique: vi.fn().mockResolvedValue(null),
+        },
+        godAuditLog: {
+            create: vi.fn().mockResolvedValue({}),
+        },
         rank: {
             createMany: vi.fn().mockResolvedValue({ count: 3 }),
         },
@@ -766,6 +772,16 @@ describe('Admin Routes', () => {
     describe('POST /tenants/:id/impersonate', () => {
         const handler = getHandler('post', '/tenants/:id/impersonate');
 
+        // Helper to build impersonation request with PLATFORM_ADMIN role + password
+        function buildImpersonateReq(overrides: Record<string, any> = {}) {
+            return buildAdminReq({
+                method: 'POST',
+                adminUser: { ...MOCK_ADMIN_USER, role: 'PLATFORM_ADMIN' },
+                body: { confirmPassword: 'admin-password' },
+                ...overrides,
+            });
+        }
+
         it('should generate an impersonation token for the tenant admin', async () => {
             const company = { id: 't-1', name: 'Acme Corp', subdomain: 'acme' };
             const targetUser = {
@@ -778,13 +794,13 @@ describe('Admin Routes', () => {
                 rank: null,
             };
 
+            // Mock password re-verification
+            mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw' });
+            mockBcrypt.compare.mockResolvedValue(true);
             mockPrisma.company.findUnique.mockResolvedValue(company);
             mockPrisma.user.findFirst.mockResolvedValue(targetUser);
 
-            const req = buildAdminReq({
-                method: 'POST',
-                params: { id: 't-1' },
-            });
+            const req = buildImpersonateReq({ params: { id: 't-1' } });
             const res = createMockRes();
 
             await handler(req, res);
@@ -796,16 +812,16 @@ describe('Admin Routes', () => {
             expect(res.body.data.user.email).toBe('admin@acme.com');
             expect(res.body.data.user.companyName).toBe('Acme Corp');
             expect(res.body.data.subdomain).toBe('acme');
-            expect(res.body.data.expiresIn).toBe('2h');
+            expect(res.body.data.expiresIn).toBe('15m');
             expect(mockJwt.sign).toHaveBeenCalledWith(
                 expect.objectContaining({
                     userId: 'tenant-admin-1',
                     type: 'impersonation',
                 }),
                 'test-secret-key-at-least-16-chars',
-                { expiresIn: '2h' }
+                { expiresIn: '15m' }
             );
-            expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
+            expect(mockPrisma.godAuditLog.create).toHaveBeenCalledWith(
                 expect.objectContaining({
                     data: expect.objectContaining({
                         action: 'IMPERSONATE',
@@ -815,13 +831,63 @@ describe('Admin Routes', () => {
             );
         });
 
-        it('should return 404 when company not found', async () => {
-            mockPrisma.company.findUnique.mockResolvedValue(null);
-
+        it('should return 403 when not PLATFORM_ADMIN', async () => {
             const req = buildAdminReq({
                 method: 'POST',
-                params: { id: 'nonexistent' },
+                params: { id: 't-1' },
+                body: { confirmPassword: 'pw' },
+                // Default MOCK_ADMIN_USER has role SUPER_ADMIN, not PLATFORM_ADMIN
             });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error).toBe('Impersonation requires PLATFORM_ADMIN role');
+        });
+
+        it('should return 400 when confirmPassword missing', async () => {
+            const req = buildAdminReq({
+                method: 'POST',
+                params: { id: 't-1' },
+                adminUser: { ...MOCK_ADMIN_USER, role: 'PLATFORM_ADMIN' },
+                body: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe('Password confirmation required for impersonation');
+        });
+
+        it('should return 403 when password verification fails', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw' });
+            mockBcrypt.compare.mockResolvedValue(false);
+
+            const req = buildImpersonateReq({ params: { id: 't-1' } });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error).toBe('Password verification failed');
+            // Should log failed re-auth attempt
+            expect(mockPrisma.godAuditLog.create).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    data: expect.objectContaining({
+                        action: 'IMPERSONATE_FAILED',
+                    }),
+                })
+            );
+        });
+
+        it('should return 404 when company not found', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw' });
+            mockBcrypt.compare.mockResolvedValue(true);
+            mockPrisma.company.findUnique.mockResolvedValue(null);
+
+            const req = buildImpersonateReq({ params: { id: 'nonexistent' } });
             const res = createMockRes();
 
             await handler(req, res);
@@ -831,13 +897,12 @@ describe('Admin Routes', () => {
         });
 
         it('should return 404 when no active admin found for tenant', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw' });
+            mockBcrypt.compare.mockResolvedValue(true);
             mockPrisma.company.findUnique.mockResolvedValue({ id: 't-1', name: 'Corp' });
             mockPrisma.user.findFirst.mockResolvedValue(null);
 
-            const req = buildAdminReq({
-                method: 'POST',
-                params: { id: 't-1' },
-            });
+            const req = buildImpersonateReq({ params: { id: 't-1' } });
             const res = createMockRes();
 
             await handler(req, res);
@@ -847,12 +912,11 @@ describe('Admin Routes', () => {
         });
 
         it('should return 500 on internal error', async () => {
+            mockPrisma.adminUser.findUnique.mockResolvedValue({ passwordHash: 'hashed-admin-pw' });
+            mockBcrypt.compare.mockResolvedValue(true);
             mockPrisma.company.findUnique.mockRejectedValue(new Error('DB error'));
 
-            const req = buildAdminReq({
-                method: 'POST',
-                params: { id: 't-1' },
-            });
+            const req = buildImpersonateReq({ params: { id: 't-1' } });
             const res = createMockRes();
 
             await handler(req, res);

@@ -84,9 +84,8 @@ api.interceptors.response.use(
             isRefreshing = true;
 
             try {
-                // Try to refresh the token
-                const refreshToken = useAuthStore.getState().refreshToken;
-                const { data } = await api.post('/auth/refresh', { refreshToken });
+                // Try to refresh the token — httpOnly cookie sends refresh_token automatically
+                const { data } = await api.post('/auth/refresh', {});
 
                 if (data.success) {
                     const { accessToken, refreshToken: newRefreshToken } = data.data;

@@ -6,6 +6,7 @@ import { body, validationResult } from 'express-validator';
 import { prisma } from '../config/database';
 import { config } from '../config';
 import { authenticate, authorize } from '../middleware';
+import { trackError } from '../middleware/errorTracker';
 import { MaintenanceStatus, UserRole } from '@prisma/client';
 import { authService } from '../services/authService';
 import { parseUserAgent, isSameDevice } from '../utils/deviceParser';
@@ -122,6 +123,18 @@ router.post('/login',
 
             if (!user || !user.isActive) {
                 await authService.recordLoginAttempt(identifier, ipAddress, false, req.tenantId, userAgent);
+                trackError({
+                    type: 'LOGIN_FAILED',
+                    severity: 'warning',
+                    message: 'User not found or inactive',
+                    endpoint: '/api/auth/login',
+                    method: 'POST',
+                    statusCode: 401,
+                    companyId: req.tenantId || null,
+                    ipAddress,
+                    userAgent,
+                    metadata: { attemptedEmail: identifier, reason: 'USER_NOT_FOUND' }
+                });
                 res.status(401).json({ success: false, error: 'Invalid credentials' });
                 return;
             }
@@ -135,6 +148,19 @@ router.post('/login',
             const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
             if (!isPasswordValid) {
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                trackError({
+                    type: 'LOGIN_FAILED',
+                    severity: 'warning',
+                    message: 'Invalid credentials',
+                    endpoint: '/api/auth/login',
+                    method: 'POST',
+                    statusCode: 401,
+                    userId: user.id,
+                    companyId: user.companyId,
+                    ipAddress,
+                    userAgent,
+                    metadata: { attemptedEmail: identifier, reason: 'INVALID_PASSWORD' }
+                });
                 res.status(401).json({ success: false, error: 'Invalid credentials' });
                 return;
             }

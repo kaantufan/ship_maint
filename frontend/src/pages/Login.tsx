@@ -252,24 +252,7 @@ export default function Login() {
                             </Link>
                         </p>
 
-                        {/* Demo Credentials */}
-                        {import.meta.env.DEV && (
-                            <div className="mt-6 pt-5 border-t border-n-border">
-                                <p className="text-[10px] text-n-muted text-center mb-3 font-semibold uppercase tracking-[0.12em]">{t('auth.demoAccounts')}</p>
-                                <div className="space-y-1.5">
-                                    {[
-                                        { role: 'Admin', creds: 'ops.admin@demo.com / DemoAdmin!2026' },
-                                        { role: 'Chief Engineer', creds: 'chief.eng@demo.com / ChiefDemo!2026' },
-                                        { role: '2nd Engineer', creds: 'second.eng@demo.com / SecondDemo!2026' },
-                                    ].map((demo) => (
-                                        <div key={demo.role} className="flex items-center justify-between p-2 bg-n-panel-alt rounded-lg">
-                                            <span className="text-xs font-medium text-n-text-sub">{demo.role}</span>
-                                            <code className="text-[11px] text-n-muted font-mono">{demo.creds}</code>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
+                        {/* Demo credentials removed for security — use seed data only */}
                     </div>
 
                     <p className="text-center text-n-muted/40 text-xs mt-6 lg:hidden">

@@ -15,6 +15,7 @@ export { qrAPI } from './qr';
 export { registrationAPI } from './registration';
 export { demoAPI } from './demo';
 export { devicesAPI } from './devices';
+export { feedbackAPI } from './feedback';
 
 // Re-export the axios instance as default for backward compatibility
 export { default } from '../client';

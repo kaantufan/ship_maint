@@ -5,32 +5,47 @@ import { dashboardAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import {
     AlertTriangle,
-    Calendar,
     ChevronRight,
     Clock,
     Plus,
     Inbox,
     ClipboardList,
-    CheckCircle2
+    CheckCircle2,
+    Ship,
+    Wrench,
+    Activity,
+    Zap,
+    Calendar,
 } from 'lucide-react';
 import { formatDistanceToNow, format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
 import { Link, useNavigate } from 'react-router-dom';
-// UI Components
-import GlassCard from '../components/ui/GlassCard';
-import CustomTable, { Column } from '../components/ui/CustomTable';
-import AnimatedButton from '../components/ui/AnimatedButton';
 
-// Existing Components
+// Neryth 4.0 UI Components
+import {
+    Button,
+    Card,
+    CardHeader,
+    CardContent,
+    StatCard,
+    Badge,
+    SpotlightCard,
+} from '../components/ui';
+
+// Legacy Components
 import MaintenanceCalendar from '../components/MaintenanceCalendar';
 import LastActions from '../components/LastActions';
 import StatusBadge, { DaysBadge } from '../components/StatusBadge';
+
+// ============================================
+// DASHBOARD V2.0 - Ultra Premium Dense Layout
+// ============================================
 
 export default function Dashboard() {
     const navigate = useNavigate();
     const { t } = useTranslation();
 
-    const { isLoading: statsLoading } = useQuery({
+    const { data: statsData, isLoading: statsLoading } = useQuery({
         queryKey: queryKeys.dashboard.stats(),
         queryFn: () => dashboardAPI.getStats(),
     });
@@ -52,10 +67,10 @@ export default function Dashboard() {
     });
 
     const recentActions = recentActionsData?.data || [];
-
     const upcoming = upcomingData?.data || [];
     const overdue = overdueData?.data || [];
     const activities = activityData?.data || [];
+    const stats = statsData?.data || {};
 
     const calendarUpcoming = useMemo(() => upcoming.map((item: any) => ({
         id: item.id, title: item.title || item.name, date: item.date,
@@ -69,199 +84,312 @@ export default function Dashboard() {
         daysOverdue: item.daysOverdue,
     })), [overdue]);
 
-    /* ── Columns for Critical Status Table ── */
-    const criticalColumns: Column<any>[] = [
-        {
-            header: 'Task',
-            accessor: (row) => (
-                <div className="flex flex-col">
-                    <span className="font-semibold text-n-text">{row.name || row.title}</span>
-                    <span className="text-[11px] text-n-muted">{row.facility} · {row.system}</span>
-                </div>
-            )
-        },
-        {
-            header: 'Status',
-            accessor: (row) => row.daysOverdue ? (
-                <DaysBadge days={-row.daysOverdue} />
-            ) : (
-                <DaysBadge days={row.daysRemaining} />
-            ),
-            width: '120px'
-        },
-        {
-            header: '',
-            accessor: () => <ChevronRight size={16} className="text-n-muted group-hover:text-n-accent transition-colors ml-auto" />,
-            width: '40px'
-        }
-    ];
+    const unhandledActivities = useMemo(
+        () => activities.filter((a: any) => a.status === 'PENDING' || a.status === 'REJECTED'),
+        [activities]
+    );
 
-    /* ── Columns for Action Center Table ── */
-    const actionColumns: Column<any>[] = [
-        {
-            header: 'Update',
-            accessor: (row) => (
-                <div className="flex flex-col">
-                    <span className="font-medium text-n-text">{row.description}</span>
-                    <span className="text-[11px] text-n-muted mt-0.5">
-                        {row.facility} · {row.date ? formatDistanceToNow(new Date(row.date), { addSuffix: true, locale: enUS }) : ''}
-                    </span>
-                </div>
-            )
-        },
-        {
-            header: 'State',
-            accessor: (row) => <StatusBadge status={row.status} size="sm" />,
-            width: '100px'
-        }
-    ];
-
+    // ============================================
+    // LOADING STATE
+    // ============================================
     if (statsLoading) {
         return (
             <div className="space-y-6">
-                <div className="h-8 w-48 skeleton" />
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                    <div className="h-80 skeleton rounded-3xl lg:col-span-2" />
-                    <div className="h-80 skeleton rounded-3xl" />
+                <div className="h-8 w-48 skeleton rounded-lg" />
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {[...Array(4)].map((_, i) => (
+                        <div key={i} className="h-28 skeleton rounded-xl" />
+                    ))}
+                </div>
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                    <div className="h-96 skeleton rounded-xl lg:col-span-2" />
+                    <div className="h-96 skeleton rounded-xl" />
                 </div>
             </div>
         );
     }
 
-    const unhandledActivities = useMemo(() => activities.filter((a: any) => a.status === 'PENDING' || a.status === 'REJECTED'), [activities]);
-
     return (
-        <div className="space-y-8 animate-fade-in relative z-10">
-            {/* ================================================================
-               PAGE HEADER
-               ================================================================ */}
-            <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-                <div>
-                    <h1 className="text-3xl font-light tracking-tight text-n-text mb-1">
-                        {t('dashboard.fleetOverview')}
-                    </h1>
-                    <p className="text-sm text-n-text-sub flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-n-accent animate-pulse" />
-                        {t('dashboard.liveTracking')}
+        <div className="space-y-8 animate-fade-in">
+            {/* ==========================================
+               PAGE HEADER - Premium Style
+               ========================================== */}
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+                <div className="space-y-1">
+                    <div className="flex items-center gap-3">
+                        <h1 className="text-4xl font-bold tracking-tight text-[rgb(var(--n-text-0))]">
+                            {t('dashboard.fleetOverview')}
+                        </h1>
+                        <Badge variant="outline" dot dotPosition="left" className="hidden sm:flex">
+                            {t('dashboard.liveTracking')}
+                        </Badge>
+                    </div>
+                    <p className="text-sm text-[rgb(var(--n-muted))] flex items-center gap-3">
+                        <span className="flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-[rgb(var(--n-ok))] animate-pulse" />
+                            Canlı Bağlantı
+                        </span>
+                        <span className="text-[rgb(var(--n-border))]">|</span>
+                        <span className="tabular-nums">
+                            {format(new Date(), 'dd MMMM yyyy, HH:mm', { locale: enUS })}
+                        </span>
                     </p>
                 </div>
-                <div className="flex items-center gap-4">
-                    <span className="text-xs text-n-muted hidden sm:block">
-                        {format(new Date(), 'dd MMMM yyyy, HH:mm', { locale: enUS })}
-                    </span>
-                    <AnimatedButton onClick={() => navigate('/work-orders')}>
-                        <Plus size={16} />
+                <div className="flex items-center gap-3">
+                    <Button
+                        variant="premium"
+                        size="lg"
+                        glow
+                        leftIcon={<Plus size={18} />}
+                        onClick={() => navigate('/work-orders')}
+                        className="shadow-[0_0_20px_rgba(34,211,238,0.2)]"
+                    >
                         {t('dashboard.newWorkOrder')}
-                    </AnimatedButton>
+                    </Button>
                 </div>
             </div>
 
-            {/* ================================================================
-               TOP ROW: HEALTH SCORE & CALENDAR
-               ================================================================ */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
-                {/* ── Last Actions (Timeline) ── */}
-                <GlassCard className="flex flex-col p-1">
-                    <div className="flex items-center justify-between p-5 border-b border-n-border/10">
-                        <h3 className="text-sm font-semibold tracking-widest uppercase text-n-muted flex items-center gap-2">
-                            <Clock size={16} /> {t('dashboard.recentActivity')}
-                        </h3>
-                    </div>
-                    <div className="p-3 overflow-y-auto max-h-[400px]">
-                        <LastActions actions={recentActions} />
-                    </div>
-                </GlassCard>
-
-                {/* ── Smart Calendar ── */}
-                <GlassCard className="lg:col-span-2 flex flex-col p-6">
-                    <div className="flex items-center justify-between mb-4">
-                        <h3 className="text-sm font-semibold tracking-widest uppercase text-n-muted flex items-center gap-2">
-                            <Calendar size={16} /> {t('dashboard.schedule')}
-                        </h3>
-                        <Link to="/maintenance" className="text-xs font-semibold text-n-accent hover:text-n-text transition-colors flex items-center gap-1">
-                            {t('dashboard.fullCalendar')} <ChevronRight size={14} />
-                        </Link>
-                    </div>
-                    {/* The MaintenanceCalendar already has a dot indicator system implicitly through its events mapping */}
-                    <div className="flex-1 min-h-[300px] relative -mx-2">
-                        <MaintenanceCalendar upcoming={calendarUpcoming} overdue={calendarOverdue} />
-                    </div>
-                </GlassCard>
+            {/* ==========================================
+               KPI STATS ROW
+               ========================================== */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <StatCard
+                    title={t('dashboard.totalVessels')}
+                    value={stats.totalVessels || 0}
+                    trend={{ value: 8, label: 'vs last month' }}
+                    icon={<Ship size={18} />}
+                    iconColor="default"
+                />
+                <StatCard
+                    title={t('dashboard.activeWorkOrders')}
+                    value={stats.activeWorkOrders || 0}
+                    trend={{ value: -3, label: 'vs last week' }}
+                    icon={<Wrench size={18} />}
+                    iconColor="warning"
+                />
+                <StatCard
+                    title={t('dashboard.criticalAlerts')}
+                    value={stats.criticalAlerts || overdue.length}
+                    trend={{ value: overdue.length > 0 ? 1 : 0, label: 'needs attention' }}
+                    icon={<AlertTriangle size={18} />}
+                    iconColor={overdue.length > 0 ? 'danger' : 'success'}
+                />
+                <StatCard
+                    title={t('dashboard.fleetHealth')}
+                    value={`${stats.fleetHealth || 94}%`}
+                    trend={{ value: 2.1, label: 'vs last month' }}
+                    icon={<Activity size={18} />}
+                    iconColor="success"
+                />
             </div>
 
-            {/* ================================================================
-               BOTTOM ROW: ACTION CENTER & CRITICAL STATUS
-               ================================================================ */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* ==========================================
+               MAIN CONTENT GRID (BENTO LAYOUT)
+               ========================================== */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 auto-rows-fr">
+                
+                {/* ── Fleet Health & Calendar ── */}
+                <SpotlightCard className="lg:col-span-2 flex flex-col">
+                    <CardHeader
+                        title={t('dashboard.schedule')}
+                        icon={<Calendar size={18} className="text-[rgb(var(--n-accent))]" />}
+                        action={
+                            <Link to="/maintenance">
+                                <Button 
+                                    variant="ghost" 
+                                    size="sm" 
+                                    rightIcon={<ChevronRight size={16} />}
+                                    className="text-[rgb(var(--n-accent))] hover:text-[rgb(var(--n-accent-light))]"
+                                >
+                                    {t('dashboard.fullCalendar')}
+                                </Button>
+                            </Link>
+                        }
+                    />
+                    <CardContent className="flex-1 min-h-[320px]">
+                        <MaintenanceCalendar upcoming={calendarUpcoming} overdue={calendarOverdue} />
+                    </CardContent>
+                </SpotlightCard>
 
-                {/* ── Action Center (Inbox Style) ── */}
-                <GlassCard className="flex flex-col p-1">
-                    <div className="flex items-center justify-between p-5 border-b border-n-border/10">
-                        <h3 className="text-sm font-semibold tracking-widest uppercase text-n-muted flex items-center gap-2">
-                            <Inbox size={16} /> {t('dashboard.actionCenter')}
-                        </h3>
-                        {unhandledActivities.length > 0 && (
-                            <span className="bg-n-accent text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
-                                {unhandledActivities.length} {t('dashboard.pending')}
-                            </span>
-                        )}
-                    </div>
+                {/* ── Recent Activity Timeline ── */}
+                <Card variant="elevated" className="flex flex-col">
+                    <CardHeader
+                        title={t('dashboard.recentActivity')}
+                        icon={<Clock size={16} className="text-[rgb(var(--n-muted))]" />}
+                    />
+                    <CardContent className="flex-1 overflow-y-auto max-h-[400px] p-3">
+                        <LastActions actions={recentActions} />
+                    </CardContent>
+                </Card>
+            </div>
 
-                    <div className="p-2">
+            {/* ==========================================
+               ACTION CENTER & CRITICAL STATUS
+               ========================================== */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                
+                {/* ── Action Center ── */}
+                <Card variant="elevated" className="flex flex-col">
+                    <CardHeader
+                        title={t('dashboard.actionCenter')}
+                        icon={<Inbox size={16} className="text-[rgb(var(--n-muted))]" />}
+                        action={
+                            unhandledActivities.length > 0 && (
+                                <Badge variant="default" dot>
+                                    {unhandledActivities.length} {t('dashboard.pending')}
+                                </Badge>
+                            )
+                        }
+                    />
+                    <CardContent className="flex-1">
                         {unhandledActivities.length === 0 ? (
-                            <div className="flex flex-col items-center justify-center py-16 text-center">
-                                <CheckCircle2 size={32} className="text-n-muted/30 mb-3" />
-                                <p className="text-sm text-n-muted">{t('dashboard.inboxZero')}</p>
-                                <p className="text-xs text-n-muted/50 mt-1">{t('dashboard.noPendingApprovals')}</p>
+                            <div className="flex flex-col items-center justify-center py-12 text-center">
+                                <div className="w-12 h-12 rounded-full bg-[rgb(var(--n-ok))]/10 flex items-center justify-center mb-3">
+                                    <CheckCircle2 size={24} className="text-[rgb(var(--n-ok))]" />
+                                </div>
+                                <p className="text-sm font-medium text-[rgb(var(--n-text-0))]">
+                                    {t('dashboard.inboxZero')}
+                                </p>
+                                <p className="text-xs text-[rgb(var(--n-muted))] mt-1">
+                                    {t('dashboard.noPendingApprovals')}
+                                </p>
                             </div>
                         ) : (
-                            <CustomTable
-                                data={unhandledActivities.slice(0, 5)}
-                                columns={actionColumns}
-                                keyExtractor={(item) => item.id}
-                            />
+                            <div className="space-y-2">
+                                {unhandledActivities.slice(0, 5).map((activity: any) => (
+                                    <div
+                                        key={activity.id}
+                                        className="flex items-center justify-between p-3 rounded-lg bg-[rgb(var(--n-panel-alt))]/50 hover:bg-[rgb(var(--n-panel-alt))] transition-colors cursor-pointer group"
+                                        onClick={() => navigate(`/work-orders/${activity.id}`)}
+                                    >
+                                        <div className="flex-1 min-w-0">
+                                            <p className="text-sm font-medium text-[rgb(var(--n-text-0))] truncate">
+                                                {activity.description}
+                                            </p>
+                                            <p className="text-xs text-[rgb(var(--n-muted))] mt-0.5">
+                                                {activity.facility}
+                                                {activity.date && (
+                                                    <>
+                                                        <span className="mx-1">·</span>
+                                                        {formatDistanceToNow(new Date(activity.date), { addSuffix: true, locale: enUS })}
+                                                    </>
+                                                )}
+                                            </p>
+                                        </div>
+                                        <StatusBadge status={activity.status} size="sm" />
+                                    </div>
+                                ))}
+                            </div>
                         )}
-                    </div>
-                </GlassCard>
+                    </CardContent>
+                </Card>
 
-                {/* ── Critical Status (Delayed / Upcoming) ── */}
-                <GlassCard className="flex flex-col p-1 py-0 px-0" warnAccent={overdue.length > 0}>
-                    <div className="flex items-center justify-between p-5 border-b border-n-border/10">
-                        <h3 className="text-sm font-semibold tracking-widest uppercase text-n-muted flex items-center gap-2">
-                            {overdue.length > 0 ? (
-                                <><AlertTriangle size={16} className="text-n-warn" /> {t('dashboard.criticalAttention')}</>
-                            ) : (
-                                <><Clock size={16} /> {t('dashboard.upcomingTasks')}</>
-                            )}
-                        </h3>
-                    </div>
-
-                    <div className="p-2">
+                {/* ── Critical Status ── */}
+                <Card 
+                    variant="elevated" 
+                    className="flex flex-col"
+                    accent={overdue.length > 0 ? 'danger' : 'default'}
+                >
+                    <CardHeader
+                        title={overdue.length > 0 ? t('dashboard.criticalAttention') : t('dashboard.upcomingTasks')}
+                        icon={
+                            overdue.length > 0 
+                                ? <AlertTriangle size={16} className="text-[rgb(var(--n-crit))]" />
+                                : <Clock size={16} className="text-[rgb(var(--n-muted))]" />
+                        }
+                    />
+                    <CardContent className="flex-1">
                         {overdue.length > 0 ? (
-                            <CustomTable
-                                data={overdue.slice(0, 5)}
-                                columns={criticalColumns}
-                                keyExtractor={(item) => item.id}
-                                onRowClick={() => navigate('/maintenance')}
-                            />
+                            <div className="space-y-2">
+                                {overdue.slice(0, 5).map((item: any) => (
+                                    <div
+                                        key={item.id}
+                                        className="flex items-center justify-between p-3 rounded-lg bg-[rgb(var(--n-crit))]/5 border border-[rgb(var(--n-crit))]/10 hover:bg-[rgb(var(--n-crit))]/10 transition-colors cursor-pointer"
+                                        onClick={() => navigate('/maintenance')}
+                                    >
+                                        <div className="flex-1 min-w-0">
+                                            <p className="text-sm font-medium text-[rgb(var(--n-text-0))] truncate">
+                                                {item.name}
+                                            </p>
+                                            <p className="text-xs text-[rgb(var(--n-muted))] mt-0.5">
+                                                {item.facility} · {item.system}
+                                            </p>
+                                        </div>
+                                        <DaysBadge days={-item.daysOverdue} />
+                                    </div>
+                                ))}
+                            </div>
                         ) : upcoming.length > 0 ? (
-                            <CustomTable
-                                data={upcoming.slice(0, 5)}
-                                columns={criticalColumns}
-                                keyExtractor={(item) => item.id}
-                                onRowClick={() => navigate('/maintenance')}
-                            />
+                            <div className="space-y-2">
+                                {upcoming.slice(0, 5).map((item: any) => (
+                                    <div
+                                        key={item.id}
+                                        className="flex items-center justify-between p-3 rounded-lg bg-[rgb(var(--n-panel-alt))]/50 hover:bg-[rgb(var(--n-panel-alt))] transition-colors cursor-pointer group"
+                                        onClick={() => navigate('/maintenance')}
+                                    >
+                                        <div className="flex-1 min-w-0">
+                                            <p className="text-sm font-medium text-[rgb(var(--n-text-0))] truncate">
+                                                {item.name || item.title}
+                                            </p>
+                                            <p className="text-xs text-[rgb(var(--n-muted))] mt-0.5">
+                                                {item.facility} · {item.system}
+                                            </p>
+                                        </div>
+                                        <DaysBadge days={item.daysRemaining} />
+                                    </div>
+                                ))}
+                            </div>
                         ) : (
-                            <div className="flex flex-col items-center justify-center py-16 text-center">
-                                <ClipboardList size={32} className="text-n-muted/30 mb-3" />
-                                <p className="text-sm text-n-muted">{t('dashboard.allClear')}</p>
-                                <p className="text-xs text-n-muted/50 mt-1">{t('dashboard.noUpcomingOrOverdue')}</p>
+                            <div className="flex flex-col items-center justify-center py-12 text-center">
+                                <div className="w-12 h-12 rounded-full bg-[rgb(var(--n-accent))]/10 flex items-center justify-center mb-3">
+                                    <ClipboardList size={24} className="text-[rgb(var(--n-accent))]" />
+                                </div>
+                                <p className="text-sm font-medium text-[rgb(var(--n-text-0))]">
+                                    {t('dashboard.allClear')}
+                                </p>
+                                <p className="text-xs text-[rgb(var(--n-muted))] mt-1">
+                                    {t('dashboard.noUpcomingOrOverdue')}
+                                </p>
                             </div>
                         )}
-                    </div>
-                </GlassCard>
+                    </CardContent>
+                </Card>
+            </div>
 
+            {/* ==========================================
+               QUICK ACTIONS BAR - Premium Style
+               ========================================== */}
+            <div className="flex flex-wrap items-center gap-2 pt-4 border-t border-[rgb(var(--n-border))]/30">
+                <span className="text-xs font-semibold text-[rgb(var(--n-muted))] uppercase tracking-wider mr-2">
+                    {t('dashboard.quickActions')}
+                </span>
+                <Button 
+                    variant="secondary" 
+                    size="sm" 
+                    leftIcon={<Ship size={14} />}
+                    onClick={() => navigate('/fleet')}
+                    className="rounded-full"
+                >
+                    {t('navigation.fleet')}
+                </Button>
+                <Button 
+                    variant="secondary" 
+                    size="sm" 
+                    leftIcon={<Wrench size={14} />}
+                    onClick={() => navigate('/maintenance')}
+                    className="rounded-full"
+                >
+                    {t('navigation.maintenance')}
+                </Button>
+                <Button 
+                    variant="secondary" 
+                    size="sm" 
+                    leftIcon={<Zap size={14} />}
+                    onClick={() => navigate('/inventory')}
+                    className="rounded-full"
+                >
+                    {t('navigation.inventory')}
+                </Button>
             </div>
         </div>
     );

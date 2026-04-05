@@ -528,7 +528,7 @@ describe('checkMaintenanceNotifications', () => {
             ])
             .mockResolvedValueOnce([]);
 
-        mockPrisma.user.findMany.mockResolvedValue([{ id: 'admin-2' }]);
+        mockPrisma.user.findMany.mockResolvedValue([{ id: 'admin-2', companyId: 'comp-2' }]);
         mockPrisma.notification.findMany.mockResolvedValue([]);
         mockPrisma.notification.createMany.mockResolvedValue({ count: 1 });
 
@@ -642,8 +642,8 @@ describe('checkMaintenanceNotifications', () => {
             .mockResolvedValueOnce([]);
 
         mockPrisma.user.findMany.mockResolvedValue([]);
-        // getUsersMissingDailyNotification returns the user (already notified)
-        mockPrisma.notification.findMany.mockResolvedValue([{ userId: 'user-e' }]);
+        // batchGetExistingDailyNotifications returns existing notification with partId for dedup
+        mockPrisma.notification.findMany.mockResolvedValue([{ userId: 'user-e', metadata: { partId: 'part-existing' } }]);
 
         await checkMaintenanceNotifications();
 
@@ -700,7 +700,7 @@ describe('checkMaintenanceNotifications', () => {
                 },
             ]);
 
-        mockPrisma.user.findMany.mockResolvedValue([{ id: 'rh-admin' }]);
+        mockPrisma.user.findMany.mockResolvedValue([{ id: 'rh-admin', companyId: 'comp-rh2' }]);
         mockPrisma.notification.findMany.mockResolvedValue([]);
         mockPrisma.notification.createMany.mockResolvedValue({ count: 1 });
 
@@ -843,11 +843,10 @@ describe('generatePlannedWorkOrders', () => {
             },
         ]);
 
-        mockPrisma.user.findFirst.mockResolvedValue({ id: 'admin-wo' });
         mockGenerateWorkOrderNumber.mockResolvedValue('WO-2026-0001');
         mockPrisma.workOrder.create.mockResolvedValue({ id: 'wo-new' });
         mockPrisma.notification.create.mockResolvedValue({ id: 'notif-1' });
-        mockPrisma.user.findMany.mockResolvedValue([{ id: 'admin-wo' }]);
+        mockPrisma.user.findMany.mockResolvedValue([{ id: 'admin-wo', companyId: 'comp-wo' }]);
         mockPrisma.notification.createMany.mockResolvedValue({ count: 0 });
         mockPrisma.workOrder.findMany.mockResolvedValue([]);
         mockPrisma.notification.findFirst.mockResolvedValue(null);
@@ -888,10 +887,9 @@ describe('generatePlannedWorkOrders', () => {
             },
         ]);
 
-        mockPrisma.user.findFirst.mockResolvedValue({ id: 'admin-wo2' });
         mockGenerateWorkOrderNumber.mockResolvedValue('WO-2026-0002');
         mockPrisma.workOrder.create.mockResolvedValue({ id: 'wo-draft' });
-        mockPrisma.user.findMany.mockResolvedValue([{ id: 'admin-wo2' }]);
+        mockPrisma.user.findMany.mockResolvedValue([{ id: 'admin-wo2', companyId: 'comp-wo2' }]);
         mockPrisma.notification.createMany.mockResolvedValue({ count: 1 });
         mockPrisma.workOrder.findMany.mockResolvedValue([]);
 
@@ -990,10 +988,9 @@ describe('generatePlannedWorkOrders', () => {
             },
         ]);
 
-        mockPrisma.user.findFirst.mockResolvedValue({ id: 'admin-crit' });
         mockGenerateWorkOrderNumber.mockResolvedValue('WO-2026-0010');
         mockPrisma.workOrder.create.mockResolvedValue({ id: 'wo-crit' });
-        mockPrisma.user.findMany.mockResolvedValue([{ id: 'admin-crit' }]);
+        mockPrisma.user.findMany.mockResolvedValue([{ id: 'admin-crit', companyId: 'comp-crit' }]);
         mockPrisma.notification.createMany.mockResolvedValue({ count: 1 });
         mockPrisma.workOrder.findMany.mockResolvedValue([]);
 
@@ -1029,10 +1026,9 @@ describe('generatePlannedWorkOrders', () => {
             },
         ]);
 
-        mockPrisma.user.findFirst.mockResolvedValue({ id: 'admin-h' });
         mockGenerateWorkOrderNumber.mockResolvedValue('WO-2026-0020');
         mockPrisma.workOrder.create.mockResolvedValue({ id: 'wo-high' });
-        mockPrisma.user.findMany.mockResolvedValue([{ id: 'admin-h' }]);
+        mockPrisma.user.findMany.mockResolvedValue([{ id: 'admin-h', companyId: 'comp-high' }]);
         mockPrisma.notification.createMany.mockResolvedValue({ count: 1 });
         mockPrisma.workOrder.findMany.mockResolvedValue([]);
 
@@ -1066,7 +1062,7 @@ describe('generatePlannedWorkOrders', () => {
             },
         ]);
 
-        mockPrisma.user.findFirst.mockResolvedValue(null); // no admin
+        mockPrisma.user.findMany.mockResolvedValue([]); // no admin
         mockPrisma.workOrder.findMany.mockResolvedValue([]);
 
         await generatePlannedWorkOrders();
@@ -1088,16 +1084,18 @@ describe('generatePlannedWorkOrders', () => {
                 company: { id: 'comp-od' },
             },
         ]);
-        mockPrisma.notification.findFirst.mockResolvedValue(null);
-        mockPrisma.notification.create.mockResolvedValue({ id: 'notif-overdue' });
+        mockPrisma.notification.findMany.mockResolvedValue([]);
+        mockPrisma.notification.createMany.mockResolvedValue({ count: 1 });
 
         await generatePlannedWorkOrders();
 
-        expect(mockPrisma.notification.create).toHaveBeenCalledWith({
-            data: expect.objectContaining({
-                type: 'WORK_ORDER_OVERDUE',
-                userId: 'assigned-user',
-            }),
+        expect(mockPrisma.notification.createMany).toHaveBeenCalledWith({
+            data: expect.arrayContaining([
+                expect.objectContaining({
+                    type: 'WORK_ORDER_OVERDUE',
+                    userId: 'assigned-user',
+                }),
+            ]),
         });
     });
 
@@ -1115,11 +1113,13 @@ describe('generatePlannedWorkOrders', () => {
                 company: { id: 'comp-dup' },
             },
         ]);
-        mockPrisma.notification.findFirst.mockResolvedValue({ id: 'already-sent' });
+        mockPrisma.notification.findMany.mockResolvedValue([
+            { userId: 'dup-user', metadata: { workOrderId: 'wo-dup' } }
+        ]);
 
         await generatePlannedWorkOrders();
 
-        expect(mockPrisma.notification.create).not.toHaveBeenCalled();
+        expect(mockPrisma.notification.createMany).not.toHaveBeenCalled();
     });
 
     it('handles errors during work order creation gracefully', async () => {
@@ -1148,7 +1148,7 @@ describe('generatePlannedWorkOrders', () => {
             },
         ]);
 
-        mockPrisma.user.findFirst.mockResolvedValue({ id: 'admin-err' });
+        mockPrisma.user.findMany.mockResolvedValue([{ id: 'admin-err', companyId: 'comp-err' }]);
         mockGenerateWorkOrderNumber.mockRejectedValue(new Error('DB connection lost'));
         mockPrisma.workOrder.findMany.mockResolvedValue([]);
 

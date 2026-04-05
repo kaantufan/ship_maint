@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import authRoutes from './auth';
 import adminRoutes, { checkDomainHandler } from './admin';
+import godDashboardRoutes from './godDashboard';
 import facilityRoutes from './facilities';
 import facilityTypeRoutes from './facilityTypes';
 import systemRoutes from './systems';
@@ -27,6 +28,7 @@ import brandingRoutes from './branding';
 import apiKeyRoutes from './apiKeys';
 import webhookRoutes from './webhooks';
 import deviceRoutes from './devices';
+import feedbackRoutes from './feedback';
 import { authenticateAdmin } from '../middleware';
 import { prisma } from '../config/database';
 
@@ -90,6 +92,7 @@ const v1 = Router();
 
 v1.use('/auth', authRoutes);
 v1.use('/admin', authenticateAdmin, adminRoutes);
+v1.use('/admin/god', authenticateAdmin, godDashboardRoutes);
 v1.use('/facilities', facilityRoutes);
 v1.use('/facility-types', facilityTypeRoutes);
 v1.use('/systems', systemRoutes);
@@ -113,6 +116,7 @@ v1.use('/branding', brandingRoutes);
 v1.use('/api-keys', apiKeyRoutes);
 v1.use('/webhooks', webhookRoutes);
 v1.use('/devices', deviceRoutes);
+v1.use('/feedback', feedbackRoutes);
 v1.use('/demo', demoRoutes);
 
 // Mount v1 at /v1 prefix

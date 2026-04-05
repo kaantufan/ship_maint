@@ -1,6 +1,6 @@
 import { Outlet, NavLink, useNavigate, Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { useAuthStore, getRankDisplayName, isAdmin } from '../store/authStore';
+import { useAuthStore, getRankDisplayName, isAdmin, canManagePersonnel } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { useAdminStore } from '../store/adminStore';
 import { useNetworkStore } from '../store/networkStore';
@@ -39,10 +39,13 @@ import InstallPrompt from './InstallPrompt';
 import { requestPersistentStorage } from '../utils/pwa';
 import { useBranding } from '../hooks/useBranding';
 import NerythLogo from './NerythLogo';
+import FeedbackWidget from './FeedbackWidget';
 
 /* ── Navigation sections ── */
-const adminNavigation = [
+const personnelNavigation = [
     { name: 'personnel', href: '/personnel', icon: Users },
+];
+const settingsNavigation = [
     { name: 'settings', href: '/settings', icon: Settings },
 ];
 
@@ -300,11 +303,14 @@ export default function Layout() {
                     <SectionLabel label="Reference" />
                     {referenceNav.map(item => <NavItem key={item.href} item={item} />)}
 
-                    {/* Admin */}
-                    {user && isAdmin(user) && (
+                    {/* Management — Personnel (visible to managers) + Settings (admin only) */}
+                    {user && (isAdmin(user) || canManagePersonnel(user)) && (
                         <>
                             <SectionLabel label={t.management} />
-                            {adminNavigation.map(item => (
+                            {[
+                                ...(canManagePersonnel(user) ? personnelNavigation : []),
+                                ...(isAdmin(user) ? settingsNavigation : [])
+                            ].map(item => (
                                 <NavLink
                                     key={item.name}
                                     to={item.href}
@@ -514,6 +520,9 @@ export default function Layout() {
             {/* ===== PWA: Update + Install Prompts ===== */}
             <UpdatePrompt />
             <InstallPrompt />
+
+            {/* ===== Feedback Widget ===== */}
+            <FeedbackWidget />
         </div>
     );
 }

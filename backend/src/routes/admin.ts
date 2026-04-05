@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import rateLimit from 'express-rate-limit';
 import { body, param, query, validationResult } from 'express-validator';
 import dns from 'dns';
 import { promisify } from 'util';
@@ -385,9 +386,59 @@ router.post('/tenants/:id/activate', async (req: Request, res: Response) => {
     }
 });
 
-// Impersonate — generate a user token for a tenant's admin
-router.post('/tenants/:id/impersonate', async (req: Request, res: Response) => {
+// Strict rate limiter for impersonation — 5 requests per 15 minutes
+const impersonateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    message: { success: false, error: 'Too many impersonation attempts, slow down' },
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: false,
+});
+
+// Enhanced Impersonate — can target any user in a tenant (God shadow mode)
+// Requires PLATFORM_ADMIN role and password re-verification
+router.post('/tenants/:id/impersonate', impersonateLimiter, async (req: Request, res: Response) => {
     try {
+        // Only PLATFORM_ADMIN can impersonate
+        if (!req.adminUser || req.adminUser.role !== 'PLATFORM_ADMIN') {
+            res.status(403).json({ success: false, error: 'Impersonation requires PLATFORM_ADMIN role' });
+            return;
+        }
+
+        // Re-authentication: admin must provide their password to confirm identity
+        const { confirmPassword } = req.body;
+        if (!confirmPassword) {
+            res.status(400).json({ success: false, error: 'Password confirmation required for impersonation' });
+            return;
+        }
+
+        const adminRecord = await prisma.adminUser.findUnique({
+            where: { id: req.adminUser.id },
+            select: { passwordHash: true }
+        });
+        if (!adminRecord) {
+            res.status(401).json({ success: false, error: 'Admin user not found' });
+            return;
+        }
+
+        const passwordValid = await bcrypt.compare(confirmPassword, adminRecord.passwordHash);
+        if (!passwordValid) {
+            // Log failed re-auth attempt
+            await prisma.godAuditLog.create({
+                data: {
+                    adminUserId: req.adminUser.id,
+                    action: 'IMPERSONATE_FAILED',
+                    targetCompanyId: req.params.id,
+                    description: `Failed impersonation re-authentication attempt`,
+                    ipAddress: req.ip || 'unknown',
+                    userAgent: req.headers['user-agent'] || undefined,
+                }
+            });
+            res.status(403).json({ success: false, error: 'Password verification failed' });
+            return;
+        }
+
         const company = await prisma.company.findUnique({
             where: { id: req.params.id }
         });
@@ -397,21 +448,41 @@ router.post('/tenants/:id/impersonate', async (req: Request, res: Response) => {
             return;
         }
 
-        // Find the company's first system admin
-        const targetUser = await prisma.user.findFirst({
-            where: {
-                companyId: company.id,
-                role: 'SYSTEM_ADMIN',
-                isActive: true
-            },
-            include: {
-                rank: { select: { id: true, name: true, level: true, canApprove: true } }
-            }
-        });
+        const { targetUserId } = req.body;
+        let targetUser;
 
-        if (!targetUser) {
-            res.status(404).json({ success: false, error: 'No active admin found for this tenant' });
-            return;
+        if (targetUserId) {
+            // Impersonate a specific user
+            targetUser = await prisma.user.findFirst({
+                where: {
+                    id: targetUserId,
+                    companyId: company.id,
+                    isActive: true
+                },
+                include: {
+                    rank: { select: { id: true, name: true, level: true, canApprove: true } }
+                }
+            });
+            if (!targetUser) {
+                res.status(404).json({ success: false, error: 'Target user not found or inactive' });
+                return;
+            }
+        } else {
+            // Default: impersonate the company's first system admin
+            targetUser = await prisma.user.findFirst({
+                where: {
+                    companyId: company.id,
+                    role: 'SYSTEM_ADMIN',
+                    isActive: true
+                },
+                include: {
+                    rank: { select: { id: true, name: true, level: true, canApprove: true } }
+                }
+            });
+            if (!targetUser) {
+                res.status(404).json({ success: false, error: 'No active admin found for this tenant' });
+                return;
+            }
         }
 
         const token = jwt.sign(
@@ -420,21 +491,29 @@ router.post('/tenants/:id/impersonate', async (req: Request, res: Response) => {
                 email: targetUser.email,
                 role: targetUser.role,
                 companyId: targetUser.companyId,
-                type: 'impersonation'
+                type: 'impersonation',
+                godAdminId: req.adminUser!.id,
+                isGodSession: true
             },
             config.jwtSecret,
-            { expiresIn: '2h' }
+            { expiresIn: '15m' }
         );
 
-        // Audit log — critical action
-        await prisma.adminAuditLog.create({
+        // Log to GodAuditLog (NOT AdminAuditLog — invisible to tenants)
+        await prisma.godAuditLog.create({
             data: {
                 adminUserId: req.adminUser!.id,
                 action: 'IMPERSONATE',
                 targetCompanyId: company.id,
                 targetUserId: targetUser.id,
-                description: `Impersonated ${targetUser.email} in ${company.name}`,
-                ipAddress: req.ip || 'unknown'
+                description: `Shadow session: impersonated ${targetUser.email} (${targetUser.role}) in ${company.name}`,
+                ipAddress: req.ip || 'unknown',
+                userAgent: req.headers['user-agent'] || undefined,
+                metadata: {
+                    impersonatedAs: targetUser.id,
+                    targetRole: targetUser.role,
+                    targetRank: targetUser.rank?.name || null
+                }
             }
         });
 
@@ -451,7 +530,7 @@ router.post('/tenants/:id/impersonate', async (req: Request, res: Response) => {
                     companyName: company.name
                 },
                 subdomain: company.subdomain,
-                expiresIn: '2h'
+                expiresIn: '15m'
             }
         });
     } catch (error) {

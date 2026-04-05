@@ -11,6 +11,7 @@ vi.mock('../config/logger', () => ({
 vi.mock('../middleware', () => ({
     authenticate: (_req: any, _res: any, next: any) => next(),
     authorize: () => (_req: any, _res: any, next: any) => next(),
+    canManagePersonnelMiddleware: (_req: any, _res: any, next: any) => next(),
     checkUserLimit: (_req: any, _res: any, next: any) => next(),
     hasPermission: () => (_req: any, _res: any, next: any) => next(),
 }));

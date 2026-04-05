@@ -106,7 +106,7 @@ export default function ImageCapture({
                     });
 
                     newImages.push({
-                        id: `img_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+                        id: `img_${Date.now()}_${crypto.randomUUID().slice(0, 9)}`,
                         blob: compressed.blob,
                         dataUrl: compressed.dataUrl,
                         fileName: file.name.replace(/\.[^/.]+$/, '.jpg'),

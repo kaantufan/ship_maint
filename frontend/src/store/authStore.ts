@@ -10,6 +10,10 @@ interface RankInfo {
     canApprove: boolean;
     department?: string;
     permissions?: string[];
+    canManagePersonnel?: boolean;
+    maxManageableLevel?: number | null;
+    canAssignPermissions?: boolean;
+    canCreateRanks?: boolean;
 }
 
 export interface Terminology {
@@ -123,11 +127,12 @@ export const useAuthStore = create<AuthState>()(
         }),
         {
             name: 'auth-storage',
-            partialize: (state) => ({ 
-                token: state.token, 
-                refreshToken: state.refreshToken,
-                user: state.user, 
-                isAuthenticated: state.isAuthenticated 
+            // SECURITY: Only persist user info, NOT tokens.
+            // Tokens live in memory only — httpOnly cookies handle auth on page refresh.
+            // This prevents XSS attacks from stealing tokens via localStorage.
+            partialize: (state) => ({
+                user: state.user,
+                isAuthenticated: state.isAuthenticated
             })
         }
     )
@@ -156,4 +161,21 @@ export const hasPermission = (user: User | null, permission: string): boolean =>
     if (user.role === 'SYSTEM_ADMIN') return true;
     if (user.rank?.permissions?.includes(permission)) return true;
     return false;
+};
+
+export const canManagePersonnel = (user: User | null): boolean => {
+    if (!user) return false;
+    if (user.role === 'SYSTEM_ADMIN') return true;
+    if (user.rank?.canManagePersonnel) return true;
+    return false;
+};
+
+export const canManageRank = (user: User | null, targetLevel: number): boolean => {
+    if (!user) return false;
+    if (user.role === 'SYSTEM_ADMIN') return true;
+    if (!user.rank) return false;
+    return targetLevel > user.rank.level
+        && user.rank.maxManageableLevel !== null
+        && user.rank.maxManageableLevel !== undefined
+        && targetLevel <= user.rank.maxManageableLevel;
 };

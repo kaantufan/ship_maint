@@ -113,6 +113,13 @@ export default {
                 '3xl': '24px',
                 '4xl': '28px',
             },
+            letterSpacing: {
+                tighter: '-0.04em',
+                tight: '-0.02em',
+                normal: '0',
+                wide: '0.02em',
+                wider: '0.04em',
+            },
             boxShadow: {
                 'panel': 'var(--n-shadow-panel)',
                 'panel-hover': 'var(--n-shadow-panel-hover)',
@@ -120,11 +127,14 @@ export default {
                 'dropdown': 'var(--n-shadow-dropdown)',
                 'sidebar': '4px 0 24px rgba(0, 0, 0, 0.4)',
                 'subtle': 'var(--n-shadow-subtle)',
-                // Steel-blue glow utilities
-                'glow-accent': '0 0 32px rgba(28, 111, 212,0.25)',
-                'glow-accent-sm': '0 0 16px rgba(28, 111, 212,0.20)',
-                'glow-teal': '0 0 24px rgba(47, 125, 109, 0.25)',
-                'glow-amber': '0 0 16px rgba(195, 138, 44, 0.25)',
+                // Cyan/Turquoise glow utilities (Ocean Tech theme)
+                'glow-accent': '0 0 32px rgba(34, 211, 238, 0.25)',
+                'glow-accent-sm': '0 0 16px rgba(34, 211, 238, 0.20)',
+                'glow-accent-md': '0 0 24px rgba(34, 211, 238, 0.30)',
+                'glow-accent-lg': '0 0 40px rgba(34, 211, 238, 0.35)',
+                'glow-teal': '0 0 24px rgba(52, 211, 153, 0.25)',
+                'glow-amber': '0 0 16px rgba(250, 204, 21, 0.25)',
+                'glow-crit': '0 0 16px rgba(251, 113, 133, 0.25)',
                 // Legacy compat aliases
                 'glow-purple': '0 0 32px rgba(28, 111, 212,0.25)',
                 'glow-purple-sm': '0 0 16px rgba(28, 111, 212,0.20)',
