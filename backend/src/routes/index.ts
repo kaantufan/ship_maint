@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import authRoutes from './auth';
 import adminRoutes, { checkDomainHandler } from './admin';
+import adminAnalyticsRoutes from './adminAnalytics';
 import godDashboardRoutes from './godDashboard';
 import facilityRoutes from './facilities';
 import facilityTypeRoutes from './facilityTypes';
@@ -92,6 +93,7 @@ const v1 = Router();
 
 v1.use('/auth', authRoutes);
 v1.use('/admin', authenticateAdmin, adminRoutes);
+v1.use('/admin/analytics', authenticateAdmin, adminAnalyticsRoutes);
 v1.use('/admin/god', authenticateAdmin, godDashboardRoutes);
 v1.use('/facilities', facilityRoutes);
 v1.use('/facility-types', facilityTypeRoutes);

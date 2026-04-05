@@ -7,10 +7,10 @@ import { prisma } from '../config/database';
 import { config } from '../config';
 import { authenticate, authorize } from '../middleware';
 import { trackError } from '../middleware/errorTracker';
-import { MaintenanceStatus, UserRole } from '@prisma/client';
+import { MaintenanceStatus, UserRole, UserStatus } from '@prisma/client';
 import { authService } from '../services/authService';
 import { parseUserAgent, isSameDevice } from '../utils/deviceParser';
-import { sendNewDeviceAlert, sendVerificationEmail, sendPasswordEmail, sendPasswordResetEmail } from '../services/emailService';
+import { sendNewDeviceAlert, sendVerificationEmail, sendPasswordEmail, sendPasswordResetEmail, sendWelcomeEmailWithDetails } from '../services/emailService';
 import { generateSecurePassword } from '../utils/password';
 import logger from '../config/logger';
 
@@ -142,6 +142,19 @@ router.post('/login',
             if (!user.company.isActive) {
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
                 res.status(401).json({ success: false, error: 'Company account is inactive' });
+                return;
+            }
+
+            // Check user status - block PENDING and REJECTED users
+            if (user.status === UserStatus.PENDING) {
+                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                res.status(401).json({ success: false, error: 'Account pending approval. Please verify your email first.', code: 'ACCOUNT_PENDING' });
+                return;
+            }
+
+            if (user.status === UserStatus.REJECTED) {
+                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                res.status(401).json({ success: false, error: 'Account has been rejected. Contact your administrator.', code: 'ACCOUNT_REJECTED' });
                 return;
             }
 
@@ -645,7 +658,7 @@ router.post('/change-password',
 );
 
 // ============================================
-// VERIFY EMAIL — verifies token, generates password, emails credentials
+// VERIFY EMAIL — verifies token, generates password, emails credentials, sets APPROVED status
 // ============================================
 router.post('/verify-email',
     body('token').isLength({ min: 10 }),
@@ -663,7 +676,12 @@ router.post('/verify-email',
                 where: {
                     emailVerificationToken: token,
                     emailVerificationExpires: { gt: new Date() },
+                    status: UserStatus.PENDING,
                     emailVerified: false
+                },
+                include: {
+                    company: { select: { name: true } },
+                    invitedBy: { select: { name: true } }
                 }
             });
 
@@ -672,13 +690,14 @@ router.post('/verify-email',
                 return;
             }
 
-            // Generate password and send credentials
+            // Generate password and approve user
             const generatedPassword = generateSecurePassword(12);
             const passwordHash = await bcrypt.hash(generatedPassword, 10);
 
             await prisma.user.update({
                 where: { id: user.id },
                 data: {
+                    status: UserStatus.APPROVED,
                     emailVerified: true,
                     emailVerificationToken: null,
                     emailVerificationExpires: null,
@@ -686,15 +705,18 @@ router.post('/verify-email',
                 }
             });
 
-            // Send credentials email
-            await sendPasswordEmail(
+            // Send welcome email with credentials and details
+            await sendWelcomeEmailWithDetails(
                 user.email,
                 user.username || user.email,
                 generatedPassword,
-                user.name
+                user.name,
+                user.company.name,
+                user.invitedBy?.name || 'System Administrator',
+                user.createdAt
             );
 
-            logger.info('Email verified and credentials sent', { userId: user.id });
+            logger.info('Email verified, user approved, credentials sent', { userId: user.id });
 
             res.json({ success: true, message: 'Email verified. Your login credentials have been sent to your email.' });
         } catch (error) {

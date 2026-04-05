@@ -108,8 +108,58 @@ export async function sendWelcomeEmail(
 }
 
 // ============================================
-// Email: Password delivery (after verification)
+// Email: Welcome with full details (after verification)
 // ============================================
+
+export async function sendWelcomeEmailWithDetails(
+    to: string,
+    username: string,
+    password: string,
+    name: string,
+    companyName: string,
+    invitedByName: string,
+    registeredAt: Date
+): Promise<boolean> {
+    const loginUrl = `${APP_URL}/login`;
+    const formattedDate = new Date(registeredAt).toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric'
+    });
+
+    const html = wrapHtml('Welcome to ' + APP_NAME, `
+        <p>Hi <strong>${name}</strong>,</p>
+        <p>Your email has been verified and your account is now active. Below are your login credentials:</p>
+        <div class="info-box">
+            <p class="info-label">Username</p>
+            <p class="info-value">${username}</p>
+        </div>
+        <div class="info-box">
+            <p class="info-label">Temporary Password</p>
+            <p class="info-value">${password}</p>
+        </div>
+        <div class="info-box">
+            <p class="info-label">Company</p>
+            <p class="info-value">${companyName}</p>
+            <p class="info-label">Registered By</p>
+            <p class="info-value">${invitedByName}</p>
+            <p class="info-label">Registration Date</p>
+            <p class="info-value">${formattedDate}</p>
+        </div>
+        <p class="warning"><strong>Important:</strong> Please change your password after your first login. This password will not be shown again.</p>
+        <p style="text-align: center;">
+            <a href="${loginUrl}" class="btn">Go to Login</a>
+        </p>
+        <p class="warning">Do not share these credentials with anyone.</p>
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — Welcome! Your Account is Active`,
+        html,
+        text: `Hi ${name}, welcome to ${APP_NAME}! Your username: ${username}, password: ${password}. Company: ${companyName}, Registered by: ${invitedByName}, Date: ${formattedDate}. Login at: ${loginUrl}. Please change your password after your first login.`,
+    });
+}
 
 export async function sendPasswordEmail(
     to: string,

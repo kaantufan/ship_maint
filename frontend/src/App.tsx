@@ -32,7 +32,7 @@ import Layout from './components/Layout';
 // Admin Pages
 import AdminLogin from './pages/admin/AdminLogin';
 import AdminLayout from './pages/admin/AdminLayout';
-import AdminDashboard from './pages/admin/AdminDashboard';
+import UltraPremiumDashboard from './pages/admin/UltraPremiumDashboard';
 import TenantList from './pages/admin/TenantList';
 import TenantCreate from './pages/admin/TenantCreate';
 import TenantDetail from './pages/admin/TenantDetail';
@@ -133,7 +133,8 @@ function AnimatedRoutes() {
             {/* Admin routes */}
             <Route path="/admin/login" element={<AnimatedPage><AdminLogin /></AnimatedPage>} />
             <Route path="/admin" element={<AdminLayout />}>
-                <Route index element={<AdminDashboard />} />
+                <Route index element={<UltraPremiumDashboard />} />
+                <Route path="analytics" element={<UltraPremiumDashboard />} />
                 <Route path="tenants" element={<TenantList />} />
                 <Route path="tenants/new" element={<TenantCreate />} />
                 <Route path="tenants/:id" element={<TenantDetail />} />

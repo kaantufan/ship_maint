@@ -2,6 +2,7 @@ import { Outlet, NavLink, useNavigate, Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuthStore, getRankDisplayName, isAdmin, canManagePersonnel } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
+import { useTranslation } from 'react-i18next';
 import { useAdminStore } from '../store/adminStore';
 import { useNetworkStore } from '../store/networkStore';
 import {
@@ -23,6 +24,7 @@ import {
     ChevronDown,
     Ship,
     Monitor,
+    Command,
 } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -36,6 +38,7 @@ import BottomNav from './BottomNav';
 import OfflineBanner from './OfflineBanner';
 import UpdatePrompt from './UpdatePrompt';
 import InstallPrompt from './InstallPrompt';
+import CommandPalette from './CommandPalette';
 import { requestPersistentStorage } from '../utils/pwa';
 import { useBranding } from '../hooks/useBranding';
 import NerythLogo from './NerythLogo';
@@ -52,6 +55,7 @@ const settingsNavigation = [
 export default function Layout() {
     const { user, logout } = useAuthStore();
     const t = useTerminology();
+    const { t: i18t } = useTranslation();
     const { impersonation, stopImpersonation } = useAdminStore();
     const { initialize } = useNetworkStore();
     const { branding } = useBranding();
@@ -279,6 +283,7 @@ export default function Layout() {
                     <button
                         className="text-n-muted p-1.5 rounded-lg md:hidden ml-2 hover:text-n-accent hover:bg-n-panel-alt/50 transition-colors"
                         onClick={() => setSidebarOpen(false)}
+                        aria-label={i18t('common.close')}
                     >
                         <X className="w-5 h-5" />
                     </button>
@@ -360,11 +365,12 @@ export default function Layout() {
 
                 {/* Collapse toggle — desktop only */}
                 <div className="relative z-10 hidden md:block flex-shrink-0" style={{ borderTop: '1px solid rgb(var(--n-border) / 0.24)' }}>
-                    <button
-                        onClick={() => setCollapsed(!collapsed)}
-                        className={`w-full flex items-center gap-3 px-3 py-3 text-n-muted hover:text-n-text transition-all duration-200 hover:bg-n-panel-alt/50 ${collapsed ? 'justify-center' : ''}`}
-                        title={collapsed ? t.expandMenu : t.collapseMenu}
-                    >
+                        <button
+                            onClick={() => setCollapsed(!collapsed)}
+                            className={`w-full flex items-center gap-3 px-3 py-3 text-n-muted hover:text-n-text transition-all duration-200 hover:bg-n-panel-alt/50 ${collapsed ? 'justify-center' : ''}`}
+                            title={collapsed ? t.expandMenu : t.collapseMenu}
+                            aria-label={collapsed ? t.expandMenu : t.collapseMenu}
+                        >
                         {collapsed ? (
                             <ChevronsRight className="w-[18px] h-[18px]" />
                         ) : (
@@ -396,11 +402,12 @@ export default function Layout() {
                             </div>
                         )}
                     </Link>
-                    <button
-                        onClick={handleLogout}
-                        className={`flex items-center gap-3 w-full mt-0.5 text-n-muted hover:bg-n-crit/10 hover:text-n-crit rounded-xl transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
-                        title={collapsed ? t.logOut : undefined}
-                    >
+                        <button
+                            onClick={handleLogout}
+                            className={`flex items-center gap-3 w-full mt-0.5 text-n-muted hover:bg-n-crit/10 hover:text-n-crit rounded-xl transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
+                            title={collapsed ? t.logOut : undefined}
+                            aria-label={t.logOut}
+                        >
                         <LogOut className="w-[18px] h-[18px]" />
                         {!collapsed && <span className="font-medium text-[13px]">{t.logOut}</span>}
                     </button>
@@ -422,6 +429,7 @@ export default function Layout() {
                         <button
                             className="p-2 -ml-1 text-n-muted hover:text-n-text hover:bg-n-panel/50 rounded-xl md:hidden transition-all duration-200"
                             onClick={() => setSidebarOpen(true)}
+                            aria-label={i18t('nav.operations')}
                         >
                             <Menu className="w-5 h-5" />
                         </button>
@@ -436,6 +444,24 @@ export default function Layout() {
                         {/* Right section */}
                         <div className="flex items-center gap-2">
                             <ThemeToggle collapsed />
+
+                            {/* Command Palette Trigger */}
+                            <button
+                                onClick={() => {
+                                    // Dispatch custom event to open command palette
+                                    const event = new KeyboardEvent('keydown', {
+                                        ctrlKey: true,
+                                        key: 'k',
+                                    });
+                                    window.dispatchEvent(event);
+                                }}
+                                className="hidden md:flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt/50 transition-all duration-200"
+                                title="Command Palette (Ctrl+K)"
+                            >
+                                <Command className="w-4 h-4" />
+                                <span className="text-xs font-medium">Ctrl K</span>
+                            </button>
+
                             <NotificationBell />
 
                             {/* Profile dropdown — Glass */}
@@ -523,6 +549,9 @@ export default function Layout() {
 
             {/* ===== Feedback Widget ===== */}
             <FeedbackWidget />
+
+            {/* ===== Command Palette ===== */}
+            <CommandPalette />
         </div>
     );
 }

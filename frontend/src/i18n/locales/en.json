@@ -101,6 +101,7 @@
         "title": "Dashboard",
         "fleetOverview": "Fleet Overview",
         "liveTracking": "Live tracking & analytics",
+        "liveConnection": "Live Connection",
         "recentActivity": "Recent Activity",
         "schedule": "Schedule",
         "fullCalendar": "Full Calendar",
@@ -237,7 +238,8 @@
         "deletePersonnel": "Delete Personnel",
         "deletePersonnelConfirm": "Are you sure you want to delete this personnel?",
         "canApproveRecords": "Can approve maintenance records",
-        "noFacilityAdded": "No facility added yet"
+        "noFacilityAdded": "No facility added yet",
+        "resendSuccess": "Confirmation email resent"
     },
     "settings": {
         "title": "Settings",
@@ -296,5 +298,47 @@
         "couldNotAdd": "Could not add",
         "couldNotUpdate": "Could not update",
         "couldNotDelete": "Could not delete"
+    },
+    "photos": {
+        "title": "Photos",
+        "upload": "Upload Photos",
+        "dragDrop": "Drag & drop photos, or click to select",
+        "dropHere": "Drop photos here...",
+        "maxReached": "Maximum 5 photos reached",
+        "slotsRemaining": "{count} slots remaining",
+        "supportedFormats": "JPEG, PNG, WebP up to 10MB",
+        "deleteConfirm": "Delete this photo?",
+        "uploadSuccess": "Photos uploaded successfully",
+        "deleteSuccess": "Photo deleted",
+        "uploading": "Uploading...",
+        "preview": "Preview",
+        "selected": "selected",
+        "maxAllowed": "Maximum {max} photos allowed. You can upload {remaining} more."
+    },
+    "commandPalette": {
+        "title": "Command Palette",
+        "placeholder": "Search commands...",
+        "navigation": "Navigation",
+        "quickActions": "Quick Actions",
+        "noResults": "No results found"
+    },
+    "bulkActions": {
+        "selectMultiple": "Select Multiple",
+        "exitSelection": "Exit Selection",
+        "selected": "{{count}} selected",
+        "deleteSelected": "Delete Selected",
+        "cancel": "Cancel",
+        "confirmDelete": "Are you sure you want to delete {{count}} personnel?",
+        "deleteSuccess": "{{count}} personnel deleted successfully",
+        "deleteFailed": "Failed to delete personnel"
+    },
+    "undo": {
+        "willBeDeleted": "{{count}} items will be deleted",
+        "undo": "Undo",
+        "deleteCancelled": "Delete cancelled",
+        "itemsDeleted": "{{count}} items deleted",
+        "availableFor": "Undo available for {{seconds}}s",
+        "deleting": "Deleting...",
+        "restoreSuccess": "{{count}} items restored"
     }
 }

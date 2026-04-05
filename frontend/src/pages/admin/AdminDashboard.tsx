@@ -15,7 +15,7 @@ interface DashboardStats {
         subdomain: string;
         plan: string;
         createdAt: string;
-        _count: { users: number; facilities: number };
+        _count?: { users: number; facilities: number };
     }>;
 }
 
@@ -118,8 +118,8 @@ export default function AdminDashboard() {
                                             {tenant.plan}
                                         </span>
                                     </td>
-                                    <td className="px-6 py-3 text-sm text-n-text-sub">{tenant._count.users}</td>
-                                    <td className="px-6 py-3 text-sm text-n-text-sub">{tenant._count.facilities}</td>
+                                    <td className="px-6 py-3 text-sm text-n-text-sub">{tenant._count?.users ?? 0}</td>
+                                    <td className="px-6 py-3 text-sm text-n-text-sub">{tenant._count?.facilities ?? 0}</td>
                                     <td className="px-6 py-3 text-sm text-n-muted">
                                         {new Date(tenant.createdAt).toLocaleDateString()}
                                     </td>

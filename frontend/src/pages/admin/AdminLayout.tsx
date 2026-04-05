@@ -11,6 +11,7 @@ export default function AdminLayout() {
 
     const navItems = [
         { to: '/admin', label: 'Dashboard', icon: '📊' },
+        { to: '/admin/analytics', label: 'Analytics', icon: '📈' },
         { to: '/admin/tenants', label: 'Tenants', icon: '🏢' },
     ];
 

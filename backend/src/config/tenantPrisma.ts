@@ -35,6 +35,9 @@ const TENANT_SCOPED_MODELS = new Set([
     'complianceCheck',
     'apiKey',
     'webhookSubscription',
+    'feedback',
+    'godAuditLog',
+    'errorTrackingLog',
 ]);
 
 /**

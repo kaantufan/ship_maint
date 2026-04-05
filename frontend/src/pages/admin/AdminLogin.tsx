@@ -23,7 +23,11 @@ export default function AdminLogin() {
                 navigate('/admin');
             }
         } catch (err: any) {
-            setError(err.response?.data?.error || 'Login failed');
+            const errorData = err.response?.data?.error;
+            const errorMessage = typeof errorData === 'string'
+                ? errorData
+                : (errorData?.message || JSON.stringify(errorData) || 'Login failed');
+            setError(errorMessage);
         } finally {
             setLoading(false);
         }

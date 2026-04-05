@@ -63,7 +63,9 @@ export default function EmailVerification() {
                                 <CheckCircle size={32} className="text-n-ok" />
                             </div>
                             <h2 className="text-lg font-semibold text-n-text">Email Verified!</h2>
-                            <p className="text-sm text-n-muted mt-2">{message}</p>
+                            <p className="text-sm text-n-muted mt-2">
+                                Your email has been verified. Check your inbox for login credentials.
+                            </p>
                             <Link
                                 to="/login"
                                 className="inline-flex items-center gap-2 mt-6 btn-primary px-6 py-2.5 text-sm"
