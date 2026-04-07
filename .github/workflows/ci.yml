@@ -83,12 +83,14 @@ jobs:
         working-directory: backend
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
+          DIRECT_URL: postgresql://test:test@localhost:5432/neryth_test
         run: npx prisma migrate deploy
 
       - name: Sync schema (fill gaps not covered by migrations)
         working-directory: backend
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
+          DIRECT_URL: postgresql://test:test@localhost:5432/neryth_test
         run: npx prisma db push --accept-data-loss --skip-generate
 
       - name: Run tests

@@ -3,358 +3,853 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Neryth — Maritime Maintenance Intelligence</title>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Space+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <title>NERYTH — Maritime Maintenance Management Platform</title>
+  <meta name="description" content="All-in-one maritime maintenance management. Work orders, inspections, spare parts, compliance tracking — from a single dashboard.">
+  <meta property="og:title" content="NERYTH — Maritime Maintenance Platform">
+  <meta property="og:description" content="Track, plan & manage your fleet's maintenance. Trusted by 120+ maritime companies.">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
   <style>
+    /* ══════════════════════════════════════════════════════
+       NERYTH LANDING — COMBINED DESIGN SYSTEM
+       Sources: Aquamare (maritime), ON.energy (color/layout),
+                Ascend (typography), Neryth 3.0 (tokens)
+       ══════════════════════════════════════════════════════ */
+
     :root {
-      --n-bg: #050a12;
-      --n-text: #f0f0f0;
-      --n-accent: #00d4ff;
-      --n-accent-warm: #ff6b35;
-      --n-text-dim: #4a5568;
-      --n-surface-light: rgba(255, 255, 255, 0.03);
-      --n-surface-mid: rgba(255, 255, 255, 0.06);
-      --n-border: rgba(255, 255, 255, 0.08);
-      --n-spacing-xs: 0.5rem;
-      --n-spacing-sm: 1rem;
-      --n-spacing-md: 2rem;
-      --n-spacing-lg: 4rem;
-      --n-spacing-xl: 6rem;
-      --n-spacing-2xl: 8rem;
-      --n-ease-smooth: cubic-bezier(0.34, 1.56, 0.64, 1);
-      --n-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+      /* ── Core Palette (ON.energy black+gold + Aquamare teal) ── */
+      --bg: #0A0F0F;
+      --bg-deep: #060A0A;
+      --bg-card: #111918;
+      --bg-elevated: #152120;
+      --bg-teal: #0D1B1E;
+      --bg-accent-block: #D4A853;
+
+      --text: #F0ECE4;
+      --text-secondary: #A8A196;
+      --text-dim: #5E6B68;
+      --text-dark: #0A0F0F;
+
+      --accent: #D4A853;
+      --accent-glow: rgba(212,168,83,.20);
+      --accent-subtle: rgba(212,168,83,.06);
+      --gold-light: #E8C876;
+      --gold-deep: #B8922F;
+
+      --green: #5FBF6F;
+      --red: #E05555;
+      --blue: #6BA3D6;
+      --purple: #A78BFA;
+      --orange: #D4924A;
+      --teal: #2A7C7C;
+      --teal-light: #3D9E9E;
+
+      --border: rgba(212,168,83,.06);
+      --border-hover: rgba(212,168,83,.18);
+      --border-teal: rgba(42,124,124,.15);
+      --surface: rgba(212,168,83,.03);
+      --surface-teal: rgba(42,124,124,.06);
+
+      --radius: 16px;
+      --radius-sm: 10px;
+      --radius-lg: 24px;
+      --radius-xl: 32px;
+
+      --shadow-card: 0 2px 8px rgba(0,0,0,.5), 0 8px 32px rgba(0,0,0,.25);
+      --shadow-heavy: 0 8px 40px rgba(0,0,0,.6), 0 2px 8px rgba(0,0,0,.4);
+      --shadow-glow: 0 0 80px rgba(212,168,83,.05);
+
+      /* ── Typography (Ascend: serif+sans mix) ── */
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-serif: "Playfair Display", Georgia, serif;
+
+      /* ── Spacing (Aquamare 8-level scale) ── */
+      --space-xs: clamp(.5rem, 1vw, .75rem);
+      --space-sm: clamp(.75rem, 1.5vw, 1rem);
+      --space-md: clamp(1.5rem, 3vw, 2.5rem);
+      --space-lg: clamp(3rem, 6vw, 5rem);
+      --space-xl: clamp(5rem, 10vw, 8rem);
+      --space-2xl: clamp(7rem, 14vw, 12rem);
     }
 
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    html { scroll-behavior: smooth; scroll-padding-top: 80px; }
-    body { font-family: "Inter", sans-serif; background-color: var(--n-bg); color: var(--n-text); line-height: 1.6; overflow-x: hidden; position: relative; }
+    /* ── Reset ── */
+    *{margin:0;padding:0;box-sizing:border-box;}
+    html{overflow-x:hidden;}
+    body{font-family:var(--font-sans);background:var(--bg);color:var(--text);line-height:1.6;overflow-x:hidden;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;}
 
-    body::before {
-      content: "";
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 400 400' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='9' numOctaves='4' result='noise' /%3E%3C/filter%3E%3Crect width='400' height='400' fill='%23050a12' filter='url(%23noiseFilter)' opacity='1'/%3E%3C/svg%3E");
-      background-repeat: repeat;
-      pointer-events: none;
-      opacity: 0.04;
-      z-index: 1;
-      mix-blend-mode: overlay;
-      animation: grain-drift 8s linear infinite;
+    /* ═══════════════════════════════════════════
+       PRELOADER (Ascend-inspired, gold themed)
+       ═══════════════════════════════════════════ */
+    #preloader{position:fixed;inset:0;background:var(--bg-deep);z-index:100000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.5rem;}
+    #preloader.done{animation:preloaderOut .8s .2s forwards;}
+    @keyframes preloaderOut{to{opacity:0;visibility:hidden;pointer-events:none;}}
+    .preloader-logo{font-size:clamp(3rem,8vw,5.5rem);font-weight:700;letter-spacing:.3em;color:#fff;overflow:hidden;font-family:var(--font-sans);}
+    .preloader-logo span{display:inline-block;opacity:0;transform:translateY(100%);}
+    .preloader-line{width:200px;height:1px;background:rgba(255,255,255,.08);overflow:hidden;border-radius:1px;}
+    .preloader-fill{height:100%;width:0;background:linear-gradient(90deg,var(--gold-deep),var(--accent),var(--gold-light));border-radius:1px;}
+    .preloader-pct{font-size:.6rem;letter-spacing:.4em;color:var(--text-dim);font-weight:500;}
+
+    /* ═══════════════════════════════════════════
+       CURSOR (Enhanced from Neryth)
+       ═══════════════════════════════════════════ */
+    .cursor{position:fixed;width:20px;height:20px;border:1.5px solid var(--accent);border-radius:50%;pointer-events:none;z-index:99999;transform:translate(-50%,-50%);transition:width .3s,height .3s,background .3s,border-color .3s;mix-blend-mode:difference;}
+    .cursor.hover{width:55px;height:55px;background:rgba(212,168,83,.06);border-color:rgba(212,168,83,.5);}
+    .cursor-dot{position:fixed;width:4px;height:4px;background:var(--accent);border-radius:50%;pointer-events:none;z-index:99999;transform:translate(-50%,-50%);}
+
+    /* ═══════════════════════════════════════════
+       SCROLL PROGRESS
+       ═══════════════════════════════════════════ */
+    .scroll-progress{position:fixed;top:0;left:0;height:2px;background:linear-gradient(90deg,var(--gold-deep),var(--accent),var(--gold-light));z-index:9999;width:0;will-change:width;}
+
+    /* ═══════════════════════════════════════════
+       BACKGROUND — Maritime Atmospheric Layers
+       (Aquamare teal depths + Neryth aurora)
+       ═══════════════════════════════════════════ */
+    .bg-atmosphere{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;}
+    .bg-gradient{position:absolute;inset:0;background:
+      radial-gradient(ellipse 80% 60% at 20% 20%, rgba(42,124,124,.04) 0%, transparent 60%),
+      radial-gradient(ellipse 60% 50% at 80% 80%, rgba(212,168,83,.03) 0%, transparent 50%),
+      radial-gradient(ellipse 90% 90% at 50% 50%, rgba(13,27,30,.6) 0%, transparent 70%);
+    }
+    .bg-orb{position:absolute;border-radius:50%;filter:blur(140px);animation:orbFloat 25s ease-in-out infinite;will-change:transform;opacity:.6;}
+    .bg-orb.o1{width:800px;height:800px;background:radial-gradient(circle,rgba(42,124,124,.06),transparent 70%);top:-20%;left:-15%;animation-delay:0s;}
+    .bg-orb.o2{width:600px;height:600px;background:radial-gradient(circle,rgba(212,168,83,.05),transparent 70%);bottom:-15%;right:-10%;animation-delay:-8s;}
+    .bg-orb.o3{width:500px;height:500px;background:radial-gradient(circle,rgba(42,124,124,.04),transparent 70%);top:50%;left:50%;animation-delay:-16s;}
+    @keyframes orbFloat{0%,100%{transform:translate(0,0) scale(1)}33%{transform:translate(50px,-60px) scale(1.06)}66%{transform:translate(-40px,40px) scale(.95)}}
+
+    /* ── Noise overlay for texture ── */
+    .bg-noise{position:fixed;inset:0;z-index:1;pointer-events:none;opacity:.015;
+      background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      background-repeat:repeat;background-size:256px 256px;}
+
+    /* ═══════════════════════════════════════════
+       NAVBAR (ON.energy inspired — segmented pills)
+       ═══════════════════════════════════════════ */
+    nav{position:fixed;top:0;left:0;width:100%;z-index:200;padding:.8rem 1.5rem;display:flex;align-items:center;gap:.8rem;transition:all .5s cubic-bezier(.4,0,.2,1);}
+    nav.scrolled{background:rgba(10,15,15,.88);backdrop-filter:blur(24px) saturate(1.4);border-bottom:1px solid var(--border);}
+    nav.hidden{transform:translateY(-100%);}
+
+    .nav-logo{font-size:.85rem;font-weight:700;letter-spacing:.22em;color:#fff;display:flex;align-items:center;gap:.5rem;margin-right:auto;flex-shrink:0;}
+    .nav-logo-icon{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,var(--accent),var(--gold-deep));display:flex;align-items:center;justify-content:center;font-size:.55rem;font-weight:800;color:#000;letter-spacing:0;}
+
+    .nav-links{display:flex;gap:0;align-items:center;background:rgba(255,255,255,.04);border-radius:10px;border:1px solid rgba(255,255,255,.06);padding:3px;backdrop-filter:blur(12px);}
+    .nav-links a{color:var(--text-secondary);text-decoration:none;font-size:.72rem;font-weight:500;padding:.45rem 1.1rem;border-radius:7px;transition:all .3s;white-space:nowrap;}
+    .nav-links a:hover{color:#fff;background:rgba(255,255,255,.06);}
+
+    .nav-cta{padding:.5rem 1.4rem;border-radius:9px;background:var(--accent);color:#000;font-weight:600;font-size:.72rem;text-decoration:none;transition:all .3s;flex-shrink:0;letter-spacing:.02em;}
+    .nav-cta:hover{opacity:.9;box-shadow:0 0 30px var(--accent-glow);}
+
+    /* ═══════════════════════════════════════════
+       COMMON
+       ═══════════════════════════════════════════ */
+    section{position:relative;z-index:2;}
+    .container{max-width:1200px;margin:0 auto;padding:0 2rem;}
+    .container-wide{max-width:1400px;margin:0 auto;padding:0 2rem;}
+    .section-label{display:inline-flex;align-items:center;gap:.6rem;font-size:.62rem;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--accent);margin-bottom:1.2rem;}
+    .section-label .dot{width:5px;height:5px;border-radius:50%;background:var(--accent);animation:pulse 2.5s ease-in-out infinite;}
+    @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(1.5)}}
+    .reveal{opacity:0;transform:translateY(40px);}
+    .no-js .reveal{opacity:1;transform:none;}
+
+    /* ── Section titles (Ascend serif+sans mix) ── */
+    .section-title{font-size:clamp(2rem,4vw,3.2rem);font-weight:700;line-height:1.1;letter-spacing:-.03em;margin-bottom:1rem;font-family:var(--font-sans);}
+    .section-title .serif{font-family:var(--font-serif);font-style:italic;font-weight:400;}
+    .section-title .accent{background:linear-gradient(135deg,var(--gold-light),var(--accent),var(--gold-deep));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;}
+    .section-sub{font-size:.92rem;color:var(--text-secondary);line-height:1.75;max-width:500px;}
+
+    /* ── Buttons (ON.energy style with glow) ── */
+    .btn-primary{display:inline-flex;align-items:center;gap:.5rem;padding:.75rem 1.8rem;background:var(--accent);color:#000;border:none;border-radius:var(--radius-sm);font-size:.82rem;font-weight:600;text-decoration:none;transition:all .4s cubic-bezier(.4,0,.2,1);cursor:pointer;position:relative;overflow:hidden;}
+    .btn-primary::before{content:"";position:absolute;inset:0;background:linear-gradient(135deg,transparent 40%,rgba(255,255,255,.2) 50%,transparent 60%);transform:translateX(-100%);transition:transform .6s;}
+    .btn-primary:hover::before{transform:translateX(100%);}
+    .btn-primary:hover{box-shadow:0 0 40px var(--accent-glow),0 4px 20px rgba(212,168,83,.3);transform:translateY(-2px);}
+    .btn-primary svg{width:14px;height:14px;}
+
+    .btn-ghost{display:inline-flex;align-items:center;gap:.5rem;padding:.75rem 1.8rem;background:rgba(255,255,255,.03);color:#fff;border:1px solid var(--border-hover);border-radius:var(--radius-sm);font-size:.82rem;font-weight:500;text-decoration:none;transition:all .4s;cursor:pointer;backdrop-filter:blur(8px);}
+    .btn-ghost:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-subtle);transform:translateY(-2px);}
+
+    /* ═══════════════════════════════════════════
+       HERO (Ascend full-screen + ON.energy typography)
+       ═══════════════════════════════════════════ */
+    #hero{min-height:100vh;display:flex;flex-direction:column;justify-content:center;position:relative;overflow:hidden;padding:7rem 0 3rem;}
+
+    /* Hero background images (Ascend-style with spotlight) */
+    .hero-bg{position:absolute;inset:0;z-index:0;}
+    .hero-bg-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.12;filter:grayscale(.4) contrast(1.1) brightness(.6);}
+    .hero-bg-overlay{position:absolute;inset:0;background:
+      linear-gradient(180deg, var(--bg-deep) 0%, rgba(10,15,15,.4) 30%, rgba(10,15,15,.5) 70%, var(--bg) 100%),
+      radial-gradient(ellipse 60% 50% at 30% 40%, rgba(42,124,124,.08) 0%, transparent 60%);
     }
 
-    @keyframes grain-drift { 0% { transform: translate(0, 0); } 100% { transform: translate(40px, 60px); } }
+    /* Hero canvas particles */
+    #hero-canvas{position:absolute;inset:0;z-index:1;opacity:.4;}
 
-    h1, h2, h3, h4, h5, h6 { font-family: "Space Grotesk", sans-serif; font-weight: 700; letter-spacing: 0.05em; line-height: 1.1; }
-    h1 { font-size: clamp(3.5rem, 12vw, 15rem); letter-spacing: 0.08em; text-transform: uppercase; }
-    h2 { font-size: clamp(2rem, 5vw, 4rem); letter-spacing: 0.06em; text-transform: uppercase; }
-    h3 { font-size: clamp(1.5rem, 3vw, 2.5rem); }
-    p { font-weight: 400; letter-spacing: 0.01em; }
+    .hero-content{position:relative;z-index:2;}
+    .hero-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:4rem;align-items:center;}
+    .hero-text{max-width:580px;}
 
-    .container { max-width: 1400px; margin: 0 auto; padding: 0 var(--n-spacing-lg); }
-    @media (max-width: 768px) { .container { padding: 0 var(--n-spacing-md); } }
+    .hero-badge{display:inline-flex;align-items:center;gap:.5rem;padding:.35rem .9rem .35rem .5rem;border-radius:100px;background:rgba(42,124,124,.08);border:1px solid var(--border-teal);font-size:.65rem;color:var(--text-secondary);margin-bottom:2rem;backdrop-filter:blur(8px);}
+    .hero-badge .live-dot{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 10px rgba(95,191,111,.5);animation:pulse 2s ease-in-out infinite;}
 
-    .section-label { font-family: "Space Grotesk", sans-serif; font-size: 0.75rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--n-text-dim); font-weight: 600; margin-bottom: var(--n-spacing-lg); }
-    .section-label .accent { color: var(--n-accent); }
+    /* ON.energy-inspired large title */
+    .hero-title{font-size:clamp(2.8rem,5.5vw,4.2rem);font-weight:700;line-height:1.06;letter-spacing:-.04em;margin-bottom:1.3rem;font-family:var(--font-sans);}
+    .hero-title .serif{font-family:var(--font-serif);font-style:italic;font-weight:400;letter-spacing:-.02em;}
 
-    .button {
-      display: inline-flex; align-items: center; justify-content: center; padding: 0.875rem 2rem; font-family: "Inter", sans-serif; font-size: 0.95rem; font-weight: 600;
-      letter-spacing: 0.02em; text-transform: uppercase; border: 1px solid var(--n-accent); background: transparent; color: var(--n-accent); cursor: pointer;
-      transition: all 0.3s var(--n-ease-in-out); text-decoration: none; position: relative; overflow: hidden;
+    .hero-subtitle{font-size:1rem;font-weight:400;color:var(--text-secondary);line-height:1.8;margin-bottom:2.2rem;max-width:460px;}
+    .hero-actions{display:flex;gap:.8rem;align-items:center;margin-bottom:2rem;}
+    .hero-trust{font-size:.68rem;color:var(--text-dim);display:flex;align-items:center;gap:.5rem;}
+    .hero-trust .stars{color:var(--accent);letter-spacing:2px;}
+
+    /* Hero Mockup — Enhanced with teal glow */
+    .hero-mockup{position:relative;perspective:1200px;}
+    .hero-mockup-glow{position:absolute;inset:-30px;background:radial-gradient(ellipse at center,rgba(42,124,124,.08),transparent 70%);filter:blur(40px);z-index:0;}
+    .hero-mockup-inner{position:relative;z-index:1;background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;box-shadow:var(--shadow-heavy),var(--shadow-glow);transform:rotateY(-5deg) rotateX(3deg);transition:transform .8s cubic-bezier(.4,0,.2,1);}
+    .hero-mockup:hover .hero-mockup-inner{transform:rotateY(-1deg) rotateX(1deg);}
+
+    .m-bar{display:flex;align-items:center;gap:.4rem;padding:.55rem 1rem;border-bottom:1px solid var(--border);background:rgba(255,255,255,.01);}
+    .m-dot{width:7px;height:7px;border-radius:50%;}
+    .m-dot.r{background:#ff5f57;}.m-dot.y{background:#ffbd2e;}.m-dot.g{background:#28c840;}
+    .m-url{flex:1;margin-left:.8rem;padding:.2rem .7rem;background:rgba(255,255,255,.03);border-radius:5px;font-size:.58rem;color:var(--text-dim);}
+    .m-body{padding:.8rem;}
+    .m-sidebar{display:grid;grid-template-columns:130px 1fr;gap:0;}
+    .m-nav{border-right:1px solid var(--border);padding:.4rem .4rem .4rem 0;}
+    .m-nav-item{display:flex;align-items:center;gap:.35rem;padding:.25rem .4rem;border-radius:5px;font-size:.52rem;color:var(--text-dim);margin-bottom:.1rem;transition:all .2s;}
+    .m-nav-item.active{background:var(--surface);color:#fff;}
+    .m-nav-item svg{width:11px;height:11px;opacity:.4;}
+    .m-nav-item.active svg{opacity:1;}
+    .m-main{padding:0 0 0 .7rem;}
+    .m-page-title{font-size:.65rem;font-weight:600;margin-bottom:.4rem;display:flex;align-items:center;justify-content:space-between;}
+    .m-page-title .badge{font-size:.42rem;padding:.12rem .35rem;background:var(--accent-subtle);color:var(--accent);border-radius:4px;font-weight:600;}
+    .m-table{width:100%;border-collapse:collapse;font-size:.48rem;}
+    .m-table th{text-align:left;padding:.2rem .25rem;color:var(--text-dim);border-bottom:1px solid var(--border);font-weight:500;text-transform:uppercase;letter-spacing:.06em;font-size:.42rem;}
+    .m-table td{padding:.25rem .25rem;border-bottom:1px solid rgba(255,255,255,.02);color:var(--text-secondary);}
+    .m-status{display:inline-block;padding:.08rem .3rem;border-radius:3px;font-size:.38rem;font-weight:600;}
+    .m-status.open{background:rgba(107,163,214,.12);color:var(--blue);}
+    .m-status.progress{background:rgba(212,168,83,.1);color:var(--accent);}
+    .m-status.done{background:rgba(95,191,111,.12);color:var(--green);}
+    .m-status.critical{background:rgba(224,85,85,.12);color:var(--red);}
+    .m-priority{display:inline-block;width:5px;height:5px;border-radius:50%;}
+    .m-priority.high{background:var(--red);}.m-priority.med{background:var(--accent);}.m-priority.low{background:var(--green);}
+
+    /* Hero Stats — ON.energy metrics style */
+    .hero-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:1rem;margin-top:3.5rem;padding-top:2.5rem;border-top:1px solid var(--border);}
+    .hero-stat{text-align:center;padding:1rem;border-radius:var(--radius-sm);background:rgba(255,255,255,.015);border:1px solid var(--border);backdrop-filter:blur(8px);transition:all .4s;}
+    .hero-stat:hover{border-color:var(--border-hover);background:var(--surface);}
+    .hero-stat-val{font-size:1.8rem;font-weight:700;letter-spacing:-.03em;background:linear-gradient(135deg,#fff,var(--text-secondary));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;}
+    .hero-stat-label{font-size:.6rem;color:var(--text-dim);margin-top:.2rem;letter-spacing:.06em;text-transform:uppercase;}
+
+    /* ═══════════════════════════════════════════
+       LOGOS MARQUEE (Aquamare-style infinite scroll)
+       ═══════════════════════════════════════════ */
+    #logos{padding:3rem 0;border-bottom:1px solid var(--border);overflow:hidden;position:relative;z-index:2;background:var(--bg);}
+    .logos-label{text-align:center;font-size:.55rem;letter-spacing:.25em;color:var(--text-dim);text-transform:uppercase;margin-bottom:1.5rem;font-weight:500;}
+    .logos-track-wrapper{overflow:hidden;-webkit-mask-image:linear-gradient(90deg,transparent,#000 10%,#000 90%,transparent);mask-image:linear-gradient(90deg,transparent,#000 10%,#000 90%,transparent);}
+    .logos-track{display:flex;gap:4rem;align-items:center;animation:marqueeScroll 40s linear infinite;width:max-content;}
+    .logo-item{font-size:.85rem;font-weight:600;letter-spacing:.12em;color:rgba(255,255,255,.07);white-space:nowrap;transition:color .4s;text-transform:uppercase;}
+    .logo-item:hover{color:rgba(255,255,255,.25);}
+    @keyframes marqueeScroll{0%{transform:translateX(0)}100%{transform:translateX(-50%)}}
+
+    /* ═══════════════════════════════════════════
+       ACCENT BAND (ON.energy yellow block style)
+       ═══════════════════════════════════════════ */
+    #accent-band{padding:var(--space-lg) 0;background:var(--accent);position:relative;overflow:hidden;z-index:2;}
+    #accent-band::before{content:"";position:absolute;inset:0;background:linear-gradient(135deg,rgba(0,0,0,.03),transparent 60%);pointer-events:none;}
+    .accent-band-text{font-size:clamp(1.3rem,2.8vw,2rem);font-weight:500;color:var(--bg-deep);line-height:1.6;max-width:800px;margin:0 auto;text-align:center;}
+    .accent-band-text strong{font-weight:700;}
+
+    /* ═══════════════════════════════════════════
+       PROBLEM / HIGHLIGHTS
+       ═══════════════════════════════════════════ */
+    #highlights{padding:var(--space-xl) 0;position:relative;z-index:1;background:var(--bg);}
+    .highlights-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;}
+    .h-card{position:relative;padding:2rem;border-radius:var(--radius);background:var(--bg-card);overflow:hidden;border:1px solid var(--border);transition:all .5s cubic-bezier(.4,0,.2,1);cursor:default;}
+    .h-card::before{content:"";position:absolute;inset:0;border-radius:var(--radius);padding:1px;background:conic-gradient(from 200deg at 50% 50%,rgba(42,124,124,.2),rgba(212,168,83,.2) 25%,transparent 50%,transparent 75%,rgba(42,124,124,.15));-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:0;transition:opacity .5s;}
+    .h-card:hover::before{opacity:1;}
+    .h-card:hover{border-color:rgba(255,255,255,.08);transform:translateY(-4px);box-shadow:var(--shadow-heavy);}
+    .h-icon{width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;margin-bottom:1.2rem;}
+    .h-icon svg{width:18px;height:18px;}
+    .h-icon.gold{background:var(--accent-subtle);color:var(--accent);}
+    .h-icon.blue{background:rgba(107,163,214,.08);color:var(--blue);}
+    .h-icon.green{background:rgba(95,191,111,.08);color:var(--green);}
+    .h-num{font-size:2.2rem;font-weight:700;letter-spacing:-.03em;margin-bottom:.3rem;}
+    .h-title{font-size:.9rem;font-weight:600;margin-bottom:.5rem;}
+    .h-desc{font-size:.78rem;color:var(--text-secondary);line-height:1.65;}
+
+    /* ═══════════════════════════════════════════
+       HOW IT WORKS — Pinned Scroll (Aquamare style)
+       ═══════════════════════════════════════════ */
+    #how-it-works{padding:var(--space-xl) 0;position:relative;z-index:1;}
+    .hiw-header{margin-bottom:var(--space-lg);}
+    .hiw-pinned-wrapper{position:relative;min-height:100vh;}
+    .hiw-sticky{position:sticky;top:0;height:100vh;display:flex;align-items:center;overflow:visible;}
+    .hiw-cards-track{display:flex;gap:1.5rem;will-change:transform;overflow:visible;}
+    .hiw-card{min-width:340px;max-width:400px;padding:2.5rem;border-radius:var(--radius-lg);background:var(--bg-card);border:1px solid var(--border);flex-shrink:0;transition:all .4s;}
+    .hiw-card:hover{border-color:var(--border-hover);box-shadow:var(--shadow-card);}
+    .hiw-card-num{font-size:4rem;font-weight:800;color:rgba(212,168,83,.08);letter-spacing:-.05em;line-height:1;margin-bottom:1rem;}
+    .hiw-card-title{font-size:1.1rem;font-weight:600;margin-bottom:.6rem;}
+    .hiw-card-desc{font-size:.82rem;color:var(--text-secondary);line-height:1.7;}
+    .hiw-card-icon{width:48px;height:48px;border-radius:12px;background:var(--surface-teal);border:1px solid var(--border-teal);display:flex;align-items:center;justify-content:center;margin-bottom:1.2rem;}
+    .hiw-card-icon svg{width:22px;height:22px;color:var(--teal-light);}
+
+    /* ═══════════════════════════════════════════
+       FEATURES — STICKY NAV
+       ═══════════════════════════════════════════ */
+    #features{padding:var(--space-xl) 0;position:relative;z-index:1;background:var(--bg);}
+    .feat-layout{display:grid;grid-template-columns:200px 1fr;gap:4rem;}
+    .feat-nav{position:sticky;top:5rem;align-self:start;display:flex;flex-direction:column;gap:.15rem;}
+    .feat-nav-item{display:flex;align-items:center;gap:.7rem;padding:.6rem .75rem;border-radius:8px;cursor:pointer;transition:all .3s;border:1px solid transparent;position:relative;}
+    .feat-nav-item:hover{background:var(--surface);}
+    .feat-nav-item.active{background:var(--surface);border-color:var(--border);}
+    .feat-nav-item.active::before{content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);width:2px;height:16px;background:var(--accent);border-radius:1px;}
+    .feat-nav-num{font-size:.55rem;font-weight:600;color:var(--text-dim);min-width:16px;}
+    .feat-nav-item.active .feat-nav-num{color:var(--accent);}
+    .feat-nav-label{font-size:.75rem;font-weight:500;color:var(--text-secondary);}
+    .feat-nav-item.active .feat-nav-label{color:#fff;}
+    .feat-content{display:flex;flex-direction:column;gap:5rem;}
+    .feat-block{scroll-margin-top:5rem;}
+    .feat-tag{font-size:.58rem;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);margin-bottom:.6rem;}
+    .feat-title{font-size:clamp(1.5rem,2.5vw,2rem);font-weight:700;line-height:1.15;letter-spacing:-.02em;margin-bottom:.8rem;}
+    .feat-desc{font-size:.9rem;color:var(--text-secondary);line-height:1.75;max-width:520px;margin-bottom:1.5rem;}
+    .feat-pills{display:flex;flex-wrap:wrap;gap:.35rem;margin-bottom:1.5rem;}
+    .feat-pill{padding:.2rem .6rem;border-radius:100px;font-size:.58rem;font-weight:500;border:1px solid var(--border);color:var(--text-secondary);background:var(--surface);backdrop-filter:blur(4px);}
+
+    /* Feature Showcase — Enhanced glass cards */
+    .feat-showcase{background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;box-shadow:var(--shadow-card);position:relative;}
+    .feat-showcase::before{content:"";position:absolute;inset:0;border-radius:var(--radius);padding:1px;background:conic-gradient(from 230deg at 50% 50%,rgba(42,124,124,.15),rgba(212,168,83,.12) 25%,transparent 50%,transparent 75%,rgba(42,124,124,.1));-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:.5;}
+    .sc-inner{padding:1.1rem;}
+    .sc-header{display:flex;align-items:center;gap:.45rem;margin-bottom:.7rem;padding-bottom:.5rem;border-bottom:1px solid var(--border);}
+    .sc-dot{width:5px;height:5px;border-radius:50%;}
+    .sc-bar-title{font-size:.55rem;color:var(--text-dim);margin-left:.4rem;}
+    .sc-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:.5rem;}
+    .sc-metric{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:.7rem;transition:all .3s;}
+    .sc-metric:hover{border-color:var(--border-hover);}
+    .sc-metric-label{font-size:.5rem;color:var(--text-dim);letter-spacing:.08em;text-transform:uppercase;margin-bottom:.25rem;}
+    .sc-metric-val{font-size:1.1rem;font-weight:700;}
+    .sc-metric-bar{margin-top:.35rem;height:3px;background:rgba(255,255,255,.04);border-radius:2px;overflow:hidden;}
+    .sc-metric-fill{height:100%;border-radius:2px;transition:width 1.5s cubic-bezier(.4,0,.2,1);}
+    .sc-wo{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:.7rem;margin-top:.5rem;}
+    .sc-wo-row{display:flex;align-items:center;justify-content:space-between;padding:.2rem 0;border-bottom:1px solid rgba(255,255,255,.02);font-size:.55rem;}
+    .sc-wo-row:last-child{border:none;}
+    .sc-wo-id{color:var(--accent);font-weight:600;}
+    .sc-wo-title{color:var(--text-secondary);flex:1;margin:0 .5rem;}
+    .sc-api{padding:.5rem;background:rgba(255,255,255,.015);border-radius:8px;font-family:"SF Mono",Monaco,monospace;font-size:.55rem;color:var(--text-secondary);line-height:1.9;}
+    .sc-api .method{font-weight:600;}.sc-api .get{color:var(--green);}.sc-api .post{color:var(--accent);}.sc-api .put{color:var(--blue);}.sc-api .status{color:var(--green);}
+
+    /* ═══════════════════════════════════════════
+       PLATFORM — 3D DASHBOARD MOCKUP
+       ═══════════════════════════════════════════ */
+    #platform{padding:var(--space-xl) 0;}
+    .platform-header{text-align:center;max-width:560px;margin:0 auto 3.5rem;}
+    .platform-title{font-size:clamp(1.8rem,3.5vw,2.8rem);font-weight:700;line-height:1.1;letter-spacing:-.03em;margin-bottom:.8rem;}
+    .platform-sub{font-size:.92rem;color:var(--text-secondary);line-height:1.7;}
+    .platform-3d{perspective:1200px;max-width:960px;margin:0 auto;position:relative;}
+    .platform-3d-glow{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:120%;height:120%;background:radial-gradient(ellipse,rgba(42,124,124,.04),rgba(212,168,83,.02),transparent 60%);filter:blur(60px);pointer-events:none;}
+    .platform-mockup{position:relative;z-index:1;background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-xl);overflow:hidden;box-shadow:var(--shadow-heavy),0 0 120px rgba(42,124,124,.03);transform:rotateX(8deg) scale(.96);transition:transform 1s cubic-bezier(.4,0,.2,1);}
+    .platform-3d:hover .platform-mockup{transform:rotateX(2deg) scale(.98);}
+    .p-bar{display:flex;align-items:center;gap:.4rem;padding:.6rem 1rem;border-bottom:1px solid var(--border);background:rgba(255,255,255,.01);}
+    .p-body{padding:1rem;}
+    .p-kpi-row{display:grid;grid-template-columns:repeat(4,1fr);gap:.5rem;margin-bottom:.7rem;}
+    .p-kpi{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:.8rem;transition:all .3s;}
+    .p-kpi:hover{border-color:var(--border-hover);}
+    .p-kpi-label{font-size:.48rem;letter-spacing:.08em;color:var(--text-dim);text-transform:uppercase;margin-bottom:.25rem;}
+    .p-kpi-val{font-size:1.1rem;font-weight:700;}
+    .p-kpi-trend{font-size:.5rem;margin-top:.15rem;}
+    .p-kpi-trend.up{color:var(--green);}.p-kpi-trend.down{color:var(--red);}
+    .p-chart{width:100%;height:110px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;}
+    .p-chart svg{width:100%;height:100%;}
+    .p-bottom-row{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin-top:.7rem;}
+    .p-mini{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:.7rem;}
+    .p-mini-title{font-size:.48rem;letter-spacing:.08em;color:var(--text-dim);text-transform:uppercase;margin-bottom:.4rem;}
+    .p-mini-row{display:flex;align-items:center;justify-content:space-between;font-size:.52rem;padding:.18rem 0;border-bottom:1px solid rgba(255,255,255,.02);}
+    .p-mini-row:last-child{border:none;}
+
+    /* ═══════════════════════════════════════════
+       TESTIMONIALS
+       ═══════════════════════════════════════════ */
+    #testimonials{padding:var(--space-xl) 0;border-top:1px solid var(--border);}
+    .test-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;margin-top:3rem;}
+    .test-card{background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius);padding:2rem;transition:all .5s cubic-bezier(.4,0,.2,1);position:relative;overflow:hidden;}
+    .test-card::before{content:"\201C";position:absolute;top:.8rem;right:1.2rem;font-size:3rem;font-family:var(--font-serif);color:rgba(212,168,83,.06);line-height:1;}
+    .test-card:hover{border-color:var(--border-hover);transform:translateY(-4px);box-shadow:var(--shadow-card);}
+    .test-quote{font-size:.88rem;color:var(--text-secondary);line-height:1.75;margin-bottom:1.5rem;font-style:italic;}
+    .test-author{display:flex;align-items:center;gap:.8rem;}
+    .test-avatar{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:.7rem;font-weight:700;color:#000;}
+    .test-avatar.a1{background:var(--accent);}.test-avatar.a2{background:var(--blue);}.test-avatar.a3{background:var(--green);}
+    .test-name{font-size:.78rem;font-weight:600;}
+    .test-role{font-size:.62rem;color:var(--text-dim);}
+
+    /* ═══════════════════════════════════════════
+       INTEGRATIONS
+       ═══════════════════════════════════════════ */
+    #integrations{padding:var(--space-xl) 0;}
+    .int-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:.7rem;margin-top:3rem;}
+    .int-card{background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-sm);padding:1.2rem;text-align:center;transition:all .4s;cursor:default;position:relative;overflow:hidden;}
+    .int-card::before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 50% 0%,rgba(42,124,124,.06),transparent 70%);opacity:0;transition:opacity .4s;}
+    .int-card:hover::before{opacity:1;}
+    .int-card:hover{border-color:var(--border-hover);transform:translateY(-3px);}
+    .int-icon{font-size:1.5rem;margin-bottom:.5rem;}
+    .int-name{font-size:.65rem;font-weight:500;color:var(--text-secondary);}
+
+    /* ═══════════════════════════════════════════
+       PRICING
+       ═══════════════════════════════════════════ */
+    #pricing{padding:var(--space-xl) 0;border-top:1px solid var(--border);}
+    .pricing-header{text-align:center;max-width:460px;margin:0 auto 3.5rem;}
+    .pricing-title{font-size:clamp(1.8rem,3.5vw,2.8rem);font-weight:700;letter-spacing:-.03em;margin-bottom:.7rem;}
+    .pricing-sub{font-size:.92rem;color:var(--text-secondary);}
+    .pricing-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;}
+    .price-card{background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius);padding:2rem;position:relative;transition:all .5s cubic-bezier(.4,0,.2,1);overflow:hidden;}
+    .price-card::before{content:"";position:absolute;inset:0;border-radius:var(--radius);padding:1px;background:conic-gradient(from 180deg at 50% 50%,rgba(42,124,124,.12),rgba(212,168,83,.12) 25%,transparent 50%,transparent 75%,rgba(42,124,124,.08));-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:0;transition:opacity .5s;}
+    .price-card:hover::before{opacity:1;}
+    .price-card:hover{border-color:var(--border-hover);transform:translateY(-4px);box-shadow:var(--shadow-heavy);}
+    .price-card.featured{border-color:rgba(212,168,83,.15);background:linear-gradient(180deg,rgba(212,168,83,.04),var(--bg-card) 50%);}
+    .price-card.featured::after{content:"POPULAR";position:absolute;top:.8rem;right:.8rem;background:var(--accent);color:#000;padding:.15rem .5rem;font-size:.48rem;font-weight:700;letter-spacing:.08em;border-radius:4px;}
+    .price-tier{font-size:.62rem;letter-spacing:.15em;text-transform:uppercase;color:var(--text-dim);margin-bottom:1.2rem;font-weight:500;}
+    .price-amount{font-size:2.8rem;font-weight:700;letter-spacing:-.04em;margin-bottom:.15rem;}
+    .price-period{font-size:.7rem;color:var(--text-dim);margin-bottom:1.5rem;}
+    .price-divider{width:100%;height:1px;background:var(--border);margin-bottom:1.2rem;}
+    .price-features{display:flex;flex-direction:column;gap:.5rem;margin-bottom:1.5rem;}
+    .price-feature{font-size:.78rem;color:var(--text-secondary);display:flex;align-items:center;gap:.5rem;}
+    .price-check{color:var(--accent);font-size:.7rem;}
+    .btn-pricing{display:block;width:100%;padding:.7rem;text-align:center;border-radius:var(--radius-sm);font-size:.78rem;font-weight:600;text-decoration:none;transition:all .4s;cursor:pointer;border:none;}
+    .btn-pricing.outline{background:rgba(255,255,255,.03);border:1px solid var(--border-hover);color:#fff;backdrop-filter:blur(4px);}
+    .btn-pricing.outline:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-subtle);}
+    .btn-pricing.filled{background:var(--accent);color:#000;}
+    .btn-pricing.filled:hover{opacity:.9;box-shadow:0 0 30px var(--accent-glow);}
+
+    /* ═══════════════════════════════════════════
+       CTA
+       ═══════════════════════════════════════════ */
+    #cta{padding:var(--space-2xl) 0;text-align:center;position:relative;overflow:hidden;}
+    .cta-glow{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:800px;height:600px;background:radial-gradient(ellipse,rgba(42,124,124,.06),rgba(212,168,83,.04),transparent 55%);filter:blur(80px);pointer-events:none;}
+    .cta-title{font-size:clamp(2.2rem,5vw,3.8rem);font-weight:700;line-height:1.08;letter-spacing:-.03em;margin-bottom:1rem;position:relative;z-index:1;}
+    .cta-title .gradient{background:linear-gradient(135deg,var(--gold-light),var(--accent),var(--gold-deep));-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;}
+    .cta-desc{font-size:.95rem;color:var(--text-secondary);max-width:460px;margin:0 auto 2rem;position:relative;z-index:1;line-height:1.7;}
+    .cta-actions{display:flex;gap:.8rem;justify-content:center;position:relative;z-index:1;}
+
+    /* ═══════════════════════════════════════════
+       FOOTER (ON.energy geometric pattern style)
+       ═══════════════════════════════════════════ */
+    footer{position:relative;overflow:hidden;border-top:1px solid var(--border);}
+    .footer-pattern{position:absolute;inset:0;background:
+      repeating-linear-gradient(0deg,transparent,transparent 59px,rgba(255,255,255,.015) 59px,rgba(255,255,255,.015) 60px),
+      repeating-linear-gradient(90deg,transparent,transparent 59px,rgba(255,255,255,.015) 59px,rgba(255,255,255,.015) 60px);
+    opacity:.3;pointer-events:none;}
+    .footer-inner-wrap{position:relative;z-index:1;padding:3.5rem 2rem 1.2rem;}
+    .footer-inner{max-width:1200px;margin:0 auto;}
+    .footer-top{display:grid;grid-template-columns:1.8fr repeat(3,1fr);gap:3rem;padding-bottom:2.5rem;border-bottom:1px solid var(--border);}
+    .footer-brand-name{font-size:.9rem;font-weight:700;letter-spacing:.22em;margin-bottom:.6rem;display:flex;align-items:center;gap:.5rem;}
+    .footer-brand-desc{font-size:.75rem;color:var(--text-dim);max-width:250px;line-height:1.75;}
+    .footer-col h4{font-size:.5rem;letter-spacing:.22em;text-transform:uppercase;color:var(--text-dim);margin-bottom:.8rem;font-weight:600;}
+    .footer-col a{display:block;color:var(--text-secondary);text-decoration:none;font-size:.72rem;margin-bottom:.4rem;transition:color .3s;}
+    .footer-col a:hover{color:var(--accent);}
+    .footer-bottom{display:flex;justify-content:space-between;align-items:center;padding-top:1.2rem;}
+    .footer-copy{font-size:.58rem;color:var(--text-dim);}
+    .footer-links{display:flex;gap:1.2rem;}
+    .footer-links a{font-size:.58rem;color:var(--text-dim);text-decoration:none;transition:color .3s;}
+    .footer-links a:hover{color:var(--accent);}
+
+    /* ═══════════════════════════════════════════
+       RESPONSIVE
+       ═══════════════════════════════════════════ */
+    @media(max-width:1024px){
+      .hero-grid{grid-template-columns:1fr;gap:2.5rem;}
+      .hero-mockup{max-width:560px;}
+      .feat-layout{grid-template-columns:1fr;gap:2rem;}
+      .feat-nav{position:static;flex-direction:row;overflow-x:auto;gap:.25rem;padding-bottom:.8rem;-webkit-mask-image:linear-gradient(90deg,#000 90%,transparent);mask-image:linear-gradient(90deg,#000 90%,transparent);}
+      .feat-nav-item{white-space:nowrap;}
+      .feat-nav-item.active::before{display:none;}
+      .highlights-grid,.test-grid{grid-template-columns:1fr;}
+      .int-grid{grid-template-columns:repeat(3,1fr);}
+      .hero-stats{grid-template-columns:repeat(2,1fr);}
+      .hiw-card{min-width:300px;}
     }
-    .button::before { content: ""; position: absolute; top: 0; left: -100%; width: 100%; height: 100%; background: var(--n-accent); z-index: -1; transition: left 0.3s var(--n-ease-in-out); }
-    .button:hover { color: var(--n-bg); border-color: var(--n-accent); }
-    .button:hover::before { left: 0; }
-    .button.filled { background: var(--n-accent); color: var(--n-bg); border-color: var(--n-accent); }
-    .button.filled:hover { background: #00b0cc; border-color: #00b0cc; }
-
-    .preloader {
-      position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: var(--n-bg); display: flex; align-items: center; justify-content: center;
-      z-index: 9999; opacity: 1; visibility: visible; transition: opacity 0.8s var(--n-ease-in-out), visibility 0.8s var(--n-ease-in-out);
-    }
-    .preloader.hidden { opacity: 0; visibility: hidden; }
-    .preloader-content { text-align: center; }
-    .preloader-logo { font-family: "Space Grotesk", sans-serif; font-size: 2.5rem; font-weight: 700; letter-spacing: 0.1em; color: var(--n-accent); margin-bottom: 1rem; text-transform: uppercase; }
-    .preloader-bar { width: 200px; height: 2px; background: var(--n-surface-mid); border-radius: 2px; overflow: hidden; margin: 0 auto; }
-    .preloader-bar::after { content: ""; display: block; width: 50%; height: 100%; background: linear-gradient(90deg, transparent, var(--n-accent), transparent); animation: preloader-slide 1.5s infinite; }
-    @keyframes preloader-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
-
-    nav {
-      position: fixed; top: 0; left: 0; width: 100%; height: 80px; background: rgba(5, 10, 18, 0.8); backdrop-filter: blur(10px); border-bottom: 1px solid var(--n-border);
-      display: flex; align-items: center; justify-content: space-between; z-index: 1000; padding: 0 var(--n-spacing-lg);
-    }
-    .nav-logo { font-family: "Space Grotesk", sans-serif; font-size: 1.25rem; font-weight: 700; letter-spacing: 0.1em; color: var(--n-accent); text-transform: uppercase; text-decoration: none; }
-    .nav-links { display: flex; gap: 3rem; list-style: none; }
-    .nav-links a { color: var(--n-text); text-decoration: none; font-size: 0.9rem; font-weight: 500; letter-spacing: 0.02em; transition: color 0.3s var(--n-ease-in-out); text-transform: capitalize; }
-    .nav-links a:hover { color: var(--n-accent); }
-    @media (max-width: 768px) { nav { padding: 0 var(--n-spacing-md); } .nav-links { display: none; } }
-
-    .scroll-dots {
-      position: fixed; right: var(--n-spacing-lg); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 2rem; z-index: 500;
-    }
-    @media (max-width: 768px) { .scroll-dots { right: var(--n-spacing-sm); gap: 1.5rem; } }
-    .scroll-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--n-text-dim); cursor: pointer; transition: all 0.3s var(--n-ease-in-out); position: relative; }
-    .scroll-dot:hover { background: var(--n-accent); transform: scale(1.3); }
-    .scroll-dot.active { width: 12px; height: 12px; background: var(--n-accent); box-shadow: 0 0 20px rgba(0, 212, 255, 0.5); }
-
-    section { min-height: 100vh; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; padding: var(--n-spacing-xl) 0; }
-    section::before { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
-    section > * { position: relative; z-index: 2; }
-
-    #hero { background: linear-gradient(135deg, rgba(5, 10, 18, 0.85) 0%, rgba(0, 212, 255, 0.05) 100%); position: relative; }
-    #hero::after { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-image: url('https://images.unsplash.com/photo-1524522173746-f628baad3644?w=1920&q=80'); background-size: cover; background-position: center; opacity: 0.15; z-index: 0; }
-
-    .hero-content { width: 100%; position: relative; z-index: 2; }
-    .hero-label { font-family: "Space Grotesk", sans-serif; font-size: 0.75rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--n-accent); font-weight: 600; margin-bottom: var(--n-spacing-lg); opacity: 0; animation: fadeInUp 0.8s var(--n-ease-smooth) 0.2s forwards; }
-    .hero-title { font-size: clamp(5rem, 14vw, 16rem); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: var(--n-spacing-md); line-height: 0.95; background: linear-gradient(135deg, var(--n-text) 0%, var(--n-accent) 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; display: inline-block; opacity: 0; animation: fadeInUp 1s var(--n-ease-smooth) 0.4s forwards; }
-    .hero-subtitle { font-size: clamp(1rem, 2vw, 1.5rem); color: var(--n-text-dim); max-width: 600px; font-weight: 300; letter-spacing: 0.03em; margin-bottom: var(--n-spacing-xl); opacity: 0; animation: fadeInUp 1s var(--n-ease-smooth) 0.6s forwards; }
-    .hero-cta { display: flex; gap: var(--n-spacing-md); flex-wrap: wrap; opacity: 0; animation: fadeInUp 1s var(--n-ease-smooth) 0.8s forwards; }
-    .scroll-indicator { position: absolute; bottom: 3rem; left: 50%; transform: translateX(-50%); opacity: 0; animation: fadeInUp 1s var(--n-ease-smooth) 1s forwards; }
-    .scroll-indicator-line { width: 1px; height: 40px; background: linear-gradient(180deg, var(--n-accent), transparent); margin: 0 auto; animation: scroll-pulse 2s ease-in-out infinite; }
-    @keyframes scroll-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
-    .scroll-indicator-text { font-family: "Space Grotesk", sans-serif; font-size: 0.7rem; letter-spacing: 0.15em; text-transform: uppercase; color: var(--n-accent); text-align: center; margin-top: 0.5rem; }
-    @keyframes fadeInUp { from { opacity: 0; transform: translateY(30px); } to { opacity: 1; transform: translateY(0); } }
-
-    #problem { background: linear-gradient(135deg, rgba(5, 10, 18, 0.9) 0%, rgba(255, 107, 53, 0.05) 100%); }
-    #problem::after { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-image: url('https://images.unsplash.com/photo-1558618666-fcd25c85f82e?w=1920&q=80'); background-size: cover; background-position: center; opacity: 0.1; z-index: 0; }
-    .problem-content { display: grid; grid-template-columns: 1fr 1fr; gap: var(--n-spacing-2xl); align-items: center; width: 100%; }
-    @media (max-width: 968px) { .problem-content { grid-template-columns: 1fr; } }
-    .problem-text h2 { margin-bottom: var(--n-spacing-lg); color: var(--n-text); }
-    .problem-text p { font-size: 1.1rem; color: var(--n-text-dim); margin-bottom: var(--n-spacing-md); line-height: 1.8; }
-    .problem-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--n-spacing-lg); margin-top: var(--n-spacing-2xl); }
-    .stat-card { padding: var(--n-spacing-lg); background: var(--n-surface-light); border: 1px solid var(--n-border); border-radius: 12px; backdrop-filter: blur(10px); transition: all 0.3s var(--n-ease-in-out); }
-    .stat-card:hover { background: var(--n-surface-mid); border-color: var(--n-accent); transform: translateY(-5px); }
-    .stat-value { font-family: "Space Grotesk", sans-serif; font-size: 2rem; font-weight: 700; color: var(--n-accent); margin-bottom: var(--n-spacing-sm); }
-    .stat-label { font-size: 0.85rem; color: var(--n-text-dim); text-transform: uppercase; letter-spacing: 0.05em; }
-    .problem-visual { aspect-ratio: 1; background: linear-gradient(135deg, var(--n-surface-mid) 0%, var(--n-surface-light) 100%); border-radius: 20px; border: 1px solid var(--n-border); display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; }
-    .problem-visual::before { content: ""; position: absolute; top: -50%; right: -50%; width: 200%; height: 200%; background: radial-gradient(circle, rgba(0, 212, 255, 0.1) 0%, transparent 70%); animation: float 8s ease-in-out infinite; }
-    @keyframes float { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(50px, 50px); } }
-    .visual-icon { font-size: 6rem; opacity: 0.2; position: relative; z-index: 1; }
-
-    #features { background: linear-gradient(135deg, rgba(5, 10, 18, 0.95) 0%, rgba(0, 212, 255, 0.03) 100%); }
-    .features-header { text-align: center; margin-bottom: var(--n-spacing-2xl); max-width: 800px; margin-left: auto; margin-right: auto; }
-    .features-header h2 { margin-bottom: var(--n-spacing-lg); }
-    .features-header p { font-size: 1.1rem; color: var(--n-text-dim); }
-    .features-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--n-spacing-xl); width: 100%; }
-    .feature-card { padding: var(--n-spacing-xl); background: var(--n-surface-light); border: 1px solid var(--n-border); border-radius: 16px; backdrop-filter: blur(20px); transition: all 0.4s var(--n-ease-smooth); cursor: pointer; position: relative; overflow: hidden; }
-    .feature-card::before { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: linear-gradient(135deg, rgba(0, 212, 255, 0.1) 0%, transparent 100%); opacity: 0; transition: opacity 0.4s var(--n-ease-in-out); pointer-events: none; }
-    .feature-card:hover { background: var(--n-surface-mid); border-color: var(--n-accent); transform: translateY(-10px); box-shadow: 0 20px 40px rgba(0, 212, 255, 0.1); }
-    .feature-card:hover::before { opacity: 1; }
-    .feature-icon { width: 60px; height: 60px; background: linear-gradient(135deg, var(--n-accent) 0%, rgba(0, 212, 255, 0.6) 100%); border-radius: 12px; display: flex; align-items: center; justify-content: center; margin-bottom: var(--n-spacing-lg); font-size: 1.8rem; }
-    .feature-card h3 { margin-bottom: var(--n-spacing-md); font-size: 1.4rem; }
-    .feature-card p { color: var(--n-text-dim); line-height: 1.8; }
-
-    #stats { background: linear-gradient(90deg, rgba(5, 10, 18, 0.95) 0%, rgba(255, 107, 53, 0.08) 100%); padding: var(--n-spacing-2xl) 0; }
-    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: var(--n-spacing-2xl); width: 100%; }
-    .stats-item { text-align: center; padding: var(--n-spacing-lg); }
-    .stats-number { font-family: "Space Grotesk", sans-serif; font-size: clamp(2.5rem, 8vw, 5rem); font-weight: 700; color: var(--n-accent); margin-bottom: var(--n-spacing-md); line-height: 1; }
-    .stats-label { font-size: 1rem; color: var(--n-text-dim); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 500; }
-
-    #platform { background: linear-gradient(135deg, rgba(5, 10, 18, 0.95) 0%, rgba(0, 212, 255, 0.03) 100%); }
-    .platform-content { display: grid; grid-template-columns: 1fr 1fr; gap: var(--n-spacing-2xl); align-items: center; width: 100%; }
-    @media (max-width: 968px) { .platform-content { grid-template-columns: 1fr; } }
-    .platform-text h2 { margin-bottom: var(--n-spacing-lg); }
-    .platform-text p { font-size: 1.1rem; color: var(--n-text-dim); margin-bottom: var(--n-spacing-md); line-height: 1.8; }
-    .platform-features { display: flex; flex-direction: column; gap: var(--n-spacing-md); margin-top: var(--n-spacing-xl); }
-    .platform-feature { display: flex; gap: var(--n-spacing-md); align-items: flex-start; }
-    .platform-feature-icon { width: 40px; height: 40px; background: var(--n-surface-mid); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--n-accent); flex-shrink: 0; margin-top: 2px; }
-    .platform-feature-text h4 { font-family: "Space Grotesk", sans-serif; font-size: 1rem; font-weight: 600; margin-bottom: 0.5rem; }
-    .platform-feature-text p { font-size: 0.95rem; color: var(--n-text-dim); margin-bottom: 0; }
-    .platform-visual { aspect-ratio: 1; background: linear-gradient(135deg, var(--n-surface-light) 0%, var(--n-surface-mid) 100%); border: 1px solid var(--n-border); border-radius: 20px; position: relative; overflow: hidden; backdrop-filter: blur(20px); }
-    .platform-visual::before { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-image: radial-gradient(circle at 20% 50%, rgba(0, 212, 255, 0.1) 0%, transparent 50%), radial-gradient(circle at 80% 80%, rgba(255, 107, 53, 0.05) 0%, transparent 50%); pointer-events: none; }
-    .platform-grid { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-image: linear-gradient(0deg, transparent 24%, rgba(0, 212, 255, 0.05) 25%, rgba(0, 212, 255, 0.05) 26%, transparent 27%, transparent 74%, rgba(0, 212, 255, 0.05) 75%, rgba(0, 212, 255, 0.05) 76%, transparent 77%, transparent), linear-gradient(90deg, transparent 24%, rgba(0, 212, 255, 0.05) 25%, rgba(0, 212, 255, 0.05) 26%, transparent 27%, transparent 74%, rgba(0, 212, 255, 0.05) 75%, rgba(0, 212, 255, 0.05) 76%, transparent 77%, transparent); background-size: 60px 60px; z-index: 1; }
-    .platform-content-inner { position: relative; z-index: 2; padding: var(--n-spacing-xl); display: flex; flex-direction: column; gap: var(--n-spacing-lg); height: 100%; justify-content: space-between; }
-    .platform-header { display: flex; justify-content: space-between; align-items: center; padding-bottom: var(--n-spacing-lg); border-bottom: 1px solid rgba(0, 212, 255, 0.1); }
-    .platform-title { font-family: "Space Grotesk", sans-serif; font-size: 0.9rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--n-accent); }
-    .platform-dots { display: flex; gap: 0.5rem; }
-    .platform-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--n-surface-mid); }
-    .platform-dot.active { background: var(--n-accent); width: 24px; border-radius: 4px; }
-    .platform-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--n-spacing-md); }
-    .platform-stat { padding: var(--n-spacing-md); background: rgba(0, 212, 255, 0.05); border: 1px solid rgba(0, 212, 255, 0.1); border-radius: 8px; }
-    .platform-stat-value { font-family: "Space Grotesk", sans-serif; font-size: 1.8rem; font-weight: 700; color: var(--n-accent); line-height: 1; margin-bottom: 0.5rem; }
-    .platform-stat-label { font-size: 0.8rem; color: var(--n-text-dim); text-transform: uppercase; letter-spacing: 0.05em; }
-
-    #pricing { background: linear-gradient(135deg, rgba(5, 10, 18, 0.95) 0%, rgba(255, 107, 53, 0.05) 100%); }
-    .pricing-header { text-align: center; margin-bottom: var(--n-spacing-2xl); max-width: 800px; margin-left: auto; margin-right: auto; }
-    .pricing-header h2 { margin-bottom: var(--n-spacing-lg); }
-    .pricing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--n-spacing-xl); width: 100%; }
-    .pricing-card { padding: var(--n-spacing-xl); background: var(--n-surface-light); border: 1px solid var(--n-border); border-radius: 16px; backdrop-filter: blur(20px); position: relative; overflow: hidden; transition: all 0.4s var(--n-ease-smooth); display: flex; flex-direction: column; }
-    .pricing-card.featured { border-color: var(--n-accent); background: var(--n-surface-mid); transform: scale(1.05); }
-    @media (max-width: 968px) { .pricing-card.featured { transform: scale(1); } }
-    .pricing-card:hover { border-color: var(--n-accent); transform: translateY(-10px); }
-    .pricing-card.featured:hover { transform: scale(1.07) translateY(-10px); }
-    .pricing-badge { position: absolute; top: var(--n-spacing-lg); right: var(--n-spacing-lg); background: var(--n-accent); color: var(--n-bg); padding: 0.5rem 1rem; border-radius: 20px; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
-    .pricing-name { font-family: "Space Grotesk", sans-serif; font-size: 1.4rem; font-weight: 700; margin-bottom: var(--n-spacing-md); margin-top: var(--n-spacing-md); }
-    .pricing-price { font-family: "Space Grotesk", sans-serif; font-size: 3rem; font-weight: 700; color: var(--n-accent); margin-bottom: 0.5rem; line-height: 1; }
-    .pricing-period { font-size: 0.9rem; color: var(--n-text-dim); margin-bottom: var(--n-spacing-lg); }
-    .pricing-description { font-size: 0.95rem; color: var(--n-text-dim); margin-bottom: var(--n-spacing-xl); flex-grow: 1; }
-    .pricing-features { display: flex; flex-direction: column; gap: var(--n-spacing-md); margin-bottom: var(--n-spacing-xl); }
-    .pricing-feature { display: flex; align-items: center; gap: var(--n-spacing-sm); font-size: 0.95rem; color: var(--n-text-dim); }
-    .pricing-feature::before { content: "✓"; color: var(--n-accent); font-weight: 700; flex-shrink: 0; }
-    .pricing-card .button { width: 100%; justify-content: center; }
-
-    #cta { background: linear-gradient(135deg, rgba(0, 212, 255, 0.08) 0%, rgba(255, 107, 53, 0.08) 100%); text-align: center; }
-    .cta-content { max-width: 800px; margin: 0 auto; }
-    .cta-content h2 { margin-bottom: var(--n-spacing-xl); max-width: 800px; }
-    .cta-content p { font-size: 1.2rem; color: var(--n-text-dim); margin-bottom: var(--n-spacing-2xl); line-height: 1.8; }
-    .cta-buttons { display: flex; gap: var(--n-spacing-lg); justify-content: center; flex-wrap: wrap; }
-
-    footer { background: rgba(5, 10, 18, 0.6); border-top: 1px solid var(--n-border); padding: var(--n-spacing-2xl) 0; font-size: 0.9rem; color: var(--n-text-dim); }
-    .footer-content { max-width: 1400px; margin: 0 auto; padding: 0 var(--n-spacing-lg); display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: var(--n-spacing-2xl); margin-bottom: var(--n-spacing-2xl); }
-    .footer-section h4 { font-family: "Space Grotesk", sans-serif; font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--n-text); margin-bottom: var(--n-spacing-lg); font-weight: 600; }
-    .footer-section ul { list-style: none; display: flex; flex-direction: column; gap: var(--n-spacing-sm); }
-    .footer-section a { color: var(--n-text-dim); text-decoration: none; transition: color 0.3s var(--n-ease-in-out); }
-    .footer-section a:hover { color: var(--n-accent); }
-    .footer-bottom { max-width: 1400px; margin: 0 auto; padding: var(--n-spacing-lg); padding-top: var(--n-spacing-2xl); border-top: 1px solid var(--n-border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--n-spacing-lg); }
-    .footer-brand { font-family: "Space Grotesk", sans-serif; font-size: 1.1rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--n-accent); }
-    .footer-socials { display: flex; gap: var(--n-spacing-lg); }
-    .footer-social-link { width: 40px; height: 40px; border-radius: 50%; background: var(--n-surface-light); border: 1px solid var(--n-border); display: flex; align-items: center; justify-content: center; color: var(--n-text); transition: all 0.3s var(--n-ease-in-out); text-decoration: none; }
-    .footer-social-link:hover { background: var(--n-accent); color: var(--n-bg); border-color: var(--n-accent); }
-
-    @media (max-width: 768px) {
-      h1 { font-size: clamp(2.5rem, 10vw, 6rem); }
-      h2 { font-size: clamp(1.5rem, 4vw, 3rem); }
-      section { padding: var(--n-spacing-xl) 0; }
-      .container { padding: 0 var(--n-spacing-md); }
-      .footer-content { grid-template-columns: 1fr; }
-      .footer-bottom { flex-direction: column; text-align: center; }
-      .stats-grid { grid-template-columns: repeat(2, 1fr); }
-      .pricing-card.featured { transform: scale(1); }
-      .cta-buttons { flex-direction: column; }
-      .cta-buttons .button { width: 100%; }
+    @media(max-width:768px){
+      body{cursor:auto;}.cursor,.cursor-dot{display:none;}
+      .pricing-grid,.p-kpi-row{grid-template-columns:1fr;}
+      .hero-stats{grid-template-columns:1fr 1fr;}
+      .hero-actions,.cta-actions{flex-direction:column;align-items:stretch;text-align:center;}
+      .btn-primary,.btn-ghost{justify-content:center;}
+      .footer-top{grid-template-columns:1fr 1fr;gap:1.5rem;}
+      nav{padding:.7rem 1rem;}
+      .nav-links{display:none;}
+      .container,.container-wide{padding:0 1.2rem;}
+      .sc-grid,.p-bottom-row{grid-template-columns:1fr;}
+      .m-sidebar{grid-template-columns:1fr;}.m-nav{display:none;}
+      .int-grid{grid-template-columns:repeat(2,1fr);}
+      .hiw-card{min-width:280px;}
     }
   </style>
 </head>
 <body>
-  <div class="preloader" id="preloader">
-    <div class="preloader-content">
-      <div class="preloader-logo">Neryth</div>
-      <div class="preloader-bar"></div>
-    </div>
+
+  <!-- ═══ ATMOSPHERE BACKGROUND ═══ -->
+  <div class="bg-atmosphere">
+    <div class="bg-gradient"></div>
+    <div class="bg-orb o1"></div>
+    <div class="bg-orb o2"></div>
+    <div class="bg-orb o3"></div>
+  </div>
+  <div class="bg-noise"></div>
+
+  <!-- ═══ CURSOR ═══ -->
+  <div class="cursor"></div>
+  <div class="cursor-dot"></div>
+  <div class="scroll-progress"></div>
+
+  <!-- ═══ PRELOADER ═══ -->
+  <div id="preloader">
+    <div class="preloader-logo"><span>N</span><span>E</span><span>R</span><span>Y</span><span>T</span><span>H</span></div>
+    <div class="preloader-line"><div class="preloader-fill"></div></div>
+    <div class="preloader-pct">0%</div>
   </div>
 
+  <!-- ═══ NAVBAR (ON.energy segmented style) ═══ -->
   <nav>
-    <div class="nav-logo">Neryth</div>
-    <ul class="nav-links">
-      <li><a href="#problem">Problem</a></li>
-      <li><a href="#features">Features</a></li>
-      <li><a href="#platform">Platform</a></li>
-      <li><a href="#pricing">Pricing</a></li>
-      <li><a href="#cta">Contact</a></li>
-    </ul>
+    <div class="nav-logo"><span class="nav-logo-icon">N</span>NERYTH</div>
+    <div class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#platform">Platform</a>
+      <a href="#pricing">Pricing</a>
+    </div>
+    <a href="#cta" class="nav-cta">Start Free Trial</a>
   </nav>
 
-  <div class="scroll-dots">
-    <div class="scroll-dot active" data-target="hero"></div>
-    <div class="scroll-dot" data-target="problem"></div>
-    <div class="scroll-dot" data-target="features"></div>
-    <div class="scroll-dot" data-target="platform"></div>
-    <div class="scroll-dot" data-target="pricing"></div>
-    <div class="scroll-dot" data-target="cta"></div>
-  </div>
-
+  <!-- ═══ HERO ═══ -->
   <section id="hero">
-    <div class="container">
-      <div class="hero-content">
-        <div class="section-label">01 // <span class="accent">MARITIME MAINTENANCE PLATFORM</span></div>
-        <h1 class="hero-title">NERYTH</h1>
-        <p class="hero-subtitle">Predictive intelligence for the world's fleet. Transform maintenance from reactive to intelligent.</p>
-        <div class="hero-cta">
-          <a href="#cta" class="button filled">Start Free Trial</a>
-          <a href="#features" class="button">Learn More</a>
-        </div>
-      </div>
-      <div class="scroll-indicator">
-        <div class="scroll-indicator-line"></div>
-        <div class="scroll-indicator-text">Scroll</div>
-      </div>
+    <div class="hero-bg">
+      <img class="hero-bg-img" src="https://images.unsplash.com/photo-1661964268540-9e53c8fbe5d6?w=1600&q=60&auto=format&fit=crop" alt="Ship engine room" loading="eager">
+      <div class="hero-bg-overlay"></div>
     </div>
-  </section>
+    <canvas id="hero-canvas"></canvas>
+    <div class="container hero-content">
+      <div class="hero-grid">
+        <div class="hero-text">
+          <div class="hero-badge reveal"><span class="live-dot"></span>Maritime Maintenance Platform</div>
+          <h1 class="hero-title reveal">Track, plan &amp; manage your fleet's <span class="serif">maintenance</span></h1>
+          <p class="hero-subtitle reveal">All-in-one maintenance management for maritime operators. Work orders, inspections, spare parts, compliance tracking — from a single dashboard.</p>
+          <div class="hero-actions reveal">
+            <a href="#cta" class="btn-primary">Start Free Trial <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+            <a href="#platform" class="btn-ghost">See Platform</a>
+          </div>
+          <div class="hero-trust reveal"><span class="stars">&#9733;&#9733;&#9733;&#9733;&#9733;</span> Trusted by 120+ maritime companies</div>
+        </div>
 
-  <section id="problem">
-    <div class="container">
-      <div class="section-label">02 // <span class="accent">THE CHALLENGE</span></div>
-      <div class="problem-content">
-        <div class="problem-text">
-          <h2>Legacy Systems Are Sinking Your Fleet</h2>
-          <p>Maritime operators face an impossible choice: reactive maintenance that breaks vessels mid-voyage, or preventive schedules that waste millions in unnecessary repairs. The result is unplanned downtime, catastrophic costs, and operational chaos.</p>
-          <p>Traditional systems lack real-time visibility into vessel health. They cannot predict failures before they happen. They cannot optimize maintenance windows. They cannot transform operations.</p>
-          <div class="problem-stats">
-            <div class="stat-card">
-              <div class="stat-value">73%</div>
-              <div class="stat-label">Unplanned Downtime</div>
+        <!-- Hero Mockup -->
+        <div class="hero-mockup reveal">
+          <div class="hero-mockup-glow"></div>
+          <div class="hero-mockup-inner">
+            <div class="m-bar">
+              <span class="m-dot r"></span><span class="m-dot y"></span><span class="m-dot g"></span>
+              <span class="m-url">app.neryth.io / work-orders</span>
             </div>
-            <div class="stat-card">
-              <div class="stat-value">$4.2M</div>
-              <div class="stat-label">Annual Loss Per Vessel</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-value">340hrs</div>
-              <div class="stat-label">Wasted Monthly</div>
+            <div class="m-body">
+              <div class="m-sidebar">
+                <div class="m-nav">
+                  <div class="m-nav-item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M2 6h12"/></svg> Dashboard</div>
+                  <div class="m-nav-item active"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 3h10v10H3z"/><path d="M7 7h2"/></svg> Work Orders</div>
+                  <div class="m-nav-item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4h8v2H4zM4 8h8v2H4zM4 12h5v2H4z"/></svg> Maintenance</div>
+                  <div class="m-nav-item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2L3 5v6l5 3 5-3V5L8 2z"/></svg> Inventory</div>
+                  <div class="m-nav-item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 5v3l2 1"/></svg> Fleet</div>
+                </div>
+                <div class="m-main">
+                  <div class="m-page-title">Work Orders <span class="badge">24 Active</span></div>
+                  <table class="m-table">
+                    <tr><th>ID</th><th>Task</th><th>Vessel</th><th>P</th><th>Status</th></tr>
+                    <tr><td style="color:var(--accent);font-weight:600">WO-1047</td><td>Main engine oil filter replacement</td><td>MV Atlas</td><td><span class="m-priority high"></span></td><td><span class="m-status progress">In Progress</span></td></tr>
+                    <tr><td style="color:var(--accent);font-weight:600">WO-1046</td><td>Bilge pump inspection — quarterly</td><td>MV Orion</td><td><span class="m-priority med"></span></td><td><span class="m-status open">Open</span></td></tr>
+                    <tr><td style="color:var(--accent);font-weight:600">WO-1045</td><td>Fire detection system calibration</td><td>MV Atlas</td><td><span class="m-priority high"></span></td><td><span class="m-status critical">Critical</span></td></tr>
+                    <tr><td style="color:var(--accent);font-weight:600">WO-1044</td><td>Lifeboat davit load test</td><td>MV Horizon</td><td><span class="m-priority med"></span></td><td><span class="m-status done">Completed</span></td></tr>
+                    <tr><td style="color:var(--accent);font-weight:600">WO-1043</td><td>Generator alternator bearing check</td><td>MV Orion</td><td><span class="m-priority low"></span></td><td><span class="m-status open">Open</span></td></tr>
+                  </table>
+                </div>
+              </div>
             </div>
           </div>
         </div>
-        <div class="problem-visual"><div class="visual-icon">⚓</div></div>
+      </div>
+
+      <!-- Hero Stats (ON.energy metrics card style) -->
+      <div class="hero-stats">
+        <div class="hero-stat reveal"><div class="hero-stat-val">2,400+</div><div class="hero-stat-label">Vessels managed</div></div>
+        <div class="hero-stat reveal"><div class="hero-stat-val">140+</div><div class="hero-stat-label">API endpoints</div></div>
+        <div class="hero-stat reveal"><div class="hero-stat-val">99.9%</div><div class="hero-stat-label">Uptime SLA</div></div>
+        <div class="hero-stat reveal"><div class="hero-stat-val">120+</div><div class="hero-stat-label">Companies onboard</div></div>
       </div>
     </div>
   </section>
 
+  <!-- ═══ LOGOS MARQUEE (Aquamare-style) ═══ -->
+  <section id="logos">
+    <div class="logos-label">Trusted by leading maritime operators worldwide</div>
+    <div class="logos-track-wrapper">
+      <div class="logos-track">
+        <span class="logo-item">MAERSK</span><span class="logo-item">MSC</span><span class="logo-item">COSCO SHIPPING</span><span class="logo-item">CMA CGM</span><span class="logo-item">HAPAG-LLOYD</span><span class="logo-item">EVERGREEN</span><span class="logo-item">ONE OCEAN</span><span class="logo-item">YANG MING</span>
+        <span class="logo-item">MAERSK</span><span class="logo-item">MSC</span><span class="logo-item">COSCO SHIPPING</span><span class="logo-item">CMA CGM</span><span class="logo-item">HAPAG-LLOYD</span><span class="logo-item">EVERGREEN</span><span class="logo-item">ONE OCEAN</span><span class="logo-item">YANG MING</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══ ACCENT BAND (ON.energy yellow block) ═══ -->
+  <section id="accent-band">
+    <div class="container">
+      <p class="accent-band-text reveal"><strong>Neryth</strong> replaces spreadsheets, paper logbooks, and disconnected tools with a single platform built for <strong>maritime operations</strong> — so your fleet runs on data, not guesswork.</p>
+    </div>
+  </section>
+
+  <!-- ═══ PROBLEM / HIGHLIGHTS ═══ -->
+  <section id="highlights">
+    <div class="container">
+      <div class="section-label reveal"><span class="dot"></span> The Problem</div>
+      <h2 class="section-title reveal">Spreadsheets can't run a <span class="serif">fleet</span></h2>
+      <div class="highlights-grid" style="margin-top:2.5rem;">
+        <div class="h-card reveal">
+          <div class="h-icon gold"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
+          <div class="h-num">73%</div>
+          <div class="h-title">Unplanned Downtime</div>
+          <div class="h-desc">Of maritime downtime comes from missed inspections, delayed work orders, and paper-based maintenance tracking.</div>
+        </div>
+        <div class="h-card reveal">
+          <div class="h-icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
+          <div class="h-num">$4.2M</div>
+          <div class="h-title">Annual Loss Per Vessel</div>
+          <div class="h-desc">Due to reactive repairs, emergency parts procurement, compliance penalties, and untracked running hours.</div>
+        </div>
+        <div class="h-card reveal">
+          <div class="h-icon green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></div>
+          <div class="h-num">40%</div>
+          <div class="h-title">Cost Reduction</div>
+          <div class="h-desc">Average maintenance cost reduction within 6 months of switching from spreadsheets to Neryth.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══ HOW IT WORKS — Horizontal Pinned Scroll (Aquamare) ═══ -->
+  <section id="how-it-works">
+    <div class="container">
+      <div class="hiw-header">
+        <div class="section-label reveal"><span class="dot"></span> How It Works</div>
+        <h2 class="section-title reveal">From setup to operational in <span class="serif">48 hours</span></h2>
+        <p class="section-sub reveal">No complex integrations. No months of onboarding. Register your fleet, invite your crew, and start tracking.</p>
+      </div>
+    </div>
+    <div class="hiw-pinned-wrapper">
+      <div class="hiw-sticky">
+        <div class="hiw-cards-track" style="padding-left:max(2rem,calc((100vw - 1200px)/2 + 2rem));">
+          <div class="hiw-card">
+            <div class="hiw-card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 7l5-4 5 4M3 7v6l5 4 5-4V7M13 7l5-4 5 4v6l-5 4-5-4"/></svg></div>
+            <div class="hiw-card-num">01</div>
+            <div class="hiw-card-title">Register Your Fleet</div>
+            <div class="hiw-card-desc">Add your vessels, define systems and equipment hierarchy. Import existing data or start fresh with our templates.</div>
+          </div>
+          <div class="hiw-card">
+            <div class="hiw-card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg></div>
+            <div class="hiw-card-num">02</div>
+            <div class="hiw-card-title">Set Maintenance Plans</div>
+            <div class="hiw-card-desc">Schedule planned maintenance by calendar or running hours. Define inspection intervals and compliance requirements.</div>
+          </div>
+          <div class="hiw-card">
+            <div class="hiw-card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg></div>
+            <div class="hiw-card-num">03</div>
+            <div class="hiw-card-title">Assign Your Crew</div>
+            <div class="hiw-card-desc">Invite personnel, set roles and permissions with dynamic rank hierarchy. Assign teams to vessels and equipment.</div>
+          </div>
+          <div class="hiw-card">
+            <div class="hiw-card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></div>
+            <div class="hiw-card-num">04</div>
+            <div class="hiw-card-title">Track Everything</div>
+            <div class="hiw-card-desc">Work orders, spare parts, certificates, running hours — all in one dashboard. Get alerts before things go wrong.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══ FEATURES — STICKY NAV ═══ -->
   <section id="features">
     <div class="container">
-      <div class="section-label">03 // <span class="accent">CAPABILITIES</span></div>
-      <div class="features-header">
-        <h2>Built for the Ocean</h2>
-        <p>Everything you need to transform maritime maintenance into a competitive advantage.</p>
-      </div>
-      <div class="features-grid">
-        <div class="feature-card"><div class="feature-icon">📊</div><h3>Real-Time Monitoring</h3><p>Live sensor feeds from every vessel. Complete visibility into engine performance, fuel consumption, and system health across your entire fleet.</p></div>
-        <div class="feature-card"><div class="feature-icon">🔮</div><h3>Predictive Analytics</h3><p>AI-powered failure prediction. Know which systems will fail before they do. Plan maintenance during optimal windows with zero surprises.</p></div>
-        <div class="feature-card"><div class="feature-icon">🗺️</div><h3>Fleet Dashboard</h3><p>Unified command center for all vessels. Route optimization, crew coordination, and maintenance scheduling in one intelligent interface.</p></div>
-        <div class="feature-card"><div class="feature-icon">✅</div><h3>Compliance Tracking</h3><p>Automated regulatory compliance. Stay ahead of SOLAS, MARPOL, and international maritime standards without manual audits.</p></div>
+      <div class="section-label reveal"><span class="dot"></span> Features</div>
+      <h2 class="section-title reveal" style="margin-bottom:3rem;">Everything you need to manage <span class="serif">maritime maintenance</span></h2>
+      <div class="feat-layout">
+        <div class="feat-nav">
+          <div class="feat-nav-item active" data-target="f-1"><span class="feat-nav-num">01</span><span class="feat-nav-label">Work Orders</span></div>
+          <div class="feat-nav-item" data-target="f-2"><span class="feat-nav-num">02</span><span class="feat-nav-label">Maintenance</span></div>
+          <div class="feat-nav-item" data-target="f-3"><span class="feat-nav-num">03</span><span class="feat-nav-label">Fleet & Assets</span></div>
+          <div class="feat-nav-item" data-target="f-4"><span class="feat-nav-num">04</span><span class="feat-nav-label">Inventory</span></div>
+          <div class="feat-nav-item" data-target="f-5"><span class="feat-nav-num">05</span><span class="feat-nav-label">Compliance</span></div>
+          <div class="feat-nav-item" data-target="f-6"><span class="feat-nav-num">06</span><span class="feat-nav-label">QR & Mobile</span></div>
+          <div class="feat-nav-item" data-target="f-7"><span class="feat-nav-num">07</span><span class="feat-nav-label">API & Webhooks</span></div>
+        </div>
+        <div class="feat-content">
+          <!-- F1: Work Orders -->
+          <div class="feat-block reveal" id="f-1">
+            <div class="feat-tag">Work Order Management</div>
+            <div class="feat-title">Create, assign, and track every job</div>
+            <div class="feat-desc">Complete work order lifecycle — from draft to completion. Assign crew, track time, attach checklists, and manage priorities with real-time status updates.</div>
+            <div class="feat-pills"><span class="feat-pill">Planned / Corrective / Emergency</span><span class="feat-pill">Priority Levels</span><span class="feat-pill">Checklists</span><span class="feat-pill">Time Tracking</span><span class="feat-pill">Photo Attachments</span></div>
+            <div class="feat-showcase"><div class="sc-inner">
+              <div class="sc-header"><span class="sc-dot" style="background:var(--accent)"></span><span class="sc-dot" style="background:var(--green)"></span><span class="sc-bar-title">Work Orders — Active</span></div>
+              <div class="sc-wo">
+                <div class="sc-wo-row"><span class="sc-wo-id">WO-1047</span><span class="sc-wo-title">Main engine oil filter replacement</span><span class="m-status progress">In Progress</span></div>
+                <div class="sc-wo-row"><span class="sc-wo-id">WO-1046</span><span class="sc-wo-title">Bilge pump quarterly inspection</span><span class="m-status open">Open</span></div>
+                <div class="sc-wo-row"><span class="sc-wo-id">WO-1045</span><span class="sc-wo-title">Fire detection system calibration</span><span class="m-status critical">Critical</span></div>
+                <div class="sc-wo-row"><span class="sc-wo-id">WO-1044</span><span class="sc-wo-title">Lifeboat davit load test</span><span class="m-status done">Completed</span></div>
+              </div>
+            </div></div>
+          </div>
+          <!-- F2: Maintenance -->
+          <div class="feat-block reveal" id="f-2">
+            <div class="feat-tag">Maintenance Scheduling</div>
+            <div class="feat-title">Calendar-based &amp; running hours scheduling</div>
+            <div class="feat-desc">Schedule maintenance by date intervals or running hours. Get automatic overdue alerts, approval workflows, and a complete maintenance history for every piece of equipment.</div>
+            <div class="feat-pills"><span class="feat-pill">Calendar Intervals</span><span class="feat-pill">Running Hours</span><span class="feat-pill">Overdue Alerts</span><span class="feat-pill">Approval Workflow</span></div>
+            <div class="feat-showcase"><div class="sc-inner">
+              <div class="sc-header"><span class="sc-dot" style="background:var(--green)"></span><span class="sc-dot" style="background:var(--accent)"></span><span class="sc-bar-title">Maintenance Schedule</span></div>
+              <div class="sc-grid">
+                <div class="sc-metric"><div class="sc-metric-label">Upcoming (7 days)</div><div class="sc-metric-val" style="color:var(--accent)">14</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:45%;background:var(--accent)"></div></div></div>
+                <div class="sc-metric"><div class="sc-metric-label">Overdue Items</div><div class="sc-metric-val" style="color:var(--red)">3</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:12%;background:var(--red)"></div></div></div>
+                <div class="sc-metric"><div class="sc-metric-label">Completed This Month</div><div class="sc-metric-val" style="color:var(--green)">47</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:78%;background:var(--green)"></div></div></div>
+                <div class="sc-metric"><div class="sc-metric-label">Pending Approval</div><div class="sc-metric-val" style="color:var(--blue)">8</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:25%;background:var(--blue)"></div></div></div>
+              </div>
+            </div></div>
+          </div>
+          <!-- F3: Fleet -->
+          <div class="feat-block reveal" id="f-3">
+            <div class="feat-tag">Fleet & Asset Management</div>
+            <div class="feat-title">Your entire fleet in one view</div>
+            <div class="feat-desc">Manage vessels, systems, and individual parts in a structured hierarchy. Track health scores, criticality levels, and part assignments.</div>
+            <div class="feat-pills"><span class="feat-pill">Vessel Registry</span><span class="feat-pill">System Hierarchy</span><span class="feat-pill">Part Tracking</span><span class="feat-pill">Fleet Health Score</span></div>
+            <div class="feat-showcase"><div class="sc-inner">
+              <div class="sc-header"><span class="sc-dot" style="background:var(--blue)"></span><span class="sc-dot" style="background:var(--green)"></span><span class="sc-bar-title">Fleet Overview</span></div>
+              <div class="sc-grid">
+                <div class="sc-metric"><div class="sc-metric-label">Fleet Health</div><div class="sc-metric-val" style="color:var(--green)">87%</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:87%;background:var(--green)"></div></div></div>
+                <div class="sc-metric"><div class="sc-metric-label">Active Vessels</div><div class="sc-metric-val" style="color:var(--blue)">24</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:80%;background:var(--blue)"></div></div></div>
+                <div class="sc-metric"><div class="sc-metric-label">Systems Tracked</div><div class="sc-metric-val">312</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:65%;background:var(--accent)"></div></div></div>
+                <div class="sc-metric"><div class="sc-metric-label">Critical Parts</div><div class="sc-metric-val" style="color:var(--red)">18</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:15%;background:var(--red)"></div></div></div>
+              </div>
+            </div></div>
+          </div>
+          <!-- F4: Inventory -->
+          <div class="feat-block reveal" id="f-4">
+            <div class="feat-tag">Inventory & Supply Chain</div>
+            <div class="feat-title">Spare parts that are always in stock</div>
+            <div class="feat-desc">Track stock levels across all vessels and warehouses. Automatic low-stock alerts, supplier management, and full movement history.</div>
+            <div class="feat-pills"><span class="feat-pill">Stock Tracking</span><span class="feat-pill">Low Stock Alerts</span><span class="feat-pill">Supplier Management</span><span class="feat-pill">Bill of Materials</span></div>
+            <div class="feat-showcase"><div class="sc-inner">
+              <div class="sc-header"><span class="sc-dot" style="background:var(--accent)"></span><span class="sc-dot" style="background:var(--green)"></span><span class="sc-bar-title">Inventory Status</span></div>
+              <div class="sc-grid">
+                <div class="sc-metric"><div class="sc-metric-label">Total Items</div><div class="sc-metric-val">1,847</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:75%;background:var(--blue)"></div></div></div>
+                <div class="sc-metric"><div class="sc-metric-label">Low Stock Alerts</div><div class="sc-metric-val" style="color:var(--red)">12</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:18%;background:var(--red)"></div></div></div>
+                <div class="sc-metric"><div class="sc-metric-label">Active Suppliers</div><div class="sc-metric-val" style="color:var(--green)">34</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:55%;background:var(--green)"></div></div></div>
+                <div class="sc-metric"><div class="sc-metric-label">Movements / Month</div><div class="sc-metric-val" style="color:var(--accent)">246</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:60%;background:var(--accent)"></div></div></div>
+              </div>
+            </div></div>
+          </div>
+          <!-- F5: Compliance -->
+          <div class="feat-block reveal" id="f-5">
+            <div class="feat-tag">Certificates & Compliance</div>
+            <div class="feat-title">Never miss a survey or certificate renewal</div>
+            <div class="feat-desc">Track ISM, SOLAS, MARPOL compliance. Manage certificates from DNV, Lloyd's, Bureau Veritas. Schedule surveys and get expiry alerts.</div>
+            <div class="feat-pills"><span class="feat-pill">ISM / SOLAS / MARPOL</span><span class="feat-pill">Certificate Tracking</span><span class="feat-pill">Survey Scheduling</span><span class="feat-pill">Expiry Alerts</span></div>
+            <div class="feat-showcase"><div class="sc-inner">
+              <div class="sc-header"><span class="sc-dot" style="background:var(--green)"></span><span class="sc-dot" style="background:var(--accent)"></span><span class="sc-bar-title">Compliance Dashboard</span></div>
+              <div class="sc-grid">
+                <div class="sc-metric"><div class="sc-metric-label">Compliance Rate</div><div class="sc-metric-val" style="color:var(--green)">96%</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:96%;background:var(--green)"></div></div></div>
+                <div class="sc-metric"><div class="sc-metric-label">Expiring (30d)</div><div class="sc-metric-val" style="color:var(--accent)">5</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:20%;background:var(--accent)"></div></div></div>
+                <div class="sc-metric"><div class="sc-metric-label">Active Certificates</div><div class="sc-metric-val" style="color:var(--blue)">128</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:85%;background:var(--blue)"></div></div></div>
+                <div class="sc-metric"><div class="sc-metric-label">Surveys Due</div><div class="sc-metric-val" style="color:var(--accent)">3</div><div class="sc-metric-bar"><div class="sc-metric-fill" style="width:12%;background:var(--accent)"></div></div></div>
+              </div>
+            </div></div>
+          </div>
+          <!-- F6: QR -->
+          <div class="feat-block reveal" id="f-6">
+            <div class="feat-tag">QR Codes & Mobile</div>
+            <div class="feat-title">Scan any equipment. Get instant data.</div>
+            <div class="feat-desc">Generate QR codes for every vessel, system, and part. Your crew scans with their phone — instant access to maintenance history, manuals, and work orders.</div>
+            <div class="feat-pills"><span class="feat-pill">QR Code Generation</span><span class="feat-pill">Batch Printing</span><span class="feat-pill">Mobile PWA</span><span class="feat-pill">Offline Mode</span></div>
+            <div class="feat-showcase"><div class="sc-inner">
+              <div class="sc-header"><span class="sc-dot" style="background:var(--accent)"></span><span class="sc-dot" style="background:var(--blue)"></span><span class="sc-bar-title">QR System</span></div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:.5rem;">
+                <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:.7rem;text-align:center;">
+                  <div style="width:50px;height:50px;margin:0 auto .4rem;background:rgba(255,255,255,.04);border-radius:8px;display:flex;align-items:center;justify-content:center;">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="3" height="3"/><path d="M21 14h-3v3"/><path d="M14 21h3v-3"/></svg>
+                  </div>
+                  <div style="font-size:.55rem;font-weight:600;margin-bottom:.1rem;">Scan to View</div>
+                  <div style="font-size:.45rem;color:var(--text-dim);">Main Engine — MV Atlas</div>
+                </div>
+                <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:.7rem;">
+                  <div style="font-size:.5rem;color:var(--text-dim);text-transform:uppercase;letter-spacing:.08em;margin-bottom:.4rem;">QR Statistics</div>
+                  <div style="font-size:.55rem;color:var(--text-secondary);margin-bottom:.25rem;">Generated: <span style="color:#fff;font-weight:600;">1,240</span></div>
+                  <div style="font-size:.55rem;color:var(--text-secondary);margin-bottom:.25rem;">Scans / Month: <span style="color:var(--green);font-weight:600;">3,800</span></div>
+                  <div style="font-size:.55rem;color:var(--text-secondary);">Equipment Tagged: <span style="color:var(--accent);font-weight:600;">94%</span></div>
+                </div>
+              </div>
+            </div></div>
+          </div>
+          <!-- F7: API -->
+          <div class="feat-block reveal" id="f-7">
+            <div class="feat-tag">API & Integrations</div>
+            <div class="feat-title">140+ REST endpoints. Webhooks. API keys.</div>
+            <div class="feat-desc">Connect Neryth to your ERP, port systems, or custom tools. Full REST API with scoped API keys and webhook subscriptions.</div>
+            <div class="feat-pills"><span class="feat-pill">REST API</span><span class="feat-pill">Webhooks</span><span class="feat-pill">API Keys</span><span class="feat-pill">Rate Limiting</span></div>
+            <div class="feat-showcase"><div class="sc-inner">
+              <div class="sc-header"><span class="sc-dot" style="background:var(--green)"></span><span class="sc-dot" style="background:var(--blue)"></span><span class="sc-bar-title">API Console</span></div>
+              <div class="sc-api">
+                <span class="method get">GET</span> /api/v3/work-orders?status=open<br>
+                <span class="status">200</span> OK · 14ms · 24 results<br><br>
+                <span class="method post">POST</span> /api/v3/maintenance/schedule<br>
+                <span class="status">201</span> Created · 8ms · interval: 90 days<br><br>
+                <span class="method put">PUT</span> /api/v3/inventory/items/stock-movement<br>
+                <span class="status">200</span> OK · 6ms · type: IN · qty: 50<br><br>
+                <span class="method get">GET</span> /api/v3/fleet/health-score<br>
+                <span class="status">200</span> OK · 12ms · score: 87.4%
+              </div>
+            </div></div>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 
-  <section id="stats">
-    <div class="container">
-      <div class="section-label">IMPACT <span class="accent">AT SCALE</span></div>
-      <div class="stats-grid">
-        <div class="stats-item"><div class="stats-number">2400</div><div class="stats-label">Vessels Monitored</div></div>
-        <div class="stats-item"><div class="stats-number">99</div><div class="stats-label">% Platform Uptime</div></div>
-        <div class="stats-item"><div class="stats-number">40</div><div class="stats-label">% Cost Reduction</div></div>
-        <div class="stats-item"><div class="stats-number">150</div><div class="stats-label">Global Ports</div></div>
-      </div>
-    </div>
-  </section>
-
+  <!-- ═══ PLATFORM 3D ═══ -->
   <section id="platform">
     <div class="container">
-      <div class="section-label">04 // <span class="accent">THE PLATFORM</span></div>
-      <div class="platform-content">
-        <div class="platform-text">
-          <h2>Enterprise Intelligence, Maritime Precision</h2>
-          <p>Neryth's platform integrates sensor data, predictive models, and operational intelligence into a single unified system. Your fleet becomes smarter with every hour of operation.</p>
-          <div class="platform-features">
-            <div class="platform-feature"><div class="platform-feature-icon">⚡</div><div class="platform-feature-text"><h4>Real-Time Data Ingestion</h4><p>Millions of data points per second from all vessel systems</p></div></div>
-            <div class="platform-feature"><div class="platform-feature-icon">🔐</div><div class="platform-feature-text"><h4>Military-Grade Security</h4><p>End-to-end encryption, zero-trust architecture, ISO 27001 certified</p></div></div>
-            <div class="platform-feature"><div class="platform-feature-icon">🌐</div><div class="platform-feature-text"><h4>Global Connectivity</h4><p>Satellite and terrestrial integration for uninterrupted intelligence</p></div></div>
-            <div class="platform-feature"><div class="platform-feature-icon">📈</div><div class="platform-feature-text"><h4>Custom Analytics</h4><p>Build your own predictive models and operational dashboards</p></div></div>
-          </div>
-        </div>
-        <div class="platform-visual">
-          <div class="platform-grid"></div>
-          <div class="platform-content-inner">
-            <div class="platform-header">
-              <div class="platform-title">Dashboard Preview</div>
-              <div class="platform-dots"><div class="platform-dot active"></div><div class="platform-dot"></div><div class="platform-dot"></div></div>
+      <div class="section-label reveal" style="text-align:center;justify-content:center;"><span class="dot"></span> Dashboard</div>
+      <div class="platform-header reveal">
+        <h2 class="platform-title">Fleet <span style="font-family:var(--font-serif);font-style:italic;font-weight:400;">intelligence</span> at a glance</h2>
+        <p class="platform-sub">Real-time KPIs, maintenance calendar, overdue tracking, and fleet health — everything your superintendent needs on one screen.</p>
+      </div>
+      <div class="platform-3d reveal">
+        <div class="platform-3d-glow"></div>
+        <div class="platform-mockup">
+          <div class="p-bar"><span class="m-dot r"></span><span class="m-dot y"></span><span class="m-dot g"></span><span class="m-url" style="flex:1;margin-left:.8rem;padding:.2rem .7rem;background:rgba(255,255,255,.03);border-radius:5px;font-size:.55rem;color:var(--text-dim);">app.neryth.io / dashboard</span></div>
+          <div class="p-body">
+            <div class="p-kpi-row">
+              <div class="p-kpi"><div class="p-kpi-label">Active Work Orders</div><div class="p-kpi-val" style="color:var(--blue)">24</div><div class="p-kpi-trend up">+3 this week</div></div>
+              <div class="p-kpi"><div class="p-kpi-label">Overdue Maintenance</div><div class="p-kpi-val" style="color:var(--red)">3</div><div class="p-kpi-trend down">-2 resolved</div></div>
+              <div class="p-kpi"><div class="p-kpi-label">Fleet Health Score</div><div class="p-kpi-val" style="color:var(--green)">87%</div><div class="p-kpi-trend up">+4.2% this month</div></div>
+              <div class="p-kpi"><div class="p-kpi-label">Low Stock Items</div><div class="p-kpi-val" style="color:var(--accent)">12</div><div class="p-kpi-trend down">Orders placed</div></div>
             </div>
-            <div class="platform-stats">
-              <div class="platform-stat"><div class="platform-stat-value">94.2%</div><div class="platform-stat-label">Engine Health</div></div>
-              <div class="platform-stat"><div class="platform-stat-value">127</div><div class="platform-stat-label">Days MTL</div></div>
-              <div class="platform-stat"><div class="platform-stat-value">8.3L</div><div class="platform-stat-label">Fuel/Day</div></div>
-              <div class="platform-stat"><div class="platform-stat-value">10.2k</div><div class="platform-stat-label">KWH</div></div>
+            <div class="p-chart">
+              <svg viewBox="0 0 800 110" preserveAspectRatio="none">
+                <defs><linearGradient id="pcg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="rgba(42,124,124,.12)"/><stop offset="100%" stop-color="transparent"/></linearGradient></defs>
+                <line x1="0" y1="27" x2="800" y2="27" stroke="rgba(255,255,255,.02)"/><line x1="0" y1="55" x2="800" y2="55" stroke="rgba(255,255,255,.02)"/><line x1="0" y1="82" x2="800" y2="82" stroke="rgba(255,255,255,.02)"/>
+                <path d="M0,90 C40,85 80,70 120,73 C160,77 200,50 240,53 C280,57 320,30 360,33 C400,37 440,18 480,23 C520,29 560,14 600,18 C640,22 680,9 720,12 C760,16 800,5 800,5 L800,110 L0,110Z" fill="url(#pcg)"/>
+                <path d="M0,90 C40,85 80,70 120,73 C160,77 200,50 240,53 C280,57 320,30 360,33 C400,37 440,18 480,23 C520,29 560,14 600,18 C640,22 680,9 720,12 C760,16 800,5 800,5" fill="none" stroke="var(--teal-light)" stroke-width="1.5"/>
+              </svg>
+            </div>
+            <div class="p-bottom-row">
+              <div class="p-mini">
+                <div class="p-mini-title">Upcoming Maintenance</div>
+                <div class="p-mini-row"><span style="color:var(--accent)">Tomorrow</span><span style="color:var(--text-secondary)">Main Engine Oil Change — MV Atlas</span></div>
+                <div class="p-mini-row"><span style="color:var(--accent)">In 3 days</span><span style="color:var(--text-secondary)">Generator Service — MV Orion</span></div>
+                <div class="p-mini-row"><span style="color:var(--accent)">In 5 days</span><span style="color:var(--text-secondary)">Hull Inspection — MV Horizon</span></div>
+              </div>
+              <div class="p-mini">
+                <div class="p-mini-title">Recent Activity</div>
+                <div class="p-mini-row"><span style="color:var(--green)">Completed</span><span style="color:var(--text-secondary)">WO-1044 Lifeboat Load Test</span></div>
+                <div class="p-mini-row"><span style="color:var(--blue)">Approved</span><span style="color:var(--text-secondary)">Maintenance #892 — Pump Overhaul</span></div>
+                <div class="p-mini-row"><span style="color:var(--accent)">Created</span><span style="color:var(--text-secondary)">WO-1048 Emergency Valve Repair</span></div>
+              </div>
             </div>
           </div>
         </div>
@@ -362,173 +857,363 @@
     </div>
   </section>
 
+  <!-- ═══ TESTIMONIALS ═══ -->
+  <section id="testimonials">
+    <div class="container">
+      <div class="section-label reveal"><span class="dot"></span> What They Say</div>
+      <h2 class="section-title reveal">Trusted by maritime <span class="serif">professionals</span></h2>
+      <div class="test-grid">
+        <div class="test-card reveal">
+          <div class="test-quote">"We replaced 4 different spreadsheets and a paper logbook with Neryth. Our overdue maintenance items dropped by 80% in the first quarter."</div>
+          <div class="test-author"><div class="test-avatar a1">AK</div><div><div class="test-name">Ahmet K.</div><div class="test-role">Fleet Superintendent — Ankara Shipping</div></div></div>
+        </div>
+        <div class="test-card reveal">
+          <div class="test-quote">"The QR code system is a game-changer. Our crew scans equipment and logs maintenance from their phones. No more walking back to the office."</div>
+          <div class="test-author"><div class="test-avatar a2">MR</div><div><div class="test-name">Maria R.</div><div class="test-role">Technical Director — Aegean Lines</div></div></div>
+        </div>
+        <div class="test-card reveal">
+          <div class="test-quote">"Certificate expiry alerts saved us from a Port State Control detention. Neryth flagged an expiring safety certificate 30 days ahead."</div>
+          <div class="test-author"><div class="test-avatar a3">JD</div><div><div class="test-name">James D.</div><div class="test-role">DPA — Nordic Maritime Corp</div></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══ INTEGRATIONS ═══ -->
+  <section id="integrations">
+    <div class="container">
+      <div class="section-label reveal" style="text-align:center;justify-content:center;"><span class="dot"></span> Integrations</div>
+      <h2 class="section-title reveal" style="text-align:center;">Connects with your <span class="serif">existing tools</span></h2>
+      <p class="section-sub reveal" style="text-align:center;max-width:440px;margin:0 auto;">REST API and webhooks let you integrate with any system</p>
+      <div class="int-grid">
+        <div class="int-card reveal"><div class="int-icon">&#9875;</div><div class="int-name">DNV GL</div></div>
+        <div class="int-card reveal"><div class="int-icon">&#127959;&#65039;</div><div class="int-name">Lloyd's Register</div></div>
+        <div class="int-card reveal"><div class="int-icon">&#128202;</div><div class="int-name">SAP ERP</div></div>
+        <div class="int-card reveal"><div class="int-icon">&#128231;</div><div class="int-name">Email / SMTP</div></div>
+        <div class="int-card reveal"><div class="int-icon">&#128279;</div><div class="int-name">Webhooks</div></div>
+        <div class="int-card reveal"><div class="int-icon">&#128241;</div><div class="int-name">Mobile PWA</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══ PRICING ═══ -->
   <section id="pricing">
     <div class="container">
-      <div class="section-label">05 // <span class="accent">PRICING</span></div>
-      <div class="pricing-header">
-        <h2>Simple, Transparent Pricing</h2>
-        <p>Choose the plan that fits your fleet size and operational needs.</p>
+      <div class="section-label reveal" style="text-align:center;justify-content:center;"><span class="dot"></span> Plans</div>
+      <div class="pricing-header reveal">
+        <h2 class="pricing-title">Simple, <span style="font-family:var(--font-serif);font-style:italic;font-weight:400;">transparent</span> pricing</h2>
+        <p class="pricing-sub">14-day free trial. No credit card required.</p>
       </div>
       <div class="pricing-grid">
-        <div class="pricing-card"><div class="pricing-name">Starter</div><div class="pricing-price">$999</div><div class="pricing-period">per vessel / month</div><p class="pricing-description">Perfect for small fleets and independent operators just beginning their transformation.</p><div class="pricing-features"><div class="pricing-feature">Up to 5 vessels</div><div class="pricing-feature">Real-time monitoring</div><div class="pricing-feature">Basic analytics</div><div class="pricing-feature">Email support</div></div><a href="#cta" class="button">Get Started</a></div>
-        <div class="pricing-card featured"><div class="pricing-badge">Most Popular</div><div class="pricing-name">Professional</div><div class="pricing-price">$2,499</div><div class="pricing-period">per vessel / month</div><p class="pricing-description">Built for fleets that demand advanced intelligence and operational excellence.</p><div class="pricing-features"><div class="pricing-feature">Up to 50 vessels</div><div class="pricing-feature">Predictive maintenance</div><div class="pricing-feature">Advanced analytics</div><div class="pricing-feature">Priority support 24/7</div><div class="pricing-feature">Custom integrations</div></div><a href="#cta" class="button filled">Start Free Trial</a></div>
-        <div class="pricing-card"><div class="pricing-name">Enterprise</div><div class="pricing-price">Custom</div><div class="pricing-period">contact sales</div><p class="pricing-description">For global operators who need uncompromising power, scale, and dedicated support.</p><div class="pricing-features"><div class="pricing-feature">Unlimited vessels</div><div class="pricing-feature">Full AI suite</div><div class="pricing-feature">Dedicated infrastructure</div><div class="pricing-feature">Private SLA guarantee</div><div class="pricing-feature">On-site deployment</div></div><a href="#cta" class="button">Contact Sales</a></div>
-      </div>
-    </div>
-  </section>
-
-  <section id="cta">
-    <div class="container">
-      <div class="cta-content">
-        <h2>Ready to Transform Your Fleet?</h2>
-        <p>Join the maritime industry's leading operators who have already reduced maintenance costs by 40% and eliminated unplanned downtime with Neryth.</p>
-        <div class="cta-buttons">
-          <a href="https://app.neryth.io/signup" class="button filled" target="_blank">Start Free Trial</a>
-          <a href="https://calendly.com/neryth" class="button" target="_blank">Schedule Demo</a>
+        <div class="price-card reveal">
+          <div class="price-tier">Starter</div>
+          <div class="price-amount">$49</div>
+          <div class="price-period">per vessel / month</div>
+          <div class="price-divider"></div>
+          <div class="price-features">
+            <div class="price-feature"><span class="price-check">&#10003;</span> Up to 5 vessels</div>
+            <div class="price-feature"><span class="price-check">&#10003;</span> Work orders & maintenance</div>
+            <div class="price-feature"><span class="price-check">&#10003;</span> Basic inventory tracking</div>
+            <div class="price-feature"><span class="price-check">&#10003;</span> QR code generation</div>
+            <div class="price-feature"><span class="price-check">&#10003;</span> Email support</div>
+          </div>
+          <a href="#cta" class="btn-pricing outline">Get Started</a>
+        </div>
+        <div class="price-card featured reveal">
+          <div class="price-tier">Professional</div>
+          <div class="price-amount">$129</div>
+          <div class="price-period">per vessel / month</div>
+          <div class="price-divider"></div>
+          <div class="price-features">
+            <div class="price-feature"><span class="price-check">&#10003;</span> Up to 50 vessels</div>
+            <div class="price-feature"><span class="price-check">&#10003;</span> Everything in Starter</div>
+            <div class="price-feature"><span class="price-check">&#10003;</span> Compliance & certificates</div>
+            <div class="price-feature"><span class="price-check">&#10003;</span> Survey management</div>
+            <div class="price-feature"><span class="price-check">&#10003;</span> API & webhooks</div>
+            <div class="price-feature"><span class="price-check">&#10003;</span> Priority support</div>
+          </div>
+          <a href="#cta" class="btn-pricing filled">Start Free Trial</a>
+        </div>
+        <div class="price-card reveal">
+          <div class="price-tier">Enterprise</div>
+          <div class="price-amount">Custom</div>
+          <div class="price-period">contact sales</div>
+          <div class="price-divider"></div>
+          <div class="price-features">
+            <div class="price-feature"><span class="price-check">&#10003;</span> Unlimited vessels</div>
+            <div class="price-feature"><span class="price-check">&#10003;</span> Everything in Professional</div>
+            <div class="price-feature"><span class="price-check">&#10003;</span> Custom branding / white-label</div>
+            <div class="price-feature"><span class="price-check">&#10003;</span> Custom domain</div>
+            <div class="price-feature"><span class="price-check">&#10003;</span> Dedicated infrastructure</div>
+            <div class="price-feature"><span class="price-check">&#10003;</span> On-site onboarding</div>
+          </div>
+          <a href="#cta" class="btn-pricing outline">Contact Sales</a>
         </div>
       </div>
     </div>
   </section>
 
-  <footer>
-    <div class="footer-content">
-      <div class="footer-section"><h4>Product</h4><ul><li><a href="#features">Features</a></li><li><a href="#pricing">Pricing</a></li><li><a href="#">Documentation</a></li><li><a href="#">API</a></li></ul></div>
-      <div class="footer-section"><h4>Company</h4><ul><li><a href="#">About</a></li><li><a href="#">Blog</a></li><li><a href="#">Careers</a></li><li><a href="#">Contact</a></li></ul></div>
-      <div class="footer-section"><h4>Legal</h4><ul><li><a href="#">Privacy Policy</a></li><li><a href="#">Terms of Service</a></li><li><a href="#">Compliance</a></li><li><a href="#">Security</a></li></ul></div>
-      <div class="footer-section"><h4>Resources</h4><ul><li><a href="#">Case Studies</a></li><li><a href="#">Whitepaper</a></li><li><a href="#">Webinars</a></li><li><a href="#">Events</a></li></ul></div>
+  <!-- ═══ CTA ═══ -->
+  <section id="cta">
+    <div class="cta-glow"></div>
+    <div class="container">
+      <div class="section-label reveal" style="justify-content:center;"><span class="dot"></span> Get Started</div>
+      <h2 class="cta-title reveal">Stop chasing <span class="gradient">spreadsheets</span></h2>
+      <p class="cta-desc reveal">Join 120+ maritime companies that track, plan, and manage their fleet maintenance with Neryth. Free 14-day trial, no credit card required.</p>
+      <div class="cta-actions reveal">
+        <a href="https://app.neryth.io/register" class="btn-primary" target="_blank">Start Free Trial <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+        <a href="https://calendly.com/neryth" class="btn-ghost" target="_blank">Schedule Demo</a>
+      </div>
     </div>
-    <div class="footer-bottom">
-      <div class="footer-brand">Neryth</div>
-      <div class="footer-socials"><a href="#" class="footer-social-link" title="Twitter">𝕏</a><a href="#" class="footer-social-link" title="LinkedIn">in</a><a href="#" class="footer-social-link" title="GitHub">⚙</a></div>
-      <div>© 2026 Neryth. All rights reserved.</div>
+  </section>
+
+  <!-- ═══ FOOTER (ON.energy geometric grid) ═══ -->
+  <footer>
+    <div class="footer-pattern"></div>
+    <div class="footer-inner-wrap">
+      <div class="footer-inner">
+        <div class="footer-top">
+          <div>
+            <div class="footer-brand-name"><span class="nav-logo-icon" style="width:22px;height:22px;border-radius:6px;font-size:.45rem;">N</span>NERYTH</div>
+            <p class="footer-brand-desc">Maritime maintenance management platform. Track work orders, schedule inspections, manage spare parts — all in one place.</p>
+          </div>
+          <div class="footer-col"><h4>Product</h4><a href="#features">Features</a><a href="#platform">Dashboard</a><a href="#pricing">Pricing</a><a href="#">API Docs</a></div>
+          <div class="footer-col"><h4>Company</h4><a href="#">About</a><a href="#">Blog</a><a href="#">Careers</a><a href="#">Contact</a></div>
+          <div class="footer-col"><h4>Resources</h4><a href="#">Help Center</a><a href="#">Case Studies</a><a href="#">Security</a><a href="#">Status</a></div>
+        </div>
+        <div class="footer-bottom">
+          <div class="footer-copy">&copy; 2026 Neryth. All rights reserved.</div>
+          <div class="footer-links"><a href="#">Privacy</a><a href="#">Terms</a><a href="#">GDPR</a></div>
+        </div>
+      </div>
     </div>
   </footer>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/ScrollTrigger.min.js"></script>
+  <!-- ═══ SCRIPTS ═══ -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lenis@1.1.18/dist/lenis.min.js"></script>
   <script>
     gsap.registerPlugin(ScrollTrigger);
-    window.addEventListener('load', () => {
-      const preloader = document.getElementById('preloader');
-      setTimeout(() => { preloader.classList.add('hidden'); }, 1000);
-    });
 
-    const scrollDots = document.querySelectorAll('.scroll-dot');
-    const sections = ['hero', 'problem', 'features', 'platform', 'pricing', 'cta'];
-    function updateActiveDot() {
-      const scrollPosition = window.scrollY + 100;
-      sections.forEach((sectionId, index) => {
-        const section = document.getElementById(sectionId);
-        if (!section) return;
-        const { offsetTop, offsetHeight } = section;
-        if (scrollPosition >= offsetTop && scrollPosition < offsetTop + offsetHeight) {
-          scrollDots.forEach(dot => dot.classList.remove('active'));
-          scrollDots[index].classList.add('active');
-        }
-      });
+    /* ═══ LENIS SMOOTH SCROLL (Aquamare) ═══ */
+    if (typeof Lenis === 'undefined') {
+      console.warn('Lenis not loaded from CDN, using native smooth scroll fallback');
+      window.Lenis = class { constructor(){} on(){} start(){} stop(){} raf(){} scrollTo(t,o){ t?.scrollIntoView({behavior:'smooth'}); } destroy(){} };
     }
-    scrollDots.forEach((dot, index) => {
-      dot.addEventListener('click', () => {
-        const sectionId = sections[index];
-        document.getElementById(sectionId).scrollIntoView({ behavior: 'smooth' });
-      });
+    const lenis = new Lenis({
+      duration: 1.2,
+      easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+      orientation: 'vertical',
+      gestureOrientation: 'vertical',
+      smoothWheel: true,
+      wheelMultiplier: 1,
+      touchMultiplier: 2,
     });
-    window.addEventListener('scroll', updateActiveDot);
+    lenis.on('scroll', ScrollTrigger.update);
+    gsap.ticker.add((time) => lenis.raf(time * 1000));
+    gsap.ticker.lagSmoothing(0);
 
-    const tl = gsap.timeline();
-    tl.to('.hero-label', { opacity: 1, y: 0, duration: 0.8 }, 0.2)
-      .to('.hero-title', { opacity: 1, y: 0, duration: 1 }, 0.4)
-      .to('.hero-subtitle', { opacity: 1, y: 0, duration: 0.8 }, 0.6)
-      .to('.hero-cta', { opacity: 1, y: 0, duration: 0.8 }, 0.8)
-      .to('.scroll-indicator', { opacity: 1, y: 0, duration: 0.8 }, 1);
-
-    gsap.utils.toArray('section').forEach((section) => {
-      const sectionLabel = section.querySelector('.section-label');
-      const headings = section.querySelectorAll('h2, h3');
-      const paragraphs = section.querySelectorAll('p');
-      const cards = section.querySelectorAll('.feature-card, .stat-card, .pricing-card');
-      const tl = gsap.timeline({
-        scrollTrigger: {
-          trigger: section,
-          start: 'top 70%',
-          end: 'top 20%',
-          scrub: false,
-          once: true,
-        },
-      });
-      if (sectionLabel) tl.from(sectionLabel, { opacity: 0, y: 20, duration: 0.6 }, 0);
-      headings.forEach((heading, i) => {
-        tl.from(heading, { opacity: 0, y: 30, duration: 0.8 }, 0.1 + i * 0.1);
-      });
-      paragraphs.forEach((p, i) => {
-        tl.from(p, { opacity: 0, y: 20, duration: 0.6 }, 0.3 + i * 0.05);
-      });
-      cards.forEach((card, i) => {
-        tl.from(card, { opacity: 0, y: 40, duration: 0.8 }, 0.4 + i * 0.1);
-      });
-    });
-
-    const statsSection = document.getElementById('stats');
-    if (statsSection) {
-      ScrollTrigger.create({
-        trigger: statsSection,
-        onEnter: () => {
-          document.querySelectorAll('.stats-number').forEach((el) => {
-            const finalValue = parseInt(el.textContent.match(/\d+/)[0]);
-            gsap.fromTo(el, { innerHTML: 0 }, {
-              innerHTML: finalValue,
-              duration: 2.5,
-              snap: { innerHTML: 1 },
-              ease: 'power2.out',
-            });
-          });
-        },
-        once: true,
+    /* ═══ CUSTOM CURSOR ═══ */
+    const cursor = document.querySelector('.cursor');
+    const cursorDot = document.querySelector('.cursor-dot');
+    if (cursor && cursorDot) {
+      let cx=0, cy=0, dx=0, dy=0;
+      document.addEventListener('mousemove', e => { cx=e.clientX; cy=e.clientY; cursorDot.style.left=cx+'px'; cursorDot.style.top=cy+'px'; });
+      (function animC(){ dx+=(cx-dx)*.1; dy+=(cy-dy)*.1; cursor.style.left=dx+'px'; cursor.style.top=dy+'px'; requestAnimationFrame(animC); })();
+      document.querySelectorAll('a,button,.feat-nav-item,.price-card,.h-card,.hiw-card,.test-card,.int-card,.btn-primary,.btn-ghost,.btn-pricing,.nav-cta').forEach(el => {
+        el.addEventListener('mouseenter', () => cursor.classList.add('hover'));
+        el.addEventListener('mouseleave', () => cursor.classList.remove('hover'));
       });
     }
 
-    gsap.utils.toArray('.platform-visual, .problem-visual').forEach((element) => {
-      gsap.to(element, {
+    /* ═══ PRELOADER ═══ */
+    const preloader = document.getElementById('preloader');
+    gsap.to('.preloader-logo span', { opacity:1, y:0, duration:.5, stagger:.07, ease:'power3.out', delay:.2 });
+    gsap.to('.preloader-fill', {
+      width:'100%', duration:1.5, delay:.5, ease:'power2.inOut',
+      onUpdate: function(){ document.querySelector('.preloader-pct').textContent = Math.round(this.progress()*100)+'%'; },
+      onComplete: () => { preloader.classList.add('done'); lenis.start(); }
+    });
+    lenis.stop();
+
+    /* ═══ SCROLL PROGRESS ═══ */
+    gsap.to('.scroll-progress', { width:'100%', ease:'none', scrollTrigger:{ trigger:'body', start:'top top', end:'bottom bottom', scrub:.3 }});
+
+    /* ═══ HERO ANIMATIONS ═══ */
+    const hTl = gsap.timeline({ delay:2.2 });
+    hTl.to('#hero .hero-badge', { opacity:1, y:0, duration:.6, ease:'power3.out' })
+       .to('#hero .hero-title', { opacity:1, y:0, duration:.8, ease:'power3.out' }, '-=.3')
+       .to('#hero .hero-subtitle', { opacity:1, y:0, duration:.6, ease:'power3.out' }, '-=.4')
+       .to('#hero .hero-actions', { opacity:1, y:0, duration:.5, ease:'power3.out' }, '-=.3')
+       .to('#hero .hero-trust', { opacity:1, y:0, duration:.4, ease:'power3.out' }, '-=.2')
+       .to('#hero .hero-mockup', { opacity:1, y:0, duration:1, ease:'power3.out' }, '-=.5')
+       .to('#hero .hero-stat', { opacity:1, y:0, duration:.5, stagger:.1, ease:'power3.out' }, '-=.4');
+
+    /* ═══ SCROLL REVEALS ═══ */
+    gsap.utils.toArray('.reveal').forEach(el => {
+      if (el.closest('#hero')) return;
+      gsap.to(el, {
+        scrollTrigger: { trigger:el, start:'top 88%', once:true },
+        opacity:1, y:0, duration:.8, ease:'power3.out'
+      });
+    });
+
+    /* ═══ STAGGERED CARDS ═══ */
+    ['.h-card','.test-card','.int-card','.price-card'].forEach(sel => {
+      gsap.utils.toArray(sel).forEach((c, i) => {
+        gsap.to(c, {
+          scrollTrigger: { trigger:c, start:'top 88%', once:true },
+          opacity:1, y:0, duration:.7, delay:i*.08, ease:'power3.out'
+        });
+      });
+    });
+
+    /* ═══ HOW IT WORKS — HORIZONTAL PINNED SCROLL (Aquamare) ═══ */
+    const hiwWrapper = document.querySelector('.hiw-pinned-wrapper');
+    const hiwTrack = document.querySelector('.hiw-cards-track');
+    if (hiwWrapper && hiwTrack) {
+      const totalScroll = hiwTrack.scrollWidth - window.innerWidth + 100;
+      hiwWrapper.style.height = totalScroll + 'px';
+
+      gsap.to(hiwTrack, {
+        x: () => -(hiwTrack.scrollWidth - window.innerWidth + 60),
+        ease: 'none',
         scrollTrigger: {
-          trigger: element,
-          start: 'top center',
-          end: 'bottom center',
+          trigger: hiwWrapper,
+          start: 'top top',
+          end: () => '+=' + totalScroll,
+          pin: '.hiw-sticky',
           scrub: 1,
-        },
-        y: -50,
-      });
-    });
-
-    document.querySelectorAll('.button').forEach((button) => {
-      button.addEventListener('mouseenter', () => { gsap.to(button, { scale: 1.05, duration: 0.3 }); });
-      button.addEventListener('mouseleave', () => { gsap.to(button, { scale: 1, duration: 0.3 }); });
-    });
-
-    document.querySelectorAll('.feature-card, .pricing-card, .stat-card').forEach((card) => {
-      card.addEventListener('mouseenter', () => { gsap.to(card, { y: -10, duration: 0.3 }); });
-      card.addEventListener('mouseleave', () => { gsap.to(card, { y: 0, duration: 0.3 }); });
-    });
-
-    document.querySelectorAll('a[href^="#"]').forEach((anchor) => {
-      anchor.addEventListener('click', function (e) {
-        const href = this.getAttribute('href');
-        if (href !== '#') {
-          e.preventDefault();
-          const target = document.querySelector(href);
-          if (target) target.scrollIntoView({ behavior: 'smooth' });
+          invalidateOnRefresh: true,
         }
       });
-    });
 
-    function handleResponsive() {
-      const isMobile = window.innerWidth < 768;
-      document.querySelectorAll('.pricing-card.featured').forEach((card) => {
-        card.style.transform = isMobile ? 'scale(1)' : 'scale(1.05)';
+      // Animate cards as they come into view
+      gsap.utils.toArray('.hiw-card').forEach((card, i) => {
+        gsap.from(card, {
+          opacity: 0, scale: .92, y: 30,
+          scrollTrigger: {
+            trigger: hiwWrapper,
+            start: () => 'top+=' + (i * (totalScroll / 4)) + ' top',
+            end: () => 'top+=' + ((i + 1) * (totalScroll / 4)) + ' top',
+            scrub: 1,
+            toggleActions: 'play none none reverse',
+          },
+          duration: 1, ease: 'power3.out'
+        });
       });
     }
-    window.addEventListener('resize', handleResponsive);
-    handleResponsive();
-    ScrollTrigger.refresh();
+
+    /* ═══ FEATURES NAV ═══ */
+    const fNav = document.querySelectorAll('.feat-nav-item');
+    const fBlocks = document.querySelectorAll('.feat-block');
+    fBlocks.forEach((b, i) => {
+      ScrollTrigger.create({
+        trigger: b, start:'top center', end:'bottom center',
+        onEnter: () => { fNav.forEach(n => n.classList.remove('active')); fNav[i]?.classList.add('active'); },
+        onEnterBack: () => { fNav.forEach(n => n.classList.remove('active')); fNav[i]?.classList.add('active'); }
+      });
+      gsap.to(b, { scrollTrigger:{ trigger:b, start:'top 85%', once:true }, opacity:1, y:0, duration:.8, ease:'power3.out' });
+    });
+    fNav.forEach(item => {
+      item.addEventListener('click', () => {
+        const t = document.getElementById(item.dataset.target);
+        if (t) lenis.scrollTo(t, { offset: -80 });
+      });
+    });
+
+    /* ═══ PLATFORM 3D PARALLAX ═══ */
+    gsap.from('.platform-mockup', {
+      scrollTrigger: { trigger:'.platform-3d', start:'top 85%' },
+      opacity:0, y:80, duration:1.2, ease:'power3.out'
+    });
+
+    /* ═══ CTA GLOW ═══ */
+    gsap.from('.cta-glow', {
+      scrollTrigger: { trigger:'#cta', start:'top 80%' },
+      scale:.4, opacity:0, duration:1.2, ease:'power3.out'
+    });
+
+    /* ═══ NAV SHOW/HIDE ═══ */
+    const navEl = document.querySelector('nav');
+    let lastY = 0;
+    lenis.on('scroll', ({ scroll }) => {
+      if (scroll > 60) navEl.classList.add('scrolled'); else navEl.classList.remove('scrolled');
+      if (scroll > lastY && scroll > 200) navEl.classList.add('hidden'); else navEl.classList.remove('hidden');
+      lastY = scroll;
+    });
+
+    /* ═══ HERO CANVAS — Particle Network (Teal + Gold) ═══ */
+    ;(function(){
+      const canvas = document.getElementById('hero-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      let W, H, particles = [], mouse = { x:-9999, y:-9999 };
+      const COUNT = 45, DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+      function resize(){
+        W = canvas.parentElement.offsetWidth;
+        H = canvas.parentElement.offsetHeight;
+        canvas.width = W * DPR; canvas.height = H * DPR;
+        canvas.style.width = W+'px'; canvas.style.height = H+'px';
+        ctx.setTransform(DPR,0,0,DPR,0,0);
+      }
+
+      class P {
+        constructor(){ this.reset(); }
+        reset(){
+          this.x = Math.random()*W; this.y = Math.random()*H;
+          this.vx = (Math.random()-.5)*.15; this.vy = (Math.random()-.5)*.1;
+          this.r = Math.random()*1.2+.3; this.a = Math.random()*.2+.04;
+          const r = Math.random();
+          this.c = r > .5 ? '42,124,124' : r > .25 ? '212,168,83' : '61,158,158';
+        }
+        update(){
+          this.x += this.vx; this.y += this.vy;
+          const d = mouse.x-this.x, e = mouse.y-this.y, f = Math.sqrt(d*d+e*e);
+          if (f < 150) { this.vx += d*.00003; this.vy += e*.00003; }
+          if (this.x<-10) this.x=W+10; if (this.x>W+10) this.x=-10;
+          if (this.y<-10) this.y=H+10; if (this.y>H+10) this.y=-10;
+        }
+        draw(){
+          ctx.beginPath(); ctx.arc(this.x,this.y,this.r,0,Math.PI*2);
+          ctx.fillStyle = 'rgba('+this.c+','+this.a+')'; ctx.fill();
+        }
+      }
+
+      function init(){ resize(); particles=[]; for(let i=0;i<COUNT;i++) particles.push(new P()); }
+      function conns(){
+        for(let i=0;i<particles.length;i++) for(let j=i+1;j<particles.length;j++){
+          const d=particles[i].x-particles[j].x, e=particles[i].y-particles[j].y, f=Math.sqrt(d*d+e*e);
+          if(f<100){
+            ctx.beginPath(); ctx.moveTo(particles[i].x,particles[i].y); ctx.lineTo(particles[j].x,particles[j].y);
+            const alpha = 0.025*(1-f/100);
+            ctx.strokeStyle = 'rgba(42,124,124,'+alpha+')'; ctx.lineWidth=.5; ctx.stroke();
+          }
+        }
+      }
+      function anim(){ ctx.clearRect(0,0,W,H); particles.forEach(p=>{ p.update(); p.draw(); }); conns(); requestAnimationFrame(anim); }
+      document.getElementById('hero').addEventListener('mousemove', e => { const r=canvas.getBoundingClientRect(); mouse.x=e.clientX-r.left; mouse.y=e.clientY-r.top; });
+      document.getElementById('hero').addEventListener('mouseleave', () => { mouse.x=-9999; mouse.y=-9999; });
+      window.addEventListener('resize', resize);
+      init(); anim();
+    })();
+
+    /* ═══ ACCENT BAND SCROLL PARALLAX ═══ */
+    gsap.from('#accent-band .accent-band-text', {
+      scrollTrigger: { trigger:'#accent-band', start:'top 80%' },
+      opacity:0, y:40, duration:1, ease:'power3.out'
+    });
+
+    /* ═══ SMOOTH ANCHOR LINKS ═══ */
+    document.querySelectorAll('a[href^="#"]').forEach(a => {
+      a.addEventListener('click', e => {
+        const target = document.querySelector(a.getAttribute('href'));
+        if (target) { e.preventDefault(); lenis.scrollTo(target, { offset: -60 }); }
+      });
+    });
+
   </script>
 </body>
 </html>
