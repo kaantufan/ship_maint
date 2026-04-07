@@ -1,61 +1,64 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { useEffect } from 'react';
+// motion import removed — page transition disabled
+import { lazy, Suspense, useEffect } from 'react';
 import { useAuthStore, isAdmin, canManagePersonnel } from './store/authStore';
 import { useNetworkStore } from './store/networkStore';
 import ErrorBoundary from './components/ErrorBoundary';
-
-// Pages
-import Login from './pages/Login';
-import Dashboard from './pages/Dashboard';
-import Facilities from './pages/Facilities';
-import FacilityDetail from './pages/FacilityDetail';
-import Maintenance from './pages/Maintenance';
-import Personnel from './pages/Personnel';
-import MyAccount from './pages/MyAccount';
-import Inventory from './pages/Inventory';
-import Suppliers from './pages/Suppliers';
-import SettingsPage from './pages/Settings';
-import Manuals from './pages/Manuals';
-import WorkOrders from './pages/WorkOrders';
-import WorkOrderDetail from './pages/WorkOrderDetail';
-import FleetDashboard from './pages/FleetDashboard';
-import Register from './pages/Register';
-import Onboarding from './pages/Onboarding';
-import Pricing from './pages/Pricing';
-import EmailVerification from './pages/EmailVerification';
-import ForgotPassword from './pages/ForgotPassword';
-import ResetPassword from './pages/ResetPassword';
-import DeviceManagement from './pages/DeviceManagement';
 import Layout from './components/Layout';
 
-// Admin Pages
-import AdminLogin from './pages/admin/AdminLogin';
-import AdminLayout from './pages/admin/AdminLayout';
-import UltraPremiumDashboard from './pages/admin/UltraPremiumDashboard';
-import TenantList from './pages/admin/TenantList';
-import TenantCreate from './pages/admin/TenantCreate';
-import TenantDetail from './pages/admin/TenantDetail';
+// Eagerly loaded pages (auth entry points)
+import Login from './pages/Login';
+import Register from './pages/Register';
 import NotFound from './pages/NotFound';
 
-// Page transition wrapper
-const pageTransition = {
-    initial: { opacity: 0, y: 10 },
-    animate: { opacity: 1, y: 0, transition: { duration: 0.22, ease: [0.4, 0, 0.2, 1] as const } },
-    exit: { opacity: 0, y: -6, transition: { duration: 0.18, ease: [0.4, 0, 0.2, 1] as const } },
-};
+// Lazy-loaded pages (code-split)
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Facilities = lazy(() => import('./pages/Facilities'));
+const FacilityDetail = lazy(() => import('./pages/FacilityDetail'));
+const Maintenance = lazy(() => import('./pages/Maintenance'));
+const Personnel = lazy(() => import('./pages/Personnel'));
+const MyAccount = lazy(() => import('./pages/MyAccount'));
+const Inventory = lazy(() => import('./pages/Inventory'));
+const Suppliers = lazy(() => import('./pages/Suppliers'));
+const SettingsPage = lazy(() => import('./pages/Settings'));
+const Manuals = lazy(() => import('./pages/Manuals'));
+const WorkOrders = lazy(() => import('./pages/WorkOrders'));
+const WorkOrderDetail = lazy(() => import('./pages/WorkOrderDetail'));
+const FleetDashboard = lazy(() => import('./pages/FleetDashboard'));
+const Onboarding = lazy(() => import('./pages/Onboarding'));
+const Pricing = lazy(() => import('./pages/Pricing'));
+const EmailVerification = lazy(() => import('./pages/EmailVerification'));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
+const DeviceManagement = lazy(() => import('./pages/DeviceManagement'));
 
-function AnimatedPage({ children }: { children: React.ReactNode }) {
+// Admin Pages (lazy)
+const AdminLogin = lazy(() => import('./pages/admin/AdminLogin'));
+const AdminLayout = lazy(() => import('./pages/admin/AdminLayout'));
+const UltraPremiumDashboard = lazy(() => import('./pages/admin/UltraPremiumDashboard'));
+const TenantList = lazy(() => import('./pages/admin/TenantList'));
+const TenantCreate = lazy(() => import('./pages/admin/TenantCreate'));
+const TenantDetail = lazy(() => import('./pages/admin/TenantDetail'));
+
+// Loading fallback for lazy pages
+function PageLoader() {
     return (
-        <motion.div
-            variants={pageTransition}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-        >
-            {children}
-        </motion.div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
+            <div style={{
+                width: 36, height: 36,
+                border: '3px solid rgba(99, 102, 241, 0.2)',
+                borderTopColor: 'rgb(99, 102, 241)',
+                borderRadius: '50%',
+                animation: 'spin 0.8s linear infinite',
+            }} />
+            <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+        </div>
     );
+}
+
+// Page transition wrapper — disabled (was causing stuck opacity animation)
+function AnimatedPage({ children }: { children: React.ReactNode }) {
+    return <>{children}</>;
 }
 
 // Protected Route component
@@ -95,54 +98,56 @@ function AnimatedRoutes() {
     const location = useLocation();
 
     return (
-        <Routes location={location}>
-            <Route path="/login" element={<AnimatedPage><Login /></AnimatedPage>} />
-            <Route path="/register" element={<AnimatedPage><Register /></AnimatedPage>} />
-            <Route path="/verify-email" element={<AnimatedPage><EmailVerification /></AnimatedPage>} />
-            <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
-            <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
-            <Route path="/onboarding" element={
-                <ProtectedRoute><AnimatedPage><Onboarding /></AnimatedPage></ProtectedRoute>
-            } />
+        <Suspense fallback={<PageLoader />}>
+            <Routes location={location}>
+                <Route path="/login" element={<AnimatedPage><Login /></AnimatedPage>} />
+                <Route path="/register" element={<AnimatedPage><Register /></AnimatedPage>} />
+                <Route path="/verify-email" element={<AnimatedPage><EmailVerification /></AnimatedPage>} />
+                <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
+                <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
+                <Route path="/onboarding" element={
+                    <ProtectedRoute><AnimatedPage><Onboarding /></AnimatedPage></ProtectedRoute>
+                } />
 
-            <Route
-                path="/"
-                element={
-                    <ProtectedRoute>
-                        <Layout />
-                    </ProtectedRoute>
-                }
-            >
-                <Route index element={<AnimatedPage><Dashboard /></AnimatedPage>} />
-                <Route path="fleet" element={<AnimatedPage><FleetDashboard /></AnimatedPage>} />
-                <Route path="facilities" element={<AnimatedPage><Facilities /></AnimatedPage>} />
-                <Route path="facilities/:id" element={<AnimatedPage><FacilityDetail /></AnimatedPage>} />
-                <Route path="work-orders" element={<AnimatedPage><WorkOrders /></AnimatedPage>} />
-                <Route path="work-orders/:id" element={<AnimatedPage><WorkOrderDetail /></AnimatedPage>} />
-                <Route path="maintenance" element={<AnimatedPage><Maintenance /></AnimatedPage>} />
-                <Route path="inventory" element={<AnimatedPage><Inventory /></AnimatedPage>} />
-                <Route path="suppliers" element={<AnimatedPage><Suppliers /></AnimatedPage>} />
-                <Route path="manuals" element={<AnimatedPage><Manuals /></AnimatedPage>} />
-                <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
-                <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
-                <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
-                <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
-                <Route path="pricing" element={<AnimatedPage><Pricing /></AnimatedPage>} />
-            </Route>
+                <Route
+                    path="/"
+                    element={
+                        <ProtectedRoute>
+                            <Layout />
+                        </ProtectedRoute>
+                    }
+                >
+                    <Route index element={<AnimatedPage><Dashboard /></AnimatedPage>} />
+                    <Route path="fleet" element={<AnimatedPage><FleetDashboard /></AnimatedPage>} />
+                    <Route path="facilities" element={<AnimatedPage><Facilities /></AnimatedPage>} />
+                    <Route path="facilities/:id" element={<AnimatedPage><FacilityDetail /></AnimatedPage>} />
+                    <Route path="work-orders" element={<AnimatedPage><WorkOrders /></AnimatedPage>} />
+                    <Route path="work-orders/:id" element={<AnimatedPage><WorkOrderDetail /></AnimatedPage>} />
+                    <Route path="maintenance" element={<AnimatedPage><Maintenance /></AnimatedPage>} />
+                    <Route path="inventory" element={<AnimatedPage><Inventory /></AnimatedPage>} />
+                    <Route path="suppliers" element={<AnimatedPage><Suppliers /></AnimatedPage>} />
+                    <Route path="manuals" element={<AnimatedPage><Manuals /></AnimatedPage>} />
+                    <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
+                    <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
+                    <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
+                    <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
+                    <Route path="pricing" element={<AnimatedPage><Pricing /></AnimatedPage>} />
+                </Route>
 
-            {/* Admin routes */}
-            <Route path="/admin/login" element={<AnimatedPage><AdminLogin /></AnimatedPage>} />
-            <Route path="/admin" element={<AdminLayout />}>
-                <Route index element={<UltraPremiumDashboard />} />
-                <Route path="analytics" element={<UltraPremiumDashboard />} />
-                <Route path="tenants" element={<TenantList />} />
-                <Route path="tenants/new" element={<TenantCreate />} />
-                <Route path="tenants/:id" element={<TenantDetail />} />
-            </Route>
+                {/* Admin routes */}
+                <Route path="/admin/login" element={<AnimatedPage><AdminLogin /></AnimatedPage>} />
+                <Route path="/admin" element={<AdminLayout />}>
+                    <Route index element={<UltraPremiumDashboard />} />
+                    <Route path="analytics" element={<UltraPremiumDashboard />} />
+                    <Route path="tenants" element={<TenantList />} />
+                    <Route path="tenants/new" element={<TenantCreate />} />
+                    <Route path="tenants/:id" element={<TenantDetail />} />
+                </Route>
 
-            {/* 404 catch-all — must be last */}
-            <Route path="*" element={<AnimatedPage><NotFound /></AnimatedPage>} />
-        </Routes>
+                {/* 404 catch-all — must be last */}
+                <Route path="*" element={<AnimatedPage><NotFound /></AnimatedPage>} />
+            </Routes>
+        </Suspense>
     );
 }
 

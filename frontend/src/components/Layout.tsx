@@ -532,11 +532,7 @@ export default function Layout() {
 
                 {/* Page content */}
                 <main className="p-4 lg:p-6 xl:p-8 pb-24 lg:pb-8">
-                    <AnimatePresence mode="wait">
-                        <motion.div key={location.pathname}>
-                            <Outlet />
-                        </motion.div>
-                    </AnimatePresence>
+                    <Outlet />
                 </main>
             </div>
 

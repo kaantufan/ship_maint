@@ -1,10 +1,12 @@
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { cn } from '../../lib/utils';
 import { X } from 'lucide-react';
 
 /**
  * Neryth 4.0 Dialog/Modal Component
  * Accessible modal with focus trap, backdrop, and animations
+ * Renders via portal outside #root to avoid inert/stacking issues
  */
 
 export interface DialogProps {
@@ -79,7 +81,19 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
         if (!context) throw new Error('DialogContent must be used within Dialog');
 
         const contentRef = React.useRef<HTMLDivElement>(null);
+        const [portalTarget, setPortalTarget] = React.useState<HTMLElement | null>(null);
         React.useImperativeHandle(ref, () => contentRef.current!);
+
+        // Get portal target on mount
+        React.useEffect(() => {
+            let el = document.getElementById('dialog-portal-root');
+            if (!el) {
+                el = document.createElement('div');
+                el.id = 'dialog-portal-root';
+                document.body.appendChild(el);
+            }
+            setPortalTarget(el);
+        }, []);
 
         // Focus trap
         React.useEffect(() => {
@@ -88,15 +102,17 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
             const content = contentRef.current;
             if (!content) return;
 
-            // Focus first focusable element
             const focusable = content.querySelectorAll<HTMLElement>(
                 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
             );
             const firstElement = focusable[0];
             firstElement?.focus();
 
-            // Trap focus
             const handleKeyDown = (e: KeyboardEvent) => {
+                if (e.key === 'Escape') {
+                    context.onOpenChange(false);
+                    return;
+                }
                 if (e.key !== 'Tab') return;
 
                 const lastElement = focusable[focusable.length - 1];
@@ -111,7 +127,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
 
             document.addEventListener('keydown', handleKeyDown);
             return () => document.removeEventListener('keydown', handleKeyDown);
-        }, [context.open]);
+        }, [context.open, context.onOpenChange]);
 
         // Lock body scroll
         React.useEffect(() => {
@@ -125,9 +141,9 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
             };
         }, [context.open]);
 
-        if (!context.open) return null;
+        if (!context.open || !portalTarget) return null;
 
-        return (
+        return createPortal(
             <>
                 {/* Backdrop */}
                 <div
@@ -171,7 +187,8 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
                         </button>
                     </div>
                 </div>
-            </>
+            </>,
+            portalTarget
         );
     }
 );

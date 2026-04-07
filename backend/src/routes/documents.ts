@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
+import rateLimit from 'express-rate-limit';
 import path from 'path';
 import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
@@ -11,6 +12,15 @@ import { getStorageService, LocalStorageService } from '../services/storageServi
 
 const router = Router();
 const storageService = getStorageService();
+
+// Rate limiter for file uploads (10 uploads per 15 minutes per user)
+const uploadLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many upload requests. Please try again later.' } },
+});
 
 // Multer uses memory buffer for StorageService upload
 const upload = multer({
@@ -40,6 +50,7 @@ const upload = multer({
 // Upload document for a maintenance record
 router.post(
     '/upload/:maintenanceRecordId',
+    uploadLimiter,
     authenticate,
     upload.single('file'),
     async (req: Request, res: Response) => {
@@ -88,7 +99,7 @@ router.post(
 
             res.status(201).json({ success: true, data: document });
         } catch (error) {
-            logger.error('Upload error', { error });
+            logger.error('Upload error', { error, userId: req.user?.id, path: req.path, method: req.method });
             res.status(500).json({ success: false, error: 'Failed to upload file' });
         }
     }

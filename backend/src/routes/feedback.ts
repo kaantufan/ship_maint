@@ -4,7 +4,7 @@ import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { FeedbackType, FeedbackStatus, UserRole } from '@prisma/client';
 import { authenticate, authorize } from '../middleware';
-import { sendMail, emailFrom } from '../config/email';
+import { sendMail } from '../config/email';
 import logger from '../config/logger';
 
 const router = Router();
@@ -68,8 +68,8 @@ router.get('/',
         try {
             const db = getTenantPrisma(req.user!.companyId);
             const isAdminUser = req.user!.role === UserRole.SYSTEM_ADMIN;
-            const page = parseInt(req.query.page as string) || 1;
-            const limit = parseInt(req.query.limit as string) || 20;
+            const page = Math.max(1, Math.min(10000, parseInt(req.query.page as string) || 1));
+            const limit = Math.max(1, Math.min(100, parseInt(req.query.limit as string) || 20));
             const skip = (page - 1) * limit;
 
             const where: any = {};
@@ -120,7 +120,7 @@ router.get('/',
 // GET FEEDBACK STATS — Admin only
 // ============================================
 router.get('/stats',
-    authorize('SYSTEM_ADMIN'),
+    authorize(UserRole.SYSTEM_ADMIN),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
@@ -156,7 +156,7 @@ router.get('/stats',
 // UPDATE FEEDBACK STATUS — Admin only
 // ============================================
 router.patch('/:id',
-    authorize('SYSTEM_ADMIN'),
+    authorize(UserRole.SYSTEM_ADMIN),
     body('status').optional().isIn(['NEW', 'REVIEWED', 'IN_PROGRESS', 'RESOLVED', 'DISMISSED']),
     body('adminNote').optional().isString().trim().isLength({ max: 2000 }),
     async (req: Request, res: Response) => {

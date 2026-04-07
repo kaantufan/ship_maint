@@ -180,10 +180,35 @@ app.use(csrfProtection);
 // Audit middleware — logs all mutating requests
 app.use(auditMiddleware);
 
+// Sensitive auth limiter — very tight for password reset / forgot password
+const sensitiveAuthLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    message: { success: false, error: 'Too many requests, please try again later' },
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: tenantKeyGenerator,
+    validate: false,
+});
+
+// Token refresh limiter — moderate
+const refreshLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 60,
+    message: { success: false, error: 'Too many refresh attempts' },
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: tenantKeyGenerator,
+    validate: false,
+});
+
 // Rate limiters (per-tenant scoped)
 app.use('/api', generalLimiter);
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/admin/login', authLimiter);
+app.use('/api/auth/forgot-password', sensitiveAuthLimiter);
+app.use('/api/auth/reset-password', sensitiveAuthLimiter);
+app.use('/api/auth/refresh', refreshLimiter);
 
 // Signed URL file download for local storage (dev mode)
 // In production with S3, files are served via pre-signed S3 URLs

@@ -151,6 +151,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
                 ref={ref}
                 className={cn(baseStyles, variants[variant], sizes[size], className)}
                 disabled={disabled || loading}
+                aria-busy={loading || undefined}
                 {...props}
             >
                 {loading && <Loader2 className="h-4 w-4 animate-spin" />}

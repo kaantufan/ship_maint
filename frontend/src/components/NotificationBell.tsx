@@ -110,6 +110,7 @@ export default function NotificationBell() {
             {/* Bell button */}
             <button
                 onClick={() => setIsOpen(!isOpen)}
+                aria-label={unreadCount > 0 ? `${unreadCount} unread notifications` : 'Open notifications'}
                 className="relative p-2 text-n-muted hover:text-n-text-sub hover:bg-n-panel-alt rounded-lg transition-colors duration-200"
             >
                 <Bell className="w-5 h-5" />
@@ -160,7 +161,7 @@ export default function NotificationBell() {
                     </div>
 
                     {/* ── Notification List ── */}
-                    <div className="overflow-y-auto flex-1">
+                    <div className="overflow-y-auto flex-1" aria-live="polite" role="list">
                         {isLoading ? (
                             <div className="p-8 text-center text-sm text-n-muted">Loading…</div>
                         ) : notifications.length === 0 ? (
@@ -207,7 +208,7 @@ export default function NotificationBell() {
                                             <p className="text-xs text-n-muted mt-0.5 line-clamp-2 leading-relaxed">
                                                 {notif.message}
                                             </p>
-                                            <p className="text-[11px] mt-1.5" style={{ color: 'rgba(127,147,166,0.55)' }}>
+                                            <p className="text-[11px] mt-1.5 text-n-muted">
                                                 {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true })}
                                             </p>
                                         </div>
@@ -218,7 +219,7 @@ export default function NotificationBell() {
                                                 <button
                                                     onClick={(e) => { e.stopPropagation(); markReadMutation.mutate(notif.id); }}
                                                     className="p-1.5 text-n-muted hover:text-n-ok rounded-lg transition-colors duration-180 hover:bg-n-panel"
-                                                    title="Mark as read"
+                                                    aria-label="Mark as read"
                                                 >
                                                     <Check className="w-3.5 h-3.5" />
                                                 </button>
@@ -226,7 +227,7 @@ export default function NotificationBell() {
                                             <button
                                                 onClick={(e) => { e.stopPropagation(); deleteMutation.mutate(notif.id); }}
                                                 className="p-1.5 text-n-muted hover:text-n-crit rounded-lg transition-colors duration-180 hover:bg-n-panel"
-                                                title="Delete"
+                                                aria-label="Delete notification"
                                             >
                                                 <Trash2 className="w-3.5 h-3.5" />
                                             </button>

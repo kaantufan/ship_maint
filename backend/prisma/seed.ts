@@ -1,4 +1,4 @@
-import { PrismaClient, UserRole, CriticalLevel, Department, AdminRole } from '@prisma/client';
+import { PrismaClient, UserRole, UserStatus, CriticalLevel, Department, AdminRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
@@ -69,6 +69,7 @@ async function main() {
             passwordHash: company2AdminPassword,
             name: 'Test Operations Admin',
             role: UserRole.SYSTEM_ADMIN,
+            status: UserStatus.APPROVED,
             companyId: company2.id
         }
     });
@@ -225,6 +226,7 @@ async function main() {
             passwordHash: adminPassword,
             name: 'Demo Operations Admin',
             role: UserRole.SYSTEM_ADMIN,
+            status: UserStatus.APPROVED,
             companyId: company.id
         }
     });
@@ -238,6 +240,7 @@ async function main() {
             passwordHash: chiefPassword,
             name: 'Deniz Aras',
             role: UserRole.PERSONNEL,
+            status: UserStatus.APPROVED,
             rankId: chiefRank.id,
             companyId: company.id
         }
@@ -252,6 +255,7 @@ async function main() {
             passwordHash: engineerPassword,
             name: 'Mert Kaan',
             role: UserRole.PERSONNEL,
+            status: UserStatus.APPROVED,
             rankId: secondRank.id,
             companyId: company.id
         }

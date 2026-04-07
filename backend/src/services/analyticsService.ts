@@ -128,32 +128,33 @@ export async function getUsersAnalytics(period: PeriodType): Promise<UserAnalyti
     const days = period === '7d' ? 7 : period === '30d' ? 30 : 90;
 
     // Daily Active Users (DAU) - last 30 days regardless of period
+    // NOTE: Column names are camelCase in DB (no @map in Prisma schema), so must be double-quoted
     const dauStartDate = new Date(endDate.getTime() - 30 * 24 * 60 * 60 * 1000);
-    const dailyActiveRaw = await prisma.$queryRaw<Array<{ date: string; count: number }>>`
-        SELECT DATE(created_at) as date, COUNT(DISTINCT user_id) as count
+    const dailyActiveRaw = await prisma.$queryRaw<Array<{ date: string; count: bigint }>>`
+        SELECT DATE("createdAt")::text as date, COUNT(DISTINCT "userId") as count
         FROM activity_logs
-        WHERE created_at >= ${dauStartDate}
-        GROUP BY DATE(created_at)
+        WHERE "createdAt" >= ${dauStartDate}
+        GROUP BY DATE("createdAt")
         ORDER BY date ASC
     `;
 
     // Monthly Active Users (MAU) - last 3 months (90 days)
     const mauStartDate = new Date(endDate.getTime() - 90 * 24 * 60 * 60 * 1000);
-    const monthlyActiveRaw = await prisma.$queryRaw<Array<{ month: string; count: number }>>`
-        SELECT TO_CHAR(created_at, 'YYYY-MM') as month, COUNT(DISTINCT user_id) as count
+    const monthlyActiveRaw = await prisma.$queryRaw<Array<{ month: string; count: bigint }>>`
+        SELECT TO_CHAR("createdAt", 'YYYY-MM') as month, COUNT(DISTINCT "userId") as count
         FROM activity_logs
-        WHERE created_at >= ${mauStartDate}
-        GROUP BY TO_CHAR(created_at, 'YYYY-MM')
+        WHERE "createdAt" >= ${mauStartDate}
+        GROUP BY TO_CHAR("createdAt", 'YYYY-MM')
         ORDER BY month ASC
     `;
 
     // New users trend - daily for the selected period
-    const newUsersRaw = await prisma.$queryRaw<Array<{ date: string; count: number }>>`
-        SELECT DATE(created_at) as date, COUNT(*) as count
+    const newUsersRaw = await prisma.$queryRaw<Array<{ date: string; count: bigint }>>`
+        SELECT DATE("createdAt")::text as date, COUNT(*) as count
         FROM users
-        WHERE created_at >= ${startDate}
-          AND deleted_at IS NULL
-        GROUP BY DATE(created_at)
+        WHERE "createdAt" >= ${startDate}
+          AND "deletedAt" IS NULL
+        GROUP BY DATE("createdAt")
         ORDER BY date ASC
     `;
 
@@ -289,12 +290,12 @@ export async function getUserDetails(userId: string): Promise<UserFullDetails | 
     });
 
     // Activity graph - daily activity counts for last 30 days
-    const activityGraphRaw = await prisma.$queryRaw<Array<{ date: string; count: number }>>`
-        SELECT DATE(created_at) as date, COUNT(*) as count
+    const activityGraphRaw = await prisma.$queryRaw<Array<{ date: string; count: bigint }>>`
+        SELECT DATE("createdAt")::text as date, COUNT(*) as count
         FROM activity_logs
-        WHERE user_id = ${userId}
-          AND created_at >= ${last30Days}
-        GROUP BY DATE(created_at)
+        WHERE "userId" = ${userId}
+          AND "createdAt" >= ${last30Days}
+        GROUP BY DATE("createdAt")
         ORDER BY date ASC
     `;
 
@@ -332,12 +333,13 @@ export async function getWorksAnalytics(period: PeriodType): Promise<WorksAnalyt
     const { startDate, endDate } = getDateRange(period);
 
     // Daily creation trend
-    const creationTrendRaw = await prisma.$queryRaw<Array<{ date: string; count: number }>>`
-        SELECT DATE(created_at) as date, COUNT(*) as count
+    // NOTE: Column names are camelCase in DB (no @map in Prisma schema), so must be double-quoted
+    const creationTrendRaw = await prisma.$queryRaw<Array<{ date: string; count: bigint }>>`
+        SELECT DATE("createdAt")::text as date, COUNT(*) as count
         FROM work_orders
-        WHERE created_at >= ${startDate}
-          AND deleted_at IS NULL
-        GROUP BY DATE(created_at)
+        WHERE "createdAt" >= ${startDate}
+          AND "deletedAt" IS NULL
+        GROUP BY DATE("createdAt")
         ORDER BY date ASC
     `;
 
@@ -562,14 +564,20 @@ export async function getCompanyUsersAnalytics(companyId: string): Promise<Compa
     // Last activity timestamp for each user
     const lastActivityMap = new Map<string, Date>();
     if (userIds.length > 0) {
-        const lastActivities = await prisma.$queryRaw<Array<{ user_id: string; last_activity: Date }>>`
-            SELECT user_id, MAX(created_at) as last_activity
-            FROM activity_logs
-            WHERE user_id IN (${userIds.join(',')})
-            GROUP BY user_id
-        `;
+        // Use Prisma's safe query to avoid SQL injection
+        const lastActivities = await prisma.activityLog.groupBy({
+            by: ['userId'],
+            where: {
+                userId: { in: userIds }
+            },
+            _max: {
+                createdAt: true
+            }
+        });
         lastActivities.forEach(la => {
-            lastActivityMap.set(la.user_id, la.last_activity);
+            if (la._max.createdAt) {
+                lastActivityMap.set(la.userId, la._max.createdAt);
+            }
         });
     }
 

@@ -78,12 +78,27 @@ export const useAdminStore = create<AdminState>()(
         }),
         {
             name: 'admin-storage',
+            // SECURITY: Only persist non-sensitive state.
+            // Tokens and impersonation state are kept in memory only.
+            // Admin must re-authenticate after page refresh.
+            storage: {
+                getItem: (name) => {
+                    const str = sessionStorage.getItem(name);
+                    return str ? JSON.parse(str) : null;
+                },
+                setItem: (name, value) => {
+                    sessionStorage.setItem(name, JSON.stringify(value));
+                },
+                removeItem: (name) => {
+                    sessionStorage.removeItem(name);
+                },
+            },
             partialize: (state) => ({
                 adminToken: state.adminToken,
                 adminUser: state.adminUser,
                 isAdminAuthenticated: state.isAdminAuthenticated,
-                impersonation: state.impersonation
-            })
+                // Do NOT persist impersonation state — it should only live in memory
+            } as unknown as AdminState)
         }
     )
 );

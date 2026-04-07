@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Maritime Ledger - Analytics Command</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&amp;family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            "colors": {
+                    "surface-container-high": "#e6e8ea",
+                    "on-tertiary-container": "#4f3d00",
+                    "on-tertiary": "#ffffff",
+                    "tertiary-container": "#d0a61e",
+                    "on-primary": "#ffffff",
+                    "surface-container": "#eceef0",
+                    "on-secondary": "#ffffff",
+                    "surface-container-highest": "#e0e3e5",
+                    "on-secondary-fixed-variant": "#005049",
+                    "surface-container-lowest": "#ffffff",
+                    "on-tertiary-fixed": "#241a00",
+                    "tertiary": "#755b00",
+                    "primary": "#004326",
+                    "outline-variant": "#c0c9bf",
+                    "on-primary-fixed-variant": "#0b5131",
+                    "primary-fixed-dim": "#93d5aa",
+                    "secondary-fixed": "#89f5e7",
+                    "primary-container": "#1a5c3a",
+                    "secondary": "#006a61",
+                    "tertiary-fixed": "#ffe08f",
+                    "on-background": "#191c1e",
+                    "surface-bright": "#f8f9fb",
+                    "surface-dim": "#d8dadc",
+                    "on-surface": "#191c1e",
+                    "on-error": "#ffffff",
+                    "on-secondary-fixed": "#00201d",
+                    "inverse-on-surface": "#eff1f3",
+                    "on-primary-fixed": "#002110",
+                    "on-tertiary-fixed-variant": "#584400",
+                    "error-container": "#ffdad6",
+                    "primary-fixed": "#aff2c4",
+                    "secondary-fixed-dim": "#6bd8cb",
+                    "secondary-container": "#86f2e4",
+                    "error": "#ba1a1a",
+                    "surface-container-low": "#f2f4f6",
+                    "surface": "#f8f9fb",
+                    "inverse-surface": "#2d3133",
+                    "inverse-primary": "#93d5aa",
+                    "outline": "#707971",
+                    "on-secondary-container": "#006f66",
+                    "surface-tint": "#2a6a47",
+                    "on-error-container": "#93000a",
+                    "background": "#f8f9fb",
+                    "tertiary-fixed-dim": "#eec13c",
+                    "on-primary-container": "#91d2a7",
+                    "surface-variant": "#e0e3e5",
+                    "on-surface-variant": "#404942"
+            },
+            "borderRadius": {
+                    "DEFAULT": "0.75rem",
+                    "lg": "0.5rem",
+                    "xl": "0.75rem",
+                    "full": "9999px"
+            },
+            "fontFamily": {
+                    "headline": ["Manrope"],
+                    "body": ["Inter"],
+                    "label": ["Inter"]
+            }
+          },
+        },
+      }
+    </script>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        }
+        .glass-card {
+            background: rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+        }
+        .indicator-bar {
+            width: 4px;
+            height: 100%;
+            position: absolute;
+            left: 0;
+            top: 0;
+        }
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #c0c9bf;
+            border-radius: 10px;
+        }
+    </style>
+</head>
+<body class="bg-background text-on-surface font-body flex min-h-screen">
+<!-- SideNavBar (Authority: JSON) -->
+<aside class="bg-emerald-950 dark:bg-black h-screen sticky left-0 top-0 w-64 border-r-0 shadow-xl flex flex-col py-4 z-[60]">
+<div class="px-6 mb-8">
+<h1 class="text-xl font-bold tracking-tighter text-white">Command Monolith</h1>
+<p class="font-manrope tracking-tight text-sm font-semibold text-emerald-500">Vessel Maintenance</p>
+</div>
+<nav class="flex-1 space-y-1">
+<a class="flex items-center px-4 py-3 text-emerald-200/70 hover:bg-emerald-800/50 hover:text-white transition-all mx-2 my-1 group" href="#">
+<span class="material-symbols-outlined mr-3" data-icon="dashboard">dashboard</span>
+<span class="font-manrope tracking-tight text-sm font-semibold">Dashboard</span>
+</a>
+<a class="flex items-center px-4 py-3 text-emerald-200/70 hover:bg-emerald-800/50 hover:text-white transition-all mx-2 my-1 group" href="#">
+<span class="material-symbols-outlined mr-3" data-icon="business">business</span>
+<span class="font-manrope tracking-tight text-sm font-semibold">Companies</span>
+</a>
+<a class="flex items-center px-4 py-3 text-emerald-200/70 hover:bg-emerald-800/50 hover:text-white transition-all mx-2 my-1 group" href="#">
+<span class="material-symbols-outlined mr-3" data-icon="corporate_fare">corporate_fare</span>
+<span class="font-manrope tracking-tight text-sm font-semibold">Facilities</span>
+</a>
+<a class="flex items-center px-4 py-3 text-emerald-200/70 hover:bg-emerald-800/50 hover:text-white transition-all mx-2 my-1 group" href="#">
+<span class="material-symbols-outlined mr-3" data-icon="group">group</span>
+<span class="font-manrope tracking-tight text-sm font-semibold">Personnel</span>
+</a>
+<a class="flex items-center px-4 py-3 bg-emerald-800 text-white rounded-lg mx-2 my-1 group shadow-lg" href="#">
+<span class="material-symbols-outlined mr-3" data-icon="analytics">analytics</span>
+<span class="font-manrope tracking-tight text-sm font-semibold">Analytics</span>
+</a>
+<a class="flex items-center px-4 py-3 text-emerald-200/70 hover:bg-emerald-800/50 hover:text-white transition-all mx-2 my-1 group" href="#">
+<span class="material-symbols-outlined mr-3" data-icon="category">category</span>
+<span class="font-manrope tracking-tight text-sm font-semibold">Categories</span>
+</a>
+<a class="flex items-center px-4 py-3 text-emerald-200/70 hover:bg-emerald-800/50 hover:text-white transition-all mx-2 my-1 group" href="#">
+<span class="material-symbols-outlined mr-3" data-icon="settings">settings</span>
+<span class="font-manrope tracking-tight text-sm font-semibold">Settings</span>
+</a>
+</nav>
+<div class="px-4 mt-auto">
+<div class="bg-emerald-900/50 p-4 rounded-xl flex items-center space-x-3">
+<img alt="Maritime Monolith Logo" class="w-10 h-10 rounded-lg bg-emerald-500/20 p-2" src="https://lh3.googleusercontent.com/aida-public/AB6AXuA7f_eTDTqRL_57a16fWnL3wk7vTQRL5r5DOD4kJkJ7WCTsU9-zonlJbeVtgnPojGziwYYCy7w9fxT3OzYMYmtA88ZEpucRgURJ5xp9ATuGaLkPDKCFWcqvpOyr1XeJJClbQnRmMuy-bY4YML7x4lMOcKa0IGSOcfgd8MamUMXz19GrI9cgFUwnbzuHTCiPp-JKrVbWvrPm-ctG4uklZVMvtAZjpvcG6CJQ24jBM-Ucx9swBJWWs03hMP2AhfdxBnQup7P4Bgf3Woo"/>
+<div class="overflow-hidden">
+<p class="text-xs font-bold text-white truncate">Atlantic Fleet Admin</p>
+<p class="text-[10px] text-emerald-400 uppercase tracking-widest">Active Duty</p>
+</div>
+</div>
+</div>
+</aside>
+<main class="flex-1 flex flex-col min-w-0">
+<!-- TopAppBar (Authority: JSON) -->
+<header class="sticky top-0 z-50 w-full bg-emerald-50/80 backdrop-blur-xl border-b border-emerald-100/20 flex justify-between items-center h-16 px-6">
+<div class="flex items-center space-x-4 flex-1">
+<div class="relative w-full max-w-md">
+<span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-emerald-900/40 text-sm" data-icon="search">search</span>
+<input class="w-full bg-surface-container-high/50 border-none rounded-full py-2 pl-10 pr-4 text-sm focus:ring-2 focus:ring-primary/20 placeholder:text-emerald-900/40" placeholder="Search maintenance logs..." type="text"/>
+</div>
+</div>
+<div class="flex items-center space-x-2">
+<button class="hover:bg-emerald-100 rounded-full p-2 text-emerald-900 transition-colors">
+<span class="material-symbols-outlined" data-icon="notifications">notifications</span>
+</button>
+<button class="hover:bg-emerald-100 rounded-full p-2 text-emerald-900 transition-colors">
+<span class="material-symbols-outlined" data-icon="apps">apps</span>
+</button>
+<div class="h-8 w-[1px] bg-emerald-100/50 mx-2"></div>
+<div class="flex items-center space-x-3 pl-2">
+<div class="text-right hidden sm:block">
+<p class="text-xs font-bold text-emerald-900 leading-none">Admin Avatar</p>
+<p class="text-[10px] text-emerald-700">Fleet Commander</p>
+</div>
+<img class="w-10 h-10 rounded-full border-2 border-emerald-200" data-alt="portrait of a professional maritime administrator with a confident expression in a clean studio environment" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCv7N-QXfQXtk6funZqjk5RVohCwsWQq9K7Zy2XOcTXgIg83SEA1rD97mc4J085oAC-_ri0ycKIp1suyoHLioWWtFZRITADgMOUdrIFs2Ejwq3l50bnGtV3UoGeGgREXQmfp6JMNebhE7EFfSJMTD0kLEP7LiiOk4L_MrTdM9fsfIEaq0KG_VU_ki2smhNZXbfifG-fWInnrMkDZqVPk4pAK4F2gZnkkn8gv13rs-R3uuaU9m_mzVNR9jVBbUBZZFskUm4Tnj3ckW8"/>
+</div>
+</div>
+</header>
+<!-- Content Canvas -->
+<section class="p-8 space-y-8 overflow-y-auto">
+<!-- Breadcrumb & Title -->
+<div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+<div>
+<nav class="flex items-center space-x-2 text-xs font-medium text-outline mb-2">
+<span>Dashboard</span>
+<span class="material-symbols-outlined text-[12px]" data-icon="chevron_right">chevron_right</span>
+<span class="text-primary font-bold">Analytics</span>
+</nav>
+<h2 class="font-headline text-3xl font-extrabold tracking-tighter text-primary">Fleet Performance Intelligence</h2>
+</div>
+<div class="flex items-center space-x-3">
+<button class="flex items-center space-x-2 px-4 py-2 bg-surface-container-low text-on-surface rounded-xl font-semibold text-sm hover:bg-surface-container-high transition-all">
+<span class="material-symbols-outlined text-sm" data-icon="calendar_today">calendar_today</span>
+<span>Last 30 Days</span>
+</button>
+<button class="flex items-center space-x-2 px-6 py-2 bg-gradient-to-br from-primary-container to-secondary text-white rounded-xl font-bold text-sm shadow-lg hover:shadow-primary/20 transition-all">
+<span class="material-symbols-outlined text-sm" data-icon="download">download</span>
+<span>Export Report</span>
+</button>
+</div>
+</div>
+<!-- Filter Controls -->
+<div class="bg-surface-container-low p-4 rounded-2xl flex flex-wrap gap-4 items-center">
+<div class="flex items-center space-x-2">
+<span class="text-xs font-bold uppercase tracking-wider text-outline">Company:</span>
+<select class="bg-surface-container-lowest border-none rounded-lg text-sm font-semibold focus:ring-primary ring-1 ring-outline-variant/30 py-1.5 px-3">
+<option>All Companies</option>
+<option>Maersk Line</option>
+<option>CMA CGM</option>
+<option>MSC Mediterranean</option>
+</select>
+</div>
+<div class="flex items-center space-x-2">
+<span class="text-xs font-bold uppercase tracking-wider text-outline">Category:</span>
+<select class="bg-surface-container-lowest border-none rounded-lg text-sm font-semibold focus:ring-primary ring-1 ring-outline-variant/30 py-1.5 px-3">
+<option>Structural</option>
+<option>Engine Room</option>
+<option>Electrical</option>
+<option>Safety Gear</option>
+</select>
+</div>
+<div class="flex items-center space-x-2">
+<span class="text-xs font-bold uppercase tracking-wider text-outline">Status:</span>
+<div class="flex bg-surface-container border border-outline-variant/20 p-1 rounded-lg">
+<button class="px-3 py-1 bg-surface-container-lowest rounded-md text-xs font-bold text-primary shadow-sm">All</button>
+<button class="px-3 py-1 text-xs font-bold text-outline hover:text-primary">Critical</button>
+<button class="px-3 py-1 text-xs font-bold text-outline hover:text-primary">Routine</button>
+</div>
+</div>
+</div>
+<!-- Bento Grid Analytics -->
+<div class="grid grid-cols-1 md:grid-cols-12 gap-6">
+<!-- Stacked Bar Chart: Tasks per Company -->
+<div class="md:col-span-8 glass-card rounded-2xl p-6 shadow-sm relative overflow-hidden ring-1 ring-outline-variant/15">
+<div class="indicator-bar bg-primary"></div>
+<div class="flex justify-between items-center mb-8">
+<h3 class="font-headline text-lg font-bold text-primary">Monthly Task Distribution</h3>
+<div class="flex space-x-4">
+<div class="flex items-center space-x-1"><div class="w-3 h-3 rounded-sm bg-primary"></div><span class="text-[10px] font-bold text-outline uppercase">Maersk</span></div>
+<div class="flex items-center space-x-1"><div class="w-3 h-3 rounded-sm bg-secondary"></div><span class="text-[10px] font-bold text-outline uppercase">MSC</span></div>
+<div class="flex items-center space-x-1"><div class="w-3 h-3 rounded-sm bg-tertiary-container"></div><span class="text-[10px] font-bold text-outline uppercase">HMM</span></div>
+</div>
+</div>
+<!-- Chart Simulation -->
+<div class="flex items-end justify-between h-48 gap-4 px-2">
+<div class="flex-1 flex flex-col gap-1 h-full justify-end">
+<div class="w-full bg-tertiary-container h-[10%] rounded-t-sm"></div>
+<div class="w-full bg-secondary h-[20%]"></div>
+<div class="w-full bg-primary h-[30%]"></div>
+<span class="text-[10px] text-center mt-2 font-bold text-outline">JAN</span>
+</div>
+<div class="flex-1 flex flex-col gap-1 h-full justify-end">
+<div class="w-full bg-tertiary-container h-[15%] rounded-t-sm"></div>
+<div class="w-full bg-secondary h-[25%]"></div>
+<div class="w-full bg-primary h-[45%]"></div>
+<span class="text-[10px] text-center mt-2 font-bold text-outline">FEB</span>
+</div>
+<div class="flex-1 flex flex-col gap-1 h-full justify-end">
+<div class="w-full bg-tertiary-container h-[20%] rounded-t-sm"></div>
+<div class="w-full bg-secondary h-[30%]"></div>
+<div class="w-full bg-primary h-[20%]"></div>
+<span class="text-[10px] text-center mt-2 font-bold text-outline">MAR</span>
+</div>
+<div class="flex-1 flex flex-col gap-1 h-full justify-end">
+<div class="w-full bg-tertiary-container h-[10%] rounded-t-sm"></div>
+<div class="w-full bg-secondary h-[15%]"></div>
+<div class="w-full bg-primary h-[55%]"></div>
+<span class="text-[10px] text-center mt-2 font-bold text-outline">APR</span>
+</div>
+<div class="flex-1 flex flex-col gap-1 h-full justify-end">
+<div class="w-full bg-tertiary-container h-[25%] rounded-t-sm"></div>
+<div class="w-full bg-secondary h-[20%]"></div>
+<div class="w-full bg-primary h-[35%]"></div>
+<span class="text-[10px] text-center mt-2 font-bold text-outline">MAY</span>
+</div>
+<div class="flex-1 flex flex-col gap-1 h-full justify-end">
+<div class="w-full bg-tertiary-container h-[10%] rounded-t-sm"></div>
+<div class="w-full bg-secondary h-[40%]"></div>
+<div class="w-full bg-primary h-[25%]"></div>
+<span class="text-[10px] text-center mt-2 font-bold text-outline">JUN</span>
+</div>
+</div>
+</div>
+<!-- Pie Chart: Category Breakdown -->
+<div class="md:col-span-4 glass-card rounded-2xl p-6 shadow-sm relative ring-1 ring-outline-variant/15">
+<div class="indicator-bar bg-tertiary-container"></div>
+<h3 class="font-headline text-lg font-bold text-primary mb-6">Maintenance Logic</h3>
+<div class="relative flex justify-center py-4">
+<svg class="w-32 h-32 transform -rotate-90">
+<circle class="text-primary" cx="64" cy="64" fill="transparent" r="50" stroke="currentColor" stroke-dasharray="314" stroke-dashoffset="100" stroke-width="20"></circle>
+<circle class="text-secondary" cx="64" cy="64" fill="transparent" r="50" stroke="currentColor" stroke-dasharray="314" stroke-dashoffset="240" stroke-width="20"></circle>
+<circle class="text-tertiary-container" cx="64" cy="64" fill="transparent" r="50" stroke="currentColor" stroke-dasharray="314" stroke-dashoffset="280" stroke-width="20"></circle>
+</svg>
+<div class="absolute inset-0 flex flex-col items-center justify-center">
+<span class="text-xl font-extrabold text-primary">85%</span>
+<span class="text-[8px] font-bold text-outline uppercase tracking-tighter">Efficiency</span>
+</div>
+</div>
+<div class="mt-4 space-y-2">
+<div class="flex justify-between items-center text-xs">
+<span class="font-semibold text-on-surface-variant flex items-center gap-2"><div class="w-2 h-2 rounded-full bg-primary"></div> Hull Maintenance</span>
+<span class="font-bold">42%</span>
+</div>
+<div class="flex justify-between items-center text-xs">
+<span class="font-semibold text-on-surface-variant flex items-center gap-2"><div class="w-2 h-2 rounded-full bg-secondary"></div> Engine Overhaul</span>
+<span class="font-bold">38%</span>
+</div>
+<div class="flex justify-between items-center text-xs">
+<span class="font-semibold text-on-surface-variant flex items-center gap-2"><div class="w-2 h-2 rounded-full bg-tertiary-container"></div> Navigation Systems</span>
+<span class="font-bold">20%</span>
+</div>
+</div>
+</div>
+<!-- Heatmap: Activity by day/hour -->
+<div class="md:col-span-12 lg:col-span-7 glass-card rounded-2xl p-6 shadow-sm relative ring-1 ring-outline-variant/15">
+<div class="indicator-bar bg-secondary"></div>
+<h3 class="font-headline text-lg font-bold text-primary mb-6">Operations Pulse (Heatmap)</h3>
+<div class="grid grid-cols-13 gap-1">
+<div class="col-span-1"></div>
+<div class="col-span-12 flex justify-between text-[8px] font-bold text-outline uppercase mb-2 px-1">
+<span>00:00</span><span>04:00</span><span>08:00</span><span>12:00</span><span>16:00</span><span>20:00</span>
+</div>
+<!-- Day Rows -->
+<div class="contents">
+<span class="text-[9px] font-bold text-outline self-center">MON</span>
+<div class="col-span-12 flex gap-1">
+<div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-20"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-40"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-60"></div><div class="flex-1 h-6 bg-primary rounded-sm"></div><div class="flex-1 h-6 bg-primary rounded-sm"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-80"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-40"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-20"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-10"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-20"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-10"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-5"></div>
+</div>
+</div>
+<div class="contents">
+<span class="text-[9px] font-bold text-outline self-center">WED</span>
+<div class="col-span-12 flex gap-1">
+<div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-10"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-30"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-50"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-70"></div><div class="flex-1 h-6 bg-primary rounded-sm"></div><div class="flex-1 h-6 bg-primary rounded-sm"></div><div class="flex-1 h-6 bg-primary rounded-sm"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-80"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-60"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-40"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-20"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-10"></div>
+</div>
+</div>
+<div class="contents">
+<span class="text-[9px] font-bold text-outline self-center">FRI</span>
+<div class="col-span-12 flex gap-1">
+<div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-40"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-60"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-90"></div><div class="flex-1 h-6 bg-primary rounded-sm"></div><div class="flex-1 h-6 bg-primary rounded-sm"></div><div class="flex-1 h-6 bg-primary rounded-sm"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-80"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-60"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-40"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-20"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-10"></div><div class="flex-1 h-6 bg-primary-fixed rounded-sm opacity-30"></div>
+</div>
+</div>
+</div>
+</div>
+<!-- Trend Line: Platform Growth -->
+<div class="md:col-span-12 lg:col-span-5 glass-card rounded-2xl p-6 shadow-sm relative ring-1 ring-outline-variant/15">
+<div class="indicator-bar bg-tertiary"></div>
+<h3 class="font-headline text-lg font-bold text-primary mb-2">Fleet Expansion Trend</h3>
+<p class="text-xs text-outline mb-6">Live platform tracking since Q1 2023</p>
+<div class="relative h-32 flex items-end">
+<svg class="w-full h-full" preserveaspectratio="none" viewbox="0 0 400 100">
+<path d="M0,80 Q50,60 100,75 T200,40 T300,30 T400,10" fill="none" stroke="#755b00" stroke-linecap="round" stroke-width="4"></path>
+<path d="M0,80 Q50,60 100,75 T200,40 T300,30 T400,10 V100 H0 Z" fill="url(#gradient-growth)" opacity="0.1"></path>
+<defs>
+<lineargradient id="gradient-growth" x1="0" x2="0" y1="0" y2="1">
+<stop offset="0%" stop-color="#755b00"></stop>
+<stop offset="100%" stop-color="transparent"></stop>
+</lineargradient>
+</defs>
+</svg>
+</div>
+<div class="flex justify-between items-center mt-4">
+<div>
+<span class="text-2xl font-extrabold text-primary">+24.8%</span>
+<p class="text-[10px] font-bold text-outline uppercase">YoY Increase</p>
+</div>
+<div class="text-right">
+<span class="text-sm font-bold text-secondary">Active Vessels</span>
+<p class="text-xl font-extrabold text-primary">1,204</p>
+</div>
+</div>
+</div>
+</div>
+<!-- Data Table Section -->
+<div class="glass-card rounded-2xl shadow-sm border-none overflow-hidden ring-1 ring-outline-variant/15">
+<div class="p-6 border-b border-outline-variant/10 flex justify-between items-center">
+<h3 class="font-headline text-lg font-bold text-primary">Granular Audit Log</h3>
+<div class="flex space-x-2">
+<button class="p-2 hover:bg-surface-container-high rounded-lg text-outline"><span class="material-symbols-outlined text-sm" data-icon="filter_list">filter_list</span></button>
+<button class="p-2 hover:bg-surface-container-high rounded-lg text-outline"><span class="material-symbols-outlined text-sm" data-icon="search">search</span></button>
+</div>
+</div>
+<div class="overflow-x-auto">
+<table class="w-full text-left">
+<thead class="bg-surface-container-low text-[10px] font-bold text-outline uppercase tracking-widest">
+<tr>
+<th class="px-6 py-4">Vessel / ID</th>
+<th class="px-6 py-4">Category</th>
+<th class="px-6 py-4">Assigned Company</th>
+<th class="px-6 py-4">Completion</th>
+<th class="px-6 py-4 text-right">Operational Cost</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-outline-variant/10">
+<tr class="hover:bg-surface-container-low/50 transition-colors">
+<td class="px-6 py-4 font-bold text-sm text-primary">MV Oceanic Star <span class="block text-[10px] font-normal text-outline">ID: 9283-X</span></td>
+<td class="px-6 py-4"><span class="bg-primary-fixed text-on-primary-fixed-variant px-2 py-0.5 rounded text-[10px] font-bold uppercase">Hull</span></td>
+<td class="px-6 py-4 text-xs font-semibold">Maersk Logistics</td>
+<td class="px-6 py-4">
+<div class="w-24 bg-surface-container-high h-1.5 rounded-full overflow-hidden">
+<div class="bg-primary w-[85%] h-full"></div>
+</div>
+</td>
+<td class="px-6 py-4 text-right font-bold text-xs">$14,200.00</td>
+</tr>
+<tr class="bg-surface-container-low/20 hover:bg-surface-container-low/50 transition-colors">
+<td class="px-6 py-4 font-bold text-sm text-primary">SS Mariner Deep <span class="block text-[10px] font-normal text-outline">ID: 1142-Y</span></td>
+<td class="px-6 py-4"><span class="bg-tertiary-fixed text-on-tertiary-fixed-variant px-2 py-0.5 rounded text-[10px] font-bold uppercase">Engine</span></td>
+<td class="px-6 py-4 text-xs font-semibold">CMA CGM Group</td>
+<td class="px-6 py-4">
+<div class="w-24 bg-surface-container-high h-1.5 rounded-full overflow-hidden">
+<div class="bg-tertiary-container w-[40%] h-full"></div>
+</div>
+</td>
+<td class="px-6 py-4 text-right font-bold text-xs">$28,550.00</td>
+</tr>
+<tr class="hover:bg-surface-container-low/50 transition-colors">
+<td class="px-6 py-4 font-bold text-sm text-primary">Galleon Voyager <span class="block text-[10px] font-normal text-outline">ID: 8820-Z</span></td>
+<td class="px-6 py-4"><span class="bg-secondary-fixed text-on-secondary-fixed-variant px-2 py-0.5 rounded text-[10px] font-bold uppercase">Navigation</span></td>
+<td class="px-6 py-4 text-xs font-semibold">MSC Shipping</td>
+<td class="px-6 py-4">
+<div class="w-24 bg-surface-container-high h-1.5 rounded-full overflow-hidden">
+<div class="bg-secondary w-[100%] h-full"></div>
+</div>
+</td>
+<td class="px-6 py-4 text-right font-bold text-xs">$6,800.00</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="p-4 bg-surface-container-low flex justify-between items-center border-t border-outline-variant/10">
+<span class="text-[10px] font-bold text-outline">SHOWING 1-10 OF 248 ENTRIES</span>
+<div class="flex space-x-1">
+<button class="w-8 h-8 flex items-center justify-center rounded bg-surface-container-lowest text-primary ring-1 ring-outline-variant/30"><span class="material-symbols-outlined text-sm" data-icon="chevron_left">chevron_left</span></button>
+<button class="w-8 h-8 flex items-center justify-center rounded bg-primary text-white font-bold text-xs">1</button>
+<button class="w-8 h-8 flex items-center justify-center rounded bg-surface-container-lowest text-on-surface font-bold text-xs hover:bg-surface-container-high">2</button>
+<button class="w-8 h-8 flex items-center justify-center rounded bg-surface-container-lowest text-primary ring-1 ring-outline-variant/30"><span class="material-symbols-outlined text-sm" data-icon="chevron_right">chevron_right</span></button>
+</div>
+</div>
+</div>
+</section>
+</main>
+</body></html>

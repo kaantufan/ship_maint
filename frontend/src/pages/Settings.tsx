@@ -71,11 +71,22 @@ export default function SettingsPage() {
             </div>
 
             {/* Tabs */}
-            <div className="flex gap-1 bg-n-panel-alt rounded-lg p-1 border border-n-border">
+            <div
+                className="flex gap-1 bg-n-panel-alt rounded-lg p-1 border border-n-border"
+                role="tablist"
+                onKeyDown={(e) => {
+                    const idx = tabs.findIndex(t => t.id === activeTab);
+                    if (e.key === 'ArrowRight') { e.preventDefault(); setActiveTab(tabs[(idx + 1) % tabs.length].id); }
+                    if (e.key === 'ArrowLeft') { e.preventDefault(); setActiveTab(tabs[(idx - 1 + tabs.length) % tabs.length].id); }
+                }}
+            >
                 {tabs.map(tab => (
                     <button
                         key={tab.id}
                         onClick={() => setActiveTab(tab.id)}
+                        role="tab"
+                        aria-selected={activeTab === tab.id}
+                        tabIndex={activeTab === tab.id ? 0 : -1}
                         className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ease-maritime flex-1 justify-center ${
                             activeTab === tab.id
                                 ? 'bg-n-panel text-n-text shadow-panel ring-1 ring-n-border'

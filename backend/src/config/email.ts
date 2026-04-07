@@ -11,8 +11,12 @@ import logger from './logger';
  * Optional:
  *   SMTP_SECURE (default: true for port 465, false otherwise)
  * 
- * TODO: Configure your SMTP provider (Gmail, SendGrid, Mailgun, etc.)
+ * Production: Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM
+ * Recommended providers: Resend, SendGrid, AWS SES
  */
+
+const MAX_RETRIES = 3;
+const RETRY_BASE_DELAY_MS = 1000;
 
 const isDevMode = !process.env.SMTP_HOST;
 
@@ -46,30 +50,39 @@ export async function sendMail(options: {
     html: string;
     text?: string;
 }): Promise<boolean> {
-    try {
-        const info = await transporter.sendMail({
-            from: emailFrom,
-            ...options,
-        });
-
-        if (isDevMode) {
-            // Log the email content in dev mode
-            const parsed = JSON.parse(info.message);
-            logger.info('📧 [DEV] Email sent:', {
-                to: parsed.to,
-                subject: parsed.subject,
-                // Show first 200 chars of text content
-                preview: parsed.text?.substring(0, 200) || parsed.html?.substring(0, 200),
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+        try {
+            const info = await transporter.sendMail({
+                from: emailFrom,
+                ...options,
             });
-        } else {
-            logger.info('📧 Email sent:', { to: options.to, subject: options.subject, messageId: info.messageId });
-        }
 
-        return true;
-    } catch (error) {
-        logger.error('📧 Email send failed:', { to: options.to, subject: options.subject, error });
-        return false;
+            if (isDevMode) {
+                const parsed = JSON.parse(info.message);
+                logger.info('📧 [DEV] Email sent:', {
+                    to: parsed.to,
+                    subject: parsed.subject,
+                    preview: parsed.text?.substring(0, 200) || parsed.html?.substring(0, 200),
+                });
+            } else {
+                logger.info('📧 Email sent:', { to: options.to, subject: options.subject, messageId: info.messageId });
+            }
+
+            return true;
+        } catch (error) {
+            logger.error(`📧 Email send failed (attempt ${attempt}/${MAX_RETRIES}):`, {
+                to: options.to, subject: options.subject, error,
+            });
+
+            if (attempt < MAX_RETRIES) {
+                const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1);
+                await new Promise(resolve => setTimeout(resolve, delay));
+            }
+        }
     }
+
+    logger.error('📧 Email send exhausted all retries:', { to: options.to, subject: options.subject });
+    return false;
 }
 
 export { transporter, isDevMode };

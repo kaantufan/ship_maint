@@ -29,6 +29,30 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
     componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
         this.setState({ errorInfo });
         console.error('ErrorBoundary caught an error:', error, errorInfo);
+
+        // Report to backend error tracking (fire and forget)
+        try {
+            const payload = {
+                type: 'FRONTEND_ERROR',
+                severity: 'error',
+                message: error.message,
+                stackTrace: error.stack || '',
+                endpoint: window.location.pathname,
+                metadata: {
+                    componentStack: errorInfo.componentStack?.slice(0, 2000),
+                    userAgent: navigator.userAgent,
+                    url: window.location.href,
+                },
+            };
+            fetch('/api/error-report', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+                credentials: 'include',
+            }).catch(() => { /* silently ignore reporting failures */ });
+        } catch {
+            // Don't let error reporting break the error boundary
+        }
     }
 
     handleReset = () => {

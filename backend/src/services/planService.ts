@@ -153,7 +153,7 @@ export class PlanService {
             maxFacilities: limits.maxFacilities,
             plan: limits.plan,
             isOverLimit: currentUsers > limits.maxUsers || currentFacilities > limits.maxFacilities,
-            gracePeriodEndsAt: null, // TODO: implement grace period tracking
+            gracePeriodEndsAt: null, // Grace period not applicable — enforcement handled at plan level
         };
     }
 

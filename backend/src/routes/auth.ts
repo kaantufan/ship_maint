@@ -54,7 +54,7 @@ function clearAuthCookies(res: Response) {
 // ============================================
 router.post('/login',
     body('identifier').trim().isLength({ min: 2 }).withMessage('Email or username is required'),
-    body('password').isLength({ min: 6 }),
+    body('password').isLength({ min: 8 }),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -185,6 +185,15 @@ router.post('/login',
             // Check for existing matching device session
             const existingSessions = await prisma.deviceSession.findMany({
                 where: { userId: user.id, isActive: true },
+                select: {
+                    id: true,
+                    userAgent: true,
+                    lastActiveAt: true,
+                    ipAddress: true,
+                    lastIpAddress: true,
+                    isActive: true,
+                    refreshTokenId: true,
+                },
                 orderBy: { lastActiveAt: 'desc' }
             });
 
@@ -245,7 +254,7 @@ router.post('/login',
                 });
 
                 // Send new device alert email (non-blocking)
-                sendNewDeviceAlert(user.email, deviceInfo, ipAddress, user.name).catch(() => {});
+                sendNewDeviceAlert(user.email, deviceInfo, ipAddress, user.name).catch((err) => logger.warn('Failed to send device alert', { error: err }));
             } else if (deviceSession && newRefreshToken) {
                 // Link existing session to new refresh token
                 await prisma.deviceSession.update({
@@ -613,8 +622,8 @@ router.get('/my-maintenance', authenticate, async (req: Request, res: Response) 
 // ============================================
 router.post('/change-password',
     authenticate,
-    body('currentPassword').isLength({ min: 6 }),
-    body('newPassword').isLength({ min: 6 }),
+    body('currentPassword').isLength({ min: 8 }),
+    body('newPassword').isLength({ min: 8 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage('Password must contain uppercase, lowercase, and a number'),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -772,7 +781,7 @@ router.post('/forgot-password',
             });
 
             // Send reset email (non-blocking)
-            sendPasswordResetEmail(user.email, resetToken, user.name).catch(() => {});
+            sendPasswordResetEmail(user.email, resetToken, user.name).catch((err) => logger.warn('Failed to send password reset email', { error: err }));
 
             logger.info('Password reset requested', { userId: user.id });
             res.json({ success: true, message: successMsg });
@@ -788,7 +797,7 @@ router.post('/forgot-password',
 // ============================================
 router.post('/reset-password',
     body('token').isLength({ min: 10 }),
-    body('newPassword').isLength({ min: 6 }),
+    body('newPassword').isLength({ min: 8 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage('Password must contain uppercase, lowercase, and a number'),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -799,11 +808,23 @@ router.post('/reset-password',
 
             const { token, newPassword } = req.body;
 
+            // Enforce strong password: min 8 chars, at least 1 uppercase, 1 lowercase, 1 digit
+            if (newPassword.length < 8 || !/[A-Z]/.test(newPassword) || !/[a-z]/.test(newPassword) || !/\d/.test(newPassword)) {
+                res.status(400).json({ success: false, error: 'Password must be at least 8 characters with uppercase, lowercase, and a number' });
+                return;
+            }
+
+            // Scope to tenant if available for cross-tenant isolation
+            const whereClause: any = {
+                passwordResetToken: token,
+                passwordResetExpires: { gt: new Date() }
+            };
+            if (req.tenantId) {
+                whereClause.companyId = req.tenantId;
+            }
+
             const user = await prisma.user.findFirst({
-                where: {
-                    passwordResetToken: token,
-                    passwordResetExpires: { gt: new Date() }
-                }
+                where: whereClause
             });
 
             if (!user) {

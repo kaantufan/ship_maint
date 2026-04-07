@@ -21,8 +21,8 @@
     /* #192032 */
     --n-text-1: 57 67 92;
     /* #39435C */
-    --n-muted: 98 109 136;
-    /* #626D88 */
+    --n-muted: 75 85 110;
+    /* #4B556E — darker muted for better light-mode contrast */
     --n-accent: 102 81 255;
     /* #6651FF */
     --n-accent-light: 131 113 255;
@@ -43,11 +43,11 @@
     --color-brand-900: 62 49 150;
     --color-brand-950: 42 34 104;
 
-    --n-stroke-soft: rgba(0, 0, 0, 0.06);
+    --n-stroke-soft: rgba(0, 0, 0, 0.10);
     --n-glow-accent: rgba(102, 81, 255, 0.2);
 
-    --n-shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.05);
-    --n-shadow-panel: 0 1px 4px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
+    --n-shadow-subtle: 0 1px 3px rgba(0, 0, 0, 0.08);
+    --n-shadow-panel: 0 1px 4px rgba(0, 0, 0, 0.10), 0 1px 2px rgba(0, 0, 0, 0.06);
     --n-shadow-panel-hover: 0 8px 24px rgba(102, 81, 255, 0.14), 0 2px 8px rgba(12, 18, 31, 0.08);
     --n-shadow-elevated: 0 12px 40px -4px rgba(0, 0, 0, 0.14);
     --n-shadow-dropdown: 0 12px 36px -8px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.04);
@@ -298,12 +298,12 @@ select option {
 
     /* ── Surface Panel (Primary) ── */
     .card {
-        background-color: rgb(var(--n-panel) / 0.92);
+        background-color: rgb(var(--n-panel));
         border: 1px solid var(--n-stroke-soft);
         border-radius: 20px;
         box-shadow: var(--n-shadow-panel);
         padding: 1.25rem;
-        /* backdrop-filter removed — opacity bump compensates visually */
+        /* Light mode: full white panel for crisp contrast */
         transition: background-color 220ms ease, border-color 220ms ease;
     }
 

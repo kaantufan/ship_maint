@@ -55,7 +55,19 @@ api.interceptors.request.use(
 
 // Response interceptor — handle 401 with automatic token refresh
 api.interceptors.response.use(
-    (response) => response,
+    (response) => {
+        // Guard: reject 2xx responses that carry { success: false, error: {...} }
+        // so React Query treats them as errors instead of passing error objects to components.
+        if (response.data?.success === false && response.data?.error) {
+            const errObj = response.data.error;
+            const message = typeof errObj === 'string' ? errObj : errObj?.message || 'Request failed';
+            const err: any = new Error(message);
+            err.response = response;
+            err.code = typeof errObj === 'object' ? errObj.code : undefined;
+            return Promise.reject(err);
+        }
+        return response;
+    },
     async (error) => {
         const originalRequest = error.config;
 

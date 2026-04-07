@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
 import { generateQRPng, generateQRSvg, batchGenerateQR, QREntityType, buildScanUrl } from '../services/qrCodeService';
@@ -8,6 +9,27 @@ import { config } from '../config';
 
 const router = Router();
 
+// Rate limiter for QR generation (CPU-intensive)
+const qrRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 50,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many QR requests. Please try again later.' } },
+});
+
+// Stricter limiter for batch operations
+const qrBatchLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many batch QR requests. Please try again later.' } },
+});
+
+// Apply QR rate limiter to all routes
+router.use(qrRateLimiter);
+
 const VALID_ENTITY_TYPES: QREntityType[] = ['facility', 'system', 'part'];
 
 /**
@@ -15,17 +37,18 @@ const VALID_ENTITY_TYPES: QREntityType[] = ['facility', 'system', 'part'];
  */
 async function resolveEntityName(db: any, entityType: QREntityType, entityId: string): Promise<string | null> {
     try {
+        // Use findFirst instead of findUnique to ensure tenant-scoped Prisma extension applies
         switch (entityType) {
             case 'facility': {
-                const f = await db.facility.findUnique({ where: { id: entityId }, select: { name: true } });
+                const f = await db.facility.findFirst({ where: { id: entityId }, select: { name: true } });
                 return f?.name || null;
             }
             case 'system': {
-                const s = await db.system.findUnique({ where: { id: entityId }, select: { name: true } });
+                const s = await db.system.findFirst({ where: { id: entityId }, select: { name: true } });
                 return s?.name || null;
             }
             case 'part': {
-                const p = await db.part.findUnique({ where: { id: entityId }, select: { name: true } });
+                const p = await db.part.findFirst({ where: { id: entityId }, select: { name: true } });
                 return p?.name || null;
             }
             default:
@@ -59,7 +82,7 @@ router.get('/:entityType/:entityId', authenticate, async (req: Request, res: Res
         }
 
         // Get company subdomain
-        const company = await db.company.findUnique({
+        const company = await db.company.findFirst({
             where: { id: user.companyId },
             select: { subdomain: true },
         });
@@ -68,7 +91,7 @@ router.get('/:entityType/:entityId', authenticate, async (req: Request, res: Res
             entityType as QREntityType,
             entityId,
             company?.subdomain,
-            { width: width ? Number(width) : 200 }
+            { width: width ? Math.max(50, Math.min(2000, Number(width) || 200)) : 200 }
         );
 
         res.set({
@@ -103,7 +126,7 @@ router.get('/:entityType/:entityId/svg', authenticate, async (req: Request, res:
             return res.status(404).json({ error: 'Record not found' });
         }
 
-        const company = await db.company.findUnique({
+        const company = await db.company.findFirst({
             where: { id: user.companyId },
             select: { subdomain: true },
         });
@@ -127,7 +150,7 @@ router.get('/:entityType/:entityId/svg', authenticate, async (req: Request, res:
 // ==============================
 
 // POST /batch — Batch generate QR codes as ZIP
-router.post('/batch', authenticate, async (req: Request, res: Response) => {
+router.post('/batch', qrBatchLimiter, authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const { items } = req.body;
@@ -141,7 +164,7 @@ router.post('/batch', authenticate, async (req: Request, res: Response) => {
         }
 
         const db = getTenantPrisma(user.companyId) as any;
-        const company = await db.company.findUnique({
+        const company = await db.company.findFirst({
             where: { id: user.companyId },
             select: { subdomain: true },
         });
@@ -191,7 +214,7 @@ router.get('/labels/:facilityId', authenticate, async (req: Request, res: Respon
         const { facilityId } = req.params;
         const db = getTenantPrisma(user.companyId) as any;
 
-        const facility = await db.facility.findUnique({
+        const facility = await db.facility.findFirst({
             where: { id: facilityId },
             select: { id: true, name: true, identifier: true },
         });
@@ -199,7 +222,7 @@ router.get('/labels/:facilityId', authenticate, async (req: Request, res: Respon
             return res.status(404).json({ error: 'Facility not found' });
         }
 
-        const company = await db.company.findUnique({
+        const company = await db.company.findFirst({
             where: { id: user.companyId },
             select: { subdomain: true },
         });
@@ -282,7 +305,7 @@ router.get('/:entityType/:entityId/info', authenticate, async (req: Request, res
             return res.status(404).json({ error: 'Record not found' });
         }
 
-        const company = await db.company.findUnique({
+        const company = await db.company.findFirst({
             where: { id: user.companyId },
             select: { subdomain: true },
         });

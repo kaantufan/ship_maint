@@ -1,8 +1,11 @@
 import { Link } from 'react-router-dom';
 import { Home, ArrowLeft } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 
 export default function NotFound() {
+    const { t } = useTranslation();
+
     return (
         <div className="min-h-screen bg-n-panel-alt flex items-center justify-center p-4">
             <motion.div
@@ -18,11 +21,11 @@ export default function NotFound() {
                 </div>
 
                 <h1 className="text-2xl font-bold text-n-text mb-3">
-                    Page Not Found
+                    {t('notFound.title')}
                 </h1>
 
                 <p className="text-n-text-sub mb-8">
-                    The page you are looking for does not exist or may have been moved.
+                    {t('notFound.description')}
                 </p>
 
                 <div className="flex gap-3 justify-center">
@@ -31,7 +34,7 @@ export default function NotFound() {
                         className="inline-flex items-center gap-2 px-4 py-2.5 bg-n-panel-alt text-n-text-sub rounded-lg hover:bg-n-panel-alt transition-colors duration-200 font-medium border border-n-border"
                     >
                         <ArrowLeft className="w-4 h-4" />
-                        Go Back
+                        {t('notFound.goBack')}
                     </button>
 
                     <Link
@@ -39,7 +42,7 @@ export default function NotFound() {
                         className="btn-accent inline-flex items-center gap-2 px-4 py-2.5 rounded-lg font-medium"
                     >
                         <Home className="w-4 h-4" />
-                        Home Page
+                        {t('notFound.homePage')}
                     </Link>
                 </div>
             </motion.div>

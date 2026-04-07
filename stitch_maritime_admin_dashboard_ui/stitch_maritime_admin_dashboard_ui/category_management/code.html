@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Maritime Ledger - Category Management</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&amp;family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            "colors": {
+                    "surface-container-high": "#e6e8ea",
+                    "on-tertiary-container": "#4f3d00",
+                    "on-tertiary": "#ffffff",
+                    "tertiary-container": "#d0a61e",
+                    "on-primary": "#ffffff",
+                    "surface-container": "#eceef0",
+                    "on-secondary": "#ffffff",
+                    "surface-container-highest": "#e0e3e5",
+                    "on-secondary-fixed-variant": "#005049",
+                    "surface-container-lowest": "#ffffff",
+                    "on-tertiary-fixed": "#241a00",
+                    "tertiary": "#755b00",
+                    "primary": "#004326",
+                    "outline-variant": "#c0c9bf",
+                    "on-primary-fixed-variant": "#0b5131",
+                    "primary-fixed-dim": "#93d5aa",
+                    "secondary-fixed": "#89f5e7",
+                    "primary-container": "#1a5c3a",
+                    "secondary": "#006a61",
+                    "tertiary-fixed": "#ffe08f",
+                    "on-background": "#191c1e",
+                    "surface-bright": "#f8f9fb",
+                    "surface-dim": "#d8dadc",
+                    "on-surface": "#191c1e",
+                    "on-error": "#ffffff",
+                    "on-secondary-fixed": "#00201d",
+                    "inverse-on-surface": "#eff1f3",
+                    "on-primary-fixed": "#002110",
+                    "on-tertiary-fixed-variant": "#584400",
+                    "error-container": "#ffdad6",
+                    "primary-fixed": "#aff2c4",
+                    "secondary-fixed-dim": "#6bd8cb",
+                    "secondary-container": "#86f2e4",
+                    "error": "#ba1a1a",
+                    "surface-container-low": "#f2f4f6",
+                    "surface": "#f8f9fb",
+                    "inverse-surface": "#2d3133",
+                    "inverse-primary": "#93d5aa",
+                    "outline": "#707971",
+                    "on-secondary-container": "#006f66",
+                    "surface-tint": "#2a6a47",
+                    "on-error-container": "#93000a",
+                    "background": "#f8f9fb",
+                    "tertiary-fixed-dim": "#eec13c",
+                    "on-primary-container": "#91d2a7",
+                    "surface-variant": "#e0e3e5",
+                    "on-surface-variant": "#404942"
+            },
+            "borderRadius": {
+                    "DEFAULT": "0.75rem",
+                    "lg": "0.5rem",
+                    "xl": "0.75rem",
+                    "full": "9999px"
+            },
+            "fontFamily": {
+                    "headline": ["Manrope"],
+                    "body": ["Inter"],
+                    "label": ["Inter"]
+            }
+          },
+        },
+      }
+    </script>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        }
+        .glass-card {
+            background: rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+        }
+        .indicator-bar {
+            width: 4px;
+            height: 100%;
+            position: absolute;
+            left: 0;
+            top: 0;
+        }
+    </style>
+</head>
+<body class="bg-background font-body text-on-surface flex min-h-screen">
+<!-- SideNavBar (Execution from JSON) -->
+<aside class="bg-emerald-950 dark:bg-black h-screen sticky left-0 top-0 w-64 border-r-0 shadow-xl flex flex-col py-4 z-[60]">
+<div class="px-6 mb-8">
+<h1 class="text-xl font-bold tracking-tighter text-white">Command Monolith</h1>
+<p class="font-manrope tracking-tight text-xs font-semibold text-emerald-500 uppercase">Vessel Maintenance</p>
+</div>
+<nav class="flex-1 space-y-1">
+<div class="text-emerald-200/70 hover:text-white mx-2 my-1 transition-all hover:bg-emerald-800/50 rounded-lg flex items-center px-4 py-3 cursor-pointer group">
+<span class="material-symbols-outlined mr-3" data-icon="dashboard">dashboard</span>
+<span class="font-manrope tracking-tight text-sm font-semibold">Dashboard</span>
+</div>
+<div class="text-emerald-200/70 hover:text-white mx-2 my-1 transition-all hover:bg-emerald-800/50 rounded-lg flex items-center px-4 py-3 cursor-pointer group">
+<span class="material-symbols-outlined mr-3" data-icon="business">business</span>
+<span class="font-manrope tracking-tight text-sm font-semibold">Companies</span>
+</div>
+<div class="text-emerald-200/70 hover:text-white mx-2 my-1 transition-all hover:bg-emerald-800/50 rounded-lg flex items-center px-4 py-3 cursor-pointer group">
+<span class="material-symbols-outlined mr-3" data-icon="corporate_fare">corporate_fare</span>
+<span class="font-manrope tracking-tight text-sm font-semibold">Facilities</span>
+</div>
+<div class="text-emerald-200/70 hover:text-white mx-2 my-1 transition-all hover:bg-emerald-800/50 rounded-lg flex items-center px-4 py-3 cursor-pointer group">
+<span class="material-symbols-outlined mr-3" data-icon="group">group</span>
+<span class="font-manrope tracking-tight text-sm font-semibold">Personnel</span>
+</div>
+<div class="text-emerald-200/70 hover:text-white mx-2 my-1 transition-all hover:bg-emerald-800/50 rounded-lg flex items-center px-4 py-3 cursor-pointer group">
+<span class="material-symbols-outlined mr-3" data-icon="analytics">analytics</span>
+<span class="font-manrope tracking-tight text-sm font-semibold">Analytics</span>
+</div>
+<!-- Active State Logic: Categories is Active -->
+<div class="bg-emerald-800 text-white rounded-lg mx-2 my-1 transition-all flex items-center px-4 py-3 cursor-default group">
+<span class="material-symbols-outlined mr-3" data-icon="category">category</span>
+<span class="font-manrope tracking-tight text-sm font-semibold">Categories</span>
+</div>
+<div class="text-emerald-200/70 hover:text-white mx-2 my-1 transition-all hover:bg-emerald-800/50 rounded-lg flex items-center px-4 py-3 cursor-pointer group">
+<span class="material-symbols-outlined mr-3" data-icon="settings">settings</span>
+<span class="font-manrope tracking-tight text-sm font-semibold">Settings</span>
+</div>
+</nav>
+<div class="px-4 mt-auto">
+<div class="bg-emerald-900/50 p-4 rounded-xl flex items-center gap-3">
+<img alt="Maritime Monolith Logo" class="w-8 h-8 rounded-lg bg-primary-container" data-alt="minimalist geometric logo for a maritime corporation using emerald and white colors" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDhBf7rBYjrLoq4ePXo4V3tTLmlIyvE1q1SnmoqLgFDok95ETrvhQMdUO0_QTh_gWTnx-wdcQpkR6IHLFm_yUEnCHiCKSO2QmW4BFlO6J7a9tkFxOiO77QZJJvpAZ_QmJAwJEmjwcMCeFs-7TPFqnQ7XvY8_lTRjnLPIdruU92QwQRGaOLfoDkNqGsAsdx4y3xB2k-r6RDhaZJn1HyqAt8DW_no7yE_tS--wC5GTZ4EVAO8T0Axp-LhfnvGqCz1g1PigxOq5S3L8bw"/>
+<div>
+<p class="text-white text-xs font-bold tracking-tight">Admin Portal</p>
+<p class="text-emerald-400 text-[10px]">v.2.4.1-stable</p>
+</div>
+</div>
+</div>
+</aside>
+<main class="flex-1 flex flex-col min-w-0 bg-background overflow-y-auto">
+<!-- TopAppBar (Execution from JSON) -->
+<header class="bg-emerald-50/80 backdrop-blur-xl sticky top-0 z-50 w-full border-b border-emerald-100/20 flex justify-between items-center h-16 px-6">
+<div class="flex items-center gap-4 flex-1">
+<div class="relative w-full max-w-md group">
+<span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-emerald-700/50" data-icon="search">search</span>
+<input class="w-full bg-surface-container-high/50 border-none rounded-full py-2 pl-10 pr-4 text-sm focus:ring-2 focus:ring-primary/20 transition-all" placeholder="Search categories or equipment types..." type="text"/>
+</div>
+</div>
+<div class="flex items-center gap-3">
+<div class="hover:bg-emerald-100 rounded-full p-2 cursor-pointer transition-colors duration-200">
+<span class="material-symbols-outlined text-emerald-900" data-icon="notifications">notifications</span>
+</div>
+<div class="hover:bg-emerald-100 rounded-full p-2 cursor-pointer transition-colors duration-200">
+<span class="material-symbols-outlined text-emerald-900" data-icon="apps">apps</span>
+</div>
+<div class="h-8 w-[1px] bg-emerald-100 mx-2"></div>
+<div class="flex items-center gap-3 pl-2">
+<div class="text-right hidden sm:block">
+<p class="text-xs font-bold text-emerald-900 leading-none">Commander H. Vance</p>
+<p class="text-[10px] text-emerald-700">System Architect</p>
+</div>
+<img alt="Admin Avatar" class="w-9 h-9 rounded-full bg-primary ring-2 ring-emerald-100" data-alt="professional portrait of a ship captain in dress uniform, maritime setting background" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAPEbrOsENZ4ll00OeOJFYOEwyJoyRkZCd-mIibc4xXzb2wlw7mDCyvDg9slspWD3YxpTc8M6nX6qy7BtN2VYfZ2bCvMyXQuhaesO3tjFZzRoepAdOO3eThAsISzKyjdcVp4PP_8vtl7mcjza6hSieZ0ghbk9_DxaXqtmE0jphA3o97HSUB2faOIjlXhYHWo1G2XozkoWcWWolYjP3mXPAomdsKAEieTulo6W9IWM5-de6hnpGrGJ27P3dkK3A1jEPyRob5QG7SBkk"/>
+</div>
+</div>
+</header>
+<!-- Content Canvas -->
+<div class="p-8 max-w-7xl mx-auto w-full">
+<!-- Breadcrumb & Header -->
+<div class="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
+<div>
+<nav class="flex items-center gap-2 text-xs font-medium text-outline mb-3">
+<span class="hover:text-primary cursor-pointer">Dashboard</span>
+<span class="material-symbols-outlined text-[14px]" data-icon="chevron_right">chevron_right</span>
+<span class="text-primary font-bold">Categories</span>
+</nav>
+<h2 class="font-headline text-4xl font-extrabold tracking-tight text-primary leading-tight">System Taxonomy</h2>
+<p class="text-on-surface-variant max-w-lg mt-2">Manage technical classifications for vessel maintenance, equipment lifecycles, and personnel certifications.</p>
+</div>
+<button class="bg-gradient-to-br from-primary-container to-secondary text-white px-6 py-3 rounded-DEFAULT font-bold flex items-center gap-2 shadow-lg shadow-primary/10 hover:shadow-primary/20 hover:-translate-y-0.5 transition-all active:scale-95">
+<span class="material-symbols-outlined" data-icon="add_circle">add_circle</span>
+                    Create New Category
+                </button>
+</div>
+<!-- Bento Layout for Stats & Main Table -->
+<div class="grid grid-cols-12 gap-6">
+<!-- Summary Stats (Glass Cards) -->
+<div class="col-span-12 lg:col-span-3 space-y-6">
+<div class="glass-card p-6 rounded-xl border border-outline-variant/15 relative overflow-hidden group">
+<div class="indicator-bar bg-primary"></div>
+<p class="text-[10px] font-bold uppercase tracking-widest text-outline-variant mb-1">Total Taxonomy</p>
+<h3 class="font-headline text-3xl font-extrabold text-primary">42</h3>
+<p class="text-xs text-secondary font-medium mt-2 flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]" data-icon="trending_up">trending_up</span>
+                            +3 added this month
+                        </p>
+</div>
+<div class="glass-card p-6 rounded-xl border border-outline-variant/15 relative overflow-hidden group">
+<div class="indicator-bar bg-tertiary"></div>
+<p class="text-[10px] font-bold uppercase tracking-widest text-outline-variant mb-1">Active Clusters</p>
+<h3 class="font-headline text-3xl font-extrabold text-primary">38</h3>
+<p class="text-xs text-on-surface-variant mt-2">4 inactive archetypes</p>
+</div>
+<div class="bg-surface-container-low p-6 rounded-xl relative overflow-hidden">
+<p class="text-xs font-bold text-primary mb-4 flex items-center gap-2">
+<span class="material-symbols-outlined text-[18px]" data-icon="info">info</span>
+                            Maintenance Tip
+                        </p>
+<p class="text-sm text-on-surface-variant leading-relaxed">
+                            Categories help in generating precise **Analytics Reports**. Ensure all task types are mapped to a root cluster.
+                        </p>
+<div class="mt-4 pt-4 border-t border-outline-variant/10">
+<a class="text-xs font-bold text-secondary hover:underline" href="#">View Documentation →</a>
+</div>
+</div>
+</div>
+<!-- Main Data Grid (The Monolith Table) -->
+<div class="col-span-12 lg:col-span-9">
+<div class="bg-surface-container-lowest rounded-xl shadow-sm border border-outline-variant/10 overflow-hidden">
+<div class="p-4 bg-surface-container-low/50 flex items-center justify-between">
+<div class="flex items-center gap-4">
+<span class="text-xs font-bold text-primary px-3 py-1 bg-primary/10 rounded-full">All Categories</span>
+<span class="text-xs font-medium text-outline-variant hover:text-primary cursor-pointer">Drafts</span>
+<span class="text-xs font-medium text-outline-variant hover:text-primary cursor-pointer">Archived</span>
+</div>
+<div class="flex items-center gap-2">
+<button class="p-2 text-outline-variant hover:text-primary hover:bg-primary/5 rounded-lg transition-colors">
+<span class="material-symbols-outlined" data-icon="filter_list">filter_list</span>
+</button>
+<button class="p-2 text-outline-variant hover:text-primary hover:bg-primary/5 rounded-lg transition-colors">
+<span class="material-symbols-outlined" data-icon="sort">sort</span>
+</button>
+</div>
+</div>
+<div class="overflow-x-auto">
+<table class="w-full text-left border-separate border-spacing-0">
+<thead class="bg-surface-container-low/30 text-[10px] font-bold uppercase tracking-widest text-outline">
+<tr>
+<th class="px-6 py-4 w-10"></th>
+<th class="px-6 py-4">Category Name &amp; Type</th>
+<th class="px-6 py-4">Usage Count</th>
+<th class="px-6 py-4">Status</th>
+<th class="px-6 py-4 text-right">Actions</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-outline-variant/10">
+<!-- Row 1: Inline Editing Active State -->
+<tr class="hover:bg-surface-container-low/30 transition-colors group">
+<td class="px-6 py-4 cursor-grab active:cursor-grabbing text-outline-variant">
+<span class="material-symbols-outlined" data-icon="drag_indicator">drag_indicator</span>
+</td>
+<td class="px-6 py-4">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-700">
+<span class="material-symbols-outlined" data-icon="construction">construction</span>
+</div>
+<div class="flex flex-col">
+<input class="bg-transparent border-b border-primary text-sm font-bold text-on-surface p-0 focus:ring-0 focus:border-primary-container min-w-[200px]" type="text" value="Heavy Machinery Maintenance"/>
+<span class="text-[10px] text-outline font-medium mt-1">ID: CAT-00912 • Archetype: Task</span>
+</div>
+</div>
+</td>
+<td class="px-6 py-4">
+<div class="flex items-center gap-2">
+<div class="w-24 h-1.5 bg-surface-container-high rounded-full overflow-hidden">
+<div class="bg-primary h-full w-[85%]"></div>
+</div>
+<span class="text-xs font-bold text-on-surface">1,240</span>
+</div>
+</td>
+<td class="px-6 py-4">
+<label class="relative inline-flex items-center cursor-pointer">
+<input checked="" class="sr-only peer" type="checkbox"/>
+<div class="w-9 h-5 bg-surface-container-highest rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary"></div>
+<span class="ml-3 text-[10px] font-bold text-primary">ACTIVE</span>
+</label>
+</td>
+<td class="px-6 py-4 text-right">
+<div class="flex items-center justify-end gap-1">
+<button class="p-2 text-primary hover:bg-primary/10 rounded-full" title="Save Changes">
+<span class="material-symbols-outlined" data-icon="check">check</span>
+</button>
+<button class="p-2 text-outline-variant hover:text-error hover:bg-error/10 rounded-full" title="Cancel">
+<span class="material-symbols-outlined" data-icon="close">close</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 2 -->
+<tr class="hover:bg-surface-container-low/30 transition-colors group">
+<td class="px-6 py-4 cursor-grab text-outline-variant">
+<span class="material-symbols-outlined" data-icon="drag_indicator">drag_indicator</span>
+</td>
+<td class="px-6 py-4">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-lg bg-amber-50 flex items-center justify-center text-amber-700">
+<span class="material-symbols-outlined" data-icon="workspace_premium">workspace_premium</span>
+</div>
+<div class="flex flex-col">
+<span class="text-sm font-bold text-on-surface">ISO Safety Certification</span>
+<span class="text-[10px] text-outline font-medium">ID: CAT-00843 • Archetype: Certification</span>
+</div>
+</div>
+</td>
+<td class="px-6 py-4">
+<div class="flex items-center gap-2">
+<div class="w-24 h-1.5 bg-surface-container-high rounded-full overflow-hidden">
+<div class="bg-secondary h-full w-[40%]"></div>
+</div>
+<span class="text-xs font-bold text-on-surface">512</span>
+</div>
+</td>
+<td class="px-6 py-4">
+<label class="relative inline-flex items-center cursor-pointer">
+<input checked="" class="sr-only peer" type="checkbox"/>
+<div class="w-9 h-5 bg-surface-container-highest rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary"></div>
+<span class="ml-3 text-[10px] font-bold text-primary">ACTIVE</span>
+</label>
+</td>
+<td class="px-6 py-4 text-right">
+<div class="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+<button class="p-2 text-outline-variant hover:text-primary hover:bg-primary/5 rounded-full">
+<span class="material-symbols-outlined" data-icon="edit">edit</span>
+</button>
+<button class="p-2 text-outline-variant hover:text-error hover:bg-error/5 rounded-full">
+<span class="material-symbols-outlined" data-icon="delete">delete</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 3 -->
+<tr class="hover:bg-surface-container-low/30 transition-colors group">
+<td class="px-6 py-4 cursor-grab text-outline-variant">
+<span class="material-symbols-outlined" data-icon="drag_indicator">drag_indicator</span>
+</td>
+<td class="px-6 py-4">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-lg bg-blue-50 flex items-center justify-center text-blue-700">
+<span class="material-symbols-outlined" data-icon="anchor">anchor</span>
+</div>
+<div class="flex flex-col">
+<span class="text-sm font-bold text-on-surface">Deck Hardware</span>
+<span class="text-[10px] text-outline font-medium">ID: CAT-00722 • Archetype: Equipment</span>
+</div>
+</div>
+</td>
+<td class="px-6 py-4">
+<div class="flex items-center gap-2">
+<div class="w-24 h-1.5 bg-surface-container-high rounded-full overflow-hidden">
+<div class="bg-secondary h-full w-[65%]"></div>
+</div>
+<span class="text-xs font-bold text-on-surface">892</span>
+</div>
+</td>
+<td class="px-6 py-4">
+<label class="relative inline-flex items-center cursor-pointer">
+<input checked="" class="sr-only peer" type="checkbox"/>
+<div class="w-9 h-5 bg-surface-container-highest rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary"></div>
+<span class="ml-3 text-[10px] font-bold text-primary">ACTIVE</span>
+</label>
+</td>
+<td class="px-6 py-4 text-right">
+<div class="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+<button class="p-2 text-outline-variant hover:text-primary hover:bg-primary/5 rounded-full">
+<span class="material-symbols-outlined" data-icon="edit">edit</span>
+</button>
+<button class="p-2 text-outline-variant hover:text-error hover:bg-error/5 rounded-full">
+<span class="material-symbols-outlined" data-icon="delete">delete</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 4: Inactive -->
+<tr class="hover:bg-surface-container-low/30 transition-colors group opacity-60">
+<td class="px-6 py-4 cursor-grab text-outline-variant">
+<span class="material-symbols-outlined" data-icon="drag_indicator">drag_indicator</span>
+</td>
+<td class="px-6 py-4">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-lg bg-surface-container-high flex items-center justify-center text-outline">
+<span class="material-symbols-outlined" data-icon="history_edu">history_edu</span>
+</div>
+<div class="flex flex-col">
+<span class="text-sm font-bold text-on-surface italic">Legacy Steam Log</span>
+<span class="text-[10px] text-outline font-medium">ID: CAT-00411 • Archetype: Task</span>
+</div>
+</div>
+</td>
+<td class="px-6 py-4">
+<div class="flex items-center gap-2">
+<div class="w-24 h-1.5 bg-surface-container-high rounded-full overflow-hidden">
+<div class="bg-outline-variant h-full w-[5%]"></div>
+</div>
+<span class="text-xs font-bold text-on-surface">12</span>
+</div>
+</td>
+<td class="px-6 py-4">
+<label class="relative inline-flex items-center cursor-pointer">
+<input class="sr-only peer" type="checkbox"/>
+<div class="w-9 h-5 bg-surface-container-highest rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary"></div>
+<span class="ml-3 text-[10px] font-bold text-outline">INACTIVE</span>
+</label>
+</td>
+<td class="px-6 py-4 text-right">
+<div class="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+<button class="p-2 text-outline-variant hover:text-primary hover:bg-primary/5 rounded-full">
+<span class="material-symbols-outlined" data-icon="edit">edit</span>
+</button>
+<button class="p-2 text-outline-variant hover:text-error hover:bg-error/5 rounded-full">
+<span class="material-symbols-outlined" data-icon="delete">delete</span>
+</button>
+</div>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="p-4 border-t border-outline-variant/10 flex items-center justify-between">
+<p class="text-xs text-outline font-medium">Showing 4 of 42 categories</p>
+<div class="flex items-center gap-2">
+<button class="px-3 py-1 text-xs font-bold border border-outline-variant/30 rounded-lg hover:bg-surface-container-low transition-colors disabled:opacity-30" disabled="">Previous</button>
+<button class="px-3 py-1 text-xs font-bold border border-outline-variant/30 rounded-lg hover:bg-surface-container-low transition-colors">Next</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Archetype Quick Legend -->
+<div class="mt-12">
+<h4 class="font-headline text-lg font-extrabold text-primary mb-6">Archetype Distribution</h4>
+<div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+<div class="p-4 rounded-xl bg-emerald-50/50 border border-emerald-100 flex items-center gap-4">
+<div class="w-10 h-10 rounded-full bg-emerald-600 flex items-center justify-center text-white">
+<span class="material-symbols-outlined" data-icon="construction">construction</span>
+</div>
+<div>
+<p class="text-xs font-bold text-emerald-900">Task Types</p>
+<p class="text-[10px] text-emerald-700">18 Categories Defined</p>
+</div>
+</div>
+<div class="p-4 rounded-xl bg-blue-50/50 border border-blue-100 flex items-center gap-4">
+<div class="w-10 h-10 rounded-full bg-blue-600 flex items-center justify-center text-white">
+<span class="material-symbols-outlined" data-icon="anchor">anchor</span>
+</div>
+<div>
+<p class="text-xs font-bold text-blue-900">Equipment</p>
+<p class="text-[10px] text-blue-700">14 Categories Defined</p>
+</div>
+</div>
+<div class="p-4 rounded-xl bg-amber-50/50 border border-amber-100 flex items-center gap-4">
+<div class="w-10 h-10 rounded-full bg-amber-600 flex items-center justify-center text-white">
+<span class="material-symbols-outlined" data-icon="workspace_premium">workspace_premium</span>
+</div>
+<div>
+<p class="text-xs font-bold text-amber-900">Certifications</p>
+<p class="text-[10px] text-amber-700">6 Categories Defined</p>
+</div>
+</div>
+<div class="p-4 rounded-xl bg-on-surface-variant/5 border border-outline-variant/20 flex items-center gap-4">
+<div class="w-10 h-10 rounded-full bg-on-surface-variant/40 flex items-center justify-center text-white">
+<span class="material-symbols-outlined" data-icon="more_horiz">more_horiz</span>
+</div>
+<div>
+<p class="text-xs font-bold text-on-surface-variant">Unclassified</p>
+<p class="text-[10px] text-on-surface-variant">4 Pending Review</p>
+</div>
+</div>
+</div>
+</div>
+</div>
+</main>
+</body></html>

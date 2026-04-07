@@ -264,8 +264,8 @@ router.get('/feedback',
         if (handleValidationErrors(req, res)) return;
 
         try {
-            const limit = parseInt(req.query.limit as string) || 50;
-            const page = parseInt(req.query.page as string) || 1;
+            const limit = Math.max(1, Math.min(100, parseInt(req.query.limit as string) || 50));
+            const page = Math.max(1, Math.min(10000, parseInt(req.query.page as string) || 1));
 
             const data = await getFeedbackAnalytics(page, limit);
 
@@ -322,7 +322,7 @@ router.get('/activity-logs',
         if (handleValidationErrors(req, res)) return;
 
         try {
-            const limit = parseInt(req.query.limit as string) || 100;
+            const limit = Math.max(1, Math.min(100, parseInt(req.query.limit as string) || 100));
             const userId = req.query.userId as string | undefined;
             const action = req.query.action as string | undefined;
             const startDate = req.query.startDate

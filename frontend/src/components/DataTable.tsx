@@ -118,6 +118,10 @@ export default function DataTable<T extends Record<string, any>>({
                                         col.sortable ? 'cursor-pointer select-none hover:text-n-text-sub transition-colors duration-180' : ''
                                     } ${col.headerClassName || ''}`}
                                     onClick={col.sortable ? () => handleSort(col.key) : undefined}
+                                    onKeyDown={col.sortable ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleSort(col.key); } } : undefined}
+                                    tabIndex={col.sortable ? 0 : undefined}
+                                    role={col.sortable ? 'columnheader' : undefined}
+                                    aria-sort={col.sortable && sortKey === col.key ? (sortDir === 'asc' ? 'ascending' : 'descending') : col.sortable ? 'none' : undefined}
                                 >
                                     <div className="flex items-center gap-1.5">
                                         <span>{col.title}</span>
@@ -177,13 +181,14 @@ export default function DataTable<T extends Record<string, any>>({
                 <div className="flex items-center justify-between px-5 py-3"
                      style={{ borderTop: '1px solid var(--n-stroke-soft)', background: 'rgb(var(--n-panel-alt))' }}>
                     <p className="text-xs text-n-muted">
-                        Total <span className="font-semibold text-n-text-sub">{totalItems}</span> records
-                        {' · '}Page <span className="font-semibold text-n-text-sub">{page}</span> / {totalPages}
+                        Showing <span className="font-semibold text-n-text-sub">{Math.min((page - 1) * pageSize + 1, totalItems)}-{Math.min(page * pageSize, totalItems)}</span> of <span className="font-semibold text-n-text-sub">{totalItems}</span> records
+                        {' · '}Page <span className="font-semibold text-n-text-sub">{page}</span> of {totalPages}
                     </p>
                     <div className="flex items-center gap-1">
                         <button
                             onClick={() => goToPage(page - 1)}
                             disabled={page === 1}
+                            aria-label="Previous page"
                             className="p-1.5 rounded-lg text-n-muted disabled:opacity-30 disabled:cursor-not-allowed transition-colors duration-180 hover:text-n-text"
                             style={{ background: 'transparent' }}
                             onMouseEnter={e => { if (page !== 1) (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'; }}
@@ -217,6 +222,7 @@ export default function DataTable<T extends Record<string, any>>({
                         <button
                             onClick={() => goToPage(page + 1)}
                             disabled={page === totalPages}
+                            aria-label="Next page"
                             className="p-1.5 rounded-lg text-n-muted disabled:opacity-30 disabled:cursor-not-allowed transition-colors duration-180 hover:text-n-text"
                             style={{ background: 'transparent' }}
                             onMouseEnter={e => { if (page !== totalPages) (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'; }}

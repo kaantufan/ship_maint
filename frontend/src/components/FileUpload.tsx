@@ -165,7 +165,7 @@ export default function FileUpload({
                                     <a
                                         href={`/api/documents/${doc.id}/download`}
                                         className="p-2 text-n-muted hover:text-n-accent hover:bg-n-panel-alt rounded-lg transition-colors duration-200"
-                                        title="Download"
+                                        aria-label="Download file"
                                     >
                                         <Download className="w-4 h-4" />
                                     </a>
@@ -174,7 +174,7 @@ export default function FileUpload({
                                             onClick={() => deleteMutation.mutate(doc.id)}
                                             disabled={deleteMutation.isPending}
                                             className="p-2 text-n-muted hover:text-n-crit hover:bg-n-crit/10 rounded-lg transition-colors duration-200"
-                                            title="Delete"
+                                            aria-label="Delete file"
                                         >
                                             {deleteMutation.isPending ? (
                                                 <Loader2 className="w-4 h-4 animate-spin" />

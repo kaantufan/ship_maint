@@ -16,6 +16,7 @@ export default function SearchInput({ value, onChange, placeholder = 'Search...'
                 value={value}
                 onChange={(e) => onChange(e.target.value)}
                 placeholder={placeholder}
+                aria-label="Search"
                 className="input !pl-10"
             />
         </div>

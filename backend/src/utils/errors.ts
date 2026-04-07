@@ -74,3 +74,40 @@ export function buildErrorResponse(
     }
     return response;
 }
+
+// ── Express Response Helpers ─────────────────────────────────────────
+
+import { Response } from 'express';
+
+/**
+ * Send a standardized error response.
+ */
+export function errorResponse(
+    res: Response,
+    status: number,
+    message: string,
+    code?: ErrorCodeType | string
+): Response {
+    return res.status(status).json(
+        buildErrorResponse(code || inferErrorCode(status), message)
+    );
+}
+
+/**
+ * Send a standardized success response.
+ */
+export function successResponse(res: Response, data?: unknown): Response {
+    return res.status(200).json({ success: true, data });
+}
+
+function inferErrorCode(status: number): ErrorCodeType {
+    switch (status) {
+        case 400: return ErrorCode.VALIDATION_ERROR;
+        case 401: return ErrorCode.UNAUTHORIZED;
+        case 403: return ErrorCode.FORBIDDEN;
+        case 404: return ErrorCode.NOT_FOUND;
+        case 409: return ErrorCode.CONFLICT;
+        case 429: return ErrorCode.RATE_LIMITED;
+        default:  return ErrorCode.INTERNAL_ERROR;
+    }
+}

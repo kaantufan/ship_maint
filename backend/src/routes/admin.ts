@@ -72,11 +72,14 @@ router.get('/dashboard', async (req: Request, res: Response) => {
 // List all tenants
 router.get('/tenants', async (req: Request, res: Response) => {
     try {
-        const page = parseInt(req.query.page as string) || 1;
-        const pageSize = parseInt(req.query.pageSize as string) || 20;
-        const search = req.query.search as string;
+        const page = Math.max(1, Math.min(parseInt(req.query.page as string) || 1, 10000));
+        const pageSize = Math.max(1, Math.min(parseInt(req.query.pageSize as string) || 20, 100));
+        const search = (req.query.search as string)?.substring(0, 200); // Limit search length
         const status = req.query.status as string;
         const plan = req.query.plan as string;
+
+        const validStatuses = ['active', 'suspended', 'trial', 'cancelled'];
+        const validPlans = ['free', 'starter', 'professional', 'enterprise'];
 
         const where: any = {};
         if (search) {
@@ -85,8 +88,8 @@ router.get('/tenants', async (req: Request, res: Response) => {
                 { subdomain: { contains: search, mode: 'insensitive' } }
             ];
         }
-        if (status) where.status = status;
-        if (plan) where.plan = plan;
+        if (status && validStatuses.includes(status)) where.status = status;
+        if (plan && validPlans.includes(plan)) where.plan = plan;
 
         const [tenants, total] = await Promise.all([
             prisma.company.findMany({

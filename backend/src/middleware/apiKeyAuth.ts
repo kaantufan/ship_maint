@@ -180,12 +180,14 @@ export const authenticateApiKey = async (
         });
 
         // Synthesize req.user for downstream route handlers
+        // API keys should NOT get blanket SYSTEM_ADMIN — use the stored role or default to USER
         const permissions = (apiKey.permissions as string[]) || [];
+        const apiKeyRole = (apiKey as any).role || 'USER';
         req.user = {
             id: `apikey:${apiKey.id}`,
             email: `api@${apiKey.company.name}`,
             name: apiKey.name,
-            role: 'SYSTEM_ADMIN' as any, // API keys act with full tenant scope
+            role: apiKeyRole as any,
             companyId: apiKey.companyId,
         };
         req.apiKeyId = apiKey.id;

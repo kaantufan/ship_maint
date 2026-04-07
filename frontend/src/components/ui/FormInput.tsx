@@ -1,4 +1,4 @@
-import { InputHTMLAttributes, forwardRef, useState } from 'react';
+import { InputHTMLAttributes, forwardRef, useState, useId } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 interface FormInputProps extends InputHTMLAttributes<HTMLInputElement> {
@@ -9,13 +9,16 @@ interface FormInputProps extends InputHTMLAttributes<HTMLInputElement> {
 }
 
 export const FormInput = forwardRef<HTMLInputElement, FormInputProps>(
-    ({ label, error, hint, className = '', required, icon, ...props }, ref) => {
+    ({ label, error, hint, className = '', required, icon, id, ...props }, ref) => {
         const [isFocused, setIsFocused] = useState(false);
+        const generatedId = useId();
+        const inputId = id || generatedId;
+        const errorId = `${inputId}-error`;
 
         return (
             <div className={`flex flex-col gap-1.5 ${className}`}>
                 {label && (
-                    <label className="text-sm font-medium text-n-text-sub flex items-center gap-1">
+                    <label htmlFor={inputId} className="text-sm font-medium text-n-text-sub flex items-center gap-1">
                         {label}
                         {required && <span className="text-n-accent">*</span>}
                     </label>
@@ -29,8 +32,11 @@ export const FormInput = forwardRef<HTMLInputElement, FormInputProps>(
                     )}
                     <input
                         ref={ref}
+                        id={inputId}
+                        aria-invalid={!!error}
+                        aria-describedby={error ? errorId : undefined}
                         className={`
-                            w-full bg-n-panel-alt/50 border border-n-border/50 text-n-text rounded-xl 
+                            w-full bg-n-panel-alt/50 border border-n-border/50 text-n-text rounded-xl
                             px-4 py-2.5 outline-none transition-all duration-300
                             placeholder:text-n-muted/50
                             focus:border-n-accent/50 focus:bg-n-panel-alt
@@ -88,7 +94,7 @@ export const FormInput = forwardRef<HTMLInputElement, FormInputProps>(
                             transition={{ duration: 0.2 }}
                         >
                             {error ? (
-                                <span className="text-xs text-n-crit font-medium">{error}</span>
+                                <span id={errorId} className="text-xs text-n-crit font-medium" role="alert">{error}</span>
                             ) : (
                                 <span className="text-xs text-n-muted/80">{hint}</span>
                             )}

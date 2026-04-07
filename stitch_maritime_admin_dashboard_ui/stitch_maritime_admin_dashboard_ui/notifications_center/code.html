@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Notifications Center | Maritime Ledger</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&amp;family=Inter:wght@300;400;500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            "colors": {
+                    "surface-container-high": "#e6e8ea",
+                    "on-tertiary-container": "#4f3d00",
+                    "on-tertiary": "#ffffff",
+                    "tertiary-container": "#d0a61e",
+                    "on-primary": "#ffffff",
+                    "surface-container": "#eceef0",
+                    "on-secondary": "#ffffff",
+                    "surface-container-highest": "#e0e3e5",
+                    "on-secondary-fixed-variant": "#005049",
+                    "surface-container-lowest": "#ffffff",
+                    "on-tertiary-fixed": "#241a00",
+                    "tertiary": "#755b00",
+                    "primary": "#004326",
+                    "outline-variant": "#c0c9bf",
+                    "on-primary-fixed-variant": "#0b5131",
+                    "primary-fixed-dim": "#93d5aa",
+                    "secondary-fixed": "#89f5e7",
+                    "primary-container": "#1a5c3a",
+                    "secondary": "#006a61",
+                    "tertiary-fixed": "#ffe08f",
+                    "on-background": "#191c1e",
+                    "surface-bright": "#f8f9fb",
+                    "surface-dim": "#d8dadc",
+                    "on-surface": "#191c1e",
+                    "on-error": "#ffffff",
+                    "on-secondary-fixed": "#00201d",
+                    "inverse-on-surface": "#eff1f3",
+                    "on-primary-fixed": "#002110",
+                    "on-tertiary-fixed-variant": "#584400",
+                    "error-container": "#ffdad6",
+                    "primary-fixed": "#aff2c4",
+                    "secondary-fixed-dim": "#6bd8cb",
+                    "secondary-container": "#86f2e4",
+                    "error": "#ba1a1a",
+                    "surface-container-low": "#f2f4f6",
+                    "surface": "#f8f9fb",
+                    "inverse-surface": "#2d3133",
+                    "inverse-primary": "#93d5aa",
+                    "outline": "#707971",
+                    "on-secondary-container": "#006f66",
+                    "surface-tint": "#2a6a47",
+                    "on-error-container": "#93000a",
+                    "background": "#f8f9fb",
+                    "tertiary-fixed-dim": "#eec13c",
+                    "on-primary-container": "#91d2a7",
+                    "surface-variant": "#e0e3e5",
+                    "on-surface-variant": "#404942"
+            },
+            "borderRadius": {
+                    "DEFAULT": "0.25rem",
+                    "lg": "0.5rem",
+                    "xl": "0.75rem",
+                    "full": "9999px"
+            },
+            "fontFamily": {
+                    "headline": ["Manrope"],
+                    "body": ["Inter"],
+                    "label": ["Inter"]
+            }
+          },
+        },
+      }
+    </script>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+            display: inline-block;
+            vertical-align: middle;
+        }
+        .glass-card {
+            background: rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+        }
+    </style>
+</head>
+<body class="bg-background font-body text-on-surface flex min-h-screen">
+<!-- SideNavBar Shell -->
+<aside class="bg-emerald-950 dark:bg-black h-screen sticky left-0 top-0 w-64 border-r-0 shadow-xl flex flex-col py-4 shrink-0">
+<div class="px-6 mb-8">
+<h1 class="text-xl font-bold tracking-tighter text-white font-headline">Command Monolith</h1>
+<p class="text-[10px] text-emerald-400 font-headline tracking-widest uppercase">Vessel Maintenance</p>
+</div>
+<nav class="flex-grow space-y-1">
+<a class="text-emerald-200/70 dark:text-neutral-500 hover:text-white mx-2 my-1 flex items-center px-4 py-2 hover:bg-emerald-800/50 dark:hover:bg-neutral-800 transition-all scale-95 active:scale-90 duration-200 font-manrope tracking-tight text-sm font-semibold" href="#">
+<span class="material-symbols-outlined mr-3">dashboard</span> Dashboard
+            </a>
+<a class="text-emerald-200/70 dark:text-neutral-500 hover:text-white mx-2 my-1 flex items-center px-4 py-2 hover:bg-emerald-800/50 dark:hover:bg-neutral-800 transition-all scale-95 active:scale-90 duration-200 font-manrope tracking-tight text-sm font-semibold" href="#">
+<span class="material-symbols-outlined mr-3">business</span> Companies
+            </a>
+<a class="text-emerald-200/70 dark:text-neutral-500 hover:text-white mx-2 my-1 flex items-center px-4 py-2 hover:bg-emerald-800/50 dark:hover:bg-neutral-800 transition-all scale-95 active:scale-90 duration-200 font-manrope tracking-tight text-sm font-semibold" href="#">
+<span class="material-symbols-outlined mr-3">corporate_fare</span> Facilities
+            </a>
+<a class="text-emerald-200/70 dark:text-neutral-500 hover:text-white mx-2 my-1 flex items-center px-4 py-2 hover:bg-emerald-800/50 dark:hover:bg-neutral-800 transition-all scale-95 active:scale-90 duration-200 font-manrope tracking-tight text-sm font-semibold" href="#">
+<span class="material-symbols-outlined mr-3">group</span> Personnel
+            </a>
+<a class="text-emerald-200/70 dark:text-neutral-500 hover:text-white mx-2 my-1 flex items-center px-4 py-2 hover:bg-emerald-800/50 dark:hover:bg-neutral-800 transition-all scale-95 active:scale-90 duration-200 font-manrope tracking-tight text-sm font-semibold" href="#">
+<span class="material-symbols-outlined mr-3">analytics</span> Analytics
+            </a>
+<a class="text-emerald-200/70 dark:text-neutral-500 hover:text-white mx-2 my-1 flex items-center px-4 py-2 hover:bg-emerald-800/50 dark:hover:bg-neutral-800 transition-all scale-95 active:scale-90 duration-200 font-manrope tracking-tight text-sm font-semibold" href="#">
+<span class="material-symbols-outlined mr-3">category</span> Categories
+            </a>
+<a class="text-emerald-200/70 dark:text-neutral-500 hover:text-white mx-2 my-1 flex items-center px-4 py-2 hover:bg-emerald-800/50 dark:hover:bg-neutral-800 transition-all scale-95 active:scale-90 duration-200 font-manrope tracking-tight text-sm font-semibold" href="#">
+<span class="material-symbols-outlined mr-3">settings</span> Settings
+            </a>
+</nav>
+<div class="mt-auto px-4">
+<div class="bg-emerald-900/50 p-4 rounded-xl flex items-center gap-3">
+<div class="w-10 h-10 rounded-full overflow-hidden border-2 border-emerald-500">
+<img alt="Admin Avatar" data-alt="close up professional portrait of a marine engineer wearing a navy uniform with gold insignia in soft studio lighting" src="https://lh3.googleusercontent.com/aida-public/AB6AXuC1AsEZQI2VpplpoQ_uVR3aZXYQtJ59rz8WgzRf1dLVEspSoyocboxEWZuXmJv89s78fsk2p-2b1ZDjckZz2HdYB5Hg2HOifSa-NagCVSAxm2AyKCUqVQ233UqNasvA6SfJStInZj99bwTUfF-MjyRSsAlYphjRHXM77UekOZh2cicRopPL7c62rvxb44O0uH9Yuj1oHv0Zf-a4QBUpDmqrL4lV14mAPGS5UsXp0Iqtj5xUhMFPSwxzlFoJs9cnEUY5IYQUX9JRLmA"/>
+</div>
+<div>
+<p class="text-xs font-bold text-white">Chief Engineer</p>
+<p class="text-[10px] text-emerald-400">Admin Account</p>
+</div>
+</div>
+</div>
+</aside>
+<div class="flex-1 flex flex-col min-w-0">
+<!-- TopAppBar Shell -->
+<header class="sticky top-0 z-50 w-full bg-emerald-50/80 dark:bg-neutral-950/80 backdrop-blur-xl border-b border-emerald-100/20 dark:border-neutral-800/50 flex justify-between items-center h-16 px-6">
+<div class="flex items-center gap-4 flex-1">
+<div class="relative w-full max-w-md">
+<span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-emerald-900">search</span>
+<input class="w-full bg-surface-container-high/50 border-none rounded-full pl-10 pr-4 py-2 text-sm focus:ring-2 focus:ring-primary-container transition-all" placeholder="Search logs, vessels, or alerts..." type="text"/>
+</div>
+</div>
+<div class="flex items-center gap-2">
+<button class="hover:bg-emerald-100 dark:hover:bg-neutral-900 rounded-full p-2 transition-colors duration-200 text-emerald-900 dark:text-amber-500 relative">
+<span class="material-symbols-outlined">notifications</span>
+<span class="absolute top-2 right-2 w-2 h-2 bg-error rounded-full"></span>
+</button>
+<button class="hover:bg-emerald-100 dark:hover:bg-neutral-900 rounded-full p-2 transition-colors duration-200 text-emerald-900 dark:text-amber-500">
+<span class="material-symbols-outlined">apps</span>
+</button>
+<div class="h-8 w-px bg-emerald-100/30 mx-2"></div>
+<span class="text-sm font-bold text-emerald-900 font-headline tracking-tight">Maritime Ledger</span>
+</div>
+</header>
+<!-- Main Content Canvas -->
+<main class="p-8 max-w-6xl mx-auto w-full">
+<!-- Breadcrumb -->
+<nav class="mb-6 flex items-center gap-2 text-xs font-medium text-on-surface-variant tracking-wide">
+<a class="hover:text-primary transition-colors" href="#">Dashboard</a>
+<span class="material-symbols-outlined text-[14px]">chevron_right</span>
+<span class="text-on-surface font-bold">Notifications</span>
+</nav>
+<!-- Header Section -->
+<div class="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
+<div>
+<h2 class="text-4xl font-extrabold font-headline tracking-tighter text-primary mb-2">Notifications Center</h2>
+<p class="text-on-surface-variant max-w-xl">Critical alerts and updates from your maritime ecosystem. Manage maintenance schedules, crew actions, and system health in real-time.</p>
+</div>
+<div class="flex items-center gap-3">
+<button class="px-5 py-2.5 rounded-xl bg-surface-container-high text-on-surface font-semibold text-sm hover:shadow-md transition-all flex items-center gap-2">
+<span class="material-symbols-outlined text-lg">done_all</span>
+                        Mark all as read
+                    </button>
+</div>
+</div>
+<!-- Filters Bar -->
+<div class="flex flex-wrap items-center gap-4 mb-8 p-1 bg-surface-container-low rounded-2xl">
+<div class="flex bg-surface-container-lowest rounded-xl p-1 shadow-sm">
+<button class="px-6 py-2 rounded-lg bg-primary-container text-on-primary-container font-bold text-sm">All</button>
+<button class="px-6 py-2 rounded-lg text-on-surface-variant hover:bg-surface-container font-semibold text-sm transition-all">Unread</button>
+</div>
+<div class="h-8 w-px bg-outline-variant/30 hidden md:block"></div>
+<div class="flex gap-2 overflow-x-auto">
+<button class="px-4 py-2 rounded-xl border border-outline-variant/20 bg-surface-container-lowest text-xs font-bold text-on-surface flex items-center gap-2 hover:bg-surface-container-high transition-all">
+<span class="material-symbols-outlined text-base">emergency</span> System Alerts
+                    </button>
+<button class="px-4 py-2 rounded-xl border border-outline-variant/20 bg-surface-container-lowest text-xs font-bold text-on-surface flex items-center gap-2 hover:bg-surface-container-high transition-all">
+<span class="material-symbols-outlined text-base">domain</span> Company Events
+                    </button>
+<button class="px-4 py-2 rounded-xl border border-outline-variant/20 bg-surface-container-lowest text-xs font-bold text-on-surface flex items-center gap-2 hover:bg-surface-container-high transition-all">
+<span class="material-symbols-outlined text-base">person</span> User Actions
+                    </button>
+</div>
+<div class="ml-auto flex items-center gap-2 px-4">
+<span class="text-xs text-on-surface-variant font-medium">Sort by:</span>
+<button class="text-xs font-bold text-primary flex items-center gap-1">Newest First <span class="material-symbols-outlined text-base">keyboard_arrow_down</span></button>
+</div>
+</div>
+<!-- Notification Feed -->
+<div class="space-y-12">
+<!-- Group: System Alerts -->
+<section>
+<div class="flex items-center gap-4 mb-6">
+<div class="h-px flex-1 bg-gradient-to-r from-transparent to-outline-variant/20"></div>
+<h3 class="text-[10px] font-extrabold uppercase tracking-[0.2em] text-on-surface-variant flex items-center gap-2">
+<span class="w-1.5 h-1.5 rounded-full bg-error"></span>
+                            System Alerts
+                        </h3>
+<div class="h-px flex-1 bg-gradient-to-l from-transparent to-outline-variant/20"></div>
+</div>
+<div class="space-y-4">
+<!-- Critical Notification -->
+<div class="glass-card rounded-2xl p-6 border-l-4 border-error shadow-sm flex items-start gap-5 relative overflow-hidden group hover:shadow-lg transition-all border border-outline-variant/15">
+<div class="w-12 h-12 rounded-2xl bg-error-container flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-on-error-container" style="font-variation-settings: 'FILL' 1;">warning</span>
+</div>
+<div class="flex-1 min-w-0">
+<div class="flex justify-between items-start mb-1">
+<h4 class="font-bold text-lg text-on-surface font-headline leading-tight">Critical Engine Failure Warning</h4>
+<span class="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">2m ago</span>
+</div>
+<p class="text-on-surface-variant text-sm leading-relaxed mb-4">Vessel "Northern Star" (ID: 8849-B) has reported a pressure drop in main engine cooling system. Immediate inspection required.</p>
+<div class="flex items-center gap-4">
+<button class="bg-primary-container text-on-primary-container px-4 py-2 rounded-lg text-xs font-bold hover:opacity-90 transition-opacity">View Vessel Status</button>
+<button class="text-on-surface-variant text-xs font-bold hover:text-on-surface">Mute Alerts</button>
+</div>
+</div>
+<div class="absolute right-4 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity">
+<button class="p-2 hover:bg-surface-container rounded-full text-on-surface-variant">
+<span class="material-symbols-outlined">more_vert</span>
+</button>
+</div>
+</div>
+<!-- Maintenance Alert -->
+<div class="glass-card rounded-2xl p-6 border-l-4 border-tertiary shadow-sm flex items-start gap-5 border border-outline-variant/15 hover:shadow-lg transition-all">
+<div class="w-12 h-12 rounded-2xl bg-tertiary-container flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-on-tertiary-container">schedule</span>
+</div>
+<div class="flex-1 min-w-0">
+<div class="flex justify-between items-start mb-1">
+<h4 class="font-bold text-lg text-on-surface font-headline leading-tight">Scheduled Maintenance Overdue</h4>
+<span class="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">1h ago</span>
+</div>
+<p class="text-on-surface-variant text-sm leading-relaxed">Routine maintenance for Hydraulic System G-4 is 24 hours overdue. Safety certificate status: Expiring soon.</p>
+</div>
+</div>
+</div>
+</section>
+<!-- Group: Company Events -->
+<section>
+<div class="flex items-center gap-4 mb-6">
+<div class="h-px flex-1 bg-gradient-to-r from-transparent to-outline-variant/20"></div>
+<h3 class="text-[10px] font-extrabold uppercase tracking-[0.2em] text-on-surface-variant flex items-center gap-2">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>
+                            Company Events
+                        </h3>
+<div class="h-px flex-1 bg-gradient-to-l from-transparent to-outline-variant/20"></div>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+<!-- Event Card -->
+<div class="surface-container-lowest rounded-2xl p-5 border border-outline-variant/15 flex gap-4 items-center">
+<div class="w-14 h-14 rounded-xl overflow-hidden shrink-0">
+<img alt="Company Icon" class="w-full h-full object-cover" data-alt="high altitude drone shot of a massive cargo port with neat rows of colorful shipping containers and large industrial cranes" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBiEch__9iLmRCecuMGUOnhJYyOXVLqyPndYtiSGtkjC5DC72oZJNBiJP4CFNKYBhLVQGOragCmp2M1_BcEBbVt7MEt2mq7TsxcYP0Kpv15h4P1kl8zEf7Ph4BaX8HJ1D7V4yVJmFskb5KA4z_Xgz76i_NgjA6ZU_O7rVKdEsiT04GO3HoRTIaFBfZz26vhuzmKULChXQeAcWfJ2nMyYHaP-wDBQz-5IfaPRu5XeyFV1ETBbCKF6UHdAWmNkU24ljx9-SglBQoEOMQ"/>
+</div>
+<div class="min-w-0">
+<p class="text-[10px] font-bold text-secondary uppercase tracking-widest mb-0.5">Maritime Alliance</p>
+<h4 class="font-bold text-on-surface leading-tight truncate">New Safety Protocol Released</h4>
+<p class="text-xs text-on-surface-variant">Version 4.2 of the Atlantic Route Safety Guidelines is now active.</p>
+</div>
+</div>
+<!-- Event Card -->
+<div class="surface-container-lowest rounded-2xl p-5 border border-outline-variant/15 flex gap-4 items-center">
+<div class="w-14 h-14 rounded-xl overflow-hidden shrink-0">
+<img alt="Harbor Icon" class="w-full h-full object-cover" data-alt="dramatic wide angle shot of a deep water harbor at night with bright stadium lighting and reflective dark water" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDfHib2Xyieu93jZygpMFGQ-8n3pd0bAMC_zedY2axjAw_NX-tSkMDn-8blgIm3_5LntAL6_frlLoelwVF1ShICpEaiQWe1l3LwFqzkFw7-fVQ_zV1ICfhMINP1q7LRsoGkkEb2J6f3QBpQ3w7VJ65JDo95L6tZYCyGGqq7l8NNOT96Tc97ZurTIxbhhjiquj4SGyjpUUrww2VBZpasUa1hz5bEpwQvqC2DfQmVQnDox3XFljAQecDvLDEbKjtTVNqIQBOJFjBpmeg"/>
+</div>
+<div class="min-w-0">
+<p class="text-[10px] font-bold text-secondary uppercase tracking-widest mb-0.5">Port Authority</p>
+<h4 class="font-bold text-on-surface leading-tight truncate">Rotterdam Berth Assignment</h4>
+<p class="text-xs text-on-surface-variant">Berth 12-A confirmed for Vessel "Oceanic Titan" arriving Friday.</p>
+</div>
+</div>
+</div>
+</section>
+<!-- Group: User Actions -->
+<section>
+<div class="flex items-center gap-4 mb-6">
+<div class="h-px flex-1 bg-gradient-to-r from-transparent to-outline-variant/20"></div>
+<h3 class="text-[10px] font-extrabold uppercase tracking-[0.2em] text-on-surface-variant flex items-center gap-2">
+<span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+                            User Actions
+                        </h3>
+<div class="h-px flex-1 bg-gradient-to-l from-transparent to-outline-variant/20"></div>
+</div>
+<div class="bg-surface-container-low/50 rounded-3xl p-2">
+<div class="divide-y divide-outline-variant/10">
+<!-- Action Row -->
+<div class="p-4 flex items-center gap-4 hover:bg-surface-container-lowest transition-all rounded-2xl group">
+<div class="w-10 h-10 rounded-full overflow-hidden bg-surface-container-high shrink-0">
+<img alt="User" class="w-full h-full object-cover" data-alt="professional portrait of a young deck officer with short dark hair in a clean white uniform with shoulder boards" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDwONQBlAKBD9snZhtrJ0ISc-WXK4iAXtwevV6upbR-fG9uujgysGYo_LJcl3QFkzg6Yb_NX6efRlodl4AWlESTXrLGSaS97qqr0Jpa3Y5jmMbL6_XoogDcZFj9BZouwpEnThTqVGtGT7JAUsINtJR390CPsaHbVrv2OhLzGuEpyqQUnPKbVZyuA9EctgoKe4bWAhnL8bx9mYEbbnUz9MLGF5jiPCvuiUwT4799LIUo53OSrqGI8on1OfxQkBNh4GW-62xOIyEp8RM"/>
+</div>
+<div class="flex-1">
+<p class="text-sm text-on-surface"><strong>Officer K. Aris</strong> approved the maintenance log for <strong>Engine Block A</strong>.</p>
+<p class="text-[10px] text-on-surface-variant font-semibold">3 HOURS AGO • PERSONNEL</p>
+</div>
+<button class="opacity-0 group-hover:opacity-100 transition-opacity p-2 text-primary font-bold text-xs uppercase">Review</button>
+</div>
+<!-- Action Row -->
+<div class="p-4 flex items-center gap-4 hover:bg-surface-container-lowest transition-all rounded-2xl group">
+<div class="w-10 h-10 rounded-full overflow-hidden bg-surface-container-high shrink-0">
+<img alt="User" class="w-full h-full object-cover" data-alt="candid shot of a female maritime logistics coordinator with glasses working at a complex multi-monitor desk setup in soft morning light" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBpAZ41HjMUoTByQCWPvrQ5CvZlCPUr3qWqgDdxvjnh4pVnAEIxmBJ-22TGe0wkPfWgjZDU7x7n9M1svOgcbM4DpSfOVK78xiNvOFsWDr7ruvl_7hxJ0_9Ud79HwnUdvR3-NBy3pWf6WnWicqt7yNiVJs6-YfRHT0hZXRZtVrzLkcyZ6VdGy5LMiBU00Ym9Gnl_jyHiZllhgi7yMfGC_8fZuoA41WQ3LOKQx4lQf77IeBx7cwukNp9cUQM0jSUiNGtCuNAbbqWHWuM"/>
+</div>
+<div class="flex-1">
+<p class="text-sm text-on-surface"><strong>S. Veld</strong> updated the fuel efficiency report for the <strong>Q3 Maritime Ledger</strong>.</p>
+<p class="text-[10px] text-on-surface-variant font-semibold">5 HOURS AGO • ANALYTICS</p>
+</div>
+<button class="opacity-0 group-hover:opacity-100 transition-opacity p-2 text-primary font-bold text-xs uppercase">Review</button>
+</div>
+<!-- Action Row (Unread State) -->
+<div class="p-4 flex items-center gap-4 bg-surface-container-lowest shadow-sm border border-primary/10 rounded-2xl group">
+<div class="w-10 h-10 rounded-full overflow-hidden bg-surface-container-high shrink-0 relative">
+<img alt="User" class="w-full h-full object-cover" data-alt="close up of a senior maritime captain with graying beard and intense focused eyes looking slightly off camera" src="https://lh3.googleusercontent.com/aida-public/AB6AXuA3_bKXhiH9wCVwVHuw-ShBM2RKE77nA8JLe0Sqzra1eBWqyEiitYk4iehK6smspme0eWVz_vEG-lT6CYIwhTPPhAFH2nE8QR9nA7bJEGn0gfmCW2Eu5Yw7_2NXMZwquZ60e7Pf8yxiyVVl5gxwLq95xnuBYBtwmHbgom7he-133rDSYPrW0dCB2Ul9dbdrpG4RhM06JRscWLsIsb3XMs9nxX9wqMIfaUU5N15mTewzFvqGtejQK5xdxB4X6U_JkqQUAMjPsKtjIBs"/>
+<div class="absolute bottom-0 right-0 w-3 h-3 bg-primary border-2 border-surface-container-lowest rounded-full"></div>
+</div>
+<div class="flex-1">
+<p class="text-sm text-on-surface"><strong>Captain Morgan</strong> requested a priority signature on the <strong>Docking Agreement</strong>.</p>
+<p class="text-[10px] text-primary font-extrabold">8 HOURS AGO • UNREAD</p>
+</div>
+<button class="p-2 text-primary font-bold text-xs uppercase bg-primary/5 rounded-lg px-4">Sign Now</button>
+</div>
+</div>
+</div>
+</section>
+</div>
+<!-- Load More -->
+<div class="mt-12 text-center">
+<button class="text-sm font-bold text-on-surface-variant hover:text-primary transition-colors flex items-center gap-2 mx-auto">
+                    Load older notifications
+                    <span class="material-symbols-outlined">expand_more</span>
+</button>
+</div>
+</main>
+</div>
+</body></html>

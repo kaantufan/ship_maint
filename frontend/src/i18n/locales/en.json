@@ -288,6 +288,98 @@
         "deleteMaintenanceType": "Delete Maintenance Type",
         "deleteMaintenanceTypeConfirm": "Are you sure you want to delete this maintenance type?"
     },
+    "suppliers": {
+        "title": "Suppliers",
+        "create": "New Supplier",
+        "subtitle": "Manage your supplier contacts and information",
+        "searchPlaceholder": "Search suppliers...",
+        "noSuppliers": "No suppliers found",
+        "noSuppliersDesc": "Start by adding your first supplier",
+        "contactPerson": "Contact Person",
+        "phone": "Phone",
+        "address": "Address",
+        "website": "Website",
+        "specialties": "Specialties",
+        "editSupplier": "Edit Supplier",
+        "newSupplier": "New Supplier",
+        "deleteSupplier": "Delete Supplier",
+        "deleteConfirm": "Are you sure you want to delete this supplier?"
+    },
+    "fleet": {
+        "title": "Fleet Dashboard",
+        "subtitle": "Fleet-wide health monitoring and comparison",
+        "healthScore": "Health Score",
+        "overdueMaintenance": "Overdue Maintenance",
+        "upcomingMaintenance": "Upcoming Maintenance",
+        "openWorkOrders": "Open Work Orders",
+        "comparison": "Comparison",
+        "alerts": "Alerts",
+        "noAlerts": "No alerts at this time",
+        "facilityHealth": "Facility Health"
+    },
+    "account": {
+        "title": "My Account",
+        "subtitle": "Manage your profile and preferences",
+        "profile": "Profile",
+        "security": "Security",
+        "currentPassword": "Current Password",
+        "newPassword": "New Password",
+        "confirmPassword": "Confirm Password",
+        "updateProfile": "Update Profile",
+        "changePassword": "Change Password",
+        "passwordChanged": "Password changed successfully",
+        "profileUpdated": "Profile updated successfully"
+    },
+    "devices": {
+        "title": "Device Management",
+        "subtitle": "Manage your active device sessions",
+        "currentDevice": "Current Device",
+        "lastActive": "Last Active",
+        "revokeSession": "Revoke Session",
+        "revokeConfirm": "Are you sure you want to revoke this device session?",
+        "noDevices": "No active device sessions",
+        "browser": "Browser",
+        "os": "Operating System",
+        "ip": "IP Address"
+    },
+    "notFound": {
+        "title": "Page Not Found",
+        "description": "The page you are looking for does not exist or may have been moved.",
+        "goBack": "Go Back",
+        "homePage": "Home Page"
+    },
+    "onboarding": {
+        "title": "Welcome to Neryth",
+        "subtitle": "Let's set up your workspace",
+        "step": "Step",
+        "of": "of",
+        "next": "Next",
+        "previous": "Previous",
+        "finish": "Finish Setup",
+        "companyInfo": "Company Information",
+        "firstFacility": "Your First Facility",
+        "teamSetup": "Team Setup"
+    },
+    "register": {
+        "title": "Create Account",
+        "subtitle": "Start your free trial",
+        "companyName": "Company Name",
+        "fullName": "Full Name",
+        "email": "Email Address",
+        "password": "Password",
+        "confirmPassword": "Confirm Password",
+        "createAccount": "Create Account",
+        "alreadyHaveAccount": "Already have an account?",
+        "signIn": "Sign In",
+        "creating": "Creating account..."
+    },
+    "forgotPassword": {
+        "title": "Forgot Password",
+        "subtitle": "Enter your email and we will send you a reset link",
+        "sendLink": "Send Reset Link",
+        "backToLogin": "Back to Login",
+        "emailSent": "Password reset email sent"
+    },
     "errors": {
         "generic": "An unexpected error occurred",
         "notFound": "Not found",

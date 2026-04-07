@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Maritime Ledger - Dashboard Overview</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&amp;family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "surface-container-high": "#e6e8ea",
+                        "on-tertiary-container": "#4f3d00",
+                        "on-tertiary": "#ffffff",
+                        "tertiary-container": "#d0a61e",
+                        "on-primary": "#ffffff",
+                        "surface-container": "#eceef0",
+                        "on-secondary": "#ffffff",
+                        "surface-container-highest": "#e0e3e5",
+                        "on-secondary-fixed-variant": "#005049",
+                        "surface-container-lowest": "#ffffff",
+                        "on-tertiary-fixed": "#241a00",
+                        "tertiary": "#755b00",
+                        "primary": "#004326",
+                        "outline-variant": "#c0c9bf",
+                        "on-primary-fixed-variant": "#0b5131",
+                        "primary-fixed-dim": "#93d5aa",
+                        "secondary-fixed": "#89f5e7",
+                        "primary-container": "#1a5c3a",
+                        "secondary": "#006a61",
+                        "tertiary-fixed": "#ffe08f",
+                        "on-background": "#191c1e",
+                        "surface-bright": "#f8f9fb",
+                        "surface-dim": "#d8dadc",
+                        "on-surface": "#191c1e",
+                        "on-error": "#ffffff",
+                        "on-secondary-fixed": "#00201d",
+                        "inverse-on-surface": "#eff1f3",
+                        "on-primary-fixed": "#002110",
+                        "on-tertiary-fixed-variant": "#584400",
+                        "error-container": "#ffdad6",
+                        "primary-fixed": "#aff2c4",
+                        "secondary-fixed-dim": "#6bd8cb",
+                        "secondary-container": "#86f2e4",
+                        "error": "#ba1a1a",
+                        "surface-container-low": "#f2f4f6",
+                        "surface": "#f8f9fb",
+                        "inverse-surface": "#2d3133",
+                        "inverse-primary": "#93d5aa",
+                        "outline": "#707971",
+                        "on-secondary-container": "#006f66",
+                        "surface-tint": "#2a6a47",
+                        "on-error-container": "#93000a",
+                        "background": "#f8f9fb",
+                        "tertiary-fixed-dim": "#eec13c",
+                        "on-primary-container": "#91d2a7",
+                        "surface-variant": "#e0e3e5",
+                        "on-surface-variant": "#404942"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.75rem",
+                        "lg": "0.5rem",
+                        "xl": "1rem",
+                        "full": "9999px"
+                    },
+                    "fontFamily": {
+                        "headline": ["Manrope"],
+                        "body": ["Inter"],
+                        "label": ["Inter"]
+                    }
+                },
+            },
+        }
+    </script>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        }
+        .glass-card {
+            background: rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+        }
+        .dark .glass-card {
+            background: rgba(26, 26, 26, 0.75);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+        }
+        .sidebar-gradient {
+            background: linear-gradient(180deg, #064e3b 0%, #022c22 100%);
+        }
+        .dark .sidebar-gradient {
+            background: #000000;
+        }
+    </style>
+</head>
+<body class="bg-background text-on-background font-body selection:bg-primary-fixed selection:text-on-primary-fixed">
+<div class="flex min-h-screen">
+<!-- SideNavBar -->
+<aside class="h-screen sticky left-0 top-0 w-64 border-r-0 bg-emerald-950 dark:bg-black shadow-xl flex flex-col py-4 z-[60]">
+<div class="px-6 mb-8 flex items-center gap-3">
+<div class="w-10 h-10 rounded-lg bg-primary-container flex items-center justify-center text-on-primary-container shadow-lg">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">sailing</span>
+</div>
+<div>
+<h1 class="text-xl font-bold tracking-tighter text-white font-headline">Command Monolith</h1>
+<p class="text-[10px] uppercase tracking-widest text-emerald-400/80 font-bold">Vessel Maintenance</p>
+</div>
+</div>
+<nav class="flex-1 space-y-1">
+<!-- Dashboard Active -->
+<a class="bg-emerald-800 dark:bg-amber-900/20 text-white dark:text-amber-400 rounded-lg mx-2 my-1 flex items-center gap-3 px-4 py-3 font-manrope tracking-tight text-sm font-semibold transition-all scale-95 active:scale-90 duration-200" href="#">
+<span class="material-symbols-outlined" data-icon="dashboard">dashboard</span>
+                    Dashboard
+                </a>
+<a class="text-emerald-200/70 dark:text-neutral-500 hover:text-white mx-2 my-1 flex items-center gap-3 px-4 py-3 font-manrope tracking-tight text-sm font-semibold transition-all hover:bg-emerald-800/50 dark:hover:bg-neutral-800" href="#">
+<span class="material-symbols-outlined" data-icon="business">business</span>
+                    Companies
+                </a>
+<a class="text-emerald-200/70 dark:text-neutral-500 hover:text-white mx-2 my-1 flex items-center gap-3 px-4 py-3 font-manrope tracking-tight text-sm font-semibold transition-all hover:bg-emerald-800/50 dark:hover:bg-neutral-800" href="#">
+<span class="material-symbols-outlined" data-icon="corporate_fare">corporate_fare</span>
+                    Facilities
+                </a>
+<a class="text-emerald-200/70 dark:text-neutral-500 hover:text-white mx-2 my-1 flex items-center gap-3 px-4 py-3 font-manrope tracking-tight text-sm font-semibold transition-all hover:bg-emerald-800/50 dark:hover:bg-neutral-800" href="#">
+<span class="material-symbols-outlined" data-icon="group">group</span>
+                    Personnel
+                </a>
+<a class="text-emerald-200/70 dark:text-neutral-500 hover:text-white mx-2 my-1 flex items-center gap-3 px-4 py-3 font-manrope tracking-tight text-sm font-semibold transition-all hover:bg-emerald-800/50 dark:hover:bg-neutral-800" href="#">
+<span class="material-symbols-outlined" data-icon="analytics">analytics</span>
+                    Analytics
+                </a>
+<a class="text-emerald-200/70 dark:text-neutral-500 hover:text-white mx-2 my-1 flex items-center gap-3 px-4 py-3 font-manrope tracking-tight text-sm font-semibold transition-all hover:bg-emerald-800/50 dark:hover:bg-neutral-800" href="#">
+<span class="material-symbols-outlined" data-icon="category">category</span>
+                    Categories
+                </a>
+<a class="text-emerald-200/70 dark:text-neutral-500 hover:text-white mx-2 my-1 flex items-center gap-3 px-4 py-3 font-manrope tracking-tight text-sm font-semibold transition-all hover:bg-emerald-800/50 dark:hover:bg-neutral-800" href="#">
+<span class="material-symbols-outlined" data-icon="settings">settings</span>
+                    Settings
+                </a>
+</nav>
+<div class="mt-auto px-4 py-4 mx-2 rounded-xl bg-emerald-900/50 dark:bg-neutral-900">
+<div class="flex items-center gap-3">
+<img alt="Maritime Monolith Logo" class="w-8 h-8 rounded-full border border-emerald-700" src="https://lh3.googleusercontent.com/aida-public/AB6AXuD2fE29WqVaCosCfwD3aVsYtY1z5rJJxAgHseYcXfK1alVJ0dRckBHf0yB9NzX9aXMxDKUILOwnrrHXepM45092_189P-_EW4wWtTb_FsOUX2d_gxfFq3Eg9u7jAHs2VcNmTAJxSn-6rZVQsXAFtJ8FlFi8EO_DN4fv_iS_dRlfu7pHg0snV1jSPpb_N2d1oLX_U8sGoED9RbjiktiLO1lILvGmaY9ILI2MGYv7jOihKa5U0szlsO2BryTt3BKZVcmdn6QzrskcayI"/>
+<div class="flex-1 overflow-hidden">
+<p class="text-xs font-bold text-white truncate">Captain H. Miller</p>
+<p class="text-[10px] text-emerald-400 truncate">Fleet Commander</p>
+</div>
+</div>
+</div>
+</aside>
+<!-- Main Content -->
+<main class="flex-1 flex flex-col min-w-0">
+<!-- TopAppBar -->
+<header class="sticky top-0 z-50 w-full bg-emerald-50/80 dark:bg-neutral-950/80 backdrop-blur-xl border-b border-emerald-100/20 dark:border-neutral-800/50 flex justify-between items-center h-16 px-6">
+<div class="flex items-center flex-1 max-w-xl">
+<div class="relative w-full">
+<span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant text-sm">search</span>
+<input class="w-full pl-10 pr-4 py-2 bg-surface-container-high border-none rounded-full text-sm focus:ring-2 focus:ring-primary/20 transition-all" placeholder="Search vessels, logs, or personnel..." type="text"/>
+</div>
+</div>
+<div class="flex items-center gap-2">
+<button class="hover:bg-emerald-100 dark:hover:bg-neutral-900 rounded-full p-2 transition-colors duration-200 text-emerald-900 dark:text-neutral-400">
+<span class="material-symbols-outlined" data-icon="notifications">notifications</span>
+</button>
+<button class="hover:bg-emerald-100 dark:hover:bg-neutral-900 rounded-full p-2 transition-colors duration-200 text-emerald-900 dark:text-neutral-400">
+<span class="material-symbols-outlined" data-icon="apps">apps</span>
+</button>
+<div class="h-8 w-[1px] bg-outline-variant/30 mx-2"></div>
+<div class="flex items-center gap-3 pl-2">
+<span class="text-sm font-semibold text-emerald-900 dark:text-amber-500 font-inter">Admin Panel</span>
+<div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center text-white text-xs font-bold shadow-inner">AM</div>
+</div>
+</div>
+</header>
+<div class="p-8 space-y-8 overflow-y-auto">
+<!-- Header Section -->
+<div class="flex justify-between items-end">
+<div>
+<h2 class="text-3xl font-extrabold font-headline tracking-tight text-primary dark:text-amber-500">Fleet Dashboard</h2>
+<p class="text-on-surface-variant font-medium">Real-time maritime operational monitoring</p>
+</div>
+<div class="flex gap-3">
+<button class="flex items-center gap-2 px-5 py-2.5 bg-surface-container-low text-on-surface font-semibold rounded-lg hover:shadow-md transition-all">
+<span class="material-symbols-outlined text-sm">filter_list</span>
+                            Filter
+                        </button>
+<button class="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-br from-primary-container to-secondary text-white font-semibold rounded-lg shadow-lg hover:translate-y-[-1px] active:translate-y-0 transition-all">
+<span class="material-symbols-outlined text-sm">add</span>
+                            New Log
+                        </button>
+</div>
+</div>
+<!-- KPI Cards (Bento Style) -->
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+<!-- Stat Card 1 -->
+<div class="glass-card p-6 rounded-xl relative overflow-hidden group shadow-sm border border-outline-variant/15">
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-primary"></div>
+<div class="flex justify-between items-start mb-4">
+<div class="p-2 rounded-lg bg-primary-fixed/30 text-on-primary-fixed-variant">
+<span class="material-symbols-outlined">business</span>
+</div>
+<span class="text-emerald-600 text-xs font-bold flex items-center gap-1">
+<span class="material-symbols-outlined text-xs">trending_up</span> +12%
+                            </span>
+</div>
+<h3 class="text-on-surface-variant text-sm font-semibold mb-1">Total Companies</h3>
+<p class="text-3xl font-extrabold font-headline tracking-tighter">1,284</p>
+</div>
+<!-- Stat Card 2 -->
+<div class="glass-card p-6 rounded-xl relative overflow-hidden group shadow-sm border border-outline-variant/15">
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-secondary"></div>
+<div class="flex justify-between items-start mb-4">
+<div class="p-2 rounded-lg bg-secondary-container/30 text-on-secondary-container">
+<span class="material-symbols-outlined">anchor</span>
+</div>
+<span class="text-emerald-600 text-xs font-bold flex items-center gap-1">
+<span class="material-symbols-outlined text-xs">trending_up</span> +3
+                            </span>
+</div>
+<h3 class="text-on-surface-variant text-sm font-semibold mb-1">Active Facilities</h3>
+<p class="text-3xl font-extrabold font-headline tracking-tighter">42</p>
+</div>
+<!-- Stat Card 3 -->
+<div class="glass-card p-6 rounded-xl relative overflow-hidden group shadow-sm border border-outline-variant/15">
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-tertiary"></div>
+<div class="flex justify-between items-start mb-4">
+<div class="p-2 rounded-lg bg-tertiary-fixed/30 text-on-tertiary-fixed-variant">
+<span class="material-symbols-outlined">group</span>
+</div>
+<span class="text-error text-xs font-bold flex items-center gap-1">
+<span class="material-symbols-outlined text-xs">trending_down</span> -0.4%
+                            </span>
+</div>
+<h3 class="text-on-surface-variant text-sm font-semibold mb-1">Total Personnel</h3>
+<p class="text-3xl font-extrabold font-headline tracking-tighter">8,902</p>
+</div>
+<!-- Stat Card 4 -->
+<div class="glass-card p-6 rounded-xl relative overflow-hidden group shadow-sm border border-outline-variant/15">
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-error"></div>
+<div class="flex justify-between items-start mb-4">
+<div class="p-2 rounded-lg bg-error-container/30 text-on-error-container">
+<span class="material-symbols-outlined">warning</span>
+</div>
+<span class="px-2 py-0.5 rounded-full bg-error text-white text-[10px] font-bold">URGENT</span>
+</div>
+<h3 class="text-on-surface-variant text-sm font-semibold mb-1">Open Work Orders</h3>
+<p class="text-3xl font-extrabold font-headline tracking-tighter">156</p>
+</div>
+</div>
+<!-- Main Visualization Area -->
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+<!-- Area Chart: Monthly Activity -->
+<div class="lg:col-span-2 glass-card p-8 rounded-xl border border-outline-variant/15">
+<div class="flex justify-between items-center mb-8">
+<h3 class="text-xl font-bold font-headline tracking-tight">Fleet Operation Trends</h3>
+<div class="flex gap-2">
+<span class="flex items-center gap-1 text-xs text-on-surface-variant">
+<span class="w-3 h-3 rounded-full bg-primary"></span> Maintenance
+                                </span>
+<span class="flex items-center gap-1 text-xs text-on-surface-variant">
+<span class="w-3 h-3 rounded-full bg-secondary"></span> Logistics
+                                </span>
+</div>
+</div>
+<div class="h-64 flex items-end gap-2 relative">
+<!-- Dummy Chart Representation -->
+<div class="absolute inset-0 flex items-center justify-center">
+<img alt="Activity Area Chart" class="w-full h-full object-contain opacity-50 dark:invert" data-alt="Smooth area chart showing two overlapping data series in shades of emerald and teal, representing maintenance and logistics activity over 12 months" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCI48l6B2UjXxDYFWd1f_Z31Jyb9oTthMvCh4JJXGBHHq4CmYHyBdc-iiMAyEerZlUdILcp1r7Z9Rhyt5xJMkYevZddWCQKxxnWdExzrVhH8bShWt1RpB5p3FCuNSZ1tnDL60de9-KWPFMHSsaum7KIZul24PHSm-rb87kWqt3ltUL6-gQoWjvajOYi31XgAhogwhBPCrEIhL5xWlGNI0e2glY5sflEqA1cDsOZoe7oLCYjlqJtxQOHb5_XoKmQ7U6Vd58D8n_5mIg"/>
+</div>
+</div>
+<div class="flex justify-between mt-4 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest px-2">
+<span>Jan</span><span>Mar</span><span>May</span><span>Jul</span><span>Sep</span><span>Nov</span>
+</div>
+</div>
+<!-- Donut Chart: Company Distribution -->
+<div class="glass-card p-8 rounded-xl border border-outline-variant/15 flex flex-col">
+<h3 class="text-xl font-bold font-headline tracking-tight mb-8">Asset Allocation</h3>
+<div class="flex-1 flex items-center justify-center relative">
+<div class="w-48 h-48 rounded-full border-[16px] border-surface-container-high relative flex items-center justify-center">
+<div class="absolute inset-[-16px] rounded-full border-[16px] border-primary border-r-transparent border-b-transparent rotate-45"></div>
+<div class="text-center">
+<p class="text-3xl font-black font-headline">64%</p>
+<p class="text-[10px] text-on-surface-variant font-bold">CARGO</p>
+</div>
+</div>
+</div>
+<div class="mt-8 space-y-3">
+<div class="flex justify-between items-center">
+<span class="flex items-center gap-2 text-sm">
+<span class="w-2 h-2 rounded-full bg-primary"></span> Cargo Vessels
+                                </span>
+<span class="font-bold">1,240</span>
+</div>
+<div class="flex justify-between items-center">
+<span class="flex items-center gap-2 text-sm">
+<span class="w-2 h-2 rounded-full bg-secondary"></span> Support Craft
+                                </span>
+<span class="font-bold">428</span>
+</div>
+<div class="flex justify-between items-center">
+<span class="flex items-center gap-2 text-sm">
+<span class="w-2 h-2 rounded-full bg-tertiary"></span> Research Units
+                                </span>
+<span class="font-bold">184</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Bottom Section: Recent Activity & Status -->
+<div class="grid grid-cols-1 xl:grid-cols-2 gap-8">
+<!-- Recent Activity Feed -->
+<div class="glass-card rounded-xl border border-outline-variant/15 flex flex-col overflow-hidden">
+<div class="p-6 border-b border-outline-variant/10 flex justify-between items-center">
+<h3 class="text-xl font-bold font-headline tracking-tight">Recent Activity Log</h3>
+<button class="text-primary font-bold text-sm hover:underline">View All</button>
+</div>
+<div class="flex-1">
+<!-- Activity Item 1 -->
+<div class="p-5 flex gap-4 hover:bg-surface-container-low transition-colors group">
+<div class="w-10 h-10 rounded-lg bg-emerald-100 flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-emerald-700">build</span>
+</div>
+<div class="flex-1">
+<div class="flex justify-between">
+<h4 class="text-sm font-bold">Main Turbine Overhaul Completed</h4>
+<span class="text-[10px] text-on-surface-variant font-medium">2m ago</span>
+</div>
+<p class="text-xs text-on-surface-variant mt-1">Vessel: MS Northern Star • Facility: Drydock 4</p>
+</div>
+</div>
+<!-- Activity Item 2 -->
+<div class="p-5 flex gap-4 hover:bg-surface-container-low transition-colors group border-t border-outline-variant/5">
+<div class="w-10 h-10 rounded-lg bg-amber-100 flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-amber-700">person_add</span>
+</div>
+<div class="flex-1">
+<div class="flex justify-between">
+<h4 class="text-sm font-bold">New Technical Crew Onboarded</h4>
+<span class="text-[10px] text-on-surface-variant font-medium">45m ago</span>
+</div>
+<p class="text-xs text-on-surface-variant mt-1">Personnel: 14 engineers added to Fleet B</p>
+</div>
+</div>
+<!-- Activity Item 3 -->
+<div class="p-5 flex gap-4 hover:bg-surface-container-low transition-colors group border-t border-outline-variant/5">
+<div class="w-10 h-10 rounded-lg bg-blue-100 flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-blue-700">file_download</span>
+</div>
+<div class="flex-1">
+<div class="flex justify-between">
+<h4 class="text-sm font-bold">Q3 Performance Audit Generated</h4>
+<span class="text-[10px] text-on-surface-variant font-medium">3h ago</span>
+</div>
+<p class="text-xs text-on-surface-variant mt-1">Report available for download in Analytics portal</p>
+</div>
+</div>
+</div>
+</div>
+<!-- Work Order Status (Bar Chart Style) -->
+<div class="glass-card p-6 rounded-xl border border-outline-variant/15">
+<div class="flex justify-between items-center mb-8">
+<h3 class="text-xl font-bold font-headline tracking-tight">Work Order Performance</h3>
+<select class="text-xs bg-transparent border-none font-bold text-primary focus:ring-0">
+<option>Last 30 Days</option>
+<option>Last 90 Days</option>
+</select>
+</div>
+<div class="space-y-6">
+<div>
+<div class="flex justify-between items-center mb-2">
+<span class="text-xs font-bold uppercase tracking-wide">Emergency Repairs</span>
+<span class="text-xs font-bold">92% Met SLA</span>
+</div>
+<div class="h-3 bg-surface-container-high rounded-full overflow-hidden">
+<div class="h-full bg-error rounded-full" style="width: 92%"></div>
+</div>
+</div>
+<div>
+<div class="flex justify-between items-center mb-2">
+<span class="text-xs font-bold uppercase tracking-wide">Routine Maintenance</span>
+<span class="text-xs font-bold">78% Met SLA</span>
+</div>
+<div class="h-3 bg-surface-container-high rounded-full overflow-hidden">
+<div class="h-full bg-primary rounded-full" style="width: 78%"></div>
+</div>
+</div>
+<div>
+<div class="flex justify-between items-center mb-2">
+<span class="text-xs font-bold uppercase tracking-wide">Hull Inspection</span>
+<span class="text-xs font-bold">100% Met SLA</span>
+</div>
+<div class="h-3 bg-surface-container-high rounded-full overflow-hidden">
+<div class="h-full bg-secondary rounded-full" style="width: 100%"></div>
+</div>
+</div>
+<div class="pt-4 mt-4 border-t border-outline-variant/10">
+<div class="flex items-center justify-around text-center">
+<div>
+<p class="text-2xl font-black font-headline">4.2d</p>
+<p class="text-[10px] text-on-surface-variant font-bold uppercase">Avg Resolve</p>
+</div>
+<div class="w-[1px] h-8 bg-outline-variant/20"></div>
+<div>
+<p class="text-2xl font-black font-headline">12%</p>
+<p class="text-[10px] text-on-surface-variant font-bold uppercase">Re-open Rate</p>
+</div>
+<div class="w-[1px] h-8 bg-outline-variant/20"></div>
+<div>
+<p class="text-2xl font-black font-headline">$14k</p>
+<p class="text-[10px] text-on-surface-variant font-bold uppercase">Mean Cost</p>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</main>
+</div>
+<!-- Contextual FAB -->
+<button class="fixed bottom-8 right-8 w-14 h-14 rounded-full bg-primary-container text-white shadow-2xl flex items-center justify-center hover:scale-110 active:scale-95 transition-all z-[100]">
+<span class="material-symbols-outlined text-3xl">add_task</span>
+</button>
+</body></html>

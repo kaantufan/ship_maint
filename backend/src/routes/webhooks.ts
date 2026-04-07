@@ -15,7 +15,10 @@ import { authenticate, authorize } from '../middleware/auth';
 import { planService } from '../services/planService';
 import { WEBHOOK_EVENTS, sendTestWebhook } from '../services/webhookService';
 import { UserRole } from '@prisma/client';
+import { validatePublicUrl } from '../utils/urlValidator';
 import logger from '../config/logger';
+import { validationResult } from 'express-validator';
+import { validateWebhookCreate } from '../middleware/validators';
 
 const router = Router();
 
@@ -77,25 +80,20 @@ router.get('/', async (req: Request, res: Response) => {
  * POST /webhooks — Create a new webhook subscription
  * Optionally verifies URL with a test POST.
  */
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) => {
     try {
-        const db = getTenantPrisma(req.user!.companyId);
-        const { url, events, skipVerification } = req.body;
-
-        // Validate URL
-        if (!url || typeof url !== 'string') {
-            res.status(400).json({ success: false, error: 'Webhook URL is required' });
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+            res.status(400).json({ success: false, error: errors.array()[0].msg });
             return;
         }
 
-        try {
-            const parsedUrl = new URL(url);
-            if (!['https:', 'http:'].includes(parsedUrl.protocol)) {
-                res.status(400).json({ success: false, error: 'Webhook URL must use https or http' });
-                return;
-            }
-        } catch {
-            res.status(400).json({ success: false, error: 'Invalid URL format' });
+        const db = getTenantPrisma(req.user!.companyId);
+        const { url, events, skipVerification } = req.body;
+
+        const urlError = await validatePublicUrl(url);
+        if (urlError) {
+            res.status(400).json({ success: false, error: urlError });
             return;
         }
 

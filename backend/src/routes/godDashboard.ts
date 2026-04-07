@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express';
-import { query, validationResult } from 'express-validator';
+import { query, param, body, validationResult } from 'express-validator';
 import rateLimit from 'express-rate-limit';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
+import os from 'os';
 
 const router = Router();
 
@@ -11,7 +12,7 @@ const router = Router();
 // Strict rate limiting for god endpoints — 30 requests per 15 minutes per IP
 const godRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 30,
+    max: process.env.NODE_ENV === 'production' ? 30 : 300,
     message: { success: false, error: 'Too many god dashboard requests, slow down' },
     standardHeaders: true,
     legacyHeaders: false,
@@ -145,8 +146,8 @@ router.get('/errors',
                 return;
             }
 
-            const page = parseInt(req.query.page as string) || 1;
-            const pageSize = parseInt(req.query.pageSize as string) || 50;
+            const page = Math.max(1, Math.min(10000, parseInt(req.query.page as string) || 1));
+            const pageSize = Math.max(1, Math.min(100, parseInt(req.query.pageSize as string) || 50));
             const where: any = {};
 
             if (req.query.companyId) where.companyId = req.query.companyId;
@@ -158,6 +159,21 @@ router.get('/errors',
             const [data, total] = await Promise.all([
                 prisma.errorTrackingLog.findMany({
                     where,
+                    select: {
+                        id: true,
+                        type: true,
+                        severity: true,
+                        message: true,
+                        stackTrace: true,
+                        endpoint: true,
+                        method: true,
+                        statusCode: true,
+                        companyId: true,
+                        userId: true,
+                        ipAddress: true,
+                        metadata: true,
+                        createdAt: true,
+                    },
                     orderBy: { createdAt: 'desc' },
                     skip: (page - 1) * pageSize,
                     take: pageSize
@@ -353,5 +369,398 @@ router.get('/sessions', async (req: Request, res: Response) => {
         res.status(500).json({ success: false, error: 'Failed to fetch sessions' });
     }
 });
+
+// POST /api/admin/god/users/:id/approve — Approve a PENDING user (god-level)
+router.post('/users/:id/approve',
+    param('id').isUUID(),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Invalid user ID' });
+                return;
+            }
+
+            const user = await prisma.user.findUnique({
+                where: { id: req.params.id },
+                select: { id: true, name: true, email: true, status: true, companyId: true }
+            });
+
+            if (!user) {
+                res.status(404).json({ success: false, error: 'User not found' });
+                return;
+            }
+
+            if (user.status === 'APPROVED') {
+                res.json({ success: true, data: user, message: 'User already approved' });
+                return;
+            }
+
+            const updated = await prisma.user.update({
+                where: { id: req.params.id },
+                data: { status: 'APPROVED' },
+                select: { id: true, name: true, email: true, status: true, companyId: true }
+            });
+
+            // Audit log
+            prisma.godAuditLog.create({
+                data: {
+                    adminUserId: req.adminUser!.id,
+                    action: 'APPROVE_USER',
+                    description: `Approved user ${updated.name} (${updated.email})`,
+                    targetCompanyId: updated.companyId,
+                    ipAddress: req.ip || 'unknown'
+                }
+            }).catch(() => {});
+
+            logger.info('God approved user', { userId: updated.id, adminId: req.adminUser!.id });
+            res.json({ success: true, data: updated });
+        } catch (error) {
+            logger.error('God approve user error', { error });
+            res.status(500).json({ success: false, error: 'Failed to approve user' });
+        }
+    }
+);
+
+// =============================================
+// GET /api/admin/god/system-health — System health metrics
+// =============================================
+router.get('/system-health', async (req: Request, res: Response) => {
+    try {
+        const now = new Date();
+        const last24h = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+
+        // Memory usage
+        const memUsage = process.memoryUsage();
+        const memory = {
+            heapUsed: memUsage.heapUsed,
+            heapTotal: memUsage.heapTotal,
+            rss: memUsage.rss,
+            external: memUsage.external,
+        };
+
+        // CPU info
+        const cpus = os.cpus();
+        const cpuUsage = cpus.reduce((acc, cpu) => {
+            const total = Object.values(cpu.times).reduce((a, b) => a + b, 0);
+            const idle = cpu.times.idle;
+            return acc + ((total - idle) / total) * 100;
+        }, 0) / cpus.length;
+
+        const cpu = {
+            model: cpus[0]?.model ?? 'Unknown',
+            count: cpus.length,
+            usage: Math.round(cpuUsage * 10) / 10,
+        };
+
+        // DB latency check
+        const dbStart = Date.now();
+        await prisma.$queryRaw`SELECT 1`;
+        const dbLatency = Date.now() - dbStart;
+
+        // API stats (from error tracking)
+        const [totalErrors24h] = await Promise.all([
+            prisma.errorTrackingLog.count({
+                where: { createdAt: { gte: last24h } }
+            }),
+        ]);
+
+        // Estimate total requests from activity logs
+        const totalActions24h = await prisma.activityLog.count({
+            where: { createdAt: { gte: last24h } }
+        });
+        const totalRequests24h = totalActions24h + totalErrors24h;
+
+        const apiStats = {
+            totalRequests24h,
+            totalErrors24h,
+            errorRate: totalRequests24h > 0
+                ? Math.round((totalErrors24h / totalRequests24h) * 10000) / 100
+                : 0,
+        };
+
+        res.json({
+            success: true,
+            data: {
+                memory,
+                cpu,
+                uptime: process.uptime(),
+                dbLatency,
+                apiStats,
+            }
+        });
+    } catch (error) {
+        logger.error('God system-health error', { error });
+        res.status(500).json({ success: false, error: 'Failed to fetch system health' });
+    }
+});
+
+// GET /api/admin/god/personnel — All users across all tenants with pagination + filters
+router.get('/personnel',
+    query('page').optional().isInt({ min: 1 }),
+    query('limit').optional().isInt({ min: 1, max: 100 }),
+    query('search').optional().isString(),
+    query('companyId').optional().isUUID(),
+    query('status').optional().isIn(['PENDING', 'APPROVED', 'REJECTED']),
+    query('role').optional().isIn(['SYSTEM_ADMIN', 'PERSONNEL']),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
+            const page = Math.max(1, Math.min(10000, parseInt(req.query.page as string) || 1));
+            const limit = Math.max(1, Math.min(100, parseInt(req.query.limit as string) || 15));
+            const where: any = { deletedAt: null };
+
+            if (req.query.companyId) where.companyId = req.query.companyId;
+            if (req.query.status) where.status = req.query.status;
+            if (req.query.role) where.role = req.query.role;
+            if (req.query.search) {
+                const search = req.query.search as string;
+                where.OR = [
+                    { name: { contains: search, mode: 'insensitive' } },
+                    { email: { contains: search, mode: 'insensitive' } }
+                ];
+            }
+
+            const [users, total] = await Promise.all([
+                prisma.user.findMany({
+                    where,
+                    select: {
+                        id: true,
+                        name: true,
+                        email: true,
+                        role: true,
+                        status: true,
+                        isActive: true,
+                        companyId: true,
+                        createdAt: true,
+                        rank: { select: { id: true, name: true, level: true } },
+                        company: { select: { id: true, name: true } },
+                        _count: { select: { activityLogs: true } }
+                    },
+                    orderBy: { createdAt: 'desc' },
+                    skip: (page - 1) * limit,
+                    take: limit
+                }),
+                prisma.user.count({ where })
+            ]);
+
+            const data = users.map(u => ({
+                id: u.id,
+                name: u.name,
+                email: u.email,
+                role: u.role,
+                status: u.status,
+                isActive: u.isActive,
+                companyId: u.companyId,
+                companyName: u.company?.name || 'Unknown',
+                rankName: u.rank?.name || null,
+                lastLoginAt: null,
+                actionCount: u._count.activityLogs,
+                createdAt: u.createdAt
+            }));
+
+            // Audit
+            setImmediate(() => {
+                prisma.godAuditLog.create({
+                    data: {
+                        adminUserId: req.adminUser!.id,
+                        action: 'VIEW_PERSONNEL',
+                        description: `Viewed personnel list (page ${page})`,
+                        ipAddress: req.ip || 'unknown'
+                    }
+                }).catch(() => {});
+            });
+
+            res.json({
+                success: true,
+                data,
+                pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
+            });
+        } catch (error) {
+            logger.error('God personnel list error', { error });
+            res.status(500).json({ success: false, error: 'Failed to fetch personnel' });
+        }
+    }
+);
+
+// GET /api/admin/god/users/activity-hours — Activity heatmap across all tenants
+router.get('/users/activity-hours',
+    query('companyId').optional().isUUID(),
+    query('period').optional().isIn(['7d', '30d', '90d']),
+    async (req: Request, res: Response) => {
+        try {
+            const periodDays = { '7d': 7, '30d': 30, '90d': 90 }[req.query.period as string] || 30;
+            const since = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000);
+
+            const where: any = { createdAt: { gte: since } };
+            if (req.query.companyId) where.companyId = req.query.companyId;
+
+            const activities = await prisma.activityLog.findMany({
+                where,
+                select: { createdAt: true },
+                orderBy: { createdAt: 'desc' },
+                take: 10000
+            });
+
+            // Build heatmap (day 0=Sun to 6=Sat, hour 0-23)
+            const heatmap: { day: number; hour: number; count: number }[] = [];
+            const grid: number[][] = Array.from({ length: 7 }, () => Array(24).fill(0));
+            const dailyCounts: Record<string, number> = {};
+
+            for (const a of activities) {
+                const d = new Date(a.createdAt);
+                grid[d.getDay()][d.getHours()]++;
+                const dateKey = d.toISOString().slice(0, 10);
+                dailyCounts[dateKey] = (dailyCounts[dateKey] || 0) + 1;
+            }
+
+            for (let day = 0; day < 7; day++) {
+                for (let hour = 0; hour < 24; hour++) {
+                    if (grid[day][hour] > 0) {
+                        heatmap.push({ day, hour, count: grid[day][hour] });
+                    }
+                }
+            }
+
+            // Find peak hours (top 3-hour window)
+            const hourTotals = Array(24).fill(0);
+            for (let d = 0; d < 7; d++) {
+                for (let h = 0; h < 24; h++) {
+                    hourTotals[h] += grid[d][h];
+                }
+            }
+            let maxSum = 0, peakStart = 9;
+            for (let h = 0; h < 22; h++) {
+                const sum = hourTotals[h] + hourTotals[h + 1] + hourTotals[h + 2];
+                if (sum > maxSum) { maxSum = sum; peakStart = h; }
+            }
+
+            const uniqueDays = Object.keys(dailyCounts).length || 1;
+
+            res.json({
+                success: true,
+                data: {
+                    heatmap,
+                    peakHours: { start: peakStart, end: peakStart + 3 },
+                    averageDailyActive: Math.round(activities.length / uniqueDays),
+                    totalActions: activities.length
+                }
+            });
+        } catch (error) {
+            logger.error('God activity hours error', { error });
+            res.status(500).json({ success: false, error: 'Failed to fetch activity hours' });
+        }
+    }
+);
+
+// =============================================
+// GET /api/admin/god/facilities — All facilities across all tenants
+// =============================================
+router.get('/facilities',
+    query('page').optional().isInt({ min: 1 }),
+    query('limit').optional().isInt({ min: 1, max: 100 }),
+    query('search').optional().isString(),
+    query('companyId').optional().isUUID(),
+    query('status').optional().isIn(['active', 'inactive']),
+    async (req: Request, res: Response) => {
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+            res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+            return;
+        }
+
+        try {
+            const page = Math.max(1, Math.min(10000, parseInt(req.query.page as string) || 1));
+            const limit = Math.max(1, Math.min(100, parseInt(req.query.limit as string) || 15));
+            const search = (req.query.search as string) || '';
+            const companyId = req.query.companyId as string | undefined;
+            const status = req.query.status as string | undefined;
+
+            const where: any = {};
+
+            if (search) {
+                where.OR = [
+                    { name: { contains: search, mode: 'insensitive' } },
+                    { identifier: { contains: search, mode: 'insensitive' } },
+                ];
+            }
+
+            if (companyId) {
+                where.companyId = companyId;
+            }
+
+            if (status === 'active') {
+                where.isActive = true;
+                where.deletedAt = null;
+            } else if (status === 'inactive') {
+                where.OR = [
+                    { isActive: false },
+                    { deletedAt: { not: null } },
+                ];
+            }
+
+            const [facilities, total] = await Promise.all([
+                prisma.facility.findMany({
+                    where,
+                    select: {
+                        id: true,
+                        name: true,
+                        identifier: true,
+                        flag: true,
+                        isActive: true,
+                        deletedAt: true,
+                        createdAt: true,
+                        companyId: true,
+                        company: { select: { id: true, name: true } },
+                        facilityType: { select: { id: true, name: true } },
+                        _count: {
+                            select: {
+                                assignments: true,
+                                workOrders: true,
+                            }
+                        }
+                    },
+                    orderBy: { createdAt: 'desc' },
+                    skip: (page - 1) * limit,
+                    take: limit,
+                }),
+                prisma.facility.count({ where }),
+            ]);
+
+            const data = facilities.map(f => ({
+                id: f.id,
+                name: f.name,
+                identifier: f.identifier,
+                flag: f.flag,
+                isActive: f.isActive,
+                companyId: f.companyId,
+                companyName: f.company?.name ?? 'Unknown',
+                facilityType: f.facilityType?.name ?? null,
+                personnelCount: f._count.assignments,
+                taskCount: f._count.workOrders,
+                createdAt: f.createdAt,
+            }));
+
+            res.json({
+                success: true,
+                data,
+                pagination: {
+                    page,
+                    limit,
+                    total,
+                    totalPages: Math.ceil(total / limit),
+                },
+            });
+        } catch (error) {
+            logger.error('God facilities error', { error });
+            res.status(500).json({ success: false, error: 'Failed to fetch facilities' });
+        }
+    }
+);
 
 export default router;

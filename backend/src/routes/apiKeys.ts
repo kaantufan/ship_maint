@@ -11,14 +11,26 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
+import rateLimit from 'express-rate-limit';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, authorize } from '../middleware/auth';
 import { planService } from '../services/planService';
 import { API_PERMISSIONS } from '../middleware/apiKeyAuth';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
+import { validationResult } from 'express-validator';
+import { validateApiKeyCreate } from '../middleware/validators';
 
 const router = Router();
+
+// Rate limiter for API key management (5 key ops per hour)
+const apiKeyLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many API key operations. Please try again later.' } },
+});
 
 // All routes require authentication + SYSTEM_ADMIN
 router.use(authenticate, authorize(UserRole.SYSTEM_ADMIN));
@@ -77,21 +89,33 @@ router.get('/', async (req: Request, res: Response) => {
  * POST /api-keys — Create a new API key
  * The plain text key is returned ONLY in this response.
  */
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', apiKeyLimiter, ...validateApiKeyCreate, async (req: Request, res: Response) => {
     try {
-        const db = getTenantPrisma(req.user!.companyId);
-        const { name, permissions, expiresAt, rateLimit } = req.body;
-
-        // Validation
-        if (!name || typeof name !== 'string' || name.trim().length === 0) {
-            res.status(400).json({ success: false, error: 'API key name is required' });
+        const errors = validationResult(req);
+        if (!errors.isEmpty()) {
+            res.status(400).json({ success: false, error: errors.array()[0].msg });
             return;
         }
 
-        // Validate permissions
-        const validPerms = permissions && Array.isArray(permissions)
-            ? permissions.filter((p: string) => (API_PERMISSIONS as readonly string[]).includes(p))
-            : [...API_PERMISSIONS]; // Default: all permissions
+        const db = getTenantPrisma(req.user!.companyId);
+        const { name, permissions, expiresAt, rateLimit } = req.body;
+
+        // Validate permissions — reject if any invalid values provided
+        let validPerms: string[];
+        if (permissions && Array.isArray(permissions)) {
+            const invalid = permissions.filter((p: string) => !(API_PERMISSIONS as readonly string[]).includes(p));
+            if (invalid.length > 0) {
+                res.status(400).json({ success: false, error: `Invalid permissions: ${invalid.join(', ')}` });
+                return;
+            }
+            validPerms = permissions.filter((p: string) => (API_PERMISSIONS as readonly string[]).includes(p));
+            if (validPerms.length === 0) {
+                res.status(400).json({ success: false, error: 'At least one valid permission is required' });
+                return;
+            }
+        } else {
+            validPerms = [...API_PERMISSIONS]; // Default: all permissions
+        }
 
         // Limit: max 10 active keys per company
         const activeCount = await db.apiKey.count({
@@ -118,7 +142,7 @@ router.post('/', async (req: Request, res: Response) => {
                 prefix,
                 permissions: validPerms,
                 expiresAt: expiresAt ? new Date(expiresAt) : null,
-                rateLimit: rateLimit && Number(rateLimit) > 0 ? Number(rateLimit) : 1000,
+                rateLimit: rateLimit ? Math.max(1, Math.min(10000, Number(rateLimit) || 1000)) : 1000,
                 companyId: req.user!.companyId,
             },
             select: {

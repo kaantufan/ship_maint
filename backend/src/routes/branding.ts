@@ -14,6 +14,7 @@
  */
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
+import rateLimit from 'express-rate-limit';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, authorize } from '../middleware/auth';
@@ -23,6 +24,15 @@ import logger from '../config/logger';
 
 const router = Router();
 const storageService = getStorageService();
+
+// Rate limiter for branding uploads (10 per 15 minutes)
+const brandingUploadLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many branding upload requests. Please try again later.' } },
+});
 
 // Multer for image uploads (branding assets)
 const upload = multer({
@@ -102,13 +112,13 @@ router.get('/public', async (req: Request, res: Response) => {
         let loginBgSignedUrl = null;
 
         if (company.logoUrl) {
-            try { logoSignedUrl = await storageService.getSignedUrl(company.logoUrl, 7200); } catch {}
+            try { logoSignedUrl = await storageService.getSignedUrl(company.logoUrl, 7200); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
         }
         if (company.faviconUrl) {
-            try { faviconSignedUrl = await storageService.getSignedUrl(company.faviconUrl, 7200); } catch {}
+            try { faviconSignedUrl = await storageService.getSignedUrl(company.faviconUrl, 7200); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
         }
         if (company.loginBgImage) {
-            try { loginBgSignedUrl = await storageService.getSignedUrl(company.loginBgImage, 7200); } catch {}
+            try { loginBgSignedUrl = await storageService.getSignedUrl(company.loginBgImage, 7200); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
         }
 
         res.set('Cache-Control', 'public, max-age=3600').json({
@@ -167,16 +177,16 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         let emailLogoSignedUrl = null;
 
         if (company.logoUrl) {
-            try { logoSignedUrl = await storageService.getSignedUrl(company.logoUrl, 7200); } catch {}
+            try { logoSignedUrl = await storageService.getSignedUrl(company.logoUrl, 7200); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
         }
         if (company.faviconUrl) {
-            try { faviconSignedUrl = await storageService.getSignedUrl(company.faviconUrl, 7200); } catch {}
+            try { faviconSignedUrl = await storageService.getSignedUrl(company.faviconUrl, 7200); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
         }
         if (company.loginBgImage) {
-            try { loginBgSignedUrl = await storageService.getSignedUrl(company.loginBgImage, 7200); } catch {}
+            try { loginBgSignedUrl = await storageService.getSignedUrl(company.loginBgImage, 7200); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
         }
         if (company.emailLogoUrl) {
-            try { emailLogoSignedUrl = await storageService.getSignedUrl(company.emailLogoUrl, 7200); } catch {}
+            try { emailLogoSignedUrl = await storageService.getSignedUrl(company.emailLogoUrl, 7200); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
         }
 
         res.json({
@@ -274,7 +284,7 @@ router.put('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: Requ
  * POST /branding/logo
  * SYSTEM_ADMIN only — upload company logo.
  */
-router.post('/logo', authenticate, authorize(UserRole.SYSTEM_ADMIN), upload.single('file'), async (req: Request, res: Response) => {
+router.post('/logo', brandingUploadLimiter, authenticate, authorize(UserRole.SYSTEM_ADMIN), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const file = req.file;
@@ -285,7 +295,7 @@ router.post('/logo', authenticate, authorize(UserRole.SYSTEM_ADMIN), upload.sing
         // Delete existing logo if any
         const existing = await prisma.company.findUnique({ where: { id: user.companyId }, select: { logoUrl: true } });
         if (existing?.logoUrl) {
-            try { await storageService.delete(existing.logoUrl); } catch {}
+            try { await storageService.delete(existing.logoUrl); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
         }
 
         const key = await storageService.upload(user.companyId, 'branding', `logo${getExtension(file.originalname)}`, file.buffer, file.mimetype);
@@ -309,7 +319,7 @@ router.post('/logo', authenticate, authorize(UserRole.SYSTEM_ADMIN), upload.sing
  * POST /branding/favicon
  * SYSTEM_ADMIN only — upload favicon.
  */
-router.post('/favicon', authenticate, authorize(UserRole.SYSTEM_ADMIN), upload.single('file'), async (req: Request, res: Response) => {
+router.post('/favicon', brandingUploadLimiter, authenticate, authorize(UserRole.SYSTEM_ADMIN), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const file = req.file;
@@ -319,7 +329,7 @@ router.post('/favicon', authenticate, authorize(UserRole.SYSTEM_ADMIN), upload.s
 
         const existing = await prisma.company.findUnique({ where: { id: user.companyId }, select: { faviconUrl: true } });
         if (existing?.faviconUrl) {
-            try { await storageService.delete(existing.faviconUrl); } catch {}
+            try { await storageService.delete(existing.faviconUrl); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
         }
 
         const key = await storageService.upload(user.companyId, 'branding', `favicon${getExtension(file.originalname)}`, file.buffer, file.mimetype);
@@ -341,7 +351,7 @@ router.post('/favicon', authenticate, authorize(UserRole.SYSTEM_ADMIN), upload.s
  * POST /branding/login-bg
  * SYSTEM_ADMIN only — upload login background image.
  */
-router.post('/login-bg', authenticate, authorize(UserRole.SYSTEM_ADMIN), upload.single('file'), async (req: Request, res: Response) => {
+router.post('/login-bg', brandingUploadLimiter, authenticate, authorize(UserRole.SYSTEM_ADMIN), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const file = req.file;
@@ -351,7 +361,7 @@ router.post('/login-bg', authenticate, authorize(UserRole.SYSTEM_ADMIN), upload.
 
         const existing = await prisma.company.findUnique({ where: { id: user.companyId }, select: { loginBgImage: true } });
         if (existing?.loginBgImage) {
-            try { await storageService.delete(existing.loginBgImage); } catch {}
+            try { await storageService.delete(existing.loginBgImage); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
         }
 
         const key = await storageService.upload(user.companyId, 'branding', `login-bg${getExtension(file.originalname)}`, file.buffer, file.mimetype);
@@ -378,7 +388,7 @@ router.delete('/logo', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (re
         const user = req.user!;
         const existing = await prisma.company.findUnique({ where: { id: user.companyId }, select: { logoUrl: true } });
         if (existing?.logoUrl) {
-            try { await storageService.delete(existing.logoUrl); } catch {}
+            await storageService.delete(existing.logoUrl);
         }
         await prisma.company.update({ where: { id: user.companyId }, data: { logoUrl: null } });
         res.json({ success: true, message: 'Logo deleted' });
@@ -404,7 +414,7 @@ router.put('/reset', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req:
         if (existing) {
             const keys = [existing.logoUrl, existing.faviconUrl, existing.loginBgImage, existing.emailLogoUrl].filter(Boolean);
             for (const key of keys) {
-                try { await storageService.delete(key!); } catch {}
+                try { await storageService.delete(key!); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
             }
         }
 

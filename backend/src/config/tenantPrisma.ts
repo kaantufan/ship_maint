@@ -140,15 +140,20 @@ export function getTenantPrisma(companyId: string) {
                     const modelName = model.charAt(0).toLowerCase() + model.slice(1);
                     if (TENANT_SCOPED_MODELS.has(modelName)) {
                         // Verify the record belongs to this tenant BEFORE updating
-                        // by adding companyId to the where clause via a pre-check
+                        // Also prevent updating soft-deleted records
+                        const whereClause: Record<string, unknown> = { companyId };
                         if (args.where && (args.where as any).id) {
-                            const existing = await (prisma as any)[modelName].findFirst({
-                                where: { id: (args.where as any).id, companyId },
-                                select: { id: true }
-                            });
-                            if (!existing) {
-                                throw new Error(`Record not found or access denied for tenant`);
-                            }
+                            whereClause.id = (args.where as any).id;
+                        }
+                        if (SOFT_DELETE_MODELS.has(modelName)) {
+                            whereClause.deletedAt = null;
+                        }
+                        const existing = await (prisma as any)[modelName].findFirst({
+                            where: whereClause,
+                            select: { id: true }
+                        });
+                        if (!existing) {
+                            throw new Error(`Record not found or access denied for tenant`);
                         }
                         const result = await query(args);
                         return result;
@@ -247,14 +252,14 @@ export async function setTenantContext(companyId: string): Promise<void> {
     if (!uuidRegex.test(companyId)) {
         throw new Error('Invalid companyId format for tenant context');
     }
-    await prisma.$executeRawUnsafe(`SELECT set_tenant_context('${companyId}')`);
+    await prisma.$executeRaw`SELECT set_tenant_context(${companyId})`;
 }
 
 /**
  * Execute a callback inside a transaction with RLS tenant context set.
  * Combines Prisma extension scoping (application layer) with
  * PostgreSQL RLS (database layer) for defense-in-depth.
- * 
+ *
  * Usage:
  *   const result = await tenantTransaction(companyId, async (tx) => {
  *     return tx.facility.findMany();
@@ -270,7 +275,7 @@ export async function tenantTransaction<T>(
         if (!uuidRegex.test(companyId)) {
             throw new Error('Invalid companyId format for tenant context');
         }
-        await tx.$executeRawUnsafe(`SELECT set_tenant_context('${companyId}')`);
+        await tx.$executeRaw`SELECT set_tenant_context(${companyId})`;
         return callback(tx);
     });
 }

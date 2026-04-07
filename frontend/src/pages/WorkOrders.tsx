@@ -237,7 +237,7 @@ export default function WorkOrders() {
             if (result.repeatIssueAlert?.hasRepeat) {
                 toast(`Repeat issue: this part had ${result.repeatIssueAlert.count} similar issue(s) in the last 90 days`, { icon: '⚠️', duration: 6000 });
             }
-            queryClient.invalidateQueries({ queryKey: queryKeys.workOrders.all() });
+            queryClient.invalidateQueries({ queryKey: ['workOrders'] });
         } catch (error: any) {
             console.error('Failed to create work order:', error);
             toast.error(error.response?.data?.error || 'Could not create work order');

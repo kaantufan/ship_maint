@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useCallback, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X } from 'lucide-react';
 
@@ -12,20 +13,62 @@ interface ModalProps {
 
 export default function Modal({ isOpen, onClose, title, children, size = 'md' }: ModalProps) {
     const modalRef = useRef<HTMLDivElement>(null);
+    const triggerRef = useRef<HTMLElement | null>(null);
+    const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+
+    // Create portal target on mount
+    useEffect(() => {
+        let el = document.getElementById('modal-portal-root');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'modal-portal-root';
+            document.body.appendChild(el);
+        }
+        setPortalTarget(el);
+    }, []);
+
+    // Focus trap: cycle Tab/Shift+Tab within modal
+    const handleKeyDown = useCallback((e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+            onClose();
+            return;
+        }
+        if (e.key === 'Tab' && modalRef.current) {
+            const focusable = modalRef.current.querySelectorAll<HTMLElement>(
+                'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+            );
+            if (focusable.length === 0) return;
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (e.shiftKey) {
+                if (document.activeElement === first) { e.preventDefault(); last.focus(); }
+            } else {
+                if (document.activeElement === last) { e.preventDefault(); first.focus(); }
+            }
+        }
+    }, [onClose]);
 
     useEffect(() => {
-        const handleEscape = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose();
-        };
         if (isOpen) {
-            document.addEventListener('keydown', handleEscape);
+            triggerRef.current = document.activeElement as HTMLElement;
+            document.addEventListener('keydown', handleKeyDown);
             document.body.style.overflow = 'hidden';
+            // Auto-focus first focusable element
+            requestAnimationFrame(() => {
+                const firstFocusable = modalRef.current?.querySelector<HTMLElement>(
+                    'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+                );
+                firstFocusable?.focus();
+            });
         }
         return () => {
-            document.removeEventListener('keydown', handleEscape);
+            document.removeEventListener('keydown', handleKeyDown);
             document.body.style.overflow = 'unset';
+            if (triggerRef.current && typeof triggerRef.current.focus === 'function') {
+                triggerRef.current.focus();
+            }
         };
-    }, [isOpen, onClose]);
+    }, [isOpen, handleKeyDown]);
 
     const handleBackdropClick = (e: React.MouseEvent) => {
         if (modalRef.current && !modalRef.current.contains(e.target as Node)) {
@@ -33,7 +76,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
         }
     };
 
-    const sizeClasses = {
+    const sizeClasses: Record<string, string> = {
         sm: 'max-w-sm',
         md: 'max-w-md',
         lg: 'max-w-lg',
@@ -41,10 +84,13 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
         '2xl': 'max-w-2xl',
     };
 
-    return (
+    if (!portalTarget) return null;
+
+    return createPortal(
         <AnimatePresence>
             {isOpen && (
                 <motion.div
+                    key="modal-overlay"
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
@@ -57,18 +103,21 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
                     aria-labelledby="modal-title"
                 >
                     <motion.div
+                        key="modal-panel"
                         ref={modalRef}
                         initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: 8 }}
                         transition={{ duration: 0.15, ease: [0.4, 0, 0.2, 1] }}
                         className={`${sizeClasses[size]} w-full glass-modal`}
+                        onClick={(e) => e.stopPropagation()}
                     >
                         {/* Header */}
                         <div className="flex items-center justify-between px-6 py-4 divider">
                             <h2 id="modal-title" className="text-base font-semibold text-n-text">{title}</h2>
                             <button
                                 onClick={onClose}
+                                aria-label="Close dialog"
                                 className="p-1.5 text-n-muted hover:text-n-text hover:bg-n-panel-alt rounded-lg transition-all duration-180"
                             >
                                 <X className="w-4 h-4" />
@@ -82,6 +131,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
                     </motion.div>
                 </motion.div>
             )}
-        </AnimatePresence>
+        </AnimatePresence>,
+        portalTarget
     );
 }
