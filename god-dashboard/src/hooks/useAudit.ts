@@ -14,19 +14,22 @@ export function useActivityLogs(params?: ActivityLogParams) {
   return useQuery<PaginatedResponse<AdminAuditLog>>({
     queryKey: ['audit', 'activity-logs', params],
     queryFn: async () => {
-      const { data } = await api.get('/admin/analytics/activity-logs', { params });
-      // API returns { data: { logs: [...], totalCount } }
-      const inner = data.data ?? {};
-      const logs = inner.logs ?? [];
+      // Map to backend expected params
+      const apiParams = {
+        page: 1,
+        pageSize: params?.limit ?? 50,
+        action: params?.action,
+      };
+      const { data } = await api.get('/admin/audit-logs', { params: apiParams });
+      // API returns { success, data: [...logs], total, page, pageSize, totalPages }
+      const logs = data.data ?? [];
       return {
         data: logs,
         pagination: {
-          page: 1,
-          limit: params?.limit ?? 50,
-          total: inner.totalCount ?? logs.length,
-          totalPages: inner.totalCount && params?.limit
-            ? Math.ceil(inner.totalCount / params.limit)
-            : 1,
+          page: data.page ?? 1,
+          limit: data.pageSize ?? params?.limit ?? 50,
+          total: data.total ?? logs.length,
+          totalPages: data.totalPages ?? 1,
         },
       };
     },

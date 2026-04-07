@@ -19,9 +19,14 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: 'god-auth-storage',
+      partialize: (state) => ({
+        adminUser: state.adminUser,
+        // token is intentionally excluded — kept in memory only
+        // to prevent XSS attacks from stealing admin credentials via localStorage
+      }),
     }
   )
 );
 
-// Derived selector — no separate boolean to get out of sync
+// Derived selector — checks both token (in-memory) and persisted user
 export const selectIsAuthenticated = (s: AuthState) => !!s.token && !!s.adminUser;

@@ -27,7 +27,7 @@ const statusStyles: Record<Status, { dot: string; bg: string; text: string; labe
   approved:  { dot: 'bg-green-600 dark:bg-green-400',     bg: 'bg-green-50 dark:bg-green-950/40',     text: 'text-green-700 dark:text-green-300',     label: 'Approved' },
   rejected:  { dot: 'bg-red-600 dark:bg-red-400',   bg: 'bg-red-50 dark:bg-red-950/40',   text: 'text-red-700 dark:text-red-300',   label: 'Rejected' },
   online:    { dot: 'bg-green-600 dark:bg-green-400',     bg: 'bg-green-50 dark:bg-green-950/40',     text: 'text-green-700 dark:text-green-300',     label: 'Online' },
-  offline:   { dot: 'bg-slate-400 dark:bg-slate-600',  bg: 'bg-slate-100 dark:bg-slate-800', text: 'text-slate-600 dark:text-slate-400',  label: 'Offline' },
+  offline:   { dot: 'bg-gray-400 dark:bg-gray-500',  bg: 'bg-gray-100 dark:bg-gray-800/40', text: 'text-gray-600 dark:text-gray-400',  label: 'Offline' },
   healthy:   { dot: 'bg-green-600 dark:bg-green-400',     bg: 'bg-green-50 dark:bg-green-950/40',     text: 'text-green-700 dark:text-green-300',     label: 'Healthy' },
   attention: { dot: 'bg-yellow-600 dark:bg-yellow-400',   bg: 'bg-yellow-50 dark:bg-yellow-950/40',   text: 'text-yellow-700 dark:text-yellow-300',   label: 'Attention' },
   risk:      { dot: 'bg-red-600 dark:bg-red-400',   bg: 'bg-red-50 dark:bg-red-950/40',   text: 'text-red-700 dark:text-red-300',   label: 'Risk' },

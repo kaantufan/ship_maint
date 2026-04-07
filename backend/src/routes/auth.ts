@@ -667,6 +667,21 @@ router.post('/change-password',
 );
 
 // ============================================
+// VERIFY EMAIL (GET) — Redirect to frontend SPA for token handling
+// If a user clicks the email link and it hits the API instead of frontend,
+// redirect them to the correct frontend URL
+// ============================================
+router.get('/verify-email', (req: Request, res: Response) => {
+    const token = req.query.token as string;
+    const frontendUrl = process.env.APP_URL || 'http://localhost:5173';
+    if (token) {
+        res.redirect(`${frontendUrl}/verify-email?token=${token}`);
+    } else {
+        res.redirect(`${frontendUrl}/login`);
+    }
+});
+
+// ============================================
 // VERIFY EMAIL — verifies token, generates password, emails credentials, sets APPROVED status
 // ============================================
 router.post('/verify-email',

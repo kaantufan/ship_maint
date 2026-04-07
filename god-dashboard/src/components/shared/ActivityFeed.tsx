@@ -36,7 +36,7 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({ items, className }) 
         const Icon = item.icon;
 
         return (
-          <div key={item.id} className="flex gap-3 py-2.5 border-b border-slate-200/30 dark:border-slate-700/30 last:border-b-0">
+          <div key={item.id} className="flex gap-3 py-2.5 border-b border-[color:var(--cm-outline-variant)]/30 last:border-b-0">
             {/* Icon */}
             <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-teal-100 to-teal-50 dark:from-teal-900/40 dark:to-teal-800/20 flex items-center justify-center flex-shrink-0">
               <Icon className="w-4 h-4 text-teal-600 dark:text-teal-400" />
@@ -44,21 +44,21 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({ items, className }) 
 
             {/* Content */}
             <div className="min-w-0 flex-1">
-              <p className="text-sm text-slate-900 dark:text-slate-100 leading-snug">
+              <p className="text-sm text-[color:var(--cm-on-surface)] leading-snug">
                 {item.description}
               </p>
               <div className="flex items-center gap-2 mt-1">
-                <span className="text-xs text-slate-500 dark:text-slate-400">{relativeTime(item.timestamp)}</span>
+                <span className="text-xs text-[color:var(--cm-on-surface-variant)]">{relativeTime(item.timestamp)}</span>
                 {item.user && (
                   <>
-                    <span className="text-xs text-slate-400 dark:text-slate-600 opacity-50">|</span>
-                    <span className="text-xs text-slate-600 dark:text-slate-400">{item.user}</span>
+                    <span className="text-xs text-[color:var(--cm-on-surface-variant)] opacity-40">|</span>
+                    <span className="text-xs text-[color:var(--cm-on-surface-variant)]">{item.user}</span>
                   </>
                 )}
                 {item.company && (
                   <>
-                    <span className="text-xs text-slate-400 dark:text-slate-600 opacity-50">|</span>
-                    <span className="text-xs text-slate-600 dark:text-slate-400">{item.company}</span>
+                    <span className="text-xs text-[color:var(--cm-on-surface-variant)] opacity-40">|</span>
+                    <span className="text-xs text-[color:var(--cm-on-surface-variant)]">{item.company}</span>
                   </>
                 )}
               </div>

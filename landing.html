@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Neryth — Maritime Maintenance Intelligence</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Space+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --n-bg: #050a12;
+      --n-text: #f0f0f0;
+      --n-accent: #00d4ff;
+      --n-accent-warm: #ff6b35;
+      --n-text-dim: #4a5568;
+      --n-surface-light: rgba(255, 255, 255, 0.03);
+      --n-surface-mid: rgba(255, 255, 255, 0.06);
+      --n-border: rgba(255, 255, 255, 0.08);
+      --n-spacing-xs: 0.5rem;
+      --n-spacing-sm: 1rem;
+      --n-spacing-md: 2rem;
+      --n-spacing-lg: 4rem;
+      --n-spacing-xl: 6rem;
+      --n-spacing-2xl: 8rem;
+      --n-ease-smooth: cubic-bezier(0.34, 1.56, 0.64, 1);
+      --n-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 80px; }
+    body { font-family: "Inter", sans-serif; background-color: var(--n-bg); color: var(--n-text); line-height: 1.6; overflow-x: hidden; position: relative; }
+
+    body::before {
+      content: "";
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 400 400' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='9' numOctaves='4' result='noise' /%3E%3C/filter%3E%3Crect width='400' height='400' fill='%23050a12' filter='url(%23noiseFilter)' opacity='1'/%3E%3C/svg%3E");
+      background-repeat: repeat;
+      pointer-events: none;
+      opacity: 0.04;
+      z-index: 1;
+      mix-blend-mode: overlay;
+      animation: grain-drift 8s linear infinite;
+    }
+
+    @keyframes grain-drift { 0% { transform: translate(0, 0); } 100% { transform: translate(40px, 60px); } }
+
+    h1, h2, h3, h4, h5, h6 { font-family: "Space Grotesk", sans-serif; font-weight: 700; letter-spacing: 0.05em; line-height: 1.1; }
+    h1 { font-size: clamp(3.5rem, 12vw, 15rem); letter-spacing: 0.08em; text-transform: uppercase; }
+    h2 { font-size: clamp(2rem, 5vw, 4rem); letter-spacing: 0.06em; text-transform: uppercase; }
+    h3 { font-size: clamp(1.5rem, 3vw, 2.5rem); }
+    p { font-weight: 400; letter-spacing: 0.01em; }
+
+    .container { max-width: 1400px; margin: 0 auto; padding: 0 var(--n-spacing-lg); }
+    @media (max-width: 768px) { .container { padding: 0 var(--n-spacing-md); } }
+
+    .section-label { font-family: "Space Grotesk", sans-serif; font-size: 0.75rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--n-text-dim); font-weight: 600; margin-bottom: var(--n-spacing-lg); }
+    .section-label .accent { color: var(--n-accent); }
+
+    .button {
+      display: inline-flex; align-items: center; justify-content: center; padding: 0.875rem 2rem; font-family: "Inter", sans-serif; font-size: 0.95rem; font-weight: 600;
+      letter-spacing: 0.02em; text-transform: uppercase; border: 1px solid var(--n-accent); background: transparent; color: var(--n-accent); cursor: pointer;
+      transition: all 0.3s var(--n-ease-in-out); text-decoration: none; position: relative; overflow: hidden;
+    }
+    .button::before { content: ""; position: absolute; top: 0; left: -100%; width: 100%; height: 100%; background: var(--n-accent); z-index: -1; transition: left 0.3s var(--n-ease-in-out); }
+    .button:hover { color: var(--n-bg); border-color: var(--n-accent); }
+    .button:hover::before { left: 0; }
+    .button.filled { background: var(--n-accent); color: var(--n-bg); border-color: var(--n-accent); }
+    .button.filled:hover { background: #00b0cc; border-color: #00b0cc; }
+
+    .preloader {
+      position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: var(--n-bg); display: flex; align-items: center; justify-content: center;
+      z-index: 9999; opacity: 1; visibility: visible; transition: opacity 0.8s var(--n-ease-in-out), visibility 0.8s var(--n-ease-in-out);
+    }
+    .preloader.hidden { opacity: 0; visibility: hidden; }
+    .preloader-content { text-align: center; }
+    .preloader-logo { font-family: "Space Grotesk", sans-serif; font-size: 2.5rem; font-weight: 700; letter-spacing: 0.1em; color: var(--n-accent); margin-bottom: 1rem; text-transform: uppercase; }
+    .preloader-bar { width: 200px; height: 2px; background: var(--n-surface-mid); border-radius: 2px; overflow: hidden; margin: 0 auto; }
+    .preloader-bar::after { content: ""; display: block; width: 50%; height: 100%; background: linear-gradient(90deg, transparent, var(--n-accent), transparent); animation: preloader-slide 1.5s infinite; }
+    @keyframes preloader-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+
+    nav {
+      position: fixed; top: 0; left: 0; width: 100%; height: 80px; background: rgba(5, 10, 18, 0.8); backdrop-filter: blur(10px); border-bottom: 1px solid var(--n-border);
+      display: flex; align-items: center; justify-content: space-between; z-index: 1000; padding: 0 var(--n-spacing-lg);
+    }
+    .nav-logo { font-family: "Space Grotesk", sans-serif; font-size: 1.25rem; font-weight: 700; letter-spacing: 0.1em; color: var(--n-accent); text-transform: uppercase; text-decoration: none; }
+    .nav-links { display: flex; gap: 3rem; list-style: none; }
+    .nav-links a { color: var(--n-text); text-decoration: none; font-size: 0.9rem; font-weight: 500; letter-spacing: 0.02em; transition: color 0.3s var(--n-ease-in-out); text-transform: capitalize; }
+    .nav-links a:hover { color: var(--n-accent); }
+    @media (max-width: 768px) { nav { padding: 0 var(--n-spacing-md); } .nav-links { display: none; } }
+
+    .scroll-dots {
+      position: fixed; right: var(--n-spacing-lg); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 2rem; z-index: 500;
+    }
+    @media (max-width: 768px) { .scroll-dots { right: var(--n-spacing-sm); gap: 1.5rem; } }
+    .scroll-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--n-text-dim); cursor: pointer; transition: all 0.3s var(--n-ease-in-out); position: relative; }
+    .scroll-dot:hover { background: var(--n-accent); transform: scale(1.3); }
+    .scroll-dot.active { width: 12px; height: 12px; background: var(--n-accent); box-shadow: 0 0 20px rgba(0, 212, 255, 0.5); }
+
+    section { min-height: 100vh; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; padding: var(--n-spacing-xl) 0; }
+    section::before { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
+    section > * { position: relative; z-index: 2; }
+
+    #hero { background: linear-gradient(135deg, rgba(5, 10, 18, 0.85) 0%, rgba(0, 212, 255, 0.05) 100%); position: relative; }
+    #hero::after { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-image: url('https://images.unsplash.com/photo-1524522173746-f628baad3644?w=1920&q=80'); background-size: cover; background-position: center; opacity: 0.15; z-index: 0; }
+
+    .hero-content { width: 100%; position: relative; z-index: 2; }
+    .hero-label { font-family: "Space Grotesk", sans-serif; font-size: 0.75rem; letter-spacing: 0.2em; text-transform: uppercase; color: var(--n-accent); font-weight: 600; margin-bottom: var(--n-spacing-lg); opacity: 0; animation: fadeInUp 0.8s var(--n-ease-smooth) 0.2s forwards; }
+    .hero-title { font-size: clamp(5rem, 14vw, 16rem); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: var(--n-spacing-md); line-height: 0.95; background: linear-gradient(135deg, var(--n-text) 0%, var(--n-accent) 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; display: inline-block; opacity: 0; animation: fadeInUp 1s var(--n-ease-smooth) 0.4s forwards; }
+    .hero-subtitle { font-size: clamp(1rem, 2vw, 1.5rem); color: var(--n-text-dim); max-width: 600px; font-weight: 300; letter-spacing: 0.03em; margin-bottom: var(--n-spacing-xl); opacity: 0; animation: fadeInUp 1s var(--n-ease-smooth) 0.6s forwards; }
+    .hero-cta { display: flex; gap: var(--n-spacing-md); flex-wrap: wrap; opacity: 0; animation: fadeInUp 1s var(--n-ease-smooth) 0.8s forwards; }
+    .scroll-indicator { position: absolute; bottom: 3rem; left: 50%; transform: translateX(-50%); opacity: 0; animation: fadeInUp 1s var(--n-ease-smooth) 1s forwards; }
+    .scroll-indicator-line { width: 1px; height: 40px; background: linear-gradient(180deg, var(--n-accent), transparent); margin: 0 auto; animation: scroll-pulse 2s ease-in-out infinite; }
+    @keyframes scroll-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+    .scroll-indicator-text { font-family: "Space Grotesk", sans-serif; font-size: 0.7rem; letter-spacing: 0.15em; text-transform: uppercase; color: var(--n-accent); text-align: center; margin-top: 0.5rem; }
+    @keyframes fadeInUp { from { opacity: 0; transform: translateY(30px); } to { opacity: 1; transform: translateY(0); } }
+
+    #problem { background: linear-gradient(135deg, rgba(5, 10, 18, 0.9) 0%, rgba(255, 107, 53, 0.05) 100%); }
+    #problem::after { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-image: url('https://images.unsplash.com/photo-1558618666-fcd25c85f82e?w=1920&q=80'); background-size: cover; background-position: center; opacity: 0.1; z-index: 0; }
+    .problem-content { display: grid; grid-template-columns: 1fr 1fr; gap: var(--n-spacing-2xl); align-items: center; width: 100%; }
+    @media (max-width: 968px) { .problem-content { grid-template-columns: 1fr; } }
+    .problem-text h2 { margin-bottom: var(--n-spacing-lg); color: var(--n-text); }
+    .problem-text p { font-size: 1.1rem; color: var(--n-text-dim); margin-bottom: var(--n-spacing-md); line-height: 1.8; }
+    .problem-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--n-spacing-lg); margin-top: var(--n-spacing-2xl); }
+    .stat-card { padding: var(--n-spacing-lg); background: var(--n-surface-light); border: 1px solid var(--n-border); border-radius: 12px; backdrop-filter: blur(10px); transition: all 0.3s var(--n-ease-in-out); }
+    .stat-card:hover { background: var(--n-surface-mid); border-color: var(--n-accent); transform: translateY(-5px); }
+    .stat-value { font-family: "Space Grotesk", sans-serif; font-size: 2rem; font-weight: 700; color: var(--n-accent); margin-bottom: var(--n-spacing-sm); }
+    .stat-label { font-size: 0.85rem; color: var(--n-text-dim); text-transform: uppercase; letter-spacing: 0.05em; }
+    .problem-visual { aspect-ratio: 1; background: linear-gradient(135deg, var(--n-surface-mid) 0%, var(--n-surface-light) 100%); border-radius: 20px; border: 1px solid var(--n-border); display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; }
+    .problem-visual::before { content: ""; position: absolute; top: -50%; right: -50%; width: 200%; height: 200%; background: radial-gradient(circle, rgba(0, 212, 255, 0.1) 0%, transparent 70%); animation: float 8s ease-in-out infinite; }
+    @keyframes float { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(50px, 50px); } }
+    .visual-icon { font-size: 6rem; opacity: 0.2; position: relative; z-index: 1; }
+
+    #features { background: linear-gradient(135deg, rgba(5, 10, 18, 0.95) 0%, rgba(0, 212, 255, 0.03) 100%); }
+    .features-header { text-align: center; margin-bottom: var(--n-spacing-2xl); max-width: 800px; margin-left: auto; margin-right: auto; }
+    .features-header h2 { margin-bottom: var(--n-spacing-lg); }
+    .features-header p { font-size: 1.1rem; color: var(--n-text-dim); }
+    .features-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--n-spacing-xl); width: 100%; }
+    .feature-card { padding: var(--n-spacing-xl); background: var(--n-surface-light); border: 1px solid var(--n-border); border-radius: 16px; backdrop-filter: blur(20px); transition: all 0.4s var(--n-ease-smooth); cursor: pointer; position: relative; overflow: hidden; }
+    .feature-card::before { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: linear-gradient(135deg, rgba(0, 212, 255, 0.1) 0%, transparent 100%); opacity: 0; transition: opacity 0.4s var(--n-ease-in-out); pointer-events: none; }
+    .feature-card:hover { background: var(--n-surface-mid); border-color: var(--n-accent); transform: translateY(-10px); box-shadow: 0 20px 40px rgba(0, 212, 255, 0.1); }
+    .feature-card:hover::before { opacity: 1; }
+    .feature-icon { width: 60px; height: 60px; background: linear-gradient(135deg, var(--n-accent) 0%, rgba(0, 212, 255, 0.6) 100%); border-radius: 12px; display: flex; align-items: center; justify-content: center; margin-bottom: var(--n-spacing-lg); font-size: 1.8rem; }
+    .feature-card h3 { margin-bottom: var(--n-spacing-md); font-size: 1.4rem; }
+    .feature-card p { color: var(--n-text-dim); line-height: 1.8; }
+
+    #stats { background: linear-gradient(90deg, rgba(5, 10, 18, 0.95) 0%, rgba(255, 107, 53, 0.08) 100%); padding: var(--n-spacing-2xl) 0; }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: var(--n-spacing-2xl); width: 100%; }
+    .stats-item { text-align: center; padding: var(--n-spacing-lg); }
+    .stats-number { font-family: "Space Grotesk", sans-serif; font-size: clamp(2.5rem, 8vw, 5rem); font-weight: 700; color: var(--n-accent); margin-bottom: var(--n-spacing-md); line-height: 1; }
+    .stats-label { font-size: 1rem; color: var(--n-text-dim); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 500; }
+
+    #platform { background: linear-gradient(135deg, rgba(5, 10, 18, 0.95) 0%, rgba(0, 212, 255, 0.03) 100%); }
+    .platform-content { display: grid; grid-template-columns: 1fr 1fr; gap: var(--n-spacing-2xl); align-items: center; width: 100%; }
+    @media (max-width: 968px) { .platform-content { grid-template-columns: 1fr; } }
+    .platform-text h2 { margin-bottom: var(--n-spacing-lg); }
+    .platform-text p { font-size: 1.1rem; color: var(--n-text-dim); margin-bottom: var(--n-spacing-md); line-height: 1.8; }
+    .platform-features { display: flex; flex-direction: column; gap: var(--n-spacing-md); margin-top: var(--n-spacing-xl); }
+    .platform-feature { display: flex; gap: var(--n-spacing-md); align-items: flex-start; }
+    .platform-feature-icon { width: 40px; height: 40px; background: var(--n-surface-mid); border-radius: 8px; display: flex; align-items: center; justify-content: center; color: var(--n-accent); flex-shrink: 0; margin-top: 2px; }
+    .platform-feature-text h4 { font-family: "Space Grotesk", sans-serif; font-size: 1rem; font-weight: 600; margin-bottom: 0.5rem; }
+    .platform-feature-text p { font-size: 0.95rem; color: var(--n-text-dim); margin-bottom: 0; }
+    .platform-visual { aspect-ratio: 1; background: linear-gradient(135deg, var(--n-surface-light) 0%, var(--n-surface-mid) 100%); border: 1px solid var(--n-border); border-radius: 20px; position: relative; overflow: hidden; backdrop-filter: blur(20px); }
+    .platform-visual::before { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-image: radial-gradient(circle at 20% 50%, rgba(0, 212, 255, 0.1) 0%, transparent 50%), radial-gradient(circle at 80% 80%, rgba(255, 107, 53, 0.05) 0%, transparent 50%); pointer-events: none; }
+    .platform-grid { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-image: linear-gradient(0deg, transparent 24%, rgba(0, 212, 255, 0.05) 25%, rgba(0, 212, 255, 0.05) 26%, transparent 27%, transparent 74%, rgba(0, 212, 255, 0.05) 75%, rgba(0, 212, 255, 0.05) 76%, transparent 77%, transparent), linear-gradient(90deg, transparent 24%, rgba(0, 212, 255, 0.05) 25%, rgba(0, 212, 255, 0.05) 26%, transparent 27%, transparent 74%, rgba(0, 212, 255, 0.05) 75%, rgba(0, 212, 255, 0.05) 76%, transparent 77%, transparent); background-size: 60px 60px; z-index: 1; }
+    .platform-content-inner { position: relative; z-index: 2; padding: var(--n-spacing-xl); display: flex; flex-direction: column; gap: var(--n-spacing-lg); height: 100%; justify-content: space-between; }
+    .platform-header { display: flex; justify-content: space-between; align-items: center; padding-bottom: var(--n-spacing-lg); border-bottom: 1px solid rgba(0, 212, 255, 0.1); }
+    .platform-title { font-family: "Space Grotesk", sans-serif; font-size: 0.9rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--n-accent); }
+    .platform-dots { display: flex; gap: 0.5rem; }
+    .platform-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--n-surface-mid); }
+    .platform-dot.active { background: var(--n-accent); width: 24px; border-radius: 4px; }
+    .platform-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--n-spacing-md); }
+    .platform-stat { padding: var(--n-spacing-md); background: rgba(0, 212, 255, 0.05); border: 1px solid rgba(0, 212, 255, 0.1); border-radius: 8px; }
+    .platform-stat-value { font-family: "Space Grotesk", sans-serif; font-size: 1.8rem; font-weight: 700; color: var(--n-accent); line-height: 1; margin-bottom: 0.5rem; }
+    .platform-stat-label { font-size: 0.8rem; color: var(--n-text-dim); text-transform: uppercase; letter-spacing: 0.05em; }
+
+    #pricing { background: linear-gradient(135deg, rgba(5, 10, 18, 0.95) 0%, rgba(255, 107, 53, 0.05) 100%); }
+    .pricing-header { text-align: center; margin-bottom: var(--n-spacing-2xl); max-width: 800px; margin-left: auto; margin-right: auto; }
+    .pricing-header h2 { margin-bottom: var(--n-spacing-lg); }
+    .pricing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--n-spacing-xl); width: 100%; }
+    .pricing-card { padding: var(--n-spacing-xl); background: var(--n-surface-light); border: 1px solid var(--n-border); border-radius: 16px; backdrop-filter: blur(20px); position: relative; overflow: hidden; transition: all 0.4s var(--n-ease-smooth); display: flex; flex-direction: column; }
+    .pricing-card.featured { border-color: var(--n-accent); background: var(--n-surface-mid); transform: scale(1.05); }
+    @media (max-width: 968px) { .pricing-card.featured { transform: scale(1); } }
+    .pricing-card:hover { border-color: var(--n-accent); transform: translateY(-10px); }
+    .pricing-card.featured:hover { transform: scale(1.07) translateY(-10px); }
+    .pricing-badge { position: absolute; top: var(--n-spacing-lg); right: var(--n-spacing-lg); background: var(--n-accent); color: var(--n-bg); padding: 0.5rem 1rem; border-radius: 20px; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+    .pricing-name { font-family: "Space Grotesk", sans-serif; font-size: 1.4rem; font-weight: 700; margin-bottom: var(--n-spacing-md); margin-top: var(--n-spacing-md); }
+    .pricing-price { font-family: "Space Grotesk", sans-serif; font-size: 3rem; font-weight: 700; color: var(--n-accent); margin-bottom: 0.5rem; line-height: 1; }
+    .pricing-period { font-size: 0.9rem; color: var(--n-text-dim); margin-bottom: var(--n-spacing-lg); }
+    .pricing-description { font-size: 0.95rem; color: var(--n-text-dim); margin-bottom: var(--n-spacing-xl); flex-grow: 1; }
+    .pricing-features { display: flex; flex-direction: column; gap: var(--n-spacing-md); margin-bottom: var(--n-spacing-xl); }
+    .pricing-feature { display: flex; align-items: center; gap: var(--n-spacing-sm); font-size: 0.95rem; color: var(--n-text-dim); }
+    .pricing-feature::before { content: "✓"; color: var(--n-accent); font-weight: 700; flex-shrink: 0; }
+    .pricing-card .button { width: 100%; justify-content: center; }
+
+    #cta { background: linear-gradient(135deg, rgba(0, 212, 255, 0.08) 0%, rgba(255, 107, 53, 0.08) 100%); text-align: center; }
+    .cta-content { max-width: 800px; margin: 0 auto; }
+    .cta-content h2 { margin-bottom: var(--n-spacing-xl); max-width: 800px; }
+    .cta-content p { font-size: 1.2rem; color: var(--n-text-dim); margin-bottom: var(--n-spacing-2xl); line-height: 1.8; }
+    .cta-buttons { display: flex; gap: var(--n-spacing-lg); justify-content: center; flex-wrap: wrap; }
+
+    footer { background: rgba(5, 10, 18, 0.6); border-top: 1px solid var(--n-border); padding: var(--n-spacing-2xl) 0; font-size: 0.9rem; color: var(--n-text-dim); }
+    .footer-content { max-width: 1400px; margin: 0 auto; padding: 0 var(--n-spacing-lg); display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: var(--n-spacing-2xl); margin-bottom: var(--n-spacing-2xl); }
+    .footer-section h4 { font-family: "Space Grotesk", sans-serif; font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--n-text); margin-bottom: var(--n-spacing-lg); font-weight: 600; }
+    .footer-section ul { list-style: none; display: flex; flex-direction: column; gap: var(--n-spacing-sm); }
+    .footer-section a { color: var(--n-text-dim); text-decoration: none; transition: color 0.3s var(--n-ease-in-out); }
+    .footer-section a:hover { color: var(--n-accent); }
+    .footer-bottom { max-width: 1400px; margin: 0 auto; padding: var(--n-spacing-lg); padding-top: var(--n-spacing-2xl); border-top: 1px solid var(--n-border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--n-spacing-lg); }
+    .footer-brand { font-family: "Space Grotesk", sans-serif; font-size: 1.1rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--n-accent); }
+    .footer-socials { display: flex; gap: var(--n-spacing-lg); }
+    .footer-social-link { width: 40px; height: 40px; border-radius: 50%; background: var(--n-surface-light); border: 1px solid var(--n-border); display: flex; align-items: center; justify-content: center; color: var(--n-text); transition: all 0.3s var(--n-ease-in-out); text-decoration: none; }
+    .footer-social-link:hover { background: var(--n-accent); color: var(--n-bg); border-color: var(--n-accent); }
+
+    @media (max-width: 768px) {
+      h1 { font-size: clamp(2.5rem, 10vw, 6rem); }
+      h2 { font-size: clamp(1.5rem, 4vw, 3rem); }
+      section { padding: var(--n-spacing-xl) 0; }
+      .container { padding: 0 var(--n-spacing-md); }
+      .footer-content { grid-template-columns: 1fr; }
+      .footer-bottom { flex-direction: column; text-align: center; }
+      .stats-grid { grid-template-columns: repeat(2, 1fr); }
+      .pricing-card.featured { transform: scale(1); }
+      .cta-buttons { flex-direction: column; }
+      .cta-buttons .button { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="preloader" id="preloader">
+    <div class="preloader-content">
+      <div class="preloader-logo">Neryth</div>
+      <div class="preloader-bar"></div>
+    </div>
+  </div>
+
+  <nav>
+    <div class="nav-logo">Neryth</div>
+    <ul class="nav-links">
+      <li><a href="#problem">Problem</a></li>
+      <li><a href="#features">Features</a></li>
+      <li><a href="#platform">Platform</a></li>
+      <li><a href="#pricing">Pricing</a></li>
+      <li><a href="#cta">Contact</a></li>
+    </ul>
+  </nav>
+
+  <div class="scroll-dots">
+    <div class="scroll-dot active" data-target="hero"></div>
+    <div class="scroll-dot" data-target="problem"></div>
+    <div class="scroll-dot" data-target="features"></div>
+    <div class="scroll-dot" data-target="platform"></div>
+    <div class="scroll-dot" data-target="pricing"></div>
+    <div class="scroll-dot" data-target="cta"></div>
+  </div>
+
+  <section id="hero">
+    <div class="container">
+      <div class="hero-content">
+        <div class="section-label">01 // <span class="accent">MARITIME MAINTENANCE PLATFORM</span></div>
+        <h1 class="hero-title">NERYTH</h1>
+        <p class="hero-subtitle">Predictive intelligence for the world's fleet. Transform maintenance from reactive to intelligent.</p>
+        <div class="hero-cta">
+          <a href="#cta" class="button filled">Start Free Trial</a>
+          <a href="#features" class="button">Learn More</a>
+        </div>
+      </div>
+      <div class="scroll-indicator">
+        <div class="scroll-indicator-line"></div>
+        <div class="scroll-indicator-text">Scroll</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="problem">
+    <div class="container">
+      <div class="section-label">02 // <span class="accent">THE CHALLENGE</span></div>
+      <div class="problem-content">
+        <div class="problem-text">
+          <h2>Legacy Systems Are Sinking Your Fleet</h2>
+          <p>Maritime operators face an impossible choice: reactive maintenance that breaks vessels mid-voyage, or preventive schedules that waste millions in unnecessary repairs. The result is unplanned downtime, catastrophic costs, and operational chaos.</p>
+          <p>Traditional systems lack real-time visibility into vessel health. They cannot predict failures before they happen. They cannot optimize maintenance windows. They cannot transform operations.</p>
+          <div class="problem-stats">
+            <div class="stat-card">
+              <div class="stat-value">73%</div>
+              <div class="stat-label">Unplanned Downtime</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-value">$4.2M</div>
+              <div class="stat-label">Annual Loss Per Vessel</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-value">340hrs</div>
+              <div class="stat-label">Wasted Monthly</div>
+            </div>
+          </div>
+        </div>
+        <div class="problem-visual"><div class="visual-icon">⚓</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="container">
+      <div class="section-label">03 // <span class="accent">CAPABILITIES</span></div>
+      <div class="features-header">
+        <h2>Built for the Ocean</h2>
+        <p>Everything you need to transform maritime maintenance into a competitive advantage.</p>
+      </div>
+      <div class="features-grid">
+        <div class="feature-card"><div class="feature-icon">📊</div><h3>Real-Time Monitoring</h3><p>Live sensor feeds from every vessel. Complete visibility into engine performance, fuel consumption, and system health across your entire fleet.</p></div>
+        <div class="feature-card"><div class="feature-icon">🔮</div><h3>Predictive Analytics</h3><p>AI-powered failure prediction. Know which systems will fail before they do. Plan maintenance during optimal windows with zero surprises.</p></div>
+        <div class="feature-card"><div class="feature-icon">🗺️</div><h3>Fleet Dashboard</h3><p>Unified command center for all vessels. Route optimization, crew coordination, and maintenance scheduling in one intelligent interface.</p></div>
+        <div class="feature-card"><div class="feature-icon">✅</div><h3>Compliance Tracking</h3><p>Automated regulatory compliance. Stay ahead of SOLAS, MARPOL, and international maritime standards without manual audits.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="stats">
+    <div class="container">
+      <div class="section-label">IMPACT <span class="accent">AT SCALE</span></div>
+      <div class="stats-grid">
+        <div class="stats-item"><div class="stats-number">2400</div><div class="stats-label">Vessels Monitored</div></div>
+        <div class="stats-item"><div class="stats-number">99</div><div class="stats-label">% Platform Uptime</div></div>
+        <div class="stats-item"><div class="stats-number">40</div><div class="stats-label">% Cost Reduction</div></div>
+        <div class="stats-item"><div class="stats-number">150</div><div class="stats-label">Global Ports</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="platform">
+    <div class="container">
+      <div class="section-label">04 // <span class="accent">THE PLATFORM</span></div>
+      <div class="platform-content">
+        <div class="platform-text">
+          <h2>Enterprise Intelligence, Maritime Precision</h2>
+          <p>Neryth's platform integrates sensor data, predictive models, and operational intelligence into a single unified system. Your fleet becomes smarter with every hour of operation.</p>
+          <div class="platform-features">
+            <div class="platform-feature"><div class="platform-feature-icon">⚡</div><div class="platform-feature-text"><h4>Real-Time Data Ingestion</h4><p>Millions of data points per second from all vessel systems</p></div></div>
+            <div class="platform-feature"><div class="platform-feature-icon">🔐</div><div class="platform-feature-text"><h4>Military-Grade Security</h4><p>End-to-end encryption, zero-trust architecture, ISO 27001 certified</p></div></div>
+            <div class="platform-feature"><div class="platform-feature-icon">🌐</div><div class="platform-feature-text"><h4>Global Connectivity</h4><p>Satellite and terrestrial integration for uninterrupted intelligence</p></div></div>
+            <div class="platform-feature"><div class="platform-feature-icon">📈</div><div class="platform-feature-text"><h4>Custom Analytics</h4><p>Build your own predictive models and operational dashboards</p></div></div>
+          </div>
+        </div>
+        <div class="platform-visual">
+          <div class="platform-grid"></div>
+          <div class="platform-content-inner">
+            <div class="platform-header">
+              <div class="platform-title">Dashboard Preview</div>
+              <div class="platform-dots"><div class="platform-dot active"></div><div class="platform-dot"></div><div class="platform-dot"></div></div>
+            </div>
+            <div class="platform-stats">
+              <div class="platform-stat"><div class="platform-stat-value">94.2%</div><div class="platform-stat-label">Engine Health</div></div>
+              <div class="platform-stat"><div class="platform-stat-value">127</div><div class="platform-stat-label">Days MTL</div></div>
+              <div class="platform-stat"><div class="platform-stat-value">8.3L</div><div class="platform-stat-label">Fuel/Day</div></div>
+              <div class="platform-stat"><div class="platform-stat-value">10.2k</div><div class="platform-stat-label">KWH</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="pricing">
+    <div class="container">
+      <div class="section-label">05 // <span class="accent">PRICING</span></div>
+      <div class="pricing-header">
+        <h2>Simple, Transparent Pricing</h2>
+        <p>Choose the plan that fits your fleet size and operational needs.</p>
+      </div>
+      <div class="pricing-grid">
+        <div class="pricing-card"><div class="pricing-name">Starter</div><div class="pricing-price">$999</div><div class="pricing-period">per vessel / month</div><p class="pricing-description">Perfect for small fleets and independent operators just beginning their transformation.</p><div class="pricing-features"><div class="pricing-feature">Up to 5 vessels</div><div class="pricing-feature">Real-time monitoring</div><div class="pricing-feature">Basic analytics</div><div class="pricing-feature">Email support</div></div><a href="#cta" class="button">Get Started</a></div>
+        <div class="pricing-card featured"><div class="pricing-badge">Most Popular</div><div class="pricing-name">Professional</div><div class="pricing-price">$2,499</div><div class="pricing-period">per vessel / month</div><p class="pricing-description">Built for fleets that demand advanced intelligence and operational excellence.</p><div class="pricing-features"><div class="pricing-feature">Up to 50 vessels</div><div class="pricing-feature">Predictive maintenance</div><div class="pricing-feature">Advanced analytics</div><div class="pricing-feature">Priority support 24/7</div><div class="pricing-feature">Custom integrations</div></div><a href="#cta" class="button filled">Start Free Trial</a></div>
+        <div class="pricing-card"><div class="pricing-name">Enterprise</div><div class="pricing-price">Custom</div><div class="pricing-period">contact sales</div><p class="pricing-description">For global operators who need uncompromising power, scale, and dedicated support.</p><div class="pricing-features"><div class="pricing-feature">Unlimited vessels</div><div class="pricing-feature">Full AI suite</div><div class="pricing-feature">Dedicated infrastructure</div><div class="pricing-feature">Private SLA guarantee</div><div class="pricing-feature">On-site deployment</div></div><a href="#cta" class="button">Contact Sales</a></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="cta">
+    <div class="container">
+      <div class="cta-content">
+        <h2>Ready to Transform Your Fleet?</h2>
+        <p>Join the maritime industry's leading operators who have already reduced maintenance costs by 40% and eliminated unplanned downtime with Neryth.</p>
+        <div class="cta-buttons">
+          <a href="https://app.neryth.io/signup" class="button filled" target="_blank">Start Free Trial</a>
+          <a href="https://calendly.com/neryth" class="button" target="_blank">Schedule Demo</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="footer-content">
+      <div class="footer-section"><h4>Product</h4><ul><li><a href="#features">Features</a></li><li><a href="#pricing">Pricing</a></li><li><a href="#">Documentation</a></li><li><a href="#">API</a></li></ul></div>
+      <div class="footer-section"><h4>Company</h4><ul><li><a href="#">About</a></li><li><a href="#">Blog</a></li><li><a href="#">Careers</a></li><li><a href="#">Contact</a></li></ul></div>
+      <div class="footer-section"><h4>Legal</h4><ul><li><a href="#">Privacy Policy</a></li><li><a href="#">Terms of Service</a></li><li><a href="#">Compliance</a></li><li><a href="#">Security</a></li></ul></div>
+      <div class="footer-section"><h4>Resources</h4><ul><li><a href="#">Case Studies</a></li><li><a href="#">Whitepaper</a></li><li><a href="#">Webinars</a></li><li><a href="#">Events</a></li></ul></div>
+    </div>
+    <div class="footer-bottom">
+      <div class="footer-brand">Neryth</div>
+      <div class="footer-socials"><a href="#" class="footer-social-link" title="Twitter">𝕏</a><a href="#" class="footer-social-link" title="LinkedIn">in</a><a href="#" class="footer-social-link" title="GitHub">⚙</a></div>
+      <div>© 2026 Neryth. All rights reserved.</div>
+    </div>
+  </footer>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/ScrollTrigger.min.js"></script>
+  <script>
+    gsap.registerPlugin(ScrollTrigger);
+    window.addEventListener('load', () => {
+      const preloader = document.getElementById('preloader');
+      setTimeout(() => { preloader.classList.add('hidden'); }, 1000);
+    });
+
+    const scrollDots = document.querySelectorAll('.scroll-dot');
+    const sections = ['hero', 'problem', 'features', 'platform', 'pricing', 'cta'];
+    function updateActiveDot() {
+      const scrollPosition = window.scrollY + 100;
+      sections.forEach((sectionId, index) => {
+        const section = document.getElementById(sectionId);
+        if (!section) return;
+        const { offsetTop, offsetHeight } = section;
+        if (scrollPosition >= offsetTop && scrollPosition < offsetTop + offsetHeight) {
+          scrollDots.forEach(dot => dot.classList.remove('active'));
+          scrollDots[index].classList.add('active');
+        }
+      });
+    }
+    scrollDots.forEach((dot, index) => {
+      dot.addEventListener('click', () => {
+        const sectionId = sections[index];
+        document.getElementById(sectionId).scrollIntoView({ behavior: 'smooth' });
+      });
+    });
+    window.addEventListener('scroll', updateActiveDot);
+
+    const tl = gsap.timeline();
+    tl.to('.hero-label', { opacity: 1, y: 0, duration: 0.8 }, 0.2)
+      .to('.hero-title', { opacity: 1, y: 0, duration: 1 }, 0.4)
+      .to('.hero-subtitle', { opacity: 1, y: 0, duration: 0.8 }, 0.6)
+      .to('.hero-cta', { opacity: 1, y: 0, duration: 0.8 }, 0.8)
+      .to('.scroll-indicator', { opacity: 1, y: 0, duration: 0.8 }, 1);
+
+    gsap.utils.toArray('section').forEach((section) => {
+      const sectionLabel = section.querySelector('.section-label');
+      const headings = section.querySelectorAll('h2, h3');
+      const paragraphs = section.querySelectorAll('p');
+      const cards = section.querySelectorAll('.feature-card, .stat-card, .pricing-card');
+      const tl = gsap.timeline({
+        scrollTrigger: {
+          trigger: section,
+          start: 'top 70%',
+          end: 'top 20%',
+          scrub: false,
+          once: true,
+        },
+      });
+      if (sectionLabel) tl.from(sectionLabel, { opacity: 0, y: 20, duration: 0.6 }, 0);
+      headings.forEach((heading, i) => {
+        tl.from(heading, { opacity: 0, y: 30, duration: 0.8 }, 0.1 + i * 0.1);
+      });
+      paragraphs.forEach((p, i) => {
+        tl.from(p, { opacity: 0, y: 20, duration: 0.6 }, 0.3 + i * 0.05);
+      });
+      cards.forEach((card, i) => {
+        tl.from(card, { opacity: 0, y: 40, duration: 0.8 }, 0.4 + i * 0.1);
+      });
+    });
+
+    const statsSection = document.getElementById('stats');
+    if (statsSection) {
+      ScrollTrigger.create({
+        trigger: statsSection,
+        onEnter: () => {
+          document.querySelectorAll('.stats-number').forEach((el) => {
+            const finalValue = parseInt(el.textContent.match(/\d+/)[0]);
+            gsap.fromTo(el, { innerHTML: 0 }, {
+              innerHTML: finalValue,
+              duration: 2.5,
+              snap: { innerHTML: 1 },
+              ease: 'power2.out',
+            });
+          });
+        },
+        once: true,
+      });
+    }
+
+    gsap.utils.toArray('.platform-visual, .problem-visual').forEach((element) => {
+      gsap.to(element, {
+        scrollTrigger: {
+          trigger: element,
+          start: 'top center',
+          end: 'bottom center',
+          scrub: 1,
+        },
+        y: -50,
+      });
+    });
+
+    document.querySelectorAll('.button').forEach((button) => {
+      button.addEventListener('mouseenter', () => { gsap.to(button, { scale: 1.05, duration: 0.3 }); });
+      button.addEventListener('mouseleave', () => { gsap.to(button, { scale: 1, duration: 0.3 }); });
+    });
+
+    document.querySelectorAll('.feature-card, .pricing-card, .stat-card').forEach((card) => {
+      card.addEventListener('mouseenter', () => { gsap.to(card, { y: -10, duration: 0.3 }); });
+      card.addEventListener('mouseleave', () => { gsap.to(card, { y: 0, duration: 0.3 }); });
+    });
+
+    document.querySelectorAll('a[href^="#"]').forEach((anchor) => {
+      anchor.addEventListener('click', function (e) {
+        const href = this.getAttribute('href');
+        if (href !== '#') {
+          e.preventDefault();
+          const target = document.querySelector(href);
+          if (target) target.scrollIntoView({ behavior: 'smooth' });
+        }
+      });
+    });
+
+    function handleResponsive() {
+      const isMobile = window.innerWidth < 768;
+      document.querySelectorAll('.pricing-card.featured').forEach((card) => {
+        card.style.transform = isMobile ? 'scale(1)' : 'scale(1.05)';
+      });
+    }
+    window.addEventListener('resize', handleResponsive);
+    handleResponsive();
+    ScrollTrigger.refresh();
+  </script>
+</body>
+</html>

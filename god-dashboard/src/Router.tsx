@@ -11,6 +11,7 @@ import Categories from '@/pages/Categories';
 import ErrorMonitor from '@/pages/ErrorMonitor';
 import FeedbackCenter from '@/pages/FeedbackCenter';
 import AuditSecurity from '@/pages/AuditSecurity';
+import ActivityLog from '@/pages/ActivityLog';
 import Notifications from '@/pages/Notifications';
 import Settings from '@/pages/Settings';
 
@@ -86,6 +87,14 @@ export default function Router() {
           element={
             <ProtectedRoute>
               <FeedbackCenter />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/activity-log"
+          element={
+            <ProtectedRoute>
+              <ActivityLog />
             </ProtectedRoute>
           }
         />

@@ -25,12 +25,22 @@ export const personnelAPI = {
         const { data } = await api.post(`/personnel/${id}/reset-password`);
         return data;
     },
-    resendConfirmation: (id: string) => api.post(`/personnel/${id}/resend-confirmation`),
-    inlineUpdate: (id: string, field: string, value: string) =>
-        api.patch(`/personnel/${id}/inline`, { field, value }),
-    bulkDelete: (ids: string[]) =>
-        api.post('/personnel/bulk-delete', { ids }),
-    restore: (ids: string[]) => api.post('/personnel/restore', { ids }),
+    resendConfirmation: async (id: string) => {
+        const { data } = await api.post(`/personnel/${id}/resend-confirmation`);
+        return data;
+    },
+    inlineUpdate: async (id: string, field: string, value: string) => {
+        const { data } = await api.patch(`/personnel/${id}/inline`, { field, value });
+        return data;
+    },
+    bulkDelete: async (ids: string[]) => {
+        const { data } = await api.post('/personnel/bulk-delete', { ids });
+        return data;
+    },
+    restore: async (ids: string[]) => {
+        const { data } = await api.post('/personnel/restore', { ids });
+        return data;
+    },
 };
 
 export const ranksAPI = {

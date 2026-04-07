@@ -6,8 +6,16 @@ export function useDashboardOverview() {
   return useQuery<OverviewStats>({
     queryKey: ['dashboard', 'overview'],
     queryFn: async () => {
-      const { data } = await api.get('/admin/analytics/overview');
-      return data.data;
+      const { data } = await api.get('/admin/dashboard');
+      const d = data.data ?? {};
+      // Normalize backend field names to match what UI components expect
+      return {
+        ...d,
+        totalCompanies: d.totalTenants ?? 0,
+        activeCompanies: d.activeTenants ?? 0,
+        suspendedCompanies: d.suspendedTenants ?? 0,
+        trialCompanies: d.trialTenants ?? 0,
+      };
     },
     retry: 1,
   });

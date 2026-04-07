@@ -32,12 +32,12 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
             ref={ref}
             id={selectId}
             className={clsx(
-              'flex h-10 w-full rounded-lg bg-slate-100 dark:bg-slate-800 appearance-none pl-3 pr-10 py-2 text-sm',
-              'border-b-2 border-b-transparent text-slate-900 dark:text-slate-100',
-              'focus:border-b-teal-600 dark:focus:border-b-teal-400 focus:outline-none',
-              'transition-all duration-200 ease-cinematic',
+              'flex h-10 w-full rounded-lg bg-surface-container-high appearance-none pl-3 pr-10 py-2 text-sm',
+              'border border-surface-outline/30 text-primary',
+              'focus:border-primary/50 focus:ring-1 focus:ring-primary/20 focus:outline-none',
+              'transition-all duration-200',
               'disabled:cursor-not-allowed disabled:opacity-50',
-              error && 'border-b-red-600 dark:border-b-red-400',
+              error && 'border-error/50',
               className,
             )}
             {...props}
@@ -49,7 +49,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
             ))}
           </select>
           <svg
-            className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 dark:text-slate-400"
+            className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[color:var(--cm-on-surface-variant)]"
             xmlns="http://www.w3.org/2000/svg"
             fill="none"
             viewBox="0 0 24 24"

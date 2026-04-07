@@ -45,7 +45,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           value={filter.value}
           onChange={(e) => filter.onChange(e.target.value)}
           className={clsx(
-            'h-10 rounded-lg bg-slate-100 dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100',
+            'h-10 rounded-lg bg-[color:var(--cm-surface-container-low)] px-3 py-2 text-sm text-[color:var(--cm-on-surface)]',
             'border-b-2 border-b-transparent',
             'outline-none transition-all duration-200 appearance-none',
             'focus:border-b-teal-600 dark:focus:border-b-teal-400',

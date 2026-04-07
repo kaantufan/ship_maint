@@ -11,7 +11,8 @@ import { StatusBadge } from '@/components/shared/StatusBadge';
 import { FilterBar } from '@/components/shared/FilterBar';
 import { Pagination } from '@/components/shared/Pagination';
 import Heatmap from '@/components/charts/Heatmap';
-import { usePersonnel, useActivityHours, useCompanies } from '@/hooks';
+import { usePersonnel, useActivityHours, useCompanies, useUpdatePersonnel, useDeactivatePersonnel } from '@/hooks';
+import { useToastStore } from '@/stores/toastStore';
 import { formatNumber, relativeTime } from '@/utils/formatters';
 import type { Personnel } from '@/types/api';
 
@@ -31,6 +32,16 @@ const PersonnelTracking: React.FC = () => {
 
   const [selectedPerson, setSelectedPerson] = useState<Personnel | null>(null);
   const [slideOverOpen, setSlideOverOpen] = useState(false);
+
+  // Edit mode state
+  const [editMode, setEditMode] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editRole, setEditRole] = useState('');
+  const [confirmDeactivate, setConfirmDeactivate] = useState(false);
+
+  const addToast = useToastStore((s) => s.addToast);
+  const updateMutation = useUpdatePersonnel();
+  const deactivateMutation = useDeactivatePersonnel();
 
   /* ---- hooks ---- */
   const personnelQuery = usePersonnel({
@@ -59,11 +70,54 @@ const PersonnelTracking: React.FC = () => {
   const openSlideOver = (person: Personnel) => {
     setSelectedPerson(person);
     setSlideOverOpen(true);
+    setEditMode(false);
+    setConfirmDeactivate(false);
   };
 
   const closeSlideOver = () => {
     setSlideOverOpen(false);
     setSelectedPerson(null);
+    setEditMode(false);
+    setConfirmDeactivate(false);
+  };
+
+  const startEdit = () => {
+    if (!selectedPerson) return;
+    setEditName(selectedPerson.name);
+    setEditRole(selectedPerson.role);
+    setEditMode(true);
+  };
+
+  const handleSaveProfile = async () => {
+    if (!selectedPerson) return;
+    const changes: Record<string, string> = {};
+    if (editName.trim() && editName.trim() !== selectedPerson.name) changes.name = editName.trim();
+    if (editRole && editRole !== selectedPerson.role) changes.role = editRole;
+
+    if (Object.keys(changes).length === 0) {
+      setEditMode(false);
+      return;
+    }
+
+    try {
+      await updateMutation.mutateAsync({ id: selectedPerson.id, ...changes });
+      addToast('success', `${selectedPerson.name} updated successfully`);
+      setEditMode(false);
+      closeSlideOver();
+    } catch (err: any) {
+      addToast('error', err?.message || 'Failed to update personnel');
+    }
+  };
+
+  const handleDeactivate = async () => {
+    if (!selectedPerson) return;
+    try {
+      await deactivateMutation.mutateAsync(selectedPerson.id);
+      addToast('success', `${selectedPerson.name} has been deactivated`);
+      closeSlideOver();
+    } catch (err: any) {
+      addToast('error', err?.message || 'Failed to deactivate personnel');
+    }
   };
 
   const resetFilters = () => {
@@ -542,15 +596,98 @@ const PersonnelTracking: React.FC = () => {
               </div>
             </div>
 
+            {/* Edit Form */}
+            {editMode && (
+              <div className="glass-card ghost-border rounded-xl p-4 space-y-3">
+                <h4 className="text-xs font-semibold font-body text-n-text-sub uppercase mb-2">
+                  Edit Profile
+                </h4>
+                <div>
+                  <label className="text-xs text-n-text-sub block mb-1">Name</label>
+                  <input
+                    type="text"
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="w-full h-9 rounded-lg bg-surface-container-low px-3 text-sm text-[color:var(--cm-on-surface)] border border-[color:var(--cm-outline-variant)] focus:border-primary/50 focus:ring-1 focus:ring-primary/20 outline-none transition-all"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-n-text-sub block mb-1">Role</label>
+                  <select
+                    value={editRole}
+                    onChange={(e) => setEditRole(e.target.value)}
+                    className="w-full h-9 rounded-lg bg-surface-container-low px-3 text-sm text-[color:var(--cm-on-surface)] border border-[color:var(--cm-outline-variant)] focus:border-primary/50 focus:ring-1 focus:ring-primary/20 outline-none transition-all appearance-none"
+                  >
+                    <option value="SYSTEM_ADMIN">System Admin</option>
+                    <option value="PERSONNEL">Personnel</option>
+                  </select>
+                </div>
+                <div className="flex gap-2 pt-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    className="flex-1"
+                    loading={updateMutation.isPending}
+                    onClick={handleSaveProfile}
+                  >
+                    Save Changes
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="flex-1"
+                    onClick={() => setEditMode(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* Deactivate Confirmation */}
+            {confirmDeactivate && (
+              <div className="glass-card ghost-border rounded-xl p-4 border-red-500/30">
+                <p className="text-sm text-[color:var(--cm-on-surface)] mb-3">
+                  Are you sure you want to deactivate <strong>{selectedPerson.name}</strong>? This will revoke all their active sessions.
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    className="flex-1"
+                    loading={deactivateMutation.isPending}
+                    onClick={handleDeactivate}
+                  >
+                    Confirm Deactivate
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="flex-1"
+                    onClick={() => setConfirmDeactivate(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
+
             {/* Action Buttons */}
-            <div className="flex gap-2 pt-4">
-              <Button variant="primary" className="flex-1">
-                Update Profile
-              </Button>
-              <Button variant="ghost" className="flex-1">
-                Deactivate
-              </Button>
-            </div>
+            {!editMode && !confirmDeactivate && (
+              <div className="flex gap-2 pt-4">
+                <Button variant="primary" className="flex-1" onClick={startEdit}>
+                  Update Profile
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="flex-1"
+                  onClick={() => setConfirmDeactivate(true)}
+                  disabled={!selectedPerson.isActive}
+                >
+                  {selectedPerson.isActive ? 'Deactivate' : 'Already Inactive'}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </SlideOver>

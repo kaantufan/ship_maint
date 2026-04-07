@@ -5,7 +5,7 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Command Monolith Maritime Design System
+        // Neryth Maritime Design System
         'surface-container-high': '#e6e8ea',
         'on-tertiary-container': '#4f3d00',
         'on-tertiary': '#ffffff',

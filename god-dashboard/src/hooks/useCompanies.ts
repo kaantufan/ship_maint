@@ -14,19 +14,24 @@ export function useCompanies(params?: CompanyParams) {
   return useQuery<PaginatedResponse<Company>>({
     queryKey: ['companies', params],
     queryFn: async () => {
-      const { data } = await api.get('/admin/tenants', { params });
-      // API returns { success: true, data: { tenants: [...], total, page, pageSize } }
-      const inner = data.data ?? {};
-      const tenants = inner.tenants ?? [];
+      // Backend expects `pageSize` not `limit`
+      const apiParams = {
+        page: params?.page,
+        pageSize: params?.limit,
+        search: params?.search,
+        status: params?.status,
+        plan: params?.plan,
+      };
+      const { data } = await api.get('/admin/tenants', { params: apiParams });
+      // API returns { success: true, data: [...tenants array...], total, page, pageSize, totalPages }
+      const tenants = data.data ?? [];
       return {
         data: tenants,
         pagination: {
-          page: inner.page ?? params?.page ?? 1,
-          limit: inner.pageSize ?? params?.limit ?? 15,
-          total: inner.total ?? tenants.length,
-          totalPages: inner.total && inner.pageSize
-            ? Math.ceil(inner.total / inner.pageSize)
-            : 1,
+          page: data.page ?? params?.page ?? 1,
+          limit: data.pageSize ?? params?.limit ?? 15,
+          total: data.total ?? tenants.length,
+          totalPages: data.totalPages ?? 1,
         },
       };
     },

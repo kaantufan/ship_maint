@@ -52,10 +52,10 @@ export const KPICard: React.FC<KPICardProps> = ({
   return (
     <div className={clsx(
       'relative overflow-hidden rounded-xl p-5',
-      'bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl',
-      'border border-solid border-slate-200/15 dark:border-slate-700/15',
+      'bg-surface-container-lowest backdrop-blur-xl',
+      'border border-solid border-[color:var(--cm-outline-variant)]',
       'transition-all duration-300 ease-cinematic',
-      'hover:shadow-lg hover:shadow-slate-900/10 dark:hover:shadow-white/5 hover:-translate-y-1',
+      'hover:shadow-[var(--cm-shadow-elevated)] hover:-translate-y-1',
       'cursor-pointer group'
     )}>
       {/* Left accent bar */}
@@ -66,7 +66,7 @@ export const KPICard: React.FC<KPICardProps> = ({
 
       {/* Header */}
       <div className="flex items-center justify-between mb-4">
-        <p className="text-sm font-semibold text-slate-600 dark:text-slate-400 truncate">
+        <p className="text-sm font-semibold text-[color:var(--cm-on-surface-variant)] truncate">
           {title}
         </p>
         <div className={clsx('flex-shrink-0 p-2.5 rounded-lg', accent.iconBg)}>
@@ -75,7 +75,7 @@ export const KPICard: React.FC<KPICardProps> = ({
       </div>
 
       {/* Value */}
-      <p className="text-3xl font-extrabold tracking-tighter tabular-nums text-slate-900 dark:text-white font-headline">
+      <p className="text-3xl font-extrabold tracking-tighter tabular-nums text-[color:var(--cm-on-surface)] font-headline">
         {value}
       </p>
 

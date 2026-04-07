@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/api/client';
 import type { Personnel, PaginatedResponse, ActivityHours, User } from '@/types/api';
 
@@ -57,5 +57,37 @@ export function useUserDetails(userId: string) {
       return data.data;
     },
     enabled: !!userId,
+  });
+}
+
+interface UpdatePersonnelPayload {
+  name?: string;
+  role?: string;
+  isActive?: boolean;
+}
+
+export function useUpdatePersonnel() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...payload }: UpdatePersonnelPayload & { id: string }) => {
+      const { data } = await api.put(`/admin/god/users/${id}`, payload);
+      return data.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['personnel'] });
+    },
+  });
+}
+
+export function useDeactivatePersonnel() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data } = await api.put(`/admin/god/users/${id}/deactivate`);
+      return data.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['personnel'] });
+    },
   });
 }

@@ -21,6 +21,8 @@ export {
   usePersonnel,
   useActivityHours,
   useUserDetails,
+  useUpdatePersonnel,
+  useDeactivatePersonnel,
 } from './usePersonnel';
 
 export { useErrors, useErrorStats } from './useErrors';
@@ -38,5 +40,8 @@ export { useActivityLogs, useGodSessions } from './useAudit';
 
 export { useFacilities } from './useFacilities';
 export type { GodFacility } from './useFacilities';
+
+export { useGodActivityLogs } from './useGodActivityLogs';
+export type { GodActivityLog } from './useGodActivityLogs';
 
 export { useExport } from './useExport';

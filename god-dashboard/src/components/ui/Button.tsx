@@ -6,9 +6,9 @@ const variantStyles = {
   primary:
     'relative overflow-hidden bg-gradient-to-r from-green-700 to-teal-600 text-white font-bold shadow-lg shadow-green-700/25 hover:shadow-xl hover:shadow-green-700/40 hover:from-green-600 hover:to-teal-500',
   secondary:
-    'bg-slate-100 dark:bg-slate-800 backdrop-blur-sm text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-sm hover:bg-slate-200 dark:hover:bg-slate-700 hover:border-teal-400 dark:hover:border-teal-500 hover:shadow-md hover:shadow-teal-500/10',
+    'bg-[color:var(--cm-surface-container-low)] backdrop-blur-sm text-[color:var(--cm-on-surface)] border border-[color:var(--cm-outline-variant)] shadow-sm hover:bg-[color:var(--cm-surface-container)] hover:border-teal-400 dark:hover:border-teal-500 hover:shadow-md hover:shadow-teal-500/10',
   ghost:
-    'bg-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100',
+    'bg-transparent text-[color:var(--cm-on-surface-variant)] hover:bg-[color:var(--cm-surface-container-low)] hover:text-[color:var(--cm-on-surface)]',
   danger:
     'relative overflow-hidden bg-gradient-to-r from-red-600 to-red-500 text-white font-bold shadow-lg shadow-red-600/25 hover:shadow-xl hover:shadow-red-600/40 hover:from-red-500 hover:to-red-400',
 } as const;

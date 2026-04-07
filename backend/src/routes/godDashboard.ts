@@ -763,4 +763,226 @@ router.get('/facilities',
     }
 );
 
+// PUT /api/admin/god/users/:id — God-level user update (name, role, isActive)
+router.put('/users/:id',
+    param('id').isUUID(),
+    body('name').optional().isString().isLength({ min: 2, max: 100 }),
+    body('role').optional().isIn(['SYSTEM_ADMIN', 'PERSONNEL']),
+    body('isActive').optional().isBoolean(),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
+            const user = await prisma.user.findUnique({
+                where: { id: req.params.id, deletedAt: null },
+                select: { id: true, name: true, email: true, role: true, isActive: true, companyId: true }
+            });
+
+            if (!user) {
+                res.status(404).json({ success: false, error: 'User not found' });
+                return;
+            }
+
+            const updateData: any = {};
+            if (req.body.name !== undefined) updateData.name = req.body.name.trim();
+            if (req.body.role !== undefined) updateData.role = req.body.role;
+            if (req.body.isActive !== undefined) updateData.isActive = req.body.isActive;
+
+            if (Object.keys(updateData).length === 0) {
+                res.status(400).json({ success: false, error: 'No update fields provided' });
+                return;
+            }
+
+            const updated = await prisma.user.update({
+                where: { id: req.params.id },
+                data: updateData,
+                select: {
+                    id: true, name: true, email: true, role: true,
+                    status: true, isActive: true, companyId: true,
+                    company: { select: { id: true, name: true } },
+                    rank: { select: { id: true, name: true } }
+                }
+            });
+
+            // Audit
+            setImmediate(() => {
+                prisma.godAuditLog.create({
+                    data: {
+                        adminUserId: req.adminUser!.id,
+                        action: 'UPDATE_USER',
+                        description: `Updated user ${updated.name} (${updated.email}): ${JSON.stringify(updateData)}`,
+                        targetCompanyId: updated.companyId,
+                        ipAddress: req.ip || 'unknown'
+                    }
+                }).catch(() => {});
+            });
+
+            logger.info('God updated user', { userId: updated.id, adminId: req.adminUser!.id, changes: updateData });
+            res.json({
+                success: true,
+                data: {
+                    id: updated.id,
+                    name: updated.name,
+                    email: updated.email,
+                    role: updated.role,
+                    status: updated.status,
+                    isActive: updated.isActive,
+                    companyId: updated.companyId,
+                    companyName: updated.company?.name || 'Unknown',
+                    rankName: updated.rank?.name || null
+                }
+            });
+        } catch (error) {
+            logger.error('God update user error', { error });
+            res.status(500).json({ success: false, error: 'Failed to update user' });
+        }
+    }
+);
+
+// PUT /api/admin/god/users/:id/deactivate — Soft deactivate user
+router.put('/users/:id/deactivate',
+    param('id').isUUID(),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Invalid user ID' });
+                return;
+            }
+
+            const user = await prisma.user.findUnique({
+                where: { id: req.params.id, deletedAt: null },
+                select: { id: true, name: true, email: true, isActive: true, companyId: true }
+            });
+
+            if (!user) {
+                res.status(404).json({ success: false, error: 'User not found' });
+                return;
+            }
+
+            if (!user.isActive) {
+                res.json({ success: true, data: user, message: 'User already deactivated' });
+                return;
+            }
+
+            // Deactivate user and revoke all sessions
+            const [updated] = await prisma.$transaction([
+                prisma.user.update({
+                    where: { id: req.params.id },
+                    data: { isActive: false },
+                    select: { id: true, name: true, email: true, isActive: true, companyId: true }
+                }),
+                prisma.refreshToken.updateMany({
+                    where: { userId: req.params.id, revokedAt: null },
+                    data: { revokedAt: new Date() }
+                })
+            ]);
+
+            // Audit
+            setImmediate(() => {
+                prisma.godAuditLog.create({
+                    data: {
+                        adminUserId: req.adminUser!.id,
+                        action: 'DEACTIVATE_USER',
+                        description: `Deactivated user ${updated.name} (${updated.email})`,
+                        targetCompanyId: updated.companyId,
+                        ipAddress: req.ip || 'unknown'
+                    }
+                }).catch(() => {});
+            });
+
+            logger.info('God deactivated user', { userId: updated.id, adminId: req.adminUser!.id });
+            res.json({ success: true, data: updated });
+        } catch (error) {
+            logger.error('God deactivate user error', { error });
+            res.status(500).json({ success: false, error: 'Failed to deactivate user' });
+        }
+    }
+);
+
+// GET /api/admin/god/activity-logs — Activity logs with company/facility filters
+router.get('/activity-logs',
+    query('page').optional().isInt({ min: 1 }),
+    query('limit').optional().isInt({ min: 1, max: 100 }),
+    query('companyId').optional().isUUID(),
+    query('facilityId').optional().isUUID(),
+    query('action').optional().isString(),
+    query('entityType').optional().isString(),
+    query('startDate').optional().isISO8601(),
+    query('endDate').optional().isISO8601(),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
+            const page = Math.max(1, parseInt(req.query.page as string) || 1);
+            const limit = Math.max(1, Math.min(100, parseInt(req.query.limit as string) || 25));
+            const where: any = {};
+
+            if (req.query.companyId) where.companyId = req.query.companyId;
+            if (req.query.action) where.action = req.query.action;
+            if (req.query.entityType) where.entityType = { contains: req.query.entityType as string, mode: 'insensitive' };
+            if (req.query.startDate) where.createdAt = { ...where.createdAt, gte: new Date(req.query.startDate as string) };
+            if (req.query.endDate) where.createdAt = { ...where.createdAt, lte: new Date(req.query.endDate as string) };
+
+            // If facilityId is provided, find activity logs that reference this facility
+            if (req.query.facilityId) {
+                where.OR = [
+                    { entityId: req.query.facilityId, entityType: { contains: 'Facility', mode: 'insensitive' } },
+                    { metadata: { path: ['facilityId'], equals: req.query.facilityId } },
+                ];
+            }
+
+            const [logs, total] = await Promise.all([
+                prisma.activityLog.findMany({
+                    where,
+                    select: {
+                        id: true,
+                        action: true,
+                        entityType: true,
+                        entityId: true,
+                        description: true,
+                        metadata: true,
+                        createdAt: true,
+                        user: { select: { id: true, name: true, email: true } },
+                        company: { select: { id: true, name: true } }
+                    },
+                    orderBy: { createdAt: 'desc' },
+                    skip: (page - 1) * limit,
+                    take: limit
+                }),
+                prisma.activityLog.count({ where })
+            ]);
+
+            res.json({
+                success: true,
+                data: logs.map(l => ({
+                    id: l.id,
+                    action: l.action,
+                    entityType: l.entityType,
+                    entityId: l.entityId,
+                    description: l.description,
+                    metadata: l.metadata,
+                    createdAt: l.createdAt,
+                    userName: l.user?.name || 'System',
+                    userEmail: l.user?.email || null,
+                    companyId: l.company?.id || null,
+                    companyName: l.company?.name || 'Unknown'
+                })),
+                pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
+            });
+        } catch (error) {
+            logger.error('God activity logs error', { error });
+            res.status(500).json({ success: false, error: 'Failed to fetch activity logs' });
+        }
+    }
+);
+
 export default router;

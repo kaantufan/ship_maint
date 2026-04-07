@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { validationResult, body } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import { prisma as rawPrisma } from '../config/database';
 import { authenticate, canManagePersonnelMiddleware, checkUserLimit } from '../middleware';
 import { UserRole, UserStatus } from '@prisma/client';
 import { generateSecurePassword } from '../utils/password';
@@ -156,14 +157,17 @@ router.post('/',
                 return;
             }
 
-            // Check email uniqueness within company
+            // Check email uniqueness within company (include soft-deleted to detect reusable records)
             const existing = await db.user.findFirst({
-                where: { email, companyId: req.user!.companyId }
+                where: { email, companyId: req.user!.companyId, _includeDeleted: true } as any
             });
-            if (existing) {
+            // If user exists and is NOT soft-deleted → truly active, block creation
+            if (existing && !existing.deletedAt && existing.isActive !== false) {
                 res.status(409).json({ success: false, error: 'Email already in use in this company' });
                 return;
             }
+            // If a deactivated/soft-deleted user exists with same email, we'll restore & overwrite
+            const softDeletedUser = existing ? existing : null;
 
             // Verify rank belongs to company (extension scopes)
             if (rankId) {
@@ -214,22 +218,49 @@ router.post('/',
             const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
 
             const user = await db.$transaction(async (tx: any) => {
-                const newUser = await tx.user.create({
-                    data: {
-                        name,
-                        email,
-                        username,
-                        passwordHash: '', // Empty until verification
-                        role: UserRole.PERSONNEL,
-                        status: UserStatus.PENDING,
-                        rankId: rankId || null,
-                        companyId: req.user!.companyId,
-                        invitedById: req.user!.id, // Track who invited this user
-                        emailVerified: false,
-                        emailVerificationToken: verificationToken,
-                        emailVerificationExpires: verificationExpires
-                    }
-                });
+                let newUser;
+
+                if (softDeletedUser) {
+                    // Restore soft-deleted user with fresh data
+                    // Use raw prisma to bypass tenant extension's deletedAt guard on update
+                    await rawPrisma.facilityAssignment.deleteMany({ where: { userId: softDeletedUser.id } });
+                    await rawPrisma.partAssignment.deleteMany({ where: { userId: softDeletedUser.id } });
+
+                    newUser = await rawPrisma.user.update({
+                        where: { id: softDeletedUser.id },
+                        data: {
+                            name,
+                            username,
+                            passwordHash: '', // Empty until verification
+                            role: UserRole.PERSONNEL,
+                            status: UserStatus.PENDING,
+                            rankId: rankId || null,
+                            invitedById: req.user!.id,
+                            emailVerified: false,
+                            emailVerificationToken: verificationToken,
+                            emailVerificationExpires: verificationExpires,
+                            isActive: true,
+                            deletedAt: null,
+                        }
+                    });
+                } else {
+                    newUser = await tx.user.create({
+                        data: {
+                            name,
+                            email,
+                            username,
+                            passwordHash: '', // Empty until verification
+                            role: UserRole.PERSONNEL,
+                            status: UserStatus.PENDING,
+                            rankId: rankId || null,
+                            companyId: req.user!.companyId,
+                            invitedById: req.user!.id, // Track who invited this user
+                            emailVerified: false,
+                            emailVerificationToken: verificationToken,
+                            emailVerificationExpires: verificationExpires
+                        }
+                    });
+                }
 
                 if (facilityIds.length > 0) {
                     await tx.facilityAssignment.createMany({
@@ -301,7 +332,7 @@ router.put('/:id',
             const existingUser = await db.user.findFirst({
                 where: {
                     id: req.params.id,
-                    role: UserRole.PERSONNEL
+                    deletedAt: null
                 },
                 include: { rank: { select: { level: true } } }
             });
@@ -404,7 +435,7 @@ router.delete('/:id', authenticate, canManagePersonnelMiddleware, async (req: Re
         const existingUser = await db.user.findFirst({
             where: {
                 id: req.params.id,
-                role: UserRole.PERSONNEL
+                deletedAt: null
             },
             include: { rank: { select: { level: true } } }
         });
@@ -414,8 +445,22 @@ router.delete('/:id', authenticate, canManagePersonnelMiddleware, async (req: Re
             return;
         }
 
-        // Hierarchical check
-        if (req.user!.role !== UserRole.SYSTEM_ADMIN && existingUser.rank) {
+        // Cannot delete yourself
+        if (existingUser.id === req.user!.id) {
+            res.status(400).json({ success: false, error: 'Cannot deactivate your own account' });
+            return;
+        }
+
+        // DELETE restricted to SYSTEM_ADMIN or Chief rank only
+        const isSystemAdmin = req.user!.role === UserRole.SYSTEM_ADMIN;
+        const isChief = req.user!.rank?.name?.toLowerCase() === 'chief';
+        if (!isSystemAdmin && !isChief) {
+            res.status(403).json({ success: false, error: 'Only System Admin or Chief can delete personnel' });
+            return;
+        }
+
+        // Hierarchical check — non-admins need rank permission
+        if (!isSystemAdmin && existingUser.rank) {
             if (!canManageTargetUser(req.user!, existingUser.rank.level)) {
                 res.status(403).json({ success: false, error: 'Cannot manage this personnel rank' });
                 return;
@@ -424,7 +469,7 @@ router.delete('/:id', authenticate, canManagePersonnelMiddleware, async (req: Re
 
         await db.user.update({
             where: { id: req.params.id },
-            data: { isActive: false }
+            data: { isActive: false, deletedAt: new Date() }
         });
 
         res.json({ success: true, message: 'Personnel deactivated' });
@@ -612,15 +657,30 @@ router.post('/bulk-delete', authenticate, canManagePersonnelMiddleware,
             const db = getTenantPrisma(req.user!.companyId);
             const { ids } = req.body;
 
-            // Verify all users exist and are personnel
+            // Bulk delete restricted to SYSTEM_ADMIN or Chief rank only
+            const isSysAdmin = req.user!.role === UserRole.SYSTEM_ADMIN;
+            const isChiefRank = req.user!.rank?.name?.toLowerCase() === 'chief';
+            if (!isSysAdmin && !isChiefRank) {
+                res.status(403).json({ success: false, error: 'Only System Admin or Chief can delete personnel' });
+                return;
+            }
+
+            // Verify all users exist and belong to this company
             const users = await db.user.findMany({
                 where: {
                     id: { in: ids },
-                    role: UserRole.PERSONNEL,
-                    companyId: req.user!.companyId
+                    companyId: req.user!.companyId,
+                    deletedAt: null
                 },
                 select: { id: true, name: true }
             });
+
+            // Filter out self — cannot delete yourself
+            const selfIndex = users.findIndex(u => u.id === req.user!.id);
+            if (selfIndex !== -1) {
+                res.status(400).json({ success: false, error: 'Cannot delete your own account' });
+                return;
+            }
 
             if (users.length !== ids.length) {
                 res.status(400).json({ success: false, error: 'Some personnel not found' });

@@ -189,20 +189,23 @@ export interface PaginatedResponse<T> {
 }
 
 export interface OverviewStats {
-  totalCompanies: number;
-  activeCompanies: number;
-  suspendedCompanies: number;
-  trialCompanies: number;
+  // Backend returns these field names from /admin/dashboard
+  totalTenants: number;
+  activeTenants: number;
+  suspendedTenants: number;
+  trialTenants: number;
   totalUsers: number;
   activeUsers: number;
-  activeUsers24h?: number;
-  totalTenants?: number;
-  totalWorks?: number;
-  worksThisMonth?: number;
-  totalPersonnel: number;
-  openWorkOrders: number;
-  planDistribution: Record<string, number>;
+  planDistribution: Array<{ plan: string; count: number }>;
   recentTenants: Company[];
+  // Aliases for backward compat with UI code
+  totalCompanies?: number;
+  activeCompanies?: number;
+  suspendedCompanies?: number;
+  trialCompanies?: number;
+  activeUsers24h?: number;
+  totalPersonnel?: number;
+  openWorkOrders?: number;
 }
 
 export interface DashboardStats {

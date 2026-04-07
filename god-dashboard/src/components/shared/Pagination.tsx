@@ -44,7 +44,7 @@ export const Pagination: React.FC<PaginationProps> = ({
       <button
         disabled={page <= 1}
         onClick={() => onPageChange(page - 1)}
-        className={clsx(btnBase, 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800')}
+        className={clsx(btnBase, 'text-[color:var(--cm-on-surface-variant)] hover:text-[color:var(--cm-on-surface)] hover:bg-[color:var(--cm-surface-container-low)]')}
         aria-label="Previous page"
       >
         <ChevronLeft className="w-4 h-4" />
@@ -52,7 +52,7 @@ export const Pagination: React.FC<PaginationProps> = ({
 
       {pages.map((p, i) =>
         p === 'ellipsis' ? (
-          <span key={`e-${i}`} className="w-9 text-center text-slate-400 dark:text-slate-600 text-sm select-none">
+          <span key={`e-${i}`} className="w-9 text-center text-[color:var(--cm-on-surface-variant)] opacity-50 text-sm select-none">
             ...
           </span>
         ) : (
@@ -63,7 +63,7 @@ export const Pagination: React.FC<PaginationProps> = ({
               btnBase,
               p === page
                 ? 'bg-teal-100 dark:bg-teal-900/40 text-teal-700 dark:text-teal-300 font-semibold'
-                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800',
+                : 'text-[color:var(--cm-on-surface-variant)] hover:text-[color:var(--cm-on-surface)] hover:bg-[color:var(--cm-surface-container-low)]',
             )}
           >
             {p}
@@ -74,7 +74,7 @@ export const Pagination: React.FC<PaginationProps> = ({
       <button
         disabled={page >= totalPages}
         onClick={() => onPageChange(page + 1)}
-        className={clsx(btnBase, 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800')}
+        className={clsx(btnBase, 'text-[color:var(--cm-on-surface-variant)] hover:text-[color:var(--cm-on-surface)] hover:bg-[color:var(--cm-surface-container-low)]')}
         aria-label="Next page"
       >
         <ChevronRight className="w-4 h-4" />

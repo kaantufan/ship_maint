@@ -9,6 +9,7 @@ const navItems = [
   { label: 'Facilities', icon: 'corporate_fare', path: '/facilities' },
   { label: 'Personnel', icon: 'group', path: '/personnel' },
   { label: 'Analytics', icon: 'analytics', path: '/analytics' },
+  { label: 'Activity Log', icon: 'history', path: '/activity-log' },
   { label: 'Categories', icon: 'category', path: '/categories' },
   { label: 'Settings', icon: 'settings', path: '/settings' },
 ] as const;
@@ -26,15 +27,15 @@ export const Sidebar: React.FC = () => {
             className="material-symbols-outlined text-on-primary-container"
             style={{ fontVariationSettings: "'FILL' 1" }}
           >
-            sailing
+            anchor
           </span>
         </div>
         <div>
           <h1 className="text-xl font-bold tracking-tighter text-white font-headline">
-            Command Monolith
+            Neryth
           </h1>
           <p className="text-[10px] uppercase tracking-widest font-bold" style={{ color: 'var(--cm-sidebar-accent)' }}>
-            Vessel Maintenance
+            Maritime Platform
           </p>
         </div>
       </div>

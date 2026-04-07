@@ -16,7 +16,17 @@ export function useErrors(params?: ErrorParams) {
   return useQuery<PaginatedResponse<ErrorLog>>({
     queryKey: ['errors', params],
     queryFn: async () => {
-      const { data } = await api.get('/admin/god/errors', { params });
+      // Map frontend params to backend expected params
+      const apiParams = {
+        page: params?.page,
+        pageSize: params?.limit,
+        companyId: params?.companyId,
+        type: params?.type,
+        severity: params?.severity,
+        from: params?.startDate,
+        to: params?.endDate,
+      };
+      const { data } = await api.get('/admin/god/errors', { params: apiParams });
       // API returns { success, data: [...], total, page, pageSize, totalPages }
       const errors = data.data ?? [];
       return {
