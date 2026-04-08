@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neryth Multi-Sector Plan v4 — Software-Only Edition</title>
+<style>
+  :root{--n:#0a1628;--n2:#132040;--n3:#1a2d55;--a:#3b82f6;--al:#60a5fa;--g:#22c55e;--r:#ef4444;--o:#f59e0b;--p:#a78bfa;--t:#e2e8f0;--td:#94a3b8;--b:rgba(255,255,255,0.08);--gl:rgba(255,255,255,0.04)}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--n);color:var(--t);padding:1.5rem;line-height:1.65;max-width:1400px;margin:0 auto}
+  .hd{text-align:center;margin-bottom:2.5rem}
+  .hd h1{font-size:2rem;font-weight:700;background:linear-gradient(135deg,var(--al),var(--p));-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:.3rem}
+  .hd p{color:var(--td);font-size:.9rem}
+  .hd .ver{display:inline-block;background:linear-gradient(135deg,var(--g),#10b981);color:#fff;padding:.2rem .8rem;border-radius:20px;font-size:.75rem;font-weight:700;margin-top:.5rem}
+  h2{font-size:1.3rem;color:var(--al);margin:2.5rem 0 .8rem;padding-bottom:.4rem;border-bottom:1px solid var(--b)}
+  h3{font-size:1.05rem;color:var(--p);margin:1.3rem 0 .6rem}
+  h4{font-size:.95rem;color:var(--t);margin:1rem 0 .5rem}
+  p{margin-bottom:.6rem;color:var(--td);font-size:.9rem}
+  .tw{overflow-x:auto;border-radius:10px;border:1px solid var(--b);margin-bottom:1.25rem}
+  table{width:100%;border-collapse:collapse;font-size:.82rem}
+  thead th{background:var(--n2);padding:.6rem .7rem;text-align:left;font-weight:600;border-bottom:2px solid var(--a);white-space:nowrap;position:sticky;top:0}
+  tbody td{padding:.5rem .7rem;border-bottom:1px solid var(--b);vertical-align:top}
+  tbody tr:hover{background:rgba(59,130,246,.04)}
+  tbody tr:last-child td{border-bottom:none}
+  .ck{color:var(--g);font-weight:700}.cx{color:var(--r);font-weight:700}.cp{color:var(--o);font-weight:700}
+  .bd{display:inline-block;font-size:.68rem;padding:.12rem .45rem;border-radius:16px;font-weight:600;white-space:nowrap}
+  .bd-def{background:rgba(148,163,184,.15);color:#94a3b8}
+  .bd-mar{background:rgba(14,165,233,.15);color:#38bdf8}
+  .bd-mfg{background:rgba(245,158,11,.15);color:#f59e0b}
+  .bd-fb{background:rgba(34,197,94,.15);color:#22c55e}
+  .bd-chem{background:rgba(168,85,247,.15);color:#c084fc}
+  .bd-prop{background:rgba(99,102,241,.15);color:#818cf8}
+  .bd-hc{background:rgba(244,63,94,.15);color:#fb7185}
+  .bd-en{background:rgba(251,146,60,.15);color:#fb923c}
+  .bd-avi{background:rgba(96,165,250,.15);color:#60a5fa}
+  .bd-flt{background:rgba(34,211,238,.15);color:#22d3ee}
+  .bd-min{background:rgba(217,119,6,.15);color:#d97706}
+  .bd-hos{background:rgba(236,72,153,.15);color:#ec4899}
+  .bd-ret{background:rgba(167,139,250,.15);color:#a78bfa}
+  .bd-edu{background:rgba(45,212,191,.15);color:#2dd4bf}
+  .bd-oil{background:rgba(220,38,38,.15);color:#dc2626}
+  .bd-auto{background:rgba(234,179,8,.15);color:#eab308}
+  .bd-new{background:rgba(34,197,94,.2);color:#22c55e;border:1px solid rgba(34,197,94,.3)}
+  .bd-removed{background:rgba(239,68,68,.15);color:#ef4444;text-decoration:line-through}
+  .cd{background:var(--gl);border:1px solid var(--b);border-radius:10px;padding:1.25rem;margin-bottom:1rem;backdrop-filter:blur(12px)}
+  .cg{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.8rem;margin-bottom:1.25rem}
+  .st{text-align:center}.st .nm{font-size:1.8rem;font-weight:700}.st .lb{color:var(--td);font-size:.78rem;margin-top:.15rem}
+  .nt{background:rgba(59,130,246,.08);border-left:3px solid var(--a);padding:.8rem 1rem;border-radius:0 8px 8px 0;margin:1rem 0;font-size:.85rem;color:var(--td)}
+  .nt strong{color:var(--t)}
+  .wn{background:rgba(245,158,11,.08);border-left:3px solid var(--o);padding:.8rem 1rem;border-radius:0 8px 8px 0;margin:1rem 0;font-size:.85rem;color:var(--td)}
+  .wn strong{color:var(--t)}
+  .er{background:rgba(239,68,68,.08);border-left:3px solid var(--r);padding:.8rem 1rem;border-radius:0 8px 8px 0;margin:1rem 0;font-size:.85rem;color:var(--td)}
+  .er strong{color:var(--t)}
+  .ok{background:rgba(34,197,94,.08);border-left:3px solid var(--g);padding:.8rem 1rem;border-radius:0 8px 8px 0;margin:1rem 0;font-size:.85rem;color:var(--td)}
+  .ok strong{color:var(--t)}
+  .ph{display:flex;align-items:center;gap:.6rem;margin:1.8rem 0 .8rem}
+  .pn{background:linear-gradient(135deg,var(--a),var(--p));color:#fff;width:2rem;height:2rem;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.85rem;flex-shrink:0}
+  .pt{font-size:1.1rem;font-weight:600;color:var(--t)}
+  code{background:rgba(255,255,255,.06);padding:.1rem .35rem;border-radius:4px;font-size:.8rem;font-family:'Fira Code',monospace;color:var(--al)}
+  pre{background:var(--n2);border:1px solid var(--b);border-radius:8px;padding:.8rem;overflow-x:auto;font-size:.78rem;line-height:1.5;margin:.6rem 0;color:var(--t)}
+  .sc{border:1px solid var(--b);border-radius:10px;padding:1rem 1.25rem;background:var(--gl);margin-bottom:.8rem}
+  .sc h4{display:flex;align-items:center;gap:.5rem;margin:0 0 .4rem}
+  .si{font-size:1.2rem}
+  .sf{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.4rem}
+  .ft{font-size:.68rem;padding:.15rem .45rem;border-radius:4px;background:rgba(255,255,255,.05);color:var(--td)}
+  .chk{margin:.5rem 0 .5rem 1.2rem;font-size:.85rem;color:var(--td);list-style:none}
+  .chk li{padding:.2rem 0}.chk li::before{content:"☐ ";color:var(--al)}
+  .chk li.done::before{content:"☑ ";color:var(--g)}
+  .catrow td{background:var(--n2);font-weight:700;font-size:.88rem;color:var(--al);padding:.5rem .7rem}
+  .footer{text-align:center;color:var(--td);font-size:.75rem;margin-top:2.5rem;padding-top:.8rem;border-top:1px solid var(--b)}
+  .cols2{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+  @media(max-width:768px){.cols2{grid-template-columns:1fr}}
+  .diff{border-left:3px solid var(--o);padding-left:.8rem;margin:.6rem 0}
+  .diff-add{border-left-color:var(--g)}
+  .diff-rm{border-left-color:var(--r)}
+  .tag{display:inline-block;font-size:.65rem;padding:.1rem .4rem;border-radius:4px;font-weight:600;margin-left:.3rem}
+  .tag-sw{background:rgba(34,197,94,.15);color:#22c55e}
+  .tag-hw{background:rgba(239,68,68,.15);color:#ef4444}
+  .tag-manual{background:rgba(59,130,246,.15);color:#60a5fa}
+  .tag-new{background:rgba(167,139,250,.15);color:#a78bfa}
+  .tag-ai{background:rgba(245,158,11,.15);color:#f59e0b}
+</style>
+</head>
+<body>
+
+<div class="hd">
+  <h1>Neryth Multi-Sector Transformation Plan v4</h1>
+  <p>Software-Only Edition &bull; No Sensors / No GPS / No IoT Hardware &bull; 14 Sekt&ouml;r + Default</p>
+  <div class="ver">SOFTWARE-ONLY &bull; %100 Web-Based</div>
+</div>
+
+<!-- ==================== V3 → V4 CHANGELOG ==================== -->
+<h2>0. v3 &rarr; v4 De&#287;i&#351;iklik &Ouml;zeti</h2>
+
+<div class="er">
+<strong>KALDIRILAN (Hardware Ba&#287;&#305;ml&#305;):</strong><br>
+&bull; <strong>GPS/Konum Takibi</strong> &mdash; Filo sekt&ouml;r&uuml;nde ger&ccedil;ek zamanl&#305; GPS izleme kald&#305;r&#305;ld&#305;. Yerine: manuel kilometre/mil giri&#351;i<br>
+&bull; <strong>S&#305;cakl&#305;k Sens&ouml;r&uuml; / IoT Entegrasyonu</strong> &mdash; G&#305;da sekt&ouml;r&uuml;ndeki otomatik s&#305;cakl&#305;k kayd&#305; kald&#305;r&#305;ld&#305;. Yerine: manuel s&#305;cakl&#305;k log formu<br>
+&bull; <strong>Predictive Maintenance (Sens&ouml;r Bazl&#305;)</strong> &mdash; Titre&#351;im/s&#305;cakl&#305;k/bas&#305;n&ccedil; sens&ouml;rlerinden veri alan predictive maintenance kald&#305;r&#305;ld&#305;. Yerine: tarihsel veri analizi ile AI tahmini<br>
+&bull; <strong>Madencilik Sekt&ouml;r&uuml;</strong> &mdash; Tamamen kald&#305;r&#305;ld&#305; (a&#287;&#305;r ekipman GPS, ortam sens&ouml;rleri, gaz dedekt&ouml;rleri ba&#287;&#305;ml&#305;l&#305;&#287;&#305; &ccedil;ok y&uuml;ksek)<br>
+&bull; <strong>Petrol &amp; Gaz Sekt&ouml;r&uuml;</strong> &mdash; Tamamen kald&#305;r&#305;ld&#305; (SCADA, bas&#305;n&ccedil;/s&#305;cakl&#305;k sens&ouml;rleri, boru hatt&#305; IoT zorunlulu&#287;u)
+</div>
+
+<div class="ok">
+<strong>YEN&#304; EKLENEN (Tamamen Yaz&#305;l&#305;m):</strong><br>
+&bull; <strong>AI Ar&#305;za Tahmini</strong> <span class="tag tag-ai">AI</span> &mdash; Tarihsel bak&#305;m verilerinden &ouml;&#287;renen algoritma (MTBF pattern recognition)<br>
+&bull; <strong>Checklist Builder</strong> <span class="tag tag-sw">SW</span> &mdash; S&uuml;r&uuml;kle-b&#305;rak checklist tasar&#305;mc&#305;s&#305; (t&uuml;m sekt&ouml;rler)<br>
+&bull; <strong>Dijital &#304;mza &amp; Onay Ak&#305;&#351;&#305;</strong> <span class="tag tag-sw">SW</span> &mdash; &#304;&#351; emri tamamlama + denetim onay zinciri<br>
+&bull; <strong>Raporlama Motoru</strong> <span class="tag tag-sw">SW</span> &mdash; &#214;zel rapor olu&#351;turucu (PDF export, zamanlanm&#305;&#351; g&ouml;nderim)<br>
+&bull; <strong>SLA Y&ouml;netimi</strong> <span class="tag tag-sw">SW</span> &mdash; Yan&#305;t/&#231;&ouml;z&uuml;m s&uuml;resi hedefleri + otomatik eskalasyon<br>
+&bull; <strong>Webhook &amp; API Gateway</strong> <span class="tag tag-sw">SW</span> &mdash; 3. parti entegrasyon altyap&#305;s&#305; (ERP, muhasebe, Slack/Teams)<br>
+&bull; <strong>Offline Mode (PWA)</strong> <span class="tag tag-sw">SW</span> &mdash; &#304;nternet yokken i&#351; emri g&ouml;r&uuml;nt&uuml;leme/tamamlama, senkron sonra
+</div>
+
+<div class="wn">
+<strong>D&Ouml;N&Uuml;&#350;T&Uuml;R&Uuml;LEN:</strong><br>
+&bull; <strong>Running Hours / Mileage</strong> &mdash; Otomatik say&#305;c&#305; &rarr; Manuel giri&#351; formu (teknisyen elle girer)<br>
+&bull; <strong>S&#305;cakl&#305;k Log</strong> &mdash; Otomatik sens&ouml;r &rarr; Manuel kay&#305;t formu (checklist i&ccedil;inde)<br>
+&bull; <strong>CCP Takibi</strong> &mdash; Otomatik alarm &rarr; Checklist bazl&#305; do&#287;rulama (foto eki deste&#287;i ile)<br>
+&bull; <strong>Filo Konum</strong> &mdash; GPS harita &rarr; Son bilinen konum (manuel text/dropdown se&ccedil;imi)
+</div>
+
+
+<!-- ==================== SECTOR MAP ==================== -->
+<h2>1. Sekt&ouml;r Haritas&#305; &mdash; Software-Only Kapsam</h2>
+
+<div class="nt"><strong>Prensip:</strong> Bu plan %100 yaz&#305;l&#305;m tabanl&#305;d&#305;r. Hi&ccedil;bir sekt&ouml;r IoT sens&ouml;r&uuml;, GPS tracker, s&#305;cakl&#305;k probu veya herhangi bir hardware bile&#351;eni GEREKT&#304;RMEZ. T&uuml;m sayac&#305; de&#287;erleri (saat, km, s&#305;cakl&#305;k) teknisyen taraf&#305;ndan manuelolarak girilir.</div>
+
+<div class="tw">
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Sekt&ouml;r</th>
+  <th>Key</th>
+  <th>Pazar Pay&#305; / B&uuml;y&uuml;me</th>
+  <th>Mevcut Mod&uuml;l Uyumu</th>
+  <th>SW-Only Notu</th>
+</tr>
+</thead>
+<tbody>
+<tr class="catrow"><td colspan="6">TEMEL</td></tr>
+<tr><td>0</td><td><span class="bd bd-def">&#128295; Genel Bak&#305;m (DEFAULT)</span></td><td><code>default</code></td><td>Giri&#351; noktas&#305;</td><td>Core mod&uuml;ller yeterli</td><td class="ck">&#10003; Tamamen SW</td></tr>
+
+<tr class="catrow"><td colspan="6">&Uuml;RET&#304;M &amp; SANAY&#304;</td></tr>
+<tr><td>1</td><td><span class="bd bd-mfg">&#127981; Genel &Uuml;retim</span></td><td><code>manufacturing</code></td><td>%30+ CMMS pazar&#305;</td><td>RunningHours, BOM, Fleet uyumlu</td><td><span class="tag tag-manual">Manuel Saat</span></td></tr>
+<tr><td>2</td><td><span class="bd bd-fb">&#127828; G&#305;da &amp; &#304;&ccedil;ecek</span></td><td><code>food_beverage</code></td><td>HACCP/GMP zorunlulu&#287;u</td><td>Compliance + Certificate uyumlu</td><td><span class="tag tag-manual">Manuel Log</span></td></tr>
+<tr><td>3</td><td><span class="bd bd-chem">&#129514; Kimya &amp; Plastik</span></td><td><code>chemicals</code></td><td>Y&uuml;ksek reg&uuml;lasyon</td><td>Compliance + Certificate uyumlu</td><td><span class="tag tag-manual">Manuel Saat</span></td></tr>
+<tr><td>4</td><td><span class="bd bd-auto">&#128663; Otomotiv</span></td><td><code>automotive</code></td><td>B&uuml;y&uuml;k pazar</td><td>RunningHours, BOM, Fleet uyumlu</td><td><span class="tag tag-manual">Manuel Cycle</span></td></tr>
+
+<tr class="catrow"><td colspan="6">TES&#304;S &amp; GAYR&#304;MENKUL</td></tr>
+<tr><td>5</td><td><span class="bd bd-prop">&#127970; Tesis Y&ouml;netimi</span></td><td><code>facility_mgmt</code></td><td>Geni&#351; pazar</td><td>Core + Fleet yeterli</td><td class="ck">&#10003; Tamamen SW</td></tr>
+<tr><td>6</td><td><span class="bd bd-prop">&#127960;&#65039; Gayrimenkul</span></td><td><code>property_mgmt</code></td><td>Kirac&#305; talepleri</td><td>WO + Fleet uyumlu</td><td class="ck">&#10003; Tamamen SW</td></tr>
+<tr><td>7</td><td><span class="bd bd-hos">&#127976; Otelcilik &amp; Konaklama</span></td><td><code>hospitality</code></td><td>Misafir deneyimi kritik</td><td>WO + Fleet uyumlu</td><td class="ck">&#10003; Tamamen SW</td></tr>
+
+<tr class="catrow"><td colspan="6">ENERJ&#304; &amp; ALTYAPI</td></tr>
+<tr><td>8</td><td><span class="bd bd-en">&#9889; Enerji &amp; Altyap&#305;</span></td><td><code>energy</code></td><td>%15 CMMS pazar&#305;</td><td>RunningHours, Certificate, Compliance uyumlu</td><td><span class="tag tag-manual">Manuel Saat</span></td></tr>
+
+<tr class="catrow"><td colspan="6">ULA&#350;IM &amp; LOJ&#304;ST&#304;K</td></tr>
+<tr><td>9</td><td><span class="bd bd-flt">&#128667; Filo &amp; Ula&#351;&#305;m</span></td><td><code>fleet_transport</code></td><td>km/mil takibi</td><td>RunningHours (km adapte), Fleet, Certificate</td><td><span class="tag tag-manual">Manuel KM</span></td></tr>
+<tr><td>10</td><td><span class="bd bd-avi">&#9992;&#65039; Havac&#305;l&#305;k</span></td><td><code>aviation</code></td><td>Y&uuml;ksek reg&uuml;lasyon</td><td>T&uuml;m mod&uuml;ller uyumlu</td><td><span class="tag tag-manual">Manuel FH/FC</span></td></tr>
+
+<tr class="catrow"><td colspan="6">H&#304;ZMET SEKT&Ouml;RLER&#304;</td></tr>
+<tr><td>11</td><td><span class="bd bd-hc">&#127973; Sa&#287;l&#305;k</span></td><td><code>healthcare</code></td><td>%12+ CAGR en h&#305;zl&#305;</td><td>Certificate, Compliance uyumlu</td><td class="ck">&#10003; Tamamen SW</td></tr>
+<tr><td>12</td><td><span class="bd bd-edu">&#127891; E&#287;itim</span></td><td><code>education</code></td><td>Kamp&uuml;s bak&#305;m&#305;</td><td>Core + Fleet yeterli</td><td class="ck">&#10003; Tamamen SW</td></tr>
+<tr><td>13</td><td><span class="bd bd-ret">&#128722; Perakende &amp; Da&#287;&#305;t&#305;m</span></td><td><code>retail</code></td><td>Ma&#287;aza/depo bak&#305;m&#305;</td><td>Core + Fleet yeterli</td><td class="ck">&#10003; Tamamen SW</td></tr>
+
+<tr class="catrow"><td colspan="6">MEVCUT</td></tr>
+<tr><td>14</td><td><span class="bd bd-mar">&#128674; Denizcilik</span></td><td><code>maritime</code></td><td>Ni&#351; &mdash; tam haz&#305;r</td><td class="ck">&#10003; T&uuml;m mod&uuml;ller aktif</td><td><span class="tag tag-manual">Manuel RH</span></td></tr>
+
+<tr class="catrow"><td colspan="6">v3&#8217;TEN KALDIRILAN</td></tr>
+<tr><td><span class="cx">&mdash;</span></td><td><span class="bd bd-removed">&#9935;&#65039; Madencilik</span></td><td><del><code>mining</code></del></td><td colspan="3" style="color:var(--r);font-size:.8rem">Kald&#305;r&#305;ld&#305;: A&#287;&#305;r ekipman GPS takibi, ortam gaz sens&ouml;rleri, yer alt&#305; ileti&#351;im donan&#305;m&#305; zorunlu. Software-only uyumsuz.</td></tr>
+<tr><td><span class="cx">&mdash;</span></td><td><span class="bd bd-removed">&#128738;&#65039; Petrol &amp; Gaz</span></td><td><del><code>oil_gas</code></del></td><td colspan="3" style="color:var(--r);font-size:.8rem">Kald&#305;r&#305;ld&#305;: SCADA entegrasyonu, boru hatt&#305; sens&ouml;rleri, bas&#305;n&ccedil;/s&#305;cakl&#305;k IoT zorunlu. Software-only uyumsuz.</td></tr>
+</tbody>
+</table>
+</div>
+
+<div class="nt">
+<strong>Sekt&ouml;r Say&#305;s&#305;:</strong> 15 (Default + 14 sekt&ouml;r). v3&#8217;e g&ouml;re 2 sekt&ouml;r kald&#305;r&#305;ld&#305; (madencilik, petrol&amp;gaz) ama &#231;ekirdek de&#287;er kayb&#305; yok &mdash; kalan 14 sekt&ouml;r CMMS pazar&#305;n&#305;n %85+&#8217;ini kaps&#305;yor.
+</div>
+
+
+<!-- ==================== SOFTWARE-ONLY MİMARİ ==================== -->
+<h2>1.5 Software-Only Mimari Prensipler</h2>
+
+<div class="cd">
+<h4>&#128205; Veri Giri&#351; Stratejisi (Sens&ouml;r Yerine)</h4>
+<div class="tw"><table>
+<thead><tr><th>v3&#8217;teki HW Bile&#351;eni</th><th>v4 SW Kar&#351;&#305;l&#305;&#287;&#305;</th><th>Nas&#305;l &#199;al&#305;&#351;&#305;r</th></tr></thead>
+<tbody>
+<tr><td>GPS Tracker</td><td><strong>Manuel Konum Se&ccedil;imi</strong></td><td>Dropdown (&#351;ehir/b&ouml;lge) + serbest metin. Opsiyonel: taray&#305;c&#305; Geolocation API (kullan&#305;c&#305; izni ile)</td></tr>
+<tr><td>Otomatik Saat Sayac&#305;</td><td><strong>Manuel Say&#305;c&#305; Giri&#351;i</strong></td><td>Teknisyen say&#305;c&#305; de&#287;erini form&#8217;a yazar. Validation: &ouml;nceki de&#287;erden k&uuml;&ccedil;&uuml;k olamaz</td></tr>
+<tr><td>Kilometre Sens&ouml;r&uuml;</td><td><strong>Manuel KM/Mil Giri&#351;i</strong></td><td>Her bak&#305;mda/haftada bir km bilgisi girilir. Delta hesaplama otomatik</td></tr>
+<tr><td>S&#305;cakl&#305;k Probu</td><td><strong>Manuel S&#305;cakl&#305;k Log Formu</strong></td><td>Checklist i&ccedil;inde s&#305;cakl&#305;k alan&#305; (say&#305;sal input). Min/max range do&#287;rulama + foto eki</td></tr>
+<tr><td>Titre&#351;im Sens&ouml;r&uuml;</td><td><strong>Teknisyen G&ouml;zlem Notu</strong></td><td>Checklist&#8217;te &ldquo;titre&#351;im normal/anormal&rdquo; se&ccedil;ene&#287;i + serbest a&ccedil;&#305;klama</td></tr>
+<tr><td>Bas&#305;n&ccedil; G&ouml;stergesi IoT</td><td><strong>Manuel Manometre Okumas&#305;</strong></td><td>Say&#305;sal input + birim se&ccedil;imi (PSI/bar). Foto eki ile kan&#305;t</td></tr>
+<tr><td>SCADA Entegrasyonu</td><td><strong>Kald&#305;r&#305;ld&#305;</strong></td><td>Software-only kapsam d&#305;&#351;&#305;. Gelecekte webhook ile opsiyonel</td></tr>
+</tbody>
+</table></div>
+
+<h4>&#129302; AI &amp; Analitik (Tarihsel Veri Bazl&#305;)</h4>
+<p>Sens&ouml;r verisi olmadan da anlaml&#305; tahminler &uuml;retilebilir:</p>
+<div class="tw"><table>
+<thead><tr><th>&#214;zellik</th><th>Veri Kayna&#287;&#305;</th><th>Algoritma</th><th>&#199;&#305;kt&#305;</th></tr></thead>
+<tbody>
+<tr><td><strong>Ar&#305;za Tahmini</strong> <span class="tag tag-ai">AI</span></td><td>Ge&ccedil;mi&#351; WO kay&#305;tlar&#305;, bak&#305;m s&#305;kl&#305;&#287;&#305;</td><td>MTBF pattern recognition + Weibull da&#287;&#305;l&#305;m&#305;</td><td>&ldquo;Bu ekipman 14 g&uuml;n i&ccedil;inde ar&#305;za riski: Y&uuml;ksek&rdquo;</td></tr>
+<tr><td><strong>Maliyet Tahmini</strong> <span class="tag tag-ai">AI</span></td><td>Ge&ccedil;mi&#351; par&ccedil;a/i&#351;&ccedil;ilik maliyetleri</td><td>Trend analizi + mevsimsel ayr&#305;&#351;t&#305;rma</td><td>&ldquo;Gelecek &ccedil;eyrek tahmini bak&#305;m gideri: ₺45.000&rdquo;</td></tr>
+<tr><td><strong>Par&ccedil;a Talebi</strong> <span class="tag tag-ai">AI</span></td><td>Stok t&uuml;ketim ge&ccedil;mi&#351;i</td><td>Hareketli ortalama + Poisson da&#287;&#305;l&#305;m&#305;</td><td>&ldquo;Filtre X, 3 hafta i&ccedil;inde stok tamamlanmal&#305;&rdquo;</td></tr>
+<tr><td><strong>Optimal PM Aral&#305;&#287;&#305;</strong> <span class="tag tag-ai">AI</span></td><td>PM ge&ccedil;mi&#351;i + ar&#305;za korelasyonu</td><td>Aral&#305;k optimizasyonu (maliyet vs risk)</td><td>&ldquo;&Ouml;nerilen PM aral&#305;&#287;&#305;: 45 g&uuml;n (mevcut 30)&rdquo;</td></tr>
+<tr><td><strong>Teknisyen E&#351;le&#351;tirme</strong> <span class="tag tag-ai">AI</span></td><td>Teknisyen ba&#351;ar&#305; oran&#305; + uzmanl&#305;k</td><td>Benzerlik skoru</td><td>&ldquo;Bu g&ouml;rev i&ccedil;in en uygun: Ali K.&rdquo;</td></tr>
+</tbody>
+</table></div>
+
+<div class="nt"><strong>Not:</strong> AI &ouml;zellikleri Phase 8 (Gelecek) olarak planlanm&#305;&#351;t&#305;r. Core implementasyon (Phase 1-7) hardware ba&#287;&#305;ml&#305;l&#305;&#287;&#305; olmadan tamamlanabilir. AI&#8217;&#305; m&uuml;mk&uuml;n k&#305;lan &#351;ey tarihsel verinin birikimi &mdash; erken &ccedil;&#305;k&#305;&#351; i&ccedil;in Phase 1-7 yeterlidir.</div>
+</div>
+
+
+<!-- ==================== DETAYLI SEKTÖR KARTLARI ==================== -->
+<h2>2. Sekt&ouml;r Detaylar&#305; &mdash; Software-Only</h2>
+
+<!-- DEFAULT -->
+<div class="sc">
+<h4><span class="si">&#128295;</span> Genel Bak&#305;m <span class="bd bd-def">DEFAULT</span> <span class="tag tag-sw">%100 SW</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Facility&rdquo; / <code>system</code>: &ldquo;System&rdquo; / <code>part</code>: &ldquo;Equipment&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Building, Workshop, Warehouse, Office, Site, Other</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Preventive, Corrective, Emergency, Inspection</td></tr>
+<tr><td><strong>Rank / Pozisyon</strong></td><td>&mdash; (Sadece RBAC roller: Admin, Manager, Technician, Viewer)</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>Work Orders, Maintenance, Inventory, Documents, Personnel, Suppliers, QR Code, <strong>Checklist Builder</strong> <span class="tag tag-new">YEN&#304;</span></td></tr>
+<tr><td><strong>Kapal&#305; Mod&uuml;ller</strong></td><td>Certificate, Survey, Fleet/Sites, Compliance, Ranks, Running Hours, BOM, SLA</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maintenance (+5), Overdue WO (+3)</td></tr>
+</table></div>
+</div>
+
+<!-- MARITIME -->
+<div class="sc">
+<h4><span class="si">&#128674;</span> Denizcilik <span class="bd bd-mar">MARITIME</span> &mdash; <em>Mevcut, de&#287;i&#351;iklik yok</em></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Vessel&rdquo; / <code>system</code>: &ldquo;System&rdquo; / <code>part</code>: &ldquo;Equipment&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Vessel, Tanker, Bulk Carrier, Container Ship, Yacht, Offshore Platform, Workshop</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Periodic, Corrective, Overhaul, Emergency Repair, Inspection</td></tr>
+<tr><td><strong>Rank / Pozisyon</strong></td><td>Captain, Chief Engineer, 2nd Engineer, 3rd Engineer, ETO, Bosun, AB Seaman</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>T&Uuml;M&Uuml; &mdash; Certificate, Survey, Fleet, Compliance, Ranks, Running Hours, BOM + Core</td></tr>
+<tr><td><strong>Sertifika Tipleri</strong></td><td>Statutory, Class, Flag State, P&amp;I Club</td></tr>
+<tr><td><strong>Survey Tipleri</strong></td><td>Annual, Intermediate, Special, Tail Shaft, Boiler, Safety Equipment, Load Line, IOPP, ISPP, IAPP + di&#287;erleri</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>ISM Code, SOLAS, MARPOL, MLC 2006</td></tr>
+<tr><td><strong>Running Hours</strong></td><td>&ldquo;Running Hours&rdquo; <span class="tag tag-manual">Manuel Giri&#351;</span></td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired cert (+10), Expiring cert (+2), Overdue survey (+8)</td></tr>
+</table></div>
+</div>
+
+<!-- MANUFACTURING -->
+<div class="sc">
+<h4><span class="si">&#127981;</span> Genel &Uuml;retim <span class="bd bd-mfg">MANUFACTURING</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Plant&rdquo; / <code>system</code>: &ldquo;Production Line&rdquo; / <code>part</code>: &ldquo;Machine&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Factory, Assembly Plant, Warehouse, Clean Room, CNC Center, Testing Lab</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Preventive, Corrective, Overhaul, Emergency, Inspection</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>Core + Running Hours (makine saati), BOM, Fleet/Sites, Checklist Builder</td></tr>
+<tr><td><strong>Kapal&#305; Mod&uuml;ller</strong></td><td>Certificate, Survey, Compliance, Ranks</td></tr>
+<tr><td><strong>Running Hours</strong></td><td>&ldquo;Machine Hours&rdquo; <span class="tag tag-manual">Manuel Giri&#351;</span> &mdash; Teknisyen saat metre&#8217;den okuyup girer</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Overdue WO (+3), High running hours (+2)</td></tr>
+<tr><td><strong>&Ouml;zel KPI</strong></td><td>MTBF, MTTR, Planned vs Unplanned ratio &mdash; t&uuml;m&uuml; WO verilerinden otomatik hesaplan&#305;r</td></tr>
+</table></div>
+</div>
+
+<!-- FOOD & BEVERAGE -->
+<div class="sc">
+<h4><span class="si">&#127828;</span> G&#305;da &amp; &#304;&ccedil;ecek <span class="bd bd-fb">FOOD_BEVERAGE</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Plant&rdquo; / <code>system</code>: &ldquo;Processing Line&rdquo; / <code>part</code>: &ldquo;Equipment&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Food Processing Plant, Bottling Facility, Cold Storage, Bakery, Dairy Plant, Packaging</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Preventive, Corrective, Sanitation, CIP Cycle, Calibration, Emergency</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>Core + Certificate (kalibrasyon), Compliance (HACCP/GMP), Running Hours, BOM, Sites, Checklist Builder</td></tr>
+<tr><td><strong>Sertifika Tipleri</strong></td><td>Equipment Calibration, Food Safety Cert, Hygiene Cert</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>HACCP, FSMA, FDA GMP (21 CFR Part 110), SQF, BRC, ISO 22000</td></tr>
+<tr><td><strong>Running Hours</strong></td><td>&ldquo;Operating Hours&rdquo; <span class="tag tag-manual">Manuel Giri&#351;</span></td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired calibration (+10), Overdue sanitation (+8), Overdue WO (+3)</td></tr>
+<tr><td><strong>&Ouml;zel (v4 D&ouml;n&uuml;&#351;&uuml;m)</strong></td><td>
+  <del style="color:var(--r)">Otomatik s&#305;cakl&#305;k kayd&#305;, CCP sens&ouml;r alarm&#305;</del><br>
+  <span style="color:var(--g)">&#10004;</span> <strong>Manuel CCP Checklist:</strong> S&#305;cakl&#305;k de&#287;eri elle girilir (say&#305;sal input) + min/max validation + foto eki (termometre foto&#287;raf&#305;)<br>
+  <span style="color:var(--g)">&#10004;</span> <strong>Sanitation PM Checklist:</strong> Ad&#305;m ad&#305;m temizlik do&#287;rulama, foto kan&#305;t, dijital imza
+</td></tr>
+</table></div>
+</div>
+
+<!-- CHEMICALS -->
+<div class="sc">
+<h4><span class="si">&#129514;</span> Kimya &amp; Plastik <span class="bd bd-chem">CHEMICALS</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Plant&rdquo; / <code>system</code>: &ldquo;Process Unit&rdquo; / <code>part</code>: &ldquo;Reactor / Equipment&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Chemical Plant, Storage Tank Farm, Laboratory, Mixing Station</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Preventive, Corrective, Shutdown, Turnaround, Inspection, Emergency</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>Core + Certificate (PSV/PRV kalibrasyon), Compliance (OSHA PSM), Running Hours, BOM, Sites, Checklist Builder</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>OSHA PSM (29 CFR 1910.119), EPA RMP, REACH, ISO 14001, ATEX</td></tr>
+<tr><td><strong>Running Hours</strong></td><td>&ldquo;Operating Hours&rdquo; <span class="tag tag-manual">Manuel Giri&#351;</span></td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired cert (+10), Overdue inspection (+8), Overdue WO (+3)</td></tr>
+<tr><td><strong>&Ouml;zel (v4)</strong></td><td><strong>Manuel G&ouml;zlem Checklist:</strong> Bas&#305;n&ccedil; okumas&#305; (say&#305;sal), s&#305;cakl&#305;k okumas&#305; (say&#305;sal), g&ouml;rsel muayene (normal/anormal) + foto eki</td></tr>
+</table></div>
+</div>
+
+<!-- AUTOMOTIVE -->
+<div class="sc">
+<h4><span class="si">&#128663;</span> Otomotiv <span class="bd bd-auto">AUTOMOTIVE</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Plant&rdquo; / <code>system</code>: &ldquo;Assembly Line&rdquo; / <code>part</code>: &ldquo;Station / Robot&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Assembly Plant, Paint Shop, Body Shop, Stamping Plant, Engine Plant, Test Track</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Preventive, Corrective, TPM, Changeover, Emergency</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>Core + Running Hours (robot cycle), BOM, Sites, Certificate (ISO/IATF), Checklist Builder</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>IATF 16949, ISO 9001, ISO 14001, OSHA</td></tr>
+<tr><td><strong>Running Hours</strong></td><td>&ldquo;Cycle Count / Hours&rdquo; <span class="tag tag-manual">Manuel Giri&#351;</span> &mdash; Robot say&#305;c&#305;s&#305;ndan okunup girilir</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Overdue WO (+3), High cycle count (+2)</td></tr>
+</table></div>
+</div>
+
+<!-- FACILITY MANAGEMENT -->
+<div class="sc">
+<h4><span class="si">&#127970;</span> Tesis Y&ouml;netimi <span class="bd bd-prop">FACILITY_MGMT</span> <span class="tag tag-sw">%100 SW</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Building&rdquo; / <code>system</code>: &ldquo;Floor / Zone&rdquo; / <code>part</code>: &ldquo;Unit / Room&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Office Building, Shopping Mall, Data Center, Convention Center, Parking Garage</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Preventive, Corrective, Emergency, Janitorial, Landscaping, Inspection</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>Core + Sites (&#231;oklu bina), SLA, Checklist Builder</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Overdue WO (+3), SLA ihlali (+4) <span class="tag tag-new">YEN&#304;</span></td></tr>
+</table></div>
+</div>
+
+<!-- PROPERTY MANAGEMENT -->
+<div class="sc">
+<h4><span class="si">&#127960;&#65039;</span> Gayrimenkul <span class="bd bd-prop">PROPERTY_MGMT</span> <span class="tag tag-sw">%100 SW</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Property&rdquo; / <code>system</code>: &ldquo;Unit / Floor&rdquo; / <code>part</code>: &ldquo;Room / Space&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Residential Complex, Commercial Property, Mixed-Use, Student Housing, Senior Living</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Preventive, Corrective, Emergency, Tenant Request, Make-Ready, Inspection</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>Core + Sites (&#231;oklu m&uuml;lk), SLA, Checklist Builder</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Overdue WO (+3), Open tenant requests (+2), SLA ihlali (+4) <span class="tag tag-new">YEN&#304;</span></td></tr>
+<tr><td><strong>&Ouml;zel (v4)</strong></td><td><strong>Kirac&#305; Talep Portal&#305;:</strong> Public link ile kirac&#305; bak&#305;m talebi olu&#351;turur &rarr; otomatik WO&#8217;ya d&ouml;ner. Giri&#351; gerektirmez.</td></tr>
+</table></div>
+</div>
+
+<!-- HOSPITALITY -->
+<div class="sc">
+<h4><span class="si">&#127976;</span> Otelcilik &amp; Konaklama <span class="bd bd-hos">HOSPITALITY</span> <span class="tag tag-sw">%100 SW</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Property&rdquo; / <code>system</code>: &ldquo;Department / Floor&rdquo; / <code>part</code>: &ldquo;Room / Area&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Hotel, Resort, Motel, Hostel, Casino, Spa, Convention Hotel</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Preventive, Corrective, Guest Request, Housekeeping, Emergency, Inspection</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>Core + Sites (&#231;oklu otel), SLA, Checklist Builder</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Overdue WO (+3), Open guest requests (+4), SLA ihlali (+4) <span class="tag tag-new">YEN&#304;</span></td></tr>
+<tr><td><strong>&Ouml;zel (v4)</strong></td><td>
+  <strong>Misafir Talep Portal&#305;:</strong> QR kod ile misafir bak&#305;m talebi a&ccedil;ar &rarr; otomatik WO + oda numaras&#305; + SLA timer ba&#351;lar<br>
+  <strong>Housekeeping Checklist:</strong> Oda temizlik t&uuml;r&uuml;ne g&ouml;re (check-in, check-out, stay-over) farkl&#305; checklist
+</td></tr>
+</table></div>
+</div>
+
+<!-- ENERGY -->
+<div class="sc">
+<h4><span class="si">&#9889;</span> Enerji &amp; Altyap&#305; <span class="bd bd-en">ENERGY</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Station / Plant&rdquo; / <code>system</code>: &ldquo;Unit / Turbine&rdquo; / <code>part</code>: &ldquo;Component&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Power Plant, Wind Farm, Solar Farm, Substation, Hydroelectric, Water Treatment</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Preventive, Corrective, Overhaul, Emergency, Shutdown, Inspection</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>Core + Running Hours, Certificate (lisans), Compliance (ISO 14001/50001), Sites, BOM, Checklist Builder</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>ISO 14001, ISO 50001, NERC CIP, EPA, Local Energy Regulations</td></tr>
+<tr><td><strong>Running Hours</strong></td><td>&ldquo;Generation Hours&rdquo; <span class="tag tag-manual">Manuel Giri&#351;</span> &mdash; Operat&ouml;r saya&ccedil;tan okuyup girer</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired license (+10), Overdue inspection (+8), High hours (+2)</td></tr>
+<tr><td><strong>&Ouml;zel (v4)</strong></td><td><strong>Manuel G&ouml;zlem Checklist:</strong> Saya&ccedil; okumas&#305;, g&ouml;rsel muayene, &#231;evresel g&ouml;zlem notu + foto eki</td></tr>
+</table></div>
+</div>
+
+<!-- FLEET -->
+<div class="sc">
+<h4><span class="si">&#128667;</span> Filo &amp; Ula&#351;&#305;m <span class="bd bd-flt">FLEET_TRANSPORT</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Vehicle&rdquo; / <code>system</code>: &ldquo;System&rdquo; / <code>part</code>: &ldquo;Part&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Truck, Bus, Van, Heavy Equipment, Construction Machine, Service Vehicle, Trailer</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Preventive, Corrective, Tire Service, Oil Change, Inspection, Emergency</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>Core + Running Hours (km/mil), Fleet, Certificate (muayene/sigorta), BOM, Checklist Builder</td></tr>
+<tr><td><strong>Sertifika Tipleri</strong></td><td>Vehicle Inspection, Insurance, Emission Test, Driver License, Route Permit</td></tr>
+<tr><td><strong>Running Hours</strong></td><td>&ldquo;Mileage (km)&rdquo; veya &ldquo;Mileage (mi)&rdquo; <span class="tag tag-manual">Manuel Giri&#351;</span> &mdash; &#350;of&ouml;r/teknisyen km de&#287;erini girer</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired inspection (+10), High mileage (+2), Overdue WO (+3)</td></tr>
+<tr><td><strong>v4 D&ouml;n&uuml;&#351;&uuml;m</strong></td><td>
+  <del style="color:var(--r)">GPS ger&ccedil;ek zamanl&#305; konum takibi</del><br>
+  <span style="color:var(--g)">&#10004;</span> <strong>Manuel Konum:</strong> Ara&ccedil; konumu dropdown (&#351;ehir/b&ouml;lge/depo) + serbest metin<br>
+  <span style="color:var(--g)">&#10004;</span> <strong>Manuel KM:</strong> Her bak&#305;mda kilometre girilir, delta otomatik hesaplan&#305;r<br>
+  <span style="color:var(--g)">&#10004;</span> <strong>KM Bazl&#305; PM Tetikleme:</strong> &ldquo;Her 10.000 km&rsquo;de ya&#287; de&#287;i&#351;imi&rdquo; &mdash; sistem km giri&#351;ine g&ouml;re PM olu&#351;turur
+</td></tr>
+</table></div>
+</div>
+
+<!-- AVIATION -->
+<div class="sc">
+<h4><span class="si">&#9992;&#65039;</span> Havac&#305;l&#305;k <span class="bd bd-avi">AVIATION</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Aircraft&rdquo; / <code>system</code>: &ldquo;ATA Chapter&rdquo; / <code>part</code>: &ldquo;Component / LRU&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Fixed-Wing Aircraft, Helicopter, MRO Hangar, Engine Shop, Component Shop, Ground Equipment</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Line Maintenance (A Check), Heavy Maintenance (C/D Check), Component Overhaul, Engine Overhaul, Emergency, AD Compliance</td></tr>
+<tr><td><strong>Rank / Pozisyon</strong></td><td>Chief Inspector, Licensed Engineer (B1/B2), Mechanic, Quality Manager</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>T&Uuml;M&Uuml; &mdash; Certificate, Survey, Fleet, Compliance, Ranks, Running Hours, BOM + Core + Checklist Builder</td></tr>
+<tr><td><strong>Sertifika Tipleri</strong></td><td>Airworthiness Certificate, AOC, Type Certificate, Component Release (EASA Form 1 / FAA 8130)</td></tr>
+<tr><td><strong>Survey Tipleri</strong></td><td>A Check, B Check, C Check, D Check, Engine Borescope, NDT Inspection, Corrosion Survey</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>EASA Part-145, FAA Part 145, SHGM SHT-145, ICAO Annex 6, AD/SB Tracking</td></tr>
+<tr><td><strong>Running Hours</strong></td><td>&ldquo;Flight Hours / Cycles&rdquo; <span class="tag tag-manual">Manuel Giri&#351;</span> &mdash; Her u&ccedil;u&#351; sonras&#305; FH/FC girilir</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired cert (+10), Overdue AD (+15!), Overdue inspection (+8), High cycles (+2)</td></tr>
+</table></div>
+</div>
+
+<!-- HEALTHCARE -->
+<div class="sc">
+<h4><span class="si">&#127973;</span> Sa&#287;l&#305;k <span class="bd bd-hc">HEALTHCARE</span> <span class="tag tag-sw">%100 SW</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Hospital / Clinic&rdquo; / <code>system</code>: &ldquo;Department&rdquo; / <code>part</code>: &ldquo;Medical Device&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Hospital, Clinic, Imaging Center, Laboratory, Pharmacy, Surgical Center, Rehabilitation</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Preventive, Corrective, Calibration, Safety Testing, Emergency, Biomedical Inspection</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>Core + Certificate (kalibrasyon/g&uuml;venlik), Compliance (JCI/OSHA), Sites, SLA, Checklist Builder</td></tr>
+<tr><td><strong>Sertifika Tipleri</strong></td><td>Device Calibration, Safety Certification, Biomedical Inspection, Electrical Safety Test</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>Joint Commission (JCAHO), OSHA Healthcare, FDA 21 CFR Part 11, NFPA 99, ISO 13485</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired calibration (+10), Overdue safety test (+8), Life-support device alert (+15!)</td></tr>
+<tr><td><strong>&Ouml;zel</strong></td><td>
+  <strong>Life-support Eskalasyon:</strong> 24h&rarr;supervisor, 48h&rarr;director, 72h&rarr;VP, 7d&rarr;remove from service<br>
+  <strong>Kalibrasyon Takibi:</strong> Tamamen software &mdash; son kalibrasyon tarihi, sonraki tarih, sertifika PDF eki
+</td></tr>
+</table></div>
+</div>
+
+<!-- EDUCATION -->
+<div class="sc">
+<h4><span class="si">&#127891;</span> E&#287;itim <span class="bd bd-edu">EDUCATION</span> <span class="tag tag-sw">%100 SW</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Campus / Building&rdquo; / <code>system</code>: &ldquo;Floor / Wing&rdquo; / <code>part</code>: &ldquo;Room / Lab&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>University Campus, School Building, Dormitory, Sports Facility, Laboratory, Library</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Preventive, Corrective, Emergency, Seasonal, Grounds, Inspection</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>Core + Sites (&#231;oklu bina), SLA, Checklist Builder</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Overdue WO (+3)</td></tr>
+</table></div>
+</div>
+
+<!-- RETAIL -->
+<div class="sc">
+<h4><span class="si">&#128722;</span> Perakende &amp; Da&#287;&#305;t&#305;m <span class="bd bd-ret">RETAIL</span> <span class="tag tag-sw">%100 SW</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: &ldquo;Store / Warehouse&rdquo; / <code>system</code>: &ldquo;Section / Zone&rdquo; / <code>part</code>: &ldquo;Equipment / Fixture&rdquo;</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Retail Store, Distribution Center, Fulfillment Center, Regional Warehouse</td></tr>
+<tr><td><strong>Bak&#305;m Tipleri</strong></td><td>Preventive, Corrective, Emergency, Refrigeration, HVAC, Inspection</td></tr>
+<tr><td><strong>A&ccedil;&#305;k Mod&uuml;ller</strong></td><td>Core + Sites (&#231;oklu ma&#287;aza/depo), SLA, Checklist Builder</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Overdue WO (+3)</td></tr>
+</table></div>
+</div>
+
+
+<!-- ==================== YENİ MODÜLLER ==================== -->
+<h2>2.5 Yeni Mod&uuml;ller (v4 Eklentileri)</h2>
+
+<div class="cd">
+<h4>&#128221; Checklist Builder <span class="tag tag-new">YEN&#304;</span> <span class="tag tag-sw">SW</span></h4>
+<p>T&uuml;m sekt&ouml;rlere varsay&#305;lan olarak a&ccedil;&#305;k. Sens&ouml;r verisi toplama ihtiyac&#305;n&#305;n yazl&#305;m kar&#351;&#305;l&#305;&#287;&#305;.</p>
+<div class="tw"><table>
+<thead><tr><th>Alan Tipi</th><th>A&ccedil;&#305;klama</th><th>Kullan&#305;m &Ouml;rne&#287;i</th></tr></thead>
+<tbody>
+<tr><td><code>checkbox</code></td><td>Evet/Hay&#305;r onay</td><td>&ldquo;Ya&#287; seviyesi kontrol edildi&rdquo;</td></tr>
+<tr><td><code>number</code></td><td>Say&#305;sal de&#287;er + birim + min/max</td><td>&ldquo;S&#305;cakl&#305;k: __ &deg;C (min: -18, max: 4)&rdquo;</td></tr>
+<tr><td><code>select</code></td><td>&#199;oktan se&ccedil;meli</td><td>&ldquo;Durum: Normal / Anormal / Kritik&rdquo;</td></tr>
+<tr><td><code>text</code></td><td>Serbest metin</td><td>&ldquo;G&ouml;zlem notlar&#305;&rdquo;</td></tr>
+<tr><td><code>photo</code></td><td>Foto&#287;raf eki (kamera/galeri)</td><td>&ldquo;Termometre foto&#287;raf&#305;&rdquo;</td></tr>
+<tr><td><code>signature</code></td><td>Dijital imza</td><td>&ldquo;Teknisyen onay&#305;&rdquo;</td></tr>
+<tr><td><code>datetime</code></td><td>Tarih/saat se&ccedil;imi</td><td>&ldquo;Son temizlik zaman&#305;&rdquo;</td></tr>
+<tr><td><code>reading</code></td><td>Say&#305;sal okuma + &ouml;nceki de&#287;er g&ouml;sterimi</td><td>&ldquo;Saya&ccedil; de&#287;eri: __ (&#246;nceki: 1.245)&rdquo;</td></tr>
+</tbody>
+</table></div>
+<p><strong>Sekt&ouml;r Preset Checklist&#8217;leri:</strong> Her sekt&ouml;r i&ccedil;in haz&#305;r &#351;ablon checklist&#8217;ler sectorPresets i&ccedil;inde tan&#305;mlan&#305;r. &Ouml;rn: G&#305;da sekt&ouml;r&uuml;nde &ldquo;CCP Kontrol Checklist&#8217;i&rdquo;, Otelcilikte &ldquo;Check-out Temizlik Checklist&#8217;i&rdquo;.</p>
+</div>
+
+<div class="cd">
+<h4>&#9202; SLA Y&ouml;netimi <span class="tag tag-new">YEN&#304;</span> <span class="tag tag-sw">SW</span></h4>
+<p>&Ouml;zellikle hizmet sekt&ouml;rleri (Tesis, Gayrimenkul, Otelcilik, Sa&#287;l&#305;k, E&#287;itim, Perakende) i&ccedil;in kritik.</p>
+<div class="tw"><table>
+<thead><tr><th>Parametre</th><th>A&ccedil;&#305;klama</th><th>Varsay&#305;lan</th></tr></thead>
+<tbody>
+<tr><td><strong>Response Time Target</strong></td><td>&#304;lk yan&#305;t s&uuml;resi hedefi (&#246;ncelik bazl&#305;)</td><td>Critical: 1h, High: 4h, Medium: 24h, Low: 72h</td></tr>
+<tr><td><strong>Resolution Time Target</strong></td><td>&#199;&ouml;z&uuml;m s&uuml;resi hedefi</td><td>Critical: 4h, High: 24h, Medium: 72h, Low: 7d</td></tr>
+<tr><td><strong>Escalation Rules</strong></td><td>S&uuml;re a&#351;&#305;m&#305;nda otomatik bildirim</td><td>%75 hedef: uyar&#305;, %100: eskalasyon, %150: y&ouml;netici</td></tr>
+<tr><td><strong>SLA Dashboard Widget</strong></td><td>Uyum oran&#305; grafik</td><td>Son 30 g&uuml;n bar chart</td></tr>
+</tbody>
+</table></div>
+</div>
+
+<div class="cd">
+<h4>&#128206; Raporlama Motoru <span class="tag tag-new">YEN&#304;</span> <span class="tag tag-sw">SW</span></h4>
+<p>T&uuml;m sekt&ouml;rler i&ccedil;in.</p>
+<div class="tw"><table>
+<thead><tr><th>Rapor Tipi</th><th>&#304;&ccedil;erik</th><th>Export</th></tr></thead>
+<tbody>
+<tr><td>WO &Ouml;zet</td><td>D&ouml;nem bazl&#305; i&#351; emri istatistikleri</td><td>PDF, CSV</td></tr>
+<tr><td>Maliyet Analizi</td><td>Ekipman/departman/d&ouml;nem bazl&#305; maliyet</td><td>PDF, CSV, Excel</td></tr>
+<tr><td>MTBF/MTTR</td><td>G&uuml;venilirlik metrikleri</td><td>PDF</td></tr>
+<tr><td>Compliance Status</td><td>Uyumluluk durumu &ouml;zeti</td><td>PDF</td></tr>
+<tr><td>Stok Raporu</td><td>Envanter durumu, minimum stok uyar&#305;lar&#305;</td><td>PDF, CSV</td></tr>
+<tr><td>Zamanlanm&#305;&#351; G&ouml;nderim</td><td>Haftal&#305;k/ayl&#305;k otomatik e-posta</td><td>PDF ek</td></tr>
+</tbody>
+</table></div>
+</div>
+
+<div class="cd">
+<h4>&#128279; Webhook &amp; API Gateway <span class="tag tag-new">YEN&#304;</span> <span class="tag tag-sw">SW</span></h4>
+<p>3. parti entegrasyon altyap&#305;s&#305;. IoT cihazlar&#305;n&#305;n yerini alan &ldquo;d&#305;&#351; sistem ba&#287;lant&#305;s&#305;&rdquo;.</p>
+<div class="tw"><table>
+<thead><tr><th>&Ouml;zellik</th><th>A&ccedil;&#305;klama</th></tr></thead>
+<tbody>
+<tr><td><strong>Outgoing Webhooks</strong></td><td>WO olu&#351;turuldu/tamamland&#305;/eskalasyon olaylar&#305;n&#305; d&#305;&#351; sisteme bildir</td></tr>
+<tr><td><strong>Slack/Teams Entegrasyonu</strong></td><td>Bildirimler kanal&#305;na webhook ile g&ouml;nderim</td></tr>
+<tr><td><strong>REST API</strong></td><td>Tenant-scoped API key ile d&#305;&#351; sistemlerden WO olu&#351;turma/g&uuml;ncelleme</td></tr>
+<tr><td><strong>Incoming Webhook</strong></td><td>D&#305;&#351; sistemden otomatik WO olu&#351;turma (&#246;rn: helpdesk, CRM, ERP)</td></tr>
+</tbody>
+</table></div>
+<div class="nt"><strong>Gelecek (v2):</strong> Bu altyap&#305; ileride IoT entegrasyonu i&ccedil;in de kullan&#305;labilir. &#214;rn: Bir s&#305;cakl&#305;k sens&ouml;r&uuml; incoming webhook ile saya&ccedil; de&#287;eri g&ouml;nderebilir. Ama &#351;u an zorunlu de&#287;il.</div>
+</div>
+
+
+<!-- ==================== FEATURE MATRIX ==================== -->
+<h2>3. Master Feature Matrix (v4 G&uuml;ncel)</h2>
+
+<div class="tw">
+<table>
+<thead>
+<tr>
+  <th>Mod&uuml;l</th>
+  <th>Feature Key</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">DEFAULT</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">MARITIME</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">MANUFACTURING</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">FOOD &amp; BEV</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">CHEMICALS</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">AUTOMOTIVE</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">FACILITY</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">PROPERTY</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">HOSPITALITY</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">ENERGY</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">FLEET</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">AVIATION</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">HEALTHCARE</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">EDUCATION</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">RETAIL</th>
+</tr>
+</thead>
+<tbody>
+<tr><td>Work Orders</td><td><code>core</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+<tr><td>Maintenance</td><td><code>core</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+<tr><td>Inventory</td><td><code>core</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+<tr><td>Documents</td><td><code>core</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+<tr><td>Personnel</td><td><code>core</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+
+<tr style="background:rgba(34,197,94,.05)"><td><strong>Checklist Builder</strong> <span class="tag tag-new">YEN&#304;</span></td><td><code>checklistBuilder</code></td>
+<td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Certificates</strong></td><td><code>certificates</code></td>
+<td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Surveys</strong></td><td><code>surveys</code></td>
+<td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Fleet / Sites</strong></td><td><code>fleet</code></td>
+<td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Compliance</strong></td><td><code>compliance</code></td>
+<td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Ranks</strong></td><td><code>ranks</code></td>
+<td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Running Hours</strong></td><td><code>runningHours</code></td>
+<td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+
+<tr style="background:rgba(59,130,246,.03)"><td><strong>BOM</strong></td><td><code>bom</code></td>
+<td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+
+<tr style="background:rgba(34,197,94,.05)"><td><strong>SLA</strong> <span class="tag tag-new">YEN&#304;</span></td><td><code>sla</code></td>
+<td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+</tbody>
+</table>
+</div>
+
+
+<!-- ==================== IMPLEMENTATION PLAN ==================== -->
+<h2>4. E2E Implementation Plan (v4 G&uuml;ncel)</h2>
+
+<div class="wn"><strong>Temel Prensip:</strong> Denizcilik koduna DOKUNULMAZ. Mevcut <code>company.features</code> JSON + <code>company.terminology</code> JSON altyap&#305;s&#305; zaten var. HW ba&#287;&#305;ml&#305;l&#305;&#287;&#305; SIFIR &mdash; t&uuml;m veri kullan&#305;c&#305; taraf&#305;ndan girilir veya yazl&#305;mda hesaplan&#305;r.</div>
+
+<!-- PHASE 1 -->
+<div class="ph"><div class="pn">1</div><div class="pt">Schema + Sector Config (Backend Foundation)</div></div>
+<div class="cd">
+
+<h4>1.1 Prisma Schema &mdash; Company&#8217;ye <code>sector</code> alan&#305;</h4>
+<pre>
+// prisma/schema.prisma
+model Company {
+  // ... mevcut alanlar ...
+  sector    String  @default("maritime")  // TEK EKLENTI
+}
+</pre>
+<p>Migration: <code>npx prisma migrate dev --name add-company-sector</code></p>
+
+<h4>1.2 Sector Presets Config &mdash; YEN&#304; DOSYA</h4>
+<pre>
+// backend/src/config/sectorPresets.ts — ~500 satir
+// Her sektor icin:
+export interface SectorPreset {
+  key: SectorKey;
+  label: string;
+  icon: string;
+  terminology: { facility: string; system: string; part: string };
+  features: Record&lt;FeatureKey, boolean&gt;;
+  facilityTypes: string[];
+  maintenanceTypes: string[];
+  ranks: string[];              // bos array = rank sistemi kapalı
+  certificateTypes: string[];   // bos array = sertifika kapalı
+  compliancePresets: string[];  // bos array = compliance kapalı
+  surveyTypes: string[];        // bos array = survey kapalı
+  runningHoursLabel: string | null;  // null = RH kapalı
+  healthScoreWeights: Record&lt;string, number&gt;;
+  checklistTemplates: ChecklistTemplate[];  // YENİ v4
+  slaDefaults: SLAConfig | null;            // YENİ v4
+}
+
+type SectorKey = 'default' | 'maritime' | 'manufacturing' | 'food_beverage'
+  | 'chemicals' | 'automotive' | 'facility_mgmt' | 'property_mgmt'
+  | 'hospitality' | 'energy' | 'fleet_transport' | 'aviation'
+  | 'healthcare' | 'education' | 'retail';
+  // NOT: mining ve oil_gas KALDIRILDI
+</pre>
+
+<h4>1.3 checkFeature Middleware</h4>
+<p>Mevcut <code>planLimits.ts</code> yeterli. company.features JSON preset&#8217;inden dolu gelecek.</p>
+
+<h4>1.4 seedCompanyDefaults G&uuml;ncellemesi</h4>
+<p><code>registration.ts</code> &mdash; Parametrize edilecek. Art&#305;k <code>checklistTemplates</code> ve <code>slaDefaults</code> de seed edilecek.</p>
+
+<h4>Checklist:</h4>
+<ul class="chk">
+  <li>schema.prisma &rarr; Company.sector alan&#305; eklendi</li>
+  <li>Migration ba&#351;ar&#305;l&#305;, mevcut veriler &ldquo;maritime&rdquo;</li>
+  <li>sectorPresets.ts &mdash; 15 sekt&ouml;r tan&#305;m&#305; (default + 14)</li>
+  <li>Her preset: label, icon, terminology, features, facilityTypes, maintenanceTypes, ranks, certificateTypes, compliancePresets, surveyTypes, runningHoursLabel, healthScoreWeights, <strong>checklistTemplates</strong>, <strong>slaDefaults</strong></li>
+  <li>TypeScript tipleri: SectorKey, SectorPreset, ChecklistTemplate, SLAConfig</li>
+  <li>Backend build hatas&#305;z: <code>cd backend &amp;&amp; npx tsc --noEmit</code></li>
+</ul>
+</div>
+
+<!-- PHASE 2 -->
+<div class="ph"><div class="pn">2</div><div class="pt">Registration &amp; Onboarding Ak&#305;&#351;&#305;</div></div>
+<div class="cd">
+
+<h4>2.1 Registration Route</h4>
+<pre>
+// POST /auth/register body'sine "sector" parametresi
+// company.create() &rarr; sector, features, terminology preset'ten
+// seedCompanyDefaults(companyId, sector) &rarr; facilityTypes, ranks,
+//   maintenanceTypes, checklistTemplates, slaDefaults
+</pre>
+
+<h4>2.2 Frontend Register Sayfas&#305;</h4>
+<p>Sekt&ouml;r se&ccedil;im kartlar&#305; (ikon grid). Her kart&#305;n alt&#305;nda k&#305;sa a&ccedil;&#305;klama.</p>
+
+<h4>2.3 Onboarding Wizard <span class="tag tag-new">YEN&#304; v4</span></h4>
+<p>Kay&#305;t sonras&#305; 3 ad&#305;ml&#305; wizard:</p>
+<pre>
+Ad&#305;m 1: Tesis/Ara&ccedil;/Bina bilgilerini gir (sekt&ouml;re g&ouml;re terminoloji)
+Ad&#305;m 2: &#304;lk ekipman&#305;n&#305; ekle (sekt&ouml;re &ouml;zel &ouml;rnek)
+Ad&#305;m 3: &#304;lk bak&#305;m plan&#305;n&#305; olu&#351;tur (preset PM &#351;ablonu)
+</pre>
+
+<h4>Checklist:</h4>
+<ul class="chk">
+  <li>registration.ts &rarr; sector parametresi kabul ediyor</li>
+  <li>seedCompanyDefaults &rarr; sekt&ouml;re g&ouml;re seed (checklist &#351;ablonlar&#305; dahil)</li>
+  <li>&ldquo;default&rdquo; ile kay&#305;t &rarr; sadece core mod&uuml;ller a&ccedil;&#305;k</li>
+  <li>&ldquo;maritime&rdquo; ile kay&#305;t &rarr; eskisi gibi t&uuml;m mod&uuml;ller a&ccedil;&#305;k</li>
+  <li>Onboarding wizard &rarr; sekt&ouml;re &ouml;zel terminoloji kullan&#305;yor</li>
+  <li>Frontend Register &rarr; sekt&ouml;r se&ccedil;im kartlar&#305; g&ouml;steriliyor</li>
+  <li>Build kontrol: backend + frontend hatas&#305;z</li>
+</ul>
+</div>
+
+<!-- PHASE 3 -->
+<div class="ph"><div class="pn">3</div><div class="pt">Frontend Feature Gating</div></div>
+<div class="cd">
+
+<h4>3.1 useCompanyFeatures Hook</h4>
+<pre>
+// frontend/src/hooks/useCompanyFeatures.ts
+// canUse('certificates') &rarr; true/false
+// canUse('sla') &rarr; true/false (YEN&#304;)
+// canUse('checklistBuilder') &rarr; true/false (YEN&#304;)
+</pre>
+
+<h4>3.2 useTerminology Hook</h4>
+<pre>
+// frontend/src/hooks/useTerminology.ts
+// t('facility') &rarr; "Vessel" / "Plant" / "Building" / "Vehicle"
+</pre>
+
+<h4>3.3 Sidebar, BottomNav, Route Guard, Dashboard Widget Gating</h4>
+<p>v3 ile ayn&#305;, ek olarak SLA ve Checklist Builder men&uuml; &ouml;&#287;eleri eklendi.</p>
+
+<h4>Checklist:</h4>
+<ul class="chk">
+  <li>useCompanyFeatures hook &mdash; t&uuml;m feature key&#8217;leri (core + sla + checklistBuilder)</li>
+  <li>useTerminology hook &mdash; fallback de&#287;erleri var</li>
+  <li>Sidebar/BottomNav/Routes feature-gated</li>
+  <li>&ldquo;default&rdquo; sekt&ouml;rde Certificate, Survey, Fleet, Compliance, SLA g&ouml;r&uuml;nm&uuml;yor</li>
+  <li>&ldquo;maritime&rdquo; sekt&ouml;rde her &#351;ey eskisi gibi</li>
+  <li>Frontend build hatas&#305;z</li>
+</ul>
+</div>
+
+<!-- PHASE 4 -->
+<div class="ph"><div class="pn">4</div><div class="pt">Backend Route Guards + Yeni Mod&uuml;ller</div></div>
+<div class="cd">
+
+<h4>4.1 Feature Guard Middleware</h4>
+<div class="tw"><table>
+<thead><tr><th>Route</th><th>Feature Key</th></tr></thead>
+<tbody>
+<tr><td>fleet.ts</td><td><code>fleet</code></td></tr>
+<tr><td>certificates.ts</td><td><code>certificates</code></td></tr>
+<tr><td>surveys.ts</td><td><code>surveys</code></td></tr>
+<tr><td>compliance.ts</td><td><code>compliance</code></td></tr>
+<tr><td>ranks.ts</td><td><code>ranks</code></td></tr>
+<tr><td>runningHours.ts</td><td><code>runningHours</code></td></tr>
+<tr><td>bom.ts</td><td><code>bom</code></td></tr>
+<tr><td><strong>sla.ts</strong> <span class="tag tag-new">YEN&#304;</span></td><td><code>sla</code></td></tr>
+<tr><td><strong>checklists.ts</strong> <span class="tag tag-new">YEN&#304;</span></td><td><code>checklistBuilder</code></td></tr>
+</tbody>
+</table></div>
+
+<h4>4.2 Checklist Builder Backend</h4>
+<pre>
+// backend/src/routes/checklists.ts — YEN&#304;
+// CRUD: checklist template olu&#351;tur/d&uuml;zenle/sil
+// Checklist instance olu&#351;tur (WO'ya ba&#287;l&#305;)
+// Alan tipleri: checkbox, number, select, text, photo, signature, datetime, reading
+// Sekt&ouml;r preset checklist'leri seed ile gelir
+</pre>
+
+<h4>4.3 SLA Backend</h4>
+<pre>
+// backend/src/routes/sla.ts — YEN&#304;
+// SLA config CRUD (&#246;ncelik bazl&#305; hedefler)
+// SLA durum hesaplama (response/resolution time)
+// Eskalasyon cron job (her 15dk kontrol)
+// Dashboard widget API
+</pre>
+
+<h4>4.4 Manuel Say&#305;c&#305; Giri&#351; Validasyonu</h4>
+<pre>
+// backend/src/routes/runningHours.ts g&uuml;ncellemesi
+// Validation: yeni de&#287;er &gt;= &ouml;nceki de&#287;er (geri gidemez)
+// Delta hesaplama: otomatik (yeni - &ouml;nceki)
+// KM bazl&#305; PM tetikleme: e&#351;ik de&#287;ere ula&#351;&#305;nca otomatik WO olu&#351;tur
+</pre>
+
+<h4>Checklist:</h4>
+<ul class="chk">
+  <li>T&uuml;m ni&#351; mod&uuml;l route&#8217;lar&#305;na checkFeature middleware eklendi</li>
+  <li>Checklist Builder CRUD &ccedil;al&#305;&#351;&#305;yor, alan tipleri do&#287;ru</li>
+  <li>SLA config + eskalasyon &ccedil;al&#305;&#351;&#305;yor</li>
+  <li>Manuel say&#305;c&#305; giri&#351;i &mdash; validation, delta, PM tetikleme</li>
+  <li>Health score &mdash; feature kapal&#305; puanlar hesaplanm&#305;yor</li>
+  <li>Bildirimler &mdash; feature kapal&#305; bildirim g&ouml;nderilmiyor</li>
+</ul>
+</div>
+
+<!-- PHASE 5 -->
+<div class="ph"><div class="pn">5</div><div class="pt">i18n, Terminoloji &amp; UI Polish</div></div>
+<div class="cd">
+
+<h4>5.1 i18n Key&#8217;leri (11 dil)</h4>
+<pre>
+sectors.default: "General Maintenance"
+sectors.maritime: "Maritime"
+sectors.manufacturing: "Manufacturing"
+... (15 sekt&ouml;r &times; 11 dil)
+
+// YEN&#304; v4 key gruplar&#305;:
+checklist.builder.*: Checklist Builder UI
+sla.*: SLA y&ouml;netimi UI
+onboarding.*: Onboarding wizard
+reports.*: Raporlama motoru
+</pre>
+
+<h4>5.2 Facility Olu&#351;turma Formu</h4>
+<p>Hardcoded kategori kald&#305;r&#305;l&#305;r, API&#8217;den sekt&ouml;re g&ouml;re facilityTypes &#231;ekilir.</p>
+
+<h4>Checklist:</h4>
+<ul class="chk">
+  <li>11 dil dosyas&#305;na sectors.*, checklist.*, sla.*, onboarding.*, reports.* key&#8217;leri eklendi</li>
+  <li>Facilities.tsx &rarr; dinamik facilityTypes</li>
+  <li>T&uuml;rkce &ccedil;eviriler &ouml;zenle kontrol edildi</li>
+</ul>
+</div>
+
+<!-- PHASE 6 -->
+<div class="ph"><div class="pn">6</div><div class="pt">Raporlama &amp; Webhook Altyap&#305;s&#305;</div></div>
+<div class="cd">
+
+<h4>6.1 Raporlama Motoru</h4>
+<pre>
+// backend/src/services/reportService.ts — YEN&#304;
+// Rapor tipleri: WO &ouml;zet, maliyet, MTBF/MTTR, compliance, stok
+// Export: PDF (puppeteer veya @react-pdf), CSV, Excel (exceljs)
+// Zamanlanm&#305;&#351; g&ouml;nderim: cron + e-posta (mevcut mail service kullan)
+</pre>
+
+<h4>6.2 Webhook Sistemi</h4>
+<pre>
+// backend/src/services/webhookService.ts — YEN&#304;
+// Outgoing webhook kaydı (URL + event type + secret)
+// Event tipleri: wo.created, wo.completed, wo.escalated,
+//   maintenance.overdue, certificate.expiring, sla.breached
+// HMAC imza ile g&uuml;venlik
+// Retry mekanizmas&#305; (3x exponential backoff)
+</pre>
+
+<h4>6.3 API Gateway</h4>
+<pre>
+// backend/src/routes/apiGateway.ts — YEN&#304;
+// Tenant-scoped API key olu&#351;turma/iptal
+// Rate limiting (ayr&#305; limit, UI'dan ba&#287;&#305;ms&#305;z)
+// Incoming webhook: POST /api/v1/webhook/wo &rarr; otomatik WO olu&#351;tur
+</pre>
+
+<h4>Checklist:</h4>
+<ul class="chk">
+  <li>Raporlama motoru &mdash; en az 3 rapor tipi &ccedil;al&#305;&#351;&#305;yor</li>
+  <li>PDF export do&#287;ru render ediyor</li>
+  <li>Webhook outgoing &mdash; test endpoint ile do&#287;ruland&#305;</li>
+  <li>API key &mdash; CRUD + rate limit &ccedil;al&#305;&#351;&#305;yor</li>
+  <li>Incoming webhook &mdash; WO olu&#351;turuyor</li>
+</ul>
+</div>
+
+<!-- PHASE 7 -->
+<div class="ph"><div class="pn">7</div><div class="pt">Settings &amp; Admin Panel</div></div>
+<div class="cd">
+
+<h4>7.1 Admin Settings &rarr; Sekt&ouml;r De&#287;i&#351;tirme</h4>
+<p>v3 ile ayn&#305;. Sekt&ouml;r de&#287;i&#351;ince features/terminology g&uuml;ncellenir, veri silinmez.</p>
+
+<h4>7.2 Admin Panel &rarr; Tenant Sekt&ouml;r G&ouml;r&uuml;n&uuml;m&uuml;</h4>
+<p>Tenant listesinde sekt&ouml;r kolonu ve filtresi.</p>
+
+<h4>7.3 Webhook Y&ouml;netim Sayfas&#305; <span class="tag tag-new">YEN&#304;</span></h4>
+<p>Settings &rarr; Integrations. Webhook ekleme/d&uuml;zenleme/silme. Test butonu. Event log.</p>
+
+<h4>7.4 API Key Y&ouml;netim Sayfas&#305; <span class="tag tag-new">YEN&#304;</span></h4>
+<p>Settings &rarr; API. Key olu&#351;tur/iptal et. Son kullan&#305;m tarihi g&ouml;sterimi.</p>
+</div>
+
+<!-- PHASE 8 -->
+<div class="ph"><div class="pn">8</div><div class="pt">Test &amp; Do&#287;rulama (ZORUNLU)</div></div>
+<div class="cd">
+
+<h4>8.1 Birim Testleri</h4>
+<ul class="chk">
+  <li>sectorPresets.ts &rarr; 15 preset&#8217;in gerekli alanlar&#305; var</li>
+  <li>canUseFeature &rarr; sector-based feature check do&#287;ru</li>
+  <li>seedCompanyDefaults &rarr; her sekt&ouml;r i&ccedil;in do&#287;ru seed</li>
+  <li>Checklist Builder &rarr; alan tipi validasyonu</li>
+  <li>SLA hesaplama &rarr; response/resolution time do&#287;ru</li>
+  <li>Manuel say&#305;c&#305; &rarr; validation (geri gidemez)</li>
+  <li>KM bazl&#305; PM &rarr; e&#351;ik tetikleme</li>
+</ul>
+
+<h4>8.2 Entegrasyon Testleri</h4>
+<ul class="chk">
+  <li>POST /auth/register sector=default &rarr; core + checklistBuilder a&ccedil;&#305;k, ni&#351; kapal&#305;</li>
+  <li>POST /auth/register sector=maritime &rarr; t&uuml;m features a&ccedil;&#305;k (REGRESSION)</li>
+  <li>POST /auth/register sector=manufacturing &rarr; runningHours+BOM+fleet a&ccedil;&#305;k</li>
+  <li>POST /auth/register sector=hospitality &rarr; sla a&ccedil;&#305;k, runningHours kapal&#305;</li>
+  <li>GET /api/fleet (default) &rarr; 403</li>
+  <li>GET /api/sla (manufacturing) &rarr; 403</li>
+  <li>GET /api/sla (hospitality) &rarr; 200</li>
+  <li>PUT /settings/sector &rarr; features/terminology de&#287;i&#351;iyor</li>
+  <li>POST /api/checklists &rarr; template CRUD</li>
+  <li>POST /api/webhooks &rarr; webhook CRUD</li>
+</ul>
+
+<h4>8.3 E2E Senaryolar</h4>
+<ul class="chk">
+  <li>Her 15 sekt&ouml;r ile kay&#305;t &rarr; giri&#351; &rarr; onboarding &rarr; dashboard &rarr; do&#287;ru men&uuml;</li>
+  <li>Denizcilik sekt&ouml;r&uuml; &rarr; eskisi gibi tam fonksiyonel (REGRESSION)</li>
+  <li>Default sekt&ouml;r &rarr; temiz dashboard + checklist builder</li>
+  <li>Hospitality &rarr; SLA aktif, misafir talep portal&#305; &#231;al&#305;&#351;&#305;yor</li>
+  <li>Fleet &rarr; manuel KM giri&#351;i, KM bazl&#305; PM tetikleme</li>
+  <li>Food &rarr; CCP checklist, manuel s&#305;cakl&#305;k log</li>
+</ul>
+
+<h4>8.4 Build Kontrol&uuml;</h4>
+<ul class="chk">
+  <li><code>cd backend &amp;&amp; npx tsc --noEmit</code> &rarr; 0 hata</li>
+  <li><code>cd frontend &amp;&amp; npx tsc --noEmit &amp;&amp; npm run build</code> &rarr; 0 hata</li>
+  <li><code>cd backend &amp;&amp; npx vitest run</code> &rarr; t&uuml;m testler ge&ccedil;iyor</li>
+</ul>
+
+<h4>8.5 G&uuml;venlik Kontrol&uuml;</h4>
+<ul class="chk">
+  <li>Feature-gated API&#8217;lere direkt HTTP &rarr; 403</li>
+  <li>Frontend route bypass &rarr; backend engeller</li>
+  <li>Tenant isolation korunuyor</li>
+  <li>API key &rarr; tenant-scoped, cross-tenant eri&#351;im yok</li>
+  <li>Webhook secret &rarr; HMAC do&#287;rulama</li>
+</ul>
+</div>
+
+
+<!-- ==================== GELECEK (Phase 9) ==================== -->
+<h2>5. Gelecek Fazlar (v4.1+)</h2>
+
+<div class="cd">
+<h4>Phase 9: AI &amp; Analitik (Tarihsel Veri) <span class="tag tag-ai">GELECEK</span></h4>
+<p>Core (Phase 1-8) tamamland&#305;ktan ve yeterli tarihsel veri biriktikten sonra:</p>
+<ul class="chk">
+  <li>Ar&#305;za tahmini (MTBF pattern + Weibull)</li>
+  <li>Maliyet tahmini (trend + mevsimsel)</li>
+  <li>Par&ccedil;a talebi &ouml;ng&ouml;r&uuml;s&uuml;</li>
+  <li>Optimal PM aral&#305;&#287;&#305; &ouml;nerisi</li>
+  <li>Teknisyen e&#351;le&#351;tirme</li>
+</ul>
+<p><strong>Gerekli veri birikimi:</strong> En az 6 ay, 500+ tamamlanm&#305;&#351; WO.</p>
+
+<h4>Phase 10: Offline / PWA <span class="tag tag-sw">GELECEK</span></h4>
+<ul class="chk">
+  <li>Service Worker ile offline WO g&ouml;r&uuml;nt&uuml;leme</li>
+  <li>Offline checklist tamamlama</li>
+  <li>&#199;evrimici olunca otomatik senkron</li>
+  <li>&Ccedil;ak&#305;&#351;ma &#231;&ouml;z&uuml;mleme stratejisi (last-write-wins + log)</li>
+</ul>
+
+<h4>Gelecek Sekt&ouml;rler (v4.2+)</h4>
+<ul class="chk">
+  <li>&#127806; Tar&#305;m &amp; &#199;iftlik <code>agriculture</code></li>
+  <li>&#9963; STK &amp; Kamu <code>government</code></li>
+  <li>&#127860;&#65039; Restoran <code>restaurant</code></li>
+  <li>&#9935;&#65039; Madencilik <code>mining</code> &mdash; IoT entegrasyon haz&#305;r olunca geri eklenebilir</li>
+  <li>&#128738;&#65039; Petrol &amp; Gaz <code>oil_gas</code> &mdash; Webhook/API ile SCADA ba&#287;lant&#305;s&#305; m&uuml;mk&uuml;n olunca</li>
+</ul>
+</div>
+
+
+<!-- ==================== TOPLAM ==================== -->
+<h2>6. Toplam De&#287;i&#351;iklik &Ouml;zeti</h2>
+
+<div class="tw"><table>
+<thead><tr><th>Kategori</th><th>Yeni Dosya</th><th>De&#287;i&#351;en Dosya</th><th>Silinen</th><th>Tahmini Sat&#305;r</th></tr></thead>
+<tbody>
+<tr><td>Prisma Schema</td><td>&mdash;</td><td>1</td><td>&mdash;</td><td>+3</td></tr>
+<tr><td>Backend Config</td><td>1 (sectorPresets.ts)</td><td>&mdash;</td><td>&mdash;</td><td>+500-600</td></tr>
+<tr><td>Backend Routes</td><td>3 (checklists, sla, apiGateway)</td><td>4 (registration, admin, fleet, settings)</td><td>&mdash;</td><td>+400-500</td></tr>
+<tr><td>Backend Services</td><td>2 (reportService, webhookService)</td><td>1 (planService)</td><td>&mdash;</td><td>+300-400</td></tr>
+<tr><td>Backend Middleware</td><td>&mdash;</td><td>2 (planLimits, validators)</td><td>&mdash;</td><td>+30-40</td></tr>
+<tr><td>Frontend Hooks</td><td>2 (useCompanyFeatures, useTerminology)</td><td>&mdash;</td><td>&mdash;</td><td>+80-120</td></tr>
+<tr><td>Frontend Components</td><td>4 (SectorSelector, ChecklistBuilder, SLAWidget, OnboardingWizard)</td><td>4 (Layout, BottomNav, CommandPalette, Dashboard)</td><td>&mdash;</td><td>+400-500</td></tr>
+<tr><td>Frontend Pages</td><td>3 (ChecklistPage, SLAPage, WebhookSettings)</td><td>5 (Register, Settings, Facilities, FleetDashboard, FacilityDetail)</td><td>&mdash;</td><td>+300-400</td></tr>
+<tr><td>i18n</td><td>&mdash;</td><td>11 (t&uuml;m dil dosyalar&#305;)</td><td>&mdash;</td><td>+300-400</td></tr>
+<tr><td>Tests</td><td>3 (sector.test, checklist.test, sla.test)</td><td>2 (registration.test, advancedRoutes.test)</td><td>&mdash;</td><td>+250-350</td></tr>
+<tr style="font-weight:700;color:var(--al)"><td><strong>TOPLAM</strong></td><td><strong>18 yeni</strong></td><td><strong>~30 de&#287;i&#351;en</strong></td><td><strong>0 silinen</strong></td><td><strong>+2500-3300 sat&#305;r</strong></td></tr>
+</tbody>
+</table></div>
+
+<div class="nt">
+<strong>v3 &rarr; v4 Kilit Farklar:</strong><br>
+&bull; <strong>Hardware ba&#287;&#305;ml&#305;l&#305;&#287;&#305; SIFIR</strong> &mdash; hi&ccedil;bir &ouml;zellik sens&ouml;r, GPS veya IoT gerektirmez<br>
+&bull; <strong>2 sekt&ouml;r kald&#305;r&#305;ld&#305;</strong> (madencilik, petrol&amp;gaz) &mdash; HW ba&#287;&#305;ml&#305;l&#305;&#287;&#305; &#231;ok y&uuml;ksekti<br>
+&bull; <strong>4 yeni mod&uuml;l eklendi</strong> (Checklist Builder, SLA, Raporlama, Webhook) &mdash; tamamen yaz&#305;l&#305;m<br>
+&bull; <strong>Manuel veri giri&#351;i</strong> standardize edildi &mdash; say&#305;c&#305;, s&#305;cakl&#305;k, konum hep form-based<br>
+&bull; <strong>Onboarding wizard</strong> eklendi &mdash; sekt&ouml;re &ouml;zel ilk ad&#305;m deneyimi<br>
+&bull; <strong>AI roadmap</strong> haz&#305;rland&#305; &mdash; sens&ouml;r olmadan tarihsel veriden tahmin<br>
+&bull; <strong>Webhook/API altyap&#305;s&#305;</strong> &mdash; gelecekte IoT entegrasyonunun kap&#305;s&#305;n&#305; a&ccedil;ar<br>
+&bull; Denizcilik kodu %100 korunuyor &mdash; zero regression<br>
+&bull; Yeni sekt&ouml;r eklemek = sectorPresets.ts&#8217;ye obje eklemek
+</div>
+
+<div class="footer">
+  Neryth Multi-Sector Plan v4 &mdash; Software-Only Edition &mdash; Nisan 2026<br>
+  15 sekt&ouml;r &bull; 8+2 faz &bull; ~48 dosya &bull; ~3000 sat&#305;r yeni kod &bull; 0 HW ba&#287;&#305;ml&#305;l&#305;k &bull; 0 denizcilik regression
+</div>
+
+</body>
+</html>

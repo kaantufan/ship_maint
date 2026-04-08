@@ -1,0 +1,1048 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neryth Multi-Sector Plan v5 — Complete Software Architecture</title>
+<style>
+  :root{--n:#0a1628;--n2:#132040;--n3:#1a2d55;--a:#3b82f6;--al:#60a5fa;--g:#22c55e;--r:#ef4444;--o:#f59e0b;--p:#a78bfa;--t:#e2e8f0;--td:#94a3b8;--b:rgba(255,255,255,0.08);--gl:rgba(255,255,255,0.04)}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--n);color:var(--t);padding:1.5rem;line-height:1.65;max-width:1400px;margin:0 auto}
+  .hd{text-align:center;margin-bottom:2.5rem}
+  .hd h1{font-size:2rem;font-weight:700;background:linear-gradient(135deg,var(--al),var(--p));-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:.3rem}
+  .hd p{color:var(--td);font-size:.9rem}
+  .hd .ver{display:inline-block;background:linear-gradient(135deg,var(--g),#10b981);color:#fff;padding:.2rem .8rem;border-radius:20px;font-size:.75rem;font-weight:700;margin-top:.5rem}
+  h2{font-size:1.3rem;color:var(--al);margin:2.5rem 0 .8rem;padding-bottom:.4rem;border-bottom:1px solid var(--b)}
+  h3{font-size:1.05rem;color:var(--p);margin:1.3rem 0 .6rem}
+  h4{font-size:.95rem;color:var(--t);margin:1rem 0 .5rem}
+  p{margin-bottom:.6rem;color:var(--td);font-size:.9rem}
+  .tw{overflow-x:auto;border-radius:10px;border:1px solid var(--b);margin-bottom:1.25rem}
+  table{width:100%;border-collapse:collapse;font-size:.82rem}
+  thead th{background:var(--n2);padding:.6rem .7rem;text-align:left;font-weight:600;border-bottom:2px solid var(--a);white-space:nowrap;position:sticky;top:0}
+  tbody td{padding:.5rem .7rem;border-bottom:1px solid var(--b);vertical-align:top}
+  tbody tr:hover{background:rgba(59,130,246,.04)}
+  tbody tr:last-child td{border-bottom:none}
+  .ck{color:var(--g);font-weight:700}.cx{color:var(--r);font-weight:700}.cp{color:var(--o);font-weight:700}
+  .bd{display:inline-block;font-size:.68rem;padding:.12rem .45rem;border-radius:16px;font-weight:600;white-space:nowrap}
+  .bd-def{background:rgba(148,163,184,.15);color:#94a3b8}
+  .bd-mar{background:rgba(14,165,233,.15);color:#38bdf8}
+  .bd-mfg{background:rgba(245,158,11,.15);color:#f59e0b}
+  .bd-fb{background:rgba(34,197,94,.15);color:#22c55e}
+  .bd-chem{background:rgba(168,85,247,.15);color:#c084fc}
+  .bd-prop{background:rgba(99,102,241,.15);color:#818cf8}
+  .bd-hc{background:rgba(244,63,94,.15);color:#fb7185}
+  .bd-en{background:rgba(251,146,60,.15);color:#fb923c}
+  .bd-avi{background:rgba(96,165,250,.15);color:#60a5fa}
+  .bd-flt{background:rgba(34,211,238,.15);color:#22d3ee}
+  .bd-hos{background:rgba(236,72,153,.15);color:#ec4899}
+  .bd-ret{background:rgba(167,139,250,.15);color:#a78bfa}
+  .bd-edu{background:rgba(45,212,191,.15);color:#2dd4bf}
+  .bd-auto{background:rgba(234,179,8,.15);color:#eab308}
+  .bd-new{background:rgba(34,197,94,.2);color:#22c55e;border:1px solid rgba(34,197,94,.3)}
+  .bd-removed{background:rgba(239,68,68,.15);color:#ef4444;text-decoration:line-through}
+  .bd-suspended{background:rgba(245,158,11,.15);color:#f59e0b;border:1px dashed rgba(245,158,11,.4)}
+  .cd{background:var(--gl);border:1px solid var(--b);border-radius:10px;padding:1.25rem;margin-bottom:1rem;backdrop-filter:blur(12px)}
+  .nt{background:rgba(59,130,246,.08);border-left:3px solid var(--a);padding:.8rem 1rem;border-radius:0 8px 8px 0;margin:1rem 0;font-size:.85rem;color:var(--td)}
+  .nt strong{color:var(--t)}
+  .wn{background:rgba(245,158,11,.08);border-left:3px solid var(--o);padding:.8rem 1rem;border-radius:0 8px 8px 0;margin:1rem 0;font-size:.85rem;color:var(--td)}
+  .wn strong{color:var(--t)}
+  .er{background:rgba(239,68,68,.08);border-left:3px solid var(--r);padding:.8rem 1rem;border-radius:0 8px 8px 0;margin:1rem 0;font-size:.85rem;color:var(--td)}
+  .er strong{color:var(--t)}
+  .ok{background:rgba(34,197,94,.08);border-left:3px solid var(--g);padding:.8rem 1rem;border-radius:0 8px 8px 0;margin:1rem 0;font-size:.85rem;color:var(--td)}
+  .ok strong{color:var(--t)}
+  .ph{display:flex;align-items:center;gap:.6rem;margin:1.8rem 0 .8rem}
+  .pn{background:linear-gradient(135deg,var(--a),var(--p));color:#fff;width:2rem;height:2rem;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.85rem;flex-shrink:0}
+  .pt{font-size:1.1rem;font-weight:600;color:var(--t)}
+  code{background:rgba(255,255,255,.06);padding:.1rem .35rem;border-radius:4px;font-size:.8rem;font-family:'Fira Code',monospace;color:var(--al)}
+  pre{background:var(--n2);border:1px solid var(--b);border-radius:8px;padding:.8rem;overflow-x:auto;font-size:.78rem;line-height:1.5;margin:.6rem 0;color:var(--t)}
+  .sc{border:1px solid var(--b);border-radius:10px;padding:1rem 1.25rem;background:var(--gl);margin-bottom:.8rem}
+  .sc h4{display:flex;align-items:center;gap:.5rem;margin:0 0 .4rem;flex-wrap:wrap}
+  .si{font-size:1.2rem}
+  .chk{margin:.5rem 0 .5rem 1.2rem;font-size:.85rem;color:var(--td);list-style:none}
+  .chk li{padding:.2rem 0}.chk li::before{content:"☐ ";color:var(--al)}
+  .catrow td{background:var(--n2);font-weight:700;font-size:.88rem;color:var(--al);padding:.5rem .7rem}
+  .footer{text-align:center;color:var(--td);font-size:.75rem;margin-top:2.5rem;padding-top:.8rem;border-top:1px solid var(--b)}
+  .tag{display:inline-block;font-size:.65rem;padding:.1rem .4rem;border-radius:4px;font-weight:600;margin-left:.3rem}
+  .tag-sw{background:rgba(34,197,94,.15);color:#22c55e}
+  .tag-manual{background:rgba(59,130,246,.15);color:#60a5fa}
+  .tag-new{background:rgba(167,139,250,.15);color:#a78bfa}
+  .tag-ai{background:rgba(245,158,11,.15);color:#f59e0b}
+  .tag-sec{background:rgba(239,68,68,.15);color:#ef4444}
+  .tag-common{background:rgba(34,211,238,.15);color:#22d3ee}
+  .tag-bug{background:rgba(236,72,153,.15);color:#ec4899}
+  .tag-suspended{background:rgba(245,158,11,.2);color:#f59e0b;border:1px dashed rgba(245,158,11,.4)}
+  .mermaid-box{background:var(--n2);border:1px solid var(--b);border-radius:10px;padding:1.25rem;margin:1rem 0;font-family:'Fira Code',monospace;font-size:.78rem;line-height:1.8;white-space:pre;overflow-x:auto;color:var(--td)}
+  .role-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:.8rem;margin:1rem 0}
+  .role-card{border:1px solid var(--b);border-radius:10px;padding:1rem;background:var(--gl)}
+  .role-card h4{margin:0 0 .4rem;font-size:.9rem}
+  .role-card p{font-size:.8rem;margin:0}
+  .role-card ul{margin:.4rem 0 0 1rem;font-size:.78rem;color:var(--td)}
+  .role-card ul li{padding:.1rem 0}
+  .scenario-line{display:flex;gap:.5rem;align-items:flex-start;padding:.6rem 0;border-bottom:1px solid var(--b);font-size:.85rem}
+  .scenario-line:last-child{border-bottom:none}
+  .scenario-num{background:var(--a);color:#fff;width:1.5rem;height:1.5rem;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:.7rem;font-weight:700;flex-shrink:0;margin-top:.1rem}
+  @media(max-width:768px){.role-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<div class="hd">
+  <h1>Neryth Multi-Sector Transformation Plan v5</h1>
+  <p>Complete Software Architecture &bull; Security-First &bull; Role-Based Access &bull; Scenario-Mapped</p>
+  <div class="ver">SOFTWARE-ONLY &bull; SECURITY-FIRST &bull; RBAC-ENFORCED</div>
+</div>
+
+<!-- ==================== v4 → v5 CHANGELOG ==================== -->
+<h2>0. v4 &rarr; v5 Degisiklik Ozeti</h2>
+
+<div class="ok">
+<strong>DEFAULT SEKTOR GENISLETILDI:</strong><br>
+&bull; Fleet/Sites, Ranks, Running Hours, SLA, BOM artik DEFAULT sektorde de ACIK<br>
+&bull; Ranks ve SLA artik TUM sektorlerde acik (universal module)<br>
+&bull; Default sektor artik &ldquo;tam donanimli baslangic noktasi&rdquo; &mdash; sadece Certificate, Survey, Compliance kapali
+</div>
+
+<div class="ok">
+<strong>YENI EKLENEN BOLUMLER:</strong><br>
+&bull; <strong>Teknoloji & Yazilim Secimi</strong> <span class="tag tag-sw">SW</span> &mdash; Her katman icin kullanilacak kutuphaneler ve araclar<br>
+&bull; <strong>Guvenlik Temelleri</strong> <span class="tag tag-sec">SEC</span> &mdash; OWASP Top 10, tenant isolation, API security<br>
+&bull; <strong>RBAC & Rol Sistemi</strong> <span class="tag tag-new">NEW</span> &mdash; 6 rol, izin matrisi, roller arasi blokaj<br>
+&bull; <strong>Bug Check & Fix Protokolu</strong> <span class="tag tag-bug">BUG</span> &mdash; Her faz sonunda zorunlu kontroller<br>
+&bull; <strong>Ortak Ozellikler (Common)</strong> <span class="tag tag-common">CMN</span> &mdash; E-posta, bildirim, QR, export &mdash; tum sektorler icin<br>
+&bull; <strong>Senaryo Haritasi</strong> &mdash; Sifirdan tum olasi yonlerin akis diyagrami<br>
+&bull; <strong>AI Bolumu Askiya Alindi</strong> <span class="tag tag-suspended">SUSPENDED</span> &mdash; Entegrasyon plani dokumante edildi ama uygulama ertelendi
+</div>
+
+
+<!-- ==================== TECH STACK ==================== -->
+<h2>1. Teknoloji & Yazilim Secimi</h2>
+
+<div class="cd">
+<h4>1.1 Backend Teknolojileri</h4>
+<div class="tw"><table>
+<thead><tr><th>Katman</th><th>Teknoloji</th><th>Versiyon</th><th>Neden Secildi</th></tr></thead>
+<tbody>
+<tr><td><strong>Runtime</strong></td><td>Node.js</td><td>20 LTS</td><td>Mevcut altyapi, ekosistem genisligi</td></tr>
+<tr><td><strong>Framework</strong></td><td>Express.js</td><td>4.x</td><td>Mevcut &mdash; degistirmeye gerek yok</td></tr>
+<tr><td><strong>ORM</strong></td><td>Prisma</td><td>5.x</td><td>Mevcut &mdash; tenant extension, type-safe queries</td></tr>
+<tr><td><strong>Database</strong></td><td>PostgreSQL</td><td>16</td><td>Mevcut &mdash; multi-tenant, JSONB, full-text search</td></tr>
+<tr><td><strong>Cache</strong></td><td>Redis</td><td>7.x</td><td>Session store, rate limiting, job queue</td></tr>
+<tr><td><strong>Job Queue</strong></td><td>BullMQ</td><td>5.x</td><td>SLA eskalasyon cron, rapor olusturma, webhook retry</td></tr>
+<tr><td><strong>E-posta</strong></td><td>Nodemailer + SMTP / Resend API</td><td>&mdash;</td><td>Transactional mail (dogrulama, bildirim, rapor)</td></tr>
+<tr><td><strong>PDF Olusturma</strong></td><td>@react-pdf/renderer veya PDFKit</td><td>&mdash;</td><td>Rapor export, sertifika PDF</td></tr>
+<tr><td><strong>Excel Export</strong></td><td>ExcelJS</td><td>4.x</td><td>Envanter/WO rapor export</td></tr>
+<tr><td><strong>Dosya Yukleme</strong></td><td>Multer + S3-uyumlu storage (MinIO / AWS S3)</td><td>&mdash;</td><td>Checklist foto, dokuman, sertifika PDF</td></tr>
+<tr><td><strong>Validation</strong></td><td>Zod</td><td>3.x</td><td>Runtime type validation, schema-first</td></tr>
+<tr><td><strong>Logging</strong></td><td>Pino</td><td>8.x</td><td>Structured JSON logging, performans</td></tr>
+<tr><td><strong>Testing</strong></td><td>Vitest + Supertest</td><td>&mdash;</td><td>Mevcut altyapi</td></tr>
+</tbody>
+</table></div>
+
+<h4>1.2 Frontend Teknolojileri</h4>
+<div class="tw"><table>
+<thead><tr><th>Katman</th><th>Teknoloji</th><th>Versiyon</th><th>Neden Secildi</th></tr></thead>
+<tbody>
+<tr><td><strong>Framework</strong></td><td>React</td><td>18</td><td>Mevcut</td></tr>
+<tr><td><strong>Build Tool</strong></td><td>Vite</td><td>5.x</td><td>Mevcut &mdash; hizli HMR, optimized build</td></tr>
+<tr><td><strong>Type System</strong></td><td>TypeScript</td><td>5.x</td><td>Mevcut &mdash; strict mode</td></tr>
+<tr><td><strong>Styling</strong></td><td>Tailwind CSS + CSS Custom Properties</td><td>3.x</td><td>Mevcut &mdash; Neryth design token sistemi</td></tr>
+<tr><td><strong>State</strong></td><td>Zustand</td><td>4.x</td><td>Mevcut &mdash; basit, performansli</td></tr>
+<tr><td><strong>Data Fetching</strong></td><td>TanStack Query (React Query)</td><td>5.x</td><td>Mevcut &mdash; cache, refetch, optimistic update</td></tr>
+<tr><td><strong>Routing</strong></td><td>React Router</td><td>6.x</td><td>Mevcut</td></tr>
+<tr><td><strong>Forms</strong></td><td>React Hook Form + Zod resolver</td><td>&mdash;</td><td>Checklist builder, diger formlar</td></tr>
+<tr><td><strong>i18n</strong></td><td>react-i18next</td><td>&mdash;</td><td>Mevcut &mdash; 11 dil</td></tr>
+<tr><td><strong>Charts</strong></td><td>Recharts</td><td>2.x</td><td>Dashboard widget grafikleri</td></tr>
+<tr><td><strong>Tarih</strong></td><td>date-fns</td><td>3.x</td><td>Hafif, tree-shakeable tarih islemleri</td></tr>
+<tr><td><strong>QR Code</strong></td><td>qrcode.react (olusturma) + html5-qrcode (okuma)</td><td>&mdash;</td><td>Ekipman QR etiketi + mobil tarama</td></tr>
+<tr><td><strong>DnD</strong></td><td>@dnd-kit/core</td><td>6.x</td><td>Checklist builder surukle-birak</td></tr>
+</tbody>
+</table></div>
+
+<h4>1.3 Altyapi & DevOps</h4>
+<div class="tw"><table>
+<thead><tr><th>Katman</th><th>Teknoloji</th><th>Aciklama</th></tr></thead>
+<tbody>
+<tr><td><strong>Container</strong></td><td>Docker + Docker Compose</td><td>Mevcut &mdash; degistirme yok</td></tr>
+<tr><td><strong>Reverse Proxy</strong></td><td>Caddy</td><td>Mevcut &mdash; otomatik HTTPS, degistirme yok</td></tr>
+<tr><td><strong>CI/CD</strong></td><td>GitHub Actions</td><td>Lint, type-check, test, build, deploy</td></tr>
+<tr><td><strong>Monitoring</strong></td><td>Pino logs + Sentry (hata izleme)</td><td>Uretim hata yakalama</td></tr>
+<tr><td><strong>Object Storage</strong></td><td>MinIO (self-hosted) veya AWS S3</td><td>Dosya yukleme, foto, dokuman</td></tr>
+</tbody>
+</table></div>
+</div>
+
+
+<!-- ==================== SECURITY ==================== -->
+<h2>2. Guvenlik Temelleri <span class="tag tag-sec">SECURITY-FIRST</span></h2>
+
+<div class="er">
+<strong>TEMEL PRENSIP:</strong> Guvenlik &ldquo;sonra eklenecek bir ozellik&rdquo; degil, her faz ve her satir kodun icine gomulu olmalidir. Asagidaki kurallar TUM fazlarda gecerlidir.
+</div>
+
+<div class="cd">
+<h4>2.1 OWASP Top 10 (2021) Kapsami</h4>
+<div class="tw"><table>
+<thead><tr><th>#</th><th>OWASP Riski</th><th>Neryth Onlemi</th><th>Kontrol Noktasi</th></tr></thead>
+<tbody>
+<tr><td>A01</td><td><strong>Broken Access Control</strong></td><td>Tenant isolation (Prisma middleware), RBAC her endpoint&rsquo;te, feature gating</td><td>Her route&rsquo;da <code>requireRole()</code> + <code>tenantResolver</code></td></tr>
+<tr><td>A02</td><td><strong>Cryptographic Failures</strong></td><td>bcrypt (cost=12) sifre hash, AES-256 hassas veri, HTTPS zorunlu (Caddy)</td><td>Plaintext sifre/token loglarda ASLA gorunmez</td></tr>
+<tr><td>A03</td><td><strong>Injection</strong></td><td>Prisma ORM (parametrized), Zod input validation, CSP header</td><td>Raw SQL YASAK, tum input Zod&rsquo;dan gecer</td></tr>
+<tr><td>A04</td><td><strong>Insecure Design</strong></td><td>Threat modeling her fazda, principle of least privilege</td><td>Her yeni endpoint icin tehdit analizi</td></tr>
+<tr><td>A05</td><td><strong>Security Misconfiguration</strong></td><td>Helmet.js header&rsquo;lari, CORS whitelist, env validation</td><td>Varsayilan: hersey kapali, acikca ac</td></tr>
+<tr><td>A06</td><td><strong>Vulnerable Components</strong></td><td><code>npm audit</code> CI&rsquo;da zorunlu, Dependabot aktif</td><td>Critical/High vuln = build FAIL</td></tr>
+<tr><td>A07</td><td><strong>Auth Failures</strong></td><td>JWT (kisa omur: 15dk access, 7d refresh), rate limit login, account lockout</td><td>5 basarisiz giris &rarr; 15dk kilit</td></tr>
+<tr><td>A08</td><td><strong>Data Integrity</strong></td><td>CSRF token (csurf), SameSite cookie, request signing (webhook)</td><td>State-degistiren tum POST/PUT/DELETE&rsquo;de CSRF</td></tr>
+<tr><td>A09</td><td><strong>Logging &amp; Monitoring</strong></td><td>Pino structured log, Sentry hata izleme, audit trail</td><td>Kim, ne zaman, ne yapti &mdash; her kritik islem loglanir</td></tr>
+<tr><td>A10</td><td><strong>SSRF</strong></td><td>Webhook URL validation (private IP reject), allowlist domain</td><td>Outgoing webhook sadece public IP&rsquo;lere</td></tr>
+</tbody>
+</table></div>
+
+<h4>2.2 Tenant Isolation (KRITIK)</h4>
+<div class="tw"><table>
+<thead><tr><th>Katman</th><th>Onlem</th><th>Detay</th></tr></thead>
+<tbody>
+<tr><td><strong>Database</strong></td><td>Prisma Tenant Extension</td><td>Her query otomatik <code>WHERE companyId = X</code> alir. Bypass IMKANSIZ.</td></tr>
+<tr><td><strong>Middleware</strong></td><td>tenantResolver.ts</td><td>JWT&rsquo;den companyId alinir, request&rsquo;e eklenir. DOKUNULMAZ.</td></tr>
+<tr><td><strong>API</strong></td><td>Route-level check</td><td>Her endpoint <code>req.tenantPrisma</code> kullanir, raw <code>prisma</code> YASAK.</td></tr>
+<tr><td><strong>File Storage</strong></td><td>Tenant-prefixed path</td><td>S3/MinIO&rsquo;da <code>/tenant-{companyId}/</code> prefix zorunlu.</td></tr>
+<tr><td><strong>Cache</strong></td><td>Redis key prefix</td><td><code>tenant:{companyId}:</code> prefix ile namespace ayirimi.</td></tr>
+<tr><td><strong>Webhook</strong></td><td>Tenant-scoped events</td><td>Webhook sadece kendi tenant event&rsquo;lerini alir.</td></tr>
+</tbody>
+</table></div>
+
+<h4>2.3 API Guvenlik Katmanlari</h4>
+<div class="tw"><table>
+<thead><tr><th>Katman</th><th>Arac</th><th>Konfigrasyon</th></tr></thead>
+<tbody>
+<tr><td><strong>Rate Limiting</strong></td><td>express-rate-limit + Redis store</td><td>Login: 5/15dk, API: 100/dk, Webhook: 30/dk</td></tr>
+<tr><td><strong>CORS</strong></td><td>cors middleware</td><td>Whitelist: sadece frontend domain + admin panel</td></tr>
+<tr><td><strong>Helmet</strong></td><td>helmet.js</td><td>CSP, X-Frame-Options, HSTS, referrer-policy</td></tr>
+<tr><td><strong>CSRF</strong></td><td>Double-submit cookie pattern</td><td>Tum state-degistiren endpoint&rsquo;ler</td></tr>
+<tr><td><strong>Input Validation</strong></td><td>Zod schemas</td><td>Her endpoint icin ayri schema, strip unknown fields</td></tr>
+<tr><td><strong>Output Sanitization</strong></td><td>Response filtering</td><td>Hassas alanlar (password hash, internal ID) response&rsquo;tan cikarilir</td></tr>
+<tr><td><strong>Audit Trail</strong></td><td>Pino + DB audit log table</td><td>CRUD islemleri, login/logout, rol degisiklikleri loglanir</td></tr>
+</tbody>
+</table></div>
+
+<h4>2.4 Authentication & Session Yonetimi</h4>
+<div class="tw"><table>
+<thead><tr><th>Parametre</th><th>Deger</th><th>Aciklama</th></tr></thead>
+<tbody>
+<tr><td>Access Token</td><td>JWT, 15 dakika omur</td><td>Her request&rsquo;te Authorization header ile gonderilir</td></tr>
+<tr><td>Refresh Token</td><td>Opaque token, 7 gun omur, Redis&rsquo;te saklanir</td><td>Rotate on use (her kullanildiginda yenisi uretilir)</td></tr>
+<tr><td>Sifre Hash</td><td>bcrypt, cost factor 12</td><td>Plaintext sifre HICBIR YERDE saklanmaz</td></tr>
+<tr><td>Login Rate Limit</td><td>5 basarisiz / 15 dakika</td><td>IP + email bazli, Redis counter</td></tr>
+<tr><td>Account Lockout</td><td>10 basarisiz = 1 saat kilit</td><td>Admin manuel acabilir</td></tr>
+<tr><td>Session Sonlandirma</td><td>Logout = refresh token iptal</td><td>Redis&rsquo;ten silinir, blacklist&rsquo;e eklenir</td></tr>
+<tr><td>E-posta Dogrulama</td><td>6 haneli kod, 10 dk gecerli</td><td>Kayit ve sifre sifirlama icin</td></tr>
+</tbody>
+</table></div>
+</div>
+
+
+<!-- ==================== RBAC ==================== -->
+<h2>3. RBAC & Rol Sistemi <span class="tag tag-new">DETAYLI</span></h2>
+
+<div class="nt">
+<strong>Prensip:</strong> Roller &ldquo;izin verilen eylemlerin beyaz listesi&rdquo; mantigi ile calisir. Bir rol icin tanimlanmamis her eylem VARSAYILAN OLARAK ENGELLENIR. Bu &ldquo;deny-by-default&rdquo; yaklasimi guvenligin temelini olusturur.
+</div>
+
+<div class="cd">
+<h4>3.1 Rol Tanimlari (6 Rol)</h4>
+
+<div class="role-grid">
+
+<div class="role-card" style="border-color:rgba(239,68,68,.3)">
+<h4 style="color:var(--r)">&#128081; SUPER_ADMIN</h4>
+<p><strong>Kapsam:</strong> Platform seviyesi (tum tenant&rsquo;lar)</p>
+<p><strong>Atanma:</strong> Sadece veritabaninda elle</p>
+<ul>
+<li>Tenant CRUD (olustur, sil, askiya al)</li>
+<li>Tum tenant verilerini gorebilir (read-only)</li>
+<li>Sektor ve plan degisikligi</li>
+<li>Platform geneli ayarlar</li>
+<li>Asla: Tenant icindeki WO/maintenance degistirme</li>
+</ul>
+</div>
+
+<div class="role-card" style="border-color:rgba(59,130,246,.3)">
+<h4 style="color:var(--al)">&#128101; ADMIN</h4>
+<p><strong>Kapsam:</strong> Kendi tenant&rsquo;i icinde her sey</p>
+<p><strong>Atanma:</strong> Kayit sirasinda otomatik (ilk kullanici)</p>
+<ul>
+<li>Kullanici CRUD + rol atama</li>
+<li>Sektor degistirme</li>
+<li>Tum modullere tam erisim</li>
+<li>Webhook, API key yonetimi</li>
+<li>SLA konfigurasyonu</li>
+<li>Rapor olusturma ve zamanlama</li>
+<li>Asla: Baska tenant&rsquo;a erisim, SUPER_ADMIN atama</li>
+</ul>
+</div>
+
+<div class="role-card" style="border-color:rgba(34,197,94,.3)">
+<h4 style="color:var(--g)">&#128188; MANAGER</h4>
+<p><strong>Kapsam:</strong> Atandigi site/fleet icinde yonetim</p>
+<p><strong>Atanma:</strong> Admin tarafindan</p>
+<ul>
+<li>WO olustur, ata, onayla, kapat</li>
+<li>PM plani olustur/duzenle</li>
+<li>Envanter yonetimi (siparis, transfer)</li>
+<li>Rapor goruntuleme</li>
+<li>Personel atama (kendi site&rsquo;i icinde)</li>
+<li>Checklist template olustur/duzenle</li>
+<li>Asla: Kullanici olusturma/silme, sektor degistirme, webhook/API yonetimi</li>
+</ul>
+</div>
+
+<div class="role-card" style="border-color:rgba(245,158,11,.3)">
+<h4 style="color:var(--o)">&#128295; TECHNICIAN</h4>
+<p><strong>Kapsam:</strong> Kendine atanmis isler</p>
+<p><strong>Atanma:</strong> Admin veya Manager tarafindan</p>
+<ul>
+<li>Atanmis WO&rsquo;lari goruntule ve tamamla</li>
+<li>Checklist doldur (foto, imza, okuma)</li>
+<li>Running hours / mileage girisi</li>
+<li>Envanter kullanimi bildir</li>
+<li>Yeni WO talep et (onay gerekir)</li>
+<li>Asla: WO silme, baskasinin WO&rsquo;sunu duzenleme, PM plani degistirme, rapor, ayarlar</li>
+</ul>
+</div>
+
+<div class="role-card" style="border-color:rgba(167,139,250,.3)">
+<h4 style="color:var(--p)">&#128065; VIEWER</h4>
+<p><strong>Kapsam:</strong> Salt okunur erisim</p>
+<p><strong>Atanma:</strong> Admin tarafindan</p>
+<ul>
+<li>Dashboard goruntuleme</li>
+<li>WO listesi ve detayi (salt okunur)</li>
+<li>Rapor goruntuleme (olusturamaz)</li>
+<li>Envanter durumu goruntuleme</li>
+<li>Asla: Herhangi bir olusturma, duzenleme, silme islemi</li>
+</ul>
+</div>
+
+<div class="role-card" style="border-color:rgba(148,163,184,.3)">
+<h4 style="color:var(--td)">&#128100; REQUESTER</h4>
+<p><strong>Kapsam:</strong> Sadece talep olusturma (kiracı, misafir, dis kullanici)</p>
+<p><strong>Atanma:</strong> Public link / QR ile otomatik</p>
+<ul>
+<li>Bakim talebi olustur (foto ekli)</li>
+<li>Kendi taleplerinin durumunu takip et</li>
+<li>Asla: WO goruntulemesi, envanter, personel, ayarlar &mdash; hicbir sey</li>
+</ul>
+</div>
+
+</div>
+
+<h4>3.2 Izin Matrisi (Permission Matrix)</h4>
+<div class="tw"><table>
+<thead><tr>
+<th>Eylem</th>
+<th style="font-size:.7rem">SUPER_ADMIN</th>
+<th style="font-size:.7rem">ADMIN</th>
+<th style="font-size:.7rem">MANAGER</th>
+<th style="font-size:.7rem">TECHNICIAN</th>
+<th style="font-size:.7rem">VIEWER</th>
+<th style="font-size:.7rem">REQUESTER</th>
+</tr></thead>
+<tbody>
+<tr><td>Tenant Yonetimi</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>Kullanici CRUD</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>Rol Atama</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>Sektor Degistir</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>WO Olustur</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cp">&#9888;</td><td class="cx">&#10007;</td><td class="cp">&#9888;</td></tr>
+<tr><td>WO Ata/Onayla</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>WO Tamamla</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>WO Sil</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>PM Plani CRUD</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>Envanter Yonetimi</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cp">&#9888;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>Checklist Template</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>Checklist Doldur</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>Running Hours Giris</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>Rapor Goruntule</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td></tr>
+<tr><td>Rapor Olustur/Zamanla</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>SLA Konfigurasyonu</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>Webhook/API Key</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>Sertifika/Survey CRUD</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr><td>Dashboard</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td></tr>
+</tbody>
+</table></div>
+<p><span class="cp">&#9888;</span> = Kisitli erisim. Technician: WO olusturur ama onay gerekir. Envanter: sadece &ldquo;kullandim&rdquo; bildirir. Requester: sadece talep olusturur.</p>
+
+<h4>3.3 Roller Arasi Blokaj Kurallari</h4>
+<div class="tw"><table>
+<thead><tr><th>Kural</th><th>Aciklama</th><th>Uygulama</th></tr></thead>
+<tbody>
+<tr><td><strong>Rol Yukseltme Yasagi</strong></td><td>Hicbir kullanici kendine daha yuksek rol atayamaz</td><td>Backend: <code>assignRole()</code> icinde hedef rol &lt;= caller rol kontrolu</td></tr>
+<tr><td><strong>Admin Korumasi</strong></td><td>Son admin silinemez/degrade edilemez</td><td>Backend: Admin sayisi kontrolu, son admin&rsquo;e dokunulamaz</td></tr>
+<tr><td><strong>Cross-Site Blokaji</strong></td><td>Manager sadece atandigi site(ler)deki verilere erisir</td><td>Middleware: <code>req.user.assignedSites</code> filtresi</td></tr>
+<tr><td><strong>WO Sahiplik Blokaji</strong></td><td>Technician sadece kendine atanmis WO&rsquo;lari tamamlayabilir</td><td>Backend: <code>wo.assignedTo === req.user.id</code> kontrolu</td></tr>
+<tr><td><strong>Silme Blokaji</strong></td><td>Sadece Admin veri silebilir (soft delete)</td><td>Backend: DELETE endpoint&rsquo;leri <code>requireRole('ADMIN')</code></td></tr>
+<tr><td><strong>Audit Blokaji</strong></td><td>Audit log hicbir rol tarafindan duzenlenemez/silinemez</td><td>DB: Audit tablosuna UPDATE/DELETE yetkisi yok</td></tr>
+<tr><td><strong>Feature+Rol Kesisimi</strong></td><td>Feature kapali ise hicbir rol erisemez</td><td><code>checkFeature()</code> middleware, <code>requireRole()</code>&rsquo;den ONCE calisir</td></tr>
+<tr><td><strong>Requester Izolasyonu</strong></td><td>Requester sadece kendi taleplerini gorur</td><td>Backend: <code>WHERE requesterId = req.user.id</code> filtresi</td></tr>
+</tbody>
+</table></div>
+
+<h4>3.4 Middleware Zinciri (Request Akisi)</h4>
+<pre>
+Request geldi
+  |
+  v
+[1] rateLimiter        -- IP/user bazli oran siniri
+  |
+  v
+[2] helmet             -- Guvenlik header&rsquo;lari
+  |
+  v
+[3] cors               -- Origin kontrolu
+  |
+  v
+[4] authenticate       -- JWT dogrulama, kullanici bilgisi cikar
+  |
+  v
+[5] tenantResolver     -- companyId belirle, tenantPrisma olustur
+  |
+  v
+[6] checkFeature(X)    -- Bu ozellik bu sektor icin acik mi?
+  |
+  v
+[7] requireRole(Y)     -- Bu kullanicinin rolu yeterli mi?
+  |
+  v
+[8] validateInput(Z)   -- Zod schema ile input dogrulama
+  |
+  v
+[9] Route Handler      -- Is mantigi
+  |
+  v
+[10] auditLog          -- Islem logla
+  |
+  v
+Response
+</pre>
+</div>
+
+
+<!-- ==================== COMMON FEATURES ==================== -->
+<h2>4. Ortak Ozellikler (Tum Sektorler) <span class="tag tag-common">COMMON</span></h2>
+
+<div class="nt">
+<strong>Prensip:</strong> Asagidaki ozellikler denizcilik sektorune ozel degildir. v5 ile tum sektorlere acilir. Mevcut denizcilik kodu baz alinir, genel hale getirilir.
+</div>
+
+<div class="cd">
+<h4>4.1 E-posta Entegrasyonu <span class="tag tag-common">ORTAK</span></h4>
+<div class="tw"><table>
+<thead><tr><th>E-posta Tipi</th><th>Tetikleyici</th><th>Alici</th></tr></thead>
+<tbody>
+<tr><td><strong>Hosgeldiniz</strong></td><td>Kayit tamamlandi</td><td>Yeni kullanici</td></tr>
+<tr><td><strong>E-posta Dogrulama</strong></td><td>Kayit / E-posta degisikligi</td><td>Ilgili kullanici</td></tr>
+<tr><td><strong>Sifre Sifirlama</strong></td><td>Sifre sifirlama talebi</td><td>Ilgili kullanici</td></tr>
+<tr><td><strong>WO Atama</strong></td><td>WO birine atandiginda</td><td>Atanan teknisyen</td></tr>
+<tr><td><strong>WO Tamamlama</strong></td><td>WO tamamlandiginda</td><td>WO olusturan + manager</td></tr>
+<tr><td><strong>SLA Uyarisi</strong></td><td>SLA hedefine yaklasim (%75)</td><td>Atanan teknisyen + manager</td></tr>
+<tr><td><strong>SLA Ihlali</strong></td><td>SLA suresi asildiginda</td><td>Manager + admin</td></tr>
+<tr><td><strong>Sertifika Bitis</strong></td><td>30/14/7 gun kala</td><td>Admin + manager (feature acik ise)</td></tr>
+<tr><td><strong>Stok Uyarisi</strong></td><td>Stok minimum seviye altina dustugunde</td><td>Manager</td></tr>
+<tr><td><strong>Bakim Hatirlatma</strong></td><td>PM tarihi yaklastiginda</td><td>Atanan teknisyen</td></tr>
+<tr><td><strong>Rapor Gonderimi</strong></td><td>Zamanlanmis rapor (haftalik/aylik)</td><td>Konfigurede belirlenen alicilar</td></tr>
+<tr><td><strong>Sayac Esik</strong></td><td>Running hours / KM esige ulasti</td><td>Manager (feature acik ise)</td></tr>
+</tbody>
+</table></div>
+
+<h4>4.2 Push Bildirim Sistemi <span class="tag tag-common">ORTAK</span></h4>
+<div class="tw"><table>
+<thead><tr><th>Kanal</th><th>Teknoloji</th><th>Aciklama</th></tr></thead>
+<tbody>
+<tr><td><strong>In-App</strong></td><td>WebSocket (Socket.io) veya SSE</td><td>Gercek zamanli bildirim bell&rsquo;i, unread count</td></tr>
+<tr><td><strong>E-posta</strong></td><td>Nodemailer + BullMQ</td><td>Asenkron kuyruk, retry, template</td></tr>
+<tr><td><strong>Webhook</strong></td><td>Outgoing HTTP + HMAC</td><td>Dis sistemlere event bildirimi</td></tr>
+</tbody>
+</table></div>
+<p><strong>Bildirim Tercihleri:</strong> Her kullanici Settings&rsquo;ten hangi bildirimleri hangi kanaldan almak istedigini secebilir (in-app / e-posta / her ikisi / kapali).</p>
+
+<h4>4.3 QR Kod Sistemi <span class="tag tag-common">ORTAK</span></h4>
+<div class="tw"><table>
+<thead><tr><th>Ozellik</th><th>Aciklama</th></tr></thead>
+<tbody>
+<tr><td><strong>QR Etiket Olusturma</strong></td><td>Her ekipman/tesis icin benzersiz QR olustur (qrcode.react). PDF olarak toplu baski.</td></tr>
+<tr><td><strong>QR Tarama</strong></td><td>Mobil tarayici ile QR okut &rarr; ekipman detay sayfasi acilir (html5-qrcode).</td></tr>
+<tr><td><strong>Hizli WO</strong></td><td>QR tara &rarr; &ldquo;Yeni Is Emri&rdquo; butonu &rarr; ekipman otomatik dolu form.</td></tr>
+<tr><td><strong>Misafir/Kiraci QR</strong></td><td>Hospitality/Property sektorunde: QR tara &rarr; talep formu (login gerektirmez).</td></tr>
+</tbody>
+</table></div>
+
+<h4>4.4 Export Sistemi <span class="tag tag-common">ORTAK</span></h4>
+<div class="tw"><table>
+<thead><tr><th>Format</th><th>Kullanim</th><th>Teknoloji</th></tr></thead>
+<tbody>
+<tr><td><strong>PDF</strong></td><td>Raporlar, sertifika ozeti, WO detayi</td><td>@react-pdf/renderer veya PDFKit</td></tr>
+<tr><td><strong>CSV</strong></td><td>WO listesi, envanter, maliyet verisi</td><td>json2csv</td></tr>
+<tr><td><strong>Excel</strong></td><td>Detayli envanter, maliyet analizi</td><td>ExcelJS</td></tr>
+</tbody>
+</table></div>
+
+<h4>4.5 Audit Trail (Denetim Izi) <span class="tag tag-common">ORTAK</span></h4>
+<p>Her onemli islem loglanir: kim, ne zaman, hangi kayit, ne degisti (onceki ve sonraki deger). Compliance sektorleri icin kritik (HACCP, OSHA, JCI). Admin goruntuleyebilir, kimse duzenleyemez/silemez.</p>
+</div>
+
+
+<!-- ==================== FEATURE MATRIX ==================== -->
+<h2>5. Master Feature Matrix (v5 Guncel)</h2>
+
+<div class="wn">
+<strong>v4 &rarr; v5 Degisiklikler:</strong> Ranks ve SLA artik TUM sektorlerde acik. Default sektore Fleet/Sites, Running Hours, BOM eklendi. Checklist Builder zaten tumunde acikti.
+</div>
+
+<div class="tw">
+<table>
+<thead>
+<tr>
+  <th>Modul</th>
+  <th>Feature Key</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">DEFAULT</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">MARITIME</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">MANUFACTURING</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">FOOD &amp; BEV</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">CHEMICALS</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">AUTOMOTIVE</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">FACILITY</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">PROPERTY</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">HOSPITALITY</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">ENERGY</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">FLEET</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">AVIATION</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">HEALTHCARE</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">EDUCATION</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">RETAIL</th>
+</tr>
+</thead>
+<tbody>
+<tr><td colspan="17" class="catrow">CORE (tum sektorler)</td></tr>
+<tr><td>Work Orders</td><td><code>core</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+<tr><td>Maintenance</td><td><code>core</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+<tr><td>Inventory</td><td><code>core</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+<tr><td>Documents</td><td><code>core</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+<tr><td>Personnel</td><td><code>core</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+
+<tr><td colspan="17" class="catrow">UNIVERSAL (v5 &mdash; tum sektorler)</td></tr>
+<tr style="background:rgba(34,197,94,.05)"><td><strong>Checklist Builder</strong></td><td><code>checklistBuilder</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+<tr style="background:rgba(34,197,94,.05)"><td><strong>Ranks</strong> <span class="tag tag-new">v5</span></td><td><code>ranks</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+<tr style="background:rgba(34,197,94,.05)"><td><strong>SLA</strong> <span class="tag tag-new">v5</span></td><td><code>sla</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+<tr style="background:rgba(34,197,94,.05)"><td><strong>Fleet / Sites</strong> <span class="tag tag-new">v5</span></td><td><code>fleet</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+<tr style="background:rgba(34,197,94,.05)"><td><strong>Running Hours</strong> <span class="tag tag-new">v5</span></td><td><code>runningHours</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+<tr style="background:rgba(34,197,94,.05)"><td><strong>BOM</strong> <span class="tag tag-new">v5</span></td><td><code>bom</code></td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td></tr>
+
+<tr><td colspan="17" class="catrow">SECTOR-SPECIFIC (sektor bazli)</td></tr>
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Certificates</strong></td><td><code>certificates</code></td>
+<td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Surveys</strong></td><td><code>surveys</code></td>
+<td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Compliance</strong></td><td><code>compliance</code></td>
+<td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="ck">&#10003;</td><td class="ck">&#10003;</td><td class="cx">&#10007;</td><td class="cx">&#10007;</td></tr>
+</tbody>
+</table>
+</div>
+
+
+<!-- ==================== IMPLEMENTATION ==================== -->
+<h2>6. Implementasyon Fazlari + Bug Check Protokolu</h2>
+
+<div class="er">
+<strong>BUG CHECK KURALI:</strong> Her fazin sonunda asagidaki 8 maddelik kontrol ZORUNLUDUR. Faz gecisi ancak tum maddeler gecerse mumkundur.
+</div>
+
+<div class="cd">
+<h4>&#128027; Faz Sonu Bug Check Protokolu (Her Fazda Tekrarlanir)</h4>
+<div class="tw"><table>
+<thead><tr><th>#</th><th>Kontrol</th><th>Komut / Yontem</th><th>Kabul Kriteri</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><strong>TypeScript Build</strong></td><td><code>cd backend && npx tsc --noEmit</code></td><td>0 hata</td></tr>
+<tr><td>2</td><td><strong>Frontend Build</strong></td><td><code>cd frontend && npx tsc --noEmit && npm run build</code></td><td>0 hata, 0 warning (strict)</td></tr>
+<tr><td>3</td><td><strong>Unit Tests</strong></td><td><code>cd backend && npx vitest run</code></td><td>Tum testler geciyor, coverage &gt; %80</td></tr>
+<tr><td>4</td><td><strong>Lint</strong></td><td><code>npx eslint . --max-warnings 0</code></td><td>0 hata, 0 warning</td></tr>
+<tr><td>5</td><td><strong>Security Audit</strong></td><td><code>npm audit --audit-level=high</code></td><td>0 high/critical vulnerability</td></tr>
+<tr><td>6</td><td><strong>Tenant Isolation</strong></td><td>Cross-tenant veri erisim testi</td><td>Tenant A, Tenant B verisini GOREMEZ</td></tr>
+<tr><td>7</td><td><strong>RBAC Dogrulama</strong></td><td>Her rol icin yetkisiz endpoint erisim testi</td><td>Yetkisiz erisim &rarr; 403 Forbidden</td></tr>
+<tr><td>8</td><td><strong>Regression</strong></td><td>Denizcilik sektoru ile tam akis testi</td><td>Denizcilik %100 calisir, kirilamaz</td></tr>
+</tbody>
+</table></div>
+</div>
+
+<!-- Phase 1 -->
+<div class="ph"><div class="pn">1</div><div class="pt">Schema + Sector Config + RBAC Foundation</div></div>
+<div class="cd">
+<h4>Kapsam:</h4>
+<p>Prisma schema: Company.sector alani + Role enum guncelleme (REQUESTER eklenmesi). sectorPresets.ts: 15 sektor tum alanlarla. RBAC middleware: requireRole(), role hierarchy, deny-by-default.</p>
+<h4>Bug Check Odagi:</h4>
+<ul class="chk">
+<li>Schema migration geri donulebilir mi? (rollback testi)</li>
+<li>Mevcut kullanicilar dogru role atanmis mi?</li>
+<li>requireRole() middleware tum rollerde dogru calisir mi?</li>
+<li>Role hierarchy: TECHNICIAN &gt; ADMIN erisim denemesi &rarr; 403?</li>
+<li>sectorPresets.ts: 15 preset * gerekli alan = tam?</li>
+</ul>
+</div>
+
+<!-- Phase 2 -->
+<div class="ph"><div class="pn">2</div><div class="pt">Registration + Onboarding + Sektor Secimi</div></div>
+<div class="cd">
+<h4>Kapsam:</h4>
+<p>Registration route guncelleme (sector param). seedCompanyDefaults sektore gore. Frontend sektor secim kartlari. Onboarding wizard (3 adim). E-posta dogrulama.</p>
+<h4>Bug Check Odagi:</h4>
+<ul class="chk">
+<li>Her 15 sektor ile kayit &rarr; dogru features, terminology, seed verileri</li>
+<li>maritime kayit &rarr; tum moduller acik (regression)</li>
+<li>default kayit &rarr; Certificate, Survey, Compliance kapali; diger hersey acik</li>
+<li>E-posta dogrulama &rarr; gecersiz/suresi dolmus kod reddediliyor mu?</li>
+<li>Rate limit: 10 kayit denemesi / IP / saat &rarr; engelleniyor mu?</li>
+<li>XSS: Sektor secim kartlarinda kotu niyetli input &rarr; sanitize?</li>
+</ul>
+</div>
+
+<!-- Phase 3 -->
+<div class="ph"><div class="pn">3</div><div class="pt">Frontend Feature Gating + RBAC UI</div></div>
+<div class="cd">
+<h4>Kapsam:</h4>
+<p>useCompanyFeatures, useTerminology hook. Sidebar/BottomNav/Route guard. Dashboard widget gating. Rol bazli UI gizleme (Admin panel sadece ADMIN gorunur, silme butonu sadece ADMIN&rsquo;de vb.).</p>
+<h4>Bug Check Odagi:</h4>
+<ul class="chk">
+<li>TECHNICIAN olarak giris &rarr; &ldquo;Kullanici Yonetimi&rdquo; menue gorunmuyor mu?</li>
+<li>VIEWER olarak giris &rarr; &ldquo;Yeni Is Emri&rdquo; butonu gizli mi?</li>
+<li>URL&rsquo;e dogrudan /admin yazinca &rarr; redirect veya 403?</li>
+<li>Feature kapali modul URL&rsquo;e dogrudan erisim &rarr; redirect?</li>
+<li>Terminoloji: manufacturing sektorde &ldquo;Plant&rdquo; gorunuyor mu (&ldquo;Vessel&rdquo; degil)?</li>
+</ul>
+</div>
+
+<!-- Phase 4 -->
+<div class="ph"><div class="pn">4</div><div class="pt">Backend Route Guards + Checklist + SLA + Ortak Ozellikler</div></div>
+<div class="cd">
+<h4>Kapsam:</h4>
+<p>checkFeature middleware tum nis route&rsquo;lara. Checklist Builder CRUD + alan tipleri. SLA config + eskalasyon (BullMQ cron). E-posta bildirim sistemi genelleme. QR kod olusturma/tarama. Export (PDF/CSV/Excel). Audit trail. Manuel sayac giris + validation + PM tetikleme.</p>
+<h4>Bug Check Odagi:</h4>
+<ul class="chk">
+<li>checkFeature + requireRole sirasi dogru mu? (feature ONCE, rol SONRA)</li>
+<li>SLA eskalasyon: timer dogru calisiyor mu? 15dk cron atlama yok mu?</li>
+<li>Checklist foto yukleme: dosya boyut limiti (5MB), tip kontrolu (image/*)</li>
+<li>Running hours: 0 veya negatif deger girilebilir mi? (HAYIR olmali)</li>
+<li>KM esik PM: esige ulasinca WO otomatik olusturuluyor mu?</li>
+<li>QR: Baska tenant&rsquo;in ekipman QR&rsquo;ini tarasan ne olur? (403 donmeli)</li>
+<li>Export: 10.000 satirlik WO listesi PDF&rsquo;e &rarr; memory leak yok mu?</li>
+<li>Audit log: DELETE islemi log&rsquo;u siliyor mu? (HAYIR, silememeli)</li>
+<li>E-posta: Template injection? (kullanici adi icinde HTML &rarr; sanitize)</li>
+<li>Webhook: Private IP&rsquo;ye (127.0.0.1, 10.x.x.x) gonderilebilir mi? (HAYIR, SSRF)</li>
+</ul>
+</div>
+
+<!-- Phase 5 -->
+<div class="ph"><div class="pn">5</div><div class="pt">i18n + Terminoloji + UI Polish</div></div>
+<div class="cd">
+<h4>Kapsam:</h4>
+<p>15 sektor * 11 dil cevirileri. Checklist/SLA/Rapor/Onboarding key&rsquo;leri. Terminoloji hook&rsquo;u tum sayfalarda uygulanmis. Turkce ozel kontrol.</p>
+<h4>Bug Check Odagi:</h4>
+<ul class="chk">
+<li>Eksik i18n key testi: her dil dosyasinda tum key&rsquo;ler var mi?</li>
+<li>Turkce: &ldquo;Vessel&rdquo; &rarr; &ldquo;Gemi&rdquo;, &ldquo;Plant&rdquo; &rarr; &ldquo;Tesis&rdquo; dogru mu?</li>
+<li>Uzun ceviriler UI&rsquo;i kirmiyor mu? (Almanca genellikle en uzun)</li>
+<li>RTL dil destegi gerekiyor mu? (Arapca &mdash; gelecek, simdi degil)</li>
+</ul>
+</div>
+
+<!-- Phase 6 -->
+<div class="ph"><div class="pn">6</div><div class="pt">Raporlama + Webhook + API Gateway</div></div>
+<div class="cd">
+<h4>Kapsam:</h4>
+<p>Rapor motoru (5 rapor tipi, PDF/CSV/Excel export, zamanlanmis gonderim). Webhook sistemi (outgoing + incoming, HMAC, retry). API Gateway (tenant-scoped key, rate limit, incoming WO).</p>
+<h4>Bug Check Odagi:</h4>
+<ul class="chk">
+<li>API key: Baska tenant&rsquo;in key&rsquo;i ile erisim denemesi &rarr; 403?</li>
+<li>Webhook retry: 3 basarisiz sonra durduruluyor mu?</li>
+<li>Webhook HMAC: Yanlis secret ile request &rarr; reddediliyor mu?</li>
+<li>Rapor zamanlama: Saat dilimi dogru mu? (UTC vs tenant timezone)</li>
+<li>Buyuk rapor: 50.000 WO raporu &rarr; timeout/memory sorunu?</li>
+<li>Incoming webhook: Kotu formatta JSON &rarr; 400 Bad Request?</li>
+</ul>
+</div>
+
+<!-- Phase 7 -->
+<div class="ph"><div class="pn">7</div><div class="pt">Settings + Admin Panel + Son Kontrol</div></div>
+<div class="cd">
+<h4>Kapsam:</h4>
+<p>Sektor degistirme UI + backend. Admin panel tenant listesi + sektor filtresi. Webhook/API key yonetim sayfasi. Bildirim tercihleri sayfasi.</p>
+<h4>Bug Check Odagi:</h4>
+<ul class="chk">
+<li>Sektor degistir &rarr; mevcut WO/envanter verileri kaybolmuyor mu?</li>
+<li>Sektor degistir &rarr; yeni feature&rsquo;lar sidebar&rsquo;da hemen gorunuyor mu?</li>
+<li>Son admin&rsquo;i silme denemesi &rarr; engelleniyor mu?</li>
+</ul>
+</div>
+
+<!-- Phase 8 -->
+<div class="ph"><div class="pn">8</div><div class="pt">Final Dogrulama & Yuk Testi</div></div>
+<div class="cd">
+<h4>Kapsam:</h4>
+<p>Tum sektorlerde E2E test. Yuk testi (100 eslenik kullanici, 1000 WO). Guvenlik penetrasyon testi. Performance profiling.</p>
+<h4>Kontroller:</h4>
+<ul class="chk">
+<li>15 sektor * tam akis (kayit &rarr; onboarding &rarr; WO &rarr; PM &rarr; rapor)</li>
+<li>Denizcilik REGRESSION: %100 calismali</li>
+<li>Yuk: 100 kullanici eslenik &rarr; response time &lt; 500ms (P95)</li>
+<li>Guvenlik: SQL injection, XSS, CSRF, IDOR tum endpoint&rsquo;ler</li>
+<li>Tenant isolation: 10 tenant eslenik &rarr; cross-data leak = 0</li>
+<li>Build: backend + frontend + test + lint + audit = ALL PASS</li>
+</ul>
+</div>
+
+
+<!-- ==================== AI SUSPENDED ==================== -->
+<h2>7. AI & Predictive Analytics <span class="bd bd-suspended">ASKIYA ALINDI</span></h2>
+
+<div class="wn">
+<strong>DURUM: ASKIYA ALINDI</strong> &mdash; AI ozellikleri su anda gelistirme kapsaminda DEGILDIR. Asagidaki bolum gelecekte entegrasyon icin referans dokumantasyonudur. Implementasyona Phase 1-8 tamamlandiktan ve yeterli tarihsel veri biriktikten sonra baslanacaktir.
+</div>
+
+<div class="cd">
+<h4>7.1 Neden Askiya Alindi?</h4>
+<div class="tw"><table>
+<thead><tr><th>Sebep</th><th>Aciklama</th></tr></thead>
+<tbody>
+<tr><td><strong>Veri Yetersizligi</strong></td><td>AI modelleri anlamli sonuc uretmek icin en az 6 ay, 500+ WO tarihsel veri gerektirir. Yeni tenant&rsquo;larda bu veri henuz yok.</td></tr>
+<tr><td><strong>Oncelik</strong></td><td>Core ozellikler (multi-sector, RBAC, SLA, checklist) kullaniciya daha hizli deger uretir.</td></tr>
+<tr><td><strong>Karmasiklik</strong></td><td>AI yanlis tahmin uretirse guven kaybina yol acar. Onceki dogru temel onemli.</td></tr>
+</tbody>
+</table></div>
+
+<h4>7.2 Entegrasyon Plani (Phase 9 &mdash; Gelecek)</h4>
+<div class="tw"><table>
+<thead><tr><th>AI Ozellik</th><th>Veri Kaynagi</th><th>Algoritma Secimi</th><th>Entegrasyon Noktasi</th><th>Minimum Veri</th></tr></thead>
+<tbody>
+<tr><td><strong>Ariza Tahmini</strong></td><td>WO gecmisi (tamamlanma tarihi, tip, ekipman)</td><td>Weibull distribution + MTBF pattern matching. Basit baslangic: hareketli ortalama.</td><td>Ekipman detay sayfasinda &ldquo;Ariza Riski&rdquo; badge. Dashboard widget.</td><td>Ekipman basina 20+ tamamlanmis WO</td></tr>
+<tr><td><strong>Maliyet Tahmini</strong></td><td>WO maliyet verileri (parca + iscilik)</td><td>Lineer regresyon + mevsimsel ayristirma. Zaman serisi: ARIMA veya basit exponential smoothing.</td><td>Rapor motoru icinde &ldquo;Gelecek Ceyrek Tahmini&rdquo; rapor tipi.</td><td>12+ ay maliyet verisi</td></tr>
+<tr><td><strong>Parca Talebi</strong></td><td>Envanter tuketim gecmisi</td><td>Poisson dagilimi + hareketli ortalama. Guvenlik stoku hesaplama.</td><td>Envanter sayfasinda &ldquo;Onerilen Siparis&rdquo; paneli.</td><td>6+ ay tuketim verisi</td></tr>
+<tr><td><strong>Optimal PM Araligi</strong></td><td>PM gecmisi + ariza korelasyonu</td><td>Maliyet-risk optimizasyonu. Araligi uzatinca ariza riski artar, kisaltinca maliyet artar &mdash; optimum noktayi bul.</td><td>PM plani duzenleme sayfasinda &ldquo;AI Onerisi&rdquo; balonu.</td><td>PM tipi basina 30+ gecmis kayit</td></tr>
+<tr><td><strong>Teknisyen Eslestirme</strong></td><td>Teknisyen basari orani + uzmanlik alani + mevcut is yuku</td><td>Benzerlik skoru (cosine similarity). Is tipi + gecmis basari + musaitlik.</td><td>WO atama dialog&rsquo;unda &ldquo;Onerilen Teknisyen&rdquo; sirasi.</td><td>Teknisyen basina 50+ tamamlanmis WO</td></tr>
+</tbody>
+</table></div>
+
+<h4>7.3 Teknik Mimari (Gelecek Referans)</h4>
+<pre>
+Veri Toplama (zaten yapiliyor)
+  |
+  v
+[ETL] WO/Envanter/PM verileri &rarr; Analitik tablolari
+  |                              (aggregate views, materialized)
+  v
+[Model Training] Python microservice veya Node.js icinde
+  |               (basit modeller icin ml.js / brain.js)
+  |               (karmasik icin Python + scikit-learn sidecar)
+  v
+[Prediction API] GET /api/ai/failure-risk/:equipmentId
+  |               GET /api/ai/cost-forecast/:period
+  |               GET /api/ai/optimal-pm/:maintenanceId
+  v
+[Frontend] Dashboard widget + sayfa ici badge/tooltip
+</pre>
+
+<h4>7.4 Etkinlestirme Kriterleri</h4>
+<p>AI ozellikleri su kosullar saglaninca Phase 9 olarak baslatilir:</p>
+<ul class="chk">
+<li>Phase 1-8 TAMAMLANMIS ve production&rsquo;da stabil</li>
+<li>En az 5 tenant, 6+ ay aktif kullanim</li>
+<li>Toplam 2.000+ tamamlanmis WO verisi</li>
+<li>Kullanici geri bildirimi: &ldquo;Tahmin istiyor musunuz?&rdquo; anketi olumlu</li>
+</ul>
+</div>
+
+
+<!-- ==================== SCENARIO MAP ==================== -->
+<h2>8. Senaryo Haritasi &mdash; Tum Olasi Yonler</h2>
+
+<div class="nt">
+<strong>Amac:</strong> Sifirdan baslayarak bir kullanicinin izleyebilecegi TUM yollari gorsellestirir. Her karar noktasi, olasi yonlendirme ve sonucu icerir.
+</div>
+
+<div class="cd">
+<h4>8.1 Kullanici Yasam Dongusu (User Lifecycle)</h4>
+<div class="mermaid-box">
+[Ziyaretci]
+  |
+  v
+[Landing Page] &mdash;&mdash; &ldquo;Ucretsiz Dene&rdquo; butonu
+  |
+  v
+[Kayit Formu]
+  |-- Ad, Soyad, E-posta, Sifre, Sirket Adi
+  |
+  v
+[Sektor Secimi] &mdash;&mdash; 15 sektor karti (ikon + aciklama)
+  |
+  |-- DEFAULT &mdash;&mdash;&mdash;&mdash;&mdash;&mdash; Core + Fleet + RH + BOM + Ranks + SLA + Checklist
+  |-- MARITIME &mdash;&mdash;&mdash;&mdash;&mdash; Tum moduller (mevcut, degisiklik yok)
+  |-- MANUFACTURING &mdash;&mdash; Core + RH + BOM + Fleet + Cert + Checklist
+  |-- FOOD_BEVERAGE &mdash;&mdash; Core + RH + BOM + Fleet + Cert + Compliance + Checklist
+  |-- CHEMICALS &mdash;&mdash;&mdash;&mdash; Core + RH + BOM + Fleet + Cert + Compliance + Checklist
+  |-- AUTOMOTIVE &mdash;&mdash;&mdash;&mdash; Core + RH + BOM + Fleet + Cert + Compliance + Checklist
+  |-- FACILITY_MGMT &mdash;&mdash; Core + Fleet + Checklist  (Cert/Compliance yok)
+  |-- PROPERTY_MGMT &mdash;&mdash; Core + Fleet + Checklist  (Cert/Compliance yok)
+  |-- HOSPITALITY &mdash;&mdash;&mdash; Core + Fleet + Checklist  (Cert/Compliance yok)
+  |-- ENERGY &mdash;&mdash;&mdash;&mdash;&mdash;&mdash; Core + RH + BOM + Fleet + Cert + Compliance + Checklist
+  |-- FLEET_TRANSPORT &mdash; Core + RH + BOM + Fleet + Cert + Checklist
+  |-- AVIATION &mdash;&mdash;&mdash;&mdash;&mdash; Tum moduller (denizcilik benzeri)
+  |-- HEALTHCARE &mdash;&mdash;&mdash;&mdash; Core + Fleet + Cert + Compliance + Checklist
+  |-- EDUCATION &mdash;&mdash;&mdash;&mdash;&mdash; Core + Fleet + Checklist  (Cert/Compliance yok)
+  |-- RETAIL &mdash;&mdash;&mdash;&mdash;&mdash;&mdash; Core + Fleet + Checklist  (Cert/Compliance yok)
+  |
+  v
+[E-posta Dogrulama] &mdash; 6 haneli kod, 10dk gecerli
+  |
+  |-- Dogru &rarr; [Onboarding Wizard]
+  |-- Yanlis (5x) &rarr; [Hesap Kilidi 15dk]
+  |
+  v
+[Onboarding Wizard]
+  |-- Adim 1: Ilk tesis/arac/bina olustur (terminoloji sektore gore)
+  |-- Adim 2: Ilk ekipman ekle
+  |-- Adim 3: Ilk PM plani olustur (preset sablon)
+  |
+  v
+[Dashboard] &mdash;&mdash; Sektore ozel widget&rsquo;lar
+</div>
+</div>
+
+<div class="cd">
+<h4>8.2 Is Emri (Work Order) Yasam Dongusu</h4>
+<div class="mermaid-box">
+[Tetikleyici]
+  |
+  |-- [Manuel] Admin/Manager WO olusturur
+  |-- [PM] Zamanlanmis bakim otomatik WO olusturur
+  |-- [Sayac] KM/saat esigi otomatik WO olusturur
+  |-- [Talep] Technician onay bekleyen talep olusturur
+  |-- [Misafir/Kiraci] QR/Portal ile talep &rarr; otomatik WO
+  |-- [Webhook] Dis sistem incoming webhook &rarr; otomatik WO
+  |-- [Sertifika] Yaklasan bitis &rarr; yenileme WO (otomatik)
+  |
+  v
+[WO Durumu: OPEN]
+  |
+  v
+[Atama] Manager/Admin teknisyene atar
+  |     (veya: otomatik atama kurali varsa &rarr; en uygun teknisyen)
+  |
+  v
+[WO Durumu: ASSIGNED]
+  |-- SLA timer baslar (response time)
+  |-- Teknisyene bildirim (in-app + e-posta)
+  |
+  v
+[Teknisyen Calismaya Baslar]
+  |-- SLA response time durdurulur
+  |-- SLA resolution time baslar
+  |
+  v
+[WO Durumu: IN_PROGRESS]
+  |
+  |-- Checklist doldur (foto, imza, sayisal okuma)
+  |-- Running hours / KM guncelle
+  |-- Envanter kullanimi bildir
+  |-- Not / foto ekle
+  |
+  v
+[Tamamlama Talebi]
+  |
+  |-- Onay GEREKLI mi? (sektore/WO tipine gore)
+  |   |-- Evet &rarr; [WO Durumu: PENDING_APPROVAL]
+  |   |           Manager onaylar &rarr; COMPLETED
+  |   |           Manager reddeder &rarr; IN_PROGRESS (tekrar calis)
+  |   |
+  |   |-- Hayir &rarr; [WO Durumu: COMPLETED]
+  |
+  v
+[WO Durumu: COMPLETED]
+  |-- SLA resolution time durdurulur
+  |-- Olusturan + Manager&rsquo;a bildirim
+  |-- Audit log kaydedilir
+  |-- Webhook tetiklenir (wo.completed)
+  |
+  v
+[Sonuc]
+  |-- MTBF/MTTR otomatik guncellenir
+  |-- Maliyet hesaplanir (parca + iscilik)
+  |-- Rapor verisine eklenir
+
+--- ISTISNALAR ---
+
+[SLA IHLALI AKISI]
+  SLA %75 &rarr; Uyari bildirimi (teknisyen + manager)
+  SLA %100 &rarr; Eskalasyon (manager + admin)
+  SLA %150 &rarr; Kritik eskalasyon (admin e-posta)
+
+[IPTAL AKISI]
+  Admin/Manager WO iptal eder &rarr; [WO Durumu: CANCELLED]
+  Sebep zorunlu (text alani)
+  Audit log kaydedilir
+</div>
+</div>
+
+<div class="cd">
+<h4>8.3 Bakim Plani (PM) Tetikleme Senaryolari</h4>
+<div class="mermaid-box">
+[PM Plan Olusturma]
+  |
+  |-- Tetik Tipi: ZAMAN BAZLI
+  |   |-- Her X gun (ornek: 30 gunde bir)
+  |   |-- Her X hafta / ay
+  |   |-- Belirli tarihte (ornek: her yilin 1 Mart&rsquo;i)
+  |   |-- BullMQ cron job kontrol eder &rarr; tarih geldi &rarr; WO olustur
+  |
+  |-- Tetik Tipi: SAYAC BAZLI (manuel giris)
+  |   |-- Her X saat (Running Hours esigi)
+  |   |-- Her X km (Mileage esigi)
+  |   |-- Her X cycle (Cycle Count esigi)
+  |   |-- Teknisyen sayac gunceller &rarr; sistem kontrol eder &rarr; esik asildiysa WO olustur
+  |
+  |-- Tetik Tipi: ZAMAN + SAYAC (HANGISI ONCE)
+  |   |-- &ldquo;Her 90 gunde VEYA her 10.000 km&rsquo;de, hangisi once gelirse&rdquo;
+  |   |-- Iki kontrol paralel calisir, ilk ulasan tetikler
+  |
+  v
+[Otomatik WO Olusturma]
+  |-- PM sablonundaki checklist otomatik eklenir
+  |-- Atama kurali varsa otomatik atanir
+  |-- SLA timer baslar
+</div>
+</div>
+
+<div class="cd">
+<h4>8.4 Sektor Degistirme Senaryosu</h4>
+<div class="mermaid-box">
+[Admin &rarr; Settings &rarr; Sektor Degistir]
+  |
+  v
+[Yeni sektor secimi]
+  |
+  v
+[Uyari: &ldquo;Mevcut veriler korunacak. Yeni ozellikler eklenecek.&rdquo;]
+  |
+  v
+[Onay]
+  |
+  v
+[Backend Islemleri]
+  |-- company.sector guncellenir
+  |-- company.features yeni preset&rsquo;ten guncellenir
+  |-- company.terminology yeni preset&rsquo;ten guncellenir
+  |-- Yeni facilityTypes eklenir (mevcut korunur)
+  |-- Yeni maintenanceTypes eklenir (mevcut korunur)
+  |-- Yeni ranks eklenir (mevcut korunur)
+  |-- Yeni checklist sablonlari eklenir
+  |-- SLA defaults guncellenir (mevcut config korunur)
+  |
+  |-- HIC SILINMEZ: WO, envanter, PM, dokuman, kullanici
+  |
+  v
+[Frontend Guncellenir]
+  |-- Sidebar: Yeni moduller gorunur / kapalanlar gizlenir
+  |-- Terminoloji: Tum sayfalar yeni terimlerle render
+  |-- Dashboard: Widget&rsquo;lar guncellenir
+</div>
+</div>
+
+<div class="cd">
+<h4>8.5 Entegrasyon Senaryolari (Webhook/API)</h4>
+<div class="mermaid-box">
+[OUTGOING SENARYOLAR]
+  |
+  |-- Senaryo A: Slack Bildirimi
+  |   WO tamamlandi &rarr; webhook &rarr; Slack kanal mesaji
+  |
+  |-- Senaryo B: ERP Senkron
+  |   Parca kullanildi &rarr; webhook &rarr; ERP stok guncelle
+  |
+  |-- Senaryo C: Raporlama
+  |   Haftalik rapor &rarr; webhook &rarr; BI tool&rsquo;a veri gonder
+
+[INCOMING SENARYOLAR]
+  |
+  |-- Senaryo D: Helpdesk &rarr; WO
+  |   Musteri destek talebi &rarr; incoming webhook &rarr; otomatik WO
+  |
+  |-- Senaryo E: CRM &rarr; WO
+  |   CRM&rsquo;den bakim talebi &rarr; incoming webhook &rarr; otomatik WO
+  |
+  |-- Senaryo F: Gelecek IoT (v2)
+  |   Sensor verisi &rarr; incoming webhook &rarr; sayac guncelle + PM tetikle
+  |   (Bu senaryo SIMDI uygulanmaz, altyapi hazir olacak)
+</div>
+</div>
+
+<div class="cd">
+<h4>8.6 Hata & Kenar Durum Senaryolari</h4>
+<div class="tw"><table>
+<thead><tr><th>#</th><th>Senaryo</th><th>Beklenen Davranis</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>Kullanici kapali feature&rsquo;in URL&rsquo;ine dogrudan gider</td><td>Frontend: redirect to dashboard. Backend: 403 Forbidden.</td></tr>
+<tr><td>2</td><td>Technician baskasinin WO&rsquo;sunu tamamlamaya calisir</td><td>403 + audit log: &ldquo;Yetkisiz erisim denemesi&rdquo;</td></tr>
+<tr><td>3</td><td>Running hours&rsquo;a onceki degerden kucuk girer</td><td>Validation error: &ldquo;Deger onceki okumadan kucuk olamaz&rdquo;</td></tr>
+<tr><td>4</td><td>Son admin kendini silmeye calisir</td><td>400: &ldquo;Son admin silinemez&rdquo;</td></tr>
+<tr><td>5</td><td>Webhook URL private IP (192.168.x.x)</td><td>400: &ldquo;Private IP adresleri kabul edilmez&rdquo; (SSRF onlemi)</td></tr>
+<tr><td>6</td><td>10.000 ekipmanlik tenant rapor export</td><td>BullMQ queue&rsquo;da isle, sonucu e-posta ile gonder (timeout yok)</td></tr>
+<tr><td>7</td><td>Eslenik sayac guncellemesi (iki teknisyen ayni anda)</td><td>Optimistic locking: ilk yazar, ikinci &ldquo;Veri degisti, yenile&rdquo; uyarisi alir</td></tr>
+<tr><td>8</td><td>Sektor degistirme sirasinda aktif WO var</td><td>WO&rsquo;lar korunur. Yeni terminoloji uygulanir. Veri kaybi yok.</td></tr>
+<tr><td>9</td><td>JWT suresi dolan kullanici islem yapar</td><td>401 + frontend otomatik refresh token dener. Basarisizsa login sayfasi.</td></tr>
+<tr><td>10</td><td>Tenant A, Tenant B&rsquo;nin API key&rsquo;ini kullanir</td><td>companyId eslesmez &rarr; 403 Forbidden</td></tr>
+<tr><td>11</td><td>Checklist&rsquo;te zorunlu foto yuklemeden gonderir</td><td>Validation error: &ldquo;Foto alani zorunlu&rdquo;</td></tr>
+<tr><td>12</td><td>SLA suresi dolmus ama hicbir manager yok</td><td>Eskalasyon admin&rsquo;e atlar. Admin de yoksa: sistem log + in-app alert.</td></tr>
+<tr><td>13</td><td>Requester giriş yapmadan talep formu gonderir</td><td>Public form &rarr; reCAPTCHA / honeypot ile bot koruma. Rate limit: 3/saat/IP.</td></tr>
+<tr><td>14</td><td>Buyuk dosya yukleme (100MB PDF)</td><td>Multer limit: 10MB. Asarsa 413 Payload Too Large.</td></tr>
+</tbody>
+</table></div>
+</div>
+
+
+<!-- ==================== TOPLAM ==================== -->
+<h2>9. Toplam Degisiklik Ozeti</h2>
+
+<div class="tw"><table>
+<thead><tr><th>Kategori</th><th>Yeni Dosya</th><th>Degisen Dosya</th><th>Tahmini Satir</th></tr></thead>
+<tbody>
+<tr><td>Prisma Schema + Migration</td><td>1</td><td>1</td><td>+15</td></tr>
+<tr><td>Backend Config (sectorPresets)</td><td>1</td><td>&mdash;</td><td>+600</td></tr>
+<tr><td>Backend Middleware (RBAC, guards)</td><td>2</td><td>3</td><td>+200</td></tr>
+<tr><td>Backend Routes (checklist, sla, webhook, api)</td><td>4</td><td>5</td><td>+600</td></tr>
+<tr><td>Backend Services (report, webhook, email, audit)</td><td>4</td><td>2</td><td>+500</td></tr>
+<tr><td>Backend Jobs (BullMQ: SLA cron, rapor, webhook retry)</td><td>3</td><td>&mdash;</td><td>+200</td></tr>
+<tr><td>Frontend Hooks</td><td>3</td><td>&mdash;</td><td>+150</td></tr>
+<tr><td>Frontend Components (yeni + guncellenen)</td><td>6</td><td>6</td><td>+700</td></tr>
+<tr><td>Frontend Pages</td><td>4</td><td>6</td><td>+500</td></tr>
+<tr><td>i18n (15 sektor * 11 dil + yeni key&rsquo;ler)</td><td>&mdash;</td><td>11</td><td>+400</td></tr>
+<tr><td>Tests (unit + integration + RBAC)</td><td>5</td><td>3</td><td>+500</td></tr>
+<tr style="font-weight:700;color:var(--al)"><td><strong>TOPLAM</strong></td><td><strong>33 yeni</strong></td><td><strong>~37 degisen</strong></td><td><strong>+4.300-4.800 satir</strong></td></tr>
+</tbody>
+</table></div>
+
+<div class="nt">
+<strong>v5 Kilit Farklar (v4&rsquo;e gore):</strong><br>
+&bull; <strong>Default sektor zenginlesti</strong> &mdash; Fleet, RH, BOM, Ranks, SLA artik acik<br>
+&bull; <strong>Ranks + SLA universal</strong> &mdash; tum 15 sektorde acik<br>
+&bull; <strong>RBAC 6 rol</strong> &mdash; SUPER_ADMIN, ADMIN, MANAGER, TECHNICIAN, VIEWER, REQUESTER<br>
+&bull; <strong>Deny-by-default</strong> &mdash; roller arasi guclu blokaj, middleware zinciri<br>
+&bull; <strong>OWASP Top 10</strong> &mdash; her madde icin somut onlem<br>
+&bull; <strong>Bug Check protokolu</strong> &mdash; 8 madde her fazda zorunlu<br>
+&bull; <strong>Ortak ozellikler</strong> &mdash; e-posta, bildirim, QR, export, audit &mdash; tum sektorler<br>
+&bull; <strong>Senaryo haritasi</strong> &mdash; kullanici lifecycle, WO lifecycle, PM tetikleme, entegrasyon, hata durumlari<br>
+&bull; <strong>AI askiya alindi</strong> &mdash; plan ve entegrasyon yolu dokumante edildi<br>
+&bull; <strong>Teknoloji secimi</strong> &mdash; her katman icin yazilim ve kutuphane belirlendi<br>
+&bull; HW bagimliligi SIFIR &mdash; denizcilik %100 korunuyor &mdash; 0 regression
+</div>
+
+<div class="footer">
+  Neryth Multi-Sector Plan v5 &mdash; Complete Software Architecture &mdash; Nisan 2026<br>
+  15 sektor &bull; 8 faz &bull; 6 RBAC rol &bull; OWASP Top 10 &bull; ~70 dosya &bull; ~4.500 satir &bull; 0 HW &bull; AI: askida
+</div>
+
+</body>
+</html>
