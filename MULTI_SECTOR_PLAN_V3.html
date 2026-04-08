@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neryth Multi-Sector Plan v3 — Production Ready</title>
+<style>
+  :root{--n:#0a1628;--n2:#132040;--n3:#1a2d55;--a:#3b82f6;--al:#60a5fa;--g:#22c55e;--r:#ef4444;--o:#f59e0b;--p:#a78bfa;--t:#e2e8f0;--td:#94a3b8;--b:rgba(255,255,255,0.08);--gl:rgba(255,255,255,0.04)}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--n);color:var(--t);padding:1.5rem;line-height:1.65;max-width:1400px;margin:0 auto}
+  .hd{text-align:center;margin-bottom:2.5rem}
+  .hd h1{font-size:2rem;font-weight:700;background:linear-gradient(135deg,var(--al),var(--p));-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:.3rem}
+  .hd p{color:var(--td);font-size:.9rem}
+  h2{font-size:1.3rem;color:var(--al);margin:2.5rem 0 .8rem;padding-bottom:.4rem;border-bottom:1px solid var(--b)}
+  h3{font-size:1.05rem;color:var(--p);margin:1.3rem 0 .6rem}
+  h4{font-size:.95rem;color:var(--t);margin:1rem 0 .5rem}
+  p{margin-bottom:.6rem;color:var(--td);font-size:.9rem}
+  .tw{overflow-x:auto;border-radius:10px;border:1px solid var(--b);margin-bottom:1.25rem}
+  table{width:100%;border-collapse:collapse;font-size:.82rem}
+  thead th{background:var(--n2);padding:.6rem .7rem;text-align:left;font-weight:600;border-bottom:2px solid var(--a);white-space:nowrap;position:sticky;top:0}
+  tbody td{padding:.5rem .7rem;border-bottom:1px solid var(--b);vertical-align:top}
+  tbody tr:hover{background:rgba(59,130,246,.04)}
+  tbody tr:last-child td{border-bottom:none}
+  .ck{color:var(--g);font-weight:700}.cx{color:var(--r);font-weight:700}.cp{color:var(--o);font-weight:700}
+  .bd{display:inline-block;font-size:.68rem;padding:.12rem .45rem;border-radius:16px;font-weight:600;white-space:nowrap}
+  .bd-def{background:rgba(148,163,184,.15);color:#94a3b8}
+  .bd-mar{background:rgba(14,165,233,.15);color:#38bdf8}
+  .bd-mfg{background:rgba(245,158,11,.15);color:#f59e0b}
+  .bd-fb{background:rgba(34,197,94,.15);color:#22c55e}
+  .bd-chem{background:rgba(168,85,247,.15);color:#c084fc}
+  .bd-prop{background:rgba(99,102,241,.15);color:#818cf8}
+  .bd-hc{background:rgba(244,63,94,.15);color:#fb7185}
+  .bd-en{background:rgba(251,146,60,.15);color:#fb923c}
+  .bd-avi{background:rgba(96,165,250,.15);color:#60a5fa}
+  .bd-flt{background:rgba(34,211,238,.15);color:#22d3ee}
+  .bd-min{background:rgba(217,119,6,.15);color:#d97706}
+  .bd-hos{background:rgba(236,72,153,.15);color:#ec4899}
+  .bd-agr{background:rgba(132,204,22,.15);color:#84cc16}
+  .bd-ret{background:rgba(167,139,250,.15);color:#a78bfa}
+  .bd-edu{background:rgba(45,212,191,.15);color:#2dd4bf}
+  .bd-oil{background:rgba(220,38,38,.15);color:#dc2626}
+  .bd-auto{background:rgba(234,179,8,.15);color:#eab308}
+  .cd{background:var(--gl);border:1px solid var(--b);border-radius:10px;padding:1.25rem;margin-bottom:1rem;backdrop-filter:blur(12px)}
+  .cg{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.8rem;margin-bottom:1.25rem}
+  .st{text-align:center}.st .nm{font-size:1.8rem;font-weight:700}.st .lb{color:var(--td);font-size:.78rem;margin-top:.15rem}
+  .nt{background:rgba(59,130,246,.08);border-left:3px solid var(--a);padding:.8rem 1rem;border-radius:0 8px 8px 0;margin:1rem 0;font-size:.85rem;color:var(--td)}
+  .nt strong{color:var(--t)}
+  .wn{background:rgba(245,158,11,.08);border-left:3px solid var(--o);padding:.8rem 1rem;border-radius:0 8px 8px 0;margin:1rem 0;font-size:.85rem;color:var(--td)}
+  .wn strong{color:var(--t)}
+  .er{background:rgba(239,68,68,.08);border-left:3px solid var(--r);padding:.8rem 1rem;border-radius:0 8px 8px 0;margin:1rem 0;font-size:.85rem;color:var(--td)}
+  .ph{display:flex;align-items:center;gap:.6rem;margin:1.8rem 0 .8rem}
+  .pn{background:linear-gradient(135deg,var(--a),var(--p));color:#fff;width:2rem;height:2rem;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.85rem;flex-shrink:0}
+  .pt{font-size:1.1rem;font-weight:600;color:var(--t)}
+  code{background:rgba(255,255,255,.06);padding:.1rem .35rem;border-radius:4px;font-size:.8rem;font-family:'Fira Code',monospace;color:var(--al)}
+  pre{background:var(--n2);border:1px solid var(--b);border-radius:8px;padding:.8rem;overflow-x:auto;font-size:.78rem;line-height:1.5;margin:.6rem 0;color:var(--t)}
+  .sc{border:1px solid var(--b);border-radius:10px;padding:1rem 1.25rem;background:var(--gl);margin-bottom:.8rem}
+  .sc h4{display:flex;align-items:center;gap:.5rem;margin:0 0 .4rem}
+  .si{font-size:1.2rem}
+  .sf{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.4rem}
+  .ft{font-size:.68rem;padding:.15rem .45rem;border-radius:4px;background:rgba(255,255,255,.05);color:var(--td)}
+  .chk{margin:.5rem 0 .5rem 1.2rem;font-size:.85rem;color:var(--td);list-style:none}
+  .chk li{padding:.2rem 0}.chk li::before{content:"☐ ";color:var(--al)}
+  .chk li.done::before{content:"☑ ";color:var(--g)}
+  .catrow td{background:var(--n2);font-weight:700;font-size:.88rem;color:var(--al);padding:.5rem .7rem}
+  .footer{text-align:center;color:var(--td);font-size:.75rem;margin-top:2.5rem;padding-top:.8rem;border-top:1px solid var(--b)}
+  .cols2{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+  @media(max-width:768px){.cols2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<div class="hd">
+  <h1>Neryth Multi-Sector Transformation Plan v3</h1>
+  <p>Production-Ready &bull; 16 Sektör + Default &bull; MaintainX-Level Kapsam &bull; E2E Implementation Guide</p>
+</div>
+
+<!-- ==================== SECTOR MAP ==================== -->
+<h2>1. Sektör Haritası — MaintainX+ Kapsam</h2>
+
+<div class="nt"><strong>Kaynak:</strong> MaintainX (18 sektör), UpKeep (12 sektör), Limble, Fiix, eMaint, Atlas CMMS (open source) analiz edildi. Neryth'in mevcut modülleriyle en iyi eşleşen ve pazar büyüklüğü en yüksek sektörler seçildi.</div>
+
+<div class="tw">
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Sektör</th>
+  <th>Key</th>
+  <th>Kaynak</th>
+  <th>Pazar Payı / Büyüme</th>
+  <th>Mevcut Modül Uyumu</th>
+</tr>
+</thead>
+<tbody>
+<tr class="catrow"><td colspan="6">TEMEL</td></tr>
+<tr><td>0</td><td><span class="bd bd-def">🔧 Genel Bakım (DEFAULT)</span></td><td><code>default</code></td><td>Tüm CMMS</td><td>Giriş noktası</td><td>Core modüller yeterli</td></tr>
+
+<tr class="catrow"><td colspan="6">ÜRETİM & SANAYİ</td></tr>
+<tr><td>1</td><td><span class="bd bd-mfg">🏭 Genel Üretim</span></td><td><code>manufacturing</code></td><td>MaintainX, UpKeep</td><td>%30+ CMMS pazarı</td><td>RunningHours, BOM, Fleet uyumlu</td></tr>
+<tr><td>2</td><td><span class="bd bd-fb">🍔 Gıda & İçecek</span></td><td><code>food_beverage</code></td><td>MaintainX</td><td>HACCP/GMP zorunluluğu</td><td>Compliance + Certificate uyumlu</td></tr>
+<tr><td>3</td><td><span class="bd bd-chem">🧪 Kimya & Plastik</span></td><td><code>chemicals</code></td><td>MaintainX</td><td>Yüksek regülasyon</td><td>Compliance + Certificate uyumlu</td></tr>
+<tr><td>4</td><td><span class="bd bd-auto">🚗 Otomotiv</span></td><td><code>automotive</code></td><td>MaintainX</td><td>Büyük pazar</td><td>RunningHours, BOM, Fleet uyumlu</td></tr>
+
+<tr class="catrow"><td colspan="6">TESİS & GAYRİMENKUL</td></tr>
+<tr><td>5</td><td><span class="bd bd-prop">🏢 Tesis Yönetimi</span></td><td><code>facility_mgmt</code></td><td>MaintainX, UpKeep</td><td>Geniş pazar</td><td>Core + Fleet yeterli</td></tr>
+<tr><td>6</td><td><span class="bd bd-prop">🏘️ Gayrimenkul</span></td><td><code>property_mgmt</code></td><td>MaintainX</td><td>Kiracı talepleri</td><td>WO + Fleet uyumlu</td></tr>
+<tr><td>7</td><td><span class="bd bd-hos">🏨 Otelcilik & Konaklama</span></td><td><code>hospitality</code></td><td>MaintainX, UpKeep</td><td>Misafir deneyimi kritik</td><td>WO + Fleet uyumlu</td></tr>
+
+<tr class="catrow"><td colspan="6">ENERJİ & DOĞAL KAYNAKLAR</td></tr>
+<tr><td>8</td><td><span class="bd bd-en">⚡ Enerji & Altyapı</span></td><td><code>energy</code></td><td>UpKeep, Fiix</td><td>%15 CMMS pazarı</td><td>RunningHours, Certificate, Compliance tam uyumlu</td></tr>
+<tr><td>9</td><td><span class="bd bd-oil">🛢️ Petrol & Gaz</span></td><td><code>oil_gas</code></td><td>MaintainX</td><td>GCC bölgesinde patlama</td><td>RunningHours, Compliance, Certificate uyumlu</td></tr>
+<tr><td>10</td><td><span class="bd bd-min">⛏️ Madencilik</span></td><td><code>mining</code></td><td>MaintainX, Limble</td><td>Zorlu ortam bakımı</td><td>RunningHours, Certificate, Compliance uyumlu</td></tr>
+
+<tr class="catrow"><td colspan="6">ULAŞIM & LOJİSTİK</td></tr>
+<tr><td>11</td><td><span class="bd bd-flt">🚛 Filo & Ulaşım</span></td><td><code>fleet_transport</code></td><td>MaintainX</td><td>km/mil takibi</td><td>RunningHours (km adapte), Fleet, Certificate uyumlu</td></tr>
+<tr><td>12</td><td><span class="bd bd-avi">✈️ Havacılık</span></td><td><code>aviation</code></td><td>Özel CMMS'ler</td><td>Yüksek regülasyon</td><td>Tüm modüller uyumlu (denizcilikle çok benzer)</td></tr>
+
+<tr class="catrow"><td colspan="6">HİZMET SEKTÖRLERİ</td></tr>
+<tr><td>13</td><td><span class="bd bd-hc">🏥 Sağlık</span></td><td><code>healthcare</code></td><td>UpKeep, Fiix</td><td>%12+ CAGR en hızlı büyüyen</td><td>Certificate (kalibrasyon), Compliance (JCI/OSHA) uyumlu</td></tr>
+<tr><td>14</td><td><span class="bd bd-edu">🎓 Eğitim</span></td><td><code>education</code></td><td>MaintainX, UpKeep</td><td>Kampüs bakımı</td><td>Core + Fleet yeterli</td></tr>
+<tr><td>15</td><td><span class="bd bd-ret">🛒 Perakende & Dağıtım</span></td><td><code>retail</code></td><td>MaintainX</td><td>Mağaza/depo bakımı</td><td>Core + Fleet yeterli</td></tr>
+
+<tr class="catrow"><td colspan="6">MEVCUT</td></tr>
+<tr><td>16</td><td><span class="bd bd-mar">🚢 Denizcilik</span></td><td><code>maritime</code></td><td>Neryth (mevcut)</td><td>Niş — tam hazır</td><td class="ck">✓ Tüm modüller aktif, değişiklik yok</td></tr>
+
+<tr class="catrow"><td colspan="6">GELECEK (v2 ile eklenebilir)</td></tr>
+<tr><td>—</td><td>🌾 Tarım & Çiftlik</td><td><code>agriculture</code></td><td>MaintainX, UpKeep</td><td>v2</td><td>RunningHours, Fleet uyumlu</td></tr>
+<tr><td>—</td><td>⛪ STK & Kamu</td><td><code>government</code></td><td>UpKeep</td><td>v2</td><td>Core yeterli</td></tr>
+<tr><td>—</td><td>🍽️ Restoran</td><td><code>restaurant</code></td><td>MaintainX</td><td>v2</td><td>F&B ile benzer</td></tr>
+</tbody>
+</table>
+</div>
+
+
+<!-- ==================== DETAYLI SEKTÖR KARTLARI ==================== -->
+<h2>2. Sektör Detayları — Her Biri Denizcilik Kadar Ayrıntılı</h2>
+
+<!-- DEFAULT -->
+<div class="sc">
+<h4><span class="si">🔧</span> Genel Bakım <span class="bd bd-def">DEFAULT</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Facility" / <code>system</code>: "System" / <code>part</code>: "Equipment"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Building, Workshop, Warehouse, Office, Site, Other</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, Emergency, Inspection</td></tr>
+<tr><td><strong>Rank / Pozisyon</strong></td><td>— (Sadece RBAC roller: Admin, Manager, Technician, Viewer)</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Work Orders, Maintenance, Inventory, Documents, Personnel, Suppliers, QR Code</td></tr>
+<tr><td><strong>Kapalı Modüller</strong></td><td>Certificate, Survey, Fleet/Sites, Compliance, Ranks, Running Hours, BOM</td></tr>
+<tr><td><strong>Sertifika Tipleri</strong></td><td>—</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>—</td></tr>
+<tr><td><strong>Running Hours Label</strong></td><td>—</td></tr>
+<tr><td><strong>Health Score Faktörleri</strong></td><td>Overdue maintenance (+5), Overdue WO (+3)</td></tr>
+</table></div>
+</div>
+
+<!-- MARITIME -->
+<div class="sc">
+<h4><span class="si">🚢</span> Denizcilik <span class="bd bd-mar">MARITIME</span> — <em>Mevcut, değişiklik yok</em></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Vessel" / <code>system</code>: "System" / <code>part</code>: "Equipment"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Vessel, Tanker, Bulk Carrier, Container Ship, Yacht, Offshore Platform, Workshop</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Periodic, Corrective, Overhaul, Emergency Repair, Inspection</td></tr>
+<tr><td><strong>Rank / Pozisyon</strong></td><td>Captain, Chief Engineer, 2nd Engineer, 3rd Engineer, ETO, Bosun, AB Seaman</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>TÜMÜ — Certificate, Survey, Fleet, Compliance, Ranks, Running Hours, BOM + Core</td></tr>
+<tr><td><strong>Sertifika Tipleri</strong></td><td>Statutory, Class, Flag State, P&I Club</td></tr>
+<tr><td><strong>Survey Tipleri</strong></td><td>Annual, Intermediate, Special, Tail Shaft, Boiler, Safety Equipment, Load Line, IOPP, ISPP, IAPP + diğerleri</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>ISM Code, SOLAS, MARPOL, MLC 2006</td></tr>
+<tr><td><strong>Klas Kuruluşları</strong></td><td>DNV, Lloyd's Register, Bureau Veritas, ABS, ClassNK, CCS, RINA, KR, IRS, Turkish Lloyd</td></tr>
+<tr><td><strong>Running Hours Label</strong></td><td>"Running Hours"</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired cert (+10), Expiring cert (+2), Overdue survey (+8)</td></tr>
+</table></div>
+</div>
+
+<!-- MANUFACTURING -->
+<div class="sc">
+<h4><span class="si">🏭</span> Genel Üretim <span class="bd bd-mfg">MANUFACTURING</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Plant" / <code>system</code>: "Production Line" / <code>part</code>: "Machine"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Factory, Assembly Plant, Warehouse, Clean Room, CNC Center, Testing Lab</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, Overhaul, Emergency, Predictive, Inspection</td></tr>
+<tr><td><strong>Rank / Pozisyon</strong></td><td>—</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Core + Running Hours (makine saati), BOM (parça listesi), Fleet/Sites (çoklu fabrika)</td></tr>
+<tr><td><strong>Kapalı Modüller</strong></td><td>Certificate, Survey, Compliance, Ranks</td></tr>
+<tr><td><strong>Running Hours Label</strong></td><td>"Machine Hours"</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Overdue WO (+3), High running hours (+2)</td></tr>
+<tr><td><strong>Özel KPI</strong></td><td>MTBF (Mean Time Between Failures), MTTR, Planned vs Unplanned ratio, OEE readiness</td></tr>
+</table></div>
+</div>
+
+<!-- FOOD & BEVERAGE -->
+<div class="sc">
+<h4><span class="si">🍔</span> Gıda & İçecek <span class="bd bd-fb">FOOD_BEVERAGE</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Plant" / <code>system</code>: "Processing Line" / <code>part</code>: "Equipment"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Food Processing Plant, Bottling Facility, Cold Storage, Bakery, Dairy Plant, Packaging</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, Sanitation, CIP Cycle, Calibration, Emergency</td></tr>
+<tr><td><strong>Rank / Pozisyon</strong></td><td>—</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Core + Certificate (kalibrasyon), Compliance (HACCP/GMP), Running Hours, BOM, Sites</td></tr>
+<tr><td><strong>Sertifika Tipleri</strong></td><td>Equipment Calibration, Food Safety Cert, Hygiene Cert, Temperature Monitoring</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>HACCP, FSMA, FDA GMP (21 CFR Part 110), SQF, BRC, ISO 22000</td></tr>
+<tr><td><strong>Running Hours Label</strong></td><td>"Operating Hours"</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired calibration (+10), Overdue sanitation (+8), Overdue WO (+3)</td></tr>
+<tr><td><strong>Özel</strong></td><td>Sanitation PM checklist, CIP doğrulama, sıcaklık kaydı, CCP (Critical Control Point) takibi</td></tr>
+</table></div>
+</div>
+
+<!-- CHEMICALS -->
+<div class="sc">
+<h4><span class="si">🧪</span> Kimya & Plastik <span class="bd bd-chem">CHEMICALS</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Plant" / <code>system</code>: "Process Unit" / <code>part</code>: "Reactor / Equipment"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Chemical Plant, Refinery Unit, Storage Tank Farm, Laboratory, Mixing Station</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, Shutdown, Turnaround, Inspection, Emergency</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Core + Certificate (PSV/PRV kalibrasyon), Compliance (OSHA PSM), Running Hours, BOM, Sites</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>OSHA PSM (29 CFR 1910.119), EPA RMP, REACH, ISO 14001, ATEX</td></tr>
+<tr><td><strong>Running Hours Label</strong></td><td>"Operating Hours"</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired cert (+10), Overdue inspection (+8), Overdue WO (+3)</td></tr>
+</table></div>
+</div>
+
+<!-- AUTOMOTIVE -->
+<div class="sc">
+<h4><span class="si">🚗</span> Otomotiv <span class="bd bd-auto">AUTOMOTIVE</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Plant" / <code>system</code>: "Assembly Line" / <code>part</code>: "Station / Robot"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Assembly Plant, Paint Shop, Body Shop, Stamping Plant, Engine Plant, Test Track</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, TPM, Changeover, Emergency, Predictive</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Core + Running Hours (robot cycle), BOM, Sites, Certificate (ISO/IATF)</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>IATF 16949, ISO 9001, ISO 14001, OSHA</td></tr>
+<tr><td><strong>Running Hours Label</strong></td><td>"Cycle Count / Hours"</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Overdue WO (+3), High cycle count (+2)</td></tr>
+</table></div>
+</div>
+
+<!-- FACILITY MANAGEMENT -->
+<div class="sc">
+<h4><span class="si">🏢</span> Tesis Yönetimi <span class="bd bd-prop">FACILITY_MGMT</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Building" / <code>system</code>: "Floor / Zone" / <code>part</code>: "Unit / Room"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Office Building, Shopping Mall, Data Center, Convention Center, Parking Garage</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, Emergency, Janitorial, Landscaping, Inspection</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Core + Sites (çoklu bina)</td></tr>
+<tr><td><strong>Kapalı Modüller</strong></td><td>Certificate, Survey, Compliance, Ranks, Running Hours, BOM</td></tr>
+<tr><td><strong>Running Hours Label</strong></td><td>—</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Overdue WO (+3)</td></tr>
+</table></div>
+</div>
+
+<!-- PROPERTY MANAGEMENT -->
+<div class="sc">
+<h4><span class="si">🏘️</span> Gayrimenkul <span class="bd bd-prop">PROPERTY_MGMT</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Property" / <code>system</code>: "Unit / Floor" / <code>part</code>: "Room / Space"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Residential Complex, Commercial Property, Mixed-Use, Student Housing, Senior Living</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, Emergency, Tenant Request, Make-Ready, Inspection</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Core + Sites (çoklu mülk)</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Overdue WO (+3), Open tenant requests (+2)</td></tr>
+</table></div>
+</div>
+
+<!-- HOSPITALITY -->
+<div class="sc">
+<h4><span class="si">🏨</span> Otelcilik & Konaklama <span class="bd bd-hos">HOSPITALITY</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Property" / <code>system</code>: "Department / Floor" / <code>part</code>: "Room / Area"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Hotel, Resort, Motel, Hostel, Casino, Spa, Convention Hotel</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, Guest Request, Housekeeping, Emergency, Inspection</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Core + Sites (çoklu otel)</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Overdue WO (+3), Open guest requests (+4)</td></tr>
+<tr><td><strong>Özel</strong></td><td>Guest Request → WO dönüşümü (misafir talebinin otomatik iş emrine çevrilmesi)</td></tr>
+</table></div>
+</div>
+
+<!-- ENERGY -->
+<div class="sc">
+<h4><span class="si">⚡</span> Enerji & Altyapı <span class="bd bd-en">ENERGY</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Station / Plant" / <code>system</code>: "Unit / Turbine" / <code>part</code>: "Component"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Power Plant, Wind Farm, Solar Farm, Substation, Hydroelectric, Water Treatment, Grid Station</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, Predictive, Overhaul, Emergency, Shutdown</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Core + Running Hours, Certificate (lisans), Compliance (ISO 14001/50001), Sites, BOM</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>ISO 14001, ISO 50001, NERC CIP, EPA, Local Energy Regulations</td></tr>
+<tr><td><strong>Running Hours Label</strong></td><td>"Generation Hours"</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired license (+10), Overdue inspection (+8), High hours (+2)</td></tr>
+</table></div>
+</div>
+
+<!-- OIL & GAS -->
+<div class="sc">
+<h4><span class="si">🛢️</span> Petrol & Gaz <span class="bd bd-oil">OIL_GAS</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Site / Platform" / <code>system</code>: "Process Unit" / <code>part</code>: "Equipment"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Wellsite, Pump Station, Pipeline Section, Compressor Station, Tank Battery, Refinery Unit</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, Turnaround, Pipeline Inspection, Well Inspection, Emergency</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Core + Running Hours, Certificate (PSV kalibrasyon), Compliance (OSHA/EPA), Survey (inspection), Sites, BOM</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>OSHA PSM, EPA, API Standards, PHMSA (pipeline), State Well Regulations</td></tr>
+<tr><td><strong>Survey Tipleri</strong></td><td>Pipeline Integrity, Well Inspection, PSV Testing, Tank Inspection, Corrosion Survey</td></tr>
+<tr><td><strong>Running Hours Label</strong></td><td>"Operating Hours / Pump Hours"</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired cert (+10), Overdue inspection (+8), Overdue survey (+8)</td></tr>
+</table></div>
+</div>
+
+<!-- MINING -->
+<div class="sc">
+<h4><span class="si">⛏️</span> Madencilik <span class="bd bd-min">MINING</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Mine Site" / <code>system</code>: "Processing Unit" / <code>part</code>: "Heavy Equipment"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Open Pit Mine, Underground Mine, Processing Plant, Quarry, Tailings Facility, Equipment Yard</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, Overhaul, Shutdown, Safety Inspection, Emergency</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Core + Running Hours, Certificate (ISG), Compliance (MSHA/ISG), Sites, BOM</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>MSHA (30 CFR), ISO 45001, Local Mining Regulations, Environmental Permits</td></tr>
+<tr><td><strong>Running Hours Label</strong></td><td>"Equipment Hours"</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired cert (+10), Overdue safety inspection (+8), High hours (+2)</td></tr>
+</table></div>
+</div>
+
+<!-- FLEET -->
+<div class="sc">
+<h4><span class="si">🚛</span> Filo & Ulaşım <span class="bd bd-flt">FLEET_TRANSPORT</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Vehicle" / <code>system</code>: "System" / <code>part</code>: "Part"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Truck, Bus, Van, Heavy Equipment, Construction Machine, Service Vehicle, Trailer</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, Tire Service, Oil Change, Inspection, Emergency</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Core + Running Hours (km/mil), Fleet, Certificate (muayene/sigorta), BOM</td></tr>
+<tr><td><strong>Sertifika Tipleri</strong></td><td>Vehicle Inspection, Insurance, Emission Test, Driver License, Route Permit</td></tr>
+<tr><td><strong>Running Hours Label</strong></td><td>"Mileage (km)" veya "Mileage (mi)"</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired inspection (+10), High mileage (+2), Overdue WO (+3)</td></tr>
+</table></div>
+</div>
+
+<!-- AVIATION -->
+<div class="sc">
+<h4><span class="si">✈️</span> Havacılık <span class="bd bd-avi">AVIATION</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Aircraft" / <code>system</code>: "ATA Chapter" / <code>part</code>: "Component / LRU"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Fixed-Wing Aircraft, Helicopter, MRO Hangar, Engine Shop, Component Shop, Ground Equipment</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Line Maintenance (A Check), Heavy Maintenance (C/D Check), Component Overhaul, Engine Overhaul, Emergency, AD Compliance</td></tr>
+<tr><td><strong>Rank / Pozisyon</strong></td><td>Chief Inspector, Licensed Engineer (B1/B2), Mechanic, Quality Manager</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>TÜMÜ — Certificate, Survey, Fleet, Compliance, Ranks, Running Hours, BOM (denizcilikle aynı)</td></tr>
+<tr><td><strong>Sertifika Tipleri</strong></td><td>Airworthiness Certificate, AOC, Type Certificate, Component Release (EASA Form 1 / FAA 8130)</td></tr>
+<tr><td><strong>Survey Tipleri</strong></td><td>A Check, B Check, C Check, D Check, Engine Borescope, NDT Inspection, Corrosion Survey</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>EASA Part-145, FAA Part 145, SHGM SHT-145, ICAO Annex 6, AD/SB Tracking</td></tr>
+<tr><td><strong>Running Hours Label</strong></td><td>"Flight Hours / Cycles"</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired cert (+10), Overdue AD (+15!), Overdue inspection (+8), High cycles (+2)</td></tr>
+</table></div>
+</div>
+
+<!-- HEALTHCARE -->
+<div class="sc">
+<h4><span class="si">🏥</span> Sağlık <span class="bd bd-hc">HEALTHCARE</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Hospital / Clinic" / <code>system</code>: "Department" / <code>part</code>: "Medical Device"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Hospital, Clinic, Imaging Center, Laboratory, Pharmacy, Surgical Center, Rehabilitation</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, Calibration, Safety Testing, Emergency, Biomedical Inspection</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Core + Certificate (kalibrasyon/güvenlik), Compliance (JCI/OSHA), Sites (çoklu hastane)</td></tr>
+<tr><td><strong>Sertifika Tipleri</strong></td><td>Device Calibration, Safety Certification, Biomedical Inspection, Electrical Safety Test</td></tr>
+<tr><td><strong>Compliance Presets</strong></td><td>Joint Commission (JCAHO), OSHA Healthcare, FDA 21 CFR Part 11, NFPA 99, ISO 13485</td></tr>
+<tr><td><strong>Running Hours Label</strong></td><td>— (genellikle kullanılmaz)</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Expired calibration (+10), Overdue safety test (+8), Life-support device alert (+15!)</td></tr>
+<tr><td><strong>Özel</strong></td><td>Life-support device escalation (24h→supervisor, 48h→director, 72h→VP, 7d→remove from service)</td></tr>
+</table></div>
+</div>
+
+<!-- EDUCATION -->
+<div class="sc">
+<h4><span class="si">🎓</span> Eğitim <span class="bd bd-edu">EDUCATION</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Campus / Building" / <code>system</code>: "Floor / Wing" / <code>part</code>: "Room / Lab"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>University Campus, School Building, Dormitory, Sports Facility, Laboratory, Library</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, Emergency, Seasonal, Grounds, Inspection</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Core + Sites (çoklu bina)</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Overdue WO (+3)</td></tr>
+</table></div>
+</div>
+
+<!-- RETAIL -->
+<div class="sc">
+<h4><span class="si">🛒</span> Perakende & Dağıtım <span class="bd bd-ret">RETAIL</span></h4>
+<div class="tw"><table>
+<tr><td width="25%"><strong>Terminology</strong></td><td><code>facility</code>: "Store / Warehouse" / <code>system</code>: "Section / Zone" / <code>part</code>: "Equipment / Fixture"</td></tr>
+<tr><td><strong>Tesis Tipleri</strong></td><td>Retail Store, Distribution Center, Fulfillment Center, Regional Warehouse, Cold Chain Hub</td></tr>
+<tr><td><strong>Bakım Tipleri</strong></td><td>Preventive, Corrective, Emergency, Refrigeration, HVAC, Inspection</td></tr>
+<tr><td><strong>Açık Modüller</strong></td><td>Core + Sites (çoklu mağaza/depo)</td></tr>
+<tr><td><strong>Health Score</strong></td><td>Overdue maint (+5), Overdue WO (+3)</td></tr>
+</table></div>
+</div>
+
+
+<!-- ==================== FEATURE MATRIX ==================== -->
+<h2>3. Master Feature Matrix</h2>
+
+<div class="tw">
+<table>
+<thead>
+<tr>
+  <th>Modül</th>
+  <th>Feature Key</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">DEFAULT</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">MARITIME</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">MANUFACTURING</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">FOOD & BEV</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">CHEMICALS</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">AUTOMOTIVE</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">FACILITY</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">PROPERTY</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">HOSPITALITY</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">ENERGY</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">OIL & GAS</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">MINING</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">FLEET</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">AVIATION</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">HEALTHCARE</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">EDUCATION</th>
+  <th style="font-size:.65rem;writing-mode:vertical-lr">RETAIL</th>
+</tr>
+</thead>
+<tbody>
+<tr><td>Work Orders</td><td><code>core</code></td>  <td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td></tr>
+<tr><td>Maintenance</td><td><code>core</code></td>   <td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td></tr>
+<tr><td>Inventory</td><td><code>core</code></td>     <td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td></tr>
+<tr><td>Documents</td><td><code>core</code></td>     <td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td></tr>
+<tr><td>Personnel</td><td><code>core</code></td>     <td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td></tr>
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Certificates</strong></td><td><code>certificates</code></td>
+  <td class="cx">✗</td><td class="ck">✓</td><td class="cx">✗</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="cx">✗</td><td class="cx">✗</td></tr>
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Surveys</strong></td><td><code>surveys</code></td>
+  <td class="cx">✗</td><td class="ck">✓</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="ck">✓</td><td class="cx">✗</td><td class="cx">✗</td><td class="ck">✓</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td></tr>
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Fleet / Sites</strong></td><td><code>fleet</code></td>
+  <td class="cx">✗</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td></tr>
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Compliance</strong></td><td><code>compliance</code></td>
+  <td class="cx">✗</td><td class="ck">✓</td><td class="cx">✗</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="cx">✗</td><td class="ck">✓</td><td class="ck">✓</td><td class="cx">✗</td><td class="cx">✗</td></tr>
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Ranks</strong></td><td><code>ranks</code></td>
+  <td class="cx">✗</td><td class="ck">✓</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="ck">✓</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td></tr>
+<tr style="background:rgba(59,130,246,.03)"><td><strong>Running Hours</strong></td><td><code>runningHours</code></td>
+  <td class="cx">✗</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td></tr>
+<tr style="background:rgba(59,130,246,.03)"><td><strong>BOM</strong></td><td><code>bom</code></td>
+  <td class="cx">✗</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="ck">✓</td><td class="cx">✗</td><td class="cx">✗</td><td class="cx">✗</td></tr>
+</tbody>
+</table>
+</div>
+
+
+<!-- ==================== IMPLEMENTATION PLAN ==================== -->
+<h2>4. E2E Implementation Plan</h2>
+
+<div class="wn"><strong>Temel Prensip:</strong> Denizcilik koduna DOKUNULMAZ. Mevcut <code>company.features</code> JSON + <code>company.terminology</code> JSON altyapısı zaten var ve çalışıyor. Yapılacak olan: (1) <code>sector</code> alanı ekle, (2) preset config oluştur, (3) frontend'de feature-gating ekle, (4) kayıt akışına sektör seçimi koy.</div>
+
+<!-- PHASE 1 -->
+<div class="ph"><div class="pn">1</div><div class="pt">Schema + Sector Config (Backend Foundation)</div></div>
+<div class="cd">
+
+<h4>1.1 Prisma Schema — Company'ye <code>sector</code> alanı</h4>
+<pre>
+// prisma/schema.prisma — Company modeli
+model Company {
+  // ... mevcut alanlar ...
+  sector    String  @default("maritime")  // ← TEK EKLENTİ
+}
+</pre>
+<p>Migration: <code>npx prisma migrate dev --name add-company-sector</code></p>
+<p>Mevcut şirketler otomatik "maritime" olarak set edilir (backward-compatible).</p>
+
+<h4>1.2 Sector Presets Config — YENİ DOSYA</h4>
+<pre>
+// backend/src/config/sectorPresets.ts — ~400 satır
+// Her sektör için: label, icon, terminology, features, facilityTypes,
+// maintenanceTypes, ranks, certificateTypes, compliancePresets,
+// surveyTypes, runningHoursLabel, healthScoreWeights
+</pre>
+
+<h4>1.3 checkFeature Middleware Güncellemesi</h4>
+<p>Mevcut <code>planLimits.ts</code> zaten <code>checkFeature(feature)</code> middleware'ine sahip. Değişiklik: <code>canUseFeature</code> metodunda company.features JSON'ı kontrol ediliyor — bu zaten sektör preset'inden doldurulmuş olacak, dolayısıyla middleware'de değişiklik gerekmiyor.</p>
+
+<h4>1.4 seedCompanyDefaults Güncellemesi</h4>
+<p>Mevcut <code>registration.ts</code>'de hardcoded denizcilik seed'leri var. Bunlar <code>SECTOR_PRESETS[sector]</code>'den gelecek şekilde parametrize edilecek.</p>
+
+<h4>Checklist:</h4>
+<ul class="chk">
+  <li>schema.prisma → Company.sector alanı eklendi</li>
+  <li>Migration başarıyla çalıştı, mevcut veriler "maritime" olarak set edildi</li>
+  <li>sectorPresets.ts dosyası 17 sektör tanımı ile oluşturuldu</li>
+  <li>Her sektör preset'i: label, icon, terminology, features, facilityTypes, maintenanceTypes, ranks, certificateTypes, compliancePresets, surveyTypes, runningHoursLabel, healthScoreWeights içeriyor</li>
+  <li>TypeScript tipleri tanımlı: SectorKey, SectorPreset interface</li>
+  <li>Backend build hatasız: <code>cd backend && npx tsc --noEmit</code></li>
+</ul>
+</div>
+
+<!-- PHASE 2 -->
+<div class="ph"><div class="pn">2</div><div class="pt">Registration & Onboarding Akışı</div></div>
+<div class="cd">
+
+<h4>2.1 Registration Route Güncellemesi</h4>
+<pre>
+// backend/src/routes/registration.ts
+// POST /auth/register body'sine "sector" parametresi eklenir
+// company.create() çağrısında:
+//   sector: body.sector || 'default',
+//   features: JSON.stringify(SECTOR_PRESETS[sector].features),
+//   terminology: JSON.stringify(SECTOR_PRESETS[sector].terminology),
+// seedCompanyDefaults(companyId, sector) çağrılır
+</pre>
+
+<h4>2.2 seedCompanyDefaults Sektör-Aware</h4>
+<pre>
+// Mevcut: hardcoded Vessel, Tanker, Chief Engineer vs.
+// Yeni: SECTOR_PRESETS[sector].facilityTypes.forEach(type => create)
+//       SECTOR_PRESETS[sector].ranks.forEach(rank => create)
+//       SECTOR_PRESETS[sector].maintenanceTypes.forEach(mt => create)
+</pre>
+
+<h4>2.3 Admin Panel Tenant Oluşturma</h4>
+<p><code>backend/src/routes/admin.ts</code> — Tenant create endpoint'ine sector parametresi.</p>
+
+<h4>2.4 Frontend Register Sayfası</h4>
+<p><code>frontend/src/pages/Register.tsx</code> — Form'a sektör seçim adımı: ikon kartları grid.</p>
+
+<h4>2.5 Validator Güncellemesi</h4>
+<p><code>backend/src/middleware/validators.ts</code> — Registration validator'a <code>sector</code> alanı (opsiyonel, valid sector key kontrolü).</p>
+
+<h4>Checklist:</h4>
+<ul class="chk">
+  <li>registration.ts → sector parametresi kabul ediyor</li>
+  <li>company.create → sector, features, terminology preset'ten dolduruluyor</li>
+  <li>seedCompanyDefaults(companyId, sector) → sektöre göre seed</li>
+  <li>"default" sektörle kayıt → sadece core modüller açık</li>
+  <li>"maritime" sektörle kayıt → eskisi gibi tüm modüller açık</li>
+  <li>Her sektör için kayıt testi yapıldı (17 sektör)</li>
+  <li>Admin panel → tenant create'de sector dropdown var</li>
+  <li>Frontend Register → sektör seçim kartları gösteriliyor</li>
+  <li>Validator → geçersiz sector key reddediliyor</li>
+  <li>Build kontrol: backend + frontend hatasız</li>
+</ul>
+</div>
+
+<!-- PHASE 3 -->
+<div class="ph"><div class="pn">3</div><div class="pt">Frontend Feature Gating</div></div>
+<div class="cd">
+
+<h4>3.1 useCompanyFeatures Hook — YENİ</h4>
+<pre>
+// frontend/src/hooks/useCompanyFeatures.ts — YENİ DOSYA
+// Backend'den company.features JSON'ını çeker ve cache'ler
+// Örnek: const { canUse } = useCompanyFeatures();
+//        if (canUse('certificates')) { ... }
+</pre>
+
+<h4>3.2 useTerminology Hook — YENİ</h4>
+<pre>
+// frontend/src/hooks/useTerminology.ts — YENİ DOSYA
+// company.terminology JSON'ından sektöre özel terimleri döner
+// Örnek: const { t } = useTerminology();
+//        t('facility') → "Vessel" (denizcilik) / "Plant" (üretim) / "Building" (tesis)
+</pre>
+
+<h4>3.3 Sidebar Feature Gating</h4>
+<p><code>Layout.tsx</code> — Her nav item'a <code>requiredFeature</code> prop'u. Feature kapalıysa menüden gizle.</p>
+
+<h4>3.4 BottomNav Feature Gating</h4>
+<p><code>BottomNav.tsx</code> — "Fleet" butonu <code>fleet</code> feature'ı açıksa göster. Kapalıysa yerine başka item.</p>
+
+<h4>3.5 Route Guard</h4>
+<p>Frontend router'da feature-gated route'lar. <code>/fleet</code>, <code>/certificates</code> vb. sayfalara erişim feature kontrolü.</p>
+
+<h4>3.6 Dashboard Widget Gating</h4>
+<p>Ana Dashboard'daki Fleet widget'ı, certificate widget'ı vb. feature flag'e göre göster/gizle.</p>
+
+<h4>Checklist:</h4>
+<ul class="chk">
+  <li>useCompanyFeatures hook oluşturuldu ve tüm feature key'leri destekliyor</li>
+  <li>useTerminology hook oluşturuldu, fallback değerleri var</li>
+  <li>Layout.tsx → Sidebar menü öğeleri feature-gated</li>
+  <li>BottomNav.tsx → Fleet/Sites butonu conditional</li>
+  <li>"default" sektörde sidebar'da Certificate, Survey, Fleet, Compliance görünmüyor</li>
+  <li>"maritime" sektörde her şey eskisi gibi görünüyor</li>
+  <li>Route guard → /certificates URL'ine doğrudan gitmeye çalışınca 403 veya redirect</li>
+  <li>Dashboard → feature kapalı widget'lar gizli</li>
+  <li>Frontend build hatasız</li>
+</ul>
+</div>
+
+<!-- PHASE 4 -->
+<div class="ph"><div class="pn">4</div><div class="pt">Backend Route Guards</div></div>
+<div class="cd">
+
+<h4>4.1 Feature Guard Middleware Uygulaması</h4>
+<p>Mevcut <code>checkFeature</code> middleware'ini şu route'lara ekle:</p>
+<div class="tw"><table>
+<thead><tr><th>Route Dosyası</th><th>Feature Key</th><th>Açıklama</th></tr></thead>
+<tbody>
+<tr><td>fleet.ts (tüm endpoint'ler)</td><td><code>fleet</code></td><td>Fleet/Sites dashboard</td></tr>
+<tr><td>certificates route (varsa / CRUD)</td><td><code>certificates</code></td><td>Sertifika yönetimi</td></tr>
+<tr><td>surveys route (varsa / CRUD)</td><td><code>surveys</code></td><td>Survey/denetim</td></tr>
+<tr><td>compliance route (varsa)</td><td><code>compliance</code></td><td>Uyumluluk çerçevesi</td></tr>
+<tr><td>ranks route (varsa)</td><td><code>ranks</code></td><td>Rütbe sistemi</td></tr>
+<tr><td>runningHours route (varsa)</td><td><code>runningHours</code></td><td>Sayaç takibi</td></tr>
+<tr><td>bom route (varsa)</td><td><code>bom</code></td><td>Malzeme listesi</td></tr>
+</tbody>
+</table></div>
+
+<h4>4.2 Fleet Health Score — Sektör-Aware</h4>
+<p><code>fleet.ts</code> health score algoritmasında: sertifika ve survey puanlaması sadece ilgili feature açıksa hesaplanır.</p>
+
+<h4>4.3 Notification Filtering</h4>
+<p>CERTIFICATE_EXPIRING, SURVEY_DUE vb. bildirimler sadece ilgili feature açıksa gönderilir.</p>
+
+<h4>Checklist:</h4>
+<ul class="chk">
+  <li>Tüm niş modül route'larına checkFeature middleware eklendi</li>
+  <li>"default" sektör → /api/fleet 403 dönüyor</li>
+  <li>"maritime" sektör → /api/fleet normal çalışıyor</li>
+  <li>Health score → feature kapalı puanlar hesaplanmıyor</li>
+  <li>Bildirimler → feature kapalı bildirim gönderilmiyor</li>
+  <li>Mevcut testler hala geçiyor</li>
+</ul>
+</div>
+
+<!-- PHASE 5 -->
+<div class="ph"><div class="pn">5</div><div class="pt">i18n, Terminoloji & UI Polish</div></div>
+<div class="cd">
+
+<h4>5.1 i18n Key'leri (11 dil)</h4>
+<p>Eklenecek key grupları:</p>
+<pre>
+sectors.default: "General Maintenance"
+sectors.maritime: "Maritime"
+sectors.manufacturing: "Manufacturing"
+... (17 sektör × 11 dil)
+
+sites.title: "Site Overview"  (Fleet Dashboard'un genel adı)
+sites.subtitle: "Multi-site health monitoring"
+... (fleet.* key'lerinin sites.* karşılıkları)
+</pre>
+
+<h4>5.2 Sektör Seçim Kartları Çevirisi</h4>
+<p>Her sektörün adı, açıklaması ve ikon etiketleri 11 dile çevrilir.</p>
+
+<h4>5.3 Facility Oluşturma Formu</h4>
+<p><code>Facilities.tsx</code> → Hardcoded <code>FACILITY_CATEGORIES</code> kaldırılır, yerine API'den <code>facilityTypes</code> çekilir (zaten sektöre göre seed edilmiş).</p>
+
+<h4>5.4 Fleet Dashboard Başlıkları</h4>
+<p><code>FleetDashboard.tsx</code> → Başlık ve alt başlıklar <code>useTerminology</code> hook'u ile dinamik.</p>
+
+<h4>Checklist:</h4>
+<ul class="chk">
+  <li>11 dil dosyasına sectors.* key'leri eklendi</li>
+  <li>11 dil dosyasına sites.* key'leri eklendi</li>
+  <li>Facilities.tsx → dinamik facilityTypes API'den geliyor</li>
+  <li>FleetDashboard.tsx → başlıklar terminoloji hook'undan</li>
+  <li>Tüm dillerde eksik key kontrolü yapıldı</li>
+  <li>Türkçe çeviriler özenle kontrol edildi (proje sahibi Türk)</li>
+</ul>
+</div>
+
+<!-- PHASE 6 -->
+<div class="ph"><div class="pn">6</div><div class="pt">Settings: Sektör Yönetimi</div></div>
+<div class="cd">
+
+<h4>6.1 Admin Settings → Sektör Değiştirme</h4>
+<p>Admin ayarlardan sektörü sonradan değiştirebilir. Değiştirince:</p>
+<ul style="margin:.3rem 0 .3rem 1.2rem;font-size:.85rem;color:var(--td)">
+  <li>features JSON preset'ten güncellenir</li>
+  <li>terminology güncellenir</li>
+  <li>Mevcut facilityType'lar korunur + yeni sektörünkiler eklenir</li>
+  <li>Mevcut veriler KESİNLİKLE silinmez</li>
+</ul>
+
+<h4>6.2 Admin Panel → Tenant Sektör Görünümü</h4>
+<p>Admin panelde tenant listesinde sektör kolonu ve filtresi.</p>
+
+<h4>Checklist:</h4>
+<ul class="chk">
+  <li>Settings sayfası → sektör değiştirme bölümü var</li>
+  <li>Sektör değiştirme → features/terminology güncelleniyor</li>
+  <li>Sektör değiştirme → mevcut veriler kaybolmuyor</li>
+  <li>Admin panel → tenant listede sektör görünüyor</li>
+</ul>
+</div>
+
+<!-- PHASE 7 -->
+<div class="ph"><div class="pn">7</div><div class="pt">Test & Doğrulama (ZORUNLU)</div></div>
+<div class="cd">
+
+<h4>7.1 Birim Testleri</h4>
+<ul class="chk">
+  <li>sectorPresets.ts → her preset'in gerekli alanları var (unit test)</li>
+  <li>planService.canUseFeature → sector-based feature check doğru çalışıyor</li>
+  <li>seedCompanyDefaults → her sektör için doğru seed'ler oluşuyor</li>
+</ul>
+
+<h4>7.2 Entegrasyon Testleri</h4>
+<ul class="chk">
+  <li>POST /auth/register sector=default → core features açık, niş kapalı</li>
+  <li>POST /auth/register sector=maritime → tüm features açık (regression)</li>
+  <li>POST /auth/register sector=manufacturing → runningHours+BOM+fleet açık, cert/survey kapalı</li>
+  <li>GET /api/fleet (default sektör) → 403</li>
+  <li>GET /api/fleet (maritime sektör) → 200</li>
+  <li>GET /api/certificates (default sektör) → 403</li>
+  <li>PUT /settings/sector → features/terminology değişiyor</li>
+</ul>
+
+<h4>7.3 E2E Senaryolar</h4>
+<ul class="chk">
+  <li>Her 17 sektör ile kayıt → giriş → dashboard → doğru menü görünümü</li>
+  <li>Sektör değiştirme → sidebar menü güncelleniyor</li>
+  <li>Denizcilik sektörü → eskisi gibi tam fonksiyonel (REGRESSION)</li>
+  <li>Default sektör → temiz, sade dashboard</li>
+</ul>
+
+<h4>7.4 Build Kontrolü</h4>
+<ul class="chk">
+  <li><code>cd backend && npx tsc --noEmit</code> → 0 hata</li>
+  <li><code>cd frontend && npx tsc --noEmit && npm run build</code> → 0 hata</li>
+  <li><code>cd backend && npx vitest run</code> → tüm testler geçiyor</li>
+  <li>grep "fleet\|certificate\|survey" → kapalı sektörlerde erişim yok</li>
+</ul>
+
+<h4>7.5 Güvenlik Kontrolü</h4>
+<ul class="chk">
+  <li>Feature-gated API'lere doğrudan HTTP request → 403 (middleware koruyor)</li>
+  <li>Frontend route bypass → backend'de yine engelleniyor</li>
+  <li>Tenant isolation korunuyor (sector değişikliği cross-tenant etki yapmıyor)</li>
+</ul>
+</div>
+
+
+<!-- ==================== TOPLAM ==================== -->
+<h2>5. Toplam Değişiklik Özeti</h2>
+
+<div class="tw"><table>
+<thead><tr><th>Kategori</th><th>Yeni Dosya</th><th>Değişen Dosya</th><th>Silinen</th><th>Tahmini Satır</th></tr></thead>
+<tbody>
+<tr><td>Prisma Schema</td><td>—</td><td>1</td><td>—</td><td>+3</td></tr>
+<tr><td>Backend Config</td><td>1 (sectorPresets.ts)</td><td>—</td><td>—</td><td>+400-500</td></tr>
+<tr><td>Backend Routes</td><td>—</td><td>4 (registration, admin, fleet, settings)</td><td>—</td><td>+80-120</td></tr>
+<tr><td>Backend Middleware</td><td>—</td><td>2 (planLimits, validators)</td><td>—</td><td>+20-30</td></tr>
+<tr><td>Backend Services</td><td>—</td><td>1 (planService)</td><td>—</td><td>+15-20</td></tr>
+<tr><td>Frontend Hooks</td><td>2 (useCompanyFeatures, useTerminology)</td><td>—</td><td>—</td><td>+80-120</td></tr>
+<tr><td>Frontend Components</td><td>1 (SectorSelector)</td><td>4 (Layout, BottomNav, CommandPalette, Dashboard)</td><td>—</td><td>+150-200</td></tr>
+<tr><td>Frontend Pages</td><td>—</td><td>5 (Register, Settings, Facilities, FleetDashboard, FacilityDetail)</td><td>—</td><td>+100-150</td></tr>
+<tr><td>i18n</td><td>—</td><td>11 (tüm dil dosyaları)</td><td>—</td><td>+200-300</td></tr>
+<tr><td>Tests</td><td>1 (sector.test.ts)</td><td>2 (registration.test, advancedRoutes.test)</td><td>—</td><td>+150-200</td></tr>
+<tr style="font-weight:700;color:var(--al)"><td><strong>TOPLAM</strong></td><td><strong>5 yeni</strong></td><td><strong>~30 değişen</strong></td><td><strong>0 silinen</strong></td><td><strong>+1200-1650 satır</strong></td></tr>
+</tbody>
+</table></div>
+
+<div class="nt">
+<strong>Kilit Avantajlar:</strong><br>
+&bull; Denizcilik kodu %100 korunuyor — zero regression<br>
+&bull; Yeni sektör eklemek = sectorPresets.ts'ye bir obje eklemek (kod değişikliği gerekmez)<br>
+&bull; Sektör değiştirince veri kaybı yok (sadece UI visibility)<br>
+&bull; MaintainX'ten DAHA FAZLA sektör (17 vs 18, ama daha derin özelleştirme)<br>
+&bull; Her sektör denizcilik kadar ayrıntılı preset'e sahip<br>
+&bull; Mevcut feature flag altyapısı (%90) kullanılıyor, çok az yeni kod
+</div>
+
+<div class="footer">
+  Neryth Multi-Sector Plan v3 — Production Ready — Nisan 2026<br>
+  17 sektör &bull; 7 faz &bull; ~35 dosya &bull; ~1500 satır yeni kod &bull; 0 silme &bull; 0 denizcilik regression
+</div>
+
+</body>
+</html>

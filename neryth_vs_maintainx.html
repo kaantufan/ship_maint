@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neryth vs MaintainX — Feature & Pricing Comparison</title>
+<style>
+  :root {
+    --navy: #0a1628;
+    --navy-light: #132040;
+    --accent: #3b82f6;
+    --accent-light: #60a5fa;
+    --green: #22c55e;
+    --red: #ef4444;
+    --orange: #f59e0b;
+    --text: #e2e8f0;
+    --text-dim: #94a3b8;
+    --border: rgba(255,255,255,0.08);
+    --glass: rgba(255,255,255,0.04);
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: var(--navy);
+    color: var(--text);
+    padding: 2rem;
+    line-height: 1.6;
+  }
+  .header {
+    text-align: center;
+    margin-bottom: 2.5rem;
+  }
+  .header h1 {
+    font-size: 2rem;
+    font-weight: 700;
+    background: linear-gradient(135deg, var(--accent-light), #a78bfa);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin-bottom: 0.5rem;
+  }
+  .header p { color: var(--text-dim); font-size: 0.95rem; }
+  .section-title {
+    font-size: 1.35rem;
+    font-weight: 600;
+    color: var(--accent-light);
+    margin: 2.5rem 0 1rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .summary-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 1.25rem;
+    margin-bottom: 2rem;
+  }
+  .card {
+    background: var(--glass);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.5rem;
+    backdrop-filter: blur(12px);
+  }
+  .card h3 { font-size: 1.1rem; margin-bottom: 0.75rem; }
+  .card .num { font-size: 2.2rem; font-weight: 700; }
+  .card .num.green { color: var(--green); }
+  .card .num.orange { color: var(--orange); }
+  .card .num.red { color: var(--red); }
+  .card .label { color: var(--text-dim); font-size: 0.85rem; margin-top: 0.25rem; }
+
+  /* Tables */
+  .table-wrap {
+    overflow-x: auto;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    margin-bottom: 2rem;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+  thead th {
+    background: var(--navy-light);
+    padding: 0.85rem 1rem;
+    text-align: left;
+    font-weight: 600;
+    border-bottom: 2px solid var(--accent);
+    white-space: nowrap;
+    position: sticky;
+    top: 0;
+  }
+  thead th:first-child { border-radius: 12px 0 0 0; }
+  thead th:last-child { border-radius: 0 12px 0 0; }
+  tbody td {
+    padding: 0.7rem 1rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  tbody tr:hover { background: rgba(59,130,246,0.05); }
+  tbody tr:last-child td { border-bottom: none; }
+  .check { color: var(--green); font-weight: 700; }
+  .cross { color: var(--red); font-weight: 700; }
+  .partial { color: var(--orange); font-weight: 700; }
+  .tag {
+    display: inline-block;
+    font-size: 0.72rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 20px;
+    font-weight: 600;
+    margin-left: 0.35rem;
+    vertical-align: middle;
+  }
+  .tag-common { background: rgba(34,197,94,0.15); color: var(--green); }
+  .tag-neryth { background: rgba(59,130,246,0.15); color: var(--accent-light); }
+  .tag-maintainx { background: rgba(168,85,247,0.15); color: #c084fc; }
+  .tag-advantage { background: rgba(245,158,11,0.15); color: var(--orange); }
+
+  .category-row td {
+    background: var(--navy-light);
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--accent-light);
+    padding: 0.6rem 1rem;
+  }
+
+  /* Pricing table */
+  .pricing-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 1.25rem;
+    margin-bottom: 2rem;
+  }
+  .price-card {
+    background: var(--glass);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.5rem;
+    text-align: center;
+  }
+  .price-card.highlight {
+    border-color: var(--accent);
+    box-shadow: 0 0 20px rgba(59,130,246,0.15);
+  }
+  .price-card h4 {
+    font-size: 1rem;
+    margin-bottom: 0.5rem;
+    color: var(--text-dim);
+  }
+  .price-card .brand { font-weight: 700; font-size: 0.85rem; margin-bottom: 0.25rem; }
+  .price-card .brand.neryth { color: var(--accent-light); }
+  .price-card .brand.mx { color: #c084fc; }
+  .price-card .price {
+    font-size: 1.8rem;
+    font-weight: 700;
+  }
+  .price-card .period { color: var(--text-dim); font-size: 0.8rem; }
+  .price-card ul {
+    text-align: left;
+    list-style: none;
+    margin-top: 1rem;
+    font-size: 0.82rem;
+    color: var(--text-dim);
+  }
+  .price-card ul li { padding: 0.25rem 0; }
+  .price-card ul li::before { content: "→ "; color: var(--accent-light); }
+
+  .legend {
+    display: flex;
+    gap: 1.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 1.5rem;
+    font-size: 0.85rem;
+  }
+  .legend-item { display: flex; align-items: center; gap: 0.4rem; }
+
+  .note {
+    background: rgba(59,130,246,0.08);
+    border-left: 3px solid var(--accent);
+    padding: 1rem 1.25rem;
+    border-radius: 0 8px 8px 0;
+    margin: 1.5rem 0;
+    font-size: 0.9rem;
+    color: var(--text-dim);
+  }
+
+  .footer {
+    text-align: center;
+    color: var(--text-dim);
+    font-size: 0.8rem;
+    margin-top: 3rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>Neryth vs MaintainX</h1>
+  <p>Detaylı Feature & Fiyatlandırma Karşılaştırması — Nisan 2026</p>
+</div>
+
+<!-- SUMMARY -->
+<div class="summary-cards">
+  <div class="card">
+    <h3>Ortak Feature'lar</h3>
+    <div class="num green">24</div>
+    <div class="label">Her iki platformda da mevcut</div>
+  </div>
+  <div class="card">
+    <h3>Sadece Neryth</h3>
+    <div class="num" style="color:var(--accent-light)">14</div>
+    <div class="label">Denizcilik odaklı özel özellikler</div>
+  </div>
+  <div class="card">
+    <h3>Sadece MaintainX</h3>
+    <div class="num" style="color:#c084fc">8</div>
+    <div class="label">AI ve entegrasyon odaklı</div>
+  </div>
+  <div class="card">
+    <h3>Neryth Avantajı</h3>
+    <div class="num orange">Denizcilik</div>
+    <div class="label">Sektöre özel niş çözüm</div>
+  </div>
+</div>
+
+<!-- LEGEND -->
+<div class="legend">
+  <div class="legend-item"><span class="check">✓</span> Var</div>
+  <div class="legend-item"><span class="cross">✗</span> Yok</div>
+  <div class="legend-item"><span class="partial">◐</span> Kısmi / Planlanan</div>
+  <div class="legend-item"><span class="tag tag-common">ORTAK</span> Her ikisinde de</div>
+  <div class="legend-item"><span class="tag tag-neryth">NERYTH</span> Sadece Neryth</div>
+  <div class="legend-item"><span class="tag tag-maintainx">MAINTAINX</span> Sadece MaintainX</div>
+</div>
+
+<!-- ========== FEATURE COMPARISON ========== -->
+<h2 class="section-title">Feature Karşılaştırması</h2>
+
+<div class="table-wrap">
+<table>
+<thead>
+  <tr>
+    <th style="width:30%">Feature</th>
+    <th style="width:12%">Neryth</th>
+    <th style="width:12%">MaintainX</th>
+    <th style="width:10%">Durum</th>
+    <th style="width:36%">Notlar</th>
+  </tr>
+</thead>
+<tbody>
+
+  <!-- WORK ORDER -->
+  <tr class="category-row"><td colspan="5">📋 İş Emri Yönetimi (Work Orders)</td></tr>
+  <tr>
+    <td>İş emri oluşturma/atama/takip</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Her iki platform da tam CRUD + atama destekli</td>
+  </tr>
+  <tr>
+    <td>İş emri önceliklendirme (Critical/High/Med/Low)</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Neryth 4 seviye, MaintainX benzer yapı</td>
+  </tr>
+  <tr>
+    <td>Checklist / kontrol listesi</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Her iki platformda iş emrine checklist eklenebilir</td>
+  </tr>
+  <tr>
+    <td>İş emri şablonları (templates)</td>
+    <td class="cross">✗</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-maintainx">MAINTAINX</span></td>
+    <td>MaintainX Essential+ planında şablon desteği var</td>
+  </tr>
+  <tr>
+    <td>Tekrarlayan iş emirleri (recurring)</td>
+    <td class="partial">◐</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-maintainx">MAINTAINX</span></td>
+    <td>MaintainX sınırsız tekrarlayan WO; Neryth'de bakım takvimi ile kısmen mümkün</td>
+  </tr>
+  <tr>
+    <td>Harici iş emirleri (external WO)</td>
+    <td class="cross">✗</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-maintainx">MAINTAINX</span></td>
+    <td>MaintainX Premium'da dış tedarikçi iş emirleri</td>
+  </tr>
+  <tr>
+    <td>Zaman & maliyet takibi</td>
+    <td class="cross">✗</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-maintainx">MAINTAINX</span></td>
+    <td>MaintainX Premium'da iş emri bazlı süre ve maliyet</td>
+  </tr>
+
+  <!-- MAINTENANCE -->
+  <tr class="category-row"><td colspan="5">🔧 Bakım Yönetimi (Maintenance)</td></tr>
+  <tr>
+    <td>Preventif bakım planlama</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Zamanlama bazlı planlı bakım</td>
+  </tr>
+  <tr>
+    <td>Bakım takvimi (calendar view)</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Neryth'de MaintenanceCalendar bileşeni mevcut</td>
+  </tr>
+  <tr>
+    <td>Bakım onay workflow (pending→approved)</td>
+    <td class="check">✓</td>
+    <td class="partial">◐</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth'de 4 aşamalı onay akışı; MaintainX'de basit durum takibi</td>
+  </tr>
+  <tr>
+    <td>Running Hours bazlı bakım</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Neryth: RunningHoursLog modeli; MaintainX: meter-based maintenance (Premium)</td>
+  </tr>
+  <tr>
+    <td>Predictive maintenance (AI destekli)</td>
+    <td class="cross">✗</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-maintainx">MAINTAINX</span></td>
+    <td>MaintainX AI ile arıza tahmini ve anomali tespiti</td>
+  </tr>
+  <tr>
+    <td>IoT / OT sensör entegrasyonu</td>
+    <td class="cross">✗</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-maintainx">MAINTAINX</span></td>
+    <td>MaintainX Enterprise: Ignition, Kepware, MQTT</td>
+  </tr>
+
+  <!-- ASSET -->
+  <tr class="category-row"><td colspan="5">🚢 Varlık / Ekipman Yönetimi (Asset Management)</td></tr>
+  <tr>
+    <td>Varlık/ekipman kayıt ve takibi</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Neryth: Facility→System→Part hiyerarşisi</td>
+  </tr>
+  <tr>
+    <td>Gemi / tesis hiyerarşisi</td>
+    <td class="check">✓</td>
+    <td class="partial">◐</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth denizcilik odaklı Facility→System→Part 3-seviye hiyerarşi; MaintainX genel asset tree</td>
+  </tr>
+  <tr>
+    <td>Filo dashboard (fleet overview)</td>
+    <td class="check">✓</td>
+    <td class="cross">✗</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth'de özel FleetDashboard: tüm gemiler tek ekranda, health score</td>
+  </tr>
+  <tr>
+    <td>Ekipman sağlık skoru (Health Score)</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Neryth: HealthScoreGauge; MaintainX: Asset Health Insights (Enterprise)</td>
+  </tr>
+  <tr>
+    <td>QR kod ile ekipman erişimi</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Her iki platformda QR tarama + yazdırma</td>
+  </tr>
+  <tr>
+    <td>Gemi tipi sınıflandırması (FacilityType)</td>
+    <td class="check">✓</td>
+    <td class="cross">✗</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth denizcilik sektörüne özel gemi tipleri</td>
+  </tr>
+  <tr>
+    <td>Personel-gemi ataması (FacilityAssignment)</td>
+    <td class="check">✓</td>
+    <td class="cross">✗</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Tayfa hangi gemiye atanmış — denizcilik odaklı</td>
+  </tr>
+  <tr>
+    <td>BOM (Bill of Materials)</td>
+    <td class="check">✓</td>
+    <td class="cross">✗</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth'de ekipman bileşen spesifikasyonları</td>
+  </tr>
+
+  <!-- INVENTORY -->
+  <tr class="category-row"><td colspan="5">📦 Envanter & Tedarik (Inventory & Parts)</td></tr>
+  <tr>
+    <td>Parça envanter takibi</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>MaintainX Premium+ ; Neryth tüm planlarda</td>
+  </tr>
+  <tr>
+    <td>Stok hareketleri (IN/OUT/ADJUST/RETURN)</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Neryth 4 hareket tipi; MaintainX benzer yapı</td>
+  </tr>
+  <tr>
+    <td>Düşük stok uyarısı</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Her iki platformda threshold tabanlı bildirim</td>
+  </tr>
+  <tr>
+    <td>Satın alma siparişi (Purchase Orders)</td>
+    <td class="cross">✗</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-maintainx">MAINTAINX</span></td>
+    <td>MaintainX Premium: PO oluşturma, mobil onay</td>
+  </tr>
+  <tr>
+    <td>Tedarikçi yönetimi</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Her ikisinde supplier modülü</td>
+  </tr>
+  <tr>
+    <td>AI parça tahmini</td>
+    <td class="cross">✗</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-maintainx">MAINTAINX</span></td>
+    <td>MaintainX AI ile gelecekteki parça ihtiyacı tahmini</td>
+  </tr>
+
+  <!-- PERSONEL -->
+  <tr class="category-row"><td colspan="5">👥 Personel & Rol Yönetimi</td></tr>
+  <tr>
+    <td>Rol tabanlı erişim kontrolü (RBAC)</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Neryth: Admin/Chief Engineer/Engineer/Viewer; MaintainX: Custom permissions (Enterprise)</td>
+  </tr>
+  <tr>
+    <td>Denizcilik rütbe sistemi (Rank)</td>
+    <td class="check">✓</td>
+    <td class="cross">✗</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Kaptan, Başmühendis vb. denizcilik rütbeleri</td>
+  </tr>
+  <tr>
+    <td>Departman yönetimi</td>
+    <td class="check">✓</td>
+    <td class="partial">◐</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth: Güverte, makine, kazan dairesi vb. gemi departmanları</td>
+  </tr>
+  <tr>
+    <td>Kullanıcı onay workflow</td>
+    <td class="check">✓</td>
+    <td class="cross">✗</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth'de admin kullanıcı hesap onayı akışı</td>
+  </tr>
+  <tr>
+    <td>Kaynak planlama (Resource Planning)</td>
+    <td class="cross">✗</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-maintainx">MAINTAINX</span></td>
+    <td>MaintainX Enterprise: iş yükü dengeleme</td>
+  </tr>
+
+  <!-- DOKÜMAN -->
+  <tr class="category-row"><td colspan="5">📄 Dokümantasyon & Uyumluluk</td></tr>
+  <tr>
+    <td>Doküman / manual yönetimi</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Her ikisinde dosya yükleme ve kategorileme</td>
+  </tr>
+  <tr>
+    <td>Doküman şablonları (templates)</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Neryth: DocumentTemplate; MaintainX: Procedures</td>
+  </tr>
+  <tr>
+    <td>Sertifika takibi (Certificate)</td>
+    <td class="check">✓</td>
+    <td class="cross">✗</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth: Valid/Expired/Pending/Revoked durumlu sertifika modülü</td>
+  </tr>
+  <tr>
+    <td>Survey / denetim takibi</td>
+    <td class="check">✓</td>
+    <td class="cross">✗</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth: Initial/Class/Statutory survey tipleri — denizcilik odaklı</td>
+  </tr>
+  <tr>
+    <td>Klas kuruluşu entegrasyonu (ClassSociety)</td>
+    <td class="check">✓</td>
+    <td class="cross">✗</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth: DNV, ABS, Lloyd's, BV, ClassNK, RINA desteği</td>
+  </tr>
+  <tr>
+    <td>Compliance framework yönetimi</td>
+    <td class="check">✓</td>
+    <td class="partial">◐</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth: Denizcilik regülasyon çerçeveleri; MaintainX: genel checklist</td>
+  </tr>
+  <tr>
+    <td>Dijital prosedür (Procedures)</td>
+    <td class="partial">◐</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-maintainx">MAINTAINX</span></td>
+    <td>MaintainX'in temel özelliği — adım adım dijital prosedürler</td>
+  </tr>
+
+  <!-- ANALYTICS -->
+  <tr class="category-row"><td colspan="5">📊 Analitik & Raporlama</td></tr>
+  <tr>
+    <td>Dashboard ve analitik</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Her iki platformda özelleştirilebilir dashboard</td>
+  </tr>
+  <tr>
+    <td>MTTR / tamamlanma oranı raporları</td>
+    <td class="partial">◐</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-maintainx">MAINTAINX</span></td>
+    <td>MaintainX Advanced Analytics; Neryth'de temel metrikler mevcut</td>
+  </tr>
+  <tr>
+    <td>AI destekli doğal dil raporlama</td>
+    <td class="cross">✗</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-maintainx">MAINTAINX</span></td>
+    <td>MaintainX CoPilot: doğal dille rapor sorgusu</td>
+  </tr>
+  <tr>
+    <td>Aktivite log / audit trail</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Her iki platformda tüm eylemler kayıt altında</td>
+  </tr>
+
+  <!-- PLATFORM -->
+  <tr class="category-row"><td colspan="5">⚙️ Platform & Teknik Altyapı</td></tr>
+  <tr>
+    <td>Multi-tenant mimari</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Neryth: RLS + subdomain isolation; MaintainX: multi-site</td>
+  </tr>
+  <tr>
+    <td>White-label / branding</td>
+    <td class="check">✓</td>
+    <td class="cross">✗</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth: Logo, renk, login arka planı, terminoloji özelleştirme</td>
+  </tr>
+  <tr>
+    <td>PWA / offline desteği</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Her iki platform mobil-first, Neryth PWA + offline sync</td>
+  </tr>
+  <tr>
+    <td>REST API</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>MaintainX Premium+ ; Neryth API key yönetimi ile</td>
+  </tr>
+  <tr>
+    <td>Webhook abonelikleri</td>
+    <td class="check">✓</td>
+    <td class="partial">◐</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth: Tam webhook subscription; MaintainX: Zapier üzerinden</td>
+  </tr>
+  <tr>
+    <td>Hazır entegrasyon marketplace</td>
+    <td class="cross">✗</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-maintainx">MAINTAINX</span></td>
+    <td>MaintainX 50+ hazır connector (SAP, Oracle, NetSuite vb.)</td>
+  </tr>
+  <tr>
+    <td>SSO (Single Sign-On)</td>
+    <td class="cross">✗</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-maintainx">MAINTAINX</span></td>
+    <td>MaintainX Enterprise'da SSO desteği</td>
+  </tr>
+  <tr>
+    <td>2FA / MFA</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Her iki platformda iki faktörlü doğrulama</td>
+  </tr>
+  <tr>
+    <td>Bildirim sistemi (real-time)</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Anlık bildirimler ve mesajlaşma</td>
+  </tr>
+  <tr>
+    <td>Kamera entegrasyonu (fotoğraf çekimi)</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Doğrudan cihaz kamerasından fotoğraf çekme</td>
+  </tr>
+  <tr>
+    <td>i18n / Çoklu dil desteği</td>
+    <td class="check">✓</td>
+    <td class="check">✓</td>
+    <td><span class="tag tag-common">ORTAK</span></td>
+    <td>Neryth Phase 4'te tam i18n; MaintainX çoklu dil</td>
+  </tr>
+  <tr>
+    <td>Geri bildirim widget (in-app feedback)</td>
+    <td class="check">✓</td>
+    <td class="cross">✗</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth: Bug/Feature request/Improvement doğrudan app içinden</td>
+  </tr>
+  <tr>
+    <td>Platform admin paneli (God dashboard)</td>
+    <td class="check">✓</td>
+    <td class="cross">✗</td>
+    <td><span class="tag tag-neryth">NERYTH</span></td>
+    <td>Neryth: Tüm tenant'ları yöneten süper admin paneli</td>
+  </tr>
+
+</tbody>
+</table>
+</div>
+
+<!-- ========== PRICING COMPARISON ========== -->
+<h2 class="section-title">Fiyatlandırma Karşılaştırması</h2>
+
+<div class="note">
+  <strong>Not:</strong> Neryth henüz canlı fiyatlandırma yayınlamamış ancak codebase'de 3 plan tier'ı (Basic, Professional, Enterprise) ve planLimits middleware'i mevcut. Aşağıda MaintainX'in güncel fiyatları ve Neryth'in mevcut plan yapısı karşılaştırılmıştır.
+</div>
+
+<div class="table-wrap">
+<table>
+<thead>
+  <tr>
+    <th>Plan Seviyesi</th>
+    <th>MaintainX Fiyat</th>
+    <th>Neryth Fiyat</th>
+    <th>MaintainX Dahil Olanlar</th>
+    <th>Neryth Dahil Olanlar</th>
+  </tr>
+</thead>
+<tbody>
+  <tr>
+    <td><strong>Ücretsiz / Basic</strong></td>
+    <td><strong>$0</strong>/kul/ay</td>
+    <td>Belirlenmedi</td>
+    <td>Sınırsız WO, 2 prosedürlü WO, 2 tekrarlayan WO, anlık mesajlaşma, 1 ay analitik</td>
+    <td>Temel WO, bakım, envanter, tek gemi</td>
+  </tr>
+  <tr>
+    <td><strong>Essential / Basic</strong></td>
+    <td><strong>$20-25</strong>/kul/ay</td>
+    <td>Belirlenmedi</td>
+    <td>Sınırsız resimli WO, sınırsız tekrarlayan WO, 3 prosedürlü WO, özel alanlar, şablonlar, 3 ay analitik</td>
+    <td>Çoklu gemi, temel raporlama, QR kod, doküman yönetimi</td>
+  </tr>
+  <tr>
+    <td><strong>Premium / Professional</strong></td>
+    <td><strong>$65-75</strong>/kul/ay</td>
+    <td>Belirlenmedi</td>
+    <td>Sınırsız prosedür, sınırsız analitik, meter-based bakım, envanter, PO, zaman/maliyet, API, dedicated AM</td>
+    <td>Fleet dashboard, health score, BOM, compliance, sertifika, webhook, API key, branding, tam analitik</td>
+  </tr>
+  <tr>
+    <td><strong>Enterprise</strong></td>
+    <td><strong>Özel fiyat</strong> (satış ile)</td>
+    <td>Belirlenmedi</td>
+    <td>Asset health insights, resource planning, escalation, SSO, IoT sensör, multi-site, CoPilot AI, report builder</td>
+    <td>White-label, custom domain, God admin paneli, audit log, multi-tenant yönetim, tüm denizcilik modülleri</td>
+  </tr>
+</tbody>
+</table>
+</div>
+
+<!-- ========== STRATEGIC COMPARISON ========== -->
+<h2 class="section-title">Stratejik Değerlendirme</h2>
+
+<div class="table-wrap">
+<table>
+<thead>
+  <tr>
+    <th style="width:25%">Kriter</th>
+    <th style="width:37%">Neryth</th>
+    <th style="width:38%">MaintainX</th>
+  </tr>
+</thead>
+<tbody>
+  <tr>
+    <td><strong>Hedef Sektör</strong></td>
+    <td>Denizcilik (gemi bakım) — dikey niş</td>
+    <td>Genel bakım — yatay platform (üretim, lojistik, tesis)</td>
+  </tr>
+  <tr>
+    <td><strong>Denizcilik Uyumluluğu</strong></td>
+    <td class="check">✓ Klas kuruluşları, sertifika, survey, rütbe sistemi, filo yönetimi yerleşik</td>
+    <td class="cross">✗ Denizcilik-spesifik özellik yok; genel CMMS olarak kullanılabilir</td>
+  </tr>
+  <tr>
+    <td><strong>AI Yetenekleri</strong></td>
+    <td class="cross">✗ Henüz yok</td>
+    <td class="check">✓ CoPilot, predictive maintenance, doğal dil raporlama, parça tahmini</td>
+  </tr>
+  <tr>
+    <td><strong>Entegrasyon Ekosistemi</strong></td>
+    <td>API + Webhook (kendi geliştirmesi)</td>
+    <td>50+ hazır connector + Zapier + Open API</td>
+  </tr>
+  <tr>
+    <td><strong>White-label / SaaS Resale</strong></td>
+    <td class="check">✓ Tam white-label: logo, renk, subdomain, login ekranı</td>
+    <td class="cross">✗ White-label desteği yok</td>
+  </tr>
+  <tr>
+    <td><strong>Olgunluk Seviyesi</strong></td>
+    <td>MVP sonrası, pre-ship sprint aşamasında</td>
+    <td>G2 Winter 2026 #1 CMMS, 10.000+ müşteri, yüzlerce milyon $ yatırım</td>
+  </tr>
+  <tr>
+    <td><strong>Uyumluluk Sertifikaları</strong></td>
+    <td>Henüz yok (planlı)</td>
+    <td>SOC 2, ISO 27001, GDPR uyumlu</td>
+  </tr>
+  <tr>
+    <td><strong>Fiyat Avantajı</strong></td>
+    <td>Belirlenmemiş — agresif fiyatlandırma şansı var</td>
+    <td>$20-75/kul/ay — Premium'da envanter ve API açılıyor</td>
+  </tr>
+</tbody>
+</table>
+</div>
+
+<div class="footer">
+  Neryth vs MaintainX Karşılaştırması — Nisan 2026 | Veriler MaintainX.com ve Neryth codebase analizine dayanmaktadır
+</div>
+
+</body>
+</html>
