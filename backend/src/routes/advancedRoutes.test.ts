@@ -125,29 +125,29 @@ vi.mock('../middleware/auth', () => ({
     authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),
 }));
 
-vi.mock('express-validator', () => ({
-    validationResult: vi.fn(() => ({
-        isEmpty: () => true,
-        array: () => [],
-    })),
-    body: vi.fn(() => ({
-        trim: vi.fn().mockReturnThis(),
-        notEmpty: vi.fn().mockReturnThis(),
-        isLength: vi.fn().mockReturnThis(),
-        isUUID: vi.fn().mockReturnThis(),
-        isEmail: vi.fn().mockReturnThis(),
-        isBoolean: vi.fn().mockReturnThis(),
-        isInt: vi.fn().mockReturnThis(),
-        isFloat: vi.fn().mockReturnThis(),
-        isNumeric: vi.fn().mockReturnThis(),
-        optional: vi.fn().mockReturnThis(),
-        withMessage: vi.fn().mockReturnThis(),
-    })),
-    param: vi.fn(() => ({
-        isUUID: vi.fn().mockReturnThis(),
-        withMessage: vi.fn().mockReturnThis(),
-    })),
-}));
+vi.mock('express-validator', () => {
+    const makeChain = (): any => {
+        const fn: any = (_req: any, _res: any, next: any) => next?.();
+        const methods = ['trim', 'notEmpty', 'isLength', 'isUUID', 'isEmail', 'isBoolean',
+            'isInt', 'isFloat', 'isNumeric', 'optional', 'withMessage', 'isString',
+            'isIn', 'isISO8601', 'isArray', 'toInt', 'isDate', 'matches', 'normalizeEmail',
+            'custom', 'bail', 'escape', 'isURL', 'isJSON', 'isEmpty', 'equals',
+            'contains', 'isMobilePhone', 'isIP', 'isCurrency'];
+        for (const m of methods) {
+            fn[m] = vi.fn(() => fn);
+        }
+        return fn;
+    };
+    return {
+        validationResult: vi.fn(() => ({
+            isEmpty: () => true,
+            array: () => [],
+        })),
+        body: vi.fn(() => makeChain()),
+        param: vi.fn(() => makeChain()),
+        query: vi.fn(() => makeChain()),
+    };
+});
 
 vi.mock('@prisma/client', () => ({
     UserRole: {
@@ -235,12 +235,28 @@ vi.mock('../services/workOrderService', () => ({
     },
 }));
 
+vi.mock('../utils/urlValidator', () => ({
+    validatePublicUrl: vi.fn().mockResolvedValue(null),
+}));
+
+vi.mock('../middleware/validators', () => ({
+    validateApiKeyCreate: [] as any[],
+    validateWebhookCreate: [] as any[],
+    validateRequiredString: vi.fn(() => (_req: any, _res: any, next: any) => next?.()),
+    validateOptionalString: vi.fn(() => (_req: any, _res: any, next: any) => next?.()),
+    validateBomCreate: [] as any[],
+    validateBomUpdate: [] as any[],
+    validateRunningHoursLog: [] as any[],
+    validateRepeatCheck: [] as any[],
+}));
+
 // ─── Now import modules under test ──────────────────────────────────────────
 
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { prisma } from '../config/database';
 import { validationResult } from 'express-validator';
 import { sendTestWebhook } from '../services/webhookService';
+import { validatePublicUrl } from '../utils/urlValidator';
 import fleetRouter from './fleet';
 import brandingRouter from './branding';
 import apiKeysRouter from './apiKeys';
@@ -928,6 +944,12 @@ describe('API Keys Routes', () => {
         });
 
         it('returns 400 when name is missing', async () => {
+            // Make validationResult return an error for missing name
+            (validationResult as any).mockReturnValueOnce({
+                isEmpty: () => false,
+                array: () => [{ msg: 'name is required' }],
+            });
+
             const req = createMockReq({
                 user: createMockUser(),
                 body: {},
@@ -939,7 +961,7 @@ describe('API Keys Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('API key name is required');
+            expect(res.body.error).toBe('name is required');
         });
 
         it('returns 400 when max 10 active keys reached', async () => {
@@ -1233,6 +1255,8 @@ describe('Webhooks Routes', () => {
         });
 
         it('returns 400 when URL is missing', async () => {
+            (validatePublicUrl as any).mockResolvedValueOnce('Invalid URL format');
+
             const req = createMockReq({
                 user: createMockUser(),
                 body: { events: ['work_order.created'] },
@@ -1244,10 +1268,12 @@ describe('Webhooks Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Webhook URL is required');
+            expect(res.body.error).toBe('Invalid URL format');
         });
 
         it('returns 400 when URL is invalid', async () => {
+            (validatePublicUrl as any).mockResolvedValueOnce('Invalid URL format');
+
             const req = createMockReq({
                 user: createMockUser(),
                 body: { url: 'not-a-url', events: ['work_order.created'] },

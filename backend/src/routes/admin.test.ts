@@ -271,7 +271,7 @@ describe('Admin Routes', () => {
             mockPrisma.company.findMany.mockResolvedValue([]);
             mockPrisma.company.count.mockResolvedValue(0);
 
-            const req = buildAdminReq({ method: 'GET', query: { status: 'active', plan: 'pro' } });
+            const req = buildAdminReq({ method: 'GET', query: { status: 'active', plan: 'professional' } });
             const res = createMockRes();
 
             await handler(req, res);
@@ -281,7 +281,7 @@ describe('Admin Routes', () => {
                 expect.objectContaining({
                     where: expect.objectContaining({
                         status: 'active',
-                        plan: 'pro',
+                        plan: 'professional',
                     }),
                 })
             );

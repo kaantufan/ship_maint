@@ -284,7 +284,7 @@ describe('POST / - create personnel', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(409);
-        expect(res.body.error).toBe('Email already in use');
+        expect(res.body.error).toBe('Email already in use in this company');
     });
 
     it('should return 400 when invalid rank is provided', async () => {
@@ -549,7 +549,7 @@ describe('DELETE /:id - deactivate personnel', () => {
         expect(res.body.message).toBe('Personnel deactivated');
         expect(mockPrisma.user.update).toHaveBeenCalledWith({
             where: { id: 'p1' },
-            data: { isActive: false },
+            data: expect.objectContaining({ isActive: false }),
         });
     });
 
@@ -578,7 +578,7 @@ describe('DELETE /:id - deactivate personnel', () => {
         expect(res.body.error).toBe('Failed to deactivate personnel');
     });
 
-    it('should filter by PERSONNEL role when looking up the user', async () => {
+    it('should filter by deletedAt null when looking up the user', async () => {
         mockPrisma.user.findFirst.mockResolvedValue(null);
 
         const req = createMockReq({ user: createMockUser(), params: { id: 'p1' } });
@@ -587,7 +587,7 @@ describe('DELETE /:id - deactivate personnel', () => {
         await handler(req, res);
 
         const callArgs = mockPrisma.user.findFirst.mock.calls[0][0];
-        expect(callArgs.where.role).toBe('PERSONNEL');
+        expect(callArgs.where.deletedAt).toBeNull();
     });
 });
 

@@ -74,6 +74,7 @@ const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailS
         sendVerificationEmail: vi.fn().mockResolvedValue(true),
         sendPasswordEmail: vi.fn().mockResolvedValue(true),
         sendPasswordResetEmail: vi.fn().mockResolvedValue(true),
+        sendWelcomeEmailWithDetails: vi.fn().mockResolvedValue(true),
     };
 
     const mockPasswordUtil = {
@@ -120,6 +121,7 @@ vi.mock('../services/emailService', () => ({
     sendVerificationEmail: mockEmailService.sendVerificationEmail,
     sendPasswordEmail: mockEmailService.sendPasswordEmail,
     sendPasswordResetEmail: mockEmailService.sendPasswordResetEmail,
+    sendWelcomeEmailWithDetails: mockEmailService.sendWelcomeEmailWithDetails,
 }));
 
 vi.mock('../utils/password', () => ({
@@ -1508,6 +1510,7 @@ describe('Auth Routes', () => {
         });
 
         it('should verify email, generate password, and send credentials', async () => {
+            const createdAt = new Date('2025-01-15T10:00:00Z');
             const unverifiedUser = {
                 id: 'user-new',
                 email: 'newuser@example.com',
@@ -1516,6 +1519,9 @@ describe('Auth Routes', () => {
                 emailVerified: false,
                 emailVerificationToken: 'valid-verification-token-1234567890',
                 emailVerificationExpires: new Date(Date.now() + 3600000),
+                createdAt,
+                company: { name: 'Maritime Corp' },
+                invitedBy: { name: 'Admin User' },
             };
             mockPrisma.user.findFirst.mockResolvedValue(unverifiedUser);
             mockBcrypt.hash.mockResolvedValue('hashed-generated-password');
@@ -1546,12 +1552,15 @@ describe('Auth Routes', () => {
                     }),
                 })
             );
-            // Credentials email sent
-            expect(mockEmailService.sendPasswordEmail).toHaveBeenCalledWith(
+            // Welcome email sent with full details
+            expect(mockEmailService.sendWelcomeEmailWithDetails).toHaveBeenCalledWith(
                 'newuser@example.com',
                 'newuser',
                 'GenP@ss99',
-                'New User'
+                'New User',
+                'Maritime Corp',
+                'Admin User',
+                createdAt
             );
         });
 
@@ -1720,7 +1729,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'long-enough-but-invalid-reset-token', newPassword: 'newpassword123' },
+                body: { token: 'long-enough-but-invalid-reset-token', newPassword: 'NewPassword123' },
             });
             const res = buildRes();
 
@@ -1735,7 +1744,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'invalid-but-long-enough-reset-token', newPassword: 'newpassword123' },
+                body: { token: 'invalid-but-long-enough-reset-token', newPassword: 'NewPassword123' },
             });
             const res = buildRes();
 
@@ -1758,7 +1767,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'valid-reset-token-that-is-long-enough', newPassword: 'newpassword123' },
+                body: { token: 'valid-reset-token-that-is-long-enough', newPassword: 'NewPassword123' },
             });
             const res = buildRes();
 
@@ -1794,7 +1803,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'some-long-enough-reset-token-value', newPassword: 'newpassword123' },
+                body: { token: 'some-long-enough-reset-token-value', newPassword: 'NewPassword123' },
             });
             const res = buildRes();
 
@@ -1945,6 +1954,7 @@ describe('Auth Routes', () => {
         });
 
         it('verify-email should use username fallback to email if username is null', async () => {
+            const createdAt = new Date('2025-01-15T10:00:00Z');
             const unverifiedUser = {
                 id: 'user-nousername',
                 email: 'nousername@example.com',
@@ -1953,6 +1963,9 @@ describe('Auth Routes', () => {
                 emailVerified: false,
                 emailVerificationToken: 'long-enough-verification-token',
                 emailVerificationExpires: new Date(Date.now() + 3600000),
+                createdAt,
+                company: { name: 'Maritime Corp' },
+                invitedBy: null,
             };
             mockPrisma.user.findFirst.mockResolvedValue(unverifiedUser);
             mockBcrypt.hash.mockResolvedValue('hashed-pw');
@@ -1969,12 +1982,15 @@ describe('Auth Routes', () => {
             await verifyHandler(req, res);
 
             expect(res.statusCode).toBe(200);
-            // sendPasswordEmail should have been called with email as username fallback
-            expect(mockEmailService.sendPasswordEmail).toHaveBeenCalledWith(
+            // sendWelcomeEmailWithDetails should have been called with email as username fallback
+            expect(mockEmailService.sendWelcomeEmailWithDetails).toHaveBeenCalledWith(
                 'nousername@example.com',
                 'nousername@example.com', // fallback to email since username is null
                 'GenP@ss99',
-                'No Username'
+                'No Username',
+                'Maritime Corp',
+                'System Administrator', // fallback when invitedBy is null
+                createdAt
             );
         });
 

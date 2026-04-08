@@ -41,11 +41,24 @@ vi.mock('../config/logger', () => ({
     default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
 
-vi.mock('express-validator', () => ({
-    validationResult: mockValidationResult,
-    body: () => ({ isString: () => ({ trim: () => ({ notEmpty: () => ({}) }) }), optional: () => ({}) }),
-    param: () => ({ isUUID: () => ({}) }),
-}));
+vi.mock('express-validator', () => {
+    const makeChain = (): any => {
+        const fn: any = (_req: any, _res: any, next: any) => next?.();
+        const methods = ['isString', 'trim', 'notEmpty', 'isLength', 'optional', 'isIn',
+            'isInt', 'isFloat', 'isISO8601', 'isUUID', 'isArray', 'withMessage',
+            'isBoolean', 'isNumeric', 'isEmail', 'matches', 'toInt', 'bail', 'escape', 'custom'];
+        for (const m of methods) {
+            fn[m] = vi.fn(() => fn);
+        }
+        return fn;
+    };
+    return {
+        validationResult: mockValidationResult,
+        body: () => makeChain(),
+        param: () => makeChain(),
+        query: () => makeChain(),
+    };
+});
 
 // Mock middleware to pass-through
 vi.mock('../middleware', () => ({

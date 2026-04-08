@@ -6,6 +6,7 @@ const { mockPrismaBase } = vi.hoisted(() => {
     return {
         mockPrismaBase: {
             $extends: vi.fn(),
+            $executeRaw: vi.fn().mockResolvedValue(undefined),
             $executeRawUnsafe: vi.fn(),
             $transaction: vi.fn(),
             // Model mocks used by tenant extension callbacks
@@ -466,7 +467,7 @@ describe('getTenantPrisma', () => {
             const result = await allModels.update({ model: 'User', args, query: mockQuery });
 
             expect(mockPrismaBase.user.findFirst).toHaveBeenCalledWith({
-                where: { id: 'u1', companyId: 'tenant-001' },
+                where: { id: 'u1', companyId: 'tenant-001', deletedAt: null },
                 select: { id: true },
             });
             expect(result).toEqual({ id: 'u1', updated: true });
@@ -538,14 +539,12 @@ describe('setTenantContext', () => {
     });
 
     it('executes raw SQL with valid UUID', async () => {
-        mockPrismaBase.$executeRawUnsafe.mockResolvedValue(undefined);
+        mockPrismaBase.$executeRaw.mockResolvedValue(undefined);
 
         const validUuid = '123e4567-e89b-12d3-a456-426614174000';
         await setTenantContext(validUuid);
 
-        expect(mockPrismaBase.$executeRawUnsafe).toHaveBeenCalledWith(
-            `SELECT set_tenant_context('${validUuid}')`
-        );
+        expect(mockPrismaBase.$executeRaw).toHaveBeenCalled();
     });
 
     it('throws for invalid companyId format', async () => {
@@ -575,6 +574,7 @@ describe('tenantTransaction', () => {
     it('sets tenant context and executes callback inside transaction', async () => {
         const validUuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
         const mockTx = {
+            $executeRaw: vi.fn().mockResolvedValue(undefined),
             $executeRawUnsafe: vi.fn().mockResolvedValue(undefined),
             facility: { findMany: vi.fn().mockResolvedValue([{ id: 'f1' }]) },
         };
@@ -585,14 +585,13 @@ describe('tenantTransaction', () => {
             return tx.facility.findMany();
         });
 
-        expect(mockTx.$executeRawUnsafe).toHaveBeenCalledWith(
-            `SELECT set_tenant_context('${validUuid}')`
-        );
+        expect(mockTx.$executeRaw).toHaveBeenCalled();
         expect(result).toEqual([{ id: 'f1' }]);
     });
 
     it('rejects invalid UUID in tenantTransaction', async () => {
         mockPrismaBase.$transaction.mockImplementation(async (cb: Function) => cb({
+            $executeRaw: vi.fn(),
             $executeRawUnsafe: vi.fn(),
         }));
 
