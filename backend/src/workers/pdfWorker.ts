@@ -1,0 +1,555 @@
+import { Worker, Job } from 'bullmq';
+import { queueConnection, PDFJobData, QUEUE_NAMES } from '../queues';
+import { generatePDF, buildReportHtml, PDFOptions } from '../services/reporting/pdfGenerator';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import { getStorageService } from '../services/storageService';
+import logger from '../config/logger';
+
+// Worker configuration
+const WORKER_CONFIG = {
+    concurrency: parseInt(process.env.PDF_WORKER_CONCURRENCY || '2', 10),
+    limiter: {
+        max: parseInt(process.env.PDF_WORKER_RATE_MAX || '5', 10),
+        duration: parseInt(process.env.PDF_WORKER_RATE_DURATION || '60000', 10), // 5 PDFs per minute
+    },
+};
+
+// Large report threshold (10MB)
+const LARGE_REPORT_THRESHOLD = 10 * 1024 * 1024;
+
+interface PDFGenerationResult {
+    success: boolean;
+    fileKey?: string;
+    signedUrl?: string;
+    fileSize: number;
+    pageCount?: number;
+    generatedAt: Date;
+    processingTimeMs: number;
+    error?: string;
+}
+
+/**
+ * Generate HTML content based on report type
+ */
+async function generateReportContent(
+    jobData: PDFJobData,
+    db: ReturnType<typeof getTenantPrisma>
+): Promise<string> {
+    const { reportType, filters, options } = jobData;
+
+    switch (reportType) {
+        case 'work-order': {
+            return generateWorkOrderReport(jobData, db);
+        }
+
+        case 'maintenance': {
+            return generateMaintenanceReport(jobData, db);
+        }
+
+        case 'inventory': {
+            return generateInventoryReport(jobData, db);
+        }
+
+        case 'custom': {
+            // Use provided HTML content
+            return jobData.htmlContent || '<p>No content provided</p>';
+        }
+
+        default:
+            throw new Error(`Unknown report type: ${reportType}`);
+    }
+}
+
+/**
+ * Generate work order report HTML
+ */
+async function generateWorkOrderReport(
+    jobData: PDFJobData,
+    db: ReturnType<typeof getTenantPrisma>
+): Promise<string> {
+    const { companyId, facilityId, filters } = jobData;
+
+    // Build query conditions
+    const where: any = { companyId };
+    if (facilityId) where.facilityId = facilityId;
+    if (filters?.status) where.status = filters.status;
+    if (filters?.priority) where.priority = filters.priority;
+    if (filters?.dateFrom || filters?.dateTo) {
+        where.createdAt = {};
+        if (filters.dateFrom) where.createdAt.gte = new Date(filters.dateFrom);
+        if (filters.dateTo) where.createdAt.lte = new Date(filters.dateTo);
+    }
+
+    // Fetch work orders with related data
+    const workOrders = await db.workOrder.findMany({
+        where,
+        include: {
+            part: { select: { name: true, partNumber: true } },
+            system: { select: { name: true } },
+            facility: { select: { name: true } },
+            assignedTo: { select: { id: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 1000, // Limit to prevent memory issues
+    });
+
+    // Calculate summary statistics
+    const summary = {
+        total: workOrders.length,
+        completed: workOrders.filter(wo => wo.status === 'COMPLETED').length,
+        inProgress: workOrders.filter(wo => wo.status === 'IN_PROGRESS').length,
+        open: workOrders.filter(wo => wo.status === 'OPEN').length,
+        overdue: workOrders.filter(wo =>
+            wo.dueDate && new Date(wo.dueDate) < new Date() && wo.status !== 'COMPLETED'
+        ).length,
+        totalCost: workOrders.reduce((sum, wo) => sum + (wo.totalCost || 0), 0),
+    };
+
+    // Build HTML table
+    const rows = workOrders.map(wo => `
+        <tr>
+            <td>#${wo.workOrderNumber}</td>
+            <td>${wo.title}</td>
+            <td><span class="badge badge-${wo.status.toLowerCase()}">${wo.status}</span></td>
+            <td><span class="badge badge-${wo.priority.toLowerCase()}">${wo.priority}</span></td>
+            <td>${wo.part?.name || 'N/A'}</td>
+            <td>${wo.facility?.name || 'N/A'}</td>
+            <td>${wo.assignedTo ? 'Assigned' : 'Unassigned'}</td>
+            <td>${wo.dueDate ? new Date(wo.dueDate).toLocaleDateString('tr-TR') : 'N/A'}</td>
+            <td>${wo.totalCost ? `₺${wo.totalCost.toFixed(2)}` : '-'}</td>
+        </tr>
+    `).join('');
+
+    const content = `
+        <div class="metrics-grid">
+            <div class="metric-card">
+                <div class="metric-value">${summary.total}</div>
+                <div class="metric-label">Toplam İş Emri</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-value" style="color: #16a34a;">${summary.completed}</div>
+                <div class="metric-label">Tamamlanan</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-value" style="color: #2563eb;">${summary.inProgress}</div>
+                <div class="metric-label">Devam Eden</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-value" style="color: #dc2626;">${summary.overdue}</div>
+                <div class="metric-label">Geciken</div>
+            </div>
+        </div>
+
+        <h3>İş Emirleri Listesi</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>NO</th>
+                    <th>BAŞLIK</th>
+                    <th>DURUM</th>
+                    <th>ÖNCELİK</th>
+                    <th>PARÇA</th>
+                    <th>FACİLİTE</th>
+                    <th>ATANAN</th>
+                    <th>SON TARİH</th>
+                    <th>MAALİYET</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${rows || '<tr><td colspan="9" style="text-align: center;">Kayıt bulunamadı</td></tr>'}
+            </tbody>
+        </table>
+
+        <div style="margin-top: 20px; padding: 15px; background: #f3f4f6; border-radius: 8px;">
+            <strong>Toplam Maliyet:</strong> ₺${summary.totalCost.toFixed(2)}
+        </div>
+    `;
+
+    return content;
+}
+
+/**
+ * Generate maintenance report HTML
+ */
+async function generateMaintenanceReport(
+    jobData: PDFJobData,
+    db: ReturnType<typeof getTenantPrisma>
+): Promise<string> {
+    const { companyId, facilityId, filters } = jobData;
+
+    const where: any = { companyId };
+    if (facilityId) {
+        where.part = { system: { facilityId } };
+    }
+    if (filters?.status) where.status = filters.status;
+    if (filters?.dateFrom || filters?.dateTo) {
+        where.performedDate = {};
+        if (filters.dateFrom) where.performedDate.gte = new Date(filters.dateFrom);
+        if (filters.dateTo) where.performedDate.lte = new Date(filters.dateTo);
+    }
+
+    const maintenanceRecords = await db.maintenanceRecord.findMany({
+        where,
+        include: {
+            part: { select: { name: true, partNumber: true } },
+            maintenanceType: { select: { name: true } },
+        },
+        orderBy: { performedDate: 'desc' },
+        take: 1000,
+    });
+
+    const summary = {
+        total: maintenanceRecords.length,
+        approved: maintenanceRecords.filter(mr => mr.status === 'APPROVED').length,
+        pending: maintenanceRecords.filter(mr => mr.status === 'PENDING').length,
+        rejected: maintenanceRecords.filter(mr => mr.status === 'REJECTED').length,
+    };
+
+    const rows = maintenanceRecords.map(mr => `
+        <tr>
+            <td>${mr.part?.name || 'N/A'}</td>
+            <td>${mr.part?.partNumber || 'N/A'}</td>
+            <td>${mr.maintenanceType?.name || 'N/A'}</td>
+            <td><span class="badge badge-${mr.status.toLowerCase()}">${mr.status}</span></td>
+            <td>${new Date(mr.performedDate).toLocaleDateString('tr-TR')}</td>
+            <td>${mr.performedById || 'N/A'}</td>
+            <td>${mr.runningHoursReading || '-'}</td>
+        </tr>
+    `).join('');
+
+    const content = `
+        <div class="metrics-grid">
+            <div class="metric-card">
+                <div class="metric-value">${summary.total}</div>
+                <div class="metric-label">Toplam Bakım</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-value" style="color: #16a34a;">${summary.approved}</div>
+                <div class="metric-label">Onaylanan</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-value" style="color: #d97706;">${summary.pending}</div>
+                <div class="metric-label">Bekleyen</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-value" style="color: #dc2626;">${summary.rejected}</div>
+                <div class="metric-label">Reddedilen</div>
+            </div>
+        </div>
+
+        <h3>Bakım Kayıtları</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>PARÇA</th>
+                    <th>SİSTEM</th>
+                    <th>BAKIM TİPİ</th>
+                    <th>DURUM</th>
+                    <th>TARİH</th>
+                    <th>PERFORMAN</th>
+                    <th>Ç.SAATİ</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${rows || '<tr><td colspan="7" style="text-align: center;">Kayıt bulunamadı</td></tr>'}
+            </tbody>
+        </table>
+    `;
+
+    return content;
+}
+
+/**
+ * Generate inventory report HTML
+ */
+async function generateInventoryReport(
+    jobData: PDFJobData,
+    db: ReturnType<typeof getTenantPrisma>
+): Promise<string> {
+    const { companyId, filters } = jobData;
+
+    const where: any = { companyId };
+    if (filters?.lowStock) {
+        where.currentStock = { lte: db.$queryRaw`minimum_stock` };
+    }
+
+    const inventoryItems = await db.inventoryItem.findMany({
+        where,
+        include: {
+            supplier: { select: { name: true } },
+        },
+        orderBy: { name: 'asc' },
+        take: 1000,
+    });
+
+    const summary = {
+        total: inventoryItems.length,
+        lowStock: inventoryItems.filter(item => item.currentStock <= item.minimumStock).length,
+        outOfStock: inventoryItems.filter(item => item.currentStock === 0).length,
+        totalValue: inventoryItems.reduce((sum, item) => sum + (item.currentStock * 0), 0), // Would need cost per unit
+    };
+
+    const rows = inventoryItems.map(item => {
+        const isLowStock = item.currentStock <= item.minimumStock;
+        const isOutOfStock = item.currentStock === 0;
+        let stockClass = '';
+        if (isOutOfStock) stockClass = 'badge-danger';
+        else if (isLowStock) stockClass = 'badge-warning';
+        else stockClass = 'badge-success';
+
+        return `
+            <tr>
+                <td>${item.name}</td>
+                <td>${item.partNumber || 'N/A'}</td>
+                <td><span class="badge ${stockClass}">${item.currentStock}</span></td>
+                <td>${item.minimumStock}</td>
+                <td>${item.unit}</td>
+                <td>${item.location || 'N/A'}</td>
+                <td>${item.supplier?.name || 'N/A'}</td>
+            </tr>
+        `;
+    }).join('');
+
+    const content = `
+        <div class="metrics-grid">
+            <div class="metric-card">
+                <div class="metric-value">${summary.total}</div>
+                <div class="metric-label">Toplam Ürün</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-value" style="color: #d97706;">${summary.lowStock}</div>
+                <div class="metric-label">Düşük Stok</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-value" style="color: #dc2626;">${summary.outOfStock}</div>
+                <div class="metric-label">Stok Tükendi</div>
+            </div>
+        </div>
+
+        <h3>Envanter Listesi</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>ÜRÜN</th>
+                    <th>PARÇA NO</th>
+                    <th>MEVCUT STOK</th>
+                    <th>MIN. STOK</th>
+                    <th>BİRİM</th>
+                    <th>KONUM</th>
+                    <th> TEDARİKÇİ</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${rows || '<tr><td colspan="7" style="text-align: center;">Kayıt bulunamadı</td></tr>'}
+            </tbody>
+        </table>
+    `;
+
+    return content;
+}
+
+/**
+ * Upload generated PDF to storage
+ */
+async function uploadPDFToStorage(
+    buffer: Buffer,
+    companyId: string,
+    category: string,
+    fileName: string
+): Promise<{ fileKey: string; signedUrl: string }> {
+    const storage = getStorageService();
+    const fileKey = await storage.upload(
+        companyId,
+        category,
+        fileName,
+        buffer,
+        'application/pdf'
+    );
+
+    const signedUrl = await storage.getSignedUrl(fileKey, 86400); // 24 hours
+
+    return { fileKey, signedUrl };
+}
+
+/**
+ * Main PDF processing handler
+ */
+async function processPDFJob(job: Job<PDFJobData>): Promise<PDFGenerationResult> {
+    const startTime = Date.now();
+    const { reportType, companyId, facilityId, options, storageConfig } = job.data;
+
+    logger.info('Starting PDF generation', {
+        jobId: job.id,
+        reportType,
+        companyId,
+        facilityId,
+    });
+
+    try {
+        // Get tenant-scoped database
+        const db = getTenantPrisma(companyId);
+
+        await job.updateProgress(10);
+
+        // Generate report content
+        const reportContent = await generateReportContent(job.data, db);
+
+        await job.updateProgress(40);
+
+        // Build full HTML with styling
+        const htmlContent = buildReportHtml({
+            title: options?.title || `${reportType.replace('-', ' ').toUpperCase()} Report`,
+            content: reportContent,
+            summary: {
+                'Report Type': reportType,
+                'Generated At': new Date().toLocaleString('tr-TR'),
+                'Company ID': companyId.substring(0, 8) + '...',
+                ...(facilityId && { 'Facility ID': facilityId.substring(0, 8) + '...' }),
+            },
+        });
+
+        await job.updateProgress(60);
+
+        // Generate PDF
+        const pdfOptions: PDFOptions = {
+            companyName: options?.companyName,
+            companyLogo: options?.companyLogo,
+            headerText: options?.headerText,
+            format: options?.format || 'A4',
+            footerText: options?.footerText || `Generated by Neryth CMMS — ${new Date().toLocaleDateString('tr-TR')}`,
+        };
+
+        const pdfBuffer = await generatePDF(htmlContent, pdfOptions);
+
+        await job.updateProgress(80);
+
+        const fileSize = pdfBuffer.length;
+        const isLargeReport = fileSize > LARGE_REPORT_THRESHOLD;
+
+        if (isLargeReport) {
+            logger.warn('Large PDF generated', {
+                jobId: job.id,
+                fileSize,
+                reportType,
+            });
+        }
+
+        // Upload to storage if configured
+        let fileKey: string | undefined;
+        let signedUrl: string | undefined;
+
+        if (storageConfig?.saveToStorage !== false) {
+            const fileName = storageConfig?.fileName || `${reportType}-report-${Date.now()}.pdf`;
+            const category = storageConfig?.category || 'reports';
+
+            const uploadResult = await uploadPDFToStorage(pdfBuffer, companyId, category, fileName);
+            fileKey = uploadResult.fileKey;
+            signedUrl = uploadResult.signedUrl;
+
+            // Could save report record to database here
+        }
+
+        await job.updateProgress(100);
+
+        const processingTimeMs = Date.now() - startTime;
+
+        logger.info('PDF generation completed', {
+            jobId: job.id,
+            reportType,
+            fileSize,
+            fileKey,
+            isLargeReport,
+            processingTimeMs,
+        });
+
+        return {
+            success: true,
+            fileKey,
+            signedUrl,
+            fileSize,
+            generatedAt: new Date(),
+            processingTimeMs,
+        };
+
+    } catch (error) {
+        const processingTimeMs = Date.now() - startTime;
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+
+        logger.error('PDF generation failed', {
+            jobId: job.id,
+            reportType,
+            error: errorMessage,
+            processingTimeMs,
+        });
+
+        throw error;
+    }
+}
+
+/**
+ * Create and configure the PDF processing worker
+ */
+export function createPDFWorker(): Worker<PDFJobData> {
+    const worker = new Worker<PDFJobData>(
+        QUEUE_NAMES.PDF_GENERATION,
+        processPDFJob,
+        {
+            connection: queueConnection,
+            concurrency: WORKER_CONFIG.concurrency,
+            limiter: WORKER_CONFIG.limiter,
+            autorun: false,
+            // Large memory for PDF generation
+            lockDuration: 60000, // 1 minute lock
+            stalledInterval: 30000, // Check for stalled jobs every 30s
+        }
+    );
+
+    // Event handlers
+    worker.on('completed', (job, result) => {
+        logger.info('PDF worker job completed', {
+            jobId: job.id,
+            reportType: job.data.reportType,
+            fileSize: result.fileSize,
+            processingTimeMs: result.processingTimeMs,
+        });
+    });
+
+    worker.on('failed', (job, err) => {
+        logger.error('PDF worker job failed', {
+            jobId: job?.id,
+            reportType: job?.data.reportType,
+            error: err.message,
+            attempts: job?.attemptsMade,
+        });
+    });
+
+    worker.on('error', (err) => {
+        logger.error('PDF worker error', { error: err.message });
+    });
+
+    worker.on('stalled', (jobId) => {
+        logger.warn('PDF job stalled', { jobId });
+    });
+
+    worker.on('progress', (job, progress) => {
+        logger.debug('PDF job progress', {
+            jobId: job.id,
+            reportType: job.data.reportType,
+            progress,
+        });
+    });
+
+    return worker;
+}
+
+// Export for testing
+export {
+    processPDFJob,
+    WORKER_CONFIG,
+    generateReportContent,
+    generateWorkOrderReport,
+    generateMaintenanceReport,
+    generateInventoryReport,
+    uploadPDFToStorage,
+    LARGE_REPORT_THRESHOLD,
+};

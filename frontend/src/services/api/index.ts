@@ -20,6 +20,7 @@ export { aiAPI } from './ai';
 export { surveysAPI } from './surveys';
 export { certificatesAPI } from './certificates';
 export { complianceAPI } from './compliance';
+export { sensorsAPI, timeEntriesAPI } from './sensors';
 
 // Re-export the axios instance as default for backward compatibility
 export { default } from '../client';

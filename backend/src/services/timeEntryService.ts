@@ -1,0 +1,590 @@
+import { getTenantPrisma, TenantPrismaClient } from '../config/tenantPrisma';
+import logger from '../config/logger';
+import { successResponse, errorResponse, ErrorCode } from '../utils/errors';
+
+// ============================================
+// Types & Interfaces
+// ============================================
+
+export interface TimeEntry {
+    id: string;
+    companyId: string;
+    workOrderId: string;
+    userId: string;
+    startTime: Date;
+    endTime: Date | null;
+    duration: number | null; // minutes
+    hourlyRate: number | null;
+    totalCost: number | null;
+}
+
+export interface StartTimerInput {
+    workOrderId: string;
+    userId: string;
+    hourlyRate?: number;
+    companyId: string;
+}
+
+export interface StopTimerInput {
+    timeEntryId: string;
+    companyId: string;
+}
+
+export interface UpdateTimeEntryInput {
+    startTime?: Date;
+    endTime?: Date;
+    hourlyRate?: number;
+}
+
+export interface TimeEntryWithRelations extends TimeEntry {
+    workOrder?: {
+        id: string;
+        title: string;
+        workOrderNumber: string;
+        status: string;
+    };
+    user?: {
+        id: string;
+        name: string;
+        email: string;
+    };
+}
+
+export interface CostSummary {
+    totalDurationMinutes: number;
+    totalDurationHours: number;
+    totalCost: number;
+    entryCount: number;
+    currency: string;
+}
+
+// ============================================
+// Custom Errors
+// ============================================
+
+export class ActiveTimerExistsError extends Error {
+    constructor(public existingEntryId: string) {
+        super('Another timer is already running for this user');
+        this.name = 'ActiveTimerExistsError';
+    }
+}
+
+export class TimerNotFoundError extends Error {
+    constructor() {
+        super('Timer not found or already stopped');
+        this.name = 'TimerNotFoundError';
+    }
+}
+
+export class OverlappingTimeEntryError extends Error {
+    constructor(public overlappingEntryId: string) {
+        super('Time entry overlaps with an existing entry');
+        this.name = 'OverlappingTimeEntryError';
+    }
+}
+
+// ============================================
+// Timer Operations
+// ============================================
+
+/**
+ * Start a new timer for a work order
+ * Prevents overlapping timers for the same user
+ */
+export async function startTimer(
+    prisma: TenantPrismaClient,
+    input: StartTimerInput
+): Promise<TimeEntry> {
+    const { workOrderId, userId, hourlyRate, companyId } = input;
+
+    // Check for existing active timer
+    const activeTimer = await prisma.timeEntry.findFirst({
+        where: {
+            userId,
+            endTime: null,
+            companyId,
+        },
+    });
+
+    if (activeTimer) {
+        throw new ActiveTimerExistsError(activeTimer.id);
+    }
+
+    // Verify work order exists and is not completed/cancelled
+    const workOrder = await prisma.workOrder.findFirst({
+        where: {
+            id: workOrderId,
+            companyId,
+            deletedAt: null,
+        },
+    });
+
+    if (!workOrder) {
+        throw new Error('Work order not found');
+    }
+
+    if (workOrder.status === 'COMPLETED' || workOrder.status === 'CANCELLED') {
+        throw new Error('Cannot start timer on completed or cancelled work order');
+    }
+
+    // Create the time entry
+    const timeEntry = await prisma.timeEntry.create({
+        data: {
+            workOrderId,
+            userId,
+            startTime: new Date(),
+            hourlyRate: hourlyRate ?? null,
+            companyId,
+        },
+    });
+
+    logger.info('Timer started', {
+        timeEntryId: timeEntry.id,
+        workOrderId,
+        userId,
+        companyId,
+    });
+
+    return timeEntry as TimeEntry;
+}
+
+/**
+ * Stop an active timer
+ * Calculates duration and total cost
+ */
+export async function stopTimer(
+    prisma: TenantPrismaClient,
+    input: StopTimerInput
+): Promise<TimeEntry> {
+    const { timeEntryId, companyId } = input;
+
+    const timeEntry = await prisma.timeEntry.findFirst({
+        where: {
+            id: timeEntryId,
+            companyId,
+        },
+    });
+
+    if (!timeEntry || timeEntry.endTime) {
+        throw new TimerNotFoundError();
+    }
+
+    const endTime = new Date();
+    const durationMinutes = Math.floor(
+        (endTime.getTime() - new Date(timeEntry.startTime).getTime()) / 60000
+    );
+
+    // Calculate total cost if hourly rate is set
+    let totalCost: number | null = null;
+    if (timeEntry.hourlyRate && durationMinutes > 0) {
+        totalCost = parseFloat(((durationMinutes / 60) * timeEntry.hourlyRate).toFixed(2));
+    }
+
+    const updatedEntry = await prisma.timeEntry.update({
+        where: { id: timeEntryId },
+        data: {
+            endTime,
+            duration: durationMinutes,
+            totalCost,
+        },
+    });
+
+    logger.info('Timer stopped', {
+        timeEntryId,
+        durationMinutes,
+        totalCost,
+        companyId,
+    });
+
+    return updatedEntry as TimeEntry;
+}
+
+/**
+ * Get the currently active timer for a user
+ */
+export async function getActiveTimer(
+    prisma: TenantPrismaClient,
+    userId: string,
+    companyId: string
+): Promise<TimeEntry | null> {
+    const activeTimer = await prisma.timeEntry.findFirst({
+        where: {
+            userId,
+            endTime: null,
+            companyId,
+        },
+    });
+
+    return activeTimer as TimeEntry | null;
+}
+
+// ============================================
+// CRUD Operations
+// ============================================
+
+/**
+ * Get all time entries for a work order
+ */
+export async function getTimeEntriesByWorkOrder(
+    prisma: TenantPrismaClient,
+    workOrderId: string,
+    companyId: string
+): Promise<TimeEntry[]> {
+    const entries = await prisma.timeEntry.findMany({
+        where: {
+            workOrderId,
+            companyId,
+        },
+        orderBy: { startTime: 'desc' },
+    });
+
+    return entries as TimeEntry[];
+}
+
+/**
+ * Get a single time entry by ID
+ */
+export async function getTimeEntryById(
+    prisma: TenantPrismaClient,
+    timeEntryId: string,
+    companyId: string
+): Promise<TimeEntry | null> {
+    const entry = await prisma.timeEntry.findFirst({
+        where: {
+            id: timeEntryId,
+            companyId,
+        },
+    });
+
+    return entry as TimeEntry | null;
+}
+
+/**
+ * Update a time entry
+ * Recalculates duration and cost if times change
+ */
+export async function updateTimeEntry(
+    prisma: TenantPrismaClient,
+    timeEntryId: string,
+    companyId: string,
+    input: UpdateTimeEntryInput
+): Promise<TimeEntry> {
+    const existingEntry = await prisma.timeEntry.findFirst({
+        where: {
+            id: timeEntryId,
+            companyId,
+        },
+    });
+
+    if (!existingEntry) {
+        throw new Error('Time entry not found');
+    }
+
+    // Check for overlaps if changing times
+    if (input.startTime || input.endTime) {
+        const newStartTime = input.startTime || existingEntry.startTime;
+        const newEndTime = input.endTime !== undefined
+            ? input.endTime
+            : existingEntry.endTime;
+
+        if (newEndTime) {
+            const overlap = await checkTimeOverlap(
+                prisma,
+                existingEntry.userId,
+                newStartTime,
+                newEndTime,
+                timeEntryId,
+                companyId
+            );
+
+            if (overlap) {
+                throw new OverlappingTimeEntryError(overlap.id);
+            }
+        }
+    }
+
+    // Calculate new duration and cost
+    let duration: number | null = existingEntry.duration;
+    let totalCost: number | null = existingEntry.totalCost;
+    const hourlyRate = input.hourlyRate !== undefined
+        ? input.hourlyRate
+        : existingEntry.hourlyRate;
+
+    if (input.startTime || input.endTime !== undefined) {
+        const startTime = input.startTime || existingEntry.startTime;
+        const endTime = input.endTime !== undefined
+            ? input.endTime
+            : existingEntry.endTime;
+
+        if (endTime) {
+            duration = Math.floor(
+                (new Date(endTime).getTime() - new Date(startTime).getTime()) / 60000
+            );
+            totalCost = hourlyRate && duration > 0
+                ? parseFloat(((duration / 60) * hourlyRate).toFixed(2))
+                : null;
+        } else {
+            duration = null;
+            totalCost = null;
+        }
+    } else if (input.hourlyRate !== undefined && existingEntry.duration) {
+        // Only rate changed, recalculate cost
+        totalCost = input.hourlyRate && existingEntry.duration > 0
+            ? parseFloat(((existingEntry.duration / 60) * input.hourlyRate).toFixed(2))
+            : null;
+    }
+
+    const updatedEntry = await prisma.timeEntry.update({
+        where: { id: timeEntryId },
+        data: {
+            ...(input.startTime && { startTime: input.startTime }),
+            ...(input.endTime !== undefined && { endTime: input.endTime }),
+            ...(input.hourlyRate !== undefined && { hourlyRate: input.hourlyRate }),
+            ...(duration !== undefined && { duration }),
+            ...(totalCost !== undefined && { totalCost }),
+        },
+    });
+
+    logger.info('Time entry updated', {
+        timeEntryId,
+        companyId,
+        changes: Object.keys(input),
+    });
+
+    return updatedEntry as TimeEntry;
+}
+
+/**
+ * Delete a time entry
+ */
+export async function deleteTimeEntry(
+    prisma: TenantPrismaClient,
+    timeEntryId: string,
+    companyId: string
+): Promise<void> {
+    const existingEntry = await prisma.timeEntry.findFirst({
+        where: {
+            id: timeEntryId,
+            companyId,
+        },
+    });
+
+    if (!existingEntry) {
+        throw new Error('Time entry not found');
+    }
+
+    // Prevent deleting active timers through delete endpoint
+    if (!existingEntry.endTime) {
+        throw new Error('Cannot delete an active timer. Stop the timer first.');
+    }
+
+    await prisma.timeEntry.delete({
+        where: { id: timeEntryId },
+    });
+
+    logger.info('Time entry deleted', {
+        timeEntryId,
+        companyId,
+    });
+}
+
+// ============================================
+// Cost Calculations
+// ============================================
+
+/**
+ * Calculate total cost for a work order's time entries
+ */
+export async function calculateWorkOrderCosts(
+    prisma: TenantPrismaClient,
+    workOrderId: string,
+    companyId: string,
+    currency: string = 'USD'
+): Promise<CostSummary> {
+    const entries = await prisma.timeEntry.findMany({
+        where: {
+            workOrderId,
+            companyId,
+            endTime: { not: null },
+        },
+    });
+
+    let totalDurationMinutes = 0;
+    let totalCost = 0;
+
+    for (const entry of entries) {
+        if (entry.duration) {
+            totalDurationMinutes += entry.duration;
+        }
+        if (entry.totalCost) {
+            totalCost += entry.totalCost;
+        }
+    }
+
+    return {
+        totalDurationMinutes,
+        totalDurationHours: parseFloat((totalDurationMinutes / 60).toFixed(2)),
+        totalCost: parseFloat(totalCost.toFixed(2)),
+        entryCount: entries.length,
+        currency,
+    };
+}
+
+/**
+ * Get cost summary for multiple work orders
+ */
+export async function calculateBatchCosts(
+    prisma: TenantPrismaClient,
+    workOrderIds: string[],
+    companyId: string,
+    currency: string = 'USD'
+): Promise<Map<string, CostSummary>> {
+    const results = new Map<string, CostSummary>();
+
+    await Promise.all(
+        workOrderIds.map(async (workOrderId) => {
+            try {
+                const summary = await calculateWorkOrderCosts(
+                    prisma,
+                    workOrderId,
+                    companyId,
+                    currency
+                );
+                results.set(workOrderId, summary);
+            } catch (error) {
+                logger.error('Failed to calculate costs for work order', {
+                    workOrderId,
+                    error,
+                });
+                results.set(workOrderId, {
+                    totalDurationMinutes: 0,
+                    totalDurationHours: 0,
+                    totalCost: 0,
+                    entryCount: 0,
+                    currency,
+                });
+            }
+        })
+    );
+
+    return results;
+}
+
+// ============================================
+// Validation Helpers
+// ============================================
+
+/**
+ * Check if a time range overlaps with existing entries for a user
+ */
+async function checkTimeOverlap(
+    prisma: TenantPrismaClient,
+    userId: string,
+    startTime: Date,
+    endTime: Date,
+    excludeEntryId?: string,
+    companyId?: string
+): Promise<{ id: string } | null> {
+    const where: any = {
+        userId,
+        endTime: { not: null },
+        companyId,
+        // Overlap condition: existing entry starts before new end AND existing entry ends after new start
+        AND: [
+            { startTime: { lt: endTime } },
+            { endTime: { gt: startTime } },
+        ],
+    };
+
+    if (excludeEntryId) {
+        where.id = { not: excludeEntryId };
+    }
+
+    const overlapping = await prisma.timeEntry.findFirst({
+        where,
+        select: { id: true },
+    });
+
+    return overlapping;
+}
+
+/**
+ * Get user's time entries within a date range
+ */
+export async function getTimeEntriesByDateRange(
+    prisma: TenantPrismaClient,
+    userId: string,
+    companyId: string,
+    startDate: Date,
+    endDate: Date
+): Promise<TimeEntry[]> {
+    const entries = await prisma.timeEntry.findMany({
+        where: {
+            userId,
+            companyId,
+            startTime: {
+                gte: startDate,
+                lte: endDate,
+            },
+        },
+        orderBy: { startTime: 'desc' },
+    });
+
+    return entries as TimeEntry[];
+}
+
+/**
+ * Get daily time summary for a user
+ */
+export async function getDailyTimeSummary(
+    prisma: TenantPrismaClient,
+    userId: string,
+    companyId: string,
+    date: Date
+): Promise<{
+    date: string;
+    totalMinutes: number;
+    totalHours: number;
+    entryCount: number;
+    workOrders: string[];
+}> {
+    const startOfDay = new Date(date);
+    startOfDay.setHours(0, 0, 0, 0);
+
+    const endOfDay = new Date(date);
+    endOfDay.setHours(23, 59, 59, 999);
+
+    const entries = await prisma.timeEntry.findMany({
+        where: {
+            userId,
+            companyId,
+            startTime: {
+                gte: startOfDay,
+                lte: endOfDay,
+            },
+            endTime: { not: null },
+        },
+        select: {
+            duration: true,
+            workOrderId: true,
+        },
+    });
+
+    const workOrderIds = new Set<string>();
+    let totalMinutes = 0;
+
+    for (const entry of entries) {
+        if (entry.duration) {
+            totalMinutes += entry.duration;
+        }
+        workOrderIds.add(entry.workOrderId);
+    }
+
+    return {
+        date: startOfDay.toISOString().split('T')[0],
+        totalMinutes,
+        totalHours: parseFloat((totalMinutes / 60).toFixed(2)),
+        entryCount: entries.length,
+        workOrders: Array.from(workOrderIds),
+    };
+}

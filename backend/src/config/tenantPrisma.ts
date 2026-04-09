@@ -42,6 +42,7 @@ const TENANT_SCOPED_MODELS = new Set([
     'externalWorkOrderMapping',
     'notificationPreference',
     'ragConversation',
+    'predictionResult',
 ]);
 
 /**

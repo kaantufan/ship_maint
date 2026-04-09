@@ -1,0 +1,231 @@
+import { Worker } from 'bullmq';
+import { queueConnection, closeQueues, QUEUE_NAMES } from '../queues';
+import { createDocumentWorker } from './documentWorker';
+import { createPredictionWorker } from './predictionWorker';
+import { createEmailWorker } from './emailWorker';
+import { createPDFWorker } from './pdfWorker';
+import logger from '../config/logger';
+
+// Worker registry
+const workers: Map<string, Worker<any>> = new Map();
+
+// Graceful shutdown state
+let isShuttingDown = false;
+
+/**
+ * Initialize and start all BullMQ workers
+ */
+export async function initializeWorkers(): Promise<void> {
+    logger.info('Initializing BullMQ workers...');
+
+    try {
+        // Create and register workers
+        const documentWorker = createDocumentWorker();
+        workers.set(QUEUE_NAMES.DOCUMENT_PROCESSING, documentWorker);
+
+        const predictionWorker = createPredictionWorker();
+        workers.set(QUEUE_NAMES.PREDICTION_CALCULATION, predictionWorker);
+
+        const emailWorker = createEmailWorker();
+        workers.set(QUEUE_NAMES.EMAIL_NOTIFICATION, emailWorker);
+
+        const pdfWorker = createPDFWorker();
+        workers.set(QUEUE_NAMES.PDF_GENERATION, pdfWorker);
+
+        // Start all workers
+        for (const [name, worker] of workers.entries()) {
+            worker.run();
+            logger.info(`Worker started: ${name}`);
+        }
+
+        // Setup graceful shutdown handlers
+        setupGracefulShutdown();
+
+        logger.info('All BullMQ workers initialized successfully', {
+            workerCount: workers.size,
+            queues: Array.from(workers.keys()),
+        });
+
+    } catch (error) {
+        logger.error('Failed to initialize workers', { error });
+        throw error;
+    }
+}
+
+/**
+ * Setup graceful shutdown handlers for SIGTERM and SIGINT
+ */
+function setupGracefulShutdown(): void {
+    const shutdown = async (signal: string) => {
+        if (isShuttingDown) {
+            logger.warn('Shutdown already in progress, forcing exit...');
+            process.exit(1);
+        }
+
+        isShuttingDown = true;
+        logger.info(`Received ${signal}, starting graceful shutdown...`);
+
+        try {
+            // Close all workers
+            await gracefulShutdown();
+
+            // Close all queues
+            await closeQueues();
+
+            logger.info('Graceful shutdown completed');
+            process.exit(0);
+        } catch (error) {
+            logger.error('Error during graceful shutdown', { error });
+            process.exit(1);
+        }
+    };
+
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    process.on('SIGINT', () => shutdown('SIGINT'));
+
+    // Also handle uncaught exceptions
+    process.on('uncaughtException', (error) => {
+        logger.error('Uncaught exception', { error });
+        shutdown('uncaughtException');
+    });
+
+    process.on('unhandledRejection', (reason, promise) => {
+        logger.error('Unhandled rejection', { reason, promise });
+    });
+}
+
+/**
+ * Gracefully shutdown all workers
+ */
+export async function gracefulShutdown(timeoutMs: number = 30000): Promise<void> {
+    logger.info('Shutting down BullMQ workers...');
+
+    const shutdownPromises: Promise<void>[] = [];
+
+    for (const [name, worker] of workers.entries()) {
+        const shutdownPromise = (async () => {
+            try {
+                // Close worker with timeout
+                await Promise.race([
+                    worker.close(),
+                    new Promise<void>((_, reject) =>
+                        setTimeout(() => reject(new Error(`Worker ${name} close timeout`)), timeoutMs)
+                    ),
+                ]);
+                logger.info(`Worker closed: ${name}`);
+            } catch (error) {
+                logger.error(`Failed to close worker ${name}`, { error });
+                // Force close
+                try {
+                    await worker.close(true);
+                } catch {
+                    // Ignore force close errors
+                }
+            }
+        })();
+
+        shutdownPromises.push(shutdownPromise);
+    }
+
+    await Promise.allSettled(shutdownPromises);
+
+    workers.clear();
+    logger.info('All workers shut down');
+}
+
+/**
+ * Get worker health status
+ */
+export interface WorkerHealth {
+    name: string;
+    isRunning: boolean;
+    concurrency: number;
+    processed: number;
+    failed: number;
+}
+
+export async function getWorkersHealth(): Promise<WorkerHealth[]> {
+    const health: WorkerHealth[] = [];
+
+    for (const [name, worker] of workers.entries()) {
+        try {
+            const isRunning = worker.isRunning();
+
+            health.push({
+                name,
+                isRunning,
+                concurrency: worker.opts?.concurrency || 1,
+                processed: 0, // BullMQ doesn't expose this directly, would need to track manually
+                failed: 0,
+            });
+        } catch (error) {
+            logger.error(`Failed to get health for worker ${name}`, { error });
+            health.push({
+                name,
+                isRunning: false,
+                concurrency: 0,
+                processed: 0,
+                failed: 0,
+            });
+        }
+    }
+
+    return health;
+}
+
+/**
+ * Pause all workers (useful for maintenance)
+ */
+export async function pauseAllWorkers(): Promise<void> {
+    logger.info('Pausing all workers...');
+
+    for (const [name, worker] of workers.entries()) {
+        try {
+            await worker.pause();
+            logger.info(`Worker paused: ${name}`);
+        } catch (error) {
+            logger.error(`Failed to pause worker ${name}`, { error });
+        }
+    }
+}
+
+/**
+ * Resume all workers
+ */
+export async function resumeAllWorkers(): Promise<void> {
+    logger.info('Resuming all workers...');
+
+    for (const [name, worker] of workers.entries()) {
+        try {
+            await worker.resume();
+            logger.info(`Worker resumed: ${name}`);
+        } catch (error) {
+            logger.error(`Failed to resume worker ${name}`, { error });
+        }
+    }
+}
+
+/**
+ * Get a specific worker by name
+ */
+export function getWorker(name: string): Worker<any> | undefined {
+    return workers.get(name);
+}
+
+/**
+ * Check if workers are initialized
+ */
+export function areWorkersInitialized(): boolean {
+    return workers.size > 0;
+}
+
+// Export all worker creators for individual use
+export {
+    createDocumentWorker,
+    createPredictionWorker,
+    createEmailWorker,
+    createPDFWorker,
+};
+
+// Re-export queue names for convenience
+export { QUEUE_NAMES } from '../queues';

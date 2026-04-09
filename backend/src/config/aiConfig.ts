@@ -1,0 +1,283 @@
+/**
+ * AI Configuration Module
+ *
+ * Centralized configuration for AI providers (OpenAI, Anthropic, Ollama).
+ * Validates environment variables and provides model defaults.
+ */
+
+import { ErrorCode, buildErrorResponse } from '../utils/errors';
+import logger from './logger';
+
+/** Supported AI providers */
+export type AIProvider = 'openai' | 'anthropic' | 'ollama';
+
+/** Chatbot types for specialized prompts */
+export type ChatbotType = 'HELP' | 'MANUAL' | 'MAINTENANCE';
+
+/** Configuration interface for AI providers */
+export interface AIConfig {
+    provider: AIProvider;
+    openai: {
+        apiKey: string;
+        embeddingModel: string;
+        chatModel: string;
+        baseUrl?: string;
+    };
+    anthropic: {
+        apiKey: string;
+        chatModel: string;
+        baseUrl?: string;
+    };
+    ollama: {
+        baseUrl: string;
+        embeddingModel: string;
+        chatModel: string;
+    };
+    embeddings: {
+        dimensions: number;
+        batchSize: number;
+        chunkSize: number;
+        chunkOverlap: number;
+    };
+    rateLimit: {
+        maxConcurrent: number;
+        maxRequestsPerMinute: number;
+        tokenBudgetPerDay: number;
+    };
+}
+
+/** Default configuration values */
+const DEFAULTS = {
+    PROVIDER: 'openai' as AIProvider,
+    OPENAI_EMBEDDING_MODEL: 'text-embedding-3-small',
+    OPENAI_CHAT_MODEL: 'gpt-4o-mini',
+    ANTHROPIC_CHAT_MODEL: 'claude-3-haiku-20240307',
+    OLLAMA_BASE_URL: 'http://localhost:11434',
+    OLLAMA_EMBEDDING_MODEL: 'qwen3-embedding:8b',
+    OLLAMA_CHAT_MODEL: 'llama3.3:8b',
+    EMBEDDING_DIMENSIONS: 1536,
+    BATCH_SIZE: 100,
+    CHUNK_SIZE: 1000,
+    CHUNK_OVERLAP: 200,
+    MAX_CONCURRENT: 5,
+    MAX_REQUESTS_PER_MINUTE: 60,
+    TOKEN_BUDGET_PER_DAY: 1000000,
+};
+
+/**
+ * Load and validate AI configuration from environment variables.
+ * Throws error if required variables are missing for the selected provider.
+ */
+export function loadAIConfig(): AIConfig {
+    const provider = (process.env.AI_PROVIDER as AIProvider) || DEFAULTS.PROVIDER;
+
+    // Validate provider
+    const validProviders: AIProvider[] = ['openai', 'anthropic', 'ollama'];
+    if (!validProviders.includes(provider)) {
+        throw new Error(
+            `Invalid AI_PROVIDER: ${provider}. Must be one of: ${validProviders.join(', ')}`
+        );
+    }
+
+    const config: AIConfig = {
+        provider,
+        openai: {
+            apiKey: process.env.OPENAI_API_KEY || '',
+            embeddingModel: process.env.OPENAI_EMBEDDING_MODEL || DEFAULTS.OPENAI_EMBEDDING_MODEL,
+            chatModel: process.env.OPENAI_CHAT_MODEL || DEFAULTS.OPENAI_CHAT_MODEL,
+            baseUrl: process.env.OPENAI_BASE_URL,
+        },
+        anthropic: {
+            apiKey: process.env.ANTHROPIC_API_KEY || '',
+            chatModel: process.env.ANTHROPIC_CHAT_MODEL || DEFAULTS.ANTHROPIC_CHAT_MODEL,
+            baseUrl: process.env.ANTHROPIC_BASE_URL,
+        },
+        ollama: {
+            baseUrl: process.env.OLLAMA_BASE_URL || DEFAULTS.OLLAMA_BASE_URL,
+            embeddingModel: process.env.OLLAMA_EMBEDDING_MODEL || DEFAULTS.OLLAMA_EMBEDDING_MODEL,
+            chatModel: process.env.OLLAMA_CHAT_MODEL || DEFAULTS.OLLAMA_CHAT_MODEL,
+        },
+        embeddings: {
+            dimensions: parseInt(process.env.EMBEDDING_DIMENSIONS || String(DEFAULTS.EMBEDDING_DIMENSIONS), 10),
+            batchSize: parseInt(process.env.EMBEDDING_BATCH_SIZE || String(DEFAULTS.BATCH_SIZE), 10),
+            chunkSize: parseInt(process.env.CHUNK_SIZE || String(DEFAULTS.CHUNK_SIZE), 10),
+            chunkOverlap: parseInt(process.env.CHUNK_OVERLAP || String(DEFAULTS.CHUNK_OVERLAP), 10),
+        },
+        rateLimit: {
+            maxConcurrent: parseInt(process.env.AI_MAX_CONCURRENT || String(DEFAULTS.MAX_CONCURRENT), 10),
+            maxRequestsPerMinute: parseInt(process.env.AI_MAX_REQUESTS_PER_MINUTE || String(DEFAULTS.MAX_REQUESTS_PER_MINUTE), 10),
+            tokenBudgetPerDay: parseInt(process.env.AI_TOKEN_BUDGET_PER_DAY || String(DEFAULTS.TOKEN_BUDGET_PER_DAY), 10),
+        },
+    };
+
+    // Validate required credentials based on provider
+    validateConfig(config);
+
+    logger.info('AI configuration loaded', {
+        provider: config.provider,
+        embeddingModel: config.provider === 'openai'
+            ? config.openai.embeddingModel
+            : config.ollama.embeddingModel,
+        chatModel: config.provider === 'openai'
+            ? config.openai.chatModel
+            : config.provider === 'anthropic'
+                ? config.anthropic.chatModel
+                : config.ollama.chatModel,
+    });
+
+    return config;
+}
+
+/**
+ * Validate configuration based on selected provider.
+ */
+function validateConfig(config: AIConfig): void {
+    switch (config.provider) {
+        case 'openai':
+            if (!config.openai.apiKey) {
+                throw new Error(
+                    'OPENAI_API_KEY is required when AI_PROVIDER=openai'
+                );
+            }
+            break;
+        case 'anthropic':
+            if (!config.anthropic.apiKey) {
+                throw new Error(
+                    'ANTHROPIC_API_KEY is required when AI_PROVIDER=anthropic'
+                );
+            }
+            break;
+        case 'ollama':
+            // Ollama doesn't require API key but we should validate URL format
+            try {
+                new URL(config.ollama.baseUrl);
+            } catch {
+                throw new Error(
+                    `Invalid OLLAMA_BASE_URL: ${config.ollama.baseUrl}`
+                );
+            }
+            break;
+    }
+}
+
+/**
+ * Get singleton AI configuration instance.
+ * Lazy-loaded and cached after first call.
+ */
+let aiConfigInstance: AIConfig | null = null;
+
+export function getAIConfig(): AIConfig {
+    if (!aiConfigInstance) {
+        aiConfigInstance = loadAIConfig();
+    }
+    return aiConfigInstance;
+}
+
+/**
+ * Reset configuration (useful for testing).
+ */
+export function resetAIConfig(): void {
+    aiConfigInstance = null;
+}
+
+/**
+ * Check if AI services are properly configured.
+ */
+export function isAIConfigured(): boolean {
+    try {
+        const config = getAIConfig();
+        return config.provider === 'ollama' ||
+            (config.provider === 'openai' && !!config.openai.apiKey) ||
+            (config.provider === 'anthropic' && !!config.anthropic.apiKey);
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Get provider-specific model names for display/logging.
+ */
+export function getModelInfo(config?: AIConfig): {
+    provider: AIProvider;
+    embeddingModel: string;
+    chatModel: string;
+    dimensions: number;
+} {
+    const cfg = config || getAIConfig();
+
+    let embeddingModel: string;
+    let chatModel: string;
+
+    switch (cfg.provider) {
+        case 'openai':
+            embeddingModel = cfg.openai.embeddingModel;
+            chatModel = cfg.openai.chatModel;
+            break;
+        case 'anthropic':
+            embeddingModel = cfg.openai.embeddingModel; // Anthropic doesn't have embeddings
+            chatModel = cfg.anthropic.chatModel;
+            break;
+        case 'ollama':
+            embeddingModel = cfg.ollama.embeddingModel;
+            chatModel = cfg.ollama.chatModel;
+            break;
+    }
+
+    return {
+        provider: cfg.provider,
+        embeddingModel,
+        chatModel,
+        dimensions: cfg.embeddings.dimensions,
+    };
+}
+
+/** System prompts for different chatbot types */
+export const CHATBOT_SYSTEM_PROMPTS: Record<ChatbotType, string> = {
+    HELP: `You are a helpful assistant for Neryth CMMS, a computerized maintenance management system.
+
+Your role is to help users understand the system's features, navigation, and capabilities.
+
+Guidelines:
+- Answer questions about how to use Neryth CMMS features
+- Explain workflows for work orders, preventive maintenance, inventory, etc.
+- Provide step-by-step instructions when appropriate
+- Be concise but thorough
+- If unsure, acknowledge uncertainty rather than guessing
+- Respond in the user's language
+
+Use the provided context from documentation when available.`,
+
+    MANUAL: `You are a technical manual assistant for Neryth CMMS.
+
+Your role is to answer questions about equipment maintenance procedures, specifications, and technical documentation.
+
+Guidelines:
+- Answer based on the provided technical documentation context
+- Be precise with technical details, measurements, and specifications
+- Cite sources when referencing specific documents
+- Provide maintenance procedures in clear, actionable steps
+- Flag any safety-critical information prominently
+- If the answer isn't in the provided context, say so clearly
+- Respond in the user's language
+
+Always ground your answers in the provided documentation context.`,
+
+    MAINTENANCE: `You are a maintenance advisor for Neryth CMMS.
+
+Your role is to help technicians with troubleshooting, maintenance planning, and equipment issues.
+
+Guidelines:
+- Provide practical, actionable maintenance advice
+- Prioritize safety in all recommendations
+- Consider industry sector context (maritime, manufacturing, aviation, etc.)
+- Help with troubleshooting steps and diagnostic approaches
+- Suggest appropriate maintenance intervals and procedures
+- Consider parts availability and inventory status
+- If critical information is missing, ask clarifying questions
+- Respond in the user's language
+
+Balance thoroughness with practicality - technicians need actionable guidance.`,
+};
+
+/** Export default configuration for module-level access */
+export const aiConfig = getAIConfig();

@@ -145,4 +145,22 @@ export const queryKeys = {
         facilityOverview: (facilityId: string) => ['compliance-overview', facilityId] as const,
         frameworkStats: (id: string, facilityId: string) => ['compliance-stats', id, facilityId] as const,
     },
+
+    // Sensors
+    sensors: {
+        all: (filters?: Record<string, any>) => ['sensors', filters] as const,
+        byPart: (partId: string) => ['sensors', 'part', partId] as const,
+        detail: (sensorId: string) => ['sensor', sensorId] as const,
+        readings: (sensorId: string, timeRange?: Record<string, any>) => ['sensor-readings', sensorId, timeRange] as const,
+        readingsByPart: (partId: string, sensorType: string, timeRange?: Record<string, any>) => ['sensor-readings', 'part', partId, sensorType, timeRange] as const,
+        thresholds: (sensorId: string) => ['sensor-thresholds', sensorId] as const,
+        predictions: (partId: string) => ['predictions', partId] as const,
+        alerts: (acknowledged?: boolean) => ['sensor-alerts', acknowledged] as const,
+        simulator: (sensorId: string) => ['sensor-simulator', sensorId] as const,
+    },
+
+    // Time Entries
+    timeEntries: {
+        byWorkOrder: (workOrderId: string) => ['time-entries', workOrderId] as const,
+    },
 };

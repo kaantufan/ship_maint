@@ -1,0 +1,749 @@
+/**
+ * Chat Service
+ *
+ * Manages AI chatbot interactions with 3 specialized types:
+ * - HELP: General system assistance
+ * - MANUAL: Technical documentation queries
+ * - MAINTENANCE: Maintenance advice and troubleshooting
+ *
+ * Features:
+ * - Streaming response handling
+ * - Conversation history management
+ * - Source citations
+ * - Rate limiting and token tracking
+ */
+
+import { HumanMessage, SystemMessage, AIMessage, BaseMessage } from '@langchain/core/messages';
+import { getTenantPrisma, TenantPrismaClient } from '../../config/tenantPrisma';
+import { createChatModel, getSystemPrompt, withRateLimit, AIProviderError, checkProviderHealth } from './aiProviderService';
+import { retrieveContext, RAGContext } from './ragPipeline';
+import { ChatbotType, getAIConfig, CHATBOT_SYSTEM_PROMPTS } from '../../config/aiConfig';
+import { ErrorCode } from '../../utils/errors';
+import logger from '../../config/logger';
+import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+
+/** Chat message format for storage */
+export interface ChatMessage {
+    role: 'user' | 'assistant' | 'system';
+    content: string;
+    timestamp: string;
+    sources?: SourceCitation[];
+    metadata?: Record<string, unknown>;
+}
+
+/** Source citation for RAG responses */
+export interface SourceCitation {
+    content: string;
+    similarity: number;
+    sourceDocument?: string;
+    pageNumber?: number;
+}
+
+/** Chat completion result */
+export interface ChatCompletionResult {
+    content: string;
+    sources: SourceCitation[];
+    confidence: number;
+    conversationId: string;
+    tokensUsed: {
+        prompt: number;
+        completion: number;
+        total: number;
+    };
+}
+
+/** Streaming chunk result */
+export interface StreamingChunk {
+    content: string;
+    done: boolean;
+    sources?: SourceCitation[];
+}
+
+/** Options for chat completion */
+export interface ChatOptions {
+    conversationId?: string;
+    enableRAG?: boolean;
+    facilityId?: string;
+    topK?: number;
+    temperature?: number;
+    maxContextLength?: number;
+    metadata?: Record<string, unknown>;
+}
+
+/** Conversation summary */
+export interface ConversationSummary {
+    id: string;
+    chatbotType: ChatbotType;
+    messageCount: number;
+    lastMessageAt: Date;
+}
+
+/** Custom error for chat operations */
+export class ChatServiceError extends Error {
+    constructor(
+        message: string,
+        public readonly code: string = ErrorCode.SERVICE_UNAVAILABLE
+    ) {
+        super(message);
+        this.name = 'ChatServiceError';
+    }
+}
+
+/** Maximum messages to retain in conversation history */
+const MAX_CONVERSATION_HISTORY = 20;
+
+/** Minimum confidence threshold for RAG responses */
+const MIN_CONFIDENCE_THRESHOLD = 0.5;
+
+/** Maximum characters for assembled context */
+const MAX_CONTEXT_CHARS = 6000;
+
+/**
+ * Calculate confidence score based on RAG context.
+ *
+ * @param context - Retrieved context
+ * @returns Confidence score (0-1)
+ */
+function calculateConfidence(context: RAGContext): number {
+    if (!context.sources || context.sources.length === 0) {
+        return 0.3; // No context - low confidence
+    }
+
+    const avgSimilarity = context.sources.reduce((sum, s) => sum + s.similarity, 0) / context.sources.length;
+    const hasHighSimilarity = context.sources.some(s => s.similarity > 0.8);
+
+    if (hasHighSimilarity && avgSimilarity > 0.7) {
+        return 0.9;
+    } else if (avgSimilarity > 0.6) {
+        return 0.7;
+    } else if (avgSimilarity > MIN_CONFIDENCE_THRESHOLD) {
+        return 0.5;
+    }
+    return 0.4;
+}
+
+/**
+ * Load conversation history from database.
+ *
+ * @param conversationId - Conversation ID
+ * @param companyId - Tenant company ID
+ * @param userId - User ID for access verification
+ * @returns Array of messages or null if not found
+ */
+async function loadConversationHistory(
+    conversationId: string,
+    companyId: string,
+    userId: string
+): Promise<ChatMessage[] | null> {
+    const db = getTenantPrisma(companyId);
+
+    try {
+        const conversation = await db.ragConversation.findFirst({
+            where: { id: conversationId, userId },
+        });
+
+        if (!conversation) {
+            return null;
+        }
+
+        return (conversation.messages as unknown as ChatMessage[]) || [];
+    } catch (error) {
+        logger.error('Failed to load conversation', {
+            conversationId,
+            companyId,
+            error: error instanceof Error ? error.message : String(error),
+        });
+        return null;
+    }
+}
+
+/**
+ * Build LangChain message objects from stored messages.
+ *
+ * @param messages - Stored chat messages
+ * @param systemPrompt - System prompt to prepend
+ * @returns Array of BaseMessage objects
+ */
+function buildMessageHistory(
+    messages: ChatMessage[],
+    systemPrompt: string
+): BaseMessage[] {
+    const history: BaseMessage[] = [new SystemMessage(systemPrompt)];
+
+    // Only include recent messages to stay within context limits
+    const recentMessages = messages.slice(-MAX_CONVERSATION_HISTORY);
+
+    for (const msg of recentMessages) {
+        switch (msg.role) {
+            case 'user':
+                history.push(new HumanMessage(msg.content));
+                break;
+            case 'assistant':
+                history.push(new AIMessage(msg.content));
+                break;
+            // System messages are handled separately
+        }
+    }
+
+    return history;
+}
+
+/**
+ * Create a new conversation in the database.
+ *
+ * @param chatbotType - Type of chatbot
+ * @param companyId - Tenant company ID
+ * @param userId - User ID
+ * @param facilityId - Optional facility ID
+ * @param title - Optional conversation title
+ * @returns New conversation ID
+ */
+async function createConversation(
+    chatbotType: ChatbotType,
+    companyId: string,
+    userId: string,
+    facilityId?: string,
+    _title?: string
+): Promise<string> {
+    const db = getTenantPrisma(companyId);
+
+    try {
+        const conversation = await db.ragConversation.create({
+            data: {
+                chatbotType,
+                companyId,
+                userId,
+                facilityId: facilityId || null,
+                messages: [],
+            },
+        });
+
+        return conversation.id;
+    } catch (error) {
+        logger.error('Failed to create conversation', {
+            companyId,
+            userId,
+            error: error instanceof Error ? error.message : String(error),
+        });
+        throw new ChatServiceError(
+            'Failed to create conversation',
+            ErrorCode.DATABASE_ERROR
+        );
+    }
+}
+
+/**
+ * Save message to conversation.
+ *
+ * @param conversationId - Conversation ID
+ * @param companyId - Tenant company ID
+ * @param userId - User ID
+ * @param userMessage - User's message
+ * @param assistantResponse - Assistant's response
+ * @param sources - Source citations
+ */
+async function saveConversationMessages(
+    conversationId: string,
+    companyId: string,
+    userId: string,
+    userMessage: string,
+    assistantResponse: string,
+    sources: SourceCitation[]
+): Promise<void> {
+    const db = getTenantPrisma(companyId);
+
+    try {
+        const existing = await db.ragConversation.findFirst({
+            where: { id: conversationId, companyId, userId },
+        });
+
+        if (!existing) {
+            throw new ChatServiceError('Conversation not found');
+        }
+
+        const messages = (existing.messages as unknown as ChatMessage[]) || [];
+        const timestamp = new Date().toISOString();
+
+        messages.push(
+            {
+                role: 'user',
+                content: userMessage,
+                timestamp,
+            },
+            {
+                role: 'assistant',
+                content: assistantResponse,
+                timestamp,
+                sources: sources.length > 0 ? sources : undefined,
+            }
+        );
+
+        await db.ragConversation.update({
+            where: { id: conversationId },
+            data: { messages },
+        });
+    } catch (error) {
+        if (error instanceof ChatServiceError) throw error;
+
+        logger.error('Failed to save conversation messages', {
+            conversationId,
+            error: error instanceof Error ? error.message : String(error),
+        });
+        throw new ChatServiceError(
+            'Failed to save conversation',
+            ErrorCode.DATABASE_ERROR
+        );
+    }
+}
+
+/**
+ * Execute chat completion with RAG context.
+ *
+ * @param message - User message
+ * @param chatbotType - Type of chatbot
+ * @param companyId - Tenant company ID
+ * @param userId - User ID
+ * @param options - Chat options
+ * @returns Chat completion result
+ */
+export async function chat(
+    message: string,
+    chatbotType: ChatbotType,
+    companyId: string,
+    userId: string,
+    options: ChatOptions = {}
+): Promise<ChatCompletionResult> {
+    const startTime = Date.now();
+
+    try {
+        // Get or create conversation
+        let conversationId = options.conversationId;
+        if (!conversationId) {
+            conversationId = await createConversation(
+                chatbotType,
+                companyId,
+                userId,
+                options.facilityId
+            );
+        }
+
+        // Load conversation history
+        const history = await loadConversationHistory(conversationId, companyId, userId);
+        if (!history && options.conversationId) {
+            // Conversation not found, create new one
+            conversationId = await createConversation(
+                chatbotType,
+                companyId,
+                userId,
+                options.facilityId
+            );
+        }
+
+        // Retrieve RAG context if enabled (default true for MANUAL and MAINTENANCE)
+        const enableRAG = options.enableRAG ??
+            (chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE');
+
+        let context: RAGContext = { content: '', sources: [], totalTokens: 0 };
+        if (enableRAG) {
+            context = await retrieveContext(message, companyId, {
+                facilityId: options.facilityId,
+                topK: options.topK || 5,
+                maxContextLength: options.maxContextLength || MAX_CONTEXT_CHARS,
+            });
+        }
+
+        // Calculate confidence
+        const confidence = calculateConfidence(context);
+
+        // Build system prompt with context
+        const systemPrompt = getSystemPrompt(chatbotType);
+        const fullPrompt = context.content
+            ? `${systemPrompt}\n\nRelevant context from documentation:\n${context.content}\n\nUse the above context to answer the user's question. If the context doesn't contain relevant information, say so clearly.`
+            : systemPrompt;
+
+        // Build message history
+        const messages = buildMessageHistory(history || [], fullPrompt);
+        messages.push(new HumanMessage(message));
+
+        // Get chat model
+        const model = createChatModel(true, options.temperature ?? 0.3);
+
+        // Execute chat completion with rate limiting
+        const response = await withRateLimit(
+            () => model.invoke(messages),
+            message.length / 4 + (context.content?.length || 0) / 4
+        ) as { content: string | unknown };
+
+        const content = typeof response.content === 'string'
+            ? response.content
+            : JSON.stringify(response.content);
+
+        // Estimate tokens
+        const promptTokens = messages.reduce((sum, m) => sum + (m.content as string).length / 4, 0);
+        const completionTokens = content.length / 4;
+
+        // Add warning indicator for low confidence
+        let finalContent = content;
+        if (confidence < 0.6 && enableRAG) {
+            finalContent = `⚠️ Low confidence match: ${content}`;
+        }
+
+        // Save to conversation history
+        await saveConversationMessages(
+            conversationId,
+            companyId,
+            userId,
+            message,
+            finalContent,
+            context.sources
+        );
+
+        const duration = Date.now() - startTime;
+        logger.info('Chat completion completed', {
+            companyId,
+            chatbotType,
+            conversationId,
+            durationMs: duration,
+            confidence,
+            hasContext: !!context.content,
+        });
+
+        return {
+            content: finalContent,
+            sources: context.sources,
+            confidence,
+            conversationId,
+            tokensUsed: {
+                prompt: Math.ceil(promptTokens),
+                completion: Math.ceil(completionTokens),
+                total: Math.ceil(promptTokens + completionTokens),
+            },
+        };
+    } catch (error) {
+        if (error instanceof ChatServiceError || error instanceof AIProviderError) {
+            throw error;
+        }
+
+        logger.error('Chat completion failed', {
+            companyId,
+            chatbotType,
+            error: error instanceof Error ? error.message : String(error),
+        });
+        throw new ChatServiceError(
+            `Chat completion failed: ${error instanceof Error ? error.message : String(error)}`
+        );
+    }
+}
+
+/**
+ * Stream chat responses for real-time UI updates.
+ *
+ * @param message - User message
+ * @param chatbotType - Type of chatbot
+ * @param companyId - Tenant company ID
+ * @param userId - User ID
+ * @param options - Chat options
+ * @yields Streaming chunks
+ */
+export async function* streamChat(
+    message: string,
+    chatbotType: ChatbotType,
+    companyId: string,
+    userId: string,
+    options: ChatOptions = {}
+): AsyncGenerator<StreamingChunk> {
+    const startTime = Date.now();
+
+    try {
+        // Get or create conversation
+        let conversationId = options.conversationId;
+        if (!conversationId) {
+            conversationId = await createConversation(
+                chatbotType,
+                companyId,
+                userId,
+                options.facilityId
+            );
+        }
+
+        // Load conversation history
+        const history = await loadConversationHistory(conversationId, companyId, userId);
+
+        // Retrieve RAG context
+        const enableRAG = options.enableRAG ??
+            (chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE');
+
+        let context: RAGContext = { content: '', sources: [], totalTokens: 0 };
+        if (enableRAG) {
+            context = await retrieveContext(message, companyId, {
+                facilityId: options.facilityId,
+                topK: options.topK || 5,
+                maxContextLength: options.maxContextLength || MAX_CONTEXT_CHARS,
+            });
+        }
+
+        // Build system prompt with context
+        const systemPrompt = getSystemPrompt(chatbotType);
+        const fullPrompt = context.content
+            ? `${systemPrompt}\n\nRelevant context from documentation:\n${context.content}\n\nUse the above context to answer the user's question. If the context doesn't contain relevant information, say so clearly.`
+            : systemPrompt;
+
+        // Build message history
+        const messages = buildMessageHistory(history || [], fullPrompt);
+        messages.push(new HumanMessage(message));
+
+        // Get streaming chat model
+        const model = createChatModel(true, options.temperature ?? 0.3);
+
+        // Stream response
+        let fullContent = '';
+        const stream = await model.stream(messages);
+
+        for await (const chunk of stream) {
+            const content = typeof chunk.content === 'string'
+                ? chunk.content
+                : JSON.stringify(chunk.content);
+
+            fullContent += content;
+
+            yield {
+                content,
+                done: false,
+            };
+        }
+
+        // Calculate confidence
+        const confidence = calculateConfidence(context);
+
+        // Add warning for low confidence
+        if (confidence < 0.6 && enableRAG) {
+            const warning = '\n\n⚠️ Low confidence match';
+            fullContent += warning;
+            yield {
+                content: warning,
+                done: false,
+            };
+        }
+
+        // Final chunk with sources
+        yield {
+            content: '',
+            done: true,
+            sources: context.sources,
+        };
+
+        // Save complete response
+        await saveConversationMessages(
+            conversationId,
+            companyId,
+            userId,
+            message,
+            fullContent,
+            context.sources
+        );
+
+        const duration = Date.now() - startTime;
+        logger.info('Streaming chat completed', {
+            companyId,
+            chatbotType,
+            conversationId,
+            durationMs: duration,
+        });
+    } catch (error) {
+        logger.error('Streaming chat failed', {
+            companyId,
+            chatbotType,
+            error: error instanceof Error ? error.message : String(error),
+        });
+        throw new ChatServiceError(
+            `Streaming chat failed: ${error instanceof Error ? error.message : String(error)}`
+        );
+    }
+}
+
+/**
+ * Get user's conversation history.
+ *
+ * @param companyId - Tenant company ID
+ * @param userId - User ID
+ * @param chatbotType - Optional filter by chatbot type
+ * @param limit - Maximum results
+ * @returns Array of conversation summaries
+ */
+export async function getConversations(
+    companyId: string,
+    userId: string,
+    chatbotType?: ChatbotType,
+    limit: number = 20
+): Promise<ConversationSummary[]> {
+    const db = getTenantPrisma(companyId);
+
+    try {
+        const where: any = { userId };
+        if (chatbotType) {
+            where.chatbotType = chatbotType;
+        }
+
+        const conversations = await db.ragConversation.findMany({
+            where,
+            orderBy: { updatedAt: 'desc' },
+            take: limit,
+        });
+
+        return conversations.map(c => {
+            const messages = (c.messages as unknown as ChatMessage[]) || [];
+            return {
+                id: c.id,
+                chatbotType: c.chatbotType as ChatbotType,
+                messageCount: messages.length,
+                lastMessageAt: c.updatedAt,
+            };
+        });
+    } catch (error) {
+        logger.error('Failed to get conversations', {
+            companyId,
+            userId,
+            error: error instanceof Error ? error.message : String(error),
+        });
+        throw new ChatServiceError(
+            'Failed to get conversations',
+            ErrorCode.DATABASE_ERROR
+        );
+    }
+}
+
+/**
+ * Get a specific conversation with full messages.
+ *
+ * @param conversationId - Conversation ID
+ * @param companyId - Tenant company ID
+ * @param userId - User ID for access verification
+ * @returns Conversation with messages or null
+ */
+export async function getConversation(
+    conversationId: string,
+    companyId: string,
+    userId: string
+): Promise<{
+    id: string;
+    chatbotType: ChatbotType;
+    messages: ChatMessage[];
+    facilityId?: string;
+    createdAt: Date;
+    updatedAt: Date;
+} | null> {
+    const db = getTenantPrisma(companyId);
+
+    try {
+        const conversation = await db.ragConversation.findFirst({
+            where: { id: conversationId, userId },
+        });
+
+        if (!conversation) {
+            return null;
+        }
+
+        return {
+            id: conversation.id,
+            chatbotType: conversation.chatbotType as ChatbotType,
+            messages: (conversation.messages as unknown as ChatMessage[]) || [],
+            facilityId: conversation.facilityId || undefined,
+            createdAt: conversation.createdAt,
+            updatedAt: conversation.updatedAt,
+        };
+    } catch (error) {
+        logger.error('Failed to get conversation', {
+            conversationId,
+            error: error instanceof Error ? error.message : String(error),
+        });
+        throw new ChatServiceError(
+            'Failed to get conversation',
+            ErrorCode.DATABASE_ERROR
+        );
+    }
+}
+
+/**
+ * Delete a conversation.
+ *
+ * @param conversationId - Conversation ID
+ * @param companyId - Tenant company ID
+ * @param userId - User ID for access verification
+ */
+export async function deleteConversation(
+    conversationId: string,
+    companyId: string,
+    userId: string
+): Promise<void> {
+    const db = getTenantPrisma(companyId);
+
+    try {
+        await db.ragConversation.deleteMany({
+            where: { id: conversationId, userId },
+        });
+    } catch (error) {
+        logger.error('Failed to delete conversation', {
+            conversationId,
+            error: error instanceof Error ? error.message : String(error),
+        });
+        throw new ChatServiceError(
+            'Failed to delete conversation',
+            ErrorCode.DATABASE_ERROR
+        );
+    }
+}
+
+/**
+ * Clear all conversations for a user.
+ *
+ * @param companyId - Tenant company ID
+ * @param userId - User ID
+ * @param chatbotType - Optional filter by chatbot type
+ */
+export async function clearConversations(
+    companyId: string,
+    userId: string,
+    chatbotType?: ChatbotType
+): Promise<number> {
+    const db = getTenantPrisma(companyId);
+
+    try {
+        const where: any = { userId };
+        if (chatbotType) {
+            where.chatbotType = chatbotType;
+        }
+
+        const result = await db.ragConversation.deleteMany({ where });
+        return result.count;
+    } catch (error) {
+        logger.error('Failed to clear conversations', {
+            companyId,
+            userId,
+            error: error instanceof Error ? error.message : String(error),
+        });
+        throw new ChatServiceError(
+            'Failed to clear conversations',
+            ErrorCode.DATABASE_ERROR
+        );
+    }
+}
+
+/**
+ * Check chat service health.
+ */
+export async function checkChatHealth(): Promise<{
+    healthy: boolean;
+    provider: string;
+    chatModel: string;
+    error?: string;
+}> {
+    const config = getAIConfig();
+    const providerHealth = await checkProviderHealth();
+
+    return {
+        healthy: providerHealth.healthy,
+        provider: providerHealth.provider,
+        chatModel: providerHealth.chatModel,
+        error: providerHealth.error,
+    };
+}

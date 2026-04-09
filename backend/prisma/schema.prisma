@@ -4,14 +4,14 @@
 
 generator client {
   provider        = "prisma-client-js"
-  // previewFeatures = ["postgresqlExtensions"] // TODO: Enable when pgvector is installed
+  previewFeatures = ["postgresqlExtensions"]
 }
 
 datasource db {
   provider   = "postgresql"
   url        = env("DATABASE_URL")
   directUrl  = env("DIRECT_URL")
-  // extensions = [vector] // TODO: Enable when pgvector is installed
+  extensions = [vector]
 }
 
 // ============================================
@@ -311,6 +311,12 @@ model Company {
   reports                Report[]
   workOrderComments      WorkOrderComment[]
 
+  // V7 Phase 2: Sensor & Prediction
+  sensorReadings     SensorReading[]
+  sensorThresholds   SensorThreshold[]
+  anomalyLogs        AnomalyLog[]
+  predictionLogs     PredictionLog[]
+
   @@map("companies")
 }
 
@@ -556,6 +562,12 @@ model Part {
   runningHoursLogs   RunningHoursLog[]
   billOfMaterials    BillOfMaterial[]
   pmThresholds       PMThreshold[]
+
+  // V7 Phase 2: Sensor & Prediction
+  sensorReadings    SensorReading[]
+  sensorThresholds  SensorThreshold[]
+  anomalyLogs       AnomalyLog[]
+  predictionLogs    PredictionLog[]
 
   @@index([companyId])
   @@index([companyId, nextMaintenanceDate])
@@ -1347,12 +1359,40 @@ enum ChatbotType {
   MAINTENANCE
 }
 
+// ============================================
+// V7 PHASE 2: SENSOR & PREDICTION SYSTEM
+// ============================================
+
+enum SensorType {
+  TEMPERATURE
+  VIBRATION
+  PRESSURE
+  HUMIDITY
+  CURRENT
+  RPM
+  CUSTOM
+}
+
+enum DataSource {
+  MANUAL
+  API
+  MQTT
+}
+
+enum PredictionType {
+  FAILURE_PROBABILITY
+  NEXT_FAILURE_DATE
+  MTBF
+  RUL
+  COST_FORECAST
+}
+
 model DocumentEmbedding {
   id          String   @id @default(uuid())
   documentId  String?  // FK to documents table (nullable for manual text)
   chunkIndex  Int
   content     String   // The text chunk
-  // embedding   Unsupported("vector(1024)")? // pgvector — TODO: Enable when pgvector is installed
+  embedding   Unsupported("vector(1536)")? // pgvector — 1536 dimensions for OpenAI embeddings
   metadata    Json?    // { documentType, pageNumber, sourceUrl, ... }
   createdAt   DateTime @default(now())
 
@@ -1670,4 +1710,184 @@ model Feedback {
   @@index([userId])
   @@index([status])
   @@map("feedback")
+}
+
+// ============================================
+// V7 PHASE 2: SENSOR & PREDICTION MODELS (Updated)
+// ============================================
+
+model SensorReading {
+  id          String     @id @default(uuid())
+  companyId   String
+  facilityId  String?
+  partId      String
+  sensorType  SensorType
+  value       Float
+  unit        String
+  source      DataSource @default(MANUAL)
+  recordedAt  DateTime   @default(now())
+  recordedById String?
+  metadata    Json?      @default("{}")
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  part          Part          @relation(fields: [partId], references: [id], onDelete: Cascade)
+  anomalyLogs   AnomalyLog[]
+
+  @@index([companyId])
+  @@index([facilityId])
+  @@index([partId, sensorType])
+  @@index([recordedAt])
+  @@index([companyId, partId, sensorType, recordedAt])
+  @@map("sensor_readings")
+}
+
+model SensorThreshold {
+  id                String     @id @default(uuid())
+  companyId         String
+  facilityId        String?
+  partId            String
+  sensorType        SensorType
+  minValue          Float?
+  maxValue          Float?
+  warningThreshold  Float?
+  criticalThreshold Float?
+  enabled           Boolean    @default(true)
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  part    Part    @relation(fields: [partId], references: [id], onDelete: Cascade)
+
+  @@unique([partId, sensorType])
+  @@index([companyId])
+  @@index([facilityId])
+  @@map("sensor_thresholds")
+}
+
+model AnomalyLog {
+  id               String   @id @default(uuid())
+  companyId        String
+  facilityId       String?
+  partId           String
+  sensorReadingId  String
+  zScore           Float
+  threshold        Float
+  severity         String   // critical, warning, info
+  context          String   // spike, drop, gradual_drift, pattern_break
+  windowMean       Float
+  windowStdDev     Float
+  acknowledged     Boolean  @default(false)
+  acknowledgedById String?
+  acknowledgedAt   DateTime?
+  createdAt        DateTime @default(now())
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  part          Part          @relation(fields: [partId], references: [id], onDelete: Cascade)
+  sensorReading SensorReading @relation(fields: [sensorReadingId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([facilityId])
+  @@index([partId])
+  @@index([sensorReadingId])
+  @@index([severity])
+  @@index([createdAt])
+  @@map("anomaly_logs")
+}
+
+model PredictionLog {
+  id             String         @id @default(uuid())
+  companyId      String
+  facilityId     String?
+  partId         String
+  predictionType PredictionType
+  value          Float          // Primary prediction value
+  confidence     Float
+  shadowMode     Boolean        @default(true)
+  metadata       Json?          @default("{}")
+  createdAt      DateTime       @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  part    Part    @relation(fields: [partId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([facilityId])
+  @@index([partId])
+  @@index([predictionType])
+  @@index([createdAt])
+  @@map("prediction_logs")
+}
+
+model TimeEntry {
+  id          String    @id @default(uuid())
+  companyId   String
+  workOrderId String
+  userId      String
+  startTime   DateTime
+  endTime     DateTime?
+  duration    Int?      // minutes
+  hourlyRate  Float?
+  totalCost   Float?
+
+  @@index([workOrderId])
+  @@index([companyId])
+  @@map("time_entries")
+}
+
+// ============================================
+// V7 PHASE 2: PROCUREMENT MODELS
+// ============================================
+
+model PurchaseOrder {
+  id           String              @id @default(uuid())
+  companyId    String
+  facilityId   String
+  poNumber     String
+  vendorName   String
+  vendorEmail  String?
+  vendorPhone  String?
+  status       PurchaseOrderStatus @default(DRAFT)
+  totalAmount  Float?
+  currency     String              @default("USD")
+  notes        String?
+  approvedBy   String?
+  approvedAt   DateTime?
+  expectedDate DateTime?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  items PurchaseOrderItem[]
+
+  @@unique([companyId, poNumber])
+  @@index([companyId])
+  @@index([facilityId])
+  @@index([status])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id              String  @id @default(uuid())
+  purchaseOrderId String
+  partId          String?
+  description     String
+  quantity        Int
+  unitPrice       Float
+  totalPrice      Float?
+  receivedQty     Int     @default(0)
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@index([purchaseOrderId])
+  @@map("purchase_order_items")
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  SENT
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
 }

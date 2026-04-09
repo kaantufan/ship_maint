@@ -19,6 +19,8 @@ import { checkMaintenanceNotifications } from './utils/notifications';
 import { generatePlannedWorkOrders } from './utils/workOrderScheduler';
 import { getStorageService, LocalStorageService } from './services/storageService';
 import { initSocketServer } from './socket/socketServer';
+import { initializeWorkers, gracefulShutdown as shutdownWorkers } from './workers';
+import { mountBullBoardRoutes } from './utils/bullboard';
 
 // Validate configuration
 validateConfig();
@@ -249,6 +251,9 @@ app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 // API routes
 app.use('/api', routes);
 
+// Bull Board Admin UI and API routes
+mountBullBoardRoutes(app);
+
 // Serve frontend in production (SPA fallback)
 if (config.nodeEnv === 'production') {
     const frontendPath = path.join(__dirname, '..', '..', 'frontend', 'dist');
@@ -284,6 +289,9 @@ const startServer = async () => {
         // Replaces node-cron with persistent, reliable job scheduling
         await initJobQueue();
 
+        // Initialize BullMQ workers for async job processing
+        await initializeWorkers();
+
         // Defer maintenance checks — run 30 seconds after startup so the server
         // is responsive immediately and DB isn't hammered during boot
         setTimeout(async () => {
@@ -310,6 +318,7 @@ startServer();
 // Graceful shutdown
 process.on('SIGTERM', async () => {
     logger.info('SIGTERM received, shutting down...');
+    await shutdownWorkers();
     await stopJobQueue();
     await flushSentry();
     await prisma.$disconnect();
@@ -318,6 +327,7 @@ process.on('SIGTERM', async () => {
 
 process.on('SIGINT', async () => {
     logger.info('SIGINT received, shutting down...');
+    await shutdownWorkers();
     await stopJobQueue();
     await flushSentry();
     await prisma.$disconnect();

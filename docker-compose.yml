@@ -1,16 +1,18 @@
-# docker-compose.yml — Development environment
+# docker-compose.yml — Neryth CMMS Development Environment (Phase 2)
 version: "3.9"
 
 services:
+  # PostgreSQL with pgvector extension for AI/RAG
   db:
-    image: postgres:16-alpine
+    image: ankane/pgvector:pg16
     restart: unless-stopped
     environment:
       POSTGRES_DB: neryth
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./backend/prisma/migrations:/docker-entrypoint-initdb.d
     ports:
       - "5432:5432"
     healthcheck:
@@ -18,7 +20,26 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    command: >
+      postgres
+      -c shared_preload_libraries=pgvector
+      -c log_statement=all
 
+  # Redis for BullMQ job queues
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # Backend API server
   backend:
     build:
       context: .
@@ -27,20 +48,38 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
-      NODE_ENV: development
-      PORT: 3001
-      DATABASE_URL: postgresql://postgres:postgres@db:5432/neryth?schema=public
-      JWT_SECRET: dev-secret-change-in-production-minimum-32-chars
-      JWT_EXPIRES_IN: 7d
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: ${BACKEND_PORT:-3001}
+      DATABASE_URL: postgresql://postgres:${DB_PASSWORD:-postgres}@db:5432/neryth?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production-minimum-32-chars}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
       UPLOAD_DIR: /app/uploads
-      APP_DOMAIN: ""
-      ALLOWED_ORIGINS: "*"
+      APP_DOMAIN: ${APP_DOMAIN:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-*}
+      # AI Provider Configuration
+      AI_PROVIDER: ${AI_PROVIDER:-ollama}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OPENAI_CHAT_MODEL: ${OPENAI_CHAT_MODEL:-gpt-4o-mini}
+      OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
+      # Worker Configuration
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-3}
+      WORKER_RATE_LIMIT: ${WORKER_RATE_LIMIT:-10}
+      # Logging
+      LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - uploads:/app/uploads
     ports:
-      - "3001:3001"
+      - "${BACKEND_PORT:-3001}:3001"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
+  # Frontend web application
   frontend:
     build:
       context: .
@@ -49,10 +88,61 @@ services:
     depends_on:
       - backend
     ports:
-      - "80:80"
+      - "${FRONTEND_PORT:-80}:80"
     volumes:
       - ./Caddyfile.dev:/etc/caddy/Caddyfile
+    environment:
+      - BACKEND_URL=http://backend:3001
+
+  # BullMQ Worker for background job processing
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    restart: unless-stopped
+    depends_on:
+      - db
+      - redis
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://postgres:${DB_PASSWORD:-postgres}@db:5432/neryth?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production-minimum-32-chars}
+      AI_PROVIDER: ${AI_PROVIDER:-ollama}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-3}
+      WORKER_RATE_LIMIT: ${WORKER_RATE_LIMIT:-10}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    command: npm run worker
+    volumes:
+      - uploads:/app/uploads
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # Optional: Ollama for local AI (if not running on host)
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - OLLAMA_HOST=0.0.0.0
+    profiles:
+      - ai-local
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
 
 volumes:
   pgdata:
+  redis_data:
   uploads:
+  ollama_data:
