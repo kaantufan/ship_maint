@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { notificationsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { Bell, Check, CheckCheck, Trash2, AlertTriangle, Clock, CheckCircle, XCircle, Info } from 'lucide-react';
@@ -44,6 +45,7 @@ const SEVERITY: Record<string, { icon: string; bar: string; dot: string }> = {
 const DEFAULT_SEVERITY = { icon: 'text-n-muted', bar: 'bg-n-muted', dot: 'bg-n-muted' };
 
 export default function NotificationBell() {
+    const { t } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
     const [filter, setFilter] = useState<NotificationFilter>('ALL');
     const dropdownRef = useRef<HTMLDivElement>(null);
@@ -134,7 +136,7 @@ export default function NotificationBell() {
                     <div className="flex items-center justify-between px-4 py-3.5 flex-shrink-0"
                          style={{ borderBottom: '1px solid rgba(230,238,245,0.06)' }}>
                         <div className="flex items-center gap-2.5">
-                            <h3 className="font-semibold text-n-text text-sm tracking-tight">Notifications</h3>
+                            <h3 className="font-semibold text-n-text text-sm tracking-tight">{t('notifications.title')}</h3>
                             {unreadCount > 0 && (
                                 <span className="text-[11px] bg-n-crit/15 text-n-crit px-2 py-0.5 rounded-full font-semibold leading-none">
                                     {unreadCount}
@@ -147,7 +149,7 @@ export default function NotificationBell() {
                                 className="flex items-center gap-1.5 text-xs text-n-muted hover:text-n-text-sub font-medium transition-colors duration-200 px-2 py-1 rounded-lg hover:bg-n-panel-alt"
                             >
                                 <CheckCheck className="w-3.5 h-3.5" />
-                                Mark all read
+                                {t('notifications.markAllRead')}
                             </button>
                         )}
                     </div>
@@ -155,9 +157,9 @@ export default function NotificationBell() {
                     {/* ── Pill Tabs ── */}
                     <div className="flex items-center gap-1.5 px-4 py-2.5 flex-shrink-0"
                          style={{ borderBottom: '1px solid rgba(230,238,245,0.05)' }}>
-                        <PillTab active={filter === 'ALL'} label="All" onClick={() => setFilter('ALL')} />
-                        <PillTab active={filter === 'UNREAD'} label="Unread" badge={unreadCount > 0 ? unreadCount : undefined} onClick={() => setFilter('UNREAD')} />
-                        <PillTab active={filter === 'CRITICAL'} label="Critical" onClick={() => setFilter('CRITICAL')} />
+                        <PillTab active={filter === 'ALL'} label={t('notifications.all')} onClick={() => setFilter('ALL')} />
+                        <PillTab active={filter === 'UNREAD'} label={t('notifications.unread')} badge={unreadCount > 0 ? unreadCount : undefined} onClick={() => setFilter('UNREAD')} />
+                        <PillTab active={filter === 'CRITICAL'} label={t('notifications.critical')} onClick={() => setFilter('CRITICAL')} />
                     </div>
 
                     {/* ── Notification List ── */}
@@ -170,7 +172,7 @@ export default function NotificationBell() {
                                      style={{ background: 'rgba(127,147,166,0.08)' }}>
                                     <Bell className="w-5 h-5 text-n-muted opacity-40" />
                                 </div>
-                                <p className="text-sm text-n-muted">No notifications</p>
+                                <p className="text-sm text-n-muted">{t('notifications.noNotifications')}</p>
                             </div>
                         ) : (
                             notifications.map((notif: any, idx: number) => {
@@ -209,7 +211,7 @@ export default function NotificationBell() {
                                                 {notif.message}
                                             </p>
                                             <p className="text-[11px] mt-1.5 text-n-muted">
-                                                {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true })}
+                                                {formatDistanceToNow(new Date(notif.createdAt))} {t('notifications.ago')}
                                             </p>
                                         </div>
 

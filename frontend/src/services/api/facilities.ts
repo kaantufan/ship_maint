@@ -9,6 +9,14 @@ export const facilitiesAPI = {
         const { data } = await api.get(`/facilities/${id}`);
         return data;
     },
+    getFeatures: async (id: string) => {
+        const { data } = await api.get(`/facilities/${id}/features`);
+        return data;
+    },
+    getSectors: async () => {
+        const { data } = await api.get('/facilities/meta/sectors');
+        return data;
+    },
     create: async (facilityData: any) => {
         const { data } = await api.post('/facilities', facilityData);
         return data;

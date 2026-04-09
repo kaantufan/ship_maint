@@ -42,7 +42,7 @@ describe('authenticate middleware', () => {
 
     it('accepts token from Authorization header', async () => {
         const token = jwt.sign(
-            { userId: 'u1', email: 'test@test.com', role: 'SYSTEM_ADMIN', companyId: 'c1', type: 'user' },
+            { userId: 'u1', email: 'test@test.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
             'test-secret-key-at-least-16-chars'
         );
         const req = createMockReq({
@@ -53,7 +53,7 @@ describe('authenticate middleware', () => {
         const { next } = createMockNext();
 
         mockPrisma.user.findUnique.mockResolvedValue({
-            id: 'u1', email: 'test@test.com', name: 'Test', role: 'SYSTEM_ADMIN',
+            id: 'u1', email: 'test@test.com', name: 'Test', role: 'ADMIN',
             rankId: null, rank: null, companyId: 'c1', isActive: true,
         });
 
@@ -65,7 +65,7 @@ describe('authenticate middleware', () => {
 
     it('accepts token from cookies', async () => {
         const token = jwt.sign(
-            { userId: 'u1', email: 'test@test.com', role: 'SYSTEM_ADMIN', companyId: 'c1', type: 'user' },
+            { userId: 'u1', email: 'test@test.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
             'test-secret-key-at-least-16-chars'
         );
         const req = createMockReq({
@@ -76,7 +76,7 @@ describe('authenticate middleware', () => {
         const { next } = createMockNext();
 
         mockPrisma.user.findUnique.mockResolvedValue({
-            id: 'u1', email: 'test@test.com', name: 'Test', role: 'SYSTEM_ADMIN',
+            id: 'u1', email: 'test@test.com', name: 'Test', role: 'ADMIN',
             rankId: null, rank: null, companyId: 'c1', isActive: true,
         });
 
@@ -105,7 +105,7 @@ describe('authenticate middleware', () => {
 
     it('returns 401 for inactive user', async () => {
         const token = jwt.sign(
-            { userId: 'u1', email: 'test@test.com', role: 'SYSTEM_ADMIN', companyId: 'c1', type: 'user' },
+            { userId: 'u1', email: 'test@test.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
             'test-secret-key-at-least-16-chars'
         );
         const req = createMockReq({
@@ -116,7 +116,7 @@ describe('authenticate middleware', () => {
         const { next } = createMockNext();
 
         mockPrisma.user.findUnique.mockResolvedValue({
-            id: 'u1', email: 'test@test.com', name: 'Test', role: 'SYSTEM_ADMIN',
+            id: 'u1', email: 'test@test.com', name: 'Test', role: 'ADMIN',
             rankId: null, rank: null, companyId: 'c1', isActive: false,
         });
 
@@ -128,7 +128,7 @@ describe('authenticate middleware', () => {
 
     it('returns 403 when tenant-token cross-validation fails', async () => {
         const token = jwt.sign(
-            { userId: 'u1', email: 'test@test.com', role: 'SYSTEM_ADMIN', companyId: 'c1', type: 'user' },
+            { userId: 'u1', email: 'test@test.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
             'test-secret-key-at-least-16-chars'
         );
         const req = createMockReq({
@@ -140,7 +140,7 @@ describe('authenticate middleware', () => {
         const { next } = createMockNext();
 
         mockPrisma.user.findUnique.mockResolvedValue({
-            id: 'u1', email: 'test@test.com', name: 'Test', role: 'SYSTEM_ADMIN',
+            id: 'u1', email: 'test@test.com', name: 'Test', role: 'ADMIN',
             rankId: null, rank: null, companyId: 'c1', isActive: true,
         });
 
@@ -152,7 +152,7 @@ describe('authenticate middleware', () => {
 
     it('returns 401 for expired token', async () => {
         const token = jwt.sign(
-            { userId: 'u1', email: 'test@test.com', role: 'SYSTEM_ADMIN', companyId: 'c1', type: 'user' },
+            { userId: 'u1', email: 'test@test.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
             'test-secret-key-at-least-16-chars',
             { expiresIn: '-1s' }
         );
@@ -201,7 +201,7 @@ describe('authenticateAdmin middleware', () => {
 
     it('rejects non-admin type tokens', async () => {
         const token = jwt.sign(
-            { userId: 'u1', email: 'test@test.com', role: 'SYSTEM_ADMIN', companyId: 'c1', type: 'user' },
+            { userId: 'u1', email: 'test@test.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
             'test-secret-key-at-least-16-chars'
         );
         const req = createMockReq({ headers: { authorization: `Bearer ${token}` } });
@@ -258,40 +258,40 @@ describe('authorize middleware', () => {
         const res = createMockRes();
         const { next } = createMockNext();
 
-        authorize('SYSTEM_ADMIN' as any)(req, res as any, next);
+        authorize('ADMIN' as any)(req, res as any, next);
 
         expect(res.statusCode).toBe(401);
     });
 
     it('returns 403 when user role not in allowed list', () => {
         const req = createMockReq({
-            user: createMockUser({ role: 'PERSONNEL' as any }),
+            user: createMockUser({ role: 'TECHNICIAN' as any }),
         });
         const res = createMockRes();
         const { next } = createMockNext();
 
-        authorize('SYSTEM_ADMIN' as any)(req, res as any, next);
+        authorize('ADMIN' as any)(req, res as any, next);
 
         expect(res.statusCode).toBe(403);
     });
 
     it('calls next when user role is allowed', () => {
         const req = createMockReq({
-            user: createMockUser({ role: 'SYSTEM_ADMIN' as any }),
+            user: createMockUser({ role: 'ADMIN' as any }),
         });
         const res = createMockRes();
         const { next } = createMockNext();
 
-        authorize('SYSTEM_ADMIN' as any)(req, res as any, next);
+        authorize('ADMIN' as any)(req, res as any, next);
 
         expect(next).toHaveBeenCalled();
     });
 });
 
 describe('hasPermission middleware', () => {
-    it('lets SYSTEM_ADMIN through regardless of permissions', () => {
+    it('lets ADMIN through regardless of permissions', () => {
         const req = createMockReq({
-            user: createMockUser({ role: 'SYSTEM_ADMIN' as any }),
+            user: createMockUser({ role: 'ADMIN' as any }),
         });
         const res = createMockRes();
         const { next } = createMockNext();
@@ -301,10 +301,10 @@ describe('hasPermission middleware', () => {
         expect(next).toHaveBeenCalled();
     });
 
-    it('checks rank permissions for PERSONNEL', () => {
+    it('checks rank permissions for TECHNICIAN', () => {
         const req = createMockReq({
             user: createMockUser({
-                role: 'PERSONNEL' as any,
+                role: 'TECHNICIAN' as any,
                 rank: {
                     id: 'r1', name: 'Tech', level: 2, canApprove: false,
                     department: 'Maintenance',
@@ -327,7 +327,7 @@ describe('hasPermission middleware', () => {
     it('returns 403 when personnel lacks permission', () => {
         const req = createMockReq({
             user: createMockUser({
-                role: 'PERSONNEL' as any,
+                role: 'TECHNICIAN' as any,
                 rank: {
                     id: 'r1', name: 'Tech', level: 2, canApprove: false,
                     department: 'Maintenance',

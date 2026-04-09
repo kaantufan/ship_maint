@@ -1,0 +1,189 @@
+/**
+ * Notification Preferences Routes
+ *
+ * GET  /preferences  — Get current user's notification preferences
+ * PUT  /preferences  — Update notification preferences
+ */
+import { Router, Request, Response } from 'express';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import { authenticate } from '../middleware/auth';
+import logger from '../config/logger';
+
+const router = Router();
+
+// ─── Constants ─────────────────────────────────────────────────────
+
+const NOTIFICATION_TYPES = [
+    'WO_ASSIGNED',
+    'WO_COMPLETED',
+    'SLA_WARNING',
+    'SLA_BREACH',
+    'CERTIFICATE_EXPIRING',
+    'LOW_STOCK',
+    'MAINTENANCE_REMINDER',
+    'COUNTER_THRESHOLD',
+    'APPROVAL_REQUESTED',
+] as const;
+
+const CHANNELS = ['EMAIL', 'IN_APP'] as const;
+
+/** Critical types that default to enabled for EMAIL */
+const EMAIL_DEFAULT_ENABLED = new Set<string>([
+    'SLA_WARNING',
+    'SLA_BREACH',
+    'CERTIFICATE_EXPIRING',
+]);
+
+type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+type Channel = (typeof CHANNELS)[number];
+
+/**
+ * Build the default preferences set for a user.
+ * IN_APP: all types enabled.
+ * EMAIL: only critical types enabled.
+ */
+function buildDefaults(): Array<{ channel: Channel; type: NotificationType; enabled: boolean }> {
+    const defaults: Array<{ channel: Channel; type: NotificationType; enabled: boolean }> = [];
+    for (const type of NOTIFICATION_TYPES) {
+        defaults.push({ channel: 'IN_APP', type, enabled: true });
+        defaults.push({ channel: 'EMAIL', type, enabled: EMAIL_DEFAULT_ENABLED.has(type) });
+    }
+    return defaults;
+}
+
+// ─── Routes ────────────────────────────────────────────────────────
+
+/**
+ * GET /preferences — Get current user's notification preferences
+ * Returns all preferences. If none exist yet, returns the default set.
+ */
+router.get('/preferences', authenticate, async (req: Request, res: Response) => {
+    try {
+        const db = getTenantPrisma(req.user!.companyId);
+        const userId = req.user!.id;
+
+        const preferences = await db.notificationPreference.findMany({
+            where: { userId },
+            select: {
+                id: true,
+                channel: true,
+                type: true,
+                enabled: true,
+            },
+            orderBy: [{ channel: 'asc' }, { type: 'asc' }],
+        });
+
+        if (preferences.length === 0) {
+            // Return defaults (not yet persisted)
+            const defaults = buildDefaults();
+            res.json({
+                success: true,
+                data: defaults,
+                isDefault: true,
+            });
+            return;
+        }
+
+        res.json({
+            success: true,
+            data: preferences,
+            isDefault: false,
+        });
+    } catch (error) {
+        logger.error('Failed to fetch notification preferences', { error });
+        res.status(500).json({ success: false, error: 'Failed to fetch preferences' });
+    }
+});
+
+/**
+ * PUT /preferences — Update notification preferences
+ * Body: { preferences: [{ channel, type, enabled }] }
+ * Upserts each preference using the unique constraint (userId, channel, type, companyId).
+ */
+router.put('/preferences', authenticate, async (req: Request, res: Response) => {
+    try {
+        const db = getTenantPrisma(req.user!.companyId);
+        const userId = req.user!.id;
+        const companyId = req.user!.companyId;
+        const { preferences } = req.body;
+
+        if (!Array.isArray(preferences) || preferences.length === 0) {
+            res.status(400).json({
+                success: false,
+                error: 'preferences must be a non-empty array of { channel, type, enabled }',
+            });
+            return;
+        }
+
+        // Validate and upsert each preference
+        const validTypes = new Set<string>(NOTIFICATION_TYPES);
+        const validChannels = new Set<string>(CHANNELS);
+        const results: any[] = [];
+        const errors: string[] = [];
+
+        for (const pref of preferences) {
+            const { channel, type, enabled } = pref;
+
+            if (!validChannels.has(channel)) {
+                errors.push(`Invalid channel: ${channel}`);
+                continue;
+            }
+            if (!validTypes.has(type)) {
+                errors.push(`Invalid type: ${type}`);
+                continue;
+            }
+            if (typeof enabled !== 'boolean') {
+                errors.push(`enabled must be boolean for ${channel}/${type}`);
+                continue;
+            }
+
+            const upserted = await db.notificationPreference.upsert({
+                where: {
+                    userId_channel_type_companyId: {
+                        userId,
+                        channel,
+                        type,
+                        companyId,
+                    },
+                },
+                update: { enabled },
+                create: {
+                    userId,
+                    channel,
+                    type,
+                    enabled,
+                    companyId,
+                },
+                select: {
+                    id: true,
+                    channel: true,
+                    type: true,
+                    enabled: true,
+                },
+            });
+            results.push(upserted);
+        }
+
+        if (errors.length > 0 && results.length === 0) {
+            res.status(400).json({ success: false, error: 'All preferences invalid', details: errors });
+            return;
+        }
+
+        logger.info('Notification preferences updated', {
+            userId,
+            companyId,
+            updatedCount: results.length,
+        });
+
+        res.json({
+            success: true,
+            data: results,
+            ...(errors.length > 0 ? { warnings: errors } : {}),
+        });
+    } catch (error) {
+        logger.error('Failed to update notification preferences', { error });
+        res.status(500).json({ success: false, error: 'Failed to update preferences' });
+    }
+});
+
+export default router;

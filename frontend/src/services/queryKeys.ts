@@ -15,11 +15,11 @@ export const queryKeys = {
     // Dashboard — uses ['dashboard', ...] prefix so invalidateQueries({ queryKey: ['dashboard'] }) works
     dashboard: {
         all: () => ['dashboard'] as const,
-        stats: () => ['dashboard', 'stats'] as const,
-        upcoming: () => ['dashboard', 'upcoming'] as const,
-        overdue: () => ['dashboard', 'overdue'] as const,
-        activity: () => ['dashboard', 'activity'] as const,
-        recentActions: () => ['dashboard', 'recent-actions'] as const,
+        stats: (facilityId?: string) => ['dashboard', 'stats', facilityId] as const,
+        upcoming: (facilityId?: string) => ['dashboard', 'upcoming', facilityId] as const,
+        overdue: (facilityId?: string) => ['dashboard', 'overdue', facilityId] as const,
+        activity: (facilityId?: string) => ['dashboard', 'activity', facilityId] as const,
+        recentActions: (facilityId?: string) => ['dashboard', 'recent-actions', facilityId] as const,
     },
 
     // Fleet
@@ -35,6 +35,8 @@ export const queryKeys = {
         all: () => ['facilities'] as const,
         detail: (id: string) => ['facility', id] as const,
         types: () => ['facility-types'] as const,
+        features: (id: string) => ['facility-features', id] as const,
+        sectors: () => ['facility-sectors'] as const,
     },
 
     // Systems

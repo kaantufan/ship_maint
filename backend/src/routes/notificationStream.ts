@@ -1,0 +1,99 @@
+/**
+ * SSE (Server-Sent Events) endpoint for real-time notification delivery.
+ * Clients connect to GET /stream and receive notifications as they are dispatched.
+ */
+
+import { Router, Request, Response } from 'express';
+import { authenticate } from '../middleware';
+import logger from '../config/logger';
+
+const router = Router();
+
+// SSE clients map: userId -> Response[]
+const sseClients = new Map<string, Response[]>();
+
+/**
+ * GET /stream
+ * Opens an SSE connection for the authenticated user.
+ * Sends a heartbeat every 30 seconds to keep the connection alive.
+ */
+router.get('/stream', authenticate, (req: Request, res: Response) => {
+  const userId = req.user!.id;
+
+  // Set SSE headers
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no', // Disable buffering for nginx proxies
+  });
+
+  // Send initial connection confirmation
+  res.write('data: {"type":"connected"}\n\n');
+
+  // Register this client
+  if (!sseClients.has(userId)) {
+    sseClients.set(userId, []);
+  }
+  sseClients.get(userId)!.push(res);
+
+  logger.debug('SSE client connected', { userId, totalClients: sseClients.get(userId)!.length });
+
+  // Heartbeat every 30 seconds to prevent connection timeout
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(': heartbeat\n\n');
+    } catch {
+      // Connection already closed, cleanup will handle it
+      clearInterval(heartbeat);
+    }
+  }, 30000);
+
+  // Cleanup on client disconnect
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    const clients = sseClients.get(userId);
+    if (clients) {
+      const idx = clients.indexOf(res);
+      if (idx >= 0) {
+        clients.splice(idx, 1);
+      }
+      if (clients.length === 0) {
+        sseClients.delete(userId);
+      }
+    }
+    logger.debug('SSE client disconnected', { userId });
+  });
+});
+
+/**
+ * Send an SSE event to all connected clients of a specific user.
+ * Called by the notification dispatcher when creating in-app notifications.
+ */
+export function sendSSEToUser(userId: string, data: any): void {
+  const clients = sseClients.get(userId);
+  if (!clients || clients.length === 0) return;
+
+  const payload = `data: ${JSON.stringify(data)}\n\n`;
+
+  for (const client of clients) {
+    try {
+      client.write(payload);
+    } catch {
+      // Stale connection — will be cleaned up on next disconnect event
+    }
+  }
+}
+
+/**
+ * Get count of currently connected SSE clients (for monitoring).
+ */
+export function getSSEClientCount(): number {
+  let count = 0;
+  for (const clients of sseClients.values()) {
+    count += clients.length;
+  }
+  return count;
+}
+
+export default router;

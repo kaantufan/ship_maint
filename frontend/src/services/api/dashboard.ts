@@ -1,24 +1,30 @@
 import api from '../client';
 
 export const dashboardAPI = {
-    getStats: async () => {
-        const { data } = await api.get('/dashboard/stats');
+    getStats: async (facilityId?: string) => {
+        const { data } = await api.get('/dashboard/stats', { params: facilityId ? { facilityId } : undefined });
         return data;
     },
-    getUpcoming: async (days?: number) => {
-        const { data } = await api.get('/dashboard/upcoming', { params: days ? { days } : undefined });
+    getUpcoming: async (days?: number, facilityId?: string) => {
+        const params: Record<string, any> = {};
+        if (days) params.days = days;
+        if (facilityId) params.facilityId = facilityId;
+        const { data } = await api.get('/dashboard/upcoming', { params: Object.keys(params).length ? params : undefined });
         return data;
     },
-    getOverdue: async () => {
-        const { data } = await api.get('/dashboard/overdue');
+    getOverdue: async (facilityId?: string) => {
+        const { data } = await api.get('/dashboard/overdue', { params: facilityId ? { facilityId } : undefined });
         return data;
     },
-    getActivity: async (limit?: number) => {
-        const { data } = await api.get('/dashboard/activity', { params: limit ? { limit } : undefined });
+    getActivity: async (limit?: number, facilityId?: string) => {
+        const params: Record<string, any> = {};
+        if (limit) params.limit = limit;
+        if (facilityId) params.facilityId = facilityId;
+        const { data } = await api.get('/dashboard/activity', { params: Object.keys(params).length ? params : undefined });
         return data;
     },
-    getRecentActions: async () => {
-        const { data } = await api.get('/dashboard/recent-actions');
+    getRecentActions: async (facilityId?: string) => {
+        const { data } = await api.get('/dashboard/recent-actions', { params: facilityId ? { facilityId } : undefined });
         return data;
     }
 };

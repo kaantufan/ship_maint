@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { manualsAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import {
@@ -19,19 +20,6 @@ import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
 
-const CATEGORY_OPTIONS = [
-    { value: '', label: 'All' },
-    { value: 'TECHNICAL_MANUAL', label: 'Technical Manual' },
-    { value: 'USER_GUIDE', label: 'User Guide' },
-    { value: 'GENERAL', label: 'General' },
-];
-
-const CATEGORY_LABELS: Record<string, string> = {
-    TECHNICAL_MANUAL: 'Technical Manual',
-    USER_GUIDE: 'User Guide',
-    GENERAL: 'General',
-};
-
 interface ManualForm {
     title: string;
     description: string;
@@ -41,7 +29,8 @@ interface ManualForm {
 }
 
 export default function Manuals() {
-    const t = useTerminology();
+    const { t } = useTranslation();
+    const term = useTerminology();
     const queryClient = useQueryClient();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -72,20 +61,20 @@ export default function Manuals() {
         mutationFn: (formData: FormData) => manualsAPI.upload(formData),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.manuals.all() });
-            toast.success('Manual uploaded');
+            toast.success(t('common.success.uploaded'));
             closeModal();
         },
-        onError: () => toast.error('Upload failed')
+        onError: () => toast.error(t('common.error.uploadFailed'))
     });
 
     const deleteMutation = useMutation({
         mutationFn: (id: string) => manualsAPI.delete(id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.manuals.all() });
-            toast.success('Deleted');
+            toast.success(t('common.success.deleted'));
             setDeleteId(null);
         },
-        onError: () => toast.error('Could not delete')
+        onError: () => toast.error(t('common.error.deleteFailed'))
     });
 
     const closeModal = () => {
@@ -96,7 +85,7 @@ export default function Manuals() {
 
     const onSubmit = (d: ManualForm) => {
         if (!selectedFile) {
-            toast.error('Please select a file');
+            toast.error(t('common.error.selectFile'));
             return;
         }
         const formData = new FormData();
@@ -136,26 +125,27 @@ export default function Manuals() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="page-title">Manuals</h1>
-                        <HintButton hint={`Upload and manage technical documents, user guides, and certificates here. You can filter documents by category, ${t.facility.toLowerCase()}, and ${t.system.toLowerCase()}.`} />
+                        <h1 className="page-title">{t('manuals.title')}</h1>
+                        <HintButton hint={`${t('manuals.searchPlaceholder')} ${t('common.filter.byCategory')} ${term.facility.toLowerCase()} ${t('common.filter.and')} ${term.system.toLowerCase()}.`} />
                     </div>
-                    <p className="page-subtitle">Technical documents and user guides</p>
+                    <p className="page-subtitle">{t('manuals.subtitle')}</p>
                 </div>
                 <button className="btn-primary" onClick={() => setIsModalOpen(true)}>
-                    <Upload size={16} className="mr-2" /> Upload Manual
+                    <Upload size={16} className="mr-2" /> {t('manuals.upload')}
                 </button>
             </div>
 
             {/* Filters */}
             <div className="flex flex-wrap gap-3">
-                <SearchInput value={search} onChange={setSearch} placeholder="Search manuals..." className="flex-1 min-w-[200px]" />
+                <SearchInput value={search} onChange={setSearch} placeholder={t('manuals.searchPlaceholder')} className="flex-1 min-w-[200px]" />
                 <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="select min-w-[160px]">
-                    {CATEGORY_OPTIONS.map(o => (
-                        <option key={o.value} value={o.value}>{o.label}</option>
-                    ))}
+                    <option value="">{t('manuals.all')}</option>
+                    <option value="TECHNICAL_MANUAL">{t('common.categories.technicalManual')}</option>
+                    <option value="USER_GUIDE">{t('common.categories.userGuide')}</option>
+                    <option value="GENERAL">{t('manuals.general')}</option>
                 </select>
                 <select value={facilityFilter} onChange={e => setFacilityFilter(e.target.value)} className="select min-w-[160px]">
-                    <option value="">All {t.facilities}</option>
+                    <option value="">{t('manuals.allFacilities')}</option>
                     {facilities.map((f: any) => (
                         <option key={f.id} value={f.id}>{f.name}</option>
                     ))}
@@ -174,8 +164,8 @@ export default function Manuals() {
                     <div className="p-4 rounded-lg bg-n-panel-alt mb-4 border border-n-border">
                         <FileText size={32} className="text-n-muted" />
                     </div>
-                    <p className="text-base font-semibold text-n-text">No manuals uploaded yet</p>
-                    <p className="text-sm text-n-muted mt-1">Start by uploading a manual</p>
+                    <p className="text-base font-semibold text-n-text">{t('manuals.noManuals')}</p>
+                    <p className="text-sm text-n-muted mt-1">{t('common.action.startBy')} {t('manuals.upload').toLowerCase()}</p>
                 </div>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -192,7 +182,10 @@ export default function Manuals() {
                             </div>
                             <div className="mt-3 flex flex-wrap gap-1.5">
                                 <span className="badge badge-info text-xs">
-                                    {CATEGORY_LABELS[manual.category] || manual.category}
+                                    {manual.category === 'TECHNICAL_MANUAL' && t('common.categories.technicalManual')}
+                                    {manual.category === 'USER_GUIDE' && t('common.categories.userGuide')}
+                                    {manual.category === 'GENERAL' && t('manuals.general')}
+                                    {!['TECHNICAL_MANUAL', 'USER_GUIDE', 'GENERAL'].includes(manual.category) && manual.category}
                                 </span>
                                 {manual.facility && (
                                     <span className="badge badge-warning text-xs">{manual.facility.name}</span>
@@ -212,7 +205,7 @@ export default function Manuals() {
                                     rel="noopener noreferrer"
                                     className="btn-secondary btn-sm"
                                 >
-                                    <Download className="w-3.5 h-3.5 mr-1" /> Download
+                                    <Download className="w-3.5 h-3.5 mr-1" /> {t('manuals.download')}
                                 </a>
                                 <button
                                     onClick={() => setDeleteId(manual.id)}
@@ -227,44 +220,44 @@ export default function Manuals() {
             )}
 
             {/* Upload Modal */}
-            <Modal isOpen={isModalOpen} onClose={closeModal} title="Upload Manual" size="md">
+            <Modal isOpen={isModalOpen} onClose={closeModal} title={t('common.action.upload') + ' ' + t('manuals.title').toLowerCase()} size="md">
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">Title *</label>
-                        <input {...register('title', { required: true })} className="input" placeholder="Engine Technical Manual" />
+                        <label className="label">{t('common.form.title')} *</label>
+                        <input {...register('title', { required: true })} className="input" placeholder={t('common.placeholder.enterTitle')} />
                     </div>
                     <div>
-                        <label className="label">Description</label>
-                        <textarea {...register('description')} className="input" rows={2} placeholder="Brief info about the manual..." />
+                        <label className="label">{t('common.form.description')}</label>
+                        <textarea {...register('description')} className="input" rows={2} placeholder={t('common.placeholder.briefInfo')} />
                     </div>
                     <div>
-                        <label className="label">Category</label>
+                        <label className="label">{t('common.form.category')}</label>
                         <select {...register('category')} className="select">
-                            <option value="GENERAL">General</option>
-                            <option value="TECHNICAL_MANUAL">Technical Manual</option>
-                            <option value="USER_GUIDE">User Guide</option>
+                            <option value="GENERAL">{t('manuals.general')}</option>
+                            <option value="TECHNICAL_MANUAL">{t('common.categories.technicalManual')}</option>
+                            <option value="USER_GUIDE">{t('common.categories.userGuide')}</option>
                         </select>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                         <div>
-                            <label className="label">{t.facility}</label>
+                            <label className="label">{term.facility}</label>
                             <select {...register('facilityId')} className="select">
-                                <option value="">General (not tied to a {t.facility})</option>
+                                <option value="">{t('common.label.general')} ({t('common.label.notTied')} {term.facility.toLowerCase()})</option>
                                 {facilities.map((f: any) => (
                                     <option key={f.id} value={f.id}>{f.name}</option>
                                 ))}
                             </select>
                         </div>
                         <div>
-                            <label className="label">{t.system}</label>
+                            <label className="label">{term.system}</label>
                             <select {...register('systemId')} className="select" disabled={!watchFacilityId}>
-                                <option value="">Select</option>
+                                <option value="">{t('common.action.select')}</option>
                             </select>
-                            <p className="text-xs text-n-muted mt-0.5">Select a {t.facility.toLowerCase()} first</p>
+                            <p className="text-xs text-n-muted mt-0.5">{t('common.instruction.selectFirst')} {term.facility.toLowerCase()}</p>
                         </div>
                     </div>
                     <div>
-                        <label className="label">File *</label>
+                        <label className="label">{t('common.form.file')} *</label>
                         <div className="border-2 border-dashed border-n-border rounded-lg p-4 text-center">
                             {selectedFile ? (
                                 <div className="flex items-center justify-center gap-2">
@@ -276,18 +269,18 @@ export default function Manuals() {
                             ) : (
                                 <label className="cursor-pointer">
                                     <Upload className="w-8 h-8 text-n-muted mx-auto mb-2" />
-                                    <p className="text-sm text-n-muted">Click to select a file</p>
-                                    <p className="text-xs text-n-muted mt-1">PDF, DOC, XLS, JPG vb. (max 50MB)</p>
+                                    <p className="text-sm text-n-muted">{t('common.placeholder.clickToSelect')}</p>
+                                    <p className="text-xs text-n-muted mt-1">{t('common.constraint.fileTypes')}</p>
                                     <input type="file" className="hidden" onChange={e => setSelectedFile(e.target.files?.[0] || null)} />
                                 </label>
                             )}
                         </div>
                     </div>
                     <div className="flex justify-end gap-3 pt-2">
-                        <button type="button" onClick={closeModal} className="btn-secondary">Cancel</button>
+                        <button type="button" onClick={closeModal} className="btn-secondary">{t('common.action.cancel')}</button>
                         <button type="submit" disabled={uploadMutation.isPending} className="btn-primary">
                             {uploadMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Upload className="w-4 h-4 mr-2" />}
-                            Upload
+                            {t('manuals.upload')}
                         </button>
                     </div>
                 </form>
@@ -297,9 +290,9 @@ export default function Manuals() {
                 isOpen={!!deleteId}
                 onClose={() => setDeleteId(null)}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title="Delete Manual"
-                message="Are you sure you want to delete this manual?"
-                confirmText="Delete"
+                title={t('common.action.delete') + ' ' + t('manuals.title').toLowerCase()}
+                message={t('common.confirm.areYouSure')}
+                confirmText={t('common.action.delete')}
                 isDestructive
             />
         </div>

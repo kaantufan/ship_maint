@@ -55,7 +55,7 @@ router.post('/:partId/running-hours',
             }
 
             // Personnel must have part assignment
-            if (user.role === UserRole.PERSONNEL) {
+            if (user.role === UserRole.TECHNICIAN) {
                 const hasAccess = part.assignments.some(a => a.userId === user.id);
                 if (!hasAccess) {
                     res.status(403).json({ success: false, error: 'No access to this part' });
@@ -106,7 +106,7 @@ router.post('/:partId/running-hours',
                         // OVERDUE by hours
                         const assignedUserIds = part.assignments.map(a => a.userId);
                         const companyAdmins = await db.user.findMany({
-                            where: { role: 'SYSTEM_ADMIN', isActive: true },
+                            where: { role: 'ADMIN', isActive: true },
                             select: { id: true }
                         });
                         const allUserIds = [...new Set([...assignedUserIds, ...companyAdmins.map(a => a.id)])];
@@ -131,7 +131,7 @@ router.post('/:partId/running-hours',
                         // WARNING — approaching hours threshold
                         const assignedUserIds = part.assignments.map(a => a.userId);
                         const companyAdmins = await db.user.findMany({
-                            where: { role: 'SYSTEM_ADMIN', isActive: true },
+                            where: { role: 'ADMIN', isActive: true },
                             select: { id: true }
                         });
                         const allUserIds = [...new Set([...assignedUserIds, ...companyAdmins.map(a => a.id)])];

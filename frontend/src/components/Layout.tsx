@@ -43,6 +43,8 @@ import { requestPersistentStorage } from '../utils/pwa';
 import { useBranding } from '../hooks/useBranding';
 import NerythLogo from './NerythLogo';
 import FeedbackWidget from './FeedbackWidget';
+import FacilitySwitcher from './FacilitySwitcher';
+import ChatLauncher from './chat/ChatLauncher';
 
 /* ── Navigation sections ── */
 const personnelNavigation = [
@@ -67,10 +69,12 @@ export default function Layout() {
         { name: t.workOrders, href: '/work-orders', icon: ListChecks },
         { name: t.maintenance, href: '/maintenance', icon: ClipboardList },
     ];
-    /* Assets */
+    /* Assets — hide /facilities when sector maps facilities→fleet (e.g. Maritime) */
     const assetsNav = [
         { name: t.fleet, href: '/fleet', icon: Ship },
-        { name: t.facilities, href: '/facilities', icon: Building2 },
+        ...(t.facilities !== t.fleet
+            ? [{ name: t.facilities, href: '/facilities', icon: Building2 }]
+            : []),
         { name: t.inventory, href: '/inventory', icon: Package },
         { name: t.suppliers, href: '/suppliers', icon: Truck },
     ];
@@ -439,6 +443,11 @@ export default function Layout() {
                             <Breadcrumbs />
                         </div>
 
+                        {/* Facility Switcher */}
+                        <div className="hidden md:block">
+                            <FacilitySwitcher />
+                        </div>
+
                         <div className="flex-1" />
 
                         {/* Right section */}
@@ -477,9 +486,9 @@ export default function Layout() {
                                         style={{ background: 'rgb(var(--n-accent))' }}>
                                         {user?.name?.charAt(0)?.toUpperCase() || 'U'}
                                     </div>
-                                    <div className="text-left hidden md:block">
-                                        <p className="text-sm font-medium text-n-text leading-none">{user?.name}</p>
-                                        <p className="text-[11px] text-n-muted leading-none mt-0.5">{user?.companyName}</p>
+                                    <div className="text-left hidden md:block min-w-0">
+                                        <p className="text-sm font-medium text-n-text leading-none truncate">{user?.name}</p>
+                                        <p className="text-[11px] text-n-muted leading-none mt-0.5 truncate">{user?.companyName}</p>
                                     </div>
                                     <ChevronDown size={14} className={`text-n-muted transition-transform duration-200 ${profileOpen ? 'rotate-180' : ''}`} />
                                 </button>
@@ -491,7 +500,7 @@ export default function Layout() {
                                             animate={{ opacity: 1, y: 0 }}
                                             exit={{ opacity: 0, y: 6 }}
                                             transition={{ duration: 0.16, ease: [0.4, 0, 0.2, 1] }}
-                                            className="absolute right-0 top-full mt-2 w-56 rounded-xl overflow-hidden shadow-dropdown dropdown-glass"
+                                            className="absolute right-0 top-full mt-2 w-56 max-w-[calc(100vw-2rem)] rounded-xl overflow-hidden shadow-dropdown dropdown-glass"
                                         >
                                             <div className="p-3 divider">
                                                 <p className="text-sm font-medium text-n-text">{user?.name}</p>
@@ -542,6 +551,9 @@ export default function Layout() {
             {/* ===== PWA: Update + Install Prompts ===== */}
             <UpdatePrompt />
             <InstallPrompt />
+
+            {/* ===== AI Chat Launcher ===== */}
+            <ChatLauncher />
 
             {/* ===== Feedback Widget ===== */}
             <FeedbackWidget />

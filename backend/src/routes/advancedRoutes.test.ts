@@ -151,8 +151,8 @@ vi.mock('express-validator', () => {
 
 vi.mock('@prisma/client', () => ({
     UserRole: {
-        SYSTEM_ADMIN: 'SYSTEM_ADMIN',
-        PERSONNEL: 'PERSONNEL',
+        ADMIN: 'ADMIN',
+        TECHNICIAN: 'TECHNICIAN',
     },
     NotificationType: {
         RUNNING_HOURS_DUE: 'RUNNING_HOURS_DUE',

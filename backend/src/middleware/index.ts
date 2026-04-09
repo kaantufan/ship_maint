@@ -5,4 +5,7 @@ export { resolveTenant } from './tenant';
 export { auditMiddleware, logActivity } from './audit';
 export { checkUserLimit, checkFacilityLimit, checkFeature, PLAN_LIMITS } from './planLimits';
 export { sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './sanitize';
+export { requireRole } from './requireRole';
+export { checkFacilityFeature } from './checkFacilityFeature';
+export { facilityResolver } from './facilityResolver';
 export * from './validators';

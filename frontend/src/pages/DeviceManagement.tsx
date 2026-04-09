@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { devicesAPI } from '../services/api';
 import {
     Monitor,
@@ -48,6 +49,7 @@ function timeAgo(dateStr: string): string {
 }
 
 export default function DeviceManagement() {
+    const { t } = useTranslation();
     const queryClient = useQueryClient();
     const [removeId, setRemoveId] = useState<string | null>(null);
 
@@ -72,19 +74,18 @@ export default function DeviceManagement() {
         <div className="space-y-6">
             <div>
                 <div className="flex items-center gap-2">
-                    <h1 className="page-title">Device Management</h1>
+                    <h1 className="page-title">{t('devices.title')}</h1>
                 </div>
-                <p className="page-subtitle">Manage devices connected to your account</p>
+                <p className="page-subtitle">{t('devices.subtitle')}</p>
             </div>
 
             {/* Info card */}
             <div className="bg-n-panel-alt border border-n-border rounded-lg p-4 flex items-start gap-3">
                 <Shield size={18} className="text-n-muted mt-0.5 flex-shrink-0" />
                 <div>
-                    <p className="text-sm font-medium text-n-text-sub">Session Security</p>
+                    <p className="text-sm font-medium text-n-text-sub">{t('devices.sessionSecurity')}</p>
                     <p className="text-xs text-n-muted mt-0.5">
-                        Personnel accounts can have up to 3 active devices. Admin accounts can have up to 5.
-                        Removing a device will log it out immediately.
+                        {t('devices.sessionSecurityDesc')}
                     </p>
                 </div>
             </div>
@@ -99,7 +100,7 @@ export default function DeviceManagement() {
                     <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
                         <Monitor size={32} className="text-n-muted/40" />
                     </div>
-                    <p className="text-base font-semibold text-n-text">No active devices</p>
+                    <p className="text-base font-semibold text-n-text">{t('devices.noDevices')}</p>
                     <p className="text-sm text-n-muted mt-1">Devices will appear here after you log in</p>
                 </div>
             ) : (
@@ -119,7 +120,7 @@ export default function DeviceManagement() {
                                         </h3>
                                         {device.isCurrent && (
                                             <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-n-panel-alt text-n-muted rounded">
-                                                This Device
+                                                {t('devices.currentDevice')}
                                             </span>
                                         )}
                                     </div>
@@ -152,9 +153,9 @@ export default function DeviceManagement() {
                 isOpen={!!removeId}
                 onClose={() => setRemoveId(null)}
                 onConfirm={() => removeId && removeMutation.mutate(removeId)}
-                title="Remove Device"
-                message="This device will be logged out immediately. Are you sure?"
-                confirmText="Remove"
+                title={t('devices.revokeSession')}
+                message={t('devices.revokeConfirm')}
+                confirmText={t('common.delete')}
                 isDestructive
             />
         </div>

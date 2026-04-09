@@ -76,7 +76,7 @@ function buildAdminUser(overrides: Record<string, any> = {}) {
     return {
         id: 'admin-1',
         companyId: 'company-1',
-        role: UserRole.SYSTEM_ADMIN,
+        role: UserRole.ADMIN,
         name: 'Admin User',
         rank: null,
         ...overrides,
@@ -87,7 +87,7 @@ function buildPersonnelUser(overrides: Record<string, any> = {}) {
     return {
         id: 'personnel-1',
         companyId: 'company-1',
-        role: UserRole.PERSONNEL,
+        role: UserRole.TECHNICIAN,
         name: 'Crew Member',
         rank: { canApprove: false },
         ...overrides,
@@ -98,7 +98,7 @@ function buildApproverUser(overrides: Record<string, any> = {}) {
     return {
         id: 'approver-1',
         companyId: 'company-1',
-        role: UserRole.PERSONNEL,
+        role: UserRole.TECHNICIAN,
         name: 'Chief Engineer',
         rank: { canApprove: true },
         ...overrides,
@@ -162,7 +162,7 @@ describe('maintenanceService', () => {
             ).rejects.toThrow('Part not found');
         });
 
-        it('should allow PERSONNEL with part assignment to create a record', async () => {
+        it('should allow TECHNICIAN with part assignment to create a record', async () => {
             db.part.findFirst.mockResolvedValue(buildPart({ id: 'part-1' }));
             (db as any).partAssignment.findFirst.mockResolvedValue({ id: 'pa-1', userId: 'personnel-1', partId: 'part-1' });
             db.maintenanceRecord.create.mockResolvedValue(buildMaintenanceRecord());
@@ -172,7 +172,7 @@ describe('maintenanceService', () => {
             ).resolves.not.toThrow();
         });
 
-        it('should throw BusinessRuleError when PERSONNEL has no part assignment', async () => {
+        it('should throw BusinessRuleError when TECHNICIAN has no part assignment', async () => {
             db.part.findFirst.mockResolvedValue(buildPart({ id: 'part-1' }));
             (db as any).partAssignment.findFirst.mockResolvedValue(null);
 
@@ -181,7 +181,7 @@ describe('maintenanceService', () => {
             ).rejects.toThrow('No access to this part');
         });
 
-        it('should not check part assignment for SYSTEM_ADMIN', async () => {
+        it('should not check part assignment for ADMIN', async () => {
             db.part.findFirst.mockResolvedValue(buildPart({ id: 'part-1' }));
             db.maintenanceRecord.create.mockResolvedValue(buildMaintenanceRecord());
 
@@ -256,7 +256,7 @@ describe('maintenanceService', () => {
             ).rejects.toThrow('Cannot edit this record');
         });
 
-        it('should allow SYSTEM_ADMIN to edit any record', async () => {
+        it('should allow ADMIN to edit any record', async () => {
             const record = buildMaintenanceRecord({
                 performedById: 'other-user',
                 status: MaintenanceStatus.PENDING,
@@ -296,7 +296,7 @@ describe('maintenanceService', () => {
             ).rejects.toThrow('Edit window has expired (24 hours)');
         });
 
-        it('should allow SYSTEM_ADMIN to edit after 24-hour window', async () => {
+        it('should allow ADMIN to edit after 24-hour window', async () => {
             const record = buildMaintenanceRecord({
                 performedById: 'admin-1',
                 status: MaintenanceStatus.PENDING,
@@ -810,7 +810,7 @@ describe('maintenanceService', () => {
             ).rejects.toThrow('Cannot delete approved record');
         });
 
-        it('should allow SYSTEM_ADMIN to delete an APPROVED record', async () => {
+        it('should allow ADMIN to delete an APPROVED record', async () => {
             const record = buildMaintenanceRecord({
                 performedById: 'other-user',
                 status: MaintenanceStatus.APPROVED,
@@ -823,7 +823,7 @@ describe('maintenanceService', () => {
             expect(db.maintenanceRecord.delete).toHaveBeenCalled();
         });
 
-        it('should allow SYSTEM_ADMIN to delete a REJECTED record', async () => {
+        it('should allow ADMIN to delete a REJECTED record', async () => {
             const record = buildMaintenanceRecord({
                 performedById: 'other-user',
                 status: MaintenanceStatus.REJECTED,

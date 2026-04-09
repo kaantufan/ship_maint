@@ -180,7 +180,7 @@ router.put('/:id', authenticate,
 );
 
 // Delete document (admin only)
-router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
+router.delete('/:id', authenticate, authorize(UserRole.ADMIN),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

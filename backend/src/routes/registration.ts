@@ -31,38 +31,46 @@ function setAuthCookies(res: Response, accessToken: string, refreshToken: string
 }
 
 /**
- * Seed default data for a new company: facility types, ranks, maintenance types.
+ * Seed minimal default data for a new company.
+ * V6: Sector-specific defaults are now seeded per facility via seedFacilityDefaults().
+ * This only creates generic company-level defaults.
  */
 async function seedCompanyDefaults(companyId: string) {
-    // Facility types
+    // Generic facility types (sector-specific ones are added when facility is created)
     const defaultFacilityTypes = [
-        { name: 'Vessel', description: 'Maritime vessels' },
-        { name: 'Yacht', description: 'Yachts and boats' },
-        { name: 'Workshop', description: 'Maintenance workshop' },
-        { name: 'Facility', description: 'Shore facility / factory' },
+        { name: 'Building', description: 'General building' },
+        { name: 'Office', description: 'Office facility' },
+        { name: 'Warehouse', description: 'Storage warehouse' },
     ];
     for (const ft of defaultFacilityTypes) {
-        await prisma.facilityType.create({
-            data: { ...ft, companyId },
-        });
+        try {
+            await prisma.facilityType.create({
+                data: { ...ft, companyId },
+            });
+        } catch (e) {
+            // Skip if already exists
+        }
     }
 
-    // Ranks
+    // Generic ranks
     const defaultRanks = [
         {
-            name: 'Chief Engineer',
+            name: 'Maintenance Manager',
             level: 1,
             canApprove: true,
             department: Department.TECHNICAL,
             permissions: [
                 'MAINTENANCE_VIEW', 'MAINTENANCE_CREATE', 'MAINTENANCE_APPROVE',
                 'WORK_ORDER_VIEW', 'WORK_ORDER_CREATE', 'WORK_ORDER_MANAGE',
-                'INVENTORY_VIEW', 'INVENTORY_MANAGE',
-                'DOCUMENT_MANAGE',
+                'INVENTORY_VIEW', 'INVENTORY_MANAGE', 'DOCUMENT_MANAGE',
             ],
+            canManagePersonnel: true,
+            maxManageableLevel: 3,
+            canAssignPermissions: true,
+            canCreateRanks: false,
         },
         {
-            name: '2nd Engineer',
+            name: 'Senior Technician',
             level: 2,
             canApprove: false,
             department: Department.TECHNICAL,
@@ -73,19 +81,8 @@ async function seedCompanyDefaults(companyId: string) {
             ],
         },
         {
-            name: '3rd Engineer',
+            name: 'Technician',
             level: 3,
-            canApprove: false,
-            department: Department.TECHNICAL,
-            permissions: [
-                'MAINTENANCE_VIEW', 'MAINTENANCE_CREATE',
-                'WORK_ORDER_VIEW',
-                'INVENTORY_VIEW',
-            ],
-        },
-        {
-            name: 'ETO',
-            level: 4,
             canApprove: false,
             department: Department.TECHNICAL,
             permissions: [
@@ -96,23 +93,29 @@ async function seedCompanyDefaults(companyId: string) {
         },
     ];
     for (const rank of defaultRanks) {
-        await prisma.rank.create({
-            data: { ...rank, companyId },
-        });
+        try {
+            await prisma.rank.create({
+                data: { ...rank, companyId },
+            });
+        } catch (e) {
+            // Skip if already exists
+        }
     }
 
-    // Maintenance types
+    // Generic maintenance types
     const defaultMaintenanceTypes = [
-        { name: 'Periodic Maintenance', description: 'Scheduled periodic maintenance', color: '#3B82F6' },
-        { name: 'Corrective Maintenance', description: 'Maintenance due to failure', color: '#EF4444' },
-        { name: 'Overhaul', description: 'Comprehensive overhaul', color: '#F59E0B' },
-        { name: 'Emergency Repair', description: 'Emergency repair required', color: '#DC2626' },
-        { name: 'Inspection', description: 'Class / flag state inspection preparation', color: '#8B5CF6' },
+        { name: 'Preventive', description: 'Scheduled preventive maintenance', color: '#3B82F6' },
+        { name: 'Corrective', description: 'Maintenance due to failure', color: '#EF4444' },
+        { name: 'Emergency', description: 'Emergency repair', color: '#DC2626' },
     ];
     for (const mt of defaultMaintenanceTypes) {
-        await prisma.maintenanceType.create({
-            data: { ...mt, companyId },
-        });
+        try {
+            await prisma.maintenanceType.create({
+                data: { ...mt, companyId },
+            });
+        } catch (e) {
+            // Skip if already exists
+        }
     }
 }
 
@@ -224,11 +227,7 @@ router.post('/', async (req: Request, res: Response) => {
                         apiAccess: false,
                         customDomain: false,
                     }),
-                    terminology: JSON.stringify({
-                        facility: 'Vessel',
-                        system: 'System',
-                        part: 'Equipment',
-                    }),
+                    terminology: JSON.stringify({}), // V6: terminology is now per-facility sector
                 },
             });
 
@@ -238,7 +237,7 @@ router.post('/', async (req: Request, res: Response) => {
                     email: normalizedEmail,
                     passwordHash,
                     name: fullName.trim(),
-                    role: UserRole.SYSTEM_ADMIN,
+                    role: UserRole.ADMIN,
                     companyId: company.id,
                     onboardingCompleted: false,
                 },

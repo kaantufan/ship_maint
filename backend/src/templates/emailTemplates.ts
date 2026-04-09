@@ -1,0 +1,399 @@
+/**
+ * Email template system for Neryth CMMS.
+ * 12 template types with inline-styled HTML and plain-text fallbacks.
+ */
+
+export type EmailTemplateId =
+  | 'WELCOME'
+  | 'EMAIL_VERIFICATION'
+  | 'PASSWORD_RESET'
+  | 'WO_ASSIGNED'
+  | 'WO_COMPLETED'
+  | 'SLA_WARNING'
+  | 'SLA_BREACH'
+  | 'CERTIFICATE_EXPIRING'
+  | 'LOW_STOCK'
+  | 'MAINTENANCE_REMINDER'
+  | 'SCHEDULED_REPORT'
+  | 'COUNTER_THRESHOLD';
+
+export interface EmailTemplateResult {
+  subject: string;
+  html: string;
+  text: string;
+}
+
+// ---------------------------------------------------------------------------
+// HTML wrapper
+// ---------------------------------------------------------------------------
+
+function wrapHtml(title: string, bodyContent: string): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(title)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:Arial,Helvetica,sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;">
+    <tr>
+      <td align="center" style="padding:24px 16px;">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background-color:#ffffff;border-radius:8px;overflow:hidden;">
+          <!-- Header -->
+          <tr>
+            <td style="background-color:#2563eb;padding:24px 32px;text-align:center;">
+              <span style="color:#ffffff;font-size:28px;font-weight:bold;letter-spacing:1px;">Neryth</span>
+            </td>
+          </tr>
+          <!-- Body -->
+          <tr>
+            <td style="padding:32px;">
+              ${bodyContent}
+            </td>
+          </tr>
+          <!-- Footer -->
+          <tr>
+            <td style="background-color:#f9fafb;padding:20px 32px;text-align:center;border-top:1px solid #e5e7eb;">
+              <p style="margin:0 0 8px;font-size:13px;color:#6b7280;">&copy; 2026 Neryth. All rights reserved.</p>
+              <p style="margin:0;font-size:12px;color:#9ca3af;">If you no longer wish to receive these emails, update your notification preferences in Neryth.</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+function escapeHtml(str: string): string {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function actionButton(url: string, label: string): string {
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:24px 0;">
+  <tr>
+    <td style="background-color:#2563eb;border-radius:6px;padding:12px 28px;">
+      <a href="${escapeHtml(url)}" style="color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;display:inline-block;">${escapeHtml(label)}</a>
+    </td>
+  </tr>
+</table>`;
+}
+
+function heading(text: string): string {
+  return `<h2 style="margin:0 0 16px;font-size:20px;color:#111827;">${escapeHtml(text)}</h2>`;
+}
+
+function paragraph(text: string): string {
+  return `<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#374151;">${text}</p>`;
+}
+
+function facilityBadge(facilityName?: string): string {
+  if (!facilityName) return '';
+  return `<p style="margin:0 0 14px;font-size:13px;color:#6b7280;">Facility: <strong style="color:#374151;">${escapeHtml(facilityName)}</strong></p>`;
+}
+
+// ---------------------------------------------------------------------------
+// Template renderers
+// ---------------------------------------------------------------------------
+
+function renderWelcome(data: Record<string, any>): EmailTemplateResult {
+  const { userName, companyName, loginUrl } = data;
+  const subject = `Welcome to Neryth, ${userName}!`;
+  const body = `
+    ${heading('Welcome to Neryth')}
+    ${paragraph(`Hi ${escapeHtml(userName)},`)}
+    ${paragraph(`Your account has been created for <strong>${escapeHtml(companyName)}</strong>. You can now log in and start managing your maintenance operations.`)}
+    ${loginUrl ? actionButton(loginUrl, 'Log In to Neryth') : ''}
+    ${paragraph('If you have any questions, reach out to your administrator.')}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `Welcome to Neryth, ${userName}! Your account for ${companyName} is ready. ${loginUrl ? `Log in: ${loginUrl}` : ''}`,
+  };
+}
+
+function renderEmailVerification(data: Record<string, any>): EmailTemplateResult {
+  const { userName, code, expiresIn } = data;
+  const subject = 'Verify your email address';
+  const body = `
+    ${heading('Email Verification')}
+    ${paragraph(`Hi ${escapeHtml(userName)},`)}
+    ${paragraph('Use the verification code below to confirm your email address:')}
+    <div style="text-align:center;margin:24px 0;">
+      <span style="display:inline-block;background-color:#f3f4f6;border:2px dashed #d1d5db;border-radius:8px;padding:16px 32px;font-size:32px;font-weight:bold;letter-spacing:6px;color:#111827;">${escapeHtml(String(code))}</span>
+    </div>
+    ${paragraph(`This code expires in <strong>${escapeHtml(String(expiresIn))}</strong>.`)}
+    ${paragraph('If you did not request this, you can safely ignore this email.')}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `Hi ${userName}, your verification code is: ${code}. It expires in ${expiresIn}.`,
+  };
+}
+
+function renderPasswordReset(data: Record<string, any>): EmailTemplateResult {
+  const { userName, resetUrl, expiresIn } = data;
+  const subject = 'Reset your password';
+  const body = `
+    ${heading('Password Reset')}
+    ${paragraph(`Hi ${escapeHtml(userName)},`)}
+    ${paragraph('We received a request to reset your password. Click the button below to choose a new password:')}
+    ${actionButton(resetUrl, 'Reset Password')}
+    ${paragraph(`This link expires in <strong>${escapeHtml(String(expiresIn))}</strong>.`)}
+    ${paragraph('If you did not request a password reset, no action is needed.')}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `Hi ${userName}, reset your password using this link: ${resetUrl}. Expires in ${expiresIn}.`,
+  };
+}
+
+function renderWoAssigned(data: Record<string, any>): EmailTemplateResult {
+  const { userName, woTitle, woNumber, dueDate, equipmentName, facilityName, actionUrl } = data;
+  const subject = `Work Order #${woNumber} assigned to you`;
+  const body = `
+    ${heading('Work Order Assigned')}
+    ${paragraph(`Hi ${escapeHtml(userName)},`)}
+    ${paragraph(`A work order has been assigned to you:`)}
+    <table role="presentation" style="width:100%;margin:16px 0;border-collapse:collapse;">
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;width:120px;">Title</td><td style="padding:8px 0;font-size:14px;color:#111827;font-weight:600;">${escapeHtml(woTitle)}</td></tr>
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">WO Number</td><td style="padding:8px 0;font-size:14px;color:#111827;">#${escapeHtml(woNumber)}</td></tr>
+      ${equipmentName ? `<tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Equipment</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(equipmentName)}</td></tr>` : ''}
+      ${dueDate ? `<tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Due Date</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(dueDate)}</td></tr>` : ''}
+    </table>
+    ${facilityBadge(facilityName)}
+    ${actionUrl ? actionButton(actionUrl, 'View Work Order') : ''}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `Hi ${userName}, Work Order #${woNumber} "${woTitle}" has been assigned to you.${equipmentName ? ` Equipment: ${equipmentName}.` : ''}${dueDate ? ` Due: ${dueDate}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` View: ${actionUrl}` : ''}`,
+  };
+}
+
+function renderWoCompleted(data: Record<string, any>): EmailTemplateResult {
+  const { woTitle, woNumber, completedBy, duration, cost, facilityName } = data;
+  const subject = `Work Order #${woNumber} completed`;
+  const body = `
+    ${heading('Work Order Completed')}
+    ${paragraph(`Work order <strong>#${escapeHtml(woNumber)}</strong> has been completed.`)}
+    <table role="presentation" style="width:100%;margin:16px 0;border-collapse:collapse;">
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;width:120px;">Title</td><td style="padding:8px 0;font-size:14px;color:#111827;font-weight:600;">${escapeHtml(woTitle)}</td></tr>
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Completed By</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(completedBy)}</td></tr>
+      ${duration ? `<tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Duration</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(duration)}</td></tr>` : ''}
+      ${cost ? `<tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Cost</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(String(cost))}</td></tr>` : ''}
+    </table>
+    ${facilityBadge(facilityName)}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `Work Order #${woNumber} "${woTitle}" completed by ${completedBy}.${duration ? ` Duration: ${duration}.` : ''}${cost ? ` Cost: ${cost}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+  };
+}
+
+function renderSlaWarning(data: Record<string, any>): EmailTemplateResult {
+  const { woTitle, woNumber, timeRemaining, priority, facilityName, actionUrl } = data;
+  const subject = `SLA Warning: WO #${woNumber} — ${timeRemaining} remaining`;
+  const body = `
+    ${heading('SLA Warning')}
+    ${paragraph(`Work order <strong>#${escapeHtml(woNumber)}</strong> is approaching its SLA deadline.`)}
+    <table role="presentation" style="width:100%;margin:16px 0;border-collapse:collapse;">
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;width:140px;">Work Order</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(woTitle)} (#${escapeHtml(woNumber)})</td></tr>
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Time Remaining</td><td style="padding:8px 0;font-size:14px;color:#d97706;font-weight:600;">${escapeHtml(timeRemaining)}</td></tr>
+      ${priority ? `<tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Priority</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(priority)}</td></tr>` : ''}
+    </table>
+    ${facilityBadge(facilityName)}
+    ${actionUrl ? actionButton(actionUrl, 'View Work Order') : ''}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `SLA Warning: WO #${woNumber} "${woTitle}" has ${timeRemaining} remaining.${priority ? ` Priority: ${priority}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` View: ${actionUrl}` : ''}`,
+  };
+}
+
+function renderSlaBreach(data: Record<string, any>): EmailTemplateResult {
+  const { woTitle, woNumber, timeOverdue, escalationLevel, facilityName, actionUrl } = data;
+  const subject = `SLA BREACH: WO #${woNumber} — overdue by ${timeOverdue}`;
+  const body = `
+    ${heading('SLA Breach')}
+    <div style="background-color:#fef2f2;border-left:4px solid #dc2626;padding:12px 16px;margin:0 0 16px;border-radius:0 4px 4px 0;">
+      <p style="margin:0;font-size:14px;color:#dc2626;font-weight:600;">This work order has exceeded its SLA target.</p>
+    </div>
+    <table role="presentation" style="width:100%;margin:16px 0;border-collapse:collapse;">
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;width:140px;">Work Order</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(woTitle)} (#${escapeHtml(woNumber)})</td></tr>
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Time Overdue</td><td style="padding:8px 0;font-size:14px;color:#dc2626;font-weight:600;">${escapeHtml(timeOverdue)}</td></tr>
+      ${escalationLevel ? `<tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Escalation Level</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(String(escalationLevel))}</td></tr>` : ''}
+    </table>
+    ${facilityBadge(facilityName)}
+    ${actionUrl ? actionButton(actionUrl, 'Resolve Now') : ''}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `SLA BREACH: WO #${woNumber} "${woTitle}" is overdue by ${timeOverdue}.${escalationLevel ? ` Escalation: ${escalationLevel}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` Resolve: ${actionUrl}` : ''}`,
+  };
+}
+
+function renderCertificateExpiring(data: Record<string, any>): EmailTemplateResult {
+  const { certName, certNumber, expiryDate, facilityName, actionUrl } = data;
+  const subject = `Certificate expiring: ${certName}`;
+  const body = `
+    ${heading('Certificate Expiring Soon')}
+    ${paragraph('The following certificate is approaching its expiry date:')}
+    <table role="presentation" style="width:100%;margin:16px 0;border-collapse:collapse;">
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;width:120px;">Certificate</td><td style="padding:8px 0;font-size:14px;color:#111827;font-weight:600;">${escapeHtml(certName)}</td></tr>
+      ${certNumber ? `<tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Number</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(certNumber)}</td></tr>` : ''}
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Expiry Date</td><td style="padding:8px 0;font-size:14px;color:#d97706;font-weight:600;">${escapeHtml(expiryDate)}</td></tr>
+    </table>
+    ${facilityBadge(facilityName)}
+    ${actionUrl ? actionButton(actionUrl, 'View Certificate') : ''}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `Certificate "${certName}"${certNumber ? ` (${certNumber})` : ''} expires on ${expiryDate}.${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` View: ${actionUrl}` : ''}`,
+  };
+}
+
+function renderLowStock(data: Record<string, any>): EmailTemplateResult {
+  const { partName, partNumber, currentQty, minThreshold, facilityName } = data;
+  const subject = `Low stock alert: ${partName}`;
+  const body = `
+    ${heading('Low Stock Alert')}
+    <div style="background-color:#fffbeb;border-left:4px solid #f59e0b;padding:12px 16px;margin:0 0 16px;border-radius:0 4px 4px 0;">
+      <p style="margin:0;font-size:14px;color:#92400e;font-weight:600;">Inventory is below the minimum threshold.</p>
+    </div>
+    <table role="presentation" style="width:100%;margin:16px 0;border-collapse:collapse;">
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;width:140px;">Part</td><td style="padding:8px 0;font-size:14px;color:#111827;font-weight:600;">${escapeHtml(partName)}</td></tr>
+      ${partNumber ? `<tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Part Number</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(partNumber)}</td></tr>` : ''}
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Current Qty</td><td style="padding:8px 0;font-size:14px;color:#dc2626;font-weight:600;">${escapeHtml(String(currentQty))}</td></tr>
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Min Threshold</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(String(minThreshold))}</td></tr>
+    </table>
+    ${facilityBadge(facilityName)}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `Low stock: ${partName}${partNumber ? ` (${partNumber})` : ''} — current: ${currentQty}, minimum: ${minThreshold}.${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+  };
+}
+
+function renderMaintenanceReminder(data: Record<string, any>): EmailTemplateResult {
+  const { maintenanceName, equipmentName, reason, facilityName, actionUrl } = data;
+  const subject = `Maintenance reminder: ${equipmentName}`;
+  const body = `
+    ${heading('Maintenance Reminder')}
+    ${paragraph(`A maintenance task requires attention:`)}
+    <table role="presentation" style="width:100%;margin:16px 0;border-collapse:collapse;">
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;width:120px;">Task</td><td style="padding:8px 0;font-size:14px;color:#111827;font-weight:600;">${escapeHtml(maintenanceName)}</td></tr>
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Equipment</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(equipmentName)}</td></tr>
+      ${reason ? `<tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Reason</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(reason)}</td></tr>` : ''}
+    </table>
+    ${facilityBadge(facilityName)}
+    ${actionUrl ? actionButton(actionUrl, 'View Maintenance') : ''}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `Maintenance reminder: "${maintenanceName}" for ${equipmentName}.${reason ? ` Reason: ${reason}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` View: ${actionUrl}` : ''}`,
+  };
+}
+
+function renderScheduledReport(data: Record<string, any>): EmailTemplateResult {
+  const { companyName, period, stats } = data;
+  const { woCompleted = 0, avgResolution = '-', teamActive = 0, incidents = 0 } = stats || {};
+  const subject = `${companyName} — ${period} Maintenance Report`;
+  const body = `
+    ${heading(`${escapeHtml(period)} Report`)}
+    ${paragraph(`Here is the maintenance summary for <strong>${escapeHtml(companyName)}</strong>:`)}
+    <table role="presentation" style="width:100%;margin:16px 0;border-collapse:collapse;">
+      <tr style="background-color:#f9fafb;">
+        <td style="padding:12px 16px;font-size:14px;color:#6b7280;border:1px solid #e5e7eb;">Work Orders Completed</td>
+        <td style="padding:12px 16px;font-size:20px;color:#111827;font-weight:700;border:1px solid #e5e7eb;text-align:center;">${escapeHtml(String(woCompleted))}</td>
+      </tr>
+      <tr>
+        <td style="padding:12px 16px;font-size:14px;color:#6b7280;border:1px solid #e5e7eb;">Avg Resolution Time</td>
+        <td style="padding:12px 16px;font-size:20px;color:#111827;font-weight:700;border:1px solid #e5e7eb;text-align:center;">${escapeHtml(String(avgResolution))}</td>
+      </tr>
+      <tr style="background-color:#f9fafb;">
+        <td style="padding:12px 16px;font-size:14px;color:#6b7280;border:1px solid #e5e7eb;">Active Team Members</td>
+        <td style="padding:12px 16px;font-size:20px;color:#111827;font-weight:700;border:1px solid #e5e7eb;text-align:center;">${escapeHtml(String(teamActive))}</td>
+      </tr>
+      <tr>
+        <td style="padding:12px 16px;font-size:14px;color:#6b7280;border:1px solid #e5e7eb;">Incidents</td>
+        <td style="padding:12px 16px;font-size:20px;color:#111827;font-weight:700;border:1px solid #e5e7eb;text-align:center;">${escapeHtml(String(incidents))}</td>
+      </tr>
+    </table>
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `${period} Report for ${companyName}: ${woCompleted} WOs completed, avg resolution ${avgResolution}, ${teamActive} team members active, ${incidents} incidents.`,
+  };
+}
+
+function renderCounterThreshold(data: Record<string, any>): EmailTemplateResult {
+  const { equipmentName, currentReading, threshold, unit, facilityName, actionUrl } = data;
+  const subject = `Counter threshold reached: ${equipmentName}`;
+  const body = `
+    ${heading('Counter Threshold Reached')}
+    ${paragraph(`A monitored counter has reached its maintenance threshold:`)}
+    <table role="presentation" style="width:100%;margin:16px 0;border-collapse:collapse;">
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;width:140px;">Equipment</td><td style="padding:8px 0;font-size:14px;color:#111827;font-weight:600;">${escapeHtml(equipmentName)}</td></tr>
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Current Reading</td><td style="padding:8px 0;font-size:14px;color:#d97706;font-weight:600;">${escapeHtml(String(currentReading))} ${escapeHtml(unit || '')}</td></tr>
+      <tr><td style="padding:8px 0;font-size:14px;color:#6b7280;">Threshold</td><td style="padding:8px 0;font-size:14px;color:#111827;">${escapeHtml(String(threshold))} ${escapeHtml(unit || '')}</td></tr>
+    </table>
+    ${facilityBadge(facilityName)}
+    ${actionUrl ? actionButton(actionUrl, 'View Equipment') : ''}
+  `;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `Counter threshold reached for ${equipmentName}: ${currentReading} ${unit || ''} (threshold: ${threshold} ${unit || ''}).${facilityName ? ` Facility: ${facilityName}.` : ''}${actionUrl ? ` View: ${actionUrl}` : ''}`,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Template registry
+// ---------------------------------------------------------------------------
+
+const templateRenderers: Record<EmailTemplateId, (data: Record<string, any>) => EmailTemplateResult> = {
+  WELCOME: renderWelcome,
+  EMAIL_VERIFICATION: renderEmailVerification,
+  PASSWORD_RESET: renderPasswordReset,
+  WO_ASSIGNED: renderWoAssigned,
+  WO_COMPLETED: renderWoCompleted,
+  SLA_WARNING: renderSlaWarning,
+  SLA_BREACH: renderSlaBreach,
+  CERTIFICATE_EXPIRING: renderCertificateExpiring,
+  LOW_STOCK: renderLowStock,
+  MAINTENANCE_REMINDER: renderMaintenanceReminder,
+  SCHEDULED_REPORT: renderScheduledReport,
+  COUNTER_THRESHOLD: renderCounterThreshold,
+};
+
+/**
+ * Render an email template by ID.
+ * Returns { subject, html, text } ready for sendMail().
+ */
+export function renderEmailTemplate(
+  templateId: EmailTemplateId,
+  data: Record<string, any>,
+): EmailTemplateResult {
+  const renderer = templateRenderers[templateId];
+  if (!renderer) {
+    throw new Error(`Unknown email template: ${templateId}`);
+  }
+  return renderer(data);
+}

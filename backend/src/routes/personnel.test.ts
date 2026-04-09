@@ -150,7 +150,7 @@ describe('GET / - list personnel', () => {
         expect(res.body.error).toBe('Failed to fetch personnel');
     });
 
-    it('should query with PERSONNEL role filter', async () => {
+    it('should query with TECHNICIAN role filter', async () => {
         mockPrisma.user.findMany.mockResolvedValue([]);
 
         const req = createMockReq({ user: createMockUser() });
@@ -159,7 +159,7 @@ describe('GET / - list personnel', () => {
         await handler(req, res);
 
         const callArgs = mockPrisma.user.findMany.mock.calls[0][0];
-        expect(callArgs.where.role).toBe('PERSONNEL');
+        expect(callArgs.where.role).toBe('TECHNICIAN');
     });
 });
 
@@ -214,7 +214,7 @@ describe('GET /:id - get personnel detail', () => {
         expect(res.body.error).toBe('Failed to fetch personnel');
     });
 
-    it('should filter by PERSONNEL role in the query', async () => {
+    it('should filter by TECHNICIAN role in the query', async () => {
         mockPrisma.user.findFirst.mockResolvedValue(null);
 
         const req = createMockReq({ user: createMockUser(), params: { id: 'p1' } });
@@ -223,7 +223,7 @@ describe('GET /:id - get personnel detail', () => {
         await handler(req, res);
 
         const callArgs = mockPrisma.user.findFirst.mock.calls[0][0];
-        expect(callArgs.where.role).toBe('PERSONNEL');
+        expect(callArgs.where.role).toBe('TECHNICIAN');
         expect(callArgs.where.id).toBe('p1');
     });
 });

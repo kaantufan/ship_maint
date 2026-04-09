@@ -243,7 +243,7 @@ export default function Personnel() {
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="page-title">{i18t('personnel.title')}</h1>
-                        <HintButton hint={`Manage system users here. You can set authorization levels by assigning ranks to each personnel, and limit access scope with ${t.facility.toLowerCase()} assignments. Only System Admins can access this page.`} />
+                        <HintButton hint={`Manage system users here. You can set authorization levels by assigning ranks to each personnel, and limit access scope with ${t.facility.toLowerCase()} assignments. Only ${i18t('roles.SUPER_ADMIN')} can access this page.`} />
                     </div>
                     <p className="page-subtitle">{i18t('personnel.subtitle')}</p>
                 </div>
@@ -270,7 +270,7 @@ export default function Personnel() {
 
             {/* Hint */}
             <p className="text-xs text-n-muted">
-                💡 Tip: Double-click any name or email to edit inline
+                💡 {i18t('personnel.tipDoubleClick')}
             </p>
 
             {/* List */}
@@ -331,7 +331,7 @@ export default function Personnel() {
                                             onSave={async (val) => {
                                                 await personnelAPI.inlineUpdate(person.id, 'name', val);
                                                 queryClient.invalidateQueries({ queryKey: queryKeys.personnel.all() });
-                                                toast.success('Name updated');
+                                                toast.success(i18t('common.updated'));
                                             }}
                                             className="font-medium"
                                             disabled={isPendingDelete}
@@ -342,17 +342,17 @@ export default function Personnel() {
                                 <div className="flex items-center gap-1">
                                     {person.status === 'PENDING' && (
                                         <span className="px-1.5 py-0.5 text-[10px] font-medium bg-n-warn/15 text-n-warn rounded-md flex items-center gap-1">
-                                            <Clock size={10} /> Pending
+                                            <Clock size={10} /> {i18t('personnel.pending')}
                                         </span>
                                     )}
                                     {(person.status === 'APPROVED' || person.status === 'ACTIVE') && (
                                         <span className="px-1.5 py-0.5 text-[10px] font-medium bg-n-ok/15 text-n-ok rounded-md flex items-center gap-1">
-                                            <Check size={10} /> Active
+                                            <Check size={10} /> {i18t('personnel.active')}
                                         </span>
                                     )}
                                     {person.emailVerified === false && (
                                         <span className="px-1.5 py-0.5 text-[10px] font-medium bg-n-warn/15 text-n-warn rounded-md">
-                                            Unverified
+                                            {i18t('personnel.unverified')}
                                         </span>
                                     )}
                                     <button onClick={() => !isPendingDelete && openModal(person)} disabled={isPendingDelete} className="p-1.5 text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime disabled:opacity-50 disabled:cursor-not-allowed" aria-label={i18t('common.edit')}>
@@ -369,7 +369,7 @@ export default function Personnel() {
                                     <Shield className="w-3.5 h-3.5 text-n-muted" />
                                     <span className="text-sm text-n-text-sub">{getRankName(person)}</span>
                                     {(person.rank?.canApprove) && (
-                                        <span className="badge badge-success text-xs">Approval Authorized</span>
+                                        <span className="badge badge-success text-xs">{i18t('personnel.approvalAuthorized')}</span>
                                     )}
                                 </div>
                                 <div className="flex items-center gap-2">
@@ -381,7 +381,7 @@ export default function Personnel() {
                                                     {fa.facility?.name || t.facility}
                                                 </span>
                                             ))
-                                            : <span className="text-xs text-n-muted">Unassigned</span>
+                                            : <span className="text-xs text-n-muted">{i18t('personnel.facilityAssignmentsUnassigned')}</span>
                                         }
                                         {(person.facilityAssignments || []).length > 3 && (
                                             <span className="text-xs text-n-muted">+{(person.facilityAssignments || []).length - 3}</span>
@@ -389,8 +389,8 @@ export default function Personnel() {
                                     </div>
                                 </div>
                                 <div className="flex items-center gap-2 text-xs text-n-muted">
-                                    <span className={`badge ${person.role === 'SYSTEM_ADMIN' ? 'badge-danger' : 'badge-info'} text-xs`}>
-                                        {person.role === 'SYSTEM_ADMIN' ? 'Admin' : 'Personnel'}
+                                    <span className={`badge ${person.role === 'ADMIN' || person.role === 'SUPER_ADMIN' ? 'badge-danger' : 'badge-info'} text-xs`}>
+                                        {i18t(`roles.${person.role}`)}
                                     </span>
                                 </div>
                             </div>
@@ -409,7 +409,7 @@ export default function Personnel() {
                                         disabled={resendConfirmationMutation.isPending || isPendingDelete}
                                         className="text-xs text-n-muted hover:text-n-accent-light flex items-center gap-1 transition-colors duration-200 ease-maritime disabled:opacity-50 disabled:cursor-not-allowed"
                                     >
-                                        <Mail className="w-3 h-3" /> Resend Confirmation
+                                        <Mail className="w-3 h-3" /> {i18t('personnel.resendConfirmation')}
                                     </button>
                                 )}
                             </div>
@@ -429,7 +429,7 @@ export default function Personnel() {
                     <div>
                         <label className="label">{i18t('common.email')} *</label>
                         <input type="email" {...register('email', { required: true })} className="input" placeholder="user@example.com" />
-                        {!editing && <p className="text-xs text-n-muted mt-1">A confirmation email will be sent. The user must verify their email and set a password before they can log in.</p>}
+                        {!editing && <p className="text-xs text-n-muted mt-1">{i18t('personnel.confirmationEmailNotice')}</p>}
                     </div>
                     
                     {/* Rank Selection - Grid Cards */}
@@ -465,8 +465,8 @@ export default function Personnel() {
                                                 {rank.name}
                                             </p>
                                             <p className="text-xs text-[rgb(var(--n-muted))]">
-                                                Level {rank.level}
-                                                {rank.permissions?.length > 0 && ` · ${rank.permissions.length} permissions`}
+                                                {i18t('personnel.level')} {rank.level}
+                                                {rank.permissions?.length > 0 && ` · ${rank.permissions.length} ${i18t('personnel.permissions')}`}
                                             </p>
                                         </div>
                                         {isSelected && <Check size={16} className="text-[rgb(var(--n-accent))] flex-shrink-0" />}
@@ -474,13 +474,13 @@ export default function Personnel() {
                                 );
                             })}
                             {ranks.length === 0 && (
-                                <p className="text-xs text-n-muted col-span-2 py-4 text-center">No ranks defined yet. Create ranks in Settings first.</p>
+                                <p className="text-xs text-n-muted col-span-2 py-4 text-center">{i18t('personnel.noRanksDefined')}</p>
                             )}
                         </div>
                     </div>
 
                     <div>
-                        <label className="label">{t.facility} Assignments</label>
+                        <label className="label">{i18t('personnel.facilityAssignments')}</label>
                         <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto border border-n-border rounded-lg p-3">
                             {facilities.map((f: any) => (
                                 <label key={f.id} className="flex items-center gap-2 text-sm cursor-pointer hover:bg-n-panel-alt p-1 rounded-md transition-colors duration-200 ease-maritime">
@@ -493,7 +493,7 @@ export default function Personnel() {
                                     <span className="text-n-text-sub">{f.name}</span>
                                 </label>
                             ))}
-                            {facilities.length === 0 && <p className="text-xs text-n-muted col-span-2">No {t.facility.toLowerCase()} added yet</p>}
+                            {facilities.length === 0 && <p className="text-xs text-n-muted col-span-2">{i18t('personnel.noFacilityAdded')}</p>}
                         </div>
                     </div>
                     <div className="flex justify-end gap-3 pt-2">

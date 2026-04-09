@@ -56,7 +56,7 @@ const RECORD_INCLUDE = {
 
 /**
  * Create a new maintenance record.
- * PERSONNEL must have a PartAssignment for the target part.
+ * TECHNICIAN must have a PartAssignment for the target part.
  */
 export async function createMaintenanceRecord(
     db: TenantPrismaClient,
@@ -73,7 +73,7 @@ export async function createMaintenanceRecord(
     }
 
     // Personnel must have part assignment
-    if (user.role === UserRole.PERSONNEL) {
+    if (user.role === UserRole.TECHNICIAN) {
         const hasAccess = await db.partAssignment.findFirst({
             where: { userId: user.id, partId: input.partId }
         });
@@ -103,7 +103,7 @@ export async function createMaintenanceRecord(
 
 /**
  * Update a maintenance record.
- * - Owner-only (or SYSTEM_ADMIN)
+ * - Owner-only (or ADMIN)
  * - Only PENDING records can be edited
  * - 24-hour edit window for non-admins
  */
@@ -121,7 +121,7 @@ export async function updateMaintenanceRecord(
         throw new BusinessRuleError('Record not found');
     }
 
-    if (record.performedById !== user.id && user.role !== UserRole.SYSTEM_ADMIN) {
+    if (record.performedById !== user.id && user.role !== UserRole.ADMIN) {
         throw new BusinessRuleError('Cannot edit this record');
     }
 
@@ -130,7 +130,7 @@ export async function updateMaintenanceRecord(
     }
 
     // 24-hour edit window for non-admins
-    if (user.role !== UserRole.SYSTEM_ADMIN) {
+    if (user.role !== UserRole.ADMIN) {
         const hoursSinceCreation = (Date.now() - record.createdAt.getTime()) / (1000 * 60 * 60);
         if (hoursSinceCreation > 24) {
             throw new BusinessRuleError('Edit window has expired (24 hours)');
@@ -168,7 +168,7 @@ export async function reviewMaintenanceRecord(
 ) {
     // Check approval rights
     const hasApprovalRights =
-        user.role === UserRole.SYSTEM_ADMIN ||
+        user.role === UserRole.ADMIN ||
         (user.rank && user.rank.canApprove === true);
 
     if (!hasApprovalRights) {
@@ -340,8 +340,8 @@ export async function reviewMaintenanceRecord(
 
 /**
  * Delete a maintenance record.
- * - Owner-only (or SYSTEM_ADMIN)
- * - Cannot delete APPROVED records unless SYSTEM_ADMIN
+ * - Owner-only (or ADMIN)
+ * - Cannot delete APPROVED records unless ADMIN
  */
 export async function deleteMaintenanceRecord(
     db: TenantPrismaClient,
@@ -356,11 +356,11 @@ export async function deleteMaintenanceRecord(
         throw new BusinessRuleError('Record not found');
     }
 
-    if (record.performedById !== user.id && user.role !== UserRole.SYSTEM_ADMIN) {
+    if (record.performedById !== user.id && user.role !== UserRole.ADMIN) {
         throw new BusinessRuleError('Cannot delete this record');
     }
 
-    if (record.status === MaintenanceStatus.APPROVED && user.role !== UserRole.SYSTEM_ADMIN) {
+    if (record.status === MaintenanceStatus.APPROVED && user.role !== UserRole.ADMIN) {
         throw new BusinessRuleError('Cannot delete approved record');
     }
 
@@ -388,7 +388,7 @@ async function sendBomLowStockNotifications(
     if (lowStockItems.length === 0) return;
 
     const admins = await db.user.findMany({
-        where: { role: UserRole.SYSTEM_ADMIN, isActive: true }
+        where: { role: UserRole.ADMIN, isActive: true }
     });
 
     if (admins.length === 0) return;

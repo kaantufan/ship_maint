@@ -1,0 +1,155 @@
+import { useState, useRef, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { ChevronDown, Building2, Check, Plus } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { useFacilityStore, type Sector } from '../store/facilityStore';
+import { facilitiesAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
+
+const SECTOR_LABELS: Record<Sector, string> = {
+  DEFAULT: 'General',
+  MARITIME: 'Maritime',
+  AVIATION: 'Aviation',
+  HEALTHCARE: 'Healthcare',
+  MANUFACTURING: 'Manufacturing',
+  FACILITY_MANAGEMENT: 'Facility Mgmt',
+  TRANSPORTATION: 'Transport',
+  ENERGY: 'Energy',
+  TELECOMMUNICATIONS: 'Telecom',
+  AGRICULTURE: 'Agriculture',
+  HOSPITALITY: 'Hospitality',
+  EDUCATION: 'Education',
+  RETAIL: 'Retail',
+  CONSTRUCTION: 'Construction',
+  WATER_WASTEWATER: 'Water/Waste',
+};
+
+function SectorBadge({ sector }: { sector: Sector }) {
+  return (
+    <span
+      className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium tracking-wide uppercase bg-n-panel-alt text-n-accent"
+    >
+      {SECTOR_LABELS[sector] || sector}
+    </span>
+  );
+}
+
+export default function FacilitySwitcher() {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+  const { currentFacility, setCurrentFacility } = useFacilityStore();
+
+  const { data } = useQuery({
+    queryKey: queryKeys.facilities.all(),
+    queryFn: facilitiesAPI.getAll,
+    staleTime: 2 * 60 * 1000,
+  });
+
+  const facilities: Array<{ id: string; name: string; sector: Sector }> =
+    data?.data ?? data ?? [];
+
+  // Close on outside click
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
+  const handleSelect = (facility: { id: string; name: string; sector: Sector }) => {
+    setCurrentFacility({ id: facility.id, name: facility.name, sector: facility.sector });
+    setOpen(false);
+  };
+
+  return (
+    <div className="relative" ref={ref}>
+      {/* Trigger button */}
+      <button
+        onClick={() => setOpen(!open)}
+        className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-sm transition-all duration-200 hover:bg-n-panel-alt/50"
+        style={{ background: open ? 'rgb(var(--n-accent) / 0.12)' : 'transparent' }}
+      >
+        <Building2 className="w-4 h-4 text-n-muted flex-shrink-0" />
+        {currentFacility ? (
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-n-text font-medium truncate max-w-[140px]">
+              {currentFacility.name}
+            </span>
+            <SectorBadge sector={currentFacility.sector} />
+          </div>
+        ) : (
+          <span className="text-n-muted font-medium">Select Facility</span>
+        )}
+        <ChevronDown
+          size={14}
+          className={`text-n-muted flex-shrink-0 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+        />
+      </button>
+
+      {/* Dropdown */}
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            transition={{ duration: 0.16, ease: [0.4, 0, 0.2, 1] }}
+            className="absolute left-0 top-full mt-2 w-72 rounded-xl overflow-hidden shadow-dropdown dropdown-glass z-50"
+          >
+            {/* Facility list */}
+            <div className="max-h-64 overflow-y-auto p-1.5">
+              {facilities.length === 0 && (
+                <p className="px-3 py-4 text-sm text-n-muted text-center">
+                  No facilities found
+                </p>
+              )}
+              {facilities.map((facility) => {
+                const isSelected = currentFacility?.id === facility.id;
+                return (
+                  <button
+                    key={facility.id}
+                    onClick={() => handleSelect(facility)}
+                    className={`
+                      w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors duration-150
+                      ${isSelected
+                        ? 'bg-n-panel-alt/70 text-n-text'
+                        : 'text-n-text-sub hover:bg-n-panel-alt/50 hover:text-n-text'}
+                    `}
+                  >
+                    <Building2 className="w-4 h-4 text-n-muted flex-shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium truncate">{facility.name}</p>
+                      <SectorBadge sector={facility.sector} />
+                    </div>
+                    {isSelected && (
+                      <Check className="w-4 h-4 text-n-accent flex-shrink-0" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Manage link */}
+            <div className="p-1.5" style={{ borderTop: '1px solid rgb(var(--n-border) / 0.24)' }}>
+              <button
+                onClick={() => {
+                  setOpen(false);
+                  navigate('/my-facilities');
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-accent hover:bg-n-panel-alt/50 transition-colors duration-150"
+              >
+                <Plus className="w-4 h-4" />
+                Manage Facilities
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

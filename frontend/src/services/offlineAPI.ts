@@ -433,7 +433,7 @@ export const offlineDashboardAPI = {
 };
 
 // ============================================
-// PERSONNEL
+// TECHNICIAN (personnel)
 // ============================================
 export const offlinePersonnelAPI = {
     getAll: async () => {
@@ -445,7 +445,7 @@ export const offlinePersonnelAPI = {
              FROM users u
              LEFT JOIN facility_assignments fa ON fa.userId = u.id
              LEFT JOIN part_assignments pa ON pa.userId = u.id
-             WHERE u.role = 'PERSONNEL'
+             WHERE u.role = 'TECHNICIAN'
              GROUP BY u.id
              ORDER BY u.name ASC`
         );

@@ -39,7 +39,7 @@ export function buildUser(overrides: Record<string, any> = {}) {
         email: `user-${id}@test.com`,
         name: `User ${id}`,
         password: '$2a$10$dummyhashedpassword',
-        role: UserRole.SYSTEM_ADMIN,
+        role: UserRole.ADMIN,
         companyId: 'company-1',
         rankId: null,
         rank: null,
@@ -54,7 +54,7 @@ export function buildUser(overrides: Record<string, any> = {}) {
 /** Create a Personnel user with rank */
 export function buildPersonnel(overrides: Record<string, any> = {}) {
     return buildUser({
-        role: UserRole.PERSONNEL,
+        role: UserRole.TECHNICIAN,
         rankId: 'rank-1',
         rank: {
             id: 'rank-1',

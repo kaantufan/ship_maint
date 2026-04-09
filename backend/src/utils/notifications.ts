@@ -163,7 +163,7 @@ export async function checkMaintenanceNotifications() {
     const allAdmins = companyIds.length > 0 ? await prisma.user.findMany({
         where: {
             companyId: { in: companyIds },
-            role: 'SYSTEM_ADMIN',
+            role: 'ADMIN',
             isActive: true
         },
         select: { id: true, companyId: true }
@@ -315,7 +315,7 @@ export async function checkMaintenanceNotifications() {
     const newCompanyIds = rhCompanyIds.filter(id => !adminsByCompany.has(id));
     if (newCompanyIds.length > 0) {
         const moreAdmins = await prisma.user.findMany({
-            where: { companyId: { in: newCompanyIds }, role: 'SYSTEM_ADMIN', isActive: true },
+            where: { companyId: { in: newCompanyIds }, role: 'ADMIN', isActive: true },
             select: { id: true, companyId: true }
         });
         for (const admin of moreAdmins) {

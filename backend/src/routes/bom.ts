@@ -56,7 +56,7 @@ router.get(
 router.post(
     '/:partId/bom',
     authenticate,
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     validateBomCreate,
     async (req: Request, res: Response) => {
         try {
@@ -137,7 +137,7 @@ router.post(
 router.put(
     '/:partId/bom/:bomId',
     authenticate,
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     validateBomUpdate,
     async (req: Request, res: Response) => {
         try {
@@ -192,7 +192,7 @@ router.put(
 router.delete(
     '/:partId/bom/:bomId',
     authenticate,
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     async (req: Request, res: Response) => {
         try {
             const user = (req as any).user;

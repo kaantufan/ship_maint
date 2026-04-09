@@ -78,8 +78,8 @@ vi.mock('../services/authService', () => ({
 
 vi.mock('@prisma/client', () => ({
     UserRole: {
-        SYSTEM_ADMIN: 'SYSTEM_ADMIN',
-        PERSONNEL: 'PERSONNEL',
+        ADMIN: 'ADMIN',
+        TECHNICIAN: 'TECHNICIAN',
     },
     Department: {
         TECHNICAL: 'TECHNICAL',
@@ -143,7 +143,7 @@ function buildTransactionResult(overrides: Record<string, any> = {}) {
             id: 'user-new',
             email: 'captain@acme.com',
             name: 'Captain Hook',
-            role: 'SYSTEM_ADMIN',
+            role: 'ADMIN',
             companyId: 'company-new',
             onboardingCompleted: false,
             company: {
@@ -346,7 +346,7 @@ describe('Registration Routes', () => {
             expect(res.body.data.refreshToken).toBe('mock-refresh-token');
             expect(res.body.data.user.id).toBe('user-new');
             expect(res.body.data.user.email).toBe('captain@acme.com');
-            expect(res.body.data.user.role).toBe('SYSTEM_ADMIN');
+            expect(res.body.data.user.role).toBe('ADMIN');
             expect(res.body.data.user.companyId).toBe('company-new');
             expect(res.body.data.user.companyName).toBe('Acme Maritime');
             expect(res.body.data.user.onboardingCompleted).toBe(false);
@@ -418,7 +418,7 @@ describe('Registration Routes', () => {
             expect(mockAuthService.generateTokenPair).toHaveBeenCalledWith(
                 'user-new',
                 'captain@acme.com',
-                'SYSTEM_ADMIN',
+                'ADMIN',
                 'company-new',
                 req,
             );

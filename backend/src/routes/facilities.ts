@@ -2,7 +2,10 @@ import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, authorize, validateFacilityCreate, validateFacilityUpdate, checkFacilityLimit } from '../middleware';
-import { UserRole } from '@prisma/client';
+import { UserRole, Sector } from '@prisma/client';
+import { isAdminRole } from '../config/rbac';
+import { getSectorFeatures, sectorPresets } from '../config/sectorPresets';
+import { seedFacilityDefaults } from '../services/facilityService';
 import logger from '../config/logger';
 
 const router = Router();
@@ -15,8 +18,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         let whereClause: any = { deletedAt: null };
 
-        // Personnel only see assigned facilities
-        if (user.role === UserRole.PERSONNEL) {
+        // Non-admin users only see assigned facilities
+        if (!isAdminRole(user.role)) {
             whereClause.assignments = {
                 some: { userId: user.id }
             };
@@ -32,7 +35,11 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                     select: { id: true, name: true }
                 },
                 _count: {
-                    select: { systems: true }
+                    select: {
+                        systems: true,
+                        assignments: true,
+                        workOrders: true,
+                    }
                 }
             },
             orderBy: { name: 'asc' }
@@ -42,6 +49,57 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
     } catch (error) {
         logger.error('Error fetching facilities', { error });
         res.status(500).json({ success: false, error: 'Failed to fetch facilities' });
+    }
+});
+
+// Get facility features based on sector
+router.get('/:id/features', authenticate, async (req: Request, res: Response) => {
+    try {
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+
+        const facility = await db.facility.findFirst({
+            where: { id: req.params.id, deletedAt: null },
+            select: { id: true, sector: true, name: true },
+        });
+
+        if (!facility) {
+            res.status(404).json({ success: false, error: 'Facility not found' });
+            return;
+        }
+
+        const features = getSectorFeatures(facility.sector);
+        const preset = sectorPresets[facility.sector];
+
+        res.json({
+            success: true,
+            data: {
+                facilityId: facility.id,
+                sector: facility.sector,
+                sectorName: preset.name,
+                sectorIcon: preset.icon,
+                features,
+                terminology: preset.terminology,
+            },
+        });
+    } catch (error) {
+        res.status(500).json({ success: false, error: 'Failed to fetch facility features' });
+    }
+});
+
+// Get all sector presets (for sector picker UI)
+router.get('/meta/sectors', authenticate, async (_req: Request, res: Response) => {
+    try {
+        const sectors = Object.values(sectorPresets).map((p) => ({
+            code: p.code,
+            name: p.name,
+            icon: p.icon,
+            description: p.description,
+            featureCount: p.features.length,
+        }));
+        res.json({ success: true, data: sectors });
+    } catch (error) {
+        res.status(500).json({ success: false, error: 'Failed to fetch sectors' });
     }
 });
 
@@ -80,8 +138,8 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             return;
         }
 
-        // Personnel must be assigned to this facility
-        if (user.role === UserRole.PERSONNEL) {
+        // Non-admin must be assigned to this facility
+        if (!isAdminRole(user.role)) {
             const hasAccess = await db.facilityAssignment.findFirst({
                 where: {
                     userId: user.id,
@@ -100,10 +158,10 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
     }
 });
 
-// Create facility (admin only)
+// Create facility (admin only) — V6: includes sector + auto-seeds defaults
 router.post('/',
     authenticate,
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     checkFacilityLimit,
     validateFacilityCreate,
     async (req: Request, res: Response) => {
@@ -115,7 +173,12 @@ router.post('/',
             }
 
             const db = getTenantPrisma(req.user!.companyId);
-            const { name, identifier, flag, facilityTypeId } = req.body;
+            const { name, identifier, flag, facilityTypeId, sector } = req.body;
+
+            // Validate sector
+            const sectorValue = sector && Object.values(Sector).includes(sector)
+                ? sector as Sector
+                : Sector.DEFAULT;
 
             const facility = await db.facility.create({
                 data: {
@@ -123,6 +186,7 @@ router.post('/',
                     identifier: identifier?.trim() || null,
                     flag: flag?.trim() || null,
                     facilityTypeId: facilityTypeId || null,
+                    sector: sectorValue,
                     companyId: req.user!.companyId,
                 },
                 include: {
@@ -130,7 +194,39 @@ router.post('/',
                 }
             });
 
-            res.status(201).json({ success: true, data: facility });
+            // Auto-assign the creator to this facility
+            await db.facilityAssignment.create({
+                data: {
+                    userId: req.user!.id,
+                    facilityId: facility.id,
+                    companyId: req.user!.companyId,
+                },
+            });
+
+            // Seed sector defaults (non-blocking)
+            try {
+                await seedFacilityDefaults(req.user!.companyId, sectorValue);
+            } catch (seedError) {
+                logger.warn('Facility defaults seeding failed (non-critical)', {
+                    facilityId: facility.id,
+                    error: seedError,
+                });
+            }
+
+            const preset = sectorPresets[sectorValue];
+
+            res.status(201).json({
+                success: true,
+                data: {
+                    ...facility,
+                    sectorName: preset.name,
+                    defaults: {
+                        facilityTypes: preset.defaultFacilityTypes,
+                        maintenanceTypes: preset.defaultMaintenanceTypes,
+                        terminology: preset.terminology,
+                    },
+                },
+            });
         } catch (error: any) {
             if (error.code === 'P2002') {
                 res.status(400).json({ success: false, error: 'Identifier already exists' });
@@ -142,10 +238,10 @@ router.post('/',
     }
 );
 
-// Update facility (admin only, company-scoped)
+// Update facility (admin only, company-scoped) — V6: sector can be changed
 router.put('/:id',
     authenticate,
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     validateFacilityUpdate,
     async (req: Request, res: Response) => {
         try {
@@ -165,17 +261,24 @@ router.put('/:id',
                 return;
             }
 
-            const { name, identifier, flag, facilityTypeId, isActive } = req.body;
+            const { name, identifier, flag, facilityTypeId, isActive, sector } = req.body;
+
+            const updateData: any = {
+                name,
+                identifier: identifier !== undefined ? (identifier?.trim() || null) : undefined,
+                flag: flag !== undefined ? (flag?.trim() || null) : undefined,
+                facilityTypeId: facilityTypeId !== undefined ? (facilityTypeId || null) : undefined,
+                isActive,
+            };
+
+            // Allow sector update
+            if (sector && Object.values(Sector).includes(sector)) {
+                updateData.sector = sector;
+            }
 
             const facility = await db.facility.update({
                 where: { id: req.params.id },
-                data: {
-                    name,
-                    identifier: identifier !== undefined ? (identifier?.trim() || null) : undefined,
-                    flag: flag !== undefined ? (flag?.trim() || null) : undefined,
-                    facilityTypeId: facilityTypeId !== undefined ? (facilityTypeId || null) : undefined,
-                    isActive,
-                },
+                data: updateData,
                 include: { facilityType: true }
             });
 
@@ -193,7 +296,7 @@ router.put('/:id',
 // Delete facility (admin only, company-scoped) — soft delete
 router.delete('/:id',
     authenticate,
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
@@ -209,13 +312,11 @@ router.delete('/:id',
                 return;
             }
 
-            // Warn about cascading impact
             if (existing._count.systems > 0) {
                 const systemCount = existing._count.systems;
                 logger.warn(`Soft-deleting facility ${existing.id} with ${systemCount} systems`);
             }
 
-            // Soft delete instead of hard delete
             await db.facility.update({
                 where: { id: req.params.id },
                 data: { deletedAt: new Date() }

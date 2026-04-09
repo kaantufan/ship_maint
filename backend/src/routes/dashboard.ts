@@ -7,14 +7,15 @@ import cache, { cacheKey } from '../config/cache';
 
 const router = Router();
 
-// Dashboard summary stats (company-scoped via extension)
+// Dashboard summary stats (company-scoped via extension, optional facility filter)
 router.get('/stats', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-        const isPersonnel = user.role === UserRole.PERSONNEL;
+        const isPersonnel = user.role === UserRole.TECHNICIAN;
+        const facilityId = req.query.facilityId as string | undefined;
 
-        // Cache key includes role to handle different queries for admin vs personnel
-        const ck = cacheKey(user.companyId, 'dashboard', 'stats', isPersonnel ? user.id : 'admin');
+        // Cache key includes role and facilityId
+        const ck = cacheKey(user.companyId, 'dashboard', 'stats', isPersonnel ? user.id : 'admin', facilityId || 'all');
         const cached = cache.get<any>(ck);
         if (cached) {
             res.json({ success: true, data: cached });
@@ -34,6 +35,17 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             recordWhere.part = { assignments: { some: { userId: user.id } } };
         }
 
+        // Facility-level filtering
+        if (facilityId) {
+            facilityWhere.id = facilityId;
+            partWhere.system = { ...partWhere.system, facilityId };
+            if (recordWhere.part) {
+                recordWhere.part.system = { ...recordWhere.part.system, facilityId };
+            } else {
+                recordWhere.part = { system: { facilityId } };
+            }
+        }
+
         const [facilityCount, partCount, pendingCount, overdueCount, upcomingCount, lowStockCount, openWorkOrderCount] = await Promise.all([
             db.facility.count({ where: facilityWhere }),
             db.part.count({ where: partWhere }),
@@ -45,7 +57,7 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
                     nextMaintenanceDate: { gte: now, lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000) }
                 }
             }),
-            // Efficient low stock count using parameterized raw query (tenant-scoped)
+            // Low stock count — inventory is company-wide (no facilityId column)
             db.$queryRaw<[{ count: bigint }]>`
                 SELECT COUNT(*) as count FROM inventory_items
                 WHERE "currentStock" <= "minimumStock"
@@ -54,7 +66,11 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             `.then((result: any) => Number(result[0]?.count || 0)),
             // Open work orders count
             db.workOrder.count({
-                where: { status: { in: ['OPEN', 'IN_PROGRESS'] }, deletedAt: null }
+                where: {
+                    status: { in: ['OPEN', 'IN_PROGRESS'] },
+                    deletedAt: null,
+                    ...(facilityId ? { facilityId } : {})
+                }
             })
         ]);
 
@@ -78,12 +94,12 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
     }
 });
 
-// Upcoming maintenance (for calendar, company-scoped)
+// Upcoming maintenance (for calendar, optional facility filter)
 router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
-        const { days = 30 } = req.query;
+        const { days = 30, facilityId } = req.query;
         const now = new Date();
         const futureDate = new Date();
         futureDate.setDate(futureDate.getDate() + Number(days));
@@ -93,8 +109,12 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
             nextMaintenanceDate: { gte: now, lte: futureDate }
         };
 
-        if (user.role === UserRole.PERSONNEL) {
+        if (user.role === UserRole.TECHNICIAN) {
             partWhere.assignments = { some: { userId: user.id } };
+        }
+
+        if (facilityId) {
+            partWhere.system = { ...partWhere.system, facilityId: facilityId as string };
         }
 
         const parts = await db.part.findMany({
@@ -135,11 +155,12 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
     }
 });
 
-// Overdue maintenance (company-scoped)
+// Overdue maintenance (optional facility filter)
 router.get('/overdue', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
+        const { facilityId } = req.query;
         const now = new Date();
 
         let partWhere: any = {
@@ -147,8 +168,12 @@ router.get('/overdue', authenticate, async (req: Request, res: Response) => {
             nextMaintenanceDate: { lt: now }
         };
 
-        if (user.role === UserRole.PERSONNEL) {
+        if (user.role === UserRole.TECHNICIAN) {
             partWhere.assignments = { some: { userId: user.id } };
+        }
+
+        if (facilityId) {
+            partWhere.system = { ...partWhere.system, facilityId: facilityId as string };
         }
 
         const parts = await db.part.findMany({
@@ -189,19 +214,27 @@ router.get('/overdue', authenticate, async (req: Request, res: Response) => {
     }
 });
 
-// Recent activities (company-scoped)
+// Recent activities (optional facility filter)
 router.get('/activity', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
-        const { limit = 10 } = req.query;
+        const { limit = 10, facilityId } = req.query;
 
         let recordWhere: any = {};
 
-        if (user.role === UserRole.PERSONNEL) {
+        if (user.role === UserRole.TECHNICIAN) {
             recordWhere.part = {
                 assignments: { some: { userId: user.id } }
             };
+        }
+
+        if (facilityId) {
+            if (recordWhere.part) {
+                recordWhere.part.system = { ...recordWhere.part.system, facilityId: facilityId as string };
+            } else {
+                recordWhere.part = { system: { facilityId: facilityId as string } };
+            }
         }
 
         const recentRecords = await db.maintenanceRecord.findMany({
@@ -238,14 +271,15 @@ router.get('/activity', authenticate, async (req: Request, res: Response) => {
     }
 });
 
-// Recent actions — maintenance records + work orders from other personnel (company-scoped)
+// Recent actions — maintenance records + work orders (optional facility filter)
 router.get('/recent-actions', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
-        const isPersonnel = user.role === UserRole.PERSONNEL;
+        const isPersonnel = user.role === UserRole.TECHNICIAN;
+        const facilityId = req.query.facilityId as string | undefined;
 
-        const ck = cacheKey(user.companyId, 'dashboard', 'recent-actions', isPersonnel ? user.id : 'admin');
+        const ck = cacheKey(user.companyId, 'dashboard', 'recent-actions', isPersonnel ? user.id : 'admin', facilityId || 'all');
         const cached = cache.get<any>(ck);
         if (cached) {
             res.json({ success: true, data: cached });
@@ -267,6 +301,19 @@ router.get('/recent-actions', authenticate, async (req: Request, res: Response) 
             workOrderWhere.facility = {
                 assignments: { some: { userId: user.id } }
             };
+        }
+
+        // Facility-level filtering
+        if (facilityId) {
+            if (maintenanceWhere.part) {
+                maintenanceWhere.part.system = {
+                    ...maintenanceWhere.part.system,
+                    facilityId
+                };
+            } else {
+                maintenanceWhere.part = { system: { facilityId } };
+            }
+            workOrderWhere.facilityId = facilityId;
         }
 
         // Fetch recent maintenance records and work orders in parallel

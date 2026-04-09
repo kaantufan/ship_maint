@@ -180,7 +180,7 @@ export const authenticateApiKey = async (
         });
 
         // Synthesize req.user for downstream route handlers
-        // API keys should NOT get blanket SYSTEM_ADMIN — use the stored role or default to USER
+        // API keys should NOT get blanket ADMIN — use the stored role or default to USER
         const permissions = (apiKey.permissions as string[]) || [];
         const apiKeyRole = (apiKey as any).role || 'USER';
         req.user = {

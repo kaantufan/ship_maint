@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { dashboardAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
+import PersonalAssistant from '../components/PersonalAssistant';
+import { useFacilityStore } from '../store/facilityStore';
 import {
     AlertTriangle,
     ChevronRight,
@@ -44,26 +46,29 @@ import StatusBadge, { DaysBadge } from '../components/StatusBadge';
 export default function Dashboard() {
     const navigate = useNavigate();
     const { t } = useTranslation();
+    const currentFacility = useFacilityStore((s) => s.currentFacility);
+
+    const facilityId = currentFacility?.id;
 
     const { data: statsData, isLoading: statsLoading } = useQuery({
-        queryKey: queryKeys.dashboard.stats(),
-        queryFn: () => dashboardAPI.getStats(),
+        queryKey: queryKeys.dashboard.stats(facilityId),
+        queryFn: () => dashboardAPI.getStats(facilityId),
     });
     const { data: upcomingData } = useQuery({
-        queryKey: queryKeys.dashboard.upcoming(),
-        queryFn: () => dashboardAPI.getUpcoming(30),
+        queryKey: queryKeys.dashboard.upcoming(facilityId),
+        queryFn: () => dashboardAPI.getUpcoming(30, facilityId),
     });
     const { data: overdueData } = useQuery({
-        queryKey: queryKeys.dashboard.overdue(),
-        queryFn: () => dashboardAPI.getOverdue(),
+        queryKey: queryKeys.dashboard.overdue(facilityId),
+        queryFn: () => dashboardAPI.getOverdue(facilityId),
     });
     const { data: activityData } = useQuery({
-        queryKey: queryKeys.dashboard.activity(),
-        queryFn: () => dashboardAPI.getActivity(10),
+        queryKey: queryKeys.dashboard.activity(facilityId),
+        queryFn: () => dashboardAPI.getActivity(10, facilityId),
     });
     const { data: recentActionsData } = useQuery({
-        queryKey: queryKeys.dashboard.recentActions(),
-        queryFn: () => dashboardAPI.getRecentActions(),
+        queryKey: queryKeys.dashboard.recentActions(facilityId),
+        queryFn: () => dashboardAPI.getRecentActions(facilityId),
     });
 
     const recentActions = recentActionsData?.data || [];
@@ -111,6 +116,9 @@ export default function Dashboard() {
 
     return (
         <div className="space-y-8 animate-fade-in">
+            {/* V6: Personal Assistant Greeting (first visit of session) */}
+            <PersonalAssistant />
+
             {/* ==========================================
                PAGE HEADER - Premium Style
                ========================================== */}
@@ -124,7 +132,18 @@ export default function Dashboard() {
                             {t('dashboard.liveTracking')}
                         </Badge>
                     </div>
-                    <p className="text-sm text-[rgb(var(--n-muted))] flex items-center gap-3">
+                    <p className="text-sm text-[rgb(var(--n-muted))] flex items-center gap-3 flex-wrap">
+                        {currentFacility && (
+                            <>
+                                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[rgb(var(--n-accent)/0.1)] text-[rgb(var(--n-accent))] text-xs font-medium">
+                                    {currentFacility.name}
+                                    <span className="text-[10px] opacity-70">
+                                        {currentFacility.sector.replace(/_/g, ' ')}
+                                    </span>
+                                </span>
+                                <span className="text-[rgb(var(--n-border))]">|</span>
+                            </>
+                        )}
                         <span className="flex items-center gap-1.5">
                             <span className="w-2 h-2 rounded-full bg-[rgb(var(--n-ok))] animate-pulse" />
                             {t('dashboard.liveConnection')}
@@ -156,28 +175,28 @@ export default function Dashboard() {
                 <StatCard
                     title={t('dashboard.totalVessels')}
                     value={stats.totalVessels || 0}
-                    trend={{ value: 8, label: 'vs last month' }}
+                    trend={{ value: 8, label: t('dashboard.vsLastMonth') }}
                     icon={<Ship size={18} />}
                     iconColor="default"
                 />
                 <StatCard
                     title={t('dashboard.activeWorkOrders')}
                     value={stats.activeWorkOrders || 0}
-                    trend={{ value: -3, label: 'vs last week' }}
+                    trend={{ value: -3, label: t('dashboard.vsLastWeek') }}
                     icon={<Wrench size={18} />}
                     iconColor="warning"
                 />
                 <StatCard
                     title={t('dashboard.criticalAlerts')}
                     value={stats.criticalAlerts || overdue.length}
-                    trend={{ value: overdue.length > 0 ? 1 : 0, label: 'needs attention' }}
+                    trend={{ value: overdue.length > 0 ? 1 : 0, label: t('dashboard.needsAttention') }}
                     icon={<AlertTriangle size={18} />}
                     iconColor={overdue.length > 0 ? 'danger' : 'success'}
                 />
                 <StatCard
                     title={t('dashboard.fleetHealth')}
                     value={`${stats.fleetHealth || 94}%`}
-                    trend={{ value: 2.1, label: 'vs last month' }}
+                    trend={{ value: 2.1, label: t('dashboard.vsLastMonth') }}
                     icon={<Activity size={18} />}
                     iconColor="success"
                 />
@@ -370,7 +389,7 @@ export default function Dashboard() {
                     onClick={() => navigate('/fleet')}
                     className="rounded-full"
                 >
-                    {t('navigation.fleet')}
+                    {t('nav.fleet')}
                 </Button>
                 <Button 
                     variant="secondary" 
@@ -379,7 +398,7 @@ export default function Dashboard() {
                     onClick={() => navigate('/maintenance')}
                     className="rounded-full"
                 >
-                    {t('navigation.maintenance')}
+                    {t('nav.maintenance')}
                 </Button>
                 <Button 
                     variant="secondary" 
@@ -388,7 +407,7 @@ export default function Dashboard() {
                     onClick={() => navigate('/inventory')}
                     className="rounded-full"
                 >
-                    {t('navigation.inventory')}
+                    {t('nav.inventory')}
                 </Button>
             </div>
         </div>

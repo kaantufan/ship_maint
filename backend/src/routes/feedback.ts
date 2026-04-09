@@ -67,7 +67,7 @@ router.get('/',
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
-            const isAdminUser = req.user!.role === UserRole.SYSTEM_ADMIN;
+            const isAdminUser = req.user!.role === UserRole.ADMIN;
             const page = Math.max(1, Math.min(10000, parseInt(req.query.page as string) || 1));
             const limit = Math.max(1, Math.min(100, parseInt(req.query.limit as string) || 20));
             const skip = (page - 1) * limit;
@@ -120,7 +120,7 @@ router.get('/',
 // GET FEEDBACK STATS — Admin only
 // ============================================
 router.get('/stats',
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
@@ -156,7 +156,7 @@ router.get('/stats',
 // UPDATE FEEDBACK STATUS — Admin only
 // ============================================
 router.patch('/:id',
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     body('status').optional().isIn(['NEW', 'REVIEWED', 'IN_PROGRESS', 'RESOLVED', 'DISMISSED']),
     body('adminNote').optional().isString().trim().isLength({ max: 2000 }),
     async (req: Request, res: Response) => {
@@ -215,7 +215,7 @@ router.delete('/:id',
             }
 
             // Only admin or the original author can delete
-            if (req.user!.role !== UserRole.SYSTEM_ADMIN && existing.userId !== req.user!.id) {
+            if (req.user!.role !== UserRole.ADMIN && existing.userId !== req.user!.id) {
                 res.status(403).json({ success: false, error: 'Not authorized to delete this feedback' });
                 return;
             }
@@ -238,7 +238,7 @@ router.delete('/:id',
 async function notifyAdminOfFeedback(companyId: string, feedback: any, userName: string) {
     try {
         const admins = await prisma.user.findMany({
-            where: { companyId, role: UserRole.SYSTEM_ADMIN, isActive: true },
+            where: { companyId, role: UserRole.ADMIN, isActive: true },
             select: { email: true, name: true },
         });
 

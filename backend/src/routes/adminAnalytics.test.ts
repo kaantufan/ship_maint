@@ -157,7 +157,7 @@ describe('Admin Analytics Service', () => {
                 id: 'user-123',
                 email: 'user@test.com',
                 name: 'Test User',
-                role: 'SYSTEM_ADMIN',
+                role: 'ADMIN',
                 status: 'APPROVED',
                 isActive: true,
                 createdAt: new Date(),

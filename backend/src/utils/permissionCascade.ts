@@ -1,7 +1,7 @@
 import { UserRole } from '@prisma/client';
 
 /**
- * Permissions that are restricted even for SYSTEM_ADMIN.
+ * Permissions that are restricted even for ADMIN.
  * These are platform-level operations that no tenant admin should grant.
  */
 const PLATFORM_RESTRICTED_PERMISSIONS = [
@@ -15,14 +15,14 @@ const PLATFORM_RESTRICTED_PERMISSIONS = [
 /**
  * Validates that a manager can assign the given permissions to a target.
  * Rule: A user can NEVER assign a permission they don't have themselves.
- * SYSTEM_ADMIN can assign all tenant-level permissions but NOT platform-level ones.
+ * ADMIN/SUPER_ADMIN can assign all tenant-level permissions but NOT platform-level ones.
  */
 export function validatePermissionCascade(
     managerPermissions: string[],
     targetPermissions: string[],
     managerRole: UserRole
 ): { valid: boolean; invalidPermissions: string[] } {
-    // Even SYSTEM_ADMIN cannot assign platform-restricted permissions
+    // Even ADMIN cannot assign platform-restricted permissions
     const platformViolations = targetPermissions.filter(
         p => PLATFORM_RESTRICTED_PERMISSIONS.includes(p)
     );
@@ -30,8 +30,8 @@ export function validatePermissionCascade(
         return { valid: false, invalidPermissions: platformViolations };
     }
 
-    // SYSTEM_ADMIN can assign all valid tenant-level permissions
-    if (managerRole === UserRole.SYSTEM_ADMIN) {
+    // ADMIN and SUPER_ADMIN can assign all valid tenant-level permissions
+    if (managerRole === UserRole.SUPER_ADMIN || managerRole === UserRole.ADMIN) {
         return { valid: true, invalidPermissions: [] };
     }
 
@@ -63,8 +63,8 @@ export function validateRankLevelCascade(
 
 /**
  * Checks if a manager (user) can manage a target user based on role and rank hierarchy.
- * SYSTEM_ADMIN can manage everyone.
- * PERSONNEL with canManagePersonnel can manage users below their rank level.
+ * ADMIN/SUPER_ADMIN can manage everyone.
+ * TECHNICIAN/MANAGER with canManagePersonnel can manage users below their rank level.
  */
 export function canManageTargetUser(
     manager: {
@@ -77,10 +77,10 @@ export function canManageTargetUser(
     },
     targetRankLevel: number
 ): boolean {
-    // SYSTEM_ADMIN can manage everyone
-    if (manager.role === UserRole.SYSTEM_ADMIN) return true;
+    // ADMIN and SUPER_ADMIN can manage everyone
+    if (manager.role === UserRole.SUPER_ADMIN || manager.role === UserRole.ADMIN) return true;
 
-    // PERSONNEL without canManagePersonnel cannot manage anyone
+    // Users without canManagePersonnel cannot manage anyone
     if (!manager.rank?.canManagePersonnel) return false;
 
     // Check rank level cascade

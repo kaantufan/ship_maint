@@ -1,0 +1,204 @@
+import { useQuery } from '@tanstack/react-query';
+import { useNavigate, Link } from 'react-router-dom';
+import { motion } from 'framer-motion';
+import {
+  Building2,
+  Plus,
+  Wrench,
+  ClipboardList,
+  ArrowRight,
+} from 'lucide-react';
+import { facilitiesAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
+import { useFacilityStore } from '../store/facilityStore';
+import { useAuthStore, isAdmin } from '../store/authStore';
+import { cn } from '../lib/utils';
+
+function formatSectorName(key: string | undefined): string {
+  if (!key) return 'Default';
+  return key
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export default function MyFacilities() {
+  const navigate = useNavigate();
+  const user = useAuthStore((s) => s.user);
+  const setCurrentFacility = useFacilityStore((s) => s.setCurrentFacility);
+  const canCreate = isAdmin(user);
+
+  const { data, isLoading, isError } = useQuery({
+    queryKey: queryKeys.facilities.all(),
+    queryFn: () => facilitiesAPI.getAll(),
+  });
+
+  const handleSelect = (facility: any) => {
+    setCurrentFacility({
+      id: facility.id,
+      name: facility.name,
+      sector: facility.sector ?? 'DEFAULT',
+    });
+    navigate('/');
+  };
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <div className="h-8 w-48 skeleton" />
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="h-52 skeleton rounded-lg" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <div className="flex flex-col items-center justify-center h-64 text-center">
+        <div className="w-16 h-16 rounded-lg bg-n-crit/10 flex items-center justify-center mb-4">
+          <Building2 className="w-8 h-8 text-n-crit" />
+        </div>
+        <p className="text-lg font-semibold text-n-text">Could not load facilities</p>
+        <p className="text-n-muted mt-1 text-sm">Check your connection and try again.</p>
+      </div>
+    );
+  }
+
+  const facilities = data?.data || [];
+
+  if (facilities.length === 0) {
+    return (
+      <div className="space-y-6">
+        <div className="flex items-center justify-between">
+          <h1 className="page-title">My Facilities</h1>
+        </div>
+        <div className="card flex flex-col items-center py-16">
+          <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
+            <Building2 size={32} className="text-n-muted" />
+          </div>
+          <p className="text-base font-semibold text-n-text">No facilities yet</p>
+          <p className="text-sm text-n-muted mt-1 mb-6">
+            Create your first facility to get started.
+          </p>
+          {canCreate && (
+            <Link to="/facility-setup" className="btn-accent inline-flex items-center gap-2">
+              <Plus size={16} />
+              Create Facility
+            </Link>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="page-title">My Facilities</h1>
+          <p className="page-subtitle">{facilities.length} facility registered</p>
+        </div>
+        {canCreate && (
+          <Link
+            to="/facility-setup"
+            className="btn-accent inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <Plus size={16} />
+            Create New Facility
+          </Link>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {facilities.map((facility: any, i: number) => (
+          <motion.div
+            key={facility.id}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: i * 0.05 }}
+            className={cn(
+              'group relative rounded-xl overflow-hidden transition-all duration-220',
+              'bg-n-panel border border-n-border hover:shadow-dropdown'
+            )}
+          >
+            <div className="p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0"
+                    style={{
+                      background: 'rgba(28,111,212,0.12)',
+                      border: '1px solid rgba(28,111,212,0.18)',
+                    }}
+                  >
+                    <Building2 size={20} className="text-n-accent" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-semibold text-n-text text-base truncate">
+                      {facility.name}
+                    </h3>
+                    {facility.identifier && (
+                      <span className="inline-block text-xs bg-n-panel-alt text-n-muted px-2 py-0.5 rounded mt-1">
+                        {facility.identifier}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <span
+                  className={cn(
+                    'inline-block text-xs font-medium px-2.5 py-1 rounded-full',
+                    'bg-[rgb(var(--n-accent))]/10 text-[rgb(var(--n-accent))]'
+                  )}
+                >
+                  {formatSectorName(facility.sector)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-lg px-3 py-2 bg-n-panel-alt">
+                  <div className="flex items-center gap-1.5">
+                    <Wrench size={12} className="text-n-muted" />
+                    <p className="text-[10px] text-n-muted uppercase tracking-wider font-semibold">
+                      Systems
+                    </p>
+                  </div>
+                  <p className="text-lg font-bold text-n-text tabular-nums mt-0.5">
+                    {facility._count?.systems ?? 0}
+                  </p>
+                </div>
+                <div className="rounded-lg px-3 py-2 bg-n-panel-alt">
+                  <div className="flex items-center gap-1.5">
+                    <ClipboardList size={12} className="text-n-muted" />
+                    <p className="text-[10px] text-n-muted uppercase tracking-wider font-semibold">
+                      Work Orders
+                    </p>
+                  </div>
+                  <p className="text-lg font-bold text-n-text tabular-nums mt-0.5">
+                    {facility._count?.workOrders ?? 0}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => handleSelect(facility)}
+                className={cn(
+                  'w-full flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-semibold transition-all',
+                  'bg-[rgb(var(--n-accent))]/10 text-[rgb(var(--n-accent))] hover:bg-[rgb(var(--n-accent))]/20'
+                )}
+              >
+                Select
+                <ArrowRight size={14} />
+              </button>
+            </div>
+          </motion.div>
+        ))}
+      </div>
+    </div>
+  );
+}

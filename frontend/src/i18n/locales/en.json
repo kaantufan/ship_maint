@@ -303,7 +303,10 @@
         "editSupplier": "Edit Supplier",
         "newSupplier": "New Supplier",
         "deleteSupplier": "Delete Supplier",
-        "deleteConfirm": "Are you sure you want to delete this supplier?"
+        "deleteConfirm": "Are you sure you want to delete this supplier?",
+        "registered": "{{count}} supplier registered",
+        "registered_one": "{{count}} supplier registered",
+        "registered_other": "{{count}} suppliers registered"
     },
     "fleet": {
         "title": "Fleet Dashboard",
@@ -340,7 +343,9 @@
         "noDevices": "No active device sessions",
         "browser": "Browser",
         "os": "Operating System",
-        "ip": "IP Address"
+        "ip": "IP Address",
+        "sessionSecurity": "Session Security",
+        "sessionSecurityDesc": "Personnel accounts can have up to 3 active devices. Admin accounts can have up to 5. Removing a device will log it out immediately."
     },
     "notFound": {
         "title": "Page Not Found",
@@ -432,5 +437,63 @@
         "availableFor": "Undo available for {{seconds}}s",
         "deleting": "Deleting...",
         "restoreSuccess": "{{count}} items restored"
+    },
+    "chat": {
+        "helpAssistant": "Help Assistant",
+        "manualAssistant": "Manual Assistant",
+        "maintenanceAssistant": "Maintenance Assistant",
+        "typing": "Typing...",
+        "loading": "Loading...",
+        "error": "An error occurred. Please try again.",
+        "confidenceLow": "Low confidence",
+        "confidenceMedium": "Medium confidence",
+        "confidenceHigh": "High confidence",
+        "sourceAttribution": "Source",
+        "clearHistory": "Clear History",
+        "historyClearedSuccess": "Chat history cleared",
+        "placeholder": "Type your message...",
+        "send": "Send",
+        "sources": "Sources",
+        "noSources": "No sources found",
+        "aiUnavailable": "AI service is temporarily unavailable"
+    },
+    "report": {
+        "title": "Reports",
+        "generate": "Generate Report",
+        "saved": "Saved Reports",
+        "scheduled": "Scheduled Reports",
+        "woSummary": "Work Order Summary",
+        "maintenanceCost": "Maintenance Cost",
+        "inventoryStatus": "Inventory Status",
+        "slaPerformance": "SLA Performance",
+        "equipmentHealth": "Equipment Health",
+        "dateRange": "Date Range",
+        "last30d": "Last 30 Days",
+        "last90d": "Last 90 Days",
+        "ytd": "Year to Date",
+        "lastYear": "Last Year",
+        "export": "Export",
+        "exportCSV": "Export CSV",
+        "exportJSON": "Export JSON",
+        "generating": "Generating report...",
+        "noReports": "No saved reports yet",
+        "scheduledSoon": "Scheduled reports coming soon"
+    },
+    "sector": {
+        "DEFAULT": "Default",
+        "MARITIME": "Maritime",
+        "AVIATION": "Aviation",
+        "HEALTHCARE": "Healthcare",
+        "MANUFACTURING": "Manufacturing",
+        "FACILITY_MANAGEMENT": "Facility Management",
+        "TRANSPORTATION": "Transportation",
+        "ENERGY": "Energy",
+        "TELECOMMUNICATIONS": "Telecommunications",
+        "AGRICULTURE": "Agriculture",
+        "HOSPITALITY": "Hospitality",
+        "EDUCATION": "Education",
+        "RETAIL": "Retail",
+        "CONSTRUCTION": "Construction",
+        "WATER_WASTEWATER": "Water & Wastewater"
     }
 }

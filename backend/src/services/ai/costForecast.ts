@@ -1,0 +1,135 @@
+import { prisma } from '../../config/database';
+import logger from '../../config/logger';
+
+interface CostForecastResult {
+  forecastedCost: number;
+  lowerBound: number;
+  upperBound: number;
+  trend: 'up' | 'down' | 'stable';
+  trendPercent: number;
+  confidence: number;
+  monthlyForecasts: Array<{ month: string; cost: number }>;
+}
+
+interface InsufficientDataResult {
+  prediction: null;
+  isSufficient: false;
+  message: string;
+  currentCount: number;
+  requiredCount: number;
+}
+
+const REQUIRED_MONTHS = 12;
+
+/**
+ * Forecast maintenance costs using linear regression on monthly aggregates.
+ *
+ * Fetches up to 24 months of completed work order costs, fits a simple linear
+ * model, and projects forward for the requested horizon.
+ */
+export async function forecastCosts(
+  companyId: string,
+  horizonMonths: number = 3
+): Promise<CostForecastResult | InsufficientDataResult> {
+  try {
+    // Aggregate monthly costs via raw SQL
+    const monthlyCosts = await prisma.$queryRawUnsafe<
+      Array<{ month: Date; total: number }>
+    >(
+      `SELECT DATE_TRUNC('month', completed_date) as month, SUM(COALESCE(total_cost, 0)) as total
+       FROM work_orders
+       WHERE company_id = $1
+         AND completed_date IS NOT NULL
+         AND total_cost IS NOT NULL
+         AND completed_date >= NOW() - INTERVAL '24 months'
+       GROUP BY month
+       ORDER BY month`,
+      companyId
+    );
+
+    if (monthlyCosts.length < REQUIRED_MONTHS) {
+      return {
+        prediction: null,
+        isSufficient: false,
+        message: `Need at least ${REQUIRED_MONTHS} months of cost data. Currently have ${monthlyCosts.length}.`,
+        currentCount: monthlyCosts.length,
+        requiredCount: REQUIRED_MONTHS,
+      };
+    }
+
+    // Prepare data for linear regression: x = month index (0-based), y = cost
+    const n = monthlyCosts.length;
+    const xs = monthlyCosts.map((_, i) => i);
+    const ys = monthlyCosts.map((r) => Number(r.total));
+
+    // Simple linear regression: y = slope * x + intercept
+    const sumX = xs.reduce((a, b) => a + b, 0);
+    const sumY = ys.reduce((a, b) => a + b, 0);
+    const sumXY = xs.reduce((a, x, i) => a + x * ys[i], 0);
+    const sumX2 = xs.reduce((a, x) => a + x * x, 0);
+
+    const slope = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX * sumX);
+    const intercept = (sumY - slope * sumX) / n;
+
+    // Residuals and standard error
+    const predictions = xs.map((x) => slope * x + intercept);
+    const residuals = ys.map((y, i) => y - predictions[i]);
+    const sse = residuals.reduce((a, r) => a + r * r, 0);
+    const stdError = Math.sqrt(sse / (n - 2));
+
+    // Determine trend
+    const meanY = sumY / n;
+    const trendPercent = meanY !== 0 ? (slope / meanY) * 100 : 0;
+    let trend: 'up' | 'down' | 'stable';
+    if (Math.abs(trendPercent) < 2) {
+      trend = 'stable';
+    } else {
+      trend = trendPercent > 0 ? 'up' : 'down';
+    }
+
+    // Forecast future months
+    const lastMonth = new Date(monthlyCosts[monthlyCosts.length - 1].month);
+    const monthlyForecasts: Array<{ month: string; cost: number }> = [];
+    let totalForecast = 0;
+
+    for (let i = 1; i <= horizonMonths; i++) {
+      const futureX = n - 1 + i;
+      const forecastValue = Math.max(0, slope * futureX + intercept);
+      totalForecast += forecastValue;
+
+      const forecastDate = new Date(lastMonth);
+      forecastDate.setMonth(forecastDate.getMonth() + i);
+      monthlyForecasts.push({
+        month: forecastDate.toISOString().slice(0, 7), // YYYY-MM
+        cost: Math.round(forecastValue * 100) / 100,
+      });
+    }
+
+    // 95% confidence interval (z = 1.96)
+    const marginOfError = 1.96 * stdError;
+    const forecastedCost = Math.round((totalForecast / horizonMonths) * 100) / 100;
+    const lowerBound = Math.max(0, Math.round((forecastedCost - marginOfError) * 100) / 100);
+    const upperBound = Math.round((forecastedCost + marginOfError) * 100) / 100;
+
+    const confidence = Math.min(0.9, n / 24);
+
+    return {
+      forecastedCost,
+      lowerBound,
+      upperBound,
+      trend,
+      trendPercent: Math.round(trendPercent * 100) / 100,
+      confidence: Math.round(confidence * 1000) / 1000,
+      monthlyForecasts,
+    };
+  } catch (error) {
+    logger.error('Cost forecast error', { error, companyId });
+    return {
+      prediction: null,
+      isSufficient: false,
+      message: 'An unexpected error occurred during cost forecasting.',
+      currentCount: 0,
+      requiredCount: REQUIRED_MONTHS,
+    };
+  }
+}

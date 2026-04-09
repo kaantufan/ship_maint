@@ -1,6 +1,6 @@
 /**
  * API Keys Management Routes
- * CRUD for API keys — enterprise plan only, SYSTEM_ADMIN only.
+ * CRUD for API keys — enterprise plan only, ADMIN only.
  *
  * GET    /api-keys           — List active keys (prefix + name, never hash)
  * POST   /api-keys           — Create key (plain key returned ONLY here)
@@ -32,8 +32,8 @@ const apiKeyLimiter = rateLimit({
     message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many API key operations. Please try again later.' } },
 });
 
-// All routes require authentication + SYSTEM_ADMIN
-router.use(authenticate, authorize(UserRole.SYSTEM_ADMIN));
+// All routes require authentication + ADMIN
+router.use(authenticate, authorize(UserRole.ADMIN));
 
 // ─── Middleware: check apiAccess feature flag ─────────────────────
 router.use(async (req: Request, res: Response, next) => {

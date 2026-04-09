@@ -21,7 +21,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         }
 
         // Personnel only see systems on assigned facilities
-        if (user.role === UserRole.PERSONNEL) {
+        if (user.role === UserRole.TECHNICIAN) {
             whereClause.facility = {
                 assignments: {
                     some: { userId: user.id }
@@ -77,7 +77,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 // Create system (admin only, verify facility belongs to company)
 router.post('/',
     authenticate,
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     validateSystemCreate,
     async (req: Request, res: Response) => {
         try {
@@ -124,7 +124,7 @@ router.post('/',
 // Update system (admin only, company-scoped)
 router.put('/:id',
     authenticate,
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     validateSystemUpdate,
     async (req: Request, res: Response) => {
         try {
@@ -162,7 +162,7 @@ router.put('/:id',
 // Delete system (admin only, company-scoped)
 router.delete('/:id',
     authenticate,
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

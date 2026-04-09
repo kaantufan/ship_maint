@@ -38,6 +38,10 @@ const TENANT_SCOPED_MODELS = new Set([
     'feedback',
     'godAuditLog',
     'errorTrackingLog',
+    'externalIntegration',
+    'externalWorkOrderMapping',
+    'notificationPreference',
+    'ragConversation',
 ]);
 
 /**

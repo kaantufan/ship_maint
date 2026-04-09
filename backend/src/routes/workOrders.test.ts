@@ -155,7 +155,7 @@ describe('GET / - list work orders', () => {
         expect(res.body.pagination.total).toBe(2);
     });
 
-    it('should apply filter for PERSONNEL role users', async () => {
+    it('should apply filter for TECHNICIAN role users', async () => {
         mockPrisma.workOrder.findMany.mockResolvedValue([]);
         mockPrisma.workOrder.count.mockResolvedValue(0);
 
@@ -680,7 +680,7 @@ describe('PATCH /:id/waiting-reason - set waiting reason', () => {
         (updateWaitingReason as any).mockResolvedValue({ ...wo, waitingReason: 'APPROVAL' });
 
         const req = createMockReq({
-            user: createMockUser({ id: 'admin-1', role: 'SYSTEM_ADMIN' as any }),
+            user: createMockUser({ id: 'admin-1', role: 'ADMIN' as any }),
             params: { id: 'wo-1' },
             body: { waitingReason: 'APPROVAL' },
         });

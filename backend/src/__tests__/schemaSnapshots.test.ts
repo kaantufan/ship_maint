@@ -196,7 +196,7 @@ describe('API Success Response Schema Contracts', () => {
         const sample = {
             success: true,
             data: {
-                user: { id: '1', email: 'test@test.com', name: 'Test', role: 'SYSTEM_ADMIN' },
+                user: { id: '1', email: 'test@test.com', name: 'Test', role: 'ADMIN' },
                 accessToken: 'jwt.token.here',
                 refreshToken: 'refresh.token.here',
             },

@@ -62,7 +62,7 @@ export async function generatePlannedWorkOrders() {
     // Pre-fetch all company admins in one batch to avoid N+1
     const companyIds = [...new Set(partsNeedingWork.map(p => p.system.facility.companyId))];
     const allAdmins = companyIds.length > 0 ? await prisma.user.findMany({
-        where: { companyId: { in: companyIds }, role: 'SYSTEM_ADMIN', isActive: true },
+        where: { companyId: { in: companyIds }, role: 'ADMIN', isActive: true },
         select: { id: true, companyId: true }
     }) : [];
     const adminsByCompany = new Map<string, string[]>();

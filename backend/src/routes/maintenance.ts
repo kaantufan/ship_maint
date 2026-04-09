@@ -113,7 +113,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         }
 
         // Personnel only see records for assigned parts
-        if (user.role === UserRole.PERSONNEL) {
+        if (user.role === UserRole.TECHNICIAN) {
             whereClause.part = {
                 ...whereClause.part,
                 assignments: { some: { userId: user.id } }

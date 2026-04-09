@@ -52,8 +52,8 @@ vi.mock('express-validator', () => ({
 
 vi.mock('@prisma/client', () => ({
     UserRole: {
-        SYSTEM_ADMIN: 'SYSTEM_ADMIN',
-        PERSONNEL: 'PERSONNEL',
+        ADMIN: 'ADMIN',
+        TECHNICIAN: 'TECHNICIAN',
     },
 }));
 
@@ -177,7 +177,7 @@ describe('Parts Routes', () => {
             );
         });
 
-        it('scopes parts to assignments for PERSONNEL role', async () => {
+        it('scopes parts to assignments for TECHNICIAN role', async () => {
             const personnel = createMockPersonnel();
             mockPrisma.part.findMany.mockResolvedValue([]);
 
@@ -640,7 +640,7 @@ describe('Systems Routes', () => {
             );
         });
 
-        it('scopes systems to assigned facilities for PERSONNEL role', async () => {
+        it('scopes systems to assigned facilities for TECHNICIAN role', async () => {
             const personnel = createMockPersonnel();
             mockPrisma.system.findMany.mockResolvedValue([]);
 

@@ -71,8 +71,8 @@ vi.mock('express-validator', () => ({
 
 vi.mock('@prisma/client', () => ({
     UserRole: {
-        SYSTEM_ADMIN: 'SYSTEM_ADMIN',
-        PERSONNEL: 'PERSONNEL',
+        ADMIN: 'ADMIN',
+        TECHNICIAN: 'TECHNICIAN',
     },
     NotificationType: {
         MAINTENANCE_DUE: 'MAINTENANCE_DUE',
@@ -589,7 +589,7 @@ describe('Dashboard Routes', () => {
             expect(mockPrisma.facility.count).not.toHaveBeenCalled();
         });
 
-        it('uses personnel-scoped queries for PERSONNEL role', async () => {
+        it('uses personnel-scoped queries for TECHNICIAN role', async () => {
             mockPrisma.facility.count.mockResolvedValue(2);
             mockPrisma.part.count.mockResolvedValueOnce(10);
             mockPrisma.maintenanceRecord.count.mockResolvedValue(1);

@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuthStore } from '../store/authStore';
-import { demoAPI, facilitiesAPI, facilityTypesAPI } from '../services/api';
-import { queryKeys } from '../services/queryKeys';
-import { useQuery } from '@tanstack/react-query';
+import { useFacilityStore } from '../store/facilityStore';
+import { demoAPI, facilitiesAPI } from '../services/api';
+import SectorPicker from '../components/SectorPicker';
 import {
-    Ship, ChevronRight, ChevronLeft, CheckCircle2,
+    ChevronRight, ChevronLeft, CheckCircle2,
     Loader2, Rocket, Database, Building2, Settings, Users,
     Sparkles,
 } from 'lucide-react';
@@ -16,8 +16,8 @@ import { useForm } from 'react-hook-form';
 
 const STEPS = [
     { id: 'welcome', title: 'Welcome', icon: Sparkles },
-    { id: 'facility', title: 'Your First Facility', icon: Ship },
-    { id: 'settings', title: 'Preferences', icon: Settings },
+    { id: 'sector', title: 'Sector', icon: Building2 },
+    { id: 'facility', title: 'First Facility', icon: Building2 },
     { id: 'team', title: 'Your Team', icon: Users },
     { id: 'done', title: 'Ready!', icon: Rocket },
 ];
@@ -25,36 +25,38 @@ const STEPS = [
 interface FacilityForm {
     name: string;
     identifier: string;
-    facilityTypeId: string;
     flag: string;
 }
 
 export default function Onboarding() {
     const navigate = useNavigate();
     const user = useAuthStore((s) => s.user);
+    const setCurrentFacility = useFacilityStore((s) => s.setCurrentFacility);
     const [currentStep, setCurrentStep] = useState(0);
     const [isLoading, setIsLoading] = useState(false);
     const [seedingDemo, setSeedingDemo] = useState(false);
     const [facilityCreated, setFacilityCreated] = useState(false);
+    const [selectedSector, setSelectedSector] = useState<string | null>(null);
 
     const { register, handleSubmit, formState: { errors } } = useForm<FacilityForm>();
-
-    // Load facility types for step 2
-    const { data: facilityTypesData } = useQuery({
-        queryKey: queryKeys.facilities.types(),
-        queryFn: facilityTypesAPI.getAll,
-        enabled: currentStep >= 1,
-    });
-    const facilityTypes = facilityTypesData?.data || [];
 
     const next = () => setCurrentStep((s) => Math.min(s + 1, STEPS.length - 1));
     const prev = () => setCurrentStep((s) => Math.max(s - 1, 0));
 
-    // Create first facility
+    // Create first facility with selected sector
     const onCreateFacility = async (data: FacilityForm) => {
         setIsLoading(true);
         try {
-            await facilitiesAPI.create(data);
+            const result = await facilitiesAPI.create({
+                ...data,
+                sector: selectedSector || 'DEFAULT',
+            });
+            const facility = result.data;
+            setCurrentFacility({
+                id: facility.id,
+                name: facility.name,
+                sector: facility.sector || 'DEFAULT',
+            });
             setFacilityCreated(true);
             toast.success('Facility created!');
             next();
@@ -87,7 +89,6 @@ export default function Onboarding() {
             toast.success('Setup complete! Redirecting to dashboard...');
             navigate('/');
         } catch {
-            // Even if API fails, navigate to dashboard
             navigate('/');
         } finally {
             setIsLoading(false);
@@ -104,7 +105,7 @@ export default function Onboarding() {
         <div className="min-h-screen bg-n-panel-alt flex flex-col">
             {/* Header */}
             <div className="border-b border-n-border bg-n-panel">
-                <div className="max-w-3xl mx-auto px-6 py-4 flex items-center justify-between">
+                <div className="max-w-4xl mx-auto px-6 py-4 flex items-center justify-between">
                     <div className="flex items-center gap-3">
                         <div className="w-8 h-8 rounded-xl flex items-center justify-center"
                              style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)', boxShadow: '0 0 10px rgba(28,111,212,0.40)' }}>
@@ -122,7 +123,7 @@ export default function Onboarding() {
             </div>
 
             {/* Steps indicator */}
-            <div className="max-w-3xl mx-auto w-full px-6 pt-8 pb-4">
+            <div className="max-w-4xl mx-auto w-full px-6 pt-8 pb-4">
                 <div className="flex items-center justify-between">
                     {STEPS.map((step, i) => (
                         <div key={step.id} className="flex items-center">
@@ -139,7 +140,7 @@ export default function Onboarding() {
                             </div>
                             {i < STEPS.length - 1 && (
                                 <div className={`
-                                    h-0.5 w-8 sm:w-16 mx-1.5 transition-colors duration-200
+                                    h-0.5 w-6 sm:w-12 mx-1 transition-colors duration-200
                                     ${i < currentStep ? 'bg-n-ok' : 'bg-n-panel-alt'}
                                 `} />
                             )}
@@ -159,7 +160,7 @@ export default function Onboarding() {
 
             {/* Step Content */}
             <div className="flex-1 flex items-start justify-center px-6 pb-12">
-                <div className="w-full max-w-xl">
+                <div className="w-full max-w-2xl">
                     <AnimatePresence mode="wait" custom={1}>
                         <motion.div
                             key={currentStep}
@@ -180,7 +181,7 @@ export default function Onboarding() {
                                         Welcome, {user?.name}!
                                     </h2>
                                     <p className="text-n-muted text-sm leading-relaxed max-w-md mx-auto mb-8">
-                                        Let's set up your system in a few steps. Create your first facility and start maintenance management right away.
+                                        Let's set up your first facility. Choose your industry sector and create your first maintenance hub.
                                     </p>
                                     <button onClick={next} className="btn-accent px-8 py-2.5 text-sm font-medium">
                                         Let's Start
@@ -189,16 +190,51 @@ export default function Onboarding() {
                                 </div>
                             )}
 
-                            {/* Step 1: First Facility */}
+                            {/* Step 1: Sector Selection */}
                             {currentStep === 1 && (
                                 <div className="bg-n-panel border border-n-border rounded-lg shadow-dropdown p-8">
                                     <div className="flex items-center gap-3 mb-6">
                                         <div className="w-10 h-10 rounded-lg bg-n-panel-alt flex items-center justify-center">
-                                            <Ship size={20} className="text-n-accent" />
+                                            <Building2 size={20} className="text-n-accent" />
                                         </div>
                                         <div>
-                                            <h2 className="text-lg font-bold text-n-text">Add Your First Facility</h2>
-                                            <p className="text-xs text-n-muted">Ship, yacht, or onshore facility</p>
+                                            <h2 className="text-lg font-bold text-n-text">Choose Your Sector</h2>
+                                            <p className="text-xs text-n-muted">This determines your facility's features and terminology</p>
+                                        </div>
+                                    </div>
+
+                                    <SectorPicker
+                                        selectedSector={selectedSector}
+                                        onSelect={setSelectedSector}
+                                    />
+
+                                    <div className="flex gap-3 pt-6">
+                                        <button onClick={prev} className="btn-outline px-4 py-2 text-sm flex items-center gap-1">
+                                            <ChevronLeft size={16} /> Back
+                                        </button>
+                                        <button
+                                            onClick={next}
+                                            disabled={!selectedSector}
+                                            className="btn-accent flex-1 py-2 text-sm disabled:opacity-50"
+                                        >
+                                            Continue <ChevronRight size={16} className="ml-1" />
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Step 2: Facility Details */}
+                            {currentStep === 2 && (
+                                <div className="bg-n-panel border border-n-border rounded-lg shadow-dropdown p-8">
+                                    <div className="flex items-center gap-3 mb-6">
+                                        <div className="w-10 h-10 rounded-lg bg-n-panel-alt flex items-center justify-center">
+                                            <Building2 size={20} className="text-n-accent" />
+                                        </div>
+                                        <div>
+                                            <h2 className="text-lg font-bold text-n-text">Create Your First Facility</h2>
+                                            <p className="text-xs text-n-muted">
+                                                Sector: <span className="text-n-accent font-medium">{selectedSector?.replace(/_/g, ' ')}</span>
+                                            </p>
                                         </div>
                                     </div>
 
@@ -218,13 +254,13 @@ export default function Onboarding() {
                                                     type="text"
                                                     {...register('name', { required: 'Facility name is required' })}
                                                     className="input"
-                                                    placeholder="MV Marmara Star"
+                                                    placeholder="e.g. MV Marmara Star, Plant A, Main Hospital"
                                                 />
                                                 {errors.name && <p className="text-xs text-n-crit mt-1">{errors.name.message}</p>}
                                             </div>
                                             <div className="grid grid-cols-2 gap-4">
                                                 <div>
-                                                    <label className="label">Identifier (IMO / ID)</label>
+                                                    <label className="label">Identifier (optional)</label>
                                                     <input
                                                         type="text"
                                                         {...register('identifier')}
@@ -233,7 +269,7 @@ export default function Onboarding() {
                                                     />
                                                 </div>
                                                 <div>
-                                                    <label className="label">Flag</label>
+                                                    <label className="label">Flag / Location</label>
                                                     <input
                                                         type="text"
                                                         {...register('flag')}
@@ -241,16 +277,6 @@ export default function Onboarding() {
                                                         placeholder="Turkey"
                                                     />
                                                 </div>
-                                            </div>
-                                            <div>
-                                                <label className="label">Facility Type</label>
-                                                <select {...register('facilityTypeId', { required: 'Select a facility type' })} className="input">
-                                                    <option value="">Select</option>
-                                                    {facilityTypes.map((ft: any) => (
-                                                        <option key={ft.id} value={ft.id}>{ft.name}</option>
-                                                    ))}
-                                                </select>
-                                                {errors.facilityTypeId && <p className="text-xs text-n-crit mt-1">{errors.facilityTypeId.message}</p>}
                                             </div>
                                             <div className="flex gap-3 pt-2">
                                                 <button type="button" onClick={prev} className="btn-outline px-4 py-2 text-sm flex items-center gap-1">
@@ -260,57 +286,9 @@ export default function Onboarding() {
                                                     {isLoading ? <Loader2 size={16} className="animate-spin mr-2" /> : null}
                                                     Create Facility
                                                 </button>
-                                                <button type="button" onClick={next} className="text-xs text-n-muted hover:text-n-text-sub py-2 px-3">
-                                                    Skip →
-                                                </button>
                                             </div>
                                         </form>
                                     )}
-                                </div>
-                            )}
-
-                            {/* Step 2: Settings / Terminology */}
-                            {currentStep === 2 && (
-                                <div className="bg-n-panel border border-n-border rounded-lg shadow-dropdown p-8">
-                                    <div className="flex items-center gap-3 mb-6">
-                                        <div className="w-10 h-10 rounded-lg bg-n-panel-alt flex items-center justify-center">
-                                            <Settings size={20} className="text-n-accent" />
-                                        </div>
-                                        <div>
-                                            <h2 className="text-lg font-bold text-n-text">Preferences</h2>
-                                            <p className="text-xs text-n-muted">You can change this later from Settings</p>
-                                        </div>
-                                    </div>
-
-                                    <div className="space-y-4">
-                                        <div className="p-4 bg-n-panel-alt rounded-lg">
-                                            <p className="text-sm font-medium text-n-text-sub mb-1">Terminology</p>
-                                            <p className="text-xs text-n-muted">
-                                                You can use custom terms like "Ship" instead of "Facility", "Equipment" instead of "Part". You can configure this later from the Settings menu.
-                                            </p>
-                                        </div>
-                                        <div className="p-4 bg-n-panel-alt rounded-lg">
-                                            <p className="text-sm font-medium text-n-text-sub mb-1">Maintenance Types</p>
-                                            <p className="text-xs text-n-muted">
-                                                Periodic Maintenance, Troubleshooting, Overhaul, Emergency Response, and Inspection types were auto-created. You can change them at any time.
-                                            </p>
-                                        </div>
-                                        <div className="p-4 bg-n-panel-alt rounded-lg">
-                                            <p className="text-sm font-medium text-n-text-sub mb-1">Ranks</p>
-                                            <p className="text-xs text-n-muted">
-                                                Chief Engineer (approval authorized), 2nd Engineer, 3rd Engineer, and ETO ranks are ready. You can add new ranks from the Personnel menu.
-                                            </p>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex gap-3 pt-6">
-                                        <button onClick={prev} className="btn-outline px-4 py-2 text-sm flex items-center gap-1">
-                                            <ChevronLeft size={16} /> Back
-                                        </button>
-                                        <button onClick={next} className="btn-accent flex-1 py-2 text-sm">
-                                            Continue <ChevronRight size={16} className="ml-1" />
-                                        </button>
-                                    </div>
                                 </div>
                             )}
 
@@ -323,18 +301,23 @@ export default function Onboarding() {
                                         </div>
                                         <div>
                                             <h2 className="text-lg font-bold text-n-text">Invite Your Team</h2>
-                                            <p className="text-xs text-n-muted">You can skip this step if you wish</p>
+                                            <p className="text-xs text-n-muted">You can skip this step</p>
                                         </div>
                                     </div>
 
-                                    <div className="p-5 bg-n-panel-alt rounded-lg text-center">
-                                        <Users size={32} className="text-n-muted/40 mx-auto mb-3" />
-                                        <p className="text-sm text-n-text-sub mb-1">
-                                            You can add team members from the Personnel menu.
-                                        </p>
-                                        <p className="text-xs text-n-muted">
-                                            You can assign ranks and facilities to each user, apply role-based authorization.
-                                        </p>
+                                    <div className="space-y-3">
+                                        <div className="p-4 bg-n-panel-alt rounded-lg">
+                                            <p className="text-sm font-medium text-n-text-sub mb-1">Sector Defaults Loaded</p>
+                                            <p className="text-xs text-n-muted">
+                                                Ranks, maintenance types, and facility types have been configured for your sector. You can customize these from Settings.
+                                            </p>
+                                        </div>
+                                        <div className="p-4 bg-n-panel-alt rounded-lg">
+                                            <p className="text-sm font-medium text-n-text-sub mb-1">Add Team Members</p>
+                                            <p className="text-xs text-n-muted">
+                                                You can add technicians, managers, and viewers from the Personnel menu. Each user can be assigned to specific facilities.
+                                            </p>
+                                        </div>
                                     </div>
 
                                     <div className="flex gap-3 pt-6">
@@ -358,17 +341,16 @@ export default function Onboarding() {
                                         Everything is Ready!
                                     </h2>
                                     <p className="text-n-muted text-sm leading-relaxed max-w-md mx-auto mb-8">
-                                        Your system is ready. Go to the dashboard now or load demo data to explore the system.
+                                        Your system is set up. Go to the dashboard or load demo data to explore.
                                     </p>
 
-                                    {/* Demo data option */}
                                     <div className="bg-n-panel-alt border border-n-border rounded-lg p-5 mb-6">
                                         <div className="flex items-center justify-center gap-2 mb-2">
                                             <Database size={16} className="text-n-accent" />
                                             <span className="text-sm font-medium text-n-text">Load Demo Data</span>
                                         </div>
                                         <p className="text-xs text-n-text-sub mb-3">
-                                            Load sample facilities, equipment, maintenance records, and work orders to explore the system.
+                                            Load sample facilities, equipment, maintenance records, and work orders.
                                         </p>
                                         <button
                                             onClick={handleSeedDemo}
@@ -401,7 +383,7 @@ export default function Onboarding() {
                                             {isLoading ? (
                                                 <Loader2 size={16} className="animate-spin mr-2" />
                                             ) : (
-                                                <Building2 size={16} className="mr-2" />
+                                                <Settings size={16} className="mr-2" />
                                             )}
                                             Go to Dashboard
                                         </button>

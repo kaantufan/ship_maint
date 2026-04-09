@@ -1,0 +1,1442 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neryth CMMS — Rekabet Analizi Raporu (Nisan 2026)</title>
+<style>
+:root {
+  --primary: #0f172a;
+  --accent: #3b82f6;
+  --accent2: #10b981;
+  --danger: #ef4444;
+  --warning: #f59e0b;
+  --bg: #f8fafc;
+  --card: #ffffff;
+  --border: #e2e8f0;
+  --text: #334155;
+  --text-light: #94a3b8;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+.container { max-width: 1400px; margin: 0 auto; padding: 2rem; }
+h1 { font-size: 2.2rem; color: var(--primary); margin-bottom: 0.5rem; }
+h2 { font-size: 1.6rem; color: var(--primary); margin: 2.5rem 0 1rem; border-bottom: 3px solid var(--accent); padding-bottom: 0.5rem; }
+h3 { font-size: 1.2rem; color: var(--primary); margin: 1.5rem 0 0.75rem; }
+p { margin-bottom: 1rem; }
+.subtitle { color: var(--text-light); font-size: 1.1rem; margin-bottom: 2rem; }
+.date-badge { display: inline-block; background: var(--accent); color: white; padding: 4px 12px; border-radius: 4px; font-size: 0.85rem; margin-bottom: 1rem; }
+
+/* Cards */
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; margin-bottom: 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
+.card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem; }
+
+/* Status badges */
+.badge { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 0.75rem; font-weight: 600; }
+.badge-green { background: #dcfce7; color: #166534; }
+.badge-red { background: #fee2e2; color: #991b1b; }
+.badge-yellow { background: #fef3c7; color: #92400e; }
+.badge-blue { background: #dbeafe; color: #1e40af; }
+.badge-gray { background: #f1f5f9; color: #475569; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; margin-bottom: 2rem; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
+table { width: 100%; border-collapse: collapse; background: var(--card); font-size: 0.85rem; }
+th { background: var(--primary); color: white; padding: 12px 14px; text-align: left; font-weight: 600; white-space: nowrap; position: sticky; top: 0; }
+td { padding: 10px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+tr:hover td { background: #f1f5f9; }
+.check { color: var(--accent2); font-weight: bold; }
+.cross { color: var(--danger); font-weight: bold; }
+.partial { color: var(--warning); font-weight: bold; }
+.na { color: var(--text-light); }
+
+/* Pricing */
+.price-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
+.price-card { background: var(--card); border: 2px solid var(--border); border-radius: 12px; padding: 1.5rem; text-align: center; transition: transform 0.2s; }
+.price-card:hover { transform: translateY(-3px); box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+.price-card.highlight { border-color: var(--accent); }
+.price-card h4 { font-size: 1.1rem; margin-bottom: 0.5rem; }
+.price-amount { font-size: 2rem; font-weight: 800; color: var(--accent); }
+.price-period { font-size: 0.8rem; color: var(--text-light); }
+.price-features { text-align: left; margin-top: 1rem; font-size: 0.85rem; }
+.price-features li { margin-bottom: 0.4rem; list-style: none; }
+.price-features li::before { content: "✓ "; color: var(--accent2); font-weight: bold; }
+
+/* Recommendation cards */
+.rec-card { background: linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%); border-left: 4px solid var(--accent); border-radius: 8px; padding: 1.25rem; margin-bottom: 1rem; }
+.rec-card.critical { border-left-color: var(--danger); background: linear-gradient(135deg, #fef2f2 0%, #fff7ed 100%); }
+.rec-card.high { border-left-color: var(--warning); background: linear-gradient(135deg, #fffbeb 0%, #fefce8 100%); }
+.rec-priority { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; margin-bottom: 0.3rem; }
+
+/* Section nav */
+.toc { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; margin-bottom: 2rem; }
+.toc ol { padding-left: 1.5rem; }
+.toc li { margin-bottom: 0.5rem; }
+.toc a { color: var(--accent); text-decoration: none; }
+.toc a:hover { text-decoration: underline; }
+
+/* Summary stats */
+.stats-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; margin-bottom: 2rem; }
+.stat-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1.25rem; text-align: center; }
+.stat-number { font-size: 2.5rem; font-weight: 800; }
+.stat-label { font-size: 0.85rem; color: var(--text-light); margin-top: 0.25rem; }
+
+/* Mobile */
+@media (max-width: 768px) {
+  .container { padding: 1rem; }
+  h1 { font-size: 1.6rem; }
+  table { font-size: 0.75rem; }
+  th, td { padding: 6px 8px; }
+  .stats-row { grid-template-columns: repeat(2, 1fr); }
+}
+</style>
+</head>
+<body>
+<div class="container">
+
+<span class="date-badge">Nisan 2026 — Güncel Veriler</span>
+<h1>Neryth CMMS — Rekabet Analizi Raporu</h1>
+<p class="subtitle">UpKeep, MaintainX ve Türkiye'nin önde gelen 5 CMMS platformu ile detaylı karşılaştırma, fiyatlandırma analizi, mevcut sistem durumu ve stratejik öneriler</p>
+
+<!-- Summary Stats -->
+<div class="stats-row">
+  <div class="stat-card">
+    <div class="stat-number" style="color: var(--accent2);">25</div>
+    <div class="stat-label">Tam Çalışan Modül</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-number" style="color: var(--warning);">5</div>
+    <div class="stat-label">Kısmi Çalışan Özellik</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-number" style="color: var(--danger);">7</div>
+    <div class="stat-label">Kırık / Eksik Özellik</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-number" style="color: var(--accent);">7</div>
+    <div class="stat-label">Karşılaştırılan Rakip</div>
+  </div>
+</div>
+
+<!-- Table of Contents -->
+<div class="toc">
+  <h3>İçindekiler</h3>
+  <ol>
+    <li><a href="#sec1">Rakip Profilleri</a></li>
+    <li><a href="#sec2">Feature Bazlı Detaylı Karşılaştırma Tablosu</a></li>
+    <li><a href="#sec3">Fiyatlandırma Karşılaştırması</a></li>
+    <li><a href="#sec4">Neryth'te Çalışmayan / Kırık Özellikler</a></li>
+    <li><a href="#sec5">Stratejik Öneriler — Türkiye Pazarını Egale Etme</a></li>
+    <li><a href="#sec6">MaintainX & UpKeep'e Rakip Olma Önerileri</a></li>
+    <li><a href="#sec7">UI/UX Arayüz Önerileri</a></li>
+    <li><a href="#sec8">Mobil Uygulama Önerileri</a></li>
+    <li><a href="#sec9">Öncelik Sıralaması & Yol Haritası</a></li>
+    <li><a href="#sec10">Kaynaklar</a></li>
+  </ol>
+</div>
+
+<!-- SECTION 1: Competitor Profiles -->
+<h2 id="sec1">1. Rakip Profilleri</h2>
+
+<h3>Uluslararası Rakipler</h3>
+<div class="card-grid">
+  <div class="card">
+    <h4>UpKeep <span class="badge badge-blue">ABD — Global</span></h4>
+    <p><strong>Kuruluş:</strong> 2014, Los Angeles</p>
+    <p><strong>Odak:</strong> Mobil-öncelikli CMMS, AI destekli bakım platformu</p>
+    <p><strong>Kullanıcı:</strong> 4.000+ şirket, her ölçekte</p>
+    <p><strong>Güçlü Yönler:</strong> Mobil UX, IoT entegrasyonu, AI analitiği, Zapier/Slack/QuickBooks entegrasyonları, offline mod</p>
+    <p><strong>Zayıf Yönler:</strong> Türkçe desteği yok, fiyat yüksek, temel planda özellikler kısıtlı</p>
+  </div>
+  <div class="card">
+    <h4>MaintainX <span class="badge badge-blue">ABD — Global</span></h4>
+    <p><strong>Kuruluş:</strong> 2018, San Francisco</p>
+    <p><strong>Odak:</strong> Saha ekipleri için iletişim merkezli CMMS</p>
+    <p><strong>Kullanıcı:</strong> 10.000+ tesis, Deloitte Fast 500 ödüllü</p>
+    <p><strong>Güçlü Yönler:</strong> Ücretsiz plan, mobil mükemmellik, AI CoPilot, gerçek zamanlı mesajlaşma, offline mod, prosedür şablonları</p>
+    <p><strong>Zayıf Yönler:</strong> Türkçe desteği yok, ücretsiz planda ciddi kısıtlamalar, envanter sadece Premium'da</p>
+  </div>
+</div>
+
+<h3>Türkiye Pazarı Rakipleri</h3>
+<div class="card-grid">
+  <div class="card">
+    <h4>Bakım724 <span class="badge badge-green">Türkiye #1</span></h4>
+    <p><strong>Odak:</strong> Fabrika ve üretim tesisleri CMMS</p>
+    <p><strong>Fiyat:</strong> Profesyonel ₺499/ay'dan başlayan</p>
+    <p><strong>Güçlü Yönler:</strong> %100 Türkçe, QR kod, mobil uygulama (iOS/Android), kestirimci bakım (sensör destekli), IoT entegrasyonu, ERP entegrasyonu, 7/24 Türkçe destek</p>
+    <p><strong>Zayıf Yönler:</strong> Tek sektöre (üretim) odaklı, multi-tenant SaaS değil, denizcilik/enerji sektörleri yok</p>
+  </div>
+  <div class="card">
+    <h4>Repairist <span class="badge badge-green">Türkiye</span></h4>
+    <p><strong>Odak:</strong> Genel bakım yönetimi</p>
+    <p><strong>Fiyat:</strong> Teklif bazlı (aylık $50-500 arası)</p>
+    <p><strong>Güçlü Yönler:</strong> Türkçe arayüz, önleyici bakım, iş emri yönetimi, envanter, mobil uyumluluk, raporlama</p>
+    <p><strong>Zayıf Yönler:</strong> Eski teknoloji altyapısı, AI özelliği yok, sınırlı entegrasyon, SaaS modeli belirsiz</p>
+  </div>
+  <div class="card">
+    <h4>Servix CMMS <span class="badge badge-green">Türkiye</span></h4>
+    <p><strong>Geliştirici:</strong> İnovasyon Yazılım</p>
+    <p><strong>Odak:</strong> Dijital İkiz entegrasyonlu CMMS</p>
+    <p><strong>Güçlü Yönler:</strong> InnoTwin Dijital İkiz teknolojisi, kestirimci bakım, uçtan uca servis yönetimi, maliyet analizi</p>
+    <p><strong>Zayıf Yönler:</strong> Fiyatlandırma şeffaf değil, niş pazar, SaaS modeli net değil</p>
+  </div>
+  <div class="card">
+    <h4>VidaMMS <span class="badge badge-green">Türkiye</span></h4>
+    <p><strong>Odak:</strong> Endüstriyel tesis bakım yönetimi</p>
+    <p><strong>Güçlü Yönler:</strong> Web/tablet/mobil erişim, arıza-bakım kaydı, envanter-sayaç-zimmet takibi, maliyet analizi</p>
+    <p><strong>Zayıf Yönler:</strong> AI özelliği yok, sınırlı raporlama, eski arayüz, SaaS olgunluğu düşük</p>
+  </div>
+  <div class="card">
+    <h4>PBT Pro <span class="badge badge-green">Türkiye</span></h4>
+    <p><strong>Geliştirici:</strong> Orjin Yazılım</p>
+    <p><strong>Odak:</strong> Tesis ve demirbaş yönetimi</p>
+    <p><strong>Referanslar:</strong> T.C. Merkez Bankası, Hacettepe Üniversitesi</p>
+    <p><strong>Güçlü Yönler:</strong> Barkod/RFID entegrasyonu, gerçek zamanlı izleme, önleyici bakım, mobil uygulama, KPI raporlama</p>
+    <p><strong>Zayıf Yönler:</strong> Daha çok tesis yönetimine odaklı, denizcilik/enerji modülleri yok, SaaS modeli yok</p>
+  </div>
+</div>
+
+<!-- SECTION 2: Feature Comparison -->
+<h2 id="sec2">2. Feature Bazlı Detaylı Karşılaştırma Tablosu</h2>
+
+<h3>2.1 Temel Bakım Yönetimi</h3>
+<div class="table-wrap">
+<table>
+<tr>
+  <th style="min-width:200px">Özellik</th>
+  <th>Neryth</th>
+  <th>UpKeep</th>
+  <th>MaintainX</th>
+  <th>Bakım724</th>
+  <th>Repairist</th>
+  <th>Servix</th>
+  <th>VidaMMS</th>
+  <th>PBT Pro</th>
+</tr>
+<tr>
+  <td><strong>İş Emri Yönetimi</strong></td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+</tr>
+<tr>
+  <td><strong>Periyodik/Önleyici Bakım</strong></td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+</tr>
+<tr>
+  <td><strong>Kestirimci (Predictive) Bakım</strong></td>
+  <td class="cross">❌ Stub</td>
+  <td class="check">✅ AI + IoT</td>
+  <td class="check">✅ AI + Sensör</td>
+  <td class="check">✅ Sensör</td>
+  <td class="cross">❌ Yok</td>
+  <td class="check">✅ Dijital İkiz</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>Durum Bazlı Bakım (CBM)</strong></td>
+  <td class="cross">❌ Yok</td>
+  <td class="check">✅ IoT tetiklemeli</td>
+  <td class="check">✅ Sayaç verileri</td>
+  <td class="check">✅ Sensör bazlı</td>
+  <td class="cross">❌ Yok</td>
+  <td class="check">✅ Var</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>Çalışma Saati Takibi</strong></td>
+  <td class="check">✅ Manuel giriş</td>
+  <td class="check">✅ Sayaç + IoT</td>
+  <td class="check">✅ Sayaç bazlı</td>
+  <td class="check">✅ Otomatik</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="check">✅ Var</td>
+  <td class="check">✅ Var</td>
+  <td class="partial">⚠️ Temel</td>
+</tr>
+<tr>
+  <td><strong>Bakım Maliyeti Takibi</strong></td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Premium+</td>
+  <td class="check">✅ Premium+</td>
+  <td class="check">✅ Var</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="check">✅ Var</td>
+  <td class="check">✅ Var</td>
+  <td class="partial">⚠️ Temel</td>
+</tr>
+<tr>
+  <td><strong>Bakım Onay Akışı</strong></td>
+  <td class="check">✅ Tam (RBAC)</td>
+  <td class="check">✅ Var</td>
+  <td class="check">✅ Enterprise</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="cross">❌ Yok</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+</table>
+</div>
+
+<h3>2.2 Varlık & Envanter Yönetimi</h3>
+<div class="table-wrap">
+<table>
+<tr>
+  <th style="min-width:200px">Özellik</th>
+  <th>Neryth</th>
+  <th>UpKeep</th>
+  <th>MaintainX</th>
+  <th>Bakım724</th>
+  <th>Repairist</th>
+  <th>Servix</th>
+  <th>VidaMMS</th>
+  <th>PBT Pro</th>
+</tr>
+<tr>
+  <td><strong>Ekipman/Varlık Yönetimi</strong></td>
+  <td class="check">✅ Tesis+Sistem+Parça</td>
+  <td class="check">✅ 4 seviye hiyerarşi</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Sınırsız kayıt</td>
+  <td class="check">✅ Var</td>
+  <td class="check">✅ Var</td>
+  <td class="check">✅ Var</td>
+  <td class="check">✅ Var</td>
+</tr>
+<tr>
+  <td><strong>Envanter / Stok Yönetimi</strong></td>
+  <td class="check">✅ Tam + otomatik uyarı</td>
+  <td class="check">✅ Premium+</td>
+  <td class="check">✅ Premium+</td>
+  <td class="check">✅ Otomatik sipariş</td>
+  <td class="check">✅ Var</td>
+  <td class="check">✅ Var</td>
+  <td class="check">✅ Var</td>
+  <td class="partial">⚠️ Temel</td>
+</tr>
+<tr>
+  <td><strong>BOM (Malzeme Listesi)</strong></td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Var</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>Satın Alma / PO Yönetimi</strong></td>
+  <td class="cross">❌ Yok</td>
+  <td class="check">✅ Premium+</td>
+  <td class="check">✅ Premium+</td>
+  <td class="check">✅ Var</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>Tedarikçi Yönetimi</strong></td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Var</td>
+  <td class="check">✅ Var</td>
+  <td class="check">✅ Var</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>QR Kod / Barkod Tarama</strong></td>
+  <td class="check">✅ QR Üretim + Tarama</td>
+  <td class="check">✅ Barkod</td>
+  <td class="check">✅ QR + Barkod</td>
+  <td class="check">✅ QR Kod</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="check">✅ Barkod+RFID</td>
+</tr>
+<tr>
+  <td><strong>Varlık Amortisman Takibi</strong></td>
+  <td class="cross">❌ Yok</td>
+  <td class="check">✅ Var</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+</table>
+</div>
+
+<h3>2.3 Filo & Sektörel Özellikler</h3>
+<div class="table-wrap">
+<table>
+<tr>
+  <th style="min-width:200px">Özellik</th>
+  <th>Neryth</th>
+  <th>UpKeep</th>
+  <th>MaintainX</th>
+  <th>Bakım724</th>
+  <th>Repairist</th>
+  <th>Servix</th>
+  <th>VidaMMS</th>
+  <th>PBT Pro</th>
+</tr>
+<tr>
+  <td><strong>Multi-Sektör Desteği (15 sektör)</strong></td>
+  <td class="check">✅ 15 sektör</td>
+  <td class="partial">⚠️ Genel</td>
+  <td class="partial">⚠️ Genel</td>
+  <td class="cross">❌ Sadece üretim</td>
+  <td class="cross">❌ Genel</td>
+  <td class="cross">❌ Genel</td>
+  <td class="cross">❌ Genel</td>
+  <td class="cross">❌ Tesis odaklı</td>
+</tr>
+<tr>
+  <td><strong>Tesis Bazlı Sektör Atama</strong></td>
+  <td class="check">✅ Benzersiz özellik</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>Filo Dashboard & Sağlık Skoru</strong></td>
+  <td class="check">✅ 0-100 algoritması</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>Sertifika Yönetimi (Klas)</strong></td>
+  <td class="partial">⚠️ DB var, UI yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>Survey/Sörvey Yönetimi</strong></td>
+  <td class="partial">⚠️ DB var, UI yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>Uyumluluk/Compliance (ISM, SOLAS)</strong></td>
+  <td class="cross">❌ DB var, çalışmıyor</td>
+  <td class="cross">❌ Yok</td>
+  <td class="check">✅ Genel uyumluluk</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>Multi-Site / Çoklu Tesis</strong></td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Var</td>
+  <td class="check">✅ Enterprise</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="partial">⚠️ Temel</td>
+</tr>
+</table>
+</div>
+
+<h3>2.4 AI, Raporlama & Analitik</h3>
+<div class="table-wrap">
+<table>
+<tr>
+  <th style="min-width:200px">Özellik</th>
+  <th>Neryth</th>
+  <th>UpKeep</th>
+  <th>MaintainX</th>
+  <th>Bakım724</th>
+  <th>Repairist</th>
+  <th>Servix</th>
+  <th>VidaMMS</th>
+  <th>PBT Pro</th>
+</tr>
+<tr>
+  <td><strong>AI Chatbot / Asistan</strong></td>
+  <td class="partial">⚠️ UI var, backend stub</td>
+  <td class="check">✅ Intelligence Suite</td>
+  <td class="check">✅ CoPilot (Enterprise)</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>RAG / Doküman Tabanlı AI</strong></td>
+  <td class="cross">❌ pgvector kurulu değil</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>Arıza Tahmin AI</strong></td>
+  <td class="cross">❌ Servis stub</td>
+  <td class="check">✅ AI destekli</td>
+  <td class="check">✅ Anomali tespiti</td>
+  <td class="check">✅ Sensör bazlı</td>
+  <td class="cross">❌ Yok</td>
+  <td class="check">✅ Dijital İkiz</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>Raporlama Motoru</strong></td>
+  <td class="check">✅ 5 rapor tipi</td>
+  <td class="check">✅ Gelişmiş KPI</td>
+  <td class="check">✅ Özelleştirilebilir</td>
+  <td class="check">✅ KPI raporları</td>
+  <td class="check">✅ Temel</td>
+  <td class="check">✅ Yönetim raporları</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="check">✅ KPI raporları</td>
+</tr>
+<tr>
+  <td><strong>PDF Rapor Dışa Aktarma</strong></td>
+  <td class="cross">❌ Sadece CSV/JSON</td>
+  <td class="check">✅ PDF + Excel</td>
+  <td class="check">✅ PDF</td>
+  <td class="check">✅ PDF</td>
+  <td class="check">✅ Var</td>
+  <td class="check">✅ Var</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="check">✅ Var</td>
+</tr>
+<tr>
+  <td><strong>Dashboard / Analitik Panosu</strong></td>
+  <td class="check">✅ Var</td>
+  <td class="check">✅ Gelişmiş</td>
+  <td class="check">✅ Özelleştirilebilir</td>
+  <td class="check">✅ Var</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="check">✅ Var</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="check">✅ Var</td>
+</tr>
+<tr>
+  <td><strong>Özelleştirilebilir Dashboard</strong></td>
+  <td class="cross">❌ Sabit layout</td>
+  <td class="check">✅ Widget bazlı</td>
+  <td class="check">✅ Drag & drop</td>
+  <td class="cross">❌ Sabit</td>
+  <td class="cross">❌ Sabit</td>
+  <td class="cross">❌ Sabit</td>
+  <td class="cross">❌ Sabit</td>
+  <td class="cross">❌ Sabit</td>
+</tr>
+</table>
+</div>
+
+<h3>2.5 İletişim, Bildirim & İş Birliği</h3>
+<div class="table-wrap">
+<table>
+<tr>
+  <th style="min-width:200px">Özellik</th>
+  <th>Neryth</th>
+  <th>UpKeep</th>
+  <th>MaintainX</th>
+  <th>Bakım724</th>
+  <th>Repairist</th>
+  <th>Servix</th>
+  <th>VidaMMS</th>
+  <th>PBT Pro</th>
+</tr>
+<tr>
+  <td><strong>Uygulama İçi Bildirim</strong></td>
+  <td class="check">✅ SSE gerçek zamanlı</td>
+  <td class="check">✅ Push notification</td>
+  <td class="check">✅ Push notification</td>
+  <td class="check">✅ Push</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="check">✅ Mobil</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="partial">⚠️ Temel</td>
+</tr>
+<tr>
+  <td><strong>E-posta Bildirimi</strong></td>
+  <td class="partial">⚠️ Servis var, tam bağlı değil</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="check">✅ Var</td>
+  <td class="cross">❌ Yok</td>
+  <td class="partial">⚠️ Temel</td>
+</tr>
+<tr>
+  <td><strong>Gerçek Zamanlı Mesajlaşma</strong></td>
+  <td class="cross">❌ Yok</td>
+  <td class="partial">⚠️ Yorum bazlı</td>
+  <td class="check">✅ Tam — bireysel, grup, iş emri</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>Fotoğraf / Video Ekleme</strong></td>
+  <td class="check">✅ Fotoğraf</td>
+  <td class="check">✅ Fotoğraf + Video</td>
+  <td class="check">✅ Fotoğraf + Sesli not</td>
+  <td class="check">✅ Fotoğraf + Video</td>
+  <td class="partial">⚠️ Fotoğraf</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="cross">❌ Yok</td>
+  <td class="partial">⚠️ Temel</td>
+</tr>
+<tr>
+  <td><strong>SLA Yönetimi & Eskalasyon</strong></td>
+  <td class="check">✅ 3 seviye eskalasyon</td>
+  <td class="check">✅ Var</td>
+  <td class="check">✅ Enterprise eskalasyon</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+</table>
+</div>
+
+<h3>2.6 Kullanıcı Yönetimi, Güvenlik & Entegrasyon</h3>
+<div class="table-wrap">
+<table>
+<tr>
+  <th style="min-width:200px">Özellik</th>
+  <th>Neryth</th>
+  <th>UpKeep</th>
+  <th>MaintainX</th>
+  <th>Bakım724</th>
+  <th>Repairist</th>
+  <th>Servix</th>
+  <th>VidaMMS</th>
+  <th>PBT Pro</th>
+</tr>
+<tr>
+  <td><strong>Gelişmiş RBAC (6+ rol)</strong></td>
+  <td class="check">✅ 6 rol hiyerarşisi</td>
+  <td class="check">✅ Admin/Tech/Requester</td>
+  <td class="check">✅ Enterprise özel izinler</td>
+  <td class="partial">⚠️ 3 rol</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="partial">⚠️ Temel</td>
+</tr>
+<tr>
+  <td><strong>Multi-Tenant SaaS</strong></td>
+  <td class="check">✅ Tam izolasyon</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Tam</td>
+  <td class="cross">❌ Tek kiracı</td>
+  <td class="cross">❌ Belirsiz</td>
+  <td class="cross">❌ Belirsiz</td>
+  <td class="cross">❌ Belirsiz</td>
+  <td class="cross">❌ On-premise</td>
+</tr>
+<tr>
+  <td><strong>White-Label / Özel Marka</strong></td>
+  <td class="check">✅ Logo, renk, domain</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>API (REST)</strong></td>
+  <td class="check">✅ Tam + rate limit</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Premium+</td>
+  <td class="partial">⚠️ Sınırlı</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>Webhook Desteği</strong></td>
+  <td class="check">✅ HMAC + auto-disable</td>
+  <td class="check">✅ Var</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>SSO / Gelişmiş Auth</strong></td>
+  <td class="check">✅ 2FA + JWT</td>
+  <td class="check">✅ SSO (Enterprise)</td>
+  <td class="check">✅ SSO (Enterprise)</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>IoT / Sensör Entegrasyonu</strong></td>
+  <td class="cross">❌ Yok (yazılım-only)</td>
+  <td class="check">✅ Tam</td>
+  <td class="check">✅ Enterprise</td>
+  <td class="check">✅ Var</td>
+  <td class="cross">❌ Yok</td>
+  <td class="check">✅ Dijital İkiz</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>ERP Entegrasyonu</strong></td>
+  <td class="partial">⚠️ Webhook üzerinden</td>
+  <td class="check">✅ QuickBooks, SAP</td>
+  <td class="check">✅ Enterprise özel</td>
+  <td class="check">✅ ERP entegrasyon</td>
+  <td class="cross">❌ Yok</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+<tr>
+  <td><strong>3. Parti Entegrasyon (Zapier vb.)</strong></td>
+  <td class="cross">❌ Yok</td>
+  <td class="check">✅ Zapier, Slack, +200</td>
+  <td class="check">✅ Çeşitli</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+</tr>
+</table>
+</div>
+
+<h3>2.7 Mobil & Checklist</h3>
+<div class="table-wrap">
+<table>
+<tr>
+  <th style="min-width:200px">Özellik</th>
+  <th>Neryth</th>
+  <th>UpKeep</th>
+  <th>MaintainX</th>
+  <th>Bakım724</th>
+  <th>Repairist</th>
+  <th>Servix</th>
+  <th>VidaMMS</th>
+  <th>PBT Pro</th>
+</tr>
+<tr>
+  <td><strong>Native Mobil Uygulama (iOS/Android)</strong></td>
+  <td class="cross">❌ Sadece PWA</td>
+  <td class="check">✅ iOS + Android</td>
+  <td class="check">✅ iOS + Android (ödüllü)</td>
+  <td class="check">✅ iOS + Android</td>
+  <td class="partial">⚠️ Responsive web</td>
+  <td class="partial">⚠️ Responsive web</td>
+  <td class="partial">⚠️ Responsive web</td>
+  <td class="check">✅ Mobil uygulama</td>
+</tr>
+<tr>
+  <td><strong>Offline Mod</strong></td>
+  <td class="partial">⚠️ PWA temel</td>
+  <td class="check">✅ Tam offline + senkron</td>
+  <td class="check">✅ Tam offline + senkron</td>
+  <td class="check">✅ Offline</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="partial">⚠️ Temel</td>
+</tr>
+<tr>
+  <td><strong>Checklist Builder</strong></td>
+  <td class="check">✅ Dinamik alan bazlı</td>
+  <td class="check">✅ Özel şablonlar</td>
+  <td class="check">✅ Prosedür şablonları</td>
+  <td class="check">✅ Var</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="partial">⚠️ Temel</td>
+  <td class="cross">❌ Yok</td>
+  <td class="partial">⚠️ Temel</td>
+</tr>
+<tr>
+  <td><strong>Kamera Yakalama (Mobil)</strong></td>
+  <td class="check">✅ PWA kamera</td>
+  <td class="check">✅ Native kamera</td>
+  <td class="check">✅ Native kamera + sesli not</td>
+  <td class="check">✅ Native kamera</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="cross">❌ Yok</td>
+  <td class="partial">⚠️ Temel</td>
+</tr>
+<tr>
+  <td><strong>Çoklu Dil (i18n)</strong></td>
+  <td class="check">✅ 11 dil</td>
+  <td class="check">✅ Çoklu dil</td>
+  <td class="check">✅ Çoklu dil</td>
+  <td class="partial">⚠️ Sadece Türkçe</td>
+  <td class="partial">⚠️ TR + EN</td>
+  <td class="partial">⚠️ Sadece Türkçe</td>
+  <td class="partial">⚠️ Sadece Türkçe</td>
+  <td class="partial">⚠️ Sadece Türkçe</td>
+</tr>
+</table>
+</div>
+
+<!-- SECTION 3: Pricing -->
+<h2 id="sec3">3. Fiyatlandırma Karşılaştırması</h2>
+
+<h3>3.1 Uluslararası Rakipler</h3>
+<div class="price-grid">
+  <div class="price-card">
+    <h4>MaintainX Basic</h4>
+    <div class="price-amount">$0</div>
+    <div class="price-period">kullanıcı/ay — ücretsiz</div>
+    <ul class="price-features">
+      <li>Sınırsız iş emri</li>
+      <li>Sınırsız prosedür</li>
+      <li>Sınırsız istek kullanıcısı</li>
+      <li>Gerçek zamanlı mesajlaşma</li>
+      <li>2 prosedürlü iş emri</li>
+      <li>2 aktif tekrarlayan iş emri</li>
+    </ul>
+  </div>
+  <div class="price-card">
+    <h4>MaintainX Essential</h4>
+    <div class="price-amount">$20</div>
+    <div class="price-period">kullanıcı/ay (yıllık)</div>
+    <ul class="price-features">
+      <li>Basic'teki her şey</li>
+      <li>Sınırsız görüntülü iş emri</li>
+      <li>Sınırsız tekrarlayan iş emri</li>
+      <li>3 prosedürlü iş emri</li>
+      <li>3 aylık gelişmiş analitik</li>
+    </ul>
+  </div>
+  <div class="price-card highlight">
+    <h4>MaintainX Premium</h4>
+    <div class="price-amount">$65</div>
+    <div class="price-period">kullanıcı/ay (yıllık)</div>
+    <ul class="price-features">
+      <li>Essential'daki her şey</li>
+      <li>Sınırsız prosedür</li>
+      <li>Sınırsız analitik</li>
+      <li>Sayaç bazlı bakım</li>
+      <li>Parça envanter yönetimi</li>
+      <li>Satın alma yönetimi</li>
+      <li>Zaman ve maliyet takibi</li>
+      <li>REST API erişimi</li>
+      <li>Özel hesap yöneticisi</li>
+    </ul>
+  </div>
+  <div class="price-card">
+    <h4>MaintainX Enterprise</h4>
+    <div class="price-amount">Özel</div>
+    <div class="price-period">satış ekibi ile görüşme</div>
+    <ul class="price-features">
+      <li>Premium'daki her şey</li>
+      <li>Varlık sağlık bilgileri</li>
+      <li>Kaynak planlaması</li>
+      <li>Eskalasyon protokolleri</li>
+      <li>IoT sensör entegrasyonu</li>
+      <li>Gelişmiş SSO güvenlik</li>
+      <li>Multi-site yönetim</li>
+      <li>MaintainX CoPilot (AI)</li>
+      <li>Rapor oluşturucu</li>
+    </ul>
+  </div>
+</div>
+
+<div class="price-grid" style="margin-top: 1.5rem;">
+  <div class="price-card">
+    <h4>UpKeep Lite</h4>
+    <div class="price-amount">$20</div>
+    <div class="price-period">kullanıcı/ay</div>
+    <ul class="price-features">
+      <li>Sınırsız iş emri</li>
+      <li>Varlık yönetimi</li>
+      <li>Sınırsız istek kullanıcısı</li>
+      <li>7/24 destek</li>
+      <li>AI Intelligence temel</li>
+    </ul>
+  </div>
+  <div class="price-card">
+    <h4>UpKeep Starter</h4>
+    <div class="price-amount">$45</div>
+    <div class="price-period">kullanıcı/ay</div>
+    <ul class="price-features">
+      <li>Lite'taki her şey</li>
+      <li>Önleyici bakım optimizasyonu</li>
+      <li>Özel checklistler</li>
+      <li>Envanter yönetimi</li>
+      <li>Zaman takibi</li>
+      <li>30 gün analitik</li>
+    </ul>
+  </div>
+  <div class="price-card highlight">
+    <h4>UpKeep Professional</h4>
+    <div class="price-amount">$75</div>
+    <div class="price-period">kullanıcı/ay</div>
+    <ul class="price-features">
+      <li>Starter'daki her şey</li>
+      <li>Gelişmiş raporlama</li>
+      <li>Özel iş akışları</li>
+      <li>API erişimi</li>
+      <li>Gelişmiş analitik</li>
+    </ul>
+  </div>
+  <div class="price-card">
+    <h4>UpKeep Business+</h4>
+    <div class="price-amount">Özel</div>
+    <div class="price-period">satış ekibi ile görüşme</div>
+    <ul class="price-features">
+      <li>Professional'daki her şey</li>
+      <li>SSO & gelişmiş güvenlik</li>
+      <li>IoT entegrasyonu</li>
+      <li>Özel entegrasyonlar</li>
+      <li>Premium destek</li>
+    </ul>
+  </div>
+</div>
+
+<h3>3.2 Türkiye Pazarı</h3>
+<div class="price-grid">
+  <div class="price-card">
+    <h4>Bakım724 Profesyonel</h4>
+    <div class="price-amount">₺499+</div>
+    <div class="price-period">/ay (başlangıç)</div>
+    <ul class="price-features">
+      <li>Sınırsız makine kaydı</li>
+      <li>7/24 Türkçe destek</li>
+      <li>Tüm temel modüller</li>
+      <li>Mobil uygulama dahil</li>
+      <li>30 gün ücretsiz deneme</li>
+    </ul>
+  </div>
+  <div class="price-card">
+    <h4>Repairist</h4>
+    <div class="price-amount">Teklif</div>
+    <div class="price-period">$50-500/ay arası</div>
+    <ul class="price-features">
+      <li>Tüm bakım modülleri</li>
+      <li>Türkçe arayüz</li>
+      <li>Kullanıcı bazlı fiyat</li>
+    </ul>
+  </div>
+  <div class="price-card">
+    <h4>Servix CMMS</h4>
+    <div class="price-amount">Teklif</div>
+    <div class="price-period">özel fiyatlandırma</div>
+    <ul class="price-features">
+      <li>Dijital İkiz entegrasyon</li>
+      <li>Kestirimci bakım</li>
+      <li>Uçtan uca yönetim</li>
+    </ul>
+  </div>
+  <div class="price-card">
+    <h4>VidaMMS</h4>
+    <div class="price-amount">Teklif</div>
+    <div class="price-period">özel fiyatlandırma</div>
+    <ul class="price-features">
+      <li>Web + Tablet + Mobil</li>
+      <li>Temel bakım modülleri</li>
+    </ul>
+  </div>
+  <div class="price-card">
+    <h4>PBT Pro</h4>
+    <div class="price-amount">Teklif</div>
+    <div class="price-period">on-premise / özel</div>
+    <ul class="price-features">
+      <li>Barkod + RFID</li>
+      <li>Mobil uygulama</li>
+      <li>Kurumsal referanslar</li>
+    </ul>
+  </div>
+</div>
+
+<h3>3.3 Neryth Önerilen Fiyatlandırma Stratejisi</h3>
+<div class="card">
+  <p>Türkiye pazarındaki rakipler genellikle ₺499-2000/ay aralığında fiyatlandırma yapıyor. Neryth'in multi-tenant SaaS modeli ve sektörel derinliği düşünüldüğünde, aşağıdaki fiyatlandırma önerilir:</p>
+
+  <div class="price-grid" style="margin-top:1rem;">
+    <div class="price-card" style="border-color: var(--accent2);">
+      <h4>🟢 Starter</h4>
+      <div class="price-amount">$0</div>
+      <div class="price-period">3 kullanıcı + 1 tesis — ücretsiz</div>
+      <ul class="price-features">
+        <li>Sınırsız iş emri</li>
+        <li>Temel bakım takibi</li>
+        <li>QR kod tarama</li>
+        <li>Mobil PWA erişimi</li>
+        <li>E-posta desteği</li>
+      </ul>
+    </div>
+    <div class="price-card" style="border-color: var(--accent);">
+      <h4>🔵 Professional</h4>
+      <div class="price-amount">$15</div>
+      <div class="price-period">kullanıcı/ay (yıllık fatura)</div>
+      <ul class="price-features">
+        <li>Starter'daki her şey</li>
+        <li>Sınırsız tesis</li>
+        <li>Envanter & BOM yönetimi</li>
+        <li>SLA yönetimi</li>
+        <li>Gelişmiş raporlama</li>
+        <li>Checklist builder</li>
+        <li>Filo dashboard</li>
+      </ul>
+    </div>
+    <div class="price-card highlight" style="border-color: var(--accent);">
+      <h4>🟣 Business</h4>
+      <div class="price-amount">$35</div>
+      <div class="price-period">kullanıcı/ay (yıllık fatura)</div>
+      <ul class="price-features">
+        <li>Professional'daki her şey</li>
+        <li>AI Chatbot asistan</li>
+        <li>Sertifika & survey yönetimi</li>
+        <li>Compliance modülü</li>
+        <li>REST API + Webhooks</li>
+        <li>White-label marka</li>
+        <li>Öncelikli destek</li>
+      </ul>
+    </div>
+    <div class="price-card" style="border-color: #8b5cf6;">
+      <h4>🏢 Enterprise</h4>
+      <div class="price-amount">Özel</div>
+      <div class="price-period">satış ile görüşme</div>
+      <ul class="price-features">
+        <li>Business'taki her şey</li>
+        <li>RAG doküman AI</li>
+        <li>Kestirimci bakım AI</li>
+        <li>SSO entegrasyonu</li>
+        <li>Özel entegrasyon</li>
+        <li>Dedicated sunucu</li>
+        <li>SLA garanti</li>
+      </ul>
+    </div>
+  </div>
+
+  <p style="margin-top:1rem;"><strong>Neden bu fiyatlandırma?</strong> MaintainX'in ücretsiz planı ile pazar girişi yapılır. $15/kullanıcı fiyatı ile Türkiye pazarındaki rakiplerden daha cazip olunur (Bakım724 ₺499/ay = yaklaşık $14/ay ama kullanıcı sınırsız). $35 Business planı UpKeep'in $45 Starter planının altında kalırken çok daha fazla özellik sunar.</p>
+</div>
+
+<!-- SECTION 4: Broken Features -->
+<h2 id="sec4">4. Neryth'te Çalışmayan / Kırık Özellikler</h2>
+
+<h3>4.1 Kritik — Tamamen Kırık veya Stub</h3>
+
+<div class="rec-card critical">
+  <div class="rec-priority" style="color: #991b1b;">KRİTİK — AI/RAG Altyapısı</div>
+  <h4>pgvector Kurulu Değil</h4>
+  <p>PostgreSQL'de pgvector uzantısı kurulmamış. Bu, tüm vektör araması ve embedding işlemlerini engelliyor. <code>DocumentEmbedding</code> tablosu var ama embedding sütunu yorum satırında. Ollama servisi konfigürasyonu zor (yerel sunucu gerektiriyor). BullMQ iş kuyruğu placeholder — gerçek async işleme yok.</p>
+  <p><strong>Etki:</strong> Yardım Asistanı, Doküman Chatbot ve Bakım Asistanı hiçbiri çalışmıyor.</p>
+</div>
+
+<div class="rec-card critical">
+  <div class="rec-priority" style="color: #991b1b;">KRİTİK — AI Tahmin Servisleri</div>
+  <h4>5 Prediction Servisi Stub</h4>
+  <p><code>costForecast.ts</code>, <code>failurePrediction.ts</code>, <code>optimalPM.ts</code>, <code>partsDemand.ts</code>, <code>technicianMatching.ts</code> — bu dosyalar var ama gerçek ML modeli veya algoritma bağlı değil. Frontend'de <code>PredictiveWidgets.tsx</code> bileşeni mevcut ama placeholder veri döndürüyor.</p>
+  <p><strong>Etki:</strong> "Kestirimci bakım" özelliği pazarlanamaz, Bakım724 ve UpKeep'ten geride kalır.</p>
+</div>
+
+<div class="rec-card critical">
+  <div class="rec-priority" style="color: #991b1b;">KRİTİK — Doküman İşleme</div>
+  <h4>Document Processor Bağlı Değil</h4>
+  <p><code>documentProcessor.ts</code> async işleme kuyruğu bağlı değil. Doküman yüklendiğinde placeholder yanıt dönüyor, gerçek chunk'lama veya embedding yapılmıyor.</p>
+</div>
+
+<h3>4.2 Yüksek Öncelik — Kısmi Çalışan</h3>
+
+<div class="rec-card high">
+  <div class="rec-priority" style="color: #92400e;">YÜKSEK — Sertifika Yönetimi UI'ı Yok</div>
+  <p>Veritabanında Certificate modeli 9 klas topluluğu desteğiyle var (DNV, Lloyd's, BV, ABS, NK, CCS, RINA, KR, Turkish Lloyd). Ancak oluşturma/düzenleme UI sayfaları yok. Sadece Fleet Dashboard üzerinden read-only toplu gösterim var.</p>
+</div>
+
+<div class="rec-card high">
+  <div class="rec-priority" style="color: #92400e;">YÜKSEK — Survey/Sörvey Yönetimi UI'ı Yok</div>
+  <p>Survey modeli 16 sörvey tipi ile var (Annual, Intermediate, Special, Tail Shaft, Boiler, vb.). Ama CRUD rotaları ve frontend sayfaları yok. Sadece Fleet Dashboard'da sayı olarak görüntüleniyor.</p>
+</div>
+
+<div class="rec-card high">
+  <div class="rec-priority" style="color: #92400e;">YÜKSEK — Compliance Framework Çalışmıyor</div>
+  <p>ComplianceFramework, ComplianceSection, ComplianceCheck modelleri veritabanında var. ISM, SOLAS, MARPOL, MLC desteği tanımlanmış. Ama backend servis katmanı eksik, frontend sayfası hiç yok. Route'lar minimum düzeyde.</p>
+</div>
+
+<div class="rec-card high">
+  <div class="rec-priority" style="color: #92400e;">YÜKSEK — E-posta Bildirimi Tam Bağlı Değil</div>
+  <p><code>emailService.ts</code> var ama tüm notification eventleri e-posta tetiklemiyor. Uygulama içi bildirimler çalışıyor (SSE), e-posta kanalı kısmen eksik.</p>
+</div>
+
+<h3>4.3 Orta Öncelik — Eksik Özellikler</h3>
+
+<div class="rec-card">
+  <div class="rec-priority" style="color: #1e40af;">ORTA — PDF Rapor Dışa Aktarma</div>
+  <p>Raporlar sadece CSV ve JSON olarak dışa aktarılabiliyor. Tüm rakipler PDF desteği sunuyor. Profesyonel müşteriler için bu büyük eksik.</p>
+</div>
+
+<div class="rec-card">
+  <div class="rec-priority" style="color: #1e40af;">ORTA — Satın Alma / PO Yönetimi Yok</div>
+  <p>MaintainX Premium ve UpKeep'te bulunan Purchase Order yönetimi Neryth'te hiç yok. Envanter düşük stok uyarısı çalışıyor ama otomatik satın alma emri yok.</p>
+</div>
+
+<div class="rec-card">
+  <div class="rec-priority" style="color: #1e40af;">ORTA — Sektör Preset UI'ı Eksik</div>
+  <p>Sektör preset rotaları var ama bunları seçme/uygulama UI sayfaları yok. Tesis oluşturulurken sektör presetleri otomatik uygulanması el ile yapılmalı.</p>
+</div>
+
+<!-- SECTION 5: Turkey Market Strategy -->
+<h2 id="sec5">5. Stratejik Öneriler — Türkiye Pazarını Egale Etme</h2>
+
+<div class="card">
+  <h3>Neryth'in Türkiye Pazarındaki Avantajları (Şu An Bile)</h3>
+  <ul style="padding-left: 1.5rem;">
+    <li><strong>Multi-tenant SaaS:</strong> Hiçbir Türk rakip gerçek multi-tenant SaaS sunmuyor. Neryth bu konuda tek.</li>
+    <li><strong>15 Sektör Desteği:</strong> Bakım724 sadece üretim, PBT Pro tesis, diğerleri genel. Neryth denizcilik, enerji, sağlık dahil 15 sektörü kapsıyor.</li>
+    <li><strong>Tesis Bazlı Sektör Atama:</strong> Hiçbir rakipte yok — benzersiz özellik.</li>
+    <li><strong>6 Seviye RBAC:</strong> Türk rakiplerin çoğu 2-3 rol sunuyor. Neryth'in 6 seviye hiyerarşisi kurumsal müşteriler için kritik.</li>
+    <li><strong>White-Label:</strong> Hiçbir rakipte yok. Bayilik ve OEM modeli için büyük avantaj.</li>
+    <li><strong>11 Dil Desteği:</strong> Türk rakipler sadece Türkçe (bazıları EN). Neryth global pazar için hazır.</li>
+    <li><strong>API + Webhook Altyapısı:</strong> Türk rakiplerin hiçbirinde REST API veya webhook yok.</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3>Türkiye Pazarını Egale Etmek İçin Yapılması Gerekenler</h3>
+
+  <div class="rec-card critical">
+    <div class="rec-priority" style="color: #991b1b;">1. Native Mobil Uygulama (iOS + Android)</div>
+    <p>Bakım724 ve PBT Pro'nun native uygulamaları var. Neryth'in PWA'sı sahadaki teknisyenler için yetersiz. <strong>React Native veya Flutter ile 2-3 ayda MVP mobil uygulama çıkarılmalı.</strong> Offline sync, push notification, kamera, QR tarama minimum gereksinimler.</p>
+  </div>
+
+  <div class="rec-card critical">
+    <div class="rec-priority" style="color: #991b1b;">2. Türkçe Deneyim Mükemmelliği</div>
+    <p>%100 Türkçe arayüz + Türkçe destek. Mevcut i18n altyapısı var ama Türkçe çevirilerin kalitesi kritik. Terminoloji özelleştirmesi (zaten var) + sektörel Türkçe terimlerin doğruluğu kontrol edilmeli.</p>
+  </div>
+
+  <div class="rec-card high">
+    <div class="rec-priority" style="color: #92400e;">3. PDF Rapor Dışa Aktarma</div>
+    <p>Tüm Türk rakipler PDF rapor sunuyor. Neryth sadece CSV/JSON veriyor. <code>puppeteer</code> veya <code>pdfmake</code> ile raporları PDF'e dönüştürmek 1-2 günlük iş.</p>
+  </div>
+
+  <div class="rec-card high">
+    <div class="rec-priority" style="color: #92400e;">4. E-posta Bildirimlerini Tamamla</div>
+    <p>Bakım724 ve diğer rakipler e-posta bildirimi sunuyor. Neryth'in emailService.ts'i var ama tüm olaylara bağlı değil. Tüm 15+ bildirim tipini e-posta kanalına bağlamak gerekli.</p>
+  </div>
+
+  <div class="rec-card">
+    <div class="rec-priority" style="color: #1e40af;">5. Sertifika ve Survey UI'larını Tamamla</div>
+    <p>Denizcilik sektörü Neryth'in ana hedef pazarlarından. Certificate ve Survey CRUD sayfaları olmadan denizcilik müşterisi kazanılamaz. DB modelleri hazır — sadece frontend sayfaları ve backend rotaları eklenmeli.</p>
+  </div>
+</div>
+
+<!-- SECTION 6: Competing with UpKeep/MaintainX -->
+<h2 id="sec6">6. MaintainX & UpKeep'e Rakip Olma Önerileri</h2>
+
+<div class="card">
+  <h3>Neryth'in Mevcut Avantajları (UpKeep/MaintainX'e Karşı)</h3>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Özellik</th><th>Neryth Avantajı</th></tr>
+    <tr><td>Multi-Sektör (15 sektör)</td><td>UpKeep ve MaintainX genel amaçlı. Neryth sektörel derinlik sunuyor.</td></tr>
+    <tr><td>Tesis Bazlı Sektör Atama</td><td>Hiçbir rakipte yok. Büyük holdingler için çok değerli.</td></tr>
+    <tr><td>White-Label SaaS</td><td>UpKeep ve MaintainX'te yok. Bayilik modeli için büyük fırsat.</td></tr>
+    <tr><td>6 Seviye RBAC + Dinamik Rütbeler</td><td>Daha granüler yetki kontrolü.</td></tr>
+    <tr><td>Filo Sağlık Skoru (0-100)</td><td>Algoritma bazlı — rakiplerde bu kadar detaylı yok.</td></tr>
+    <tr><td>Denizcilik Modülleri (Klas, Survey)</td><td>UpKeep/MaintainX'te hiç yok. Niş pazar avantajı.</td></tr>
+    <tr><td>Fiyat Avantajı</td><td>$15-35/kullanıcı vs $20-75/kullanıcı — daha agresif fiyat.</td></tr>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>UpKeep & MaintainX Seviyesine Ulaşmak İçin Kritik Eksikler</h3>
+
+  <div class="rec-card critical">
+    <div class="rec-priority" style="color: #991b1b;">1. AI Altyapısını Tamamla — #1 Öncelik</div>
+    <p><strong>Problem:</strong> UpKeep "Intelligence Suite", MaintainX "CoPilot" sunuyor. Neryth'in AI servisleri stub.</p>
+    <p><strong>Çözüm:</strong></p>
+    <p>A) <strong>pgvector kurulumu</strong> — PostgreSQL'de <code>CREATE EXTENSION vector;</code> çalıştır. Embedding sütununu aktif et.</p>
+    <p>B) <strong>Ollama yerine OpenAI API veya Anthropic API</strong> kullan (başlangıç için). Ollama yerel sunucu gerektiriyor, SaaS modeli için uygun değil.</p>
+    <p>C) <strong>BullMQ kuyruğunu bağla</strong> — doküman embedding async işleme için Redis + BullMQ worker'ı aktif et.</p>
+    <p>D) <strong>Prediction servislerini gerçek algoritmalarla doldur</strong> — basit istatistik modeller bile (MTBF hesaplama, trend analizi) stub'dan çok daha iyi.</p>
+  </div>
+
+  <div class="rec-card critical">
+    <div class="rec-priority" style="color: #991b1b;">2. Native Mobil Uygulama — #2 Öncelik</div>
+    <p><strong>Problem:</strong> UpKeep ve MaintainX'in ödüllü native uygulamaları var. Offline mod, push notification, native kamera.</p>
+    <p><strong>Çözüm:</strong> React Native (mevcut React bilgisini kullanır) ile MVP mobil uygulama. Minimum özellikler: iş emri listele/oluştur/güncelle, QR tarama, fotoğraf çekme, push bildirim, offline cache.</p>
+  </div>
+
+  <div class="rec-card critical">
+    <div class="rec-priority" style="color: #991b1b;">3. Gerçek Zamanlı Mesajlaşma</div>
+    <p><strong>Problem:</strong> MaintainX'in en güçlü yönlerinden biri bireysel, grup ve iş emri bazlı mesajlaşma. Neryth'te bu özellik hiç yok.</p>
+    <p><strong>Çözüm:</strong> Socket.io (mevcut SSE altyapısı WebSocket'e yükseltilebilir) ile iş emri bazlı yorum/mesaj sistemi. Tam chat uygulaması gerekmez — iş emri discussion thread'leri yeterli.</p>
+  </div>
+
+  <div class="rec-card high">
+    <div class="rec-priority" style="color: #92400e;">4. Offline Mode Güçlendirme</div>
+    <p>Mevcut PWA offline banner'ı var ama gerçek offline-first deneyim yok. Service Worker cache stratejisini güçlendir, IndexedDB ile yerel veri depolama ekle, online olduğunda otomatik senkronize et.</p>
+  </div>
+
+  <div class="rec-card high">
+    <div class="rec-priority" style="color: #92400e;">5. 3. Parti Entegrasyon Ekosistemi</div>
+    <p>UpKeep Zapier, Slack, QuickBooks ile entegre. Neryth'in webhook altyapısı hazır — bunu Zapier entegrasyonuna dönüştür. Ayrıca en az 5-10 popüler servis ile doğrudan entegrasyon ekle.</p>
+  </div>
+
+  <div class="rec-card">
+    <div class="rec-priority" style="color: #1e40af;">6. Özelleştirilebilir Dashboard</div>
+    <p>UpKeep ve MaintainX widget bazlı, sürükle-bırak dashboard sunuyor. Neryth'in dashboard'u sabit layout. Kullanıcıların kendi widget'larını seçebildiği bir dashboard sistemi ekle.</p>
+  </div>
+
+  <div class="rec-card">
+    <div class="rec-priority" style="color: #1e40af;">7. Satın Alma (PO) Modülü</div>
+    <p>MaintainX Premium ve UpKeep'te var. Envanter düşük stok uyarısından otomatik PO oluşturma akışı ekle.</p>
+  </div>
+</div>
+
+<!-- SECTION 7: UI/UX Recommendations -->
+<h2 id="sec7">7. UI/UX Arayüz Önerileri</h2>
+
+<div class="card">
+  <h3>7.1 Genel Arayüz İyileştirmeleri</h3>
+
+  <p><strong>Onboarding Deneyimi:</strong> MaintainX'in güçlü yönlerinden biri ilk kullanım deneyimi. Neryth'e adım adım rehber (guided tour) ekle: tesis oluşturma → sektör seçme → ilk ekipman ekleme → ilk iş emri oluşturma. İlk 5 dakikada değer göster.</p>
+
+  <p><strong>Dashboard Yeniden Tasarım:</strong> Mevcut dashboard statik. Kullanıcı rolüne göre farklı varsayılan görünüm sun: Teknisyen → günlük iş emri listesi + acil bildirmler; Yönetici → KPI kartları + trend grafikleri + SLA durumu; Admin → tesis karşılaştırma + maliyet analizi.</p>
+
+  <p><strong>Arama Deneyimi:</strong> Global arama çubuğu ile iş emri, ekipman, parça, personel tek yerden aranabilmeli. Command palette (Ctrl+K) stili hızlı erişim ekle.</p>
+
+  <p><strong>Mikro-etkileşimler:</strong> Durum değişikliklerinde animasyon (iş emri tamamlandığında confetti değil ama tatmin edici geçiş), drag & drop ile iş emri durumu değiştirme (Kanban board), swipe ile hızlı aksiyonlar (mobil).</p>
+</div>
+
+<div class="card">
+  <h3>7.2 MaintainX'ten Öğrenilecek UX Kalıpları</h3>
+
+  <p><strong>İletişim Merkezli Yaklaşım:</strong> MaintainX her iş emrinin altında bir tartışma alanı sunuyor. Teknisyen fotoğraf paylaşıyor, yönetici yorum yapıyor. Bu "communication-first" yaklaşımı Neryth'e uyarlanmalı.</p>
+
+  <p><strong>Prosedür Şablonları:</strong> MaintainX'in prosedür sistemi çok güçlü. Neryth'in checklist builder'ı buna benziyor ama adım adım prosedür akışı (sıralı adımlar, her adımda fotoğraf zorunluluğu, koşullu dallanma) eklenebilir.</p>
+
+  <p><strong>Renk Kodlu Durum Sistemi:</strong> MaintainX'in iş emirlerinde sezgisel renk kodlaması var. Neryth'te bunu güçlendir — her durumun net bir rengi, her önceliğin net bir ikonu olsun.</p>
+</div>
+
+<div class="card">
+  <h3>7.3 UpKeep'ten Öğrenilecek UX Kalıpları</h3>
+
+  <p><strong>Varlık Hiyerarşi Görselleştirme:</strong> UpKeep 4 seviye varlık ilişkisi sunuyor ve bunu görsel ağaç yapısında gösteriyor. Neryth'in Tesis → Sistem → Parça hiyerarşisi var ama görsel ağaç eksik.</p>
+
+  <p><strong>Hızlı İş Emri Oluşturma:</strong> UpKeep'te tek dokunuşla iş emri oluşturma. Neryth'e "Quick Add" butonu ekle — minimum bilgiyle (başlık + tesis + öncelik) hızlı oluşturma.</p>
+
+  <p><strong>Zaman Takibi Entegrasyonu:</strong> UpKeep iş emri üzerinde kronometre başlatıp durduruyor. İşçilik maliyeti otomatik hesaplanıyor. Neryth'te maliyet alanları var ama zamanlayıcı yok.</p>
+</div>
+
+<div class="card">
+  <h3>7.4 Türk Kullanıcılar İçin Özel UX</h3>
+
+  <p><strong>Sade ve Hızlı:</strong> Türk saha ekipleri genelde teknolojiye uzak. Arayüz maksimum sade olmalı. Büyük butonlar, net ikonlar, minimum metin. WhatsApp kadar kolay kullanılmalı.</p>
+
+  <p><strong>Türkçe Terminoloji:</strong> "Work Order" yerine "İş Emri", "Asset" yerine "Ekipman" — Neryth'in terminoloji özelleştirmesi bunu destekliyor ama varsayılan Türkçe terimlerin sektörel doğruluğu kontrol edilmeli.</p>
+
+  <p><strong>WhatsApp Entegrasyonu:</strong> Türkiye'de saha iletişimi WhatsApp üzerinden yürüyor. WhatsApp Business API ile iş emri bildirimi ve hızlı durum güncelleme büyük fark yaratır.</p>
+</div>
+
+<!-- SECTION 8: Mobile App Recommendations -->
+<h2 id="sec8">8. Mobil Uygulama Önerileri</h2>
+
+<div class="card">
+  <h3>8.1 Teknoloji Seçimi</h3>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Seçenek</th><th>Avantaj</th><th>Dezavantaj</th><th>Öneri</th></tr>
+    <tr>
+      <td><strong>React Native</strong></td>
+      <td>Mevcut React bilgisi kullanılır, tek codebase, hızlı geliştirme</td>
+      <td>Performans native'den düşük</td>
+      <td class="check">✅ ÖNERİLEN</td>
+    </tr>
+    <tr>
+      <td><strong>Flutter</strong></td>
+      <td>Yüksek performans, güzel UI</td>
+      <td>Dart öğrenme eğrisi, mevcut ekiple uyumsuz</td>
+      <td class="na">Değerlendirilmeli</td>
+    </tr>
+    <tr>
+      <td><strong>PWA Güçlendirme</strong></td>
+      <td>Sıfır maliyet, mevcut altyapı</td>
+      <td>Store'da yok, push kısıtlı (iOS), offline yetersiz</td>
+      <td class="partial">⚠️ Kısa vadeli geçiş</td>
+    </tr>
+    <tr>
+      <td><strong>Native (Swift + Kotlin)</strong></td>
+      <td>En iyi performans</td>
+      <td>2 ayrı ekip, yüksek maliyet, uzun süre</td>
+      <td class="cross">❌ Şu an için gereksiz</td>
+    </tr>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>8.2 MVP Mobil Uygulama Özellikleri (v1.0)</h3>
+  <p>İlk sürüm teknisyen odaklı olmalı. Yönetici özellikleri v2.0'da eklenir.</p>
+
+  <div class="table-wrap">
+  <table>
+    <tr><th>Özellik</th><th>Açıklama</th><th>Öncelik</th></tr>
+    <tr><td>İş Emri Listesi & Filtre</td><td>Bana atanan, tesis bazlı, durum bazlı filtreleme</td><td><span class="badge badge-red">P0</span></td></tr>
+    <tr><td>İş Emri Detay & Güncelleme</td><td>Durum değiştir, not ekle, maliyet gir</td><td><span class="badge badge-red">P0</span></td></tr>
+    <tr><td>QR Kod Tarama</td><td>Ekipman QR'ını tara → detay sayfasına git</td><td><span class="badge badge-red">P0</span></td></tr>
+    <tr><td>Fotoğraf Çekme & Ekleme</td><td>Native kamera ile fotoğraf çek, iş emrine ekle</td><td><span class="badge badge-red">P0</span></td></tr>
+    <tr><td>Push Notification</td><td>Yeni iş emri, SLA uyarısı, bakım hatırlatma</td><td><span class="badge badge-red">P0</span></td></tr>
+    <tr><td>Offline Mod</td><td>İnternet yokken çalış, bağlandığında senkronize et</td><td><span class="badge badge-yellow">P1</span></td></tr>
+    <tr><td>Checklist Doldurma</td><td>İş emri checklist'ini mobilde doldur</td><td><span class="badge badge-yellow">P1</span></td></tr>
+    <tr><td>Bildirim Merkezi</td><td>Tüm bildirimleri listele, okundu işaretle</td><td><span class="badge badge-yellow">P1</span></td></tr>
+    <tr><td>Çalışma Saati Girişi</td><td>Sayaç okuma gir, tetikleme kontrolü</td><td><span class="badge badge-blue">P2</span></td></tr>
+    <tr><td>Envanter Görüntüleme</td><td>Stok seviyesi kontrol, parça arama</td><td><span class="badge badge-blue">P2</span></td></tr>
+    <tr><td>İş Emri Tartışma</td><td>Yorum/mesaj yazma (v2 iletişim temeli)</td><td><span class="badge badge-blue">P2</span></td></tr>
+    <tr><td>Sesli Not</td><td>Sesli not kaydet, iş emrine ekle</td><td><span class="badge badge-gray">P3</span></td></tr>
+    <tr><td>Dashboard (Yönetici)</td><td>KPI kartları, hızlı istatistikler</td><td><span class="badge badge-gray">P3</span></td></tr>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>8.3 Mobil UX Tasarım Prensipleri</h3>
+  <p><strong>Bottom Navigation:</strong> Neryth'in zaten BottomNav.tsx bileşeni var. Mobil uygulamada 4-5 ana sekme: Ana Sayfa (iş emirlerim), Tara (QR), Oluştur (+), Bildirimler, Profil.</p>
+  <p><strong>Tek Elle Kullanım:</strong> Saha teknisyenleri genelde tek elle telefon tutar. Tüm kritik aksiyonlar ekranın alt yarısında olmalı. Büyük dokunma hedefleri (min 44x44px).</p>
+  <p><strong>Hızlı Aksiyon Kartları:</strong> Ana ekranda "Bugün yapılacaklar" kartları. Bir dokunuşla "Başladım" → "Tamamladım" akışı.</p>
+  <p><strong>Dark Mode:</strong> Gece vardiyaları için karanlık tema (mevcut toggle kullanılabilir).</p>
+</div>
+
+<!-- SECTION 9: Roadmap -->
+<h2 id="sec9">9. Öncelik Sıralaması & Yol Haritası</h2>
+
+<div class="card">
+  <h3>Faz 1 — Temel Eksikleri Tamamla (1-2 Ay)</h3>
+  <div class="table-wrap">
+  <table>
+    <tr><th>#</th><th>Görev</th><th>Etki</th><th>Süre</th></tr>
+    <tr><td>1.1</td><td>E-posta bildirimlerini tüm eventlere bağla</td><td>Tüm rakiplerle eşitlenme</td><td>3-5 gün</td></tr>
+    <tr><td>1.2</td><td>PDF rapor dışa aktarma ekle</td><td>Profesyonel müşteri beklentisi</td><td>2-3 gün</td></tr>
+    <tr><td>1.3</td><td>Sertifika CRUD UI sayfaları</td><td>Denizcilik müşterileri</td><td>5-7 gün</td></tr>
+    <tr><td>1.4</td><td>Survey CRUD UI sayfaları</td><td>Denizcilik müşterileri</td><td>5-7 gün</td></tr>
+    <tr><td>1.5</td><td>Compliance UI sayfaları + servis katmanı</td><td>Kurumsal müşteriler</td><td>7-10 gün</td></tr>
+    <tr><td>1.6</td><td>Sektör preset UI'ı tamamla</td><td>Onboarding deneyimi</td><td>3-5 gün</td></tr>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>Faz 2 — AI & Mobil (2-4 Ay)</h3>
+  <div class="table-wrap">
+  <table>
+    <tr><th>#</th><th>Görev</th><th>Etki</th><th>Süre</th></tr>
+    <tr><td>2.1</td><td>pgvector kurulumu + embedding pipeline</td><td>RAG altyapısı aktif</td><td>3-5 gün</td></tr>
+    <tr><td>2.2</td><td>Cloud AI API entegrasyonu (Ollama yerine veya yanında)</td><td>AI chatbot çalışır hale gelir</td><td>5-7 gün</td></tr>
+    <tr><td>2.3</td><td>BullMQ worker'ı aktif et</td><td>Async doküman işleme çalışır</td><td>3-5 gün</td></tr>
+    <tr><td>2.4</td><td>Basit prediction algoritmaları (MTBF, trend)</td><td>Kestirimci bakım pazarlanabilir</td><td>7-14 gün</td></tr>
+    <tr><td>2.5</td><td>React Native MVP mobil uygulama</td><td>Store'da yer alma, saha kullanımı</td><td>6-8 hafta</td></tr>
+    <tr><td>2.6</td><td>İş emri discussion/yorum sistemi</td><td>MaintainX'e yakınlaşma</td><td>5-7 gün</td></tr>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>Faz 3 — Rekabet Üstünlüğü (4-6 Ay)</h3>
+  <div class="table-wrap">
+  <table>
+    <tr><th>#</th><th>Görev</th><th>Etki</th><th>Süre</th></tr>
+    <tr><td>3.1</td><td>Özelleştirilebilir dashboard (widget sistemi)</td><td>UpKeep/MaintainX seviyesi</td><td>2-3 hafta</td></tr>
+    <tr><td>3.2</td><td>Satın Alma (PO) modülü</td><td>Envanter otomasyonu</td><td>2-3 hafta</td></tr>
+    <tr><td>3.3</td><td>Zapier entegrasyonu</td><td>3. parti ekosistemi</td><td>1-2 hafta</td></tr>
+    <tr><td>3.4</td><td>Offline-first güçlendirme (IndexedDB)</td><td>Saha kullanılabilirliği</td><td>2-3 hafta</td></tr>
+    <tr><td>3.5</td><td>Gelişmiş onboarding (guided tour)</td><td>Kullanıcı edinme oranı</td><td>1 hafta</td></tr>
+    <tr><td>3.6</td><td>WhatsApp Business API entegrasyonu</td><td>Türkiye pazarı özel</td><td>2-3 hafta</td></tr>
+    <tr><td>3.7</td><td>İş emri zamanlayıcı (kronometre)</td><td>İşçilik maliyet otomasyonu</td><td>3-5 gün</td></tr>
+  </table>
+  </div>
+</div>
+
+<!-- SECTION 10: Sources -->
+<h2 id="sec10">10. Kaynaklar</h2>
+<div class="card">
+  <p>Bu rapordaki veriler aşağıdaki kaynaklardan derlenmiştir (Nisan 2026):</p>
+  <ul style="padding-left: 1.5rem; font-size: 0.9rem;">
+    <li><a href="https://upkeep.com/pricing/" target="_blank">UpKeep Pricing & Plans</a></li>
+    <li><a href="https://www.getmaintainx.com/pricing" target="_blank">MaintainX Pricing</a></li>
+    <li><a href="https://www.softwareadvice.com/cmms/upkeep-profile/" target="_blank">UpKeep Software Overview 2026 — Software Advice</a></li>
+    <li><a href="https://www.softwareadvice.com/cmms/maintainx-profile/" target="_blank">MaintainX Software Overview 2026 — Software Advice</a></li>
+    <li><a href="https://www.capterra.com/p/145635/UpKeep/" target="_blank">UpKeep Features — Capterra</a></li>
+    <li><a href="https://www.capterra.com/p/179296/GetMaintainx/" target="_blank">MaintainX Features — Capterra</a></li>
+    <li><a href="https://bakim724.com/cmms-yazilimi" target="_blank">Bakım724 CMMS Yazılımı</a></li>
+    <li><a href="https://www.repairist.com.tr/bakim-yonetim-sistemi/" target="_blank">Repairist Bakım Yönetim Sistemi</a></li>
+    <li><a href="https://inovasyonyazilim.com/servix-bakim-yonetim-yazilimi" target="_blank">Servix CMMS — İnovasyon Yazılım</a></li>
+    <li><a href="https://vidamms.com/bakim-yonetim-sistemi" target="_blank">VidaMMS Bakım Yönetim Sistemi</a></li>
+    <li><a href="https://pbtpro.com.tr/" target="_blank">PBT Pro — Web Tabanlı Bakım Yönetim Yazılımı</a></li>
+    <li><a href="https://www.makula.io/blog/upkeep-cmms-pricing" target="_blank">UpKeep CMMS Pricing Analysis — Makula</a></li>
+    <li><a href="https://tractian.com/en/blog/maintainx-vs-upkeep" target="_blank">MaintainX vs UpKeep 2026 — Tractian</a></li>
+    <li><a href="https://www.g2.com/products/upkeep/pricing" target="_blank">UpKeep Pricing 2026 — G2</a></li>
+    <li><a href="https://www.g2.com/products/maintainx/pricing" target="_blank">MaintainX Pricing 2026 — G2</a></li>
+    <li>Neryth kaynak kodu analizi — doğrudan codebase incelemesi (Nisan 2026)</li>
+  </ul>
+</div>
+
+<div style="text-align: center; padding: 3rem 0 2rem; color: var(--text-light); font-size: 0.85rem;">
+  <p>Bu rapor Nisan 2026 itibariyle güncel verilere dayanmaktadır.<br>
+  Fiyatlar ve özellikler rakip firmaların güncellemeleriyle değişebilir.<br>
+  <strong>Neryth CMMS — Rekabet Analizi Raporu v1.0</strong></p>
+</div>
+
+</div>
+</body>
+</html>

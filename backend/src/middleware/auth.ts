@@ -258,16 +258,22 @@ export const authorize = (...allowedRoles: UserRole[]) => {
     };
 };
 
+// Helper: check if role is an admin-level role (SUPER_ADMIN or ADMIN)
+const isAdminRole = (role: UserRole): boolean => {
+    return role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN;
+};
+
 // Check if user is admin
 export const isAdmin = (req: Request): boolean => {
-    return req.user?.role === UserRole.SYSTEM_ADMIN;
+    return req.user ? isAdminRole(req.user.role) : false;
 };
 
 // Check if user has approval rights (dynamic rank canApprove or Admin)
 export const canApprove = (req: Request): boolean => {
     if (!req.user) return false;
-    if (req.user.role === UserRole.SYSTEM_ADMIN) return true;
-    if (req.user.role === UserRole.PERSONNEL && req.user.rank?.canApprove) return true;
+    if (isAdminRole(req.user.role)) return true;
+    if (req.user.role === UserRole.MANAGER && req.user.rank?.canApprove) return true;
+    if (req.user.role === UserRole.TECHNICIAN && req.user.rank?.canApprove) return true;
     return false;
 };
 
@@ -279,8 +285,8 @@ export const hasPermission = (...requiredPermissions: string[]) => {
             return;
         }
 
-        // SYSTEM_ADMIN has all permissions
-        if (req.user.role === UserRole.SYSTEM_ADMIN) {
+        // ADMIN and SUPER_ADMIN have all permissions
+        if (isAdminRole(req.user.role)) {
             next();
             return;
         }
@@ -298,7 +304,7 @@ export const hasPermission = (...requiredPermissions: string[]) => {
     };
 };
 
-// Personnel management authorization — SYSTEM_ADMIN or rank with canManagePersonnel
+// Personnel management authorization — ADMIN/SUPER_ADMIN or rank with canManagePersonnel
 export const canManagePersonnelMiddleware = (
     req: Request, res: Response, next: NextFunction
 ): void => {
@@ -307,14 +313,14 @@ export const canManagePersonnelMiddleware = (
         return;
     }
 
-    // SYSTEM_ADMIN always passes
-    if (req.user.role === UserRole.SYSTEM_ADMIN) {
+    // ADMIN and SUPER_ADMIN always pass
+    if (isAdminRole(req.user.role)) {
         next();
         return;
     }
 
-    // PERSONNEL — rank check
-    if (req.user.role === UserRole.PERSONNEL && req.user.rank?.canManagePersonnel) {
+    // TECHNICIAN/MANAGER — rank check
+    if ((req.user.role === UserRole.TECHNICIAN || req.user.role === UserRole.MANAGER) && req.user.rank?.canManagePersonnel) {
         next();
         return;
     }
@@ -342,7 +348,7 @@ export const checkFacilityAccess = async (
         }
 
         // Admin has access to all facilities within their company
-        if (req.user.role === UserRole.SYSTEM_ADMIN) {
+        if (isAdminRole(req.user.role)) {
             const facility = await prisma.facility.findFirst({
                 where: {
                     id: facilityId,
@@ -400,7 +406,7 @@ export const checkPartAccess = async (
         }
 
         // Admin has access to all parts within their company
-        if (req.user.role === UserRole.SYSTEM_ADMIN) {
+        if (isAdminRole(req.user.role)) {
             const part = await prisma.part.findFirst({
                 where: {
                     id: partId,

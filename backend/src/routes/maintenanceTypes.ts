@@ -24,7 +24,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 });
 
 // Create maintenance type (admin only)
-router.post('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateMaintenanceTypeCreate,
+router.post('/', authenticate, authorize(UserRole.ADMIN), validateMaintenanceTypeCreate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -49,7 +49,7 @@ router.post('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateMainten
 );
 
 // Update maintenance type (admin only)
-router.put('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateMaintenanceTypeUpdate,
+router.put('/:id', authenticate, authorize(UserRole.ADMIN), validateMaintenanceTypeUpdate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -83,7 +83,7 @@ router.put('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateMaint
 );
 
 // Delete maintenance type (admin only)
-router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
+router.delete('/:id', authenticate, authorize(UserRole.ADMIN),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

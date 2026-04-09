@@ -335,7 +335,7 @@ describe('Admin Routes', () => {
                 status: 'active',
                 _count: { users: 10, facilities: 3, workOrders: 50, inventoryItems: 100, documents: 20 },
                 tenantDomains: [{ id: 'd-1', domain: 'acme.com', type: 'custom', verified: true }],
-                users: [{ id: 'u-1', email: 'admin@acme.com', name: 'Admin', role: 'SYSTEM_ADMIN', isActive: true, createdAt: new Date() }],
+                users: [{ id: 'u-1', email: 'admin@acme.com', name: 'Admin', role: 'ADMIN', isActive: true, createdAt: new Date() }],
             };
             mockPrisma.company.findUnique.mockResolvedValue(tenant);
 
@@ -788,7 +788,7 @@ describe('Admin Routes', () => {
                 id: 'tenant-admin-1',
                 email: 'admin@acme.com',
                 name: 'Acme Admin',
-                role: 'SYSTEM_ADMIN',
+                role: 'ADMIN',
                 companyId: 't-1',
                 isActive: true,
                 rank: null,

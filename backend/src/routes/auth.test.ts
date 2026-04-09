@@ -212,7 +212,7 @@ function buildMockDbUser(overrides: Record<string, any> = {}) {
         email: 'test@example.com',
         username: 'testuser',
         name: 'Test User',
-        role: 'SYSTEM_ADMIN',
+        role: 'ADMIN',
         passwordHash: '$2a$10$hashedpassword',
         companyId: 'company-1',
         rankId: null,
@@ -504,11 +504,11 @@ describe('Auth Routes', () => {
         });
 
         it('should evict oldest device session when max devices exceeded', async () => {
-            const user = buildMockDbUser({ role: 'PERSONNEL' }); // maxDevices = 3
+            const user = buildMockDbUser({ role: 'TECHNICIAN' }); // maxDevices = 3
             mockPrisma.user.findUnique.mockResolvedValue(user);
             mockBcrypt.compare.mockResolvedValue(true);
 
-            // 3 existing sessions (at the limit for PERSONNEL)
+            // 3 existing sessions (at the limit for TECHNICIAN)
             const existingSessions = [
                 { id: 'ds-1', userAgent: 'ua1', isActive: true, lastActiveAt: new Date(), refreshTokenId: 'rt-old-1' },
                 { id: 'ds-2', userAgent: 'ua2', isActive: true, lastActiveAt: new Date(Date.now() - 1000), refreshTokenId: 'rt-old-2' },
@@ -1153,7 +1153,7 @@ describe('Auth Routes', () => {
                 email: 'test@example.com',
                 username: 'testuser',
                 name: 'Test User',
-                role: 'SYSTEM_ADMIN',
+                role: 'ADMIN',
                 emailVerified: true,
                 rankId: null,
                 rank: null,
@@ -1190,7 +1190,7 @@ describe('Auth Routes', () => {
                 email: 'tech@example.com',
                 username: 'tech',
                 name: 'Technician',
-                role: 'PERSONNEL',
+                role: 'TECHNICIAN',
                 emailVerified: true,
                 rankId: 'rank-1',
                 rank: { id: 'rank-1', name: 'Tekniker', level: 2, canApprove: false },

@@ -1,0 +1,417 @@
+/**
+ * External Integration Routes (Incoming Webhooks)
+ *
+ * POST   /facilities/:facilityId/integrations    — Register external system (ADMIN only)
+ * GET    /facilities/:facilityId/integrations    — List integrations for facility
+ * PUT    /integrations/:id                       — Update integration (ADMIN only)
+ * DELETE /integrations/:id                       — Delete integration (ADMIN only)
+ * POST   /integrations/webhook/receive           — Receive incoming webhook (public, HMAC-verified)
+ */
+import { Router, Request, Response } from 'express';
+import crypto from 'crypto';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import { authenticate, authorize } from '../middleware/auth';
+import { UserRole } from '@prisma/client';
+import { generateWorkOrderNumber } from '../services/workOrderService';
+import { prisma } from '../config/database';
+import logger from '../config/logger';
+
+const router = Router();
+
+// ─── Authenticated + ADMIN routes ──────────────────────────────────
+
+/**
+ * POST /facilities/:facilityId/integrations — Register an external system
+ * Generates a shared secret, stores it in plaintext for HMAC verification,
+ * and returns the secret ONCE in the response.
+ */
+router.post(
+    '/facilities/:facilityId/integrations',
+    authenticate,
+    authorize(UserRole.ADMIN),
+    async (req: Request, res: Response) => {
+        try {
+            const db = getTenantPrisma(req.user!.companyId);
+            const { facilityId } = req.params;
+            const { systemName } = req.body;
+
+            if (!systemName || typeof systemName !== 'string' || systemName.trim().length === 0) {
+                res.status(400).json({ success: false, error: 'systemName is required' });
+                return;
+            }
+
+            // Verify facility belongs to this company
+            const facility = await db.facility.findFirst({
+                where: { id: facilityId },
+                select: { id: true },
+            });
+            if (!facility) {
+                res.status(404).json({ success: false, error: 'Facility not found' });
+                return;
+            }
+
+            // Check for duplicate system name within facility
+            const existing = await db.externalIntegration.findFirst({
+                where: { facilityId, systemName: systemName.trim() },
+            });
+            if (existing) {
+                res.status(409).json({
+                    success: false,
+                    error: 'An integration with this system name already exists for this facility',
+                });
+                return;
+            }
+
+            // Generate shared secret for HMAC verification
+            const secret = crypto.randomBytes(32).toString('hex');
+
+            const integration = await db.externalIntegration.create({
+                data: {
+                    systemName: systemName.trim(),
+                    secretHash: secret, // Stored as plaintext for HMAC verification
+                    facilityId,
+                    companyId: req.user!.companyId,
+                },
+                select: {
+                    id: true,
+                    systemName: true,
+                    enabled: true,
+                    facilityId: true,
+                    createdAt: true,
+                },
+            });
+
+            logger.info('External integration created', {
+                integrationId: integration.id,
+                systemName: integration.systemName,
+                facilityId,
+                companyId: req.user!.companyId,
+            });
+
+            res.status(201).json({
+                success: true,
+                data: {
+                    ...integration,
+                    secret, // Return secret ONCE — user must save it
+                },
+                warning: 'The webhook secret will not be shown again. Store it in a safe place.',
+            });
+        } catch (error) {
+            logger.error('Failed to create external integration', { error });
+            res.status(500).json({ success: false, error: 'Failed to create integration' });
+        }
+    }
+);
+
+/**
+ * GET /facilities/:facilityId/integrations — List integrations for a facility
+ */
+router.get(
+    '/facilities/:facilityId/integrations',
+    authenticate,
+    async (req: Request, res: Response) => {
+        try {
+            const db = getTenantPrisma(req.user!.companyId);
+            const { facilityId } = req.params;
+
+            // Verify facility belongs to this company
+            const facility = await db.facility.findFirst({
+                where: { id: facilityId },
+                select: { id: true },
+            });
+            if (!facility) {
+                res.status(404).json({ success: false, error: 'Facility not found' });
+                return;
+            }
+
+            const integrations = await db.externalIntegration.findMany({
+                where: { facilityId },
+                select: {
+                    id: true,
+                    systemName: true,
+                    enabled: true,
+                    facilityId: true,
+                    createdAt: true,
+                    updatedAt: true,
+                },
+                orderBy: { createdAt: 'desc' },
+            });
+
+            res.json({ success: true, data: integrations });
+        } catch (error) {
+            logger.error('Failed to list integrations', { error });
+            res.status(500).json({ success: false, error: 'Failed to list integrations' });
+        }
+    }
+);
+
+/**
+ * PUT /integrations/:id — Update an integration (ADMIN only)
+ */
+router.put(
+    '/:id',
+    authenticate,
+    authorize(UserRole.ADMIN),
+    async (req: Request, res: Response) => {
+        try {
+            const db = getTenantPrisma(req.user!.companyId);
+            const { id } = req.params;
+            const { systemName, enabled } = req.body;
+
+            // Verify integration belongs to this company
+            const existing = await db.externalIntegration.findFirst({
+                where: { id },
+            });
+            if (!existing) {
+                res.status(404).json({ success: false, error: 'Integration not found' });
+                return;
+            }
+
+            const updateData: any = {};
+            if (systemName && typeof systemName === 'string') {
+                updateData.systemName = systemName.trim();
+            }
+            if (typeof enabled === 'boolean') {
+                updateData.enabled = enabled;
+            }
+
+            if (Object.keys(updateData).length === 0) {
+                res.status(400).json({ success: false, error: 'No valid fields to update' });
+                return;
+            }
+
+            const updated = await db.externalIntegration.update({
+                where: { id },
+                data: updateData,
+                select: {
+                    id: true,
+                    systemName: true,
+                    enabled: true,
+                    facilityId: true,
+                    updatedAt: true,
+                },
+            });
+
+            logger.info('External integration updated', {
+                integrationId: id,
+                companyId: req.user!.companyId,
+                changes: Object.keys(updateData),
+            });
+
+            res.json({ success: true, data: updated });
+        } catch (error) {
+            logger.error('Failed to update integration', { error });
+            res.status(500).json({ success: false, error: 'Failed to update integration' });
+        }
+    }
+);
+
+/**
+ * DELETE /integrations/:id — Delete an integration (ADMIN only)
+ */
+router.delete(
+    '/:id',
+    authenticate,
+    authorize(UserRole.ADMIN),
+    async (req: Request, res: Response) => {
+        try {
+            const db = getTenantPrisma(req.user!.companyId);
+            const { id } = req.params;
+
+            // Verify integration belongs to this company
+            const existing = await db.externalIntegration.findFirst({
+                where: { id },
+            });
+            if (!existing) {
+                res.status(404).json({ success: false, error: 'Integration not found' });
+                return;
+            }
+
+            await db.externalIntegration.delete({ where: { id } });
+
+            logger.info('External integration deleted', {
+                integrationId: id,
+                companyId: req.user!.companyId,
+            });
+
+            res.json({ success: true, message: 'Integration deleted' });
+        } catch (error) {
+            logger.error('Failed to delete integration', { error });
+            res.status(500).json({ success: false, error: 'Failed to delete integration' });
+        }
+    }
+);
+
+// ─── Public webhook receive endpoint (HMAC-verified) ───────────────
+
+/**
+ * POST /integrations/webhook/receive — Receive incoming webhook
+ * No authentication middleware — uses HMAC-SHA256 signature verification.
+ *
+ * Required headers: X-Neryth-Signature
+ * Required body fields: facilityId, externalSystemId, action, data
+ *
+ * Supported actions: CREATE_WORK_ORDER
+ */
+router.post('/webhook/receive', async (req: Request, res: Response) => {
+    try {
+        const signature = req.headers['x-neryth-signature'] as string;
+        if (!signature) {
+            res.status(401).json({ success: false, error: 'Missing X-Neryth-Signature header' });
+            return;
+        }
+
+        const { facilityId, externalSystemId, action, data } = req.body;
+
+        if (!facilityId || !externalSystemId || !action) {
+            res.status(400).json({
+                success: false,
+                error: 'facilityId, externalSystemId, and action are required',
+            });
+            return;
+        }
+
+        // Look up the integration (unscoped — we don't know the company yet)
+        const integration = await prisma.externalIntegration.findFirst({
+            where: {
+                facilityId,
+                systemName: externalSystemId,
+                enabled: true,
+            },
+            select: {
+                id: true,
+                secretHash: true,
+                companyId: true,
+                facilityId: true,
+            },
+        });
+
+        if (!integration) {
+            res.status(404).json({ success: false, error: 'Integration not found or disabled' });
+            return;
+        }
+
+        // Verify HMAC-SHA256 signature
+        const expectedSignature = crypto
+            .createHmac('sha256', integration.secretHash)
+            .update(JSON.stringify(req.body))
+            .digest('hex');
+
+        const isValid = crypto.timingSafeEqual(
+            Buffer.from(signature, 'hex'),
+            Buffer.from(expectedSignature, 'hex')
+        );
+
+        if (!isValid) {
+            logger.warn('Invalid webhook signature', {
+                integrationId: integration.id,
+                facilityId,
+            });
+            res.status(401).json({ success: false, error: 'Invalid signature' });
+            return;
+        }
+
+        // Dispatch based on action
+        const companyId = integration.companyId;
+        const db = getTenantPrisma(companyId);
+
+        switch (action) {
+            case 'CREATE_WORK_ORDER': {
+                if (!data || !data.title) {
+                    res.status(400).json({
+                        success: false,
+                        error: 'data.title is required for CREATE_WORK_ORDER',
+                    });
+                    return;
+                }
+
+                // Verify facility exists in company
+                const facility = await db.facility.findFirst({
+                    where: { id: facilityId },
+                    select: { id: true },
+                });
+                if (!facility) {
+                    res.status(404).json({ success: false, error: 'Facility not found' });
+                    return;
+                }
+
+                // Find a system user (ADMIN) to attribute the WO creation to
+                const systemUser = await db.user.findFirst({
+                    where: { role: 'ADMIN' },
+                    select: { id: true },
+                    orderBy: { createdAt: 'asc' },
+                });
+                if (!systemUser) {
+                    res.status(500).json({
+                        success: false,
+                        error: 'No admin user found to attribute work order creation',
+                    });
+                    return;
+                }
+
+                const workOrderNumber = await generateWorkOrderNumber(db, companyId);
+
+                const workOrder = await db.workOrder.create({
+                    data: {
+                        workOrderNumber,
+                        title: String(data.title).slice(0, 500),
+                        description: data.description
+                            ? String(data.description).slice(0, 5000)
+                            : null,
+                        type: 'CORRECTIVE',
+                        priority: data.priority || 'MEDIUM',
+                        status: 'OPEN',
+                        facilityId,
+                        createdById: systemUser.id,
+                        companyId,
+                    },
+                    select: {
+                        id: true,
+                        workOrderNumber: true,
+                    },
+                });
+
+                // Create external mapping
+                await db.externalWorkOrderMapping.create({
+                    data: {
+                        nerythWOId: workOrder.id,
+                        externalSystemId,
+                        externalWOId: data.externalWOId || `EXT-${Date.now()}`,
+                        integrationId: integration.id,
+                        facilityId,
+                        companyId,
+                    },
+                });
+
+                logger.info('Work order created via external webhook', {
+                    workOrderId: workOrder.id,
+                    workOrderNumber: workOrder.workOrderNumber,
+                    integrationId: integration.id,
+                    externalSystemId,
+                });
+
+                res.status(201).json({
+                    success: true,
+                    data: {
+                        workOrderId: workOrder.id,
+                        workOrderNumber: workOrder.workOrderNumber,
+                    },
+                });
+                return;
+            }
+
+            default:
+                res.status(400).json({
+                    success: false,
+                    error: `Unknown action: ${action}`,
+                    supportedActions: ['CREATE_WORK_ORDER'],
+                });
+                return;
+        }
+    } catch (error) {
+        logger.error('Failed to process incoming webhook', { error });
+        res.status(500).json({ success: false, error: 'Failed to process webhook' });
+    }
+});
+
+export default router;

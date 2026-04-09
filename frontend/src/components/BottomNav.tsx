@@ -8,11 +8,14 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     LayoutDashboard,
-    Ship,
     ListChecks,
+    Building2,
     ClipboardList,
-    Package,
     MoreHorizontal,
+    Ship,
+    Package,
+    Truck,
+    BookOpen,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useScrollDirection } from '../hooks/useScrollDirection';
@@ -33,14 +36,16 @@ export default function BottomNav() {
 
     const BOTTOM_NAV_ITEMS: NavItem[] = [
         { name: t.dashboard, href: '/', icon: LayoutDashboard },
-        { name: t.fleet, href: '/fleet', icon: Ship },
         { name: t.workOrders, href: '/work-orders', icon: ListChecks },
+        { name: t.facilities, href: '/my-facilities', icon: Building2 },
         { name: t.maintenance, href: '/maintenance', icon: ClipboardList },
-        { name: t.inventory, href: '/inventory', icon: Package },
     ];
 
     const MORE_ITEMS: NavItem[] = [
-        { name: t.suppliers, href: '/suppliers', icon: Package },
+        { name: t.fleet, href: '/fleet', icon: Ship },
+        { name: t.inventory, href: '/inventory', icon: Package },
+        { name: t.suppliers, href: '/suppliers', icon: Truck },
+        { name: t.manuals, href: '/manuals', icon: BookOpen },
     ];
 
     const isHidden = scrollDirection === 'down';

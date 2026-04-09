@@ -93,6 +93,21 @@ export default {
                     border: 'rgba(230,238,245,0.07)',
                     hover: 'rgba(230,238,245,0.08)',
                 },
+
+                // ── V6 Semantic Status Colors ──
+                'status-open': '#3B82F6',
+                'status-progress': '#06B6D4',
+                'status-complete': '#10B981',
+                'status-overdue': '#EF4444',
+                'status-pending': '#F59E0B',
+                'status-draft': '#6B7280',
+                'status-cancelled': '#9CA3AF',
+
+                // ── V6 Priority Colors ──
+                'priority-critical': '#EF4444',
+                'priority-high': '#F97316',
+                'priority-medium': '#3B82F6',
+                'priority-low': '#6B7280',
             },
             fontFamily: {
                 sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
@@ -103,6 +118,9 @@ export default {
             spacing: {
                 'sidebar': '256px',
                 'sidebar-collapsed': '72px',
+                'touch': '44px',      // Minimum touch target (WCAG)
+                'touch-lg': '48px',   // Large touch target
+                'bottom-nav': '64px', // Bottom nav height
             },
             borderRadius: {
                 'sm': '6px',

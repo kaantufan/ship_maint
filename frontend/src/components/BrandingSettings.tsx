@@ -1,6 +1,6 @@
 /**
  * BrandingSettings — White-label branding configuration panel.
- * Allows SYSTEM_ADMIN users to customize company branding:
+ * Allows ADMIN / SUPER_ADMIN users to customize company branding:
  * colors, logos, app title, and login background.
  */
 import { useState, useCallback, useRef, useEffect } from 'react';

@@ -249,7 +249,7 @@ router.post('/tenants',
                             email: adminEmail,
                             passwordHash,
                             name: adminName || 'Company Administrator',
-                            role: 'SYSTEM_ADMIN',
+                            role: 'ADMIN',
                             companyId: company.id
                         }
                     });
@@ -475,7 +475,7 @@ router.post('/tenants/:id/impersonate', impersonateLimiter, async (req: Request,
             targetUser = await prisma.user.findFirst({
                 where: {
                     companyId: company.id,
-                    role: 'SYSTEM_ADMIN',
+                    role: 'ADMIN',
                     isActive: true
                 },
                 include: {

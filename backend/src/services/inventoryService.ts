@@ -189,7 +189,7 @@ async function checkLowStockNotification(
     companyId: string
 ): Promise<void> {
     const admins = await db.user.findMany({
-        where: { role: UserRole.SYSTEM_ADMIN, isActive: true }
+        where: { role: UserRole.ADMIN, isActive: true }
     });
 
     if (admins.length === 0) return;

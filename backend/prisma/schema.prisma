@@ -3,13 +3,15 @@
 // Hiyerarşi: Company (Tenant) → Facility → System → Part → MaintenanceRecord
 
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  // previewFeatures = ["postgresqlExtensions"] // TODO: Enable when pgvector is installed
 }
 
 datasource db {
-  provider  = "postgresql"
-  url       = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
+  // extensions = [vector] // TODO: Enable when pgvector is installed
 }
 
 // ============================================
@@ -150,12 +152,38 @@ model ErrorTrackingLog {
 }
 
 // ============================================
+// SEKTÖR ENUM (V6 — Facility-Level Sectors)
+// ============================================
+
+enum Sector {
+  DEFAULT
+  MARITIME
+  AVIATION
+  HEALTHCARE
+  MANUFACTURING
+  FACILITY_MANAGEMENT
+  TRANSPORTATION
+  ENERGY
+  TELECOMMUNICATIONS
+  AGRICULTURE
+  HOSPITALITY
+  EDUCATION
+  RETAIL
+  CONSTRUCTION
+  WATER_WASTEWATER
+}
+
+// ============================================
 // KULLANICI VE YETKİ SİSTEMİ
 // ============================================
 
 enum UserRole {
-  SYSTEM_ADMIN    // Şirket Yöneticisi (tenant admin) — kendi şirketinde tam yetki
-  PERSONNEL       // Personel — atanmış yetkiler dahilinde
+  SUPER_ADMIN     // Platform-level — tüm şirketleri yönetir (V6)
+  ADMIN           // Şirket Yöneticisi (tenant admin) — kendi şirketinde tam yetki
+  MANAGER         // Departman/tesis yöneticisi
+  TECHNICIAN      // Bakım teknisyeni — iş emirlerini uygular
+  VIEWER          // Salt okunur erişim
+  REQUESTER       // Bakım talep edebilir (minimum yetki)
 }
 
 enum UserStatus {
@@ -278,6 +306,9 @@ model Company {
   webhookSubscriptions   WebhookSubscription[]
   deviceSessions         DeviceSession[]
   feedback               Feedback[]
+  checklistTemplates     ChecklistTemplate[]
+  slaConfigs             SLAConfig[]
+  reports                Report[]
 
   @@map("companies")
 }
@@ -307,7 +338,7 @@ model User {
   username     String?
   passwordHash String
   name         String
-  role         UserRole  @default(PERSONNEL)
+  role         UserRole  @default(TECHNICIAN)
   status       UserStatus @default(PENDING)
   isActive     Boolean   @default(true)
   createdAt    DateTime  @default(now())
@@ -434,6 +465,7 @@ model Facility {
   name       String
   identifier String?  // IMO numarası veya tesis kodu
   flag       String?
+  sector     Sector   @default(DEFAULT)  // V6: Facility-level sector assignment
   isActive   Boolean  @default(true)
   deletedAt  DateTime?
   createdAt  DateTime @default(now())
@@ -521,6 +553,7 @@ model Part {
   workOrders         WorkOrder[]
   runningHoursLogs   RunningHoursLog[]
   billOfMaterials    BillOfMaterial[]
+  pmThresholds       PMThreshold[]
 
   @@index([companyId])
   @@index([companyId, nextMaintenanceDate])
@@ -616,6 +649,16 @@ model WorkOrder {
   waitReasonCode   String?   // WAITING_PART, WAITING_CUSTOMER_APPROVAL, WAITING_EXTERNAL_SERVICE, WAITING_CAPACITY, WAITING_OTHER
   waitReasonNote   String?
   waitingSince     DateTime?
+
+  // V6: Cost tracking
+  laborCost       Float?    @default(0)
+  otherCost       Float?    @default(0)
+  partsSubtotal   Float?    @default(0)
+  totalCost       Float?    @default(0)
+
+  // V6: Approval
+  approvedById    String?
+  approvedAt      DateTime?
 
   facilityId String?
   facility   Facility? @relation(fields: [facilityId], references: [id])
@@ -1130,6 +1173,191 @@ model ComplianceCheck {
 }
 
 // ============================================
+// V6: CHECKLIST TEMPLATES
+// ============================================
+
+model ChecklistTemplate {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  fields      Json     @default("[]") // Array of ChecklistFieldDef objects
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  facilityId String?
+  companyId  String
+  company    Company @relation(fields: [companyId], references: [id])
+
+  responses ChecklistResponse[]
+
+  @@index([companyId])
+  @@index([facilityId])
+  @@map("checklist_templates")
+}
+
+model ChecklistResponse {
+  id          String   @id @default(uuid())
+  values      Json     @default("{}") // { fieldId: value } map
+  submittedAt DateTime @default(now())
+
+  templateId String
+  template   ChecklistTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  workOrderId String
+  submittedById String
+  companyId     String
+
+  @@index([workOrderId])
+  @@index([companyId])
+  @@map("checklist_responses")
+}
+
+// ============================================
+// V6: SLA CONFIGURATION
+// ============================================
+
+model SLAConfig {
+  id                String   @id @default(uuid())
+  name              String   @default("Default SLA")
+  responseTimeMin   Int      @default(120)    // Response target in minutes
+  resolutionTimeMin Int      @default(1440)   // Resolution target in minutes (24h)
+  escalation1Pct    Int      @default(75)     // % of target for level 1
+  escalation2Pct    Int      @default(100)    // % of target for level 2
+  escalation3Pct    Int      @default(150)    // % of target for level 3
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  facilityId String?
+  companyId  String
+  company    Company @relation(fields: [companyId], references: [id])
+
+  workOrderSLAs WorkOrderSLA[]
+
+  @@index([companyId])
+  @@index([facilityId])
+  @@map("sla_configs")
+}
+
+model WorkOrderSLA {
+  id                  String    @id @default(uuid())
+  responseDeadline    DateTime
+  resolutionDeadline  DateTime
+  respondedAt         DateTime?
+  resolvedAt          DateTime?
+  escalationLevel     Int       @default(0) // 0=none, 1, 2, 3
+  lastEscalatedAt     DateTime?
+  createdAt           DateTime  @default(now())
+
+  workOrderId String   @unique
+  slaConfigId String
+  slaConfig   SLAConfig @relation(fields: [slaConfigId], references: [id])
+
+  companyId String
+
+  @@index([companyId])
+  @@index([workOrderId])
+  @@index([resolutionDeadline])
+  @@map("work_order_sla")
+}
+
+// ============================================
+// V6: PM THRESHOLDS (Running Hours Triggers)
+// ============================================
+
+model PMThreshold {
+  id               String   @id @default(uuid())
+  name             String   // "Engine Oil Change"
+  triggerValue     Float    // e.g., 5000 hours
+  unit             String   @default("hours") // hours, km, cycles
+  enabled          Boolean  @default(true)
+  lastTriggeredAt  DateTime?
+  lastTriggeredVal Float?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  partId     String
+  part       Part @relation(fields: [partId], references: [id], onDelete: Cascade)
+
+  facilityId String?
+  companyId  String
+
+  @@index([companyId])
+  @@index([partId])
+  @@map("pm_thresholds")
+}
+
+// ============================================
+// V6: WORK ORDER AUDIT TRAIL
+// ============================================
+
+model WorkOrderAudit {
+  id          String   @id @default(uuid())
+  action      String   // STATUS_CHANGE, ASSIGNMENT, APPROVAL, COST_UPDATE, ESCALATION
+  oldValue    String?  // Previous status/value
+  newValue    String?  // New status/value
+  reason      String?  // Reason for change
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  workOrderId String
+  changedById String
+  companyId   String
+
+  @@index([workOrderId])
+  @@index([companyId])
+  @@index([createdAt])
+  @@map("work_order_audit")
+}
+
+// ============================================
+// V6: AI / RAG INFRASTRUCTURE (pgvector)
+// ============================================
+
+enum ChatbotType {
+  HELP
+  MANUAL
+  MAINTENANCE
+}
+
+model DocumentEmbedding {
+  id          String   @id @default(uuid())
+  documentId  String?  // FK to documents table (nullable for manual text)
+  chunkIndex  Int
+  content     String   // The text chunk
+  // embedding   Unsupported("vector(1024)")? // pgvector — TODO: Enable when pgvector is installed
+  metadata    Json?    // { documentType, pageNumber, sourceUrl, ... }
+  createdAt   DateTime @default(now())
+
+  companyId  String
+  facilityId String?
+
+  @@unique([companyId, documentId, chunkIndex])
+  @@index([companyId])
+  @@index([facilityId])
+  @@map("document_embeddings")
+}
+
+model RagConversation {
+  id          String      @id @default(uuid())
+  chatbotType ChatbotType
+  messages    Json        @default("[]") // [{role, content, timestamp, sourceCitations?}]
+  metadata    Json?       // { documentId, equipmentId, workOrderId }
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  userId     String
+  companyId  String
+  facilityId String?
+
+  @@index([companyId])
+  @@index([userId])
+  @@index([companyId, userId])
+  @@map("rag_conversations")
+}
+
+// ============================================
 // BİLDİRİM SİSTEMİ
 // ============================================
 
@@ -1171,6 +1399,67 @@ model Notification {
   @@index([companyId])
   @@index([companyId, userId, isRead, createdAt])
   @@map("notifications")
+}
+
+// ============================================
+// V6: NOTIFICATION PREFERENCES
+// ============================================
+
+model NotificationPreference {
+  id       String  @id @default(uuid())
+  userId   String
+  channel  String  // EMAIL, IN_APP, PUSH
+  type     String  // WO_ASSIGNED, WO_COMPLETED, SLA_WARNING, SLA_BREACH, etc.
+  enabled  Boolean @default(true)
+
+  companyId String
+
+  @@unique([userId, channel, type, companyId])
+  @@index([userId])
+  @@index([companyId])
+  @@map("notification_preferences")
+}
+
+// ============================================
+// V6: EXTERNAL INTEGRATIONS (Incoming Webhooks)
+// ============================================
+
+model ExternalIntegration {
+  id          String   @id @default(uuid())
+  systemName  String
+  secretHash  String   // bcrypt hash of the secret (shown once on creation)
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  facilityId String?
+  companyId  String
+
+  mappings ExternalWorkOrderMapping[]
+
+  @@index([companyId])
+  @@index([facilityId])
+  @@map("external_integrations")
+}
+
+model ExternalWorkOrderMapping {
+  id               String   @id @default(uuid())
+  nerythWOId       String
+  externalSystemId String
+  externalWOId     String
+  lastSyncedAt     DateTime @default(now())
+  createdAt        DateTime @default(now())
+
+  integrationId String
+  integration   ExternalIntegration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  facilityId String?
+  companyId  String
+
+  @@unique([integrationId, externalWOId])
+  @@index([companyId])
+  @@index([nerythWOId])
+  @@map("external_wo_mappings")
 }
 
 // ============================================
@@ -1242,6 +1531,31 @@ model DeviceSession {
   @@index([userId, isActive])
   @@index([companyId])
   @@map("device_sessions")
+}
+
+// ============================================
+// V6: REPORT STORAGE
+// ============================================
+
+model Report {
+  id          String   @id @default(uuid())
+  reportType  String   // WO_SUMMARY, MAINTENANCE_COST, INVENTORY_STATUS, SLA_PERFORMANCE, EQUIPMENT_HEALTH
+  title       String
+  filePath    String?  // path to generated file (S3 or local)
+  format      String   @default("pdf") // pdf, csv, xlsx
+  fileSize    Int?
+  filters     Json?    // { facilityId, dateRange, equipmentType, etc. }
+  generatedAt DateTime @default(now())
+  expiresAt   DateTime?
+
+  generatedById String
+  companyId     String
+  company       Company @relation(fields: [companyId], references: [id])
+
+  @@index([companyId])
+  @@index([companyId, reportType])
+  @@index([generatedAt])
+  @@map("reports")
 }
 
 // ============================================

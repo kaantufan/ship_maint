@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-type UserRole = 'SYSTEM_ADMIN' | 'PERSONNEL';
+type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'VIEWER' | 'REQUESTER';
 
 interface RankInfo {
     id: string;
@@ -140,12 +140,13 @@ export const useAuthStore = create<AuthState>()(
 
 // Helper functions
 export const isAdmin = (user: User | null): boolean => {
-    return user?.role === 'SYSTEM_ADMIN';
+    return user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
 };
 
 export const canApprove = (user: User | null): boolean => {
     if (!user) return false;
-    if (user.role === 'SYSTEM_ADMIN') return true;
+    if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') return true;
+    if (user.role === 'MANAGER' && user.rank?.canApprove) return true;
     if (user.rank?.canApprove) return true;
     return false;
 };
@@ -158,21 +159,21 @@ export const getRankDisplayName = (rank: RankInfo | string | null | undefined): 
 
 export const hasPermission = (user: User | null, permission: string): boolean => {
     if (!user) return false;
-    if (user.role === 'SYSTEM_ADMIN') return true;
+    if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') return true;
     if (user.rank?.permissions?.includes(permission)) return true;
     return false;
 };
 
 export const canManagePersonnel = (user: User | null): boolean => {
     if (!user) return false;
-    if (user.role === 'SYSTEM_ADMIN') return true;
+    if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') return true;
     if (user.rank?.canManagePersonnel) return true;
     return false;
 };
 
 export const canManageRank = (user: User | null, targetLevel: number): boolean => {
     if (!user) return false;
-    if (user.role === 'SYSTEM_ADMIN') return true;
+    if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') return true;
     if (!user.rank) return false;
     return targetLevel > user.rank.level
         && user.rank.maxManageableLevel !== null

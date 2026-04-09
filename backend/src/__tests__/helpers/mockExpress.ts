@@ -89,7 +89,7 @@ export function createMockUser(overrides: Partial<NonNullable<Request['user']>> 
         id: 'user-1',
         email: 'test@example.com',
         name: 'Test User',
-        role: 'SYSTEM_ADMIN' as any,
+        role: 'ADMIN' as any,
         rankId: null,
         rank: null,
         companyId: 'company-1',
@@ -105,7 +105,7 @@ export function createMockPersonnel(overrides: Partial<NonNullable<Request['user
         id: 'user-2',
         email: 'personnel@example.com',
         name: 'Test Personnel',
-        role: 'PERSONNEL' as any,
+        role: 'TECHNICIAN' as any,
         rankId: 'rank-1',
         rank: {
             id: 'rank-1',

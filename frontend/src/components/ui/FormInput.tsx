@@ -37,7 +37,7 @@ export const FormInput = forwardRef<HTMLInputElement, FormInputProps>(
                         aria-describedby={error ? errorId : undefined}
                         className={`
                             w-full bg-n-panel-alt/50 border border-n-border/50 text-n-text rounded-xl
-                            px-4 py-2.5 outline-none transition-all duration-300
+                            px-4 py-3 text-base outline-none transition-all duration-300 min-h-[44px]
                             placeholder:text-n-muted/50
                             focus:border-n-accent/50 focus:bg-n-panel-alt
                             ${error ? 'border-n-crit/50 focus:border-n-crit' : ''}

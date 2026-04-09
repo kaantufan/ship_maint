@@ -1,7 +1,30 @@
-// User roles in the system (matches Prisma schema)
+// Facility-level sector assignment (V6)
+export enum Sector {
+  DEFAULT = 'DEFAULT',
+  MARITIME = 'MARITIME',
+  AVIATION = 'AVIATION',
+  HEALTHCARE = 'HEALTHCARE',
+  MANUFACTURING = 'MANUFACTURING',
+  FACILITY_MANAGEMENT = 'FACILITY_MANAGEMENT',
+  TRANSPORTATION = 'TRANSPORTATION',
+  ENERGY = 'ENERGY',
+  TELECOMMUNICATIONS = 'TELECOMMUNICATIONS',
+  AGRICULTURE = 'AGRICULTURE',
+  HOSPITALITY = 'HOSPITALITY',
+  EDUCATION = 'EDUCATION',
+  RETAIL = 'RETAIL',
+  CONSTRUCTION = 'CONSTRUCTION',
+  WATER_WASTEWATER = 'WATER_WASTEWATER',
+}
+
+// User roles in the system (V6 — 6-role hierarchy)
 export enum UserRole {
-  SYSTEM_ADMIN = 'SYSTEM_ADMIN',
-  PERSONNEL = 'PERSONNEL'
+  SUPER_ADMIN = 'SUPER_ADMIN',
+  ADMIN = 'ADMIN',
+  MANAGER = 'MANAGER',
+  TECHNICIAN = 'TECHNICIAN',
+  VIEWER = 'VIEWER',
+  REQUESTER = 'REQUESTER',
 }
 
 // Maintenance record status (matches Prisma schema)
@@ -200,6 +223,7 @@ export interface Facility extends BaseEntity {
   name: string;
   identifier?: string; // IMO veya tesis kodu
   flag?: string;
+  sector: Sector;       // V6: Facility-level sector
   companyId: string;
   facilityTypeId?: string;
   facilityType?: FacilityType;
@@ -424,6 +448,19 @@ export interface WorkOrder extends BaseEntity {
   estimatedHours?: number;
   actualHours?: number;
   notes?: string;
+  // V6: Cost tracking
+  laborCost?: number;
+  otherCost?: number;
+  partsSubtotal?: number;
+  totalCost?: number;
+  // V6: Approval
+  approvedById?: string;
+  approvedAt?: Date;
+  // Wait reason
+  waitReasonCode?: string;
+  waitReasonNote?: string;
+  waitingSince?: Date;
+  // References
   facilityId?: string;
   systemId?: string;
   partId?: string;
@@ -433,6 +470,54 @@ export interface WorkOrder extends BaseEntity {
   maintenanceRecordId?: string;
   companyId: string;
   version: number;
+}
+
+// V6: Checklist Template
+export interface ChecklistTemplate {
+  id: string;
+  name: string;
+  description?: string;
+  fields: ChecklistFieldDef[];
+  facilityId?: string;
+  companyId: string;
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ChecklistFieldDef {
+  id: string;
+  type: 'TEXT' | 'NUMBER' | 'PHOTO' | 'SIGNATURE' | 'YES_NO' | 'DROPDOWN';
+  label: string;
+  required: boolean;
+  helpText?: string;
+  metadata?: Record<string, any>;
+}
+
+// V6: SLA Config
+export interface SLAConfig {
+  id: string;
+  name: string;
+  responseTimeMin: number;
+  resolutionTimeMin: number;
+  escalation1Pct: number;
+  escalation2Pct: number;
+  escalation3Pct: number;
+  facilityId?: string;
+  companyId: string;
+  isActive: boolean;
+}
+
+// V6: PM Threshold
+export interface PMThreshold {
+  id: string;
+  name: string;
+  triggerValue: number;
+  unit: string;
+  enabled: boolean;
+  partId: string;
+  facilityId?: string;
+  companyId: string;
 }
 
 // Work Order Checklist
@@ -482,6 +567,14 @@ export const PERMISSIONS = {
 
   // Facility Atama İzinleri
   ASSIGNMENT_MANAGE: 'ASSIGNMENT_MANAGE',
+
+  // V6: Phase 4 Permissions
+  CHECKLIST_MANAGE: 'CHECKLIST_MANAGE',
+  SLA_MANAGE: 'SLA_MANAGE',
+  PM_THRESHOLD_MANAGE: 'PM_THRESHOLD_MANAGE',
+  COST_VIEW: 'COST_VIEW',
+  COST_MANAGE: 'COST_MANAGE',
+  WORK_ORDER_APPROVE: 'WORK_ORDER_APPROVE',
 } as const;
 
 export type Permission = typeof PERMISSIONS[keyof typeof PERMISSIONS];

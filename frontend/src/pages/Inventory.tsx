@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { inventoryAPI, suppliersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin } from '../store/authStore';
@@ -39,7 +40,8 @@ interface MovementForm {
 
 export default function Inventory() {
     const user = useAuthStore((state) => state.user);
-    const t = useTerminology();
+    const { t } = useTranslation();
+    const terminology = useTerminology();
     const queryClient = useQueryClient();
     const canManage = isAdmin(user);
 
@@ -74,27 +76,27 @@ export default function Inventory() {
         mutationFn: (data: InventoryForm) => inventoryAPI.create(data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
-            toast.success('Inventory item added');
+            toast.success(t('inventory.itemAdded'));
             closeModal();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not add')
+        onError: (error: any) => toast.error(error.response?.data?.error || t('common.couldNotAdd'))
     });
 
     const updateMutation = useMutation({
         mutationFn: ({ id, data }: { id: string; data: any }) => inventoryAPI.update(id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
-            toast.success('Updated');
+            toast.success(t('common.updated'));
             closeModal();
         },
         onError: (error: any) => {
             if (error.response?.status === 409) {
-                toast.error('This record has been modified by another user. Refreshing page...');
+                toast.error(t('common.recordModified'));
                 queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
                 closeModal();
                 return;
             }
-            toast.error(error.response?.data?.error || 'Could not update');
+            toast.error(error.response?.data?.error || t('common.couldNotUpdate'));
         }
     });
 
@@ -102,28 +104,28 @@ export default function Inventory() {
         mutationFn: (id: string) => inventoryAPI.delete(id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
-            toast.success('Deleted');
+            toast.success(t('common.deleted'));
             setDeleteId(null);
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not delete')
+        onError: (error: any) => toast.error(error.response?.data?.error || t('common.couldNotDelete'))
     });
 
     const movementMutation = useMutation({
         mutationFn: ({ id, data }: { id: string; data: MovementForm }) => inventoryAPI.addMovement(id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
-            toast.success('Stock movement saved');
+            toast.success(t('inventory.movementSaved'));
             setMovementModal({ isOpen: false });
             movementForm.reset({ type: 'IN', quantity: 1 });
         },
         onError: (error: any) => {
             if (error.response?.status === 409) {
-                toast.error('Stock data has changed. Please try again.');
+                toast.error(t('inventory.stockDataChanged'));
                 queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
                 setMovementModal({ isOpen: false });
                 return;
             }
-            toast.error(error.response?.data?.error || 'Operation failed');
+            toast.error(error.response?.data?.error || t('common.operationFailed'));
         }
     });
 
@@ -190,22 +192,22 @@ export default function Inventory() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="page-title">Envanter</h1>
-                        <HintButton hint={`Track your spare ${t.part.toLowerCase()} and consumable stocks here. Quickly identify materials below minimum stock level with the 'Low Stock' filter. You can record stock in/out/transfer movements.`} />
+                        <h1 className="page-title">{t('inventory.title')}</h1>
+                        <HintButton hint={`Track your spare ${terminology.part.toLowerCase()} and consumable stocks here. Quickly identify materials below minimum stock level with the '${t('inventory.lowStock')}' filter. You can record stock in/out/transfer movements.`} />
                     </div>
-                    <p className="page-subtitle">Stock tracking and management</p>
+                    <p className="page-subtitle">{t('inventory.subtitle')}</p>
                 </div>
                 {canManage && (
                     <button className="btn-primary" onClick={() => openModal()}>
                         <Plus className="w-5 h-5 mr-2" />
-                        New Item
+                        {t('common.newItem')}
                     </button>
                 )}
             </div>
 
             {/* Filters */}
             <div className="flex flex-wrap gap-3">
-                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder="Search inventory..." className="flex-1 min-w-[200px]" />
+                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={t('inventory.searchPlaceholder')} className="flex-1 min-w-[200px]" />
                 <button
                     onClick={() => setShowLowStock(!showLowStock)}
                     className="px-3.5 py-2 rounded-xl text-sm font-medium transition-all duration-180 flex items-center gap-1.5"
@@ -216,7 +218,7 @@ export default function Inventory() {
                     }}
                 >
                     <AlertTriangle className="w-4 h-4" />
-                    Low Stock
+                    {t('inventory.lowStock')}
                 </button>
                 <button
                     onClick={() => setShowShortageOnly(!showShortageOnly)}
@@ -228,7 +230,7 @@ export default function Inventory() {
                     }}
                 >
                     <AlertTriangle className="w-4 h-4" />
-                    Shortage Only
+                    {t('inventory.shortageOnly')}
                 </button>
             </div>
 
@@ -253,8 +255,8 @@ export default function Inventory() {
                     <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
                         <Package size={32} className="text-n-muted" />
                     </div>
-                    <p className="text-base font-semibold text-n-text">No inventory items found</p>
-                    <p className="text-sm text-n-muted mt-1">Start by adding a new item</p>
+                    <p className="text-base font-semibold text-n-text">{t('common.noItemsFound')}</p>
+                    <p className="text-sm text-n-muted mt-1">{t('common.startByAdding')}</p>
                 </div>
             ) : (
                 <div className="card overflow-hidden">
@@ -262,13 +264,13 @@ export default function Inventory() {
                         <table className="w-full">
                             <thead>
                                 <tr className="border-b border-n-border">
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">Item</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t.part} No</th>
-                                    <th className="text-center px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">Stock</th>
-                                    <th className="text-center px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">Min.</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">Unit</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">Location</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">Supplier</th>
+                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t('inventory.item')}</th>
+                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t('inventory.partNo')}</th>
+                                    <th className="text-center px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t('inventory.stock')}</th>
+                                    <th className="text-center px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t('inventory.min')}</th>
+                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t('inventory.unit')}</th>
+                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t('inventory.location')}</th>
+                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t('inventory.supplier')}</th>
                                     <th className="text-right px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider"></th>
                                 </tr>
                             </thead>
@@ -320,16 +322,16 @@ export default function Inventory() {
                                                             movementForm.reset({ type: 'IN', quantity: 1 });
                                                         }}
                                                         className="p-2 text-n-muted hover:text-n-ok transition-colors duration-200 ease-maritime"
-                                                        title="Stock Movement"
+                                                        title={t('inventory.movements')}
                                                     >
                                                         <RefreshCw className="w-4 h-4" />
                                                     </button>
                                                     {canManage && (
                                                         <>
-                                                            <button onClick={() => openModal(item)} className="p-2 text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime" title="Edit">
+                                                            <button onClick={() => openModal(item)} className="p-2 text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime" title={t('common.edit')}>
                                                                 <Edit className="w-4 h-4" />
                                                             </button>
-                                                            <button onClick={() => setDeleteId(item.id)} className="p-2 text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime" title="Delete">
+                                                            <button onClick={() => setDeleteId(item.id)} className="p-2 text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime" title={t('common.delete')}>
                                                                 <Trash2 className="w-4 h-4" />
                                                             </button>
                                                         </>
@@ -346,49 +348,49 @@ export default function Inventory() {
             )}
 
             {/* Add/Edit Modal */}
-            <Modal isOpen={isModalOpen} onClose={closeModal} title={editingItem ? 'Edit Item' : 'New Inventory Item'} size="lg">
+            <Modal isOpen={isModalOpen} onClose={closeModal} title={editingItem ? t('common.editItem') : t('inventory.newItem')} size="lg">
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label className="label">Item Name *</label>
-                            <input {...register('name', { required: 'Name is required' })} className="input" placeholder="Filter" />
+                            <label className="label">{t('inventory.itemName')} *</label>
+                            <input {...register('name', { required: t('common.nameRequired') })} className="input" placeholder={t('common.filter')} />
                             {errors.name && <p className="text-sm text-n-crit mt-1">{errors.name.message}</p>}
                         </div>
                         <div>
-                            <label className="label">{t.part} Number</label>
+                            <label className="label">{terminology.part} {t('inventory.number')}</label>
                             <input {...register('partNumber')} className="input" placeholder="FLT-001" />
                         </div>
                     </div>
                     <div className="grid grid-cols-3 gap-4">
                         <div>
-                            <label className="label">Unit *</label>
+                            <label className="label">{t('inventory.unit')} *</label>
                             <select {...register('unit', { required: true })} className="select">
-                                <option value="pcs">Piece</option>
-                                <option value="kg">Kilogram</option>
-                                <option value="lt">Litre</option>
-                                <option value="mt">Meter</option>
-                                <option value="box">Box</option>
-                                <option value="set">Set</option>
+                                <option value="pcs">{t('common.piece')}</option>
+                                <option value="kg">{t('common.kilogram')}</option>
+                                <option value="lt">{t('common.litre')}</option>
+                                <option value="mt">{t('common.meter')}</option>
+                                <option value="box">{t('common.box')}</option>
+                                <option value="set">{t('common.set')}</option>
                             </select>
                         </div>
                         <div>
-                            <label className="label">Current Stock *</label>
+                            <label className="label">{t('inventory.currentStock')} *</label>
                             <input type="number" {...register('currentStock', { required: true, valueAsNumber: true })} className="input" min={0} />
                         </div>
                         <div>
-                            <label className="label">Minimum Stock *</label>
+                            <label className="label">{t('inventory.minimumStock')} *</label>
                             <input type="number" {...register('minimumStock', { required: true, valueAsNumber: true })} className="input" min={0} />
                         </div>
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label className="label">Location</label>
+                            <label className="label">{t('inventory.location')}</label>
                             <input {...register('location')} className="input" placeholder="Warehouse A, Shelf 3" />
                         </div>
                         <div>
-                            <label className="label">Supplier</label>
+                            <label className="label">{t('inventory.supplier')}</label>
                             <select {...register('supplierId')} className="select">
-                                <option value="">Select...</option>
+                                <option value="">{t('common.select')}</option>
                                 {suppliers.map((s: any) => (
                                     <option key={s.id} value={s.id}>{s.name}</option>
                                 ))}
@@ -396,44 +398,44 @@ export default function Inventory() {
                         </div>
                     </div>
                     <div>
-                        <label className="label">Description</label>
+                        <label className="label">{t('common.description')}</label>
                         <textarea {...register('description')} className="input" rows={2} />
                     </div>
                     <div className="flex justify-end gap-3 pt-4">
-                        <button type="button" onClick={closeModal} className="btn-secondary">Cancel</button>
+                        <button type="button" onClick={closeModal} className="btn-secondary">{t('common.cancel')}</button>
                         <button type="submit" className="btn-primary" disabled={createMutation.isPending || updateMutation.isPending}>
                             {(createMutation.isPending || updateMutation.isPending) && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-                            {editingItem ? 'Update' : 'Add'}
+                            {editingItem ? t('common.update') : t('common.add')}
                         </button>
                     </div>
                 </form>
             </Modal>
 
             {/* Stock Movement Modal */}
-            <Modal isOpen={movementModal.isOpen} onClose={() => setMovementModal({ isOpen: false })} title={`Stock Movement: ${movementModal.itemName || ''}`} size="sm">
+            <Modal isOpen={movementModal.isOpen} onClose={() => setMovementModal({ isOpen: false })} title={`${t('inventory.movements')}: ${movementModal.itemName || ''}`} size="sm">
                 <form onSubmit={movementForm.handleSubmit(onMovementSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">Movement Type *</label>
+                        <label className="label">{t('inventory.movementType')} *</label>
                         <select {...movementForm.register('type', { required: true })} className="select">
-                            <option value="IN">In</option>
-                            <option value="OUT">Out</option>
-                            <option value="TRANSFER">Transfer</option>
-                            <option value="ADJUSTMENT">Adjustment</option>
+                            <option value="IN">{t('inventory.in')}</option>
+                            <option value="OUT">{t('inventory.out')}</option>
+                            <option value="TRANSFER">{t('inventory.transfer')}</option>
+                            <option value="ADJUSTMENT">{t('inventory.adjustment')}</option>
                         </select>
                     </div>
                     <div>
-                        <label className="label">Quantity *</label>
+                        <label className="label">{t('inventory.quantity')} *</label>
                         <input type="number" {...movementForm.register('quantity', { required: true, valueAsNumber: true, min: 1 })} className="input" min={1} />
                     </div>
                     <div>
-                        <label className="label">Description</label>
-                        <textarea {...movementForm.register('reason')} className="input" rows={2} placeholder="Movement reason..." />
+                        <label className="label">{t('common.description')}</label>
+                        <textarea {...movementForm.register('reason')} className="input" rows={2} placeholder={t('inventory.movementReason')} />
                     </div>
                     <div className="flex justify-end gap-3 pt-4">
-                        <button type="button" onClick={() => setMovementModal({ isOpen: false })} className="btn-secondary">Cancel</button>
+                        <button type="button" onClick={() => setMovementModal({ isOpen: false })} className="btn-secondary">{t('common.cancel')}</button>
                         <button type="submit" className="btn-primary" disabled={movementMutation.isPending}>
                             {movementMutation.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-                            Save
+                            {t('common.save')}
                         </button>
                     </div>
                 </form>
@@ -444,9 +446,9 @@ export default function Inventory() {
                 isOpen={!!deleteId}
                 onClose={() => setDeleteId(null)}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title="Delete Inventory Item"
-                message="Are you sure you want to delete this item?"
-                confirmText="Delete"
+                title={t('inventory.deleteItem')}
+                message={t('common.deleteConfirm')}
+                confirmText={t('common.delete')}
                 isDestructive
             />
         </div>

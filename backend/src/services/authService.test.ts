@@ -130,7 +130,7 @@ describe('AuthService', () => {
     describe('generateTokenPair', () => {
         it('should return an access token and a refresh token', async () => {
             const result = await service.generateTokenPair(
-                'user-1', 'test@test.com', 'SYSTEM_ADMIN' as any, 'company-1'
+                'user-1', 'test@test.com', 'ADMIN' as any, 'company-1'
             );
 
             expect(result).toHaveProperty('accessToken');
@@ -142,14 +142,14 @@ describe('AuthService', () => {
 
         it('should sign the JWT with correct payload and secret', async () => {
             await service.generateTokenPair(
-                'user-1', 'admin@ship.com', 'SYSTEM_ADMIN' as any, 'company-1'
+                'user-1', 'admin@ship.com', 'ADMIN' as any, 'company-1'
             );
 
             expect(jwt.sign).toHaveBeenCalledWith(
                 {
                     userId: 'user-1',
                     email: 'admin@ship.com',
-                    role: 'SYSTEM_ADMIN',
+                    role: 'ADMIN',
                     companyId: 'company-1',
                     type: 'user',
                 },
@@ -160,7 +160,7 @@ describe('AuthService', () => {
 
         it('should store the hashed refresh token in the database', async () => {
             const result = await service.generateTokenPair(
-                'user-1', 'test@test.com', 'SYSTEM_ADMIN' as any, 'company-1'
+                'user-1', 'test@test.com', 'ADMIN' as any, 'company-1'
             );
 
             expect(mockPrisma.refreshToken.create).toHaveBeenCalledTimes(1);
@@ -179,7 +179,7 @@ describe('AuthService', () => {
             };
 
             await service.generateTokenPair(
-                'user-1', 'test@test.com', 'SYSTEM_ADMIN' as any, 'company-1', req
+                'user-1', 'test@test.com', 'ADMIN' as any, 'company-1', req
             );
 
             const createArgs = mockPrisma.refreshToken.create.mock.calls[0][0];
@@ -189,7 +189,7 @@ describe('AuthService', () => {
 
         it('should store null user-agent and IP when request is not provided', async () => {
             await service.generateTokenPair(
-                'user-1', 'test@test.com', 'PERSONNEL' as any, 'company-1'
+                'user-1', 'test@test.com', 'TECHNICIAN' as any, 'company-1'
             );
 
             const createArgs = mockPrisma.refreshToken.create.mock.calls[0][0];
@@ -199,7 +199,7 @@ describe('AuthService', () => {
 
         it('should set refresh token expiry to approximately 7 days from now', async () => {
             await service.generateTokenPair(
-                'user-1', 'test@test.com', 'SYSTEM_ADMIN' as any, 'company-1'
+                'user-1', 'test@test.com', 'ADMIN' as any, 'company-1'
             );
 
             const createArgs = mockPrisma.refreshToken.create.mock.calls[0][0];
@@ -297,7 +297,7 @@ describe('AuthService', () => {
             const user = buildUser({
                 id: 'user-42',
                 email: 'captain@ship.com',
-                role: 'SYSTEM_ADMIN',
+                role: 'ADMIN',
                 companyId: 'company-7',
                 isActive: true,
                 deletedAt: null,

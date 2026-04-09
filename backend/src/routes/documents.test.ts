@@ -29,8 +29,8 @@ vi.mock('express-validator', () => ({
 
 vi.mock('@prisma/client', () => ({
     UserRole: {
-        SYSTEM_ADMIN: 'SYSTEM_ADMIN',
-        PERSONNEL: 'PERSONNEL',
+        ADMIN: 'ADMIN',
+        TECHNICIAN: 'TECHNICIAN',
     },
     DocumentCategory: {
         MAINTENANCE_RECORD: 'MAINTENANCE_RECORD',
@@ -342,7 +342,7 @@ describe('Documents Routes', () => {
             });
 
             const req = createMockReq({
-                user: createMockUser({ id: 'admin-1', role: 'SYSTEM_ADMIN' as any }),
+                user: createMockUser({ id: 'admin-1', role: 'ADMIN' as any }),
                 params: { id: 'doc-1' },
             } as any);
             const res = createMockRes();
@@ -361,7 +361,7 @@ describe('Documents Routes', () => {
             });
 
             const req = createMockReq({
-                user: createMockUser({ id: 'user-3', role: 'PERSONNEL' as any }),
+                user: createMockUser({ id: 'user-3', role: 'TECHNICIAN' as any }),
                 params: { id: 'doc-1' },
             } as any);
             const res = createMockRes();

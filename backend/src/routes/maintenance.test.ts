@@ -383,7 +383,7 @@ describe('Maintenance Routes', () => {
             expect(call.where.OR).toBeUndefined();
         });
 
-        it('restricts PERSONNEL to assigned parts only', async () => {
+        it('restricts TECHNICIAN to assigned parts only', async () => {
             mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
             mockPrisma.maintenanceRecord.count.mockResolvedValue(0);
 
@@ -731,7 +731,7 @@ describe('Maintenance Routes', () => {
                 mockPrisma,
                 'mr-1',
                 { status: 'APPROVED', reviewComment: 'Looks good' },
-                expect.objectContaining({ id: 'user-1', role: 'SYSTEM_ADMIN' }),
+                expect.objectContaining({ id: 'user-1', role: 'ADMIN' }),
             );
         });
 

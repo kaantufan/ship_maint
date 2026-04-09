@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { authAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, getRankDisplayName, isAdmin } from '../store/authStore';
@@ -31,6 +32,7 @@ interface ChangePasswordForm {
 export default function MyAccount() {
     const { user } = useAuthStore();
     const t = useTerminology();
+    const { t: i18n } = useTranslation();
     const [showPasswordForm, setShowPasswordForm] = useState(false);
     const [maintenancePage, setMaintenancePage] = useState(1);
     const maintenanceLimit = 10;
@@ -117,7 +119,7 @@ export default function MyAccount() {
     return (
         <div className="max-w-4xl mx-auto space-y-6">
             <div className="flex items-center gap-2">
-                <h1 className="page-title">My Account</h1>
+                <h1 className="page-title">{i18n('account.title')}</h1>
                 <HintButton hint={`You can view your profile information, ${t.facility.toLowerCase()} assignments, and recent activities here. You can also change your password from this page.`} />
             </div>
 
@@ -136,7 +138,7 @@ export default function MyAccount() {
                             </div>
                             <div className="flex items-center gap-2 text-sm text-n-muted">
                                 <Shield className="w-4 h-4" />
-                                <span>{user && isAdmin(user) ? 'System Administrator' : getRankDisplayName(user?.rank)}</span>
+                                <span>{user && isAdmin(user) ? i18n(`roles.${user.role}`) : getRankDisplayName(user?.rank)}</span>
                             </div>
                             <div className="flex items-center gap-2 text-sm text-n-muted">
                                 <Briefcase className="w-4 h-4" />
@@ -151,7 +153,7 @@ export default function MyAccount() {
             <div className="card p-6">
                 <h3 className="text-lg font-semibold text-n-text mb-4 flex items-center gap-2">
                     <Building2 className="w-5 h-5" />
-                    Assigned {t.facilities}
+                    {i18n('account.assignedFacilities')}
                 </h3>
                 {profile?.facilityAssignments && profile.facilityAssignments.length > 0 ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -166,7 +168,7 @@ export default function MyAccount() {
                         ))}
                     </div>
                 ) : (
-                    <p className="text-sm text-n-muted">No assigned {t.facility.toLowerCase()}</p>
+                    <p className="text-sm text-n-muted">{isAdmin(user) ? i18n('account.allFacilitiesAccess') : i18n('account.noAssignedFacility')}</p>
                 )}
             </div>
 
@@ -174,7 +176,7 @@ export default function MyAccount() {
             <div className="card p-6">
                 <h3 className="text-lg font-semibold text-n-text mb-4 flex items-center gap-2">
                     <Wrench className="w-5 h-5" />
-                    Assigned {t.parts}
+                    {i18n('account.assignedParts')}
                 </h3>
                 {profile?.partAssignments && profile.partAssignments.length > 0 ? (
                     <div className="flex flex-wrap gap-2">
@@ -185,7 +187,7 @@ export default function MyAccount() {
                         ))}
                     </div>
                 ) : (
-                    <p className="text-sm text-n-muted">No assigned {t.part.toLowerCase()}</p>
+                    <p className="text-sm text-n-muted">{i18n('account.noAssignedPart')}</p>
                 )}
             </div>
 
@@ -194,14 +196,14 @@ export default function MyAccount() {
                 <div className="flex items-center justify-between mb-4">
                     <h3 className="text-lg font-semibold text-n-text flex items-center gap-2">
                         <Lock className="w-5 h-5" />
-                        Password
+                        {i18n('account.password')}
                     </h3>
                     {!showPasswordForm && (
                         <button
                             onClick={() => setShowPasswordForm(true)}
                             className="btn-secondary text-sm"
                         >
-                            Change Password
+                            {i18n('account.changePassword')}
                         </button>
                     )}
                 </div>
@@ -271,7 +273,7 @@ export default function MyAccount() {
             <div className="card p-6">
                 <h3 className="text-lg font-semibold text-n-text mb-4 flex items-center gap-2">
                     <Clock className="w-5 h-5" />
-                    My Recent Activities
+                    {i18n('account.recentActivities')}
                 </h3>
                 {maintenanceLoading ? (
                     <div className="flex justify-center py-8">
@@ -280,7 +282,7 @@ export default function MyAccount() {
                 ) : myRecords.length === 0 ? (
                     <div className="text-center py-6">
                         <Wrench className="w-8 h-8 mx-auto text-n-muted mb-2" />
-                        <p className="text-n-muted text-sm">No maintenance records found.</p>
+                        <p className="text-n-muted text-sm">{i18n('account.noMaintenanceRecords')}</p>
                     </div>
                 ) : (
                     <div className="space-y-4">

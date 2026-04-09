@@ -74,7 +74,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 });
 
 // Create inventory item
-router.post('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateInventoryItemCreate,
+router.post('/', authenticate, authorize(UserRole.ADMIN), validateInventoryItemCreate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -97,7 +97,7 @@ router.post('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateInvento
 );
 
 // Update inventory item
-router.put('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateInventoryItemUpdate,
+router.put('/:id', authenticate, authorize(UserRole.ADMIN), validateInventoryItemUpdate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -135,7 +135,7 @@ router.put('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateInven
 );
 
 // Delete inventory item (admin only)
-router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
+router.delete('/:id', authenticate, authorize(UserRole.ADMIN),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

@@ -66,7 +66,7 @@ interface UserDetailsResponse {
         id: string;
         name: string;
         email: string;
-        role: 'SYSTEM_ADMIN' | 'PERSONNEL';
+        role: 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'VIEWER' | 'REQUESTER';
         status: 'PENDING' | 'APPROVED' | 'REJECTED';
         createdAt: string;
         lastLoginAt: string | null;
@@ -81,8 +81,12 @@ interface UserDetailsResponse {
 }
 
 const roleLabels: Record<string, string> = {
-    SYSTEM_ADMIN: 'Admin',
-    PERSONNEL: 'Personel',
+    SUPER_ADMIN: 'Super Admin',
+    ADMIN: 'Admin',
+    MANAGER: 'Manager',
+    TECHNICIAN: 'Technician',
+    VIEWER: 'Viewer',
+    REQUESTER: 'Requester',
 };
 
 const statusLabels: Record<string, string> = {

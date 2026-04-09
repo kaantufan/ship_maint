@@ -168,7 +168,7 @@ router.delete('/:id', authenticate, async (req: Request, res: Response) => {
         }
 
         // Only uploader or admin can delete
-        if (document.uploadedById !== user.id && user.role !== UserRole.SYSTEM_ADMIN) {
+        if (document.uploadedById !== user.id && user.role !== UserRole.ADMIN) {
             res.status(403).json({ success: false, error: 'Cannot delete this document' });
             return;
         }

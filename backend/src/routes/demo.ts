@@ -7,8 +7,8 @@ import logger from '../config/logger';
 
 const router = Router();
 
-// All demo routes require authentication + SYSTEM_ADMIN role
-router.use(authenticate, authorize(UserRole.SYSTEM_ADMIN));
+// All demo routes require authentication + ADMIN role
+router.use(authenticate, authorize(UserRole.ADMIN));
 
 // ============================================
 // SEED DEMO DATA

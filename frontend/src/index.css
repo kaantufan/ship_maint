@@ -470,9 +470,10 @@ select option {
     /* ── Form Elements ── */
     .input {
         width: 100%;
-        padding: 0.625rem 1rem;
+        padding: 0.75rem 1rem;
         border-radius: 10px;
-        font-size: 0.875rem;
+        font-size: 1rem; /* 16px prevents iOS zoom on focus */
+        min-height: 44px; /* WCAG touch target */
         transition: all 180ms ease-out;
         background-color: rgb(var(--n-panel-alt));
         border: 1px solid var(--n-stroke-soft);

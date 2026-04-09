@@ -387,11 +387,21 @@ export default function WorkOrders() {
                                 key={wo.id}
                                 initial={{ opacity: 0, y: 8 }}
                                 animate={{ opacity: 1, y: 0 }}
-                                className="card p-4 cursor-pointer"
-                                style={overdue ? {
-                                    borderColor: 'rgba(195,138,44,0.25)',
-                                    background: 'rgba(195,138,44,0.03)',
-                                } : {}}
+                                className="card p-4 cursor-pointer border-l-[3px]"
+                                style={{
+                                    borderLeftColor: overdue
+                                        ? '#EF4444'
+                                        : wo.status === 'OPEN' ? '#3B82F6'
+                                        : wo.status === 'IN_PROGRESS' ? '#06B6D4'
+                                        : wo.status === 'COMPLETED' ? '#10B981'
+                                        : wo.status === 'DRAFT' ? '#6B7280'
+                                        : '#9CA3AF',
+                                    ...(overdue ? {
+                                        borderColor: 'rgba(195,138,44,0.25)',
+                                        borderLeftColor: '#EF4444',
+                                        background: 'rgba(195,138,44,0.03)',
+                                    } : {}),
+                                }}
                                 onClick={() => navigate(`/work-orders/${wo.id}`)}
                             >
                                 <div className="flex items-start gap-4">

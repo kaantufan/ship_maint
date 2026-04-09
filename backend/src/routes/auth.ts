@@ -180,7 +180,7 @@ router.post('/login',
 
             // --- Device session management ---
             const deviceInfo = parseUserAgent(userAgent);
-            const maxDevices = user.role === UserRole.SYSTEM_ADMIN ? 5 : 3;
+            const maxDevices = user.role === UserRole.ADMIN ? 5 : 3;
 
             // Check for existing matching device session
             const existingSessions = await prisma.deviceSession.findMany({
@@ -475,7 +475,7 @@ router.get('/branding', async (req: Request, res: Response) => {
 // ============================================
 router.put('/terminology',
     authenticate,
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     body('facility').optional().isString().isLength({ min: 1, max: 50 }),
     body('facilities').optional().isString().isLength({ min: 1, max: 50 }),
     body('system').optional().isString().isLength({ min: 1, max: 50 }),

@@ -16,14 +16,14 @@ import logger from '../config/logger';
 const router = Router();
 
 // List all personnel in company
-// SYSTEM_ADMIN sees all; personnel with canManagePersonnel sees only manageable ranks
+// ADMIN sees all; personnel with canManagePersonnel sees only manageable ranks
 router.get('/', authenticate, canManagePersonnelMiddleware, async (req: Request, res: Response) => {
     try {
         const db = getTenantPrisma(req.user!.companyId);
 
         // Build rank-level filter for non-admin managers
-        const whereClause: any = { role: UserRole.PERSONNEL };
-        if (req.user!.role !== UserRole.SYSTEM_ADMIN && req.user!.rank) {
+        const whereClause: any = { role: UserRole.TECHNICIAN };
+        if (req.user!.role !== UserRole.ADMIN && req.user!.rank) {
             // Show only personnel within manageable rank levels
             whereClause.rank = {
                 level: {
@@ -76,7 +76,7 @@ router.get('/:id', authenticate, canManagePersonnelMiddleware, async (req: Reque
         const user = await db.user.findFirst({
             where: {
                 id: req.params.id,
-                role: UserRole.PERSONNEL
+                role: UserRole.TECHNICIAN
             },
             select: {
                 id: true,
@@ -116,7 +116,7 @@ router.get('/:id', authenticate, canManagePersonnelMiddleware, async (req: Reque
         }
 
         // Hierarchical check: non-admin managers can only view manageable ranks
-        if (req.user!.role !== UserRole.SYSTEM_ADMIN && user.rank) {
+        if (req.user!.role !== UserRole.ADMIN && user.rank) {
             if (!canManageTargetUser(req.user!, user.rank.level)) {
                 res.status(403).json({ success: false, error: 'Cannot manage this personnel rank' });
                 return;
@@ -180,7 +180,7 @@ router.post('/',
                 }
 
                 // Non-admin managers can only assign ranks within their manageable level
-                if (req.user!.role !== UserRole.SYSTEM_ADMIN) {
+                if (req.user!.role !== UserRole.ADMIN) {
                     if (!canManageTargetUser(req.user!, rank.level)) {
                         res.status(403).json({ success: false, error: 'Cannot assign a rank at or above your management level' });
                         return;
@@ -232,7 +232,7 @@ router.post('/',
                             name,
                             username,
                             passwordHash: '', // Empty until verification
-                            role: UserRole.PERSONNEL,
+                            role: UserRole.TECHNICIAN,
                             status: UserStatus.PENDING,
                             rankId: rankId || null,
                             invitedById: req.user!.id,
@@ -250,7 +250,7 @@ router.post('/',
                             email,
                             username,
                             passwordHash: '', // Empty until verification
-                            role: UserRole.PERSONNEL,
+                            role: UserRole.TECHNICIAN,
                             status: UserStatus.PENDING,
                             rankId: rankId || null,
                             companyId: req.user!.companyId,
@@ -343,7 +343,7 @@ router.put('/:id',
             }
 
             // Hierarchical check: non-admin managers can only update manageable ranks
-            if (req.user!.role !== UserRole.SYSTEM_ADMIN && existingUser.rank) {
+            if (req.user!.role !== UserRole.ADMIN && existingUser.rank) {
                 if (!canManageTargetUser(req.user!, existingUser.rank.level)) {
                     res.status(403).json({ success: false, error: 'Cannot manage this personnel rank' });
                     return;
@@ -353,7 +353,7 @@ router.put('/:id',
             const { name, rankId, facilityIds, partIds, isActive } = req.body;
 
             // If changing rank, validate the new rank is within manageable level
-            if (rankId !== undefined && req.user!.role !== UserRole.SYSTEM_ADMIN) {
+            if (rankId !== undefined && req.user!.role !== UserRole.ADMIN) {
                 const newRank = await db.rank.findFirst({ where: { id: rankId } });
                 if (newRank && !canManageTargetUser(req.user!, newRank.level)) {
                     res.status(403).json({ success: false, error: 'Cannot assign a rank at or above your management level' });
@@ -451,8 +451,8 @@ router.delete('/:id', authenticate, canManagePersonnelMiddleware, async (req: Re
             return;
         }
 
-        // DELETE restricted to SYSTEM_ADMIN or Chief rank only
-        const isSystemAdmin = req.user!.role === UserRole.SYSTEM_ADMIN;
+        // DELETE restricted to ADMIN or Chief rank only
+        const isSystemAdmin = req.user!.role === UserRole.ADMIN;
         const isChief = req.user!.rank?.name?.toLowerCase() === 'chief';
         if (!isSystemAdmin && !isChief) {
             res.status(403).json({ success: false, error: 'Only System Admin or Chief can delete personnel' });
@@ -495,7 +495,7 @@ router.post('/:id/reset-password', authenticate, canManagePersonnelMiddleware, a
         }
 
         // Hierarchical check
-        if (req.user!.role !== UserRole.SYSTEM_ADMIN && existingUser.rank) {
+        if (req.user!.role !== UserRole.ADMIN && existingUser.rank) {
             if (!canManageTargetUser(req.user!, existingUser.rank.level)) {
                 res.status(403).json({ success: false, error: 'Cannot manage this personnel rank' });
                 return;
@@ -539,7 +539,7 @@ router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddlewa
         const user = await db.user.findFirst({
             where: {
                 id: req.params.id,
-                role: UserRole.PERSONNEL,
+                role: UserRole.TECHNICIAN,
                 companyId: req.user!.companyId
             },
             include: { rank: { select: { level: true } } }
@@ -551,7 +551,7 @@ router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddlewa
         }
 
         // Hierarchical check
-        if (req.user!.role !== UserRole.SYSTEM_ADMIN && user.rank) {
+        if (req.user!.role !== UserRole.ADMIN && user.rank) {
             if (!canManageTargetUser(req.user!, user.rank.level)) {
                 res.status(403).json({ success: false, error: 'Cannot manage this personnel rank' });
                 return;
@@ -608,7 +608,7 @@ router.patch('/:id/inline', authenticate, canManagePersonnelMiddleware,
             const { field, value } = req.body;
 
             const user = await db.user.findFirst({
-                where: { id, role: UserRole.PERSONNEL, companyId: req.user!.companyId }
+                where: { id, role: UserRole.TECHNICIAN, companyId: req.user!.companyId }
             });
 
             if (!user) {
@@ -657,8 +657,8 @@ router.post('/bulk-delete', authenticate, canManagePersonnelMiddleware,
             const db = getTenantPrisma(req.user!.companyId);
             const { ids } = req.body;
 
-            // Bulk delete restricted to SYSTEM_ADMIN or Chief rank only
-            const isSysAdmin = req.user!.role === UserRole.SYSTEM_ADMIN;
+            // Bulk delete restricted to ADMIN or Chief rank only
+            const isSysAdmin = req.user!.role === UserRole.ADMIN;
             const isChiefRank = req.user!.rank?.name?.toLowerCase() === 'chief';
             if (!isSysAdmin && !isChiefRank) {
                 res.status(403).json({ success: false, error: 'Only System Admin or Chief can delete personnel' });
@@ -730,7 +730,7 @@ router.post('/restore', authenticate, canManagePersonnelMiddleware,
                 where: {
                     id: { in: ids },
                     companyId: req.user!.companyId,
-                    role: UserRole.PERSONNEL
+                    role: UserRole.TECHNICIAN
                 },
                 data: { isActive: true, deletedAt: null }
             });

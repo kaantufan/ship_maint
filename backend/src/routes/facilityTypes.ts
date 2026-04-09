@@ -24,7 +24,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 });
 
 // Create facility type (admin only)
-router.post('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateFacilityTypeCreate,
+router.post('/', authenticate, authorize(UserRole.ADMIN), validateFacilityTypeCreate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -49,7 +49,7 @@ router.post('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateFacilit
 );
 
 // Update facility type (admin only)
-router.put('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateFacilityTypeUpdate,
+router.put('/:id', authenticate, authorize(UserRole.ADMIN), validateFacilityTypeUpdate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -83,7 +83,7 @@ router.put('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateFacil
 );
 
 // Delete facility type (admin only)
-router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
+router.delete('/:id', authenticate, authorize(UserRole.ADMIN),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

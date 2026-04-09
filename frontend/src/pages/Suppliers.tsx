@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { suppliersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin } from '../store/authStore';
+import { useTranslation } from 'react-i18next';
 import {
     Truck,
     Plus,
@@ -31,6 +32,7 @@ interface SupplierForm {
 export default function Suppliers() {
     const user = useAuthStore((state) => state.user);
     const t = useTerminology();
+    const { t: i18n } = useTranslation();
     const queryClient = useQueryClient();
     const canManage = isAdmin(user);
 
@@ -49,30 +51,30 @@ export default function Suppliers() {
         mutationFn: (data: SupplierForm) => suppliersAPI.create(data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.suppliers.all() });
-            toast.success('Supplier added');
+            toast.success(i18n('suppliers.create'));
             closeModal();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not add')
+        onError: (error: any) => toast.error(error.response?.data?.error || i18n('errors.generic'))
     });
 
     const updateMutation = useMutation({
         mutationFn: ({ id, data }: { id: string; data: any }) => suppliersAPI.update(id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.suppliers.all() });
-            toast.success('Updated');
+            toast.success(i18n('common.update'));
             closeModal();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not update')
+        onError: (error: any) => toast.error(error.response?.data?.error || i18n('errors.generic'))
     });
 
     const deleteMutation = useMutation({
         mutationFn: (id: string) => suppliersAPI.delete(id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.suppliers.all() });
-            toast.success('Deleted');
+            toast.success(i18n('common.delete'));
             setDeleteId(null);
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not delete')
+        onError: (error: any) => toast.error(error.response?.data?.error || i18n('errors.generic'))
     });
 
     const openModal = (supplier?: any) => {
@@ -121,15 +123,15 @@ export default function Suppliers() {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-2">
-                        <h1 className="page-title">Suppliers</h1>
+                        <h1 className="page-title">{i18n('suppliers.title')}</h1>
                         <HintButton hint={`Manage your spare ${t.part.toLowerCase()} and material suppliers here. You can associate supplier information with inventory items by saving their details.`} />
                     </div>
-                    <p className="page-subtitle">{suppliers.length} suppliers registered</p>
+                    <p className="page-subtitle">{i18n('suppliers.registered', { count: suppliers.length })}</p>
                 </div>
                 {canManage && (
                     <button className="btn-primary" onClick={() => openModal()}>
                         <Plus className="w-5 h-5 mr-2" />
-                        New Supplier
+                        {i18n('suppliers.create')}
                     </button>
                 )}
             </div>
@@ -146,12 +148,12 @@ export default function Suppliers() {
                     <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
                         <Truck size={32} className="text-n-muted" />
                     </div>
-                    <p className="text-base font-semibold text-n-text">No suppliers added yet</p>
-                    <p className="text-sm text-n-muted mt-1 mb-6">Start by adding a new supplier</p>
+                    <p className="text-base font-semibold text-n-text">{i18n('suppliers.noSuppliers')}</p>
+                    <p className="text-sm text-n-muted mt-1 mb-6">{i18n('suppliers.noSuppliersDesc')}</p>
                     {canManage && (
                         <button className="btn-primary mt-4" onClick={() => openModal()}>
                             <Plus className="w-4 h-4 mr-2" />
-                            Add First Supplier
+                            {i18n('suppliers.create')}
                         </button>
                     )}
                 </div>
@@ -203,36 +205,36 @@ export default function Suppliers() {
             )}
 
             {/* Add/Edit Modal */}
-            <Modal isOpen={isModalOpen} onClose={closeModal} title={editingSupplier ? 'Edit Supplier' : 'New Supplier'}>
+            <Modal isOpen={isModalOpen} onClose={closeModal} title={editingSupplier ? i18n('suppliers.editSupplier') : i18n('suppliers.newSupplier')}>
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">Supplier Name *</label>
-                        <input {...register('name', { required: 'Name is required' })} className="input" placeholder="ABC Supply" />
+                        <label className="label">{i18n('common.name')} *</label>
+                        <input {...register('name', { required: i18n('common.nameRequired') || 'Name is required' })} className="input" placeholder="ABC Supply" />
                         {errors.name && <p className="text-sm text-n-crit mt-1">{errors.name.message}</p>}
                     </div>
                     <div>
-                        <label className="label">Contact Person</label>
+                        <label className="label">{i18n('suppliers.contactPerson')}</label>
                         <input {...register('contactInfo')} className="input" placeholder="Ali Veli" />
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="label">E-posta</label>
+                            <label className="label">{i18n('common.email')}</label>
                             <input type="email" {...register('email')} className="input" placeholder="info@firma.com" />
                         </div>
                         <div>
-                            <label className="label">Telefon</label>
+                            <label className="label">{i18n('suppliers.phone')}</label>
                             <input {...register('phone')} className="input" placeholder="+90 555 123 4567" />
                         </div>
                     </div>
                     <div>
-                        <label className="label">Adres</label>
+                        <label className="label">{i18n('suppliers.address')}</label>
                         <textarea {...register('address')} className="input" rows={2} placeholder="Istanbul, Turkey" />
                     </div>
                     <div className="flex justify-end gap-3 pt-4">
-                        <button type="button" onClick={closeModal} className="btn-secondary">Cancel</button>
+                        <button type="button" onClick={closeModal} className="btn-secondary">{i18n('common.cancel')}</button>
                         <button type="submit" className="btn-primary" disabled={createMutation.isPending || updateMutation.isPending}>
                             {(createMutation.isPending || updateMutation.isPending) && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-                            {editingSupplier ? 'Update' : 'Add'}
+                            {editingSupplier ? i18n('common.update') : i18n('common.add')}
                         </button>
                     </div>
                 </form>
@@ -243,9 +245,9 @@ export default function Suppliers() {
                 isOpen={!!deleteId}
                 onClose={() => setDeleteId(null)}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title="Delete Supplier"
-                message="Are you sure you want to delete this supplier?"
-                confirmText="Delete"
+                title={i18n('suppliers.deleteSupplier')}
+                message={i18n('suppliers.deleteConfirm')}
+                confirmText={i18n('common.delete')}
                 isDestructive
             />
         </div>

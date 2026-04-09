@@ -1,6 +1,6 @@
 /**
  * ApiIntegrationsSettings — API Keys & Webhooks management panel.
- * Only visible to SYSTEM_ADMIN users on enterprise/pro plans.
+ * Only visible to ADMIN / SUPER_ADMIN users on enterprise/pro plans.
  */
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';

@@ -7,11 +7,11 @@ import { validateRankLevelCascade, validatePermissionCascade } from '../utils/pe
 
 const router = Router();
 
-// Middleware: SYSTEM_ADMIN or rank with canCreateRanks
+// Middleware: ADMIN or rank with canCreateRanks
 const canManageRanksMiddleware = (req: any, res: any, next: any): void => {
     if (!req.user) { res.status(401).json({ success: false, error: 'Not authenticated' }); return; }
-    if (req.user.role === UserRole.SYSTEM_ADMIN) { next(); return; }
-    if (req.user.role === UserRole.PERSONNEL && req.user.rank?.canCreateRanks) { next(); return; }
+    if (req.user.role === UserRole.ADMIN) { next(); return; }
+    if (req.user.role === UserRole.TECHNICIAN && req.user.rank?.canCreateRanks) { next(); return; }
     res.status(403).json({ success: false, error: 'Insufficient permissions' });
 };
 
@@ -45,7 +45,7 @@ router.post('/', authenticate, canManageRanksMiddleware, validateRankCreate,
             const { name, level, canApprove, permissions, department } = req.body;
 
             // Non-admin: validate cascade rules
-            if (req.user!.role !== UserRole.SYSTEM_ADMIN && req.user!.rank) {
+            if (req.user!.role !== UserRole.ADMIN && req.user!.rank) {
                 // New rank level must be below the creator's level
                 if (!validateRankLevelCascade(req.user!.rank.level, req.user!.rank.maxManageableLevel, level || 0)) {
                     res.status(403).json({ success: false, error: 'Cannot create a rank at or above your level' });
@@ -64,7 +64,7 @@ router.post('/', authenticate, canManageRanksMiddleware, validateRankCreate,
                 }
                 // Non-admin cannot grant canApprove
                 if (canApprove === true) {
-                    res.status(403).json({ success: false, error: 'Only SYSTEM_ADMIN can grant approval rights' });
+                    res.status(403).json({ success: false, error: 'Only ADMIN can grant approval rights' });
                     return;
                 }
             }
@@ -112,7 +112,7 @@ router.put('/:id', authenticate, canManageRanksMiddleware, validateRankUpdate,
             const { name, level, canApprove, permissions } = req.body;
 
             // Non-admin: validate cascade rules on the target rank
-            if (req.user!.role !== UserRole.SYSTEM_ADMIN && req.user!.rank) {
+            if (req.user!.role !== UserRole.ADMIN && req.user!.rank) {
                 // Can only update ranks below their level
                 if (!validateRankLevelCascade(req.user!.rank.level, req.user!.rank.maxManageableLevel, existing.level)) {
                     res.status(403).json({ success: false, error: 'Cannot modify a rank at or above your level' });
@@ -133,7 +133,7 @@ router.put('/:id', authenticate, canManageRanksMiddleware, validateRankUpdate,
                     }
                 }
                 if (canApprove === true) {
-                    res.status(403).json({ success: false, error: 'Only SYSTEM_ADMIN can grant approval rights' });
+                    res.status(403).json({ success: false, error: 'Only ADMIN can grant approval rights' });
                     return;
                 }
             }
@@ -159,7 +159,7 @@ router.put('/:id', authenticate, canManageRanksMiddleware, validateRankUpdate,
 );
 
 // Delete rank (admin only — personnel cannot delete ranks)
-router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
+router.delete('/:id', authenticate, authorize(UserRole.ADMIN),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

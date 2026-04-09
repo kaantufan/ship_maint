@@ -25,7 +25,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         }
 
         // Personnel only see assigned parts
-        if (user.role === UserRole.PERSONNEL) {
+        if (user.role === UserRole.TECHNICIAN) {
             whereClause.assignments = {
                 some: { userId: user.id }
             };
@@ -146,7 +146,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 // Create part (admin only, verify system belongs to company)
 router.post('/',
     authenticate,
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     validatePartCreate,
     async (req: Request, res: Response) => {
         try {
@@ -217,7 +217,7 @@ router.post('/',
 // Update part (admin only, company-scoped)
 router.put('/:id',
     authenticate,
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     validatePartUpdate,
     async (req: Request, res: Response) => {
         try {
@@ -265,7 +265,7 @@ router.put('/:id',
 // Delete part (admin only, company-scoped)
 router.delete('/:id',
     authenticate,
-    authorize(UserRole.SYSTEM_ADMIN),
+    authorize(UserRole.ADMIN),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

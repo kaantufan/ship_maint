@@ -4,7 +4,7 @@
  * Public:
  *   GET  /api/branding/public?subdomain=xxx  — Branding data for login page (no auth required)
  * 
- * Authenticated (SYSTEM_ADMIN):
+ * Authenticated (ADMIN):
  *   GET  /api/branding           — Get branding settings for own company
  *   PUT  /api/branding           — Update branding settings
  *   POST /api/branding/logo      — Logo upload
@@ -217,9 +217,9 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
 /**
  * PUT /branding
- * SYSTEM_ADMIN only — update branding settings (colors, title, support info).
+ * ADMIN only — update branding settings (colors, title, support info).
  */
-router.put('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: Request, res: Response) => {
+router.put('/', authenticate, authorize(UserRole.ADMIN), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const { primaryColor, secondaryColor, accentColor, appTitle, supportEmail, supportUrl } = req.body;
@@ -282,9 +282,9 @@ router.put('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: Requ
 
 /**
  * POST /branding/logo
- * SYSTEM_ADMIN only — upload company logo.
+ * ADMIN only — upload company logo.
  */
-router.post('/logo', brandingUploadLimiter, authenticate, authorize(UserRole.SYSTEM_ADMIN), upload.single('file'), async (req: Request, res: Response) => {
+router.post('/logo', brandingUploadLimiter, authenticate, authorize(UserRole.ADMIN), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const file = req.file;
@@ -317,9 +317,9 @@ router.post('/logo', brandingUploadLimiter, authenticate, authorize(UserRole.SYS
 
 /**
  * POST /branding/favicon
- * SYSTEM_ADMIN only — upload favicon.
+ * ADMIN only — upload favicon.
  */
-router.post('/favicon', brandingUploadLimiter, authenticate, authorize(UserRole.SYSTEM_ADMIN), upload.single('file'), async (req: Request, res: Response) => {
+router.post('/favicon', brandingUploadLimiter, authenticate, authorize(UserRole.ADMIN), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const file = req.file;
@@ -349,9 +349,9 @@ router.post('/favicon', brandingUploadLimiter, authenticate, authorize(UserRole.
 
 /**
  * POST /branding/login-bg
- * SYSTEM_ADMIN only — upload login background image.
+ * ADMIN only — upload login background image.
  */
-router.post('/login-bg', brandingUploadLimiter, authenticate, authorize(UserRole.SYSTEM_ADMIN), upload.single('file'), async (req: Request, res: Response) => {
+router.post('/login-bg', brandingUploadLimiter, authenticate, authorize(UserRole.ADMIN), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const file = req.file;
@@ -381,9 +381,9 @@ router.post('/login-bg', brandingUploadLimiter, authenticate, authorize(UserRole
 
 /**
  * DELETE /branding/logo
- * SYSTEM_ADMIN only — remove logo, revert to default.
+ * ADMIN only — remove logo, revert to default.
  */
-router.delete('/logo', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: Request, res: Response) => {
+router.delete('/logo', authenticate, authorize(UserRole.ADMIN), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const existing = await prisma.company.findUnique({ where: { id: user.companyId }, select: { logoUrl: true } });
@@ -400,9 +400,9 @@ router.delete('/logo', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (re
 
 /**
  * PUT /branding/reset
- * SYSTEM_ADMIN only — reset all branding to defaults.
+ * ADMIN only — reset all branding to defaults.
  */
-router.put('/reset', authenticate, authorize(UserRole.SYSTEM_ADMIN), async (req: Request, res: Response) => {
+router.put('/reset', authenticate, authorize(UserRole.ADMIN), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
 

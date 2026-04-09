@@ -30,6 +30,16 @@ import apiKeyRoutes from './apiKeys';
 import webhookRoutes from './webhooks';
 import deviceRoutes from './devices';
 import feedbackRoutes from './feedback';
+import checklistRoutes from './checklists';
+import slaRoutes from './sla';
+import pmThresholdRoutes from './pmThresholds';
+import integrationRoutes from './integrations';
+import notificationPrefRoutes from './notificationPreferences';
+import notificationStreamRoutes from './notificationStream';
+import aiRoutes from './ai';
+import predictionRoutes from './predictions';
+import reportRoutes from './reports';
+import externalApiRoutes from './externalApi';
 import { authenticateAdmin } from '../middleware';
 import { prisma } from '../config/database';
 import rateLimit from 'express-rate-limit';
@@ -143,6 +153,7 @@ v1.use('/ranks', rankRoutes);
 v1.use('/inventory', inventoryRoutes);
 v1.use('/suppliers', supplierRoutes);
 v1.use('/notifications', notificationRoutes);
+v1.use('/notifications', notificationStreamRoutes);
 v1.use('/work-orders', workOrderRoutes);
 v1.use('/parts', runningHoursRoutes); // Running hours sub-routes under /parts/:partId/running-hours
 v1.use('/parts', bomRoutes); // BOM sub-routes under /parts/:partId/bom
@@ -153,7 +164,18 @@ v1.use('/api-keys', apiKeyRoutes);
 v1.use('/webhooks', webhookRoutes);
 v1.use('/devices', deviceRoutes);
 v1.use('/feedback', feedbackRoutes);
+v1.use('/checklists', checklistRoutes);
+v1.use('/sla', slaRoutes);
+v1.use('/pm-thresholds', pmThresholdRoutes);
+v1.use('/integrations', integrationRoutes);
+v1.use('/notification-preferences', notificationPrefRoutes);
+v1.use('/ai', aiRoutes);
+v1.use('/predictions', predictionRoutes);
+v1.use('/reports', reportRoutes);
 v1.use('/demo', demoRoutes);
+
+// External API (API key auth, separate from user auth)
+router.use('/external', externalApiRoutes);
 
 // Mount v1 at /v1 prefix
 router.use('/v1', v1);

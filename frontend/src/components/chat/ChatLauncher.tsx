@@ -1,0 +1,60 @@
+import { useState } from 'react';
+import { MessageCircle, X } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+import ChatPanel from './ChatPanel';
+
+type ChatbotType = 'HELP' | 'MANUAL' | 'MAINTENANCE';
+
+export default function ChatLauncher() {
+  const [isOpen, setIsOpen] = useState(false);
+  const [chatbotType, setChatbotType] = useState<ChatbotType>('HELP');
+  const [hasInteracted, setHasInteracted] = useState(false);
+
+  const handleToggle = () => {
+    setIsOpen((v) => !v);
+    if (!hasInteracted) setHasInteracted(true);
+  };
+
+  return (
+    <>
+      {/* Chat Panel */}
+      <ChatPanel
+        isOpen={isOpen}
+        onClose={() => setIsOpen(false)}
+        chatbotType={chatbotType}
+        onChangeChatbotType={setChatbotType}
+        showTypeSelector
+      />
+
+      {/* Floating Action Button */}
+      <AnimatePresence mode="wait">
+        <motion.button
+          key={isOpen ? 'close' : 'open'}
+          initial={{ scale: 0.8, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          exit={{ scale: 0.8, opacity: 0 }}
+          transition={{ duration: 0.15 }}
+          type="button"
+          onClick={handleToggle}
+          className="fixed z-50 bottom-20 sm:bottom-6 right-4 sm:right-6
+            w-12 h-12 sm:w-14 sm:h-14 rounded-full
+            btn-accent shadow-lg shadow-n-accent/25
+            flex items-center justify-center
+            hover:scale-105 active:scale-95 transition-transform"
+          aria-label={isOpen ? 'Close chat' : 'Open chat'}
+        >
+          {isOpen ? (
+            <X className="w-5 h-5 sm:w-6 sm:h-6" />
+          ) : (
+            <MessageCircle className="w-5 h-5 sm:w-6 sm:h-6" />
+          )}
+
+          {/* Unread indicator — shown when panel is closed and user has interacted */}
+          {!isOpen && hasInteracted && (
+            <span className="absolute -top-0.5 -right-0.5 w-3 h-3 bg-red-500 rounded-full border-2 border-n-panel" />
+          )}
+        </motion.button>
+      </AnimatePresence>
+    </>
+  );
+}

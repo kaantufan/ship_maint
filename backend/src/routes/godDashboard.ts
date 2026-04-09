@@ -502,7 +502,7 @@ router.get('/personnel',
     query('search').optional().isString(),
     query('companyId').optional().isUUID(),
     query('status').optional().isIn(['PENDING', 'APPROVED', 'REJECTED']),
-    query('role').optional().isIn(['SYSTEM_ADMIN', 'PERSONNEL']),
+    query('role').optional().isIn(['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER']),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -767,7 +767,7 @@ router.get('/facilities',
 router.put('/users/:id',
     param('id').isUUID(),
     body('name').optional().isString().isLength({ min: 2, max: 100 }),
-    body('role').optional().isIn(['SYSTEM_ADMIN', 'PERSONNEL']),
+    body('role').optional().isIn(['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER']),
     body('isActive').optional().isBoolean(),
     async (req: Request, res: Response) => {
         try {

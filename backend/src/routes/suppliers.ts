@@ -47,7 +47,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 });
 
 // Create supplier (admin only)
-router.post('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateSupplierCreate,
+router.post('/', authenticate, authorize(UserRole.ADMIN), validateSupplierCreate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -73,7 +73,7 @@ router.post('/', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateSupplie
 );
 
 // Update supplier (admin only)
-router.put('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateSupplierUpdate,
+router.put('/:id', authenticate, authorize(UserRole.ADMIN), validateSupplierUpdate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -107,7 +107,7 @@ router.put('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN), validateSuppl
 );
 
 // Delete supplier (admin only)
-router.delete('/:id', authenticate, authorize(UserRole.SYSTEM_ADMIN),
+router.delete('/:id', authenticate, authorize(UserRole.ADMIN),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

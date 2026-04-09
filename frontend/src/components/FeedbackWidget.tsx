@@ -51,7 +51,7 @@ export default function FeedbackWidget() {
             {/* Floating trigger button */}
             <motion.button
                 onClick={() => setIsOpen(true)}
-                className="fixed bottom-20 right-4 md:bottom-6 md:right-6 z-40 w-12 h-12 rounded-full flex items-center justify-center shadow-lg transition-shadow hover:shadow-xl"
+                className="fixed bottom-36 right-4 md:bottom-20 md:right-6 z-40 w-12 h-12 rounded-full flex items-center justify-center shadow-lg transition-shadow hover:shadow-xl"
                 style={{
                     background: 'rgb(var(--n-accent))',
                     boxShadow: '0 4px 20px rgb(var(--n-accent) / 0.35)',

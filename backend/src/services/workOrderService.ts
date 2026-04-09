@@ -580,10 +580,10 @@ export async function getTechnicianSuggestions(
     const ninetyDaysAgo = new Date();
     ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
 
-    // Get all active PERSONNEL users
+    // Get all active TECHNICIAN users
     const personnel = await db.user.findMany({
         where: {
-            role: 'PERSONNEL',
+            role: 'TECHNICIAN',
             isActive: true,
             deletedAt: null
         },

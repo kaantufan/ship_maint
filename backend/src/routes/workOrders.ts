@@ -89,7 +89,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         }
 
         // Personnel only see work orders assigned to them or in their facilities
-        if (user.role === UserRole.PERSONNEL) {
+        if (user.role === UserRole.TECHNICIAN) {
             const personnelFilter = [
                 { assignedToId: user.id },
                 { facility: { assignments: { some: { userId: user.id } } } }
@@ -417,7 +417,7 @@ router.patch('/:id/waiting-reason',
             }
 
             const isAssignee = workOrder.assignedToId === user.id;
-            const isAdmin = user.role === UserRole.SYSTEM_ADMIN;
+            const isAdmin = user.role === UserRole.ADMIN;
             if (!isAssignee && !isAdmin) {
                 res.status(403).json({ success: false, error: 'Only assignee or admin can set waiting reason' });
                 return;

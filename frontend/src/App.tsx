@@ -26,11 +26,14 @@ const WorkOrders = lazy(() => import('./pages/WorkOrders'));
 const WorkOrderDetail = lazy(() => import('./pages/WorkOrderDetail'));
 const FleetDashboard = lazy(() => import('./pages/FleetDashboard'));
 const Onboarding = lazy(() => import('./pages/Onboarding'));
+const MyFacilities = lazy(() => import('./pages/MyFacilities'));
+const FacilitySetup = lazy(() => import('./pages/FacilitySetup'));
 const Pricing = lazy(() => import('./pages/Pricing'));
 const EmailVerification = lazy(() => import('./pages/EmailVerification'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const DeviceManagement = lazy(() => import('./pages/DeviceManagement'));
+const Reports = lazy(() => import('./pages/Reports'));
 
 // Admin Pages (lazy)
 const AdminLogin = lazy(() => import('./pages/admin/AdminLogin'));
@@ -83,7 +86,7 @@ function AdminRoute({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
 }
 
-// Personnel Manager Route — SYSTEM_ADMIN or rank with canManagePersonnel
+// Personnel Manager Route — ADMIN / SUPER_ADMIN or rank with canManagePersonnel
 function PersonnelManagerRoute({ children }: { children: React.ReactNode }) {
     const user = useAuthStore((state) => state.user);
 
@@ -130,7 +133,10 @@ function AnimatedRoutes() {
                     <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
                     <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
                     <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
+                    <Route path="my-facilities" element={<AnimatedPage><MyFacilities /></AnimatedPage>} />
+                    <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
                     <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
+                    <Route path="reports" element={<AnimatedPage><Reports /></AnimatedPage>} />
                     <Route path="pricing" element={<AnimatedPage><Pricing /></AnimatedPage>} />
                 </Route>
 
