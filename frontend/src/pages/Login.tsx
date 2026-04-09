@@ -246,10 +246,7 @@ export default function Login() {
                         </form>
 
                         <p className="text-xs text-center text-n-muted mt-5">
-                            {t('auth.noAccount')}{' '}
-                            <Link to="/register" className="text-n-accent-light hover:text-n-accent font-medium transition-colors duration-200 ease-maritime">
-                                {t('auth.tryFree')}
-                            </Link>
+                            Contact your administrator for access
                         </p>
 
                         {/* Demo credentials removed for security — use seed data only */}

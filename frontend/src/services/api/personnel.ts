@@ -24,7 +24,13 @@ export const personnelAPI = {
     resetPassword: async (id: string) => {
         const { data } = await api.post(`/personnel/${id}/reset-password`);
         return data;
-    }
+    },
+    resendConfirmation: (id: string) => api.post(`/personnel/${id}/resend-confirmation`),
+    inlineUpdate: (id: string, field: string, value: string) =>
+        api.patch(`/personnel/${id}/inline`, { field, value }),
+    bulkDelete: (ids: string[]) =>
+        api.post('/personnel/bulk-delete', { ids }),
+    restore: (ids: string[]) => api.post('/personnel/restore', { ids }),
 };
 
 export const ranksAPI = {

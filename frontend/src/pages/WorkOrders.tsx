@@ -87,7 +87,8 @@ export default function WorkOrders() {
     const [form, setForm] = useState({
         title: '', description: '', type: 'PLANNED', priority: 'MEDIUM',
         scheduledDate: '', dueDate: '', estimatedHours: '',
-        facilityId: '', systemId: '', partId: '', assignedToId: '',
+        facilityId: (user as any)?.primaryFacilityId || localStorage.getItem('preferredFacility') || '',
+        systemId: '', partId: '', assignedToId: '',
         notes: '', checklist: [] as string[]
     });
     const [systems, setSystems] = useState<any[]>([]);
@@ -226,7 +227,8 @@ export default function WorkOrders() {
             setForm({
                 title: '', description: '', type: 'PLANNED', priority: 'MEDIUM',
                 scheduledDate: '', dueDate: '', estimatedHours: '',
-                facilityId: '', systemId: '', partId: '', assignedToId: '',
+                facilityId: (user as any)?.primaryFacilityId || localStorage.getItem('preferredFacility') || '',
+                systemId: '', partId: '', assignedToId: '',
                 notes: '', checklist: []
             });
             setRepeatAlert(null);
@@ -287,6 +289,7 @@ export default function WorkOrders() {
                                 color: '#5BADF7',
                             } : { color: 'rgb(var(--n-muted))' }}
                             title="List view"
+                            aria-label={i18t('workOrders.listView')}
                         >
                             <LayoutList size={17} />
                         </button>
@@ -298,6 +301,7 @@ export default function WorkOrders() {
                                 color: '#5BADF7',
                             } : { color: 'rgb(var(--n-muted))' }}
                             title="Kanban view"
+                            aria-label={i18t('workOrders.kanbanView')}
                         >
                             <Kanban size={17} />
                         </button>
@@ -694,6 +698,7 @@ export default function WorkOrders() {
                                     <button
                                         onClick={() => setForm({ ...form, checklist: form.checklist.filter((_, i) => i !== idx) })}
                                         className="text-n-crit/60 hover:text-n-crit text-xs transition-colors duration-200 ease-maritime"
+                                        aria-label={i18t('common.delete')}
                                     >
                                         <XCircle size={14} />
                                     </button>
@@ -721,6 +726,7 @@ export default function WorkOrders() {
                                         }
                                     }}
                                     className="btn-secondary px-3"
+                                    aria-label={i18t('common.add')}
                                 >
                                     <Plus size={16} />
                                 </button>

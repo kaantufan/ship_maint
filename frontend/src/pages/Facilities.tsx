@@ -5,6 +5,7 @@ import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
+import { useTranslation } from 'react-i18next';
 import {
     Building2,
     Plus,
@@ -58,6 +59,7 @@ interface FacilityForm {
 export default function Facilities() {
     const user = useAuthStore((state) => state.user);
     const t = useTerminology();
+    const { t: i18t } = useTranslation();
     const queryClient = useQueryClient();
     const canManage = isAdmin(user);
 
@@ -274,6 +276,7 @@ export default function Facilities() {
                                                     style={{ background: 'transparent' }}
                                                     onMouseEnter={e => (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'}
                                                     onMouseLeave={e => (e.currentTarget as HTMLButtonElement).style.background = 'transparent'}
+                                                    aria-label={i18t('common.edit')}
                                                 >
                                                     <Edit className="w-3.5 h-3.5" />
                                                 </button>
@@ -283,6 +286,7 @@ export default function Facilities() {
                                                     style={{ background: 'transparent' }}
                                                     onMouseEnter={e => (e.currentTarget as HTMLButtonElement).style.background = 'rgba(158,61,61,0.1)'}
                                                     onMouseLeave={e => (e.currentTarget as HTMLButtonElement).style.background = 'transparent'}
+                                                    aria-label={i18t('common.delete')}
                                                 >
                                                     <Trash2 className="w-3.5 h-3.5" />
                                                 </button>

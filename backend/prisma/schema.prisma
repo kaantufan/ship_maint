@@ -158,6 +158,12 @@ enum UserRole {
   PERSONNEL       // Personel — atanmış yetkiler dahilinde
 }
 
+enum UserStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 // Departman enum
 enum Department {
   TECHNICAL     // Teknik birim
@@ -302,6 +308,7 @@ model User {
   passwordHash String
   name         String
   role         UserRole  @default(PERSONNEL)
+  status       UserStatus @default(PENDING)
   isActive     Boolean   @default(true)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
@@ -311,6 +318,11 @@ model User {
 
   rankId String?
   rank   Rank?   @relation(fields: [rankId], references: [id])
+
+  // Self-referential relation for user invitations
+  invitedById String?
+  invitedBy   User?   @relation("InvitedBy", fields: [invitedById], references: [id])
+  invitations User[]  @relation("InvitedBy")
 
   // 2FA
   twoFactorSecret  String?

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { motion } from 'framer-motion';
 import { personnelAPI, ranksAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import {
@@ -13,16 +14,23 @@ import {
     Shield,
     Building2,
     Check,
+    Clock,
+    Mail,
+    CheckSquare,
+    Square,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import HintButton from '../components/HintButton';
 import SearchInput from '../components/SearchInput';
 import { useTerminology } from '../hooks/useTerminology';
+import { useUndoToast } from '../hooks/useUndoToast';
 import Modal from '../components/Modal';
 import CredentialsModal from '../components/CredentialsModal';
 import ConfirmDialog from '../components/ConfirmDialog';
+import InlineEdit from '../components/InlineEdit';
 import { useForm } from 'react-hook-form';
 import { cn } from '../lib/utils';
+import { useSelectionStore } from '../store/selectionStore';
 
 interface PersonnelForm {
     name: string;
@@ -35,14 +43,20 @@ export default function Personnel() {
     const t = useTerminology();
     const { t: i18t } = useTranslation();
     const queryClient = useQueryClient();
+    const { showUndo } = useUndoToast();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editing, setEditing] = useState<any>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [search, setSearch] = useState('');
     const [selectedFacilities, setSelectedFacilities] = useState<string[]>([]);
+    const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
     const [createdCredentials, setCreatedCredentials] = useState<{
         name: string; username: string; password: string; email: string;
     } | null>(null);
+
+    const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+
+    const selection = useSelectionStore();
 
     const { register, handleSubmit, reset, setValue, watch } = useForm<PersonnelForm>();
     const selectedRankId = watch('rankId');
@@ -121,6 +135,48 @@ export default function Personnel() {
         onError: (error: any) => toast.error(error.response?.data?.error || 'Could not reset password')
     });
 
+    const bulkDeleteMutation = useMutation({
+        mutationFn: (ids: string[]) => personnelAPI.bulkDelete(ids),
+        onSuccess: (_, ids) => {
+            queryClient.invalidateQueries({ queryKey: queryKeys.personnel.all() });
+            toast.success(i18t('undo.itemsDeleted', { count: ids.length }));
+            selection.clearSelection();
+            setPendingDeleteIds([]);
+        },
+        onError: (error: any) => {
+            toast.error(error.response?.data?.error || i18t('bulkActions.deleteFailed'));
+            setPendingDeleteIds([]);
+        }
+    });
+
+    const resendConfirmationMutation = useMutation({
+        mutationFn: (id: string) => personnelAPI.resendConfirmation(id),
+        onSuccess: () => toast.success('Confirmation email resent'),
+        onError: (error: any) => toast.error(error.response?.data?.error || 'Failed')
+    });
+
+    const handleBulkDelete = () => {
+        if (selection.selectedIds.length === 0) return;
+
+        const idsToDelete = [...selection.selectedIds];
+        setPendingDeleteIds(idsToDelete);
+        setBulkDeleteOpen(false);
+
+        showUndo({
+            message: i18t('undo.willBeDeleted', { count: idsToDelete.length }),
+            duration: 5000,
+            onUndo: async () => {
+                // Restore from pending state
+                setPendingDeleteIds([]);
+                toast.success(i18t('undo.deleteCancelled'));
+            },
+            onConfirm: async () => {
+                // Actually delete
+                bulkDeleteMutation.mutate(idsToDelete);
+            }
+        });
+    };
+
     const openModal = (person?: any) => {
         if (person) {
             setEditing(person);
@@ -191,6 +247,19 @@ export default function Personnel() {
                     </div>
                     <p className="page-subtitle">{i18t('personnel.subtitle')}</p>
                 </div>
+                <button
+                    onClick={() => selection.setSelectionMode(!selection.isSelectionMode)}
+                    className={cn(
+                        'btn-outline text-sm flex items-center gap-2',
+                        selection.isSelectionMode && 'bg-n-accent/10 border-n-accent/30'
+                    )}
+                >
+                    {selection.isSelectionMode ? (
+                        <><CheckSquare size={16} /> {i18t('bulkActions.exitSelection')}</>
+                    ) : (
+                        <><Square size={16} /> {i18t('bulkActions.selectMultiple')}</>
+                    )}
+                </button>
                 <button className="btn-primary" onClick={() => openModal()}>
                     <Plus size={16} className="mr-2" /> {i18t('personnel.create')}
                 </button>
@@ -198,6 +267,11 @@ export default function Personnel() {
 
             {/* Search */}
             <SearchInput value={search} onChange={setSearch} placeholder={i18t('personnel.searchPlaceholder')} />
+
+            {/* Hint */}
+            <p className="text-xs text-n-muted">
+                💡 Tip: Double-click any name or email to edit inline
+            </p>
 
             {/* List */}
             {isLoading ? (
@@ -215,29 +289,76 @@ export default function Personnel() {
                     <p className="text-sm text-n-muted mt-1">{i18t('personnel.startAdding')}</p>
                 </div>
             ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
-                    {personnel.map((person: any) => (
-                        <div key={person.id} className="card group hover:shadow-panel-hover transition-all duration-200 ease-maritime">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
+                {personnel.map((person: any) => {
+                    const isPendingDelete = pendingDeleteIds.includes(person.id);
+                    const cardClasses = cn(
+                        "card group hover:shadow-panel-hover transition-all duration-200 ease-maritime relative",
+                        isPendingDelete && "opacity-50 grayscale"
+                    );
+                    return (
+                        <div key={person.id} className={cardClasses}>
+                            {isPendingDelete && (
+                                <div className="absolute inset-0 flex items-center justify-center z-10">
+                                    <span className="text-xs text-n-crit bg-n-crit/20 px-2 py-1 rounded font-medium">
+                                        {i18t('undo.deleting')}
+                                    </span>
+                                </div>
+                            )}
                             <div className="flex items-start justify-between">
                                 <div className="flex items-center gap-3">
+                                    {selection.isSelectionMode && (
+                                        <button
+                                            onClick={() => !isPendingDelete && selection.toggleSelection(person.id)}
+                                            disabled={isPendingDelete}
+                                            className={cn(
+                                                'p-1 rounded-md transition-colors',
+                                                selection.isSelected(person.id)
+                                                    ? 'bg-n-accent text-n-accent-contrast'
+                                                    : 'bg-n-panel-alt text-n-muted hover:text-n-text',
+                                                isPendingDelete && 'opacity-50 cursor-not-allowed'
+                                            )}
+                                        >
+                                            {selection.isSelected(person.id) ? <CheckSquare size={18} /> : <Square size={18} />}
+                                        </button>
+                                    )}
                                     <div className="w-10 h-10 rounded-full bg-n-accent/10 flex items-center justify-center text-n-accent-light font-bold text-sm">
                                         {person.name?.charAt(0)?.toUpperCase() || '?'}
                                     </div>
-                                    <div>
-                                        <h3 className="font-medium text-n-text">{person.name}</h3>
+                                    <div className="min-w-0 flex-1">
+                                        <InlineEdit
+                                            value={person.name}
+                                            onSave={async (val) => {
+                                                await personnelAPI.inlineUpdate(person.id, 'name', val);
+                                                queryClient.invalidateQueries({ queryKey: queryKeys.personnel.all() });
+                                                toast.success('Name updated');
+                                            }}
+                                            className="font-medium"
+                                            disabled={isPendingDelete}
+                                        />
                                         <p className="text-xs text-n-muted font-mono">{person.username || person.email}</p>
                                     </div>
                                 </div>
                                 <div className="flex items-center gap-1">
+                                    {person.status === 'PENDING' && (
+                                        <span className="px-1.5 py-0.5 text-[10px] font-medium bg-n-warn/15 text-n-warn rounded-md flex items-center gap-1">
+                                            <Clock size={10} /> Pending
+                                        </span>
+                                    )}
+                                    {(person.status === 'APPROVED' || person.status === 'ACTIVE') && (
+                                        <span className="px-1.5 py-0.5 text-[10px] font-medium bg-n-ok/15 text-n-ok rounded-md flex items-center gap-1">
+                                            <Check size={10} /> Active
+                                        </span>
+                                    )}
                                     {person.emailVerified === false && (
                                         <span className="px-1.5 py-0.5 text-[10px] font-medium bg-n-warn/15 text-n-warn rounded-md">
                                             Unverified
                                         </span>
                                     )}
-                                    <button onClick={() => openModal(person)} className="p-1.5 text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime">
+                                    <button onClick={() => !isPendingDelete && openModal(person)} disabled={isPendingDelete} className="p-1.5 text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime disabled:opacity-50 disabled:cursor-not-allowed" aria-label={i18t('common.edit')}>
                                         <Edit className="w-4 h-4" />
                                     </button>
-                                    <button onClick={() => setDeleteId(person.id)} className="p-1.5 text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime">
+                                    <button onClick={() => !isPendingDelete && setDeleteId(person.id)} disabled={isPendingDelete} className="p-1.5 text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime disabled:opacity-50 disabled:cursor-not-allowed" aria-label={i18t('common.delete')}>
                                         <Trash2 className="w-4 h-4" />
                                     </button>
                                 </div>
@@ -257,7 +378,7 @@ export default function Personnel() {
                                         {(person.facilityAssignments || []).length > 0 ?
                                             (person.facilityAssignments || []).slice(0, 3).map((fa: any) => (
                                                 <span key={fa.facilityId || fa.facility?.id} className="badge badge-info text-xs">
-                                                     {fa.facility?.name || t.facility}
+                                                    {fa.facility?.name || t.facility}
                                                 </span>
                                             ))
                                             : <span className="text-xs text-n-muted">Unassigned</span>
@@ -274,18 +395,28 @@ export default function Personnel() {
                                 </div>
                             </div>
 
-                            <div className="mt-3 pt-3 border-t border-n-border">
+                            <div className="mt-3 pt-3 border-t border-n-border space-y-2">
                                 <button
                                     onClick={() => resetPasswordMutation.mutate(person.id)}
-                                    className="text-xs text-n-muted hover:text-n-accent-light flex items-center gap-1 transition-colors duration-200 ease-maritime"
-                                    disabled={resetPasswordMutation.isPending}
+                                    disabled={resetPasswordMutation.isPending || isPendingDelete}
+                                    className="text-xs text-n-muted hover:text-n-accent-light flex items-center gap-1 transition-colors duration-200 ease-maritime disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
                                     <KeyRound className="w-3 h-3" /> {i18t('personnel.resetPassword')}
                                 </button>
+                                {person.status === 'PENDING' && (
+                                    <button
+                                        onClick={() => resendConfirmationMutation.mutate(person.id)}
+                                        disabled={resendConfirmationMutation.isPending || isPendingDelete}
+                                        className="text-xs text-n-muted hover:text-n-accent-light flex items-center gap-1 transition-colors duration-200 ease-maritime disabled:opacity-50 disabled:cursor-not-allowed"
+                                    >
+                                        <Mail className="w-3 h-3" /> Resend Confirmation
+                                    </button>
+                                )}
                             </div>
                         </div>
-                    ))}
-                </div>
+                    );
+                })}
+            </div>
             )}
 
             {/* Create/Edit Modal */}
@@ -298,7 +429,7 @@ export default function Personnel() {
                     <div>
                         <label className="label">{i18t('common.email')} *</label>
                         <input type="email" {...register('email', { required: true })} className="input" placeholder="user@example.com" />
-                        {!editing && <p className="text-xs text-n-muted mt-1">A verification email will be sent. Login credentials will be generated after verification.</p>}
+                        {!editing && <p className="text-xs text-n-muted mt-1">A confirmation email will be sent. The user must verify their email and set a password before they can log in.</p>}
                     </div>
                     
                     {/* Rank Selection - Grid Cards */}
@@ -385,11 +516,49 @@ export default function Personnel() {
                 isDestructive
             />
 
+            <ConfirmDialog
+                isOpen={bulkDeleteOpen}
+                onClose={() => setBulkDeleteOpen(false)}
+                onConfirm={handleBulkDelete}
+                title={i18t('bulkActions.deleteSelected')}
+                message={i18t('bulkActions.confirmDelete', { count: selection.selectedIds.length })}
+                confirmText={i18t('common.delete')}
+                isDestructive
+            />
+
             <CredentialsModal
                 isOpen={!!createdCredentials}
                 onClose={() => setCreatedCredentials(null)}
                 credentials={createdCredentials}
             />
+
+            {/* Bulk Action Bar */}
+            {selection.hasSelection() && (
+                <motion.div
+                    initial={{ y: 50, opacity: 0 }}
+                    animate={{ y: 0, opacity: 1 }}
+                    exit={{ y: 50, opacity: 0 }}
+                    className="fixed bottom-4 left-1/2 -translate-x-1/2 bg-n-panel border border-n-border rounded-xl px-4 py-3 shadow-xl flex items-center gap-4 z-40"
+                >
+                    <span className="text-sm text-n-muted">
+                        {i18t('bulkActions.selected', { count: selection.selectedIds.length })}
+                    </span>
+                    <button
+                        onClick={handleBulkDelete}
+                        disabled={bulkDeleteMutation.isPending}
+                        className="btn-crit text-sm py-1.5 px-3 flex items-center gap-2"
+                    >
+                        {bulkDeleteMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 size={14} />}
+                        {i18t('bulkActions.deleteSelected')}
+                    </button>
+                    <button
+                        onClick={() => selection.clearSelection()}
+                        className="text-n-muted hover:text-n-text text-sm"
+                    >
+                        {i18t('bulkActions.cancel')}
+                    </button>
+                </motion.div>
+            )}
         </div>
     );
 }

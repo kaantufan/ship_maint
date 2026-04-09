@@ -213,6 +213,9 @@ app.get('/api/files/download', (req, res) => {
     }
 });
 
+// Serve uploaded photos statically
+app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
+
 // API routes
 app.use('/api', routes);
 

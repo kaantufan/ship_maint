@@ -260,8 +260,10 @@ async function main() {
     // ============================================
     // FACILITIES
     // ============================================
-    const facility = await prisma.facility.create({
-        data: {
+    const facility = await prisma.facility.upsert({
+        where: { identifier_companyId: { identifier: '9876543', companyId: company.id } },
+        update: {},
+        create: {
             name: 'MV Marmara Star',
             identifier: '9876543',
             flag: 'Turkey',
@@ -270,8 +272,10 @@ async function main() {
         }
     });
 
-    const workshop = await prisma.facility.create({
-        data: {
+    const workshop = await prisma.facility.upsert({
+        where: { identifier_companyId: { identifier: 'WSH-001', companyId: company.id } },
+        update: {},
+        create: {
             name: 'Istanbul Maintenance Workshop',
             identifier: 'WSH-001',
             companyId: company.id,
@@ -396,14 +400,20 @@ async function main() {
     // ============================================
     // PERSONNEL ASSIGNMENTS
     // ============================================
-    await prisma.facilityAssignment.create({
-        data: { userId: chief.id, facilityId: facility.id, companyId: company.id }
+    await prisma.facilityAssignment.upsert({
+        where: { userId_facilityId: { userId: chief.id, facilityId: facility.id } },
+        update: {},
+        create: { userId: chief.id, facilityId: facility.id, companyId: company.id }
     });
-    await prisma.facilityAssignment.create({
-        data: { userId: engineer.id, facilityId: facility.id, companyId: company.id }
+    await prisma.facilityAssignment.upsert({
+        where: { userId_facilityId: { userId: engineer.id, facilityId: facility.id } },
+        update: {},
+        create: { userId: engineer.id, facilityId: facility.id, companyId: company.id }
     });
-    await prisma.facilityAssignment.create({
-        data: { userId: chief.id, facilityId: workshop.id, companyId: company.id }
+    await prisma.facilityAssignment.upsert({
+        where: { userId_facilityId: { userId: chief.id, facilityId: workshop.id } },
+        update: {},
+        create: { userId: chief.id, facilityId: workshop.id, companyId: company.id }
     });
 
     // Part assignments
@@ -516,8 +526,10 @@ async function main() {
     // ============================================
     const currentYear = new Date().getFullYear();
 
-    await prisma.workOrder.create({
-        data: {
+    await prisma.workOrder.upsert({
+        where: { workOrderNumber_companyId: { workOrderNumber: `WO-${currentYear}-0001`, companyId: company.id } },
+        update: {},
+        create: {
             workOrderNumber: `WO-${currentYear}-0001`,
             type: 'PLANNED',
             priority: 'HIGH',
@@ -545,8 +557,10 @@ async function main() {
         }
     });
 
-    await prisma.workOrder.create({
-        data: {
+    await prisma.workOrder.upsert({
+        where: { workOrderNumber_companyId: { workOrderNumber: `WO-${currentYear}-0002`, companyId: company.id } },
+        update: {},
+        create: {
             workOrderNumber: `WO-${currentYear}-0002`,
             type: 'CORRECTIVE',
             priority: 'CRITICAL',
@@ -574,8 +588,10 @@ async function main() {
         }
     });
 
-    await prisma.workOrder.create({
-        data: {
+    await prisma.workOrder.upsert({
+        where: { workOrderNumber_companyId: { workOrderNumber: `WO-${currentYear}-0003`, companyId: company.id } },
+        update: {},
+        create: {
             workOrderNumber: `WO-${currentYear}-0003`,
             type: 'PLANNED',
             priority: 'MEDIUM',
@@ -593,8 +609,30 @@ async function main() {
         }
     });
 
+    // ============================================
+    // GOD USER (Platform Owner)
+    // ============================================
+    const godUser = await prisma.adminUser.upsert({
+        where: { email: 'kaantufan48@gmail.com' },
+        update: {},
+        create: {
+            email: 'kaantufan48@gmail.com',
+            passwordHash: await bcrypt.hash('Foqu_438KaanBerk', 10),
+            name: 'Kaan.Dobra',
+            role: 'PLATFORM_ADMIN',
+            isActive: true,
+        },
+    });
+    console.log('  ✅ God user seeded:', godUser.email);
+
     console.log('✅ Database seeded successfully!');
     console.log(`
+✅ Database seeded successfully!
+
+God User (Platform Owner):
+- Email: kaantufan48@gmail.com
+- Password: Foqu_438KaanBerk
+
 Demo Users:
 Platform Admin: platform.admin@neryth.com / NerythSuper!2026
 

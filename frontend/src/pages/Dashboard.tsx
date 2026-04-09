@@ -127,7 +127,7 @@ export default function Dashboard() {
                     <p className="text-sm text-[rgb(var(--n-muted))] flex items-center gap-3">
                         <span className="flex items-center gap-1.5">
                             <span className="w-2 h-2 rounded-full bg-[rgb(var(--n-ok))] animate-pulse" />
-                            Canlı Bağlantı
+                            {t('dashboard.liveConnection')}
                         </span>
                         <span className="text-[rgb(var(--n-border))]">|</span>
                         <span className="tabular-nums">

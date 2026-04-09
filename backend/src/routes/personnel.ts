@@ -4,11 +4,11 @@ import crypto from 'crypto';
 import { validationResult, body } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, canManagePersonnelMiddleware, checkUserLimit } from '../middleware';
-import { UserRole } from '@prisma/client';
+import { UserRole, UserStatus } from '@prisma/client';
 import { generateSecurePassword } from '../utils/password';
 import { generateUsername } from '../utils/usernameGenerator';
-import { verifyEmailMx } from '../utils/emailVerifier';
-import { sendVerificationEmail, sendPasswordEmail, sendWelcomeEmail } from '../services/emailService';
+import { validateEmailComplete } from '../utils/emailValidation';
+import { sendVerificationEmail, sendPasswordEmail } from '../services/emailService';
 import { canManageTargetUser, validatePermissionCascade } from '../utils/permissionCascade';
 import logger from '../config/logger';
 
@@ -86,6 +86,7 @@ router.get('/:id', authenticate, canManagePersonnelMiddleware, async (req: Reque
                 rankId: true,
                 rank: { select: { id: true, name: true, level: true, canApprove: true } },
                 isActive: true,
+                status: true,
                 emailVerified: true,
                 createdAt: true,
                 facilityAssignments: {
@@ -148,19 +149,19 @@ router.post('/',
             const db = getTenantPrisma(req.user!.companyId);
             const { name, email, rankId, facilityIds = [], partIds = [] } = req.body;
 
-            // Verify email domain has valid MX records
-            const hasMx = await verifyEmailMx(email);
-            if (!hasMx) {
-                res.status(400).json({ success: false, error: 'Invalid email domain. No mail server found for this address.' });
+            // Validate email (syntax, disposable, MX)
+            const emailValidation = await validateEmailComplete(email);
+            if (!emailValidation.valid) {
+                res.status(400).json({ success: false, error: emailValidation.reason || 'Invalid email address' });
                 return;
             }
 
-            // Check email uniqueness within company (composite unique key includes companyId)
+            // Check email uniqueness within company
             const existing = await db.user.findFirst({
-                where: { email }
+                where: { email, companyId: req.user!.companyId }
             });
             if (existing) {
-                res.status(409).json({ success: false, error: 'Email already in use' });
+                res.status(409).json({ success: false, error: 'Email already in use in this company' });
                 return;
             }
 
@@ -205,9 +206,6 @@ router.post('/',
                 }
             }
 
-            const generatedPassword = generateSecurePassword(12);
-            const passwordHash = await bcrypt.hash(generatedPassword, 10);
-
             // Generate unique username
             const username = await generateUsername(name, req.user!.companyId, db);
 
@@ -221,10 +219,12 @@ router.post('/',
                         name,
                         email,
                         username,
-                        passwordHash,
+                        passwordHash: '', // Empty until verification
                         role: UserRole.PERSONNEL,
+                        status: UserStatus.PENDING,
                         rankId: rankId || null,
                         companyId: req.user!.companyId,
+                        invitedById: req.user!.id, // Track who invited this user
                         emailVerified: false,
                         emailVerificationToken: verificationToken,
                         emailVerificationExpires: verificationExpires
@@ -259,11 +259,6 @@ router.post('/',
                 logger.error('Failed to send verification email', { email, error: err });
             });
 
-            // Send welcome email with credentials (non-blocking)
-            sendWelcomeEmail(email, username, generatedPassword, name).catch((err) => {
-                logger.error('Failed to send welcome email', { email, error: err });
-            });
-
             res.status(201).json({
                 success: true,
                 data: {
@@ -271,9 +266,10 @@ router.post('/',
                     name: user.name,
                     email: user.email,
                     username,
-                    password: generatedPassword,
                     rankId: user.rankId,
-                    emailVerified: false
+                    status: UserStatus.PENDING,
+                    emailVerified: false,
+                    message: 'Verification email sent. Credentials will be provided after email verification.'
                 }
             });
         } catch (error) {
@@ -382,6 +378,7 @@ router.put('/:id',
                     rankId: true,
                     rank: { select: { id: true, name: true, level: true, canApprove: true } },
                     isActive: true,
+                    status: true,
                     emailVerified: true,
                     facilityAssignments: {
                         include: { facility: { select: { id: true, name: true } } }
@@ -489,5 +486,202 @@ router.post('/:id/reset-password', authenticate, canManagePersonnelMiddleware, a
         res.status(500).json({ success: false, error: 'Failed to reset password' });
     }
 });
+
+// Resend confirmation email
+router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddleware, async (req: Request, res: Response) => {
+    try {
+        const db = getTenantPrisma(req.user!.companyId);
+        const user = await db.user.findFirst({
+            where: {
+                id: req.params.id,
+                role: UserRole.PERSONNEL,
+                companyId: req.user!.companyId
+            },
+            include: { rank: { select: { level: true } } }
+        });
+
+        if (!user) {
+            res.status(404).json({ success: false, error: 'Personnel not found' });
+            return;
+        }
+
+        // Hierarchical check
+        if (req.user!.role !== UserRole.SYSTEM_ADMIN && user.rank) {
+            if (!canManageTargetUser(req.user!, user.rank.level)) {
+                res.status(403).json({ success: false, error: 'Cannot manage this personnel rank' });
+                return;
+            }
+        }
+
+        // Only allow resend for PENDING users
+        if (user.status !== UserStatus.PENDING) {
+            res.status(400).json({ success: false, error: 'Can only resend confirmation for pending users' });
+            return;
+        }
+
+        // Generate new verification token
+        const verificationToken = crypto.randomBytes(32).toString('hex');
+        const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
+
+        await db.user.update({
+            where: { id: user.id },
+            data: {
+                emailVerificationToken: verificationToken,
+                emailVerificationExpires: verificationExpires
+            }
+        });
+
+        // Send verification email (non-blocking)
+        sendVerificationEmail(user.email, verificationToken, user.name).catch((err) => {
+            logger.error('Failed to send verification email', { email: user.email, error: err });
+        });
+
+        res.json({
+            success: true,
+            message: 'Verification email resent successfully'
+        });
+    } catch (error) {
+        logger.error('Error resending confirmation', { error });
+        res.status(500).json({ success: false, error: 'Failed to resend confirmation email' });
+    }
+});
+
+// Inline edit endpoint - quick field updates
+router.patch('/:id/inline', authenticate, canManagePersonnelMiddleware,
+    body('field').isIn(['name', 'email']),
+    body('value').isString().trim(),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
+            const db = getTenantPrisma(req.user!.companyId);
+            const { id } = req.params;
+            const { field, value } = req.body;
+
+            const user = await db.user.findFirst({
+                where: { id, role: UserRole.PERSONNEL, companyId: req.user!.companyId }
+            });
+
+            if (!user) {
+                res.status(404).json({ success: false, error: 'Personnel not found' });
+                return;
+            }
+
+            // Check email uniqueness if editing email
+            if (field === 'email') {
+                const existing = await db.user.findFirst({
+                    where: { email: value, companyId: req.user!.companyId, id: { not: id } }
+                });
+                if (existing) {
+                    res.status(409).json({ success: false, error: 'Email already in use' });
+                    return;
+                }
+            }
+
+            const updated = await db.user.update({
+                where: { id },
+                data: { [field]: value },
+                select: { id: true, name: true, email: true, updatedAt: true }
+            });
+
+            logger.info('Personnel inline updated', { userId: id, field, updater: req.user!.id });
+            res.json({ success: true, data: updated });
+        } catch (error) {
+            logger.error('Inline edit error', { error });
+            res.status(500).json({ success: false, error: 'Failed to update' });
+        }
+    }
+);
+
+// Bulk delete personnel
+router.post('/bulk-delete', authenticate, canManagePersonnelMiddleware,
+    body('ids').isArray({ min: 1 }),
+    body('ids.*').isString(),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
+            const db = getTenantPrisma(req.user!.companyId);
+            const { ids } = req.body;
+
+            // Verify all users exist and are personnel
+            const users = await db.user.findMany({
+                where: {
+                    id: { in: ids },
+                    role: UserRole.PERSONNEL,
+                    companyId: req.user!.companyId
+                },
+                select: { id: true, name: true }
+            });
+
+            if (users.length !== ids.length) {
+                res.status(400).json({ success: false, error: 'Some personnel not found' });
+                return;
+            }
+
+            // Soft delete all (deactivate)
+            const result = await db.user.updateMany({
+                where: { id: { in: ids } },
+                data: { isActive: false, deletedAt: new Date() }
+            });
+
+            logger.info('Bulk delete personnel', {
+                count: result.count,
+                ids,
+                deletedBy: req.user!.id
+            });
+
+            res.json({
+                success: true,
+                message: `${result.count} personnel deleted`,
+                count: result.count
+            });
+        } catch (error) {
+            logger.error('Bulk delete error', { error });
+            res.status(500).json({ success: false, error: 'Failed to delete' });
+        }
+    }
+);
+
+// Restore soft-deleted personnel
+router.post('/restore', authenticate, canManagePersonnelMiddleware,
+    body('ids').isArray({ min: 1 }),
+    body('ids.*').isString(),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed' });
+                return;
+            }
+
+            const db = getTenantPrisma(req.user!.companyId);
+            const { ids } = req.body;
+
+            const result = await db.user.updateMany({
+                where: {
+                    id: { in: ids },
+                    companyId: req.user!.companyId,
+                    role: UserRole.PERSONNEL
+                },
+                data: { isActive: true, deletedAt: null }
+            });
+
+            logger.info('Personnel restored', { count: result.count, ids });
+            res.json({ success: true, message: `${result.count} personnel restored` });
+        } catch (error) {
+            logger.error('Restore error', { error });
+            res.status(500).json({ success: false, error: 'Failed to restore' });
+        }
+    }
+);
 
 export default router;
