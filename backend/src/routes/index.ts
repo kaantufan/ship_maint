@@ -40,6 +40,10 @@ import aiRoutes from './ai';
 import predictionRoutes from './predictions';
 import reportRoutes from './reports';
 import externalApiRoutes from './externalApi';
+import workOrderCommentRoutes from './workOrderComments';
+import certificateRoutes from './certificates';
+import surveyRoutes from './surveys';
+import complianceRoutes from './compliance';
 import { authenticateAdmin } from '../middleware';
 import { prisma } from '../config/database';
 import rateLimit from 'express-rate-limit';
@@ -155,6 +159,7 @@ v1.use('/suppliers', supplierRoutes);
 v1.use('/notifications', notificationRoutes);
 v1.use('/notifications', notificationStreamRoutes);
 v1.use('/work-orders', workOrderRoutes);
+v1.use('/work-orders', workOrderCommentRoutes);
 v1.use('/parts', runningHoursRoutes); // Running hours sub-routes under /parts/:partId/running-hours
 v1.use('/parts', bomRoutes); // BOM sub-routes under /parts/:partId/bom
 v1.use('/fleet', fleetRoutes);
@@ -173,6 +178,9 @@ v1.use('/ai', aiRoutes);
 v1.use('/predictions', predictionRoutes);
 v1.use('/reports', reportRoutes);
 v1.use('/demo', demoRoutes);
+v1.use('/certificates', certificateRoutes);
+v1.use('/surveys', surveyRoutes);
+v1.use('/compliance', complianceRoutes);
 
 // External API (API key auth, separate from user auth)
 router.use('/external', externalApiRoutes);

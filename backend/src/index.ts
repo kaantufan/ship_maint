@@ -1,4 +1,5 @@
 import express from 'express';
+import { createServer } from 'http';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
@@ -17,6 +18,7 @@ import { csrfTokenSetter, csrfProtection } from './middleware/csrf';
 import { checkMaintenanceNotifications } from './utils/notifications';
 import { generatePlannedWorkOrders } from './utils/workOrderScheduler';
 import { getStorageService, LocalStorageService } from './services/storageService';
+import { initSocketServer } from './socket/socketServer';
 
 // Validate configuration
 validateConfig();
@@ -25,6 +27,9 @@ validateConfig();
 initSentry();
 
 const app = express();
+
+// Create HTTP server for Socket.io integration
+const httpServer = createServer(app);
 
 // Trust proxy (required behind Caddy / Docker)
 app.set('trust proxy', 1);
@@ -265,12 +270,15 @@ const startServer = async () => {
         await prisma.$connect();
         logger.info('Database connected');
 
-        app.listen(config.port, () => {
+        httpServer.listen(config.port, () => {
             logger.info(`Server running on port ${config.port}`, { env: config.nodeEnv });
             if (config.appDomain) {
                 logger.info(`Domain: ${config.appDomain}`);
             }
         });
+
+        // Initialize Socket.io
+        initSocketServer(httpServer);
 
         // Initialize pg-boss job queue for recurring background jobs
         // Replaces node-cron with persistent, reliable job scheduling

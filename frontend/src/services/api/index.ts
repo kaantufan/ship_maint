@@ -17,6 +17,9 @@ export { demoAPI } from './demo';
 export { devicesAPI } from './devices';
 export { feedbackAPI } from './feedback';
 export { aiAPI } from './ai';
+export { surveysAPI } from './surveys';
+export { certificatesAPI } from './certificates';
+export { complianceAPI } from './compliance';
 
 // Re-export the axios instance as default for backward compatibility
 export { default } from '../client';

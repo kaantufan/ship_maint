@@ -24,6 +24,9 @@ const SettingsPage = lazy(() => import('./pages/Settings'));
 const Manuals = lazy(() => import('./pages/Manuals'));
 const WorkOrders = lazy(() => import('./pages/WorkOrders'));
 const WorkOrderDetail = lazy(() => import('./pages/WorkOrderDetail'));
+const Certificates = lazy(() => import('./pages/Certificates'));
+const CertificateDetail = lazy(() => import('./pages/CertificateDetail'));
+const CertificateCreate = lazy(() => import('./pages/CertificateCreate'));
 const FleetDashboard = lazy(() => import('./pages/FleetDashboard'));
 const Onboarding = lazy(() => import('./pages/Onboarding'));
 const MyFacilities = lazy(() => import('./pages/MyFacilities'));
@@ -34,6 +37,11 @@ const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const DeviceManagement = lazy(() => import('./pages/DeviceManagement'));
 const Reports = lazy(() => import('./pages/Reports'));
+const Surveys = lazy(() => import('./pages/Surveys'));
+const SurveyDetail = lazy(() => import('./pages/SurveyDetail'));
+const SurveyCreate = lazy(() => import('./pages/SurveyCreate'));
+const Compliance = lazy(() => import('./pages/Compliance'));
+const ComplianceDetail = lazy(() => import('./pages/ComplianceDetail'));
 
 // Admin Pages (lazy)
 const AdminLogin = lazy(() => import('./pages/admin/AdminLogin'));
@@ -126,6 +134,10 @@ function AnimatedRoutes() {
                     <Route path="facilities/:id" element={<AnimatedPage><FacilityDetail /></AnimatedPage>} />
                     <Route path="work-orders" element={<AnimatedPage><WorkOrders /></AnimatedPage>} />
                     <Route path="work-orders/:id" element={<AnimatedPage><WorkOrderDetail /></AnimatedPage>} />
+                    <Route path="certificates" element={<AnimatedPage><Certificates /></AnimatedPage>} />
+                    <Route path="certificates/new" element={<AnimatedPage><CertificateCreate /></AnimatedPage>} />
+                    <Route path="certificates/:id" element={<AnimatedPage><CertificateDetail /></AnimatedPage>} />
+                    <Route path="certificates/:id/edit" element={<AnimatedPage><CertificateCreate /></AnimatedPage>} />
                     <Route path="maintenance" element={<AnimatedPage><Maintenance /></AnimatedPage>} />
                     <Route path="inventory" element={<AnimatedPage><Inventory /></AnimatedPage>} />
                     <Route path="suppliers" element={<AnimatedPage><Suppliers /></AnimatedPage>} />
@@ -137,6 +149,12 @@ function AnimatedRoutes() {
                     <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
                     <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
                     <Route path="reports" element={<AnimatedPage><Reports /></AnimatedPage>} />
+                    <Route path="surveys" element={<AnimatedPage><Surveys /></AnimatedPage>} />
+                    <Route path="surveys/new" element={<AnimatedPage><SurveyCreate /></AnimatedPage>} />
+                    <Route path="surveys/:id" element={<AnimatedPage><SurveyDetail /></AnimatedPage>} />
+                    <Route path="surveys/:id/edit" element={<AnimatedPage><SurveyCreate /></AnimatedPage>} />
+                    <Route path="compliance" element={<AnimatedPage><Compliance /></AnimatedPage>} />
+                    <Route path="compliance/:id" element={<AnimatedPage><ComplianceDetail /></AnimatedPage>} />
                     <Route path="pricing" element={<AnimatedPage><Pricing /></AnimatedPage>} />
                 </Route>
 

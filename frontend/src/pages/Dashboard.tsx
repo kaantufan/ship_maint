@@ -122,7 +122,7 @@ export default function Dashboard() {
             {/* ==========================================
                PAGE HEADER - Premium Style
                ========================================== */}
-            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+            <div data-tour="dashboard-header" className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
                 <div className="space-y-1">
                     <div className="flex items-center gap-3">
                         <h1 className="text-4xl font-bold tracking-tight text-[rgb(var(--n-text-0))]">
@@ -156,6 +156,7 @@ export default function Dashboard() {
                 </div>
                 <div className="flex items-center gap-3">
                     <Button
+                        data-tour="new-workorder"
                         variant="premium"
                         size="lg"
                         glow

@@ -287,3 +287,565 @@ export async function sendPasswordResetEmail(
         text: `Hi ${name}, reset your password: ${resetUrl}`,
     });
 }
+
+// ============================================
+// Notification Emails (18 Types)
+// ============================================
+
+// Work Order Notifications
+export async function sendWorkOrderAssignedEmail(
+    to: string,
+    name: string,
+    woNumber: string,
+    woTitle: string,
+    equipmentName?: string,
+    dueDate?: string,
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('Work Order Assigned', `
+        <p>Hi <strong>${name}</strong>,</p>
+        <p>A work order has been assigned to you:</p>
+        <div class="info-box">
+            <p class="info-label">Work Order</p>
+            <p class="info-value">#${woNumber} — ${woTitle}</p>
+            ${equipmentName ? `<p class="info-label">Equipment</p><p class="info-value">${equipmentName}</p>` : ''}
+            ${dueDate ? `<p class="info-label">Due Date</p><p class="info-value">${dueDate}</p>` : ''}
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">View Work Order</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — Work Order #${woNumber} Assigned`,
+        html,
+        text: `Hi ${name}, Work Order #${woNumber} "${woTitle}" has been assigned to you.${equipmentName ? ` Equipment: ${equipmentName}.` : ''}${dueDate ? ` Due: ${dueDate}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+export async function sendWorkOrderCompletedEmail(
+    to: string,
+    woNumber: string,
+    woTitle: string,
+    completedBy: string,
+    facilityName?: string
+): Promise<boolean> {
+    const html = wrapHtml('Work Order Completed', `
+        <p>Work order <strong>#${woNumber}</strong> has been completed.</p>
+        <div class="info-box">
+            <p class="info-label">Title</p>
+            <p class="info-value">${woTitle}</p>
+            <p class="info-label">Completed By</p>
+            <p class="info-value">${completedBy}</p>
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — Work Order #${woNumber} Completed`,
+        html,
+        text: `Work Order #${woNumber} "${woTitle}" completed by ${completedBy}.${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+export async function sendWorkOrderOverdueEmail(
+    to: string,
+    woNumber: string,
+    woTitle: string,
+    daysOverdue: number,
+    priority?: string,
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('Work Order Overdue', `
+        <p class="warning"><strong>URGENT:</strong> A work order has exceeded its due date.</p>
+        <div class="info-box">
+            <p class="info-label">Work Order</p>
+            <p class="info-value">#${woNumber} — ${woTitle}</p>
+            <p class="info-label">Days Overdue</p>
+            <p class="info-value" style="color: #dc2626;">${daysOverdue}</p>
+            ${priority ? `<p class="info-label">Priority</p><p class="info-value">${priority}</p>` : ''}
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">Resolve Now</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — OVERDUE: Work Order #${woNumber}`,
+        html,
+        text: `URGENT: Work Order #${woNumber} "${woTitle}" is ${daysOverdue} days overdue.${priority ? ` Priority: ${priority}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+// SLA Notifications
+export async function sendSLAWarningEmail(
+    to: string,
+    woNumber: string,
+    woTitle: string,
+    timeRemaining: string,
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('SLA Warning', `
+        <p>Work order <strong>#${woNumber}</strong> is approaching its SLA deadline.</p>
+        <div class="info-box">
+            <p class="info-label">Title</p>
+            <p class="info-value">${woTitle}</p>
+            <p class="info-label">Time Remaining</p>
+            <p class="info-value" style="color: #d97706;">${timeRemaining}</p>
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">View Work Order</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — SLA Warning: WO #${woNumber}`,
+        html,
+        text: `SLA Warning: Work Order #${woNumber} "${woTitle}" has ${timeRemaining} remaining.${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+export async function sendSLABreachEmail(
+    to: string,
+    woNumber: string,
+    woTitle: string,
+    timeOverdue: string,
+    escalationLevel?: number,
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('SLA Breach', `
+        <p class="warning"><strong>CRITICAL:</strong> SLA target has been exceeded.</p>
+        <div class="info-box">
+            <p class="info-label">Work Order</p>
+            <p class="info-value">#${woNumber} — ${woTitle}</p>
+            <p class="info-label">Time Overdue</p>
+            <p class="info-value" style="color: #dc2626;">${timeOverdue}</p>
+            ${escalationLevel ? `<p class="info-label">Escalation Level</p><p class="info-value">${escalationLevel}</p>` : ''}
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">Resolve Immediately</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — SLA BREACH: WO #${woNumber}`,
+        html,
+        text: `SLA BREACH: Work Order #${woNumber} "${woTitle}" is overdue by ${timeOverdue}.${escalationLevel ? ` Escalation: ${escalationLevel}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+// Certificate Notifications
+export async function sendCertificateExpiringEmail(
+    to: string,
+    certName: string,
+    expiryDate: string,
+    certNumber?: string,
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('Certificate Expiring Soon', `
+        <p>The following certificate is approaching its expiry date:</p>
+        <div class="info-box">
+            <p class="info-label">Certificate</p>
+            <p class="info-value">${certName}</p>
+            ${certNumber ? `<p class="info-label">Number</p><p class="info-value">${certNumber}</p>` : ''}
+            <p class="info-label">Expiry Date</p>
+            <p class="info-value" style="color: #d97706;">${expiryDate}</p>
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">View Certificate</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — Certificate Expiring: ${certName}`,
+        html,
+        text: `Certificate "${certName}"${certNumber ? ` (${certNumber})` : ''} expires on ${expiryDate}.${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+export async function sendCertificateExpiredEmail(
+    to: string,
+    certName: string,
+    expiryDate: string,
+    daysExpired: number,
+    certNumber?: string,
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('Certificate Expired', `
+        <p class="warning"><strong>CRITICAL:</strong> A certificate has expired and requires immediate renewal.</p>
+        <div class="info-box">
+            <p class="info-label">Certificate</p>
+            <p class="info-value">${certName}</p>
+            ${certNumber ? `<p class="info-label">Number</p><p class="info-value">${certNumber}</p>` : ''}
+            <p class="info-label">Expired On</p>
+            <p class="info-value" style="color: #dc2626;">${expiryDate}</p>
+            <p class="info-label">Days Expired</p>
+            <p class="info-value" style="color: #dc2626;">${daysExpired}</p>
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">Renew Certificate</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — EXPIRED: ${certName}`,
+        html,
+        text: `CRITICAL: Certificate "${certName}"${certNumber ? ` (${certNumber})` : ''} expired on ${expiryDate} (${daysExpired} days ago).${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+// Inventory Notifications
+export async function sendLowStockEmail(
+    to: string,
+    partName: string,
+    currentQty: number,
+    minThreshold: number,
+    partNumber?: string,
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('Low Stock Alert', `
+        <p>Inventory is below the minimum threshold:</p>
+        <div class="info-box">
+            <p class="info-label">Part</p>
+            <p class="info-value">${partName}</p>
+            ${partNumber ? `<p class="info-label">Part Number</p><p class="info-value">${partNumber}</p>` : ''}
+            <p class="info-label">Current Quantity</p>
+            <p class="info-value" style="color: #d97706;">${currentQty}</p>
+            <p class="info-label">Min Threshold</p>
+            <p class="info-value">${minThreshold}</p>
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">View Inventory</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — Low Stock: ${partName}`,
+        html,
+        text: `Low stock: ${partName}${partNumber ? ` (${partNumber})` : ''} — current: ${currentQty}, minimum: ${minThreshold}.${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+export async function sendStockOutEmail(
+    to: string,
+    partName: string,
+    partNumber?: string,
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('Out of Stock Alert', `
+        <p class="warning"><strong>CRITICAL:</strong> A part is completely out of stock.</p>
+        <div class="info-box">
+            <p class="info-label">Part</p>
+            <p class="info-value">${partName}</p>
+            ${partNumber ? `<p class="info-label">Part Number</p><p class="info-value">${partNumber}</p>` : ''}
+            <p class="info-label">Current Stock</p>
+            <p class="info-value" style="color: #dc2626;">0</p>
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">Order Now</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — OUT OF STOCK: ${partName}`,
+        html,
+        text: `CRITICAL: ${partName}${partNumber ? ` (${partNumber})` : ''} is out of stock (quantity: 0).${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+// Maintenance Notifications
+export async function sendMaintenanceReminderEmail(
+    to: string,
+    maintenanceName: string,
+    equipmentName: string,
+    facilityName?: string,
+    reason?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('Maintenance Reminder', `
+        <p>A maintenance task requires attention:</p>
+        <div class="info-box">
+            <p class="info-label">Task</p>
+            <p class="info-value">${maintenanceName}</p>
+            <p class="info-label">Equipment</p>
+            <p class="info-value">${equipmentName}</p>
+            ${reason ? `<p class="info-label">Reason</p><p class="info-value">${reason}</p>` : ''}
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">View Maintenance</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — Maintenance Due: ${equipmentName}`,
+        html,
+        text: `Maintenance reminder: "${maintenanceName}" for ${equipmentName}.${reason ? ` Reason: ${reason}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+export async function sendMaintenanceOverdueEmail(
+    to: string,
+    maintenanceName: string,
+    equipmentName: string,
+    daysOverdue: number,
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('Maintenance Overdue', `
+        <p class="warning"><strong>URGENT:</strong> Maintenance is past due.</p>
+        <div class="info-box">
+            <p class="info-label">Task</p>
+            <p class="info-value">${maintenanceName}</p>
+            <p class="info-label">Equipment</p>
+            <p class="info-value">${equipmentName}</p>
+            <p class="info-label">Days Overdue</p>
+            <p class="info-value" style="color: #dc2626;">${daysOverdue}</p>
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">Schedule Now</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — OVERDUE: ${equipmentName} Maintenance`,
+        html,
+        text: `URGENT: Maintenance "${maintenanceName}" for ${equipmentName} is ${daysOverdue} days overdue.${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+export async function sendMaintenanceApprovedEmail(
+    to: string,
+    maintenanceName: string,
+    equipmentName: string,
+    approvedBy: string,
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('Maintenance Approved', `
+        <p>A maintenance record has been approved:</p>
+        <div class="info-box">
+            <p class="info-label">Task</p>
+            <p class="info-value">${maintenanceName}</p>
+            <p class="info-label">Equipment</p>
+            <p class="info-value">${equipmentName}</p>
+            <p class="info-label">Approved By</p>
+            <p class="info-value">${approvedBy}</p>
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">View Record</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — Maintenance Approved: ${equipmentName}`,
+        html,
+        text: `Maintenance "${maintenanceName}" for ${equipmentName} approved by ${approvedBy}.${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+export async function sendMaintenanceRejectedEmail(
+    to: string,
+    maintenanceName: string,
+    equipmentName: string,
+    rejectedBy: string,
+    reason?: string,
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('Maintenance Rejected', `
+        <p class="warning">A maintenance record has been rejected and requires correction.</p>
+        <div class="info-box">
+            <p class="info-label">Task</p>
+            <p class="info-value">${maintenanceName}</p>
+            <p class="info-label">Equipment</p>
+            <p class="info-value">${equipmentName}</p>
+            <p class="info-label">Rejected By</p>
+            <p class="info-value">${rejectedBy}</p>
+            ${reason ? `<p class="info-label">Reason</p><p class="info-value" style="color: #dc2626;">${reason}</p>` : ''}
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">View Record</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — Maintenance Rejected: ${equipmentName}`,
+        html,
+        text: `Maintenance "${maintenanceName}" for ${equipmentName} rejected by ${rejectedBy}.${reason ? ` Reason: ${reason}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+// Running Hours Notifications
+export async function sendRunningHoursDueEmail(
+    to: string,
+    equipmentName: string,
+    currentReading: number,
+    targetReading: number,
+    hoursRemaining: number,
+    unit: string = 'hours',
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('Running Hours Maintenance Due', `
+        <p>Maintenance is approaching based on running hours:</p>
+        <div class="info-box">
+            <p class="info-label">Equipment</p>
+            <p class="info-value">${equipmentName}</p>
+            <p class="info-label">Current Reading</p>
+            <p class="info-value">${currentReading} ${unit}</p>
+            <p class="info-label">Target Reading</p>
+            <p class="info-value">${targetReading} ${unit}</p>
+            <p class="info-label">${unit.charAt(0).toUpperCase() + unit.slice(1)} Remaining</p>
+            <p class="info-value" style="color: #d97706;">${hoursRemaining}</p>
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">Schedule Maintenance</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — Running Hours Due: ${equipmentName}`,
+        html,
+        text: `Running hours maintenance due for ${equipmentName}: ${currentReading}/${targetReading} ${unit} (${hoursRemaining} ${unit} remaining).${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+export async function sendRunningHoursOverdueEmail(
+    to: string,
+    equipmentName: string,
+    currentReading: number,
+    targetReading: number,
+    hoursOverdue: number,
+    unit: string = 'hours',
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('Running Hours Maintenance Overdue', `
+        <p class="warning"><strong>URGENT:</strong> Maintenance is overdue based on running hours.</p>
+        <div class="info-box">
+            <p class="info-label">Equipment</p>
+            <p class="info-value">${equipmentName}</p>
+            <p class="info-label">Current Reading</p>
+            <p class="info-value">${currentReading} ${unit}</p>
+            <p class="info-label">Target Reading</p>
+            <p class="info-value">${targetReading} ${unit}</p>
+            <p class="info-label">${unit.charAt(0).toUpperCase() + unit.slice(1)} Overdue</p>
+            <p class="info-value" style="color: #dc2626;">${hoursOverdue}</p>
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">Schedule Immediately</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — OVERDUE: ${equipmentName} Running Hours`,
+        html,
+        text: `URGENT: Running hours OVERDUE for ${equipmentName}: ${currentReading}/${targetReading} ${unit} (${hoursOverdue} ${unit} past due).${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+// Survey Notifications
+export async function sendSurveyDueEmail(
+    to: string,
+    surveyType: string,
+    dueDate: string,
+    daysRemaining: number,
+    surveyorName?: string,
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('Survey Due Soon', `
+        <p>A survey is approaching its due date:</p>
+        <div class="info-box">
+            <p class="info-label">Survey Type</p>
+            <p class="info-value">${surveyType}</p>
+            ${surveyorName ? `<p class="info-label">Surveyor</p><p class="info-value">${surveyorName}</p>` : ''}
+            <p class="info-label">Due Date</p>
+            <p class="info-value" style="color: #d97706;">${dueDate}</p>
+            <p class="info-label">Days Remaining</p>
+            <p class="info-value">${daysRemaining}</p>
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">View Survey</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — Survey Due: ${surveyType}`,
+        html,
+        text: `Survey due: ${surveyType}${surveyorName ? ` by ${surveyorName}` : ''} — due ${dueDate} (${daysRemaining} days remaining).${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+export async function sendSurveyOverdueEmail(
+    to: string,
+    surveyType: string,
+    dueDate: string,
+    daysOverdue: number,
+    surveyorName?: string,
+    facilityName?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const html = wrapHtml('Survey Overdue', `
+        <p class="warning"><strong>URGENT:</strong> A survey has passed its due date.</p>
+        <div class="info-box">
+            <p class="info-label">Survey Type</p>
+            <p class="info-value">${surveyType}</p>
+            ${surveyorName ? `<p class="info-label">Surveyor</p><p class="info-value">${surveyorName}</p>` : ''}
+            <p class="info-label">Due Date</p>
+            <p class="info-value" style="color: #dc2626;">${dueDate}</p>
+            <p class="info-label">Days Overdue</p>
+            <p class="info-value" style="color: #dc2626;">${daysOverdue}</p>
+            ${facilityName ? `<p class="info-label">Facility</p><p class="info-value">${facilityName}</p>` : ''}
+        </div>
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">Resolve Now</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — OVERDUE: ${surveyType} Survey`,
+        html,
+        text: `URGENT: Survey OVERDUE: ${surveyType}${surveyorName ? ` by ${surveyorName}` : ''} — due ${dueDate} (${daysOverdue} days late).${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+    });
+}
+
+// System Alert Notification
+export async function sendSystemAlertEmail(
+    to: string,
+    alertType: string,
+    message: string,
+    severity: 'info' | 'warning' | 'error' | 'critical' = 'info',
+    details?: string,
+    actionUrl?: string
+): Promise<boolean> {
+    const colors: Record<string, string> = {
+        info: '#3b82f6',
+        warning: '#d97706',
+        error: '#dc2626',
+        critical: '#991b1b',
+    };
+    const color = colors[severity];
+
+    const html = wrapHtml('System Alert', `
+        <p style="color: ${color}; font-weight: 600;">[${severity.toUpperCase()}] ${alertType}</p>
+        <p>${message}</p>
+        ${details ? `<div class="info-box"><pre style="margin: 0; font-size: 13px;">${details}</pre></div>` : ''}
+        ${actionUrl ? `<p style="text-align: center;"><a href="${actionUrl}" class="btn">View Details</a></p>` : ''}
+    `);
+
+    return sendMail({
+        to,
+        subject: `${APP_NAME} — [${severity.toUpperCase()}] ${alertType}`,
+        html,
+        text: `[${severity.toUpperCase()}] ${alertType}: ${message}${details ? `\nDetails: ${details}` : ''}`,
+    });
+}

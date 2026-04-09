@@ -586,3 +586,103 @@ export const validateRepeatCheck = [
         .withMessage('days must be between 1 and 365')
         .toInt()
 ];
+
+// Certificate Class Society enum values
+export const CLASS_SOCIETY_VALUES = [
+    'DNV',
+    'LLOYDS_REGISTER',
+    'BUREAU_VERITAS',
+    'ABS',
+    'NIPPON_KAIJI',
+    'CCS',
+    'RINA',
+    'KOREAN_REGISTER',
+    'INDIAN_REGISTER',
+    'TURKISH_LLOYD',
+    'OTHER'
+] as const;
+
+// Certificate category enum values
+export const CERTIFICATE_CATEGORIES = [
+    'statutory',
+    'class',
+    'flag_state',
+    'p_and_i'
+] as const;
+
+// Certificate create validations
+export const validateCertificateCreate = [
+    validateRequiredString('name', 255),
+    validateOptionalString('certificateNo', 100),
+    body('category')
+        .optional({ values: 'falsy' })
+        .isIn(CERTIFICATE_CATEGORIES)
+        .withMessage(`category must be one of: ${CERTIFICATE_CATEGORIES.join(', ')}`),
+    validateRequiredString('issuedBy', 255),
+    body('classSociety')
+        .optional({ values: 'falsy' })
+        .isIn(CLASS_SOCIETY_VALUES)
+        .withMessage(`classSociety must be one of: ${CLASS_SOCIETY_VALUES.join(', ')}`),
+    body('issuedDate')
+        .notEmpty()
+        .withMessage('issuedDate is required')
+        .isISO8601()
+        .withMessage('issuedDate must be a valid date'),
+    body('expiryDate')
+        .notEmpty()
+        .withMessage('expiryDate is required')
+        .isISO8601()
+        .withMessage('expiryDate must be a valid date'),
+    body('lastEndorsement')
+        .optional({ values: 'falsy' })
+        .isISO8601()
+        .withMessage('lastEndorsement must be a valid date'),
+    body('nextEndorsement')
+        .optional({ values: 'falsy' })
+        .isISO8601()
+        .withMessage('nextEndorsement must be a valid date'),
+    validateOptionalString('notes', 2000),
+    validateUUID('facilityId', 'body'),
+    validateOptionalString('documentUrl', 1000),
+];
+
+// Certificate update validations
+export const validateCertificateUpdate = [
+    validateOptionalString('name', 255),
+    validateOptionalString('certificateNo', 100),
+    body('category')
+        .optional({ values: 'falsy' })
+        .isIn(CERTIFICATE_CATEGORIES)
+        .withMessage(`category must be one of: ${CERTIFICATE_CATEGORIES.join(', ')}`),
+    validateOptionalString('issuedBy', 255),
+    body('classSociety')
+        .optional({ nullable: true })
+        .isIn(CLASS_SOCIETY_VALUES)
+        .withMessage(`classSociety must be one of: ${CLASS_SOCIETY_VALUES.join(', ')}`),
+    body('issuedDate')
+        .optional({ values: 'falsy' })
+        .isISO8601()
+        .withMessage('issuedDate must be a valid date'),
+    body('expiryDate')
+        .optional({ values: 'falsy' })
+        .isISO8601()
+        .withMessage('expiryDate must be a valid date'),
+    body('lastEndorsement')
+        .optional({ nullable: true })
+        .isISO8601()
+        .withMessage('lastEndorsement must be a valid date'),
+    body('nextEndorsement')
+        .optional({ nullable: true })
+        .isISO8601()
+        .withMessage('nextEndorsement must be a valid date'),
+    validateOptionalString('notes', 2000),
+    body('facilityId')
+        .optional({ values: 'falsy' })
+        .isUUID()
+        .withMessage('facilityId must be a valid UUID'),
+    body('documentUrl')
+        .optional({ nullable: true })
+        .isString()
+        .isLength({ max: 1000 })
+        .withMessage('documentUrl must be at most 1000 characters'),
+];

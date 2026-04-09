@@ -1,20 +1,37 @@
-import { useState } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import {
     ArrowLeft, Calendar, Clock, User, Building2, Wrench, Settings2,
     CheckCircle2, Circle, Plus, Trash2, Play, XCircle,
-    FileText, Package, PauseCircle
+    FileText, Package, PauseCircle, MessageSquare
 } from 'lucide-react';
 import { workOrdersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin, hasPermission } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
+import { useSocket } from '../hooks/useSocket';
 import ConfirmDialog from '../components/ConfirmDialog';
 import HintButton from '../components/HintButton';
 import StatusBadge from '../components/StatusBadge';
+import { CommentPanel } from '../components/workorders/CommentPanel';
+import { CommentInput } from '../components/workorders/CommentInput';
 import toast from 'react-hot-toast';
+
+interface Comment {
+    id: string;
+    content: string;
+    createdAt: string;
+    updatedAt: string;
+    userId: string;
+    user: {
+        id: string;
+        name: string;
+        avatar?: string;
+    };
+    attachments: Array<{ url: string; type: string; name: string }>;
+}
 
 const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
     PLANNED: { label: 'Planned Maintenance', color: 'text-n-accent' },
@@ -39,6 +56,72 @@ export default function WorkOrderDetail() {
     const [waitReasonCode, setWaitReasonCode] = useState('');
     const [waitReasonNote, setWaitReasonNote] = useState('');
     const [waitReasonSaving, setWaitReasonSaving] = useState(false);
+
+    // Comments state
+    const [comments, setComments] = useState<Comment[]>([]);
+    const [editingComment, setEditingComment] = useState<Comment | null>(null);
+    const { socket, isConnected } = useSocket();
+
+    // Fetch initial comments
+    useEffect(() => {
+        if (!id) return;
+        workOrdersAPI.getComments(id).then(res => {
+            if (res.data?.comments) {
+                setComments(res.data.comments);
+            }
+        }).catch(() => {
+            // Silently fail - comments aren't critical
+        });
+    }, [id]);
+
+    const handleCommentsChange = useCallback((newComments: Comment[]) => {
+        setComments(newComments);
+    }, []);
+
+    const handleCommentSubmit = async (content: string, attachments: Array<{ url: string; type: string; name: string }>) => {
+        if (!id) return;
+        try {
+            const res = await workOrdersAPI.addComment(id, content, attachments);
+            if (res.data) {
+                // Add to local state immediately for optimistic UI
+                const newComment = res.data;
+                setComments(prev => [...prev, newComment]);
+            }
+        } catch (error: any) {
+            toast.error(error.response?.data?.error?.message || 'Failed to send comment');
+            throw error;
+        }
+    };
+
+    const handleCommentEdit = useCallback(async (comment: Comment) => {
+        if (!id || !comment.content.trim()) return;
+        try {
+            const res = await workOrdersAPI.updateComment(id, comment.id, comment.content, comment.attachments);
+            if (res.data) {
+                setComments(prev => prev.map(c => c.id === comment.id ? { ...c, ...res.data } : c));
+                setEditingComment(null);
+            }
+        } catch (error: any) {
+            toast.error(error.response?.data?.error?.message || 'Failed to update comment');
+        }
+    }, [id]);
+
+    const handleCommentDelete = async (commentId: string) => {
+        if (!id) return;
+        try {
+            await workOrdersAPI.deleteComment(id, commentId);
+            setComments(prev => prev.filter(c => c.id !== commentId));
+        } catch (error: any) {
+            toast.error(error.response?.data?.error?.message || 'Failed to delete comment');
+        }
+    };
+
+    // Handle edit from CommentPanel
+    useEffect(() => {
+        if (editingComment) {
+            handleCommentEdit(editingComment);
+        }
+    }, [editingComment, handleCommentEdit]);
 
     const { data: workOrder, isLoading: loading } = useQuery({
         queryKey: queryKeys.workOrders.detail(id!),
@@ -370,6 +453,44 @@ export default function WorkOrderDetail() {
                             <p className="text-sm text-n-muted whitespace-pre-line">{workOrder.notes}</p>
                         </div>
                     )}
+
+                    {/* Comments */}
+                    <div className="bg-n-panel rounded-lg border border-n-border shadow-panel overflow-hidden">
+                        <div className="p-5 border-b border-n-border">
+                            <h3 className="text-sm font-semibold text-n-text flex items-center gap-2">
+                                <MessageSquare size={16} />
+                                Comments
+                                <span className="text-xs font-normal text-n-muted">
+                                    ({comments.length})
+                                </span>
+                                {isConnected && (
+                                    <span className="ml-auto flex items-center gap-1 text-xs text-n-ok">
+                                        <span className="w-2 h-2 rounded-full bg-n-ok animate-pulse" />
+                                        Live
+                                    </span>
+                                )}
+                            </h3>
+                        </div>
+                        <CommentPanel
+                            workOrderId={id!}
+                            socket={socket}
+                            isConnected={isConnected}
+                            comments={comments}
+                            onCommentsChange={handleCommentsChange}
+                            currentUserId={user?.id || ''}
+                            onEdit={setEditingComment}
+                            onDelete={handleCommentDelete}
+                        />
+                        {user && user.role !== 'VIEWER' && user.role !== 'REQUESTER' && (
+                            <CommentInput
+                                workOrderId={id!}
+                                socket={socket}
+                                isConnected={isConnected}
+                                onSubmit={handleCommentSubmit}
+                                disabled={isFinished}
+                            />
+                        )}
+                    </div>
                 </div>
 
                 {/* Sidebar */}

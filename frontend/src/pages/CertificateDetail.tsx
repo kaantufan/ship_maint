@@ -1,0 +1,406 @@
+import { useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { motion } from 'framer-motion';
+import {
+  ArrowLeft,
+  Edit,
+  Trash2,
+  ExternalLink,
+  Calendar,
+  Building2,
+  FileText,
+  AlertTriangle,
+  Clock,
+  FileCheck,
+} from 'lucide-react';
+import { certificatesAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
+import { useAuthStore, isAdmin, hasPermission } from '../store/authStore';
+import { useTerminology } from '../hooks/useTerminology';
+import Modal from '../components/Modal';
+import toast from 'react-hot-toast';
+import ExpiryBadge, { CertificateStatusBadge } from '../components/certificates/ExpiryBadge';
+import { ClassSocietyBadge } from '../components/certificates/ClassSocietySelector';
+
+interface Certificate {
+  id: string;
+  name: string;
+  certificateNo: string | null;
+  category: string;
+  issuedBy: string;
+  classSociety: string | null;
+  issuedDate: string;
+  expiryDate: string;
+  lastEndorsement: string | null;
+  nextEndorsement: string | null;
+  status: string;
+  documentUrl: string | null;
+  notes: string | null;
+  metadata: Record<string, any> | null;
+  facility: {
+    id: string;
+    name: string;
+    identifier: string | null;
+    flag: string | null;
+  };
+  calculatedStatus: string;
+  daysUntilExpiry: number;
+  needsUpdate: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  statutory: 'Statutory Certificate',
+  class: 'Class Certificate',
+  flag_state: 'Flag State Certificate',
+  p_and_i: 'P&I Certificate',
+};
+
+export default function CertificateDetail() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { user } = useAuthStore();
+  const t = useTerminology();
+  const { t: i18t } = useTranslation();
+
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const canEdit = hasPermission(user, 'CERTIFICATE_UPDATE') || isAdmin(user);
+  const canDelete = hasPermission(user, 'CERTIFICATE_DELETE') || isAdmin(user);
+
+  // Fetch certificate
+  const { data: certificateData, isLoading: loading } = useQuery({
+    queryKey: queryKeys.certificates.detail(id!),
+    queryFn: () => certificatesAPI.getById(id!),
+    enabled: !!id,
+  });
+
+  const certificate: Certificate | undefined = certificateData?.data;
+
+  const formatDate = (dateStr?: string | null) => {
+    if (!dateStr) return '-';
+    return new Date(dateStr).toLocaleDateString('en-US', {
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric',
+    });
+  };
+
+  const handleDelete = async () => {
+    if (!id) return;
+    try {
+      setDeleting(true);
+      await certificatesAPI.delete(id);
+      toast.success(i18t('certificates.deleted'));
+      queryClient.invalidateQueries({ queryKey: ['certificates'] });
+      navigate('/certificates');
+    } catch (error) {
+      toast.error(i18t('certificates.deleteFailed'));
+    } finally {
+      setDeleting(false);
+      setShowDeleteModal(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex justify-center py-16">
+        <div className="w-8 h-8 border-2 border-n-accent border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!certificate) {
+    return (
+      <div className="text-center py-16">
+        <p className="text-n-muted">{i18t('certificates.notFound')}</p>
+        <button onClick={() => navigate('/certificates')} className="btn-primary mt-4">
+          {i18t('common.back')}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => navigate('/certificates')}
+            className="p-2 rounded-lg hover:bg-n-panel-alt transition-colors"
+          >
+            <ArrowLeft size={20} className="text-n-muted" />
+          </button>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-2xl font-bold text-n-text">{certificate.name}</h1>
+              <CertificateStatusBadge status={certificate.status} />
+            </div>
+            {certificate.certificateNo && (
+              <p className="text-sm text-n-muted">{certificate.certificateNo}</p>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {canEdit && (
+            <button
+              onClick={() => navigate(`/certificates/${id}/edit`)}
+              className="btn-secondary flex items-center gap-2"
+            >
+              <Edit size={16} />
+              <span className="hidden sm:inline">{i18t('common.edit')}</span>
+            </button>
+          )}
+          {canDelete && (
+            <button
+              onClick={() => setShowDeleteModal(true)}
+              className="btn-danger flex items-center gap-2"
+            >
+              <Trash2 size={16} />
+              <span className="hidden sm:inline">{i18t('common.delete')}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Alerts */}
+      {certificate.needsUpdate && (
+        <div className="flex items-start gap-3 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
+          <AlertTriangle size={18} className="text-amber-500 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="text-sm font-medium text-amber-500">
+              {i18t('certificates.statusMismatch')}
+            </p>
+            <p className="text-xs text-amber-500/80">
+              {i18t('certificates.statusMismatchDesc')}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {certificate.daysUntilExpiry < 0 && (
+        <div className="flex items-start gap-3 p-3 rounded-lg bg-red-500/10 border border-red-500/20">
+          <AlertTriangle size={18} className="text-red-500 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="text-sm font-medium text-red-500">
+              {i18t('certificates.expiredAlert', { count: 1 })}
+            </p>
+            <p className="text-xs text-red-500/80">
+              {i18t('certificates.expiredDesc', { days: Math.abs(certificate.daysUntilExpiry) })}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {certificate.daysUntilExpiry >= 0 && certificate.daysUntilExpiry <= 30 && (
+        <div className="flex items-start gap-3 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
+          <Clock size={18} className="text-amber-500 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="text-sm font-medium text-amber-500">
+              {i18t('certificates.expiringAlert', { count: 1 })}
+            </p>
+            <p className="text-xs text-amber-500/80">
+              {i18t('certificates.expiringDesc', { days: certificate.daysUntilExpiry })}
+            </p>
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Main Info */}
+        <div className="lg:col-span-2 space-y-6">
+          {/* Certificate Info Card */}
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="card p-5"
+          >
+            <h2 className="text-lg font-semibold text-n-text mb-4 flex items-center gap-2">
+              <FileText size={18} className="text-n-accent" />
+              {i18t('certificates.certificateInfo')}
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <p className="text-xs text-n-muted uppercase tracking-wide">{i18t('certificates.category')}</p>
+                <p className="text-sm font-medium text-n-text mt-1">
+                  {CATEGORY_LABELS[certificate.category] || certificate.category}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-n-muted uppercase tracking-wide">{i18t('certificates.issuedBy')}</p>
+                <p className="text-sm font-medium text-n-text mt-1">{certificate.issuedBy}</p>
+              </div>
+              <div>
+                <p className="text-xs text-n-muted uppercase tracking-wide">{i18t('certificates.classSociety')}</p>
+                <div className="mt-1">
+                  <ClassSocietyBadge value={certificate.classSociety} size="md" />
+                </div>
+              </div>
+              <div>
+                <p className="text-xs text-n-muted uppercase tracking-wide">{i18t('certificates.status')}</p>
+                <div className="mt-1">
+                  <CertificateStatusBadge status={certificate.status} size="md" />
+                </div>
+              </div>
+            </div>
+          </motion.div>
+
+          {/* Dates Card */}
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.1 }}
+            className="card p-5"
+          >
+            <h2 className="text-lg font-semibold text-n-text mb-4 flex items-center gap-2">
+              <Calendar size={18} className="text-n-accent" />
+              {i18t('certificates.dates')}
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="p-3 rounded-lg bg-n-panel-alt">
+                <p className="text-xs text-n-muted">{i18t('certificates.issuedDate')}</p>
+                <p className="text-sm font-medium text-n-text mt-1">{formatDate(certificate.issuedDate)}</p>
+              </div>
+              <div className={`p-3 rounded-lg ${certificate.daysUntilExpiry < 0 ? 'bg-red-500/10' : certificate.daysUntilExpiry <= 30 ? 'bg-amber-500/10' : 'bg-n-panel-alt'}`}>
+                <p className="text-xs text-n-muted">{i18t('certificates.expiryDate')}</p>
+                <p className="text-sm font-medium text-n-text mt-1">{formatDate(certificate.expiryDate)}</p>
+                <div className="mt-2">
+                  <ExpiryBadge daysUntilExpiry={certificate.daysUntilExpiry} size="sm" />
+                </div>
+              </div>
+              {certificate.lastEndorsement && (
+                <div className="p-3 rounded-lg bg-n-panel-alt">
+                  <p className="text-xs text-n-muted">{i18t('certificates.lastEndorsement')}</p>
+                  <p className="text-sm font-medium text-n-text mt-1">{formatDate(certificate.lastEndorsement)}</p>
+                </div>
+              )}
+              {certificate.nextEndorsement && (
+                <div className="p-3 rounded-lg bg-n-panel-alt">
+                  <p className="text-xs text-n-muted">{i18t('certificates.nextEndorsement')}</p>
+                  <p className="text-sm font-medium text-n-text mt-1">{formatDate(certificate.nextEndorsement)}</p>
+                </div>
+              )}
+            </div>
+          </motion.div>
+
+          {/* Notes */}
+          {certificate.notes && (
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.2 }}
+              className="card p-5"
+            >
+              <h2 className="text-lg font-semibold text-n-text mb-3">{i18t('common.notes')}</h2>
+              <p className="text-sm text-n-text-sub whitespace-pre-wrap">{certificate.notes}</p>
+            </motion.div>
+          )}
+        </div>
+
+        {/* Sidebar */}
+        <div className="space-y-6">
+          {/* Facility Card */}
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="card p-5"
+          >
+            <h2 className="text-sm font-semibold text-n-text mb-3 flex items-center gap-2">
+              <Building2 size={16} className="text-n-accent" />
+              {t.facility}
+            </h2>
+            <div className="space-y-2">
+              <p className="text-sm font-medium text-n-text">{certificate.facility.name}</p>
+              {certificate.facility.identifier && (
+                <p className="text-xs text-n-muted">{certificate.facility.identifier}</p>
+              )}
+              {certificate.facility.flag && (
+                <p className="text-xs text-n-muted flex items-center gap-1">
+                  <span className="text-base">{certificate.facility.flag}</span>
+                </p>
+              )}
+            </div>
+          </motion.div>
+
+          {/* Document Card */}
+          {certificate.documentUrl && (
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.1 }}
+              className="card p-5"
+            >
+              <h2 className="text-sm font-semibold text-n-text mb-3 flex items-center gap-2">
+                <FileText size={16} className="text-n-accent" />
+                {i18t('certificates.document')}
+              </h2>
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 p-2 rounded-lg bg-n-panel-alt">
+                  <FileCheck size={16} className="text-n-accent" />
+                  <span className="text-sm text-n-text-sub truncate flex-1">
+                    {certificate.documentUrl.split('/').pop()}
+                  </span>
+                </div>
+                <a
+                  href={certificate.documentUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-secondary w-full flex items-center justify-center gap-2 text-sm"
+                >
+                  <ExternalLink size={14} />
+                  {i18t('certificates.viewDocument')}
+                </a>
+              </div>
+            </motion.div>
+          )}
+
+          {/* Metadata */}
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.2 }}
+            className="card p-5"
+          >
+            <h2 className="text-sm font-semibold text-n-text mb-3">{i18t('common.details')}</h2>
+            <div className="space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-n-muted">{i18t('certificates.created')}</span>
+                <span className="text-n-text-sub">{formatDate(certificate.createdAt)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-n-muted">{i18t('certificates.updated')}</span>
+                <span className="text-n-text-sub">{formatDate(certificate.updatedAt)}</span>
+              </div>
+            </div>
+          </motion.div>
+        </div>
+      </div>
+
+      {/* Delete Modal */}
+      <Modal
+        isOpen={showDeleteModal}
+        onClose={() => setShowDeleteModal(false)}
+        title={i18t('certificates.deleteTitle')}
+        size="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-n-text-sub">{i18t('certificates.deleteConfirm')}</p>
+          <div className="flex justify-end gap-3">
+            <button onClick={() => setShowDeleteModal(false)} className="btn-secondary">
+              {i18t('common.cancel')}
+            </button>
+            <button onClick={handleDelete} disabled={deleting} className="btn-danger">
+              {deleting ? i18t('common.loading') : i18t('common.delete')}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}

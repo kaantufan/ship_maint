@@ -32,6 +32,7 @@ export interface Terminology {
     inventory: string;
     suppliers: string;
     manuals: string;
+    certificates: string;
     personnel: string;
     settings: string;
     // UI labels
@@ -61,6 +62,7 @@ export const DEFAULT_TERMINOLOGY: Terminology = {
     inventory: 'Inventory',
     suppliers: 'Suppliers',
     manuals: 'Manuals',
+    certificates: 'Certificates',
     personnel: 'Personnel',
     settings: 'Settings',
     // UI labels
@@ -141,6 +143,10 @@ export const useAuthStore = create<AuthState>()(
 // Helper functions
 export const isAdmin = (user: User | null): boolean => {
     return user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
+};
+
+export const isManager = (user: User | null): boolean => {
+    return user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN' || user?.role === 'MANAGER';
 };
 
 export const canApprove = (user: User | null): boolean => {

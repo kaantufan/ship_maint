@@ -309,6 +309,7 @@ model Company {
   checklistTemplates     ChecklistTemplate[]
   slaConfigs             SLAConfig[]
   reports                Report[]
+  workOrderComments      WorkOrderComment[]
 
   @@map("companies")
 }
@@ -390,6 +391,7 @@ model User {
   runningHoursLogs    RunningHoursLog[]
   deviceSessions      DeviceSession[]
   feedback            Feedback[]
+  workOrderComments   WorkOrderComment[]
 
   @@unique([email, companyId])
   @@unique([username, companyId])
@@ -687,6 +689,7 @@ model WorkOrder {
   checklist      WorkOrderChecklist[]
   stockMovements StockMovement[]      @relation("WorkOrderMovements")
   documents      Document[]           @relation("WorkOrderDocuments")
+  comments       WorkOrderComment[]
 
   @@unique([workOrderNumber, companyId])
   @@index([companyId, status, dueDate])
@@ -714,6 +717,29 @@ model WorkOrderChecklist {
 
   @@index([companyId])
   @@map("work_order_checklists")
+}
+
+// ============================================
+// WORK ORDER COMMENTS (Socket.io Messaging)
+// ============================================
+
+model WorkOrderComment {
+  id          String   @id @default(uuid())
+  companyId   String
+  workOrderId String
+  userId      String
+  content     String
+  attachments Json?    // [{ url, type, name }]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id])
+  company     Company   @relation(fields: [companyId], references: [id])
+
+  @@index([workOrderId])
+  @@index([companyId])
+  @@map("work_order_comments")
 }
 
 model MaintenanceRecord {

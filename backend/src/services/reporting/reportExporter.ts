@@ -1,4 +1,282 @@
-import { ReportResult } from './reportEngine';
+import { ReportResult, ReportType } from './reportEngine';
+import { generatePDF, buildReportHtml, PDFOptions } from './pdfGenerator';
+
+/**
+ * Export a report result as a PDF Buffer.
+ */
+export async function exportToPDF(
+  report: ReportResult,
+  options: PDFOptions = {}
+): Promise<Buffer> {
+  const htmlContent = buildReportHtml({
+    title: report.title,
+    summary: report.summary,
+    content: buildReportContent(report),
+  });
+
+  return generatePDF(htmlContent, {
+    ...options,
+    headerText: options.headerText || `${report.reportType} Report • ${new Date().toLocaleDateString('tr-TR')}`,
+  });
+}
+
+/**
+ * Build report-specific HTML content based on report type.
+ */
+function buildReportContent(report: ReportResult): string {
+  switch (report.reportType) {
+    case 'WO_SUMMARY':
+      return buildWOSummaryContent(report);
+    case 'MAINTENANCE_COST':
+      return buildMaintenanceCostContent(report);
+    case 'INVENTORY_STATUS':
+      return buildInventoryStatusContent(report);
+    case 'SLA_PERFORMANCE':
+      return buildSLAPerformanceContent(report);
+    case 'EQUIPMENT_HEALTH':
+      return buildEquipmentHealthContent(report);
+    default:
+      return buildGenericContent(report);
+  }
+}
+
+// ─── WO Summary Content ───────────────────────────────────────────────────
+
+function buildWOSummaryContent(report: ReportResult): string {
+  const { byStatus, byPriority, byTechnician } = report.data || {};
+
+  return `
+    ${buildMetricsGrid(report.summary)}
+
+    <h3>Work Orders by Status</h3>
+    ${buildKeyValueTable(byStatus, 'Status', 'Count', (v) => String(v))}
+
+    <h3>Work Orders by Priority</h3>
+    ${buildKeyValueTable(byPriority, 'Priority', 'Count', (v) => String(v))}
+
+    <h3>Performance by Technician</h3>
+    ${buildTable(
+      byTechnician || [],
+      ['name', 'assigned', 'completed', 'avgHours'],
+      ['Technician', 'Assigned', 'Completed', 'Avg. Hours'],
+      {
+        avgHours: (v) => typeof v === 'number' ? `${v.toFixed(1)}h` : '-',
+      }
+    )}
+  `;
+}
+
+// ─── Maintenance Cost Content ───────────────────────────────────────────────
+
+function buildMaintenanceCostContent(report: ReportResult): string {
+  const { byEquipment, byMonth } = report.data || {};
+
+  return `
+    ${buildMetricsGrid(report.summary)}
+
+    <h3>Cost by Equipment</h3>
+    ${buildTable(
+      byEquipment || [],
+      ['name', 'woCount', 'totalCost'],
+      ['Equipment', 'WO Count', 'Total Cost'],
+      {
+        totalCost: (v) => formatCurrency(v),
+      }
+    )}
+
+    <h3>Cost by Month</h3>
+    ${buildTable(
+      byMonth || [],
+      ['month', 'cost'],
+      ['Month', 'Cost'],
+      {
+        cost: (v) => formatCurrency(v),
+      }
+    )}
+  `;
+}
+
+// ─── Inventory Status Content ─────────────────────────────────────────────
+
+function buildInventoryStatusContent(report: ReportResult): string {
+  const { topConsumed, byCategory } = report.data || {};
+
+  return `
+    ${buildMetricsGrid(report.summary)}
+
+    <h3>Top Consumed Items</h3>
+    ${buildTable(
+      topConsumed || [],
+      ['name', 'consumed', 'remaining'],
+      ['Item Name', 'Consumed', 'Remaining'],
+      {
+        remaining: (v) => renderBadge(v, v > 10 ? 'success' : v > 0 ? 'warning' : 'danger'),
+      }
+    )}
+
+    <h3>Items by Category</h3>
+    ${buildTable(
+      byCategory || [],
+      ['category', 'count', 'totalValue'],
+      ['Category', 'Count', 'Total Stock'],
+    )}
+  `;
+}
+
+// ─── SLA Performance Content ──────────────────────────────────────────────
+
+function buildSLAPerformanceContent(report: ReportResult): string {
+  const { byFacility } = report.data || {};
+
+  return `
+    ${buildMetricsGrid(report.summary)}
+
+    <h3>SLA Compliance by Facility</h3>
+    ${buildTable(
+      byFacility || [],
+      ['name', 'total', 'met', 'compliance'],
+      ['Facility', 'Total Tracked', 'Met SLA', 'Compliance %'],
+      {
+        compliance: (v) => renderBadge(`${v}%`, v >= 95 ? 'success' : v >= 80 ? 'warning' : 'danger'),
+      }
+    )}
+  `;
+}
+
+// ─── Equipment Health Content ────────────────────────────────────────────
+
+function buildEquipmentHealthContent(report: ReportResult): string {
+  const { topFailures } = report.data || {};
+
+  return `
+    ${buildMetricsGrid(report.summary)}
+
+    <h3>Top Equipment Failures</h3>
+    ${buildTable(
+      topFailures || [],
+      ['name', 'woCount', 'lastFailure'],
+      ['Equipment', 'Failure Count', 'Last Failure'],
+      {
+        lastFailure: (v) => v ? new Date(v).toLocaleDateString('tr-TR') : '-',
+      }
+    )}
+  `;
+}
+
+// ─── Generic Content ──────────────────────────────────────────────────────
+
+function buildGenericContent(report: ReportResult): string {
+  const data = report.data || {};
+  let html = '';
+
+  for (const [sectionName, sectionData] of Object.entries(data)) {
+    if (Array.isArray(sectionData) && sectionData.length > 0) {
+      html += `<h3>${toTitleCase(sectionName)}</h3>`;
+      const keys = Object.keys(sectionData[0]);
+      html += buildTable(sectionData, keys, keys.map(toTitleCase));
+    } else if (typeof sectionData === 'object' && sectionData !== null) {
+      html += `<h3>${toTitleCase(sectionName)}</h3>`;
+      html += buildKeyValueTable(sectionData, 'Key', 'Value', (v) => String(v ?? '-'));
+    }
+  }
+
+  return html || '<p>No detailed data available.</p>';
+}
+
+// ─── Helper Components ────────────────────────────────────────────────────
+
+function buildMetricsGrid(summary: Record<string, any>): string {
+  const metrics = Object.entries(summary).slice(0, 6);
+
+  return `
+    <div class="metrics-grid">
+      ${metrics.map(([key, value]) => `
+        <div class="metric-card">
+          <div class="metric-value">${formatMetric(value)}</div>
+          <div class="metric-label">${toTitleCase(key)}</div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function buildTable(
+  rows: any[],
+  keys: string[],
+  headers: string[],
+  formatters: Record<string, (v: any) => string> = {}
+): string {
+  if (!rows || rows.length === 0) {
+    return '<p><em>No data available</em></p>';
+  }
+
+  return `
+    <table>
+      <thead>
+        <tr>${headers.map(h => `<th>${escapeHtml(h)}</th>`).join('')}</tr>
+      </thead>
+      <tbody>
+        ${rows.map(row => `
+          <tr>${keys.map(k => `<td>${formatters[k] ? formatters[k](row[k]) : escapeHtml(String(row[k] ?? '-'))}</td>`).join('')}</tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+}
+
+function buildKeyValueTable(
+  obj: Record<string, any>,
+  keyHeader: string,
+  valueHeader: string,
+  valueFormatter: (v: any) => string
+): string {
+  const entries = Object.entries(obj || {});
+  if (entries.length === 0) {
+    return '<p><em>No data available</em></p>';
+  }
+
+  return `
+    <table>
+      <thead>
+        <tr>
+          <th>${escapeHtml(keyHeader)}</th>
+          <th>${escapeHtml(valueHeader)}</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${entries.map(([k, v]) => `
+          <tr>
+            <td>${escapeHtml(toTitleCase(k))}</td>
+            <td>${valueFormatter(v)}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+}
+
+function renderBadge(value: any, type: 'success' | 'warning' | 'danger' | 'info'): string {
+  return `<span class="badge badge-${type}">${escapeHtml(String(value))}</span>`;
+}
+
+function formatCurrency(value: any): string {
+  if (value === null || value === undefined) return '-';
+  const num = typeof value === 'string' ? parseFloat(value) : value;
+  if (isNaN(num)) return '-';
+  return new Intl.NumberFormat('tr-TR', {
+    style: 'currency',
+    currency: 'TRY',
+  }).format(num);
+}
+
+function formatMetric(value: any): string {
+  if (value === null || value === undefined) return '-';
+  if (typeof value === 'number') {
+    if (Number.isInteger(value)) return value.toLocaleString('tr-TR');
+    return value.toFixed(2);
+  }
+  return String(value);
+}
 
 /**
  * Export a report result as a CSV string (UTF-8 BOM included).
@@ -109,4 +387,13 @@ function flattenObject(obj: any, prefix = ''): [string, any][] {
   }
 
   return entries;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
 }

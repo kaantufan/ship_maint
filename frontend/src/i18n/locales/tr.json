@@ -416,7 +416,33 @@
         "finish": "Kurulumu Tamamla",
         "companyInfo": "Şirket Bilgileri",
         "firstFacility": "İlk Tesisiniz",
-        "teamSetup": "Ekip Kurulumu"
+        "teamSetup": "Ekip Kurulumu",
+        "welcome": {
+            "title": "Neryth CMMS'e Hoş Geldiniz",
+            "content": "Platformu tanımak için kısa bir tura çıkalım. Neryth, tüm tesislerinizde bakım, iş emirleri ve uyumluluk yönetimine yardımcı olur."
+        },
+        "dashboard": {
+            "title": "Kontrol Paneliniz",
+            "content": "Bu sizin komuta merkeziniz. Filo sağlığını, yaklaşan bakımları, kritik uyarıları ve son aktiviteleri tek bir yerde görüntüleyin."
+        },
+        "facility": {
+            "title": "Tesisler",
+            "content": "Tesisler organizasyonun temel birimidir. Tesislerinizi görüntülemek, yeni tesis oluşturmak veya mevcutları yönetmek için buraya tıklayın. Her tesis kendi sektörüne ve özelliklerine sahip olabilir."
+        },
+        "workOrder": {
+            "title": "İş Emri Oluşturun",
+            "content": "Kontrol panelinden hızlıca iş emri oluşturun. İş emirleri, bakım görevlerini oluşturmadan tamamlanmaya kadar takip eder. Başlamak için bu butona tıklayın."
+        },
+        "finish": {
+            "title": "Hazırsınız!",
+            "content": "Tur tamamlandı. Kenar çubuğu navigasyonunu kullanarak platformu keşfedin. Yardıma mı ihtiyacınız var? Sağ alt köşedeki yardım butonunu arayın."
+        },
+        "buttons": {
+            "next": "İleri",
+            "back": "Geri",
+            "skip": "Tur Atla",
+            "finish": "Bitir"
+        }
     },
     "register": {
         "title": "Hesap Oluştur",
@@ -616,7 +642,16 @@
         "next": "İleri",
         "createFacility": "Tesis Oluştur",
         "createdSuccess": "Tesis başarıyla oluşturuldu",
-        "createError": "Tesis oluşturulamadı"
+        "createError": "Tesis oluşturulamadı",
+        "activeModules": "Aktif Modüller",
+        "sectorSpecific": "Sektöre Özel",
+        "universalModules": "Evrensel Modüller",
+        "terminologyNote": "Terminoloji",
+        "terminologyPreview": "'Tesis' yerine '{{facility}}' kullanılacak",
+        "defaultTemplates": "Varsayılan Şablonlar",
+        "selectSectorToPreview": "Özellikleri görmek için bir sektör seçin",
+        "standardModules": "Standart modüller etkin",
+        "defaultFacility": "Tesis"
     },
     "roles": {
         "SUPER_ADMIN": "Süper Yönetici",
@@ -642,5 +677,86 @@
         "RETAIL": "Perakende",
         "CONSTRUCTION": "İnşaat",
         "WATER_WASTEWATER": "Su ve Atıksu"
+    },
+    "certificates": {
+        "title": "Sertifikalar",
+        "create": "Yeni Sertifika",
+        "edit": "Sertifikayı Düzenle",
+        "createSubtitle": "Yeni bir sertifika kaydı oluşturun",
+        "editSubtitle": "Sertifika detaylarını güncelleyin",
+        "subtitle": "Mevzuat, klas ve bayrak devleti sertifikalarını yönetin",
+        "hint": "Tüm sertifikaları ve son kullanma tarihlerini takip edin. Sistem son kullanma tarihlerine göre durumu otomatik hesaplar.",
+        "searchPlaceholder": "Sertifikalarda ara...",
+        "allStatuses": "Tüm Durumlar",
+        "noCertificates": "Sertifika bulunamadı",
+        "noCertificatesDesc": "Henüz sertifika oluşturulmamış. Yeni bir sertifika ekleyerek başlayın.",
+        "checkExpiry": "Son Tarihleri Kontrol Et",
+        "total": "Toplam",
+        "active": "Aktif",
+        "expiringSoon": "Yakında Sona Erecek",
+        "expired": "Süresi Dolmuş",
+        "expiringAlert": "{{count}} sertifikanın süresi 30 gün içinde dolacak",
+        "expiredAlert": "{{count}} sertifikanın süresi doldu",
+        "expiringDesc": "Bu sertifikanın süresi {{days}} gün içinde dolacak. Yenileme işlemi önerilir.",
+        "expiredDesc": "Bu sertifikanın süresi {{days}} gün önce doldu. Acil yenileme gerekli.",
+        "statusMismatch": "Durum güncellemesi gerekli",
+        "statusMismatchDesc": "Son kullanma tarihine göre hesaplanan durum, mevcut durumdan farklı. Güncellemek için son tarih kontrolünü çalıştırın.",
+        "notFound": "Sertifika bulunamadı",
+        "deleted": "Sertifika başarıyla silindi",
+        "deleteFailed": "Sertifika silinemedi",
+        "deleteTitle": "Sertifikayı Sil",
+        "deleteConfirm": "Bu sertifikayı silmek istediğinizden emin misiniz? Bu işlem geri alınamaz.",
+        "created": "Sertifika başarıyla oluşturuldu",
+        "createFailed": "Sertifika oluşturulamadı",
+        "updated": "Sertifika başarıyla güncellendi",
+        "updateFailed": "Sertifika güncellenemedi",
+        "certificateInfo": "Sertifika Bilgileri",
+        "basicInfo": "Temel Bilgiler",
+        "name": "Sertifika Adı",
+        "namePlaceholder": "örn. Yüklü Çizgi Sertifikası",
+        "certificateNo": "Sertifika Numarası",
+        "certificateNoPlaceholder": "örn. YC-2024-001",
+        "category": "Kategori",
+        "categories": {
+            "statutory": "Mevzuat",
+            "class": "Klas",
+            "flagState": "Bayrak Devleti",
+            "pAndI": "P&I"
+        },
+        "issuedBy": "Düzenleyen",
+        "issuedByPlaceholder": "örn. Denizcilik İdaresi",
+        "classSociety": "Klas Kuruluşu",
+        "status": "Durum",
+        "dates": "Önemli Tarihler",
+        "issuedDate": "Düzenleme Tarihi",
+        "expiryDate": "Son Kullanma Tarihi",
+        "lastEndorsement": "Son Onay",
+        "nextEndorsement": "Sonraki Onay",
+        "document": "Doküman",
+        "uploadDocument": "Yüklemek için tıklayın veya sürükleyip bırakın",
+        "viewDocument": "Dokümanı Görüntüle",
+        "facility": "Tesis",
+        "created": "Oluşturulma",
+        "updated": "Güncellenme",
+        "notes": "Notlar",
+        "notesPlaceholder": "Bu sertifika hakkında ek bilgiler...",
+        "expiryBeforeIssue": "Son kullanma tarihi düzenleme tarihinden sonra olmalıdır"
+    },
+    "modules": {
+        "certificates": "Sertifikalar",
+        "surveys": "Anketler",
+        "compliance": "Uyumluluk",
+        "checklist": "Kontrol Listeleri",
+        "ranks": "Rütbeler",
+        "sla": "SLA",
+        "fleet": "Filo",
+        "running_hours": "Çalışma Saatleri",
+        "bom": "Parça Listesi",
+        "work_orders": "İş Emirleri",
+        "inventory": "Envanter",
+        "documents": "Dokümanlar",
+        "manuals": "El Kitapları",
+        "notifications": "Bildirimler",
+        "analytics": "Analitik"
     }
 }

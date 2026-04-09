@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
@@ -54,6 +55,77 @@ const SECTOR_META: Record<string, { icon: LucideIcon; description: string }> = {
   WATER_WASTEWATER: { icon: Droplets, description: 'Water treatment and sewage systems' },
 };
 
+interface SectorCardProps {
+  sector: string;
+  isSelected: boolean;
+  onSelect: (sector: string) => void;
+  apiDescription?: string;
+}
+
+function SectorCard({ sector, isSelected, onSelect, apiDescription }: SectorCardProps) {
+  const [showTooltip, setShowTooltip] = useState(false);
+
+  const meta = SECTOR_META[sector] ?? { icon: Building2, description: '' };
+  const Icon = meta.icon;
+  const description = apiDescription || meta.description;
+
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(sector)}
+      onMouseEnter={() => setShowTooltip(true)}
+      onMouseLeave={() => setShowTooltip(false)}
+      onFocus={() => setShowTooltip(true)}
+      onBlur={() => setShowTooltip(false)}
+      className={cn(
+        'relative flex items-start gap-3 p-4 rounded-xl text-left transition-all border',
+        isSelected
+          ? 'bg-[rgb(var(--n-accent))]/10 border-[rgb(var(--n-accent))]/50 ring-1 ring-[rgb(var(--n-accent))]/30'
+          : 'bg-n-panel border-n-border hover:border-[rgb(var(--n-accent))]/30'
+      )}
+    >
+      {/* Tooltip */}
+      {showTooltip && description && (
+        <div className="absolute bottom-full left-0 right-0 mb-2 z-20">
+          <div className="bg-n-text text-n-panel text-xs rounded-lg py-2 px-3 shadow-lg">
+            <p className="font-medium">{formatSectorName(sector)}</p>
+            <p className="text-n-muted/80 mt-0.5">{description}</p>
+            <div className="absolute top-full left-6 -mt-1 w-2 h-2 bg-n-text rotate-45" />
+          </div>
+        </div>
+      )}
+
+      <div
+        className={cn(
+          'p-2 rounded-lg flex-shrink-0',
+          isSelected ? 'bg-[rgb(var(--n-accent))]/20' : 'bg-n-panel-alt'
+        )}
+      >
+        <Icon
+          size={20}
+          className={isSelected ? 'text-[rgb(var(--n-accent))]' : 'text-n-muted'}
+        />
+      </div>
+      <div className="flex-1 min-w-0">
+        <p
+          className={cn(
+            'text-sm font-semibold',
+            isSelected ? 'text-[rgb(var(--n-accent))]' : 'text-n-text'
+          )}
+        >
+          {formatSectorName(sector)}
+        </p>
+        <p className="text-xs text-n-muted mt-0.5 line-clamp-2">{description}</p>
+      </div>
+      {isSelected && (
+        <div className="flex-shrink-0 mt-0.5 w-5 h-5 rounded-full bg-[rgb(var(--n-accent))]/20 flex items-center justify-center">
+          <Check size={12} className="text-[rgb(var(--n-accent))]" />
+        </div>
+      )}
+    </button>
+  );
+}
+
 function formatSectorName(key: string): string {
   return key
     .replace(/_/g, ' ')
@@ -101,52 +173,15 @@ export default function SectorPicker({ selectedSector, onSelect }: SectorPickerP
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-      {sectorCodes.map((sector) => {
-        const meta = SECTOR_META[sector] ?? { icon: Building2, description: '' };
-        const Icon = meta.icon;
-        const description = apiDescriptions[sector] || meta.description;
-        const isSelected = selectedSector === sector;
-
-        return (
-          <button
-            key={sector}
-            type="button"
-            onClick={() => onSelect(sector)}
-            className={cn(
-              'relative flex items-start gap-3 p-4 rounded-xl text-left transition-all border',
-              isSelected
-                ? 'bg-[rgb(var(--n-accent))]/10 border-[rgb(var(--n-accent))]/50 ring-1 ring-[rgb(var(--n-accent))]/30'
-                : 'bg-n-panel border-n-border hover:border-[rgb(var(--n-accent))]/30'
-            )}
-          >
-            <div
-              className={cn(
-                'p-2 rounded-lg flex-shrink-0',
-                isSelected ? 'bg-[rgb(var(--n-accent))]/20' : 'bg-n-panel-alt'
-              )}
-            >
-              <Icon
-                size={20}
-                className={isSelected ? 'text-[rgb(var(--n-accent))]' : 'text-n-muted'}
-              />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p
-                className={cn(
-                  'text-sm font-semibold',
-                  isSelected ? 'text-[rgb(var(--n-accent))]' : 'text-n-text'
-                )}
-              >
-                {formatSectorName(sector)}
-              </p>
-              <p className="text-xs text-n-muted mt-0.5 line-clamp-2">{description}</p>
-            </div>
-            {isSelected && (
-              <Check size={16} className="text-[rgb(var(--n-accent))] flex-shrink-0 mt-0.5" />
-            )}
-          </button>
-        );
-      })}
+      {sectorCodes.map((sector) => (
+        <SectorCard
+          key={sector}
+          sector={sector}
+          isSelected={selectedSector === sector}
+          onSelect={onSelect}
+          apiDescription={apiDescriptions[sector]}
+        />
+      ))}
     </div>
   );
 }

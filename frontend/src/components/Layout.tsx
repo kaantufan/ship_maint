@@ -25,6 +25,8 @@ import {
     Ship,
     Monitor,
     Command,
+    FileText,
+    ClipboardCheck,
 } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -45,6 +47,8 @@ import NerythLogo from './NerythLogo';
 import FeedbackWidget from './FeedbackWidget';
 import FacilitySwitcher from './FacilitySwitcher';
 import ChatLauncher from './chat/ChatLauncher';
+import OnboardingTour from './onboarding/OnboardingTour';
+import HelpButton from './onboarding/HelpButton';
 
 /* ── Navigation sections ── */
 const personnelNavigation = [
@@ -64,23 +68,25 @@ export default function Layout() {
     const navigate = useNavigate();
 
     /* Operations */
-    const operationsNav = [
+    const operationsNav: NavItemType[] = [
         { name: t.dashboard, href: '/', icon: LayoutDashboard },
         { name: t.workOrders, href: '/work-orders', icon: ListChecks },
         { name: t.maintenance, href: '/maintenance', icon: ClipboardList },
     ];
+    /* Reference */
+    const referenceNav: NavItemType[] = [
+        { name: t.manuals, href: '/manuals', icon: BookOpen },
+        { name: t.certificates, href: '/certificates', icon: FileText },
+        { name: 'Surveys', href: '/surveys', icon: ClipboardCheck },
+    ];
     /* Assets — hide /facilities when sector maps facilities→fleet (e.g. Maritime) */
-    const assetsNav = [
+    const assetsNav: NavItemType[] = [
         { name: t.fleet, href: '/fleet', icon: Ship },
         ...(t.facilities !== t.fleet
-            ? [{ name: t.facilities, href: '/facilities', icon: Building2 }]
+            ? [{ name: t.facilities, href: '/facilities', icon: Building2, dataTour: 'facilities-nav' }]
             : []),
         { name: t.inventory, href: '/inventory', icon: Package },
         { name: t.suppliers, href: '/suppliers', icon: Truck },
-    ];
-    /* Reference */
-    const referenceNav = [
-        { name: t.manuals, href: '/manuals', icon: BookOpen },
     ];
 
     const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -131,11 +137,13 @@ export default function Layout() {
     const contentMargin = collapsed ? 'md:ml-[72px]' : 'md:ml-[256px]';
 
     /* ── Sidebar nav item renderer — Glow Pill Active State ── */
-    const NavItem = ({ item }: { item: { name: string; href: string; icon: any } }) => (
+    interface NavItemType { name: string; href: string; icon: any; dataTour?: string }
+    const NavItem = ({ item }: { item: NavItemType }) => (
         <NavLink
             key={item.name}
             to={item.href}
             end={item.href === '/'}
+            data-tour={item.dataTour}
             className={({ isActive }) => `
                 group flex items-center gap-3 rounded-xl transition-all duration-200 relative
                 ${collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'}
@@ -452,6 +460,8 @@ export default function Layout() {
 
                         {/* Right section */}
                         <div className="flex items-center gap-2">
+                            <HelpButton variant="header" />
+
                             <ThemeToggle collapsed />
 
                             {/* Command Palette Trigger */}
@@ -557,6 +567,9 @@ export default function Layout() {
 
             {/* ===== Feedback Widget ===== */}
             <FeedbackWidget />
+
+            {/* ===== Onboarding Tour (first-time users only) ===== */}
+            <OnboardingTour />
 
             {/* ===== Command Palette ===== */}
             <CommandPalette />

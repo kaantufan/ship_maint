@@ -121,4 +121,28 @@ export const queryKeys = {
         apiKeys: () => ['api-keys'] as const,
         webhooks: () => ['webhooks'] as const,
     },
+
+    // Certificates
+    certificates: {
+        all: (params?: Record<string, any>) => ['certificates', params] as const,
+        detail: (id: string) => ['certificate', id] as const,
+        stats: (facilityId?: string) => ['certificate-stats', facilityId] as const,
+    },
+
+    // Surveys
+    surveys: {
+        all: (params?: Record<string, any>) => ['surveys', params] as const,
+        detail: (id: string) => ['survey', id] as const,
+        stats: (facilityId?: string) => ['survey-stats', facilityId] as const,
+        upcoming: (facilityId?: string) => ['survey-upcoming', facilityId] as const,
+    },
+
+    // Compliance
+    compliance: {
+        frameworks: (facilityId?: string) => ['compliance-frameworks', facilityId] as const,
+        frameworkSections: (id: string, facilityId?: string) => ['compliance-sections', id, facilityId] as const,
+        sectionChecks: (sectionId: string, facilityId: string) => ['compliance-checks', sectionId, facilityId] as const,
+        facilityOverview: (facilityId: string) => ['compliance-overview', facilityId] as const,
+        frameworkStats: (id: string, facilityId: string) => ['compliance-stats', id, facilityId] as const,
+    },
 };

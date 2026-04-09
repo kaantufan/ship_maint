@@ -3,7 +3,7 @@ import { authenticate } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
 import { prisma } from '../config/database';
 import { generateReport, ReportType, ReportFilters } from '../services/reporting/reportEngine';
-import { exportToCSV, exportToJSON } from '../services/reporting/reportExporter';
+import { exportToCSV, exportToJSON, exportToPDF } from '../services/reporting/reportExporter';
 import logger from '../config/logger';
 
 const router = Router();
@@ -131,8 +131,8 @@ router.get('/:id/export/:format', authenticate, async (req: Request, res: Respon
     const user = req.user!;
     const { format } = req.params;
 
-    if (!['csv', 'json'].includes(format)) {
-      return res.status(400).json({ success: false, error: 'Supported formats: csv, json' });
+    if (!['csv', 'json', 'pdf'].includes(format)) {
+      return res.status(400).json({ success: false, error: 'Supported formats: csv, json, pdf' });
     }
 
     const report = await prisma.report.findFirst({
@@ -149,18 +149,28 @@ router.get('/:id/export/:format', authenticate, async (req: Request, res: Respon
     if (filters.dateTo) filters.dateTo = new Date(filters.dateTo as any);
 
     const result = await generateReport(report.reportType as ReportType, filters);
-    const filename = `${report.reportType}_${new Date().toISOString().slice(0, 10)}.${format}`;
+    const filenameBase = `${report.reportType}_${new Date().toISOString().slice(0, 10)}`;
 
     if (format === 'csv') {
       const csv = exportToCSV(result);
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.csv"`);
       return res.send(csv);
+    }
+
+    if (format === 'pdf') {
+      const pdfBuffer = await exportToPDF(result, {
+        headerText: `${result.title} - ${new Date().toLocaleDateString('tr-TR')}`,
+        format: 'A4',
+      });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.pdf"`);
+      return res.send(pdfBuffer);
     }
 
     const json = exportToJSON(result);
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.json"`);
     return res.send(json);
   } catch (error) {
     logger.error('Failed to export report', { error });

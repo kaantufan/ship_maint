@@ -1,0 +1,272 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Joyride, type Step, type Locale, type EventData, type Options } from 'react-joyride';
+import { tourSteps, joyrideLocale } from './tourSteps';
+import { useOnboarding } from '../../hooks/useOnboarding';
+
+// Joyride status/action/event constants (not exported from package)
+const STATUS = {
+    SKIPPED: 'skipped',
+    FINISHED: 'finished',
+    RUNNING: 'running',
+    READY: 'ready',
+} as const;
+
+const ACTIONS = {
+    SKIP: 'skip',
+    CLOSE: 'close',
+    STOP: 'stop',
+    NEXT: 'next',
+    BACK: 'back',
+} as const;
+
+const LIFECYCLE = {
+    INIT: 'init',
+    READY: 'ready',
+    COMPLETE: 'complete',
+    BEACON: 'beacon',
+    TOOLTIP: 'tooltip',
+} as const;
+
+const EVENTS = {
+    STEP_AFTER: 'step:after',
+    STEP_BEFORE: 'step:before',
+    TARGET_NOT_FOUND: 'error:target_not_found',
+    TOOLTIP: 'tooltip',
+} as const;
+
+interface OnboardingTourProps {
+    run?: boolean;
+    onComplete?: () => void;
+}
+
+export default function OnboardingTour({ run: runProp, onComplete }: OnboardingTourProps) {
+    const { t } = useTranslation();
+    const {
+        isReady,
+        isOnboardingComplete,
+        setStepIndex: persistStepIndex,
+        completeOnboarding,
+    } = useOnboarding();
+
+    // Single source of truth for run state
+    const [isRunning, setIsRunning] = useState(false);
+    // Graceful closure state
+    const [isClosing, setIsClosing] = useState(false);
+    // Current step index (controlled mode)
+    const [currentStep, setCurrentStep] = useState(0);
+    // Track if tour was manually started
+    const manuallyStartedRef = useRef(false);
+    // Timer refs for proper cleanup (browser timer type is number)
+    const autoRunTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    // Memoized steps to prevent re-renders from t function reference changes
+    const steps = useMemo<Step[]>(() => {
+        if (!isReady) return [];
+        return tourSteps(t).map(({ id, ...step }) => step);
+    }, [isReady, t]);
+
+    // Unified run control effect with priority: runProp > auto-run > false
+    useEffect(() => {
+        // Clear any existing auto-run timer
+        if (autoRunTimerRef.current) {
+            clearTimeout(autoRunTimerRef.current);
+            autoRunTimerRef.current = null;
+        }
+
+        // Priority 1: External prop (highest priority)
+        if (runProp !== undefined) {
+            setIsRunning(runProp);
+            if (runProp) {
+                manuallyStartedRef.current = true;
+            }
+        }
+        // Priority 2: Auto-run for first-time users (only if not manually started)
+        else if (isReady && !isOnboardingComplete && !isClosing && !manuallyStartedRef.current) {
+            autoRunTimerRef.current = setTimeout(() => {
+                setIsRunning(true);
+            }, 500);
+        }
+        // Default: ensure stopped
+        else if (!runProp && !isClosing) {
+            setIsRunning(false);
+        }
+
+        return () => {
+            if (autoRunTimerRef.current) {
+                clearTimeout(autoRunTimerRef.current);
+            }
+        };
+    }, [runProp, isReady, isOnboardingComplete, isClosing]);
+
+    // Cleanup on unmount - critical for memory management
+    useEffect(() => {
+        return () => {
+            if (autoRunTimerRef.current) {
+                clearTimeout(autoRunTimerRef.current);
+            }
+            if (closeTimerRef.current) {
+                clearTimeout(closeTimerRef.current);
+            }
+        };
+    }, []);
+
+    // Handle graceful closure with delay
+    const handleClose = useCallback(() => {
+        setIsRunning(false);
+        setIsClosing(true);
+
+        // Clear any existing close timer
+        if (closeTimerRef.current) {
+            clearTimeout(closeTimerRef.current);
+        }
+
+        // Delay before completing to allow animations
+        closeTimerRef.current = setTimeout(() => {
+            completeOnboarding();
+            setIsClosing(false);
+            onComplete?.();
+        }, 300);
+    }, [completeOnboarding, onComplete]);
+
+    const handleEvent = useCallback(
+        (data: EventData) => {
+            const {
+                action,
+                index,
+                status,
+                type,
+                lifecycle,
+            } = data;
+
+            // Update persisted step index when tooltip shows (actual step change)
+            if (type === EVENTS.TOOLTIP && typeof index === 'number') {
+                setCurrentStep(index);
+                persistStepIndex(index);
+            }
+
+            // Handle skip action (user clicked X or Skip button)
+            if (action === ACTIONS.SKIP || action === ACTIONS.CLOSE || status === STATUS.SKIPPED) {
+                handleClose();
+                return;
+            }
+
+            // Handle stop action
+            if (action === ACTIONS.STOP) {
+                setIsRunning(false);
+                return;
+            }
+
+            // Handle step advancement (controlled mode)
+            // Only advance if we get STEP_AFTER
+            if (type === EVENTS.STEP_AFTER) {
+                const nextIndex = (index ?? 0) + 1;
+
+                // Bounds checking
+                if (nextIndex < steps.length) {
+                    setCurrentStep(nextIndex);
+                    persistStepIndex(nextIndex);
+                } else {
+                    // Final step completed - handle finish
+                    handleClose();
+                }
+                return;
+            }
+
+            // Handle target not found error
+            if (type === EVENTS.TARGET_NOT_FOUND) {
+                console.warn(`Onboarding: Target not found for step ${index}, skipping...`);
+                const nextIndex = (index ?? 0) + 1;
+                if (nextIndex < steps.length) {
+                    setCurrentStep(nextIndex);
+                    persistStepIndex(nextIndex);
+                } else {
+                    handleClose();
+                }
+                return;
+            }
+
+            // Handle finish status (tour completed normally)
+            if (status === STATUS.FINISHED) {
+                handleClose();
+                return;
+            }
+
+            // Handle complete lifecycle on final step
+            if (lifecycle === LIFECYCLE.COMPLETE) {
+                handleClose();
+                return;
+            }
+        },
+        [handleClose, persistStepIndex, steps.length]
+    );
+
+    // Graceful unmount - keep mounted during close animation
+    if (!isReady || (isOnboardingComplete && !isClosing)) {
+        return null;
+    }
+
+    const locale = joyrideLocale(t) as Locale;
+
+    // Options for Joyride theming and behavior
+    const joyrideOptions: Partial<Options> = {
+        arrowColor: 'rgb(var(--n-panel))',
+        backgroundColor: 'rgb(var(--n-panel))',
+        overlayColor: 'rgba(0, 0, 0, 0.5)',
+        primaryColor: 'rgb(var(--n-accent))',
+        textColor: 'rgb(var(--n-text-0))',
+        width: 400,
+        zIndex: 10000,
+        scrollOffset: 100,
+        hideOverlay: false,
+        showProgress: true,
+    };
+
+    return (
+        <Joyride
+            onEvent={handleEvent}
+            continuous
+            run={isRunning}
+            stepIndex={currentStep}
+            steps={steps}
+            scrollToFirstStep
+            locale={locale}
+            options={joyrideOptions}
+            styles={{
+                tooltip: {
+                    backgroundColor: 'rgb(var(--n-panel))',
+                    borderRadius: '12px',
+                    boxShadow: '0 10px 40px rgba(0, 0, 0, 0.3)',
+                },
+                tooltipTitle: {
+                    fontSize: '18px',
+                    fontWeight: 600,
+                    marginBottom: '8px',
+                },
+                tooltipContent: {
+                    fontSize: '14px',
+                    lineHeight: '1.5',
+                },
+                buttonPrimary: {
+                    backgroundColor: 'rgb(var(--n-accent))',
+                    borderRadius: '8px',
+                    color: '#fff',
+                    fontSize: '14px',
+                    fontWeight: 500,
+                    padding: '8px 16px',
+                },
+                buttonBack: {
+                    color: 'rgb(var(--n-muted))',
+                    fontSize: '14px',
+                    fontWeight: 500,
+                    marginRight: '12px',
+                },
+                buttonSkip: {
+                    color: 'rgb(var(--n-muted))',
+                    fontSize: '14px',
+                },
+            }}
+        />
+    );
+}

@@ -1,0 +1,434 @@
+import { useState, useEffect } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { useForm } from 'react-hook-form';
+import { ArrowLeft, Save, FileText, Upload, X } from 'lucide-react';
+import { certificatesAPI, facilitiesAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
+import { useAuthStore } from '../store/authStore';
+import { useTerminology } from '../hooks/useTerminology';
+import toast from 'react-hot-toast';
+import { ClassSocietySelect } from '../components/certificates/ClassSocietySelector';
+
+interface CertificateFormData {
+  name: string;
+  certificateNo: string;
+  category: string;
+  issuedBy: string;
+  classSociety: string | null;
+  issuedDate: string;
+  expiryDate: string;
+  lastEndorsement: string | null;
+  nextEndorsement: string | null;
+  facilityId: string;
+  notes: string;
+  documentUrl: string;
+}
+
+export default function CertificateCreate() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { user } = useAuthStore();
+  const t = useTerminology();
+  const { t: i18t } = useTranslation();
+  const isEditMode = !!id;
+
+  const [submitting, setSubmitting] = useState(false);
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+    setValue,
+    watch,
+    reset,
+  } = useForm<CertificateFormData>({
+    defaultValues: {
+      category: 'statutory',
+      issuedDate: new Date().toISOString().split('T')[0],
+      name: '',
+      certificateNo: '',
+      issuedBy: '',
+      classSociety: null,
+      expiryDate: '',
+      lastEndorsement: null,
+      nextEndorsement: null,
+      facilityId: '',
+      notes: '',
+      documentUrl: '',
+    },
+  });
+
+  const classSociety = watch('classSociety');
+  const facilityId = watch('facilityId');
+
+  // Fetch facilities
+  const { data: facilitiesData } = useQuery({
+    queryKey: queryKeys.facilities.all(),
+    queryFn: () => facilitiesAPI.getAll(),
+  });
+
+  const facilities = facilitiesData?.data || [];
+
+  // Fetch certificate data for edit mode
+  const { data: certificateData, isLoading: loadingCertificate } = useQuery({
+    queryKey: queryKeys.certificates.detail(id!),
+    queryFn: () => certificatesAPI.getById(id!),
+    enabled: isEditMode,
+  });
+
+  // Populate form in edit mode
+  useEffect(() => {
+    if (isEditMode && certificateData?.data) {
+      const cert = certificateData.data;
+      reset({
+        name: cert.name,
+        certificateNo: cert.certificateNo || '',
+        category: cert.category,
+        issuedBy: cert.issuedBy,
+        classSociety: cert.classSociety,
+        issuedDate: cert.issuedDate.split('T')[0],
+        expiryDate: cert.expiryDate.split('T')[0],
+        lastEndorsement: cert.lastEndorsement?.split('T')[0] || null,
+        nextEndorsement: cert.nextEndorsement?.split('T')[0] || null,
+        facilityId: cert.facilityId,
+        notes: cert.notes || '',
+        documentUrl: cert.documentUrl || '',
+      });
+    }
+  }, [isEditMode, certificateData, reset]);
+
+  // Set default facility
+  useEffect(() => {
+    if (!isEditMode && facilities.length > 0 && !facilityId) {
+      const preferredFacility = (user as any)?.primaryFacilityId || localStorage.getItem('preferredFacility');
+      const defaultFacility = preferredFacility && facilities.find((f: any) => f.id === preferredFacility)
+        ? preferredFacility
+        : facilities[0]?.id;
+      if (defaultFacility) {
+        setValue('facilityId', defaultFacility);
+      }
+    }
+  }, [facilities, isEditMode, setValue, facilityId, user]);
+
+  const onSubmit = async (data: CertificateFormData) => {
+    try {
+      setSubmitting(true);
+
+      // Validate dates
+      const issuedDate = new Date(data.issuedDate);
+      const expiryDate = new Date(data.expiryDate);
+
+      if (expiryDate <= issuedDate) {
+        toast.error(i18t('certificates.expiryBeforeIssue'));
+        setSubmitting(false);
+        return;
+      }
+
+      // Validate required fields manually
+      if (!data.name.trim()) {
+        toast.error(i18t('certificates.nameRequired'));
+        setSubmitting(false);
+        return;
+      }
+
+      if (!data.issuedBy.trim()) {
+        toast.error(i18t('certificates.issuedByRequired'));
+        setSubmitting(false);
+        return;
+      }
+
+      if (!data.facilityId) {
+        toast.error(i18t('certificates.facilityRequired'));
+        setSubmitting(false);
+        return;
+      }
+
+      const payload = {
+        ...data,
+        classSociety: data.classSociety || undefined,
+        lastEndorsement: data.lastEndorsement || undefined,
+        nextEndorsement: data.nextEndorsement || undefined,
+      };
+
+      if (isEditMode) {
+        await certificatesAPI.update(id!, payload);
+        toast.success(i18t('certificates.updated'));
+      } else {
+        await certificatesAPI.create(payload);
+        toast.success(i18t('certificates.created'));
+      }
+
+      queryClient.invalidateQueries({ queryKey: ['certificates'] });
+      navigate('/certificates');
+    } catch (error: any) {
+      toast.error(error.response?.data?.error || (isEditMode ? i18t('certificates.updateFailed') : i18t('certificates.createFailed')));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setUploadedFile(file);
+      setValue('documentUrl', `uploads/${file.name}`);
+    }
+  };
+
+  const clearFile = () => {
+    setUploadedFile(null);
+    setValue('documentUrl', '');
+  };
+
+  if (isEditMode && loadingCertificate) {
+    return (
+      <div className="flex justify-center py-16">
+        <div className="w-8 h-8 border-2 border-n-accent border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex items-center gap-3">
+        <button
+          onClick={() => navigate('/certificates')}
+          className="p-2 rounded-lg hover:bg-n-panel-alt transition-colors"
+        >
+          <ArrowLeft size={20} className="text-n-muted" />
+        </button>
+        <div>
+          <h1 className="text-2xl font-bold text-n-text">
+            {isEditMode ? i18t('certificates.edit') : i18t('certificates.create')}
+          </h1>
+          <p className="text-sm text-n-muted">
+            {isEditMode ? i18t('certificates.editSubtitle') : i18t('certificates.createSubtitle')}
+          </p>
+        </div>
+      </div>
+
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Main Form */}
+          <div className="lg:col-span-2 space-y-6">
+            {/* Basic Info */}
+            <div className="card p-5 space-y-4">
+              <h2 className="text-lg font-semibold text-n-text flex items-center gap-2">
+                <FileText size={18} className="text-n-accent" />
+                {i18t('certificates.basicInfo')}
+              </h2>
+
+              <div>
+                <label className="label">
+                  {i18t('certificates.name')} <span className="text-n-crit">*</span>
+                </label>
+                <input
+                  type="text"
+                  {...register('name')}
+                  className="input w-full"
+                  placeholder={i18t('certificates.namePlaceholder')}
+                />
+                {errors.name && (
+                  <p className="text-sm text-n-crit mt-1">{errors.name.message}</p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="label">{i18t('certificates.certificateNo')}</label>
+                  <input
+                    type="text"
+                    {...register('certificateNo')}
+                    className="input w-full"
+                    placeholder={i18t('certificates.certificateNoPlaceholder')}
+                  />
+                </div>
+                <div>
+                  <label className="label">
+                    {i18t('certificates.category')} <span className="text-n-crit">*</span>
+                  </label>
+                  <select {...register('category')} className="input w-full">
+                    <option value="statutory">{i18t('certificates.categories.statutory')}</option>
+                    <option value="class">{i18t('certificates.categories.class')}</option>
+                    <option value="flag_state">{i18t('certificates.categories.flagState')}</option>
+                    <option value="p_and_i">{i18t('certificates.categories.pAndI')}</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="label">
+                    {i18t('certificates.issuedBy')} <span className="text-n-crit">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    {...register('issuedBy')}
+                    className="input w-full"
+                    placeholder={i18t('certificates.issuedByPlaceholder')}
+                  />
+                  {errors.issuedBy && (
+                    <p className="text-sm text-n-crit mt-1">{errors.issuedBy.message}</p>
+                  )}
+                </div>
+                <div>
+                  <label className="label">{i18t('certificates.classSociety')}</label>
+                  <ClassSocietySelect
+                    value={classSociety || null}
+                    onChange={(value) => setValue('classSociety', value)}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Dates */}
+            <div className="card p-5 space-y-4">
+              <h2 className="text-lg font-semibold text-n-text flex items-center gap-2">
+                <FileText size={18} className="text-n-accent" />
+                {i18t('certificates.dates')}
+              </h2>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="label">
+                    {i18t('certificates.issuedDate')} <span className="text-n-crit">*</span>
+                  </label>
+                  <input type="date" {...register('issuedDate')} className="input w-full" />
+                  {errors.issuedDate && (
+                    <p className="text-sm text-n-crit mt-1">{errors.issuedDate.message}</p>
+                  )}
+                </div>
+                <div>
+                  <label className="label">
+                    {i18t('certificates.expiryDate')} <span className="text-n-crit">*</span>
+                  </label>
+                  <input type="date" {...register('expiryDate')} className="input w-full" />
+                  {errors.expiryDate && (
+                    <p className="text-sm text-n-crit mt-1">{errors.expiryDate.message}</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="label">{i18t('certificates.lastEndorsement')}</label>
+                  <input
+                    type="date"
+                    {...register('lastEndorsement')}
+                    className="input w-full"
+                  />
+                </div>
+                <div>
+                  <label className="label">{i18t('certificates.nextEndorsement')}</label>
+                  <input
+                    type="date"
+                    {...register('nextEndorsement')}
+                    className="input w-full"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Notes */}
+            <div className="card p-5 space-y-4">
+              <h2 className="text-lg font-semibold text-n-text">{i18t('common.notes')}</h2>
+              <textarea
+                {...register('notes')}
+                className="input w-full"
+                rows={4}
+                placeholder={i18t('certificates.notesPlaceholder')}
+              />
+            </div>
+          </div>
+
+          {/* Sidebar */}
+          <div className="space-y-6">
+            {/* Facility */}
+            <div className="card p-5 space-y-4">
+              <h2 className="text-sm font-semibold text-n-text uppercase tracking-wide">
+                {t.facility}
+              </h2>
+              <div>
+                <label className="label">
+                  {t.facility} <span className="text-n-crit">*</span>
+                </label>
+                <select {...register('facilityId')} className="input w-full">
+                  <option value="">{i18t('common.select')}</option>
+                  {facilities.map((f: any) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+                </select>
+                {errors.facilityId && (
+                  <p className="text-sm text-n-crit mt-1">{errors.facilityId.message}</p>
+                )}
+              </div>
+            </div>
+
+            {/* Document Upload */}
+            <div className="card p-5 space-y-4">
+              <h2 className="text-sm font-semibold text-n-text uppercase tracking-wide">
+                {i18t('certificates.document')}
+              </h2>
+
+              {uploadedFile || watch('documentUrl') ? (
+                <div className="flex items-center gap-2 p-3 rounded-lg bg-n-panel-alt">
+                  <FileText size={16} className="text-n-accent" />
+                  <span className="text-sm text-n-text-sub truncate flex-1">
+                    {uploadedFile?.name || watch('documentUrl')?.split('/').pop()}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={clearFile}
+                    className="p-1 rounded hover:bg-n-border/50 text-n-muted"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              ) : (
+                <div className="relative">
+                  <input
+                    type="file"
+                    accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                    onChange={handleFileChange}
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  />
+                  <div className="border-2 border-dashed border-n-border rounded-lg p-4 text-center hover:border-n-accent/50 transition-colors">
+                    <Upload size={24} className="mx-auto text-n-muted mb-2" />
+                    <p className="text-sm text-n-muted">{i18t('certificates.uploadDocument')}</p>
+                    <p className="text-xs text-n-muted mt-1">PDF, DOC, JPG up to 10MB</p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Actions */}
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('/certificates')}
+                className="btn-secondary flex-1"
+              >
+                {i18t('common.cancel')}
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="btn-primary flex-1 flex items-center justify-center gap-2"
+              >
+                <Save size={16} />
+                {submitting ? i18t('common.loading') : i18t('common.save')}
+              </button>
+            </div>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+}

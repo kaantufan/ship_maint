@@ -1,0 +1,481 @@
+import { Router, Request, Response } from 'express';
+import { validationResult, body, param, query } from 'express-validator';
+import { authenticate, authorize } from '../middleware';
+import { UserRole, SurveyStatus, SurveyType, ClassSociety } from '@prisma/client';
+import { isAdminRole } from '../config/rbac';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import {
+    listSurveys,
+    getSurveyById,
+    createSurvey,
+    updateSurvey,
+    deleteSurvey,
+    updateSurveyStatus,
+    getSurveyStats,
+    getUpcomingSurveys,
+    CreateSurveyInput,
+    UpdateSurveyInput,
+} from '../services/surveyService';
+import logger from '../config/logger';
+
+const router = Router();
+
+// Helper function to check facility access
+async function hasFacilityAccess(user: any, facilityId: string): Promise<boolean> {
+    if (isAdminRole(user.role)) {
+        return true;
+    }
+    const db = getTenantPrisma(user.companyId);
+    const assignment = await db.facilityAssignment.findFirst({
+        where: {
+            userId: user.id,
+            facilityId: facilityId,
+        },
+    });
+    return !!assignment;
+}
+
+// Validation helpers
+const validateSurveyCreate = [
+    body('surveyType').notEmpty().isIn(Object.values(SurveyType)).withMessage('Invalid survey type'),
+    body('classSociety').notEmpty().isIn(Object.values(ClassSociety)).withMessage('Invalid class society'),
+    body('dueDate').notEmpty().isISO8601().withMessage('Valid due date is required'),
+    body('facilityId').notEmpty().isUUID().withMessage('Valid facility ID is required'),
+    body('surveyorEmail').optional().isEmail().withMessage('Valid email required'),
+    body('estimatedCost').optional().isFloat({ min: 0 }).withMessage('Cost must be positive'),
+];
+
+const validateSurveyUpdate = [
+    param('id').isUUID().withMessage('Valid survey ID is required'),
+    body('surveyType').optional().isIn(Object.values(SurveyType)).withMessage('Invalid survey type'),
+    body('classSociety').optional().isIn(Object.values(ClassSociety)).withMessage('Invalid class society'),
+    body('dueDate').optional().isISO8601().withMessage('Valid due date required'),
+    body('completedDate').optional().isISO8601().withMessage('Valid completed date required'),
+    body('surveyorEmail').optional().isEmail().withMessage('Valid email required'),
+    body('estimatedCost').optional().isFloat({ min: 0 }).withMessage('Cost must be positive'),
+    body('actualCost').optional().isFloat({ min: 0 }).withMessage('Cost must be positive'),
+];
+
+const validateStatusUpdate = [
+    param('id').isUUID().withMessage('Valid survey ID is required'),
+    body('status').notEmpty().isIn(Object.values(SurveyStatus)).withMessage('Invalid status'),
+];
+
+// ============================================
+// GET /api/surveys - List surveys
+// ============================================
+router.get('/',
+    authenticate,
+    [
+        query('facilityId').optional().isUUID(),
+        query('status').optional().isIn(Object.values(SurveyStatus)),
+        query('surveyType').optional().isIn(Object.values(SurveyType)),
+        query('classSociety').optional().isIn(Object.values(ClassSociety)),
+        query('search').optional().isString().trim(),
+    ],
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({
+                    error: {
+                        code: 'VALIDATION_ERROR',
+                        message: 'Invalid query parameters',
+                        details: errors.array(),
+                    }
+                });
+                return;
+            }
+
+            const user = req.user!;
+            const { facilityId, status, surveyType, classSociety, search, dueDateFrom, dueDateTo } = req.query;
+
+            // Check facility access for non-admin users
+            if (facilityId && !(await hasFacilityAccess(user, facilityId as string))) {
+                res.status(403).json({
+                    error: { code: 'FORBIDDEN', message: 'No access to this facility' }
+                });
+                return;
+            }
+
+            const filters = {
+                facilityId: facilityId as string | undefined,
+                status: status as SurveyStatus | undefined,
+                surveyType: surveyType as SurveyType | undefined,
+                classSociety: classSociety as ClassSociety | undefined,
+                search: search as string | undefined,
+                dueDateFrom: dueDateFrom ? new Date(dueDateFrom as string) : undefined,
+                dueDateTo: dueDateTo ? new Date(dueDateTo as string) : undefined,
+            };
+
+            const result = await listSurveys(user.companyId, filters);
+
+            res.json({
+                success: true,
+                data: result.surveys,
+                meta: { total: result.total },
+            });
+        } catch (error: any) {
+            logger.error('Error listing surveys', { error, user: req.user?.id });
+            res.status(500).json({
+                error: { code: 'INTERNAL_ERROR', message: 'Failed to fetch surveys' }
+            });
+        }
+    }
+);
+
+// ============================================
+// GET /api/surveys/stats - Survey statistics
+// ============================================
+router.get('/stats',
+    authenticate,
+    [query('facilityId').optional().isUUID()],
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({
+                    error: { code: 'VALIDATION_ERROR', message: 'Invalid parameters' }
+                });
+                return;
+            }
+
+            const user = req.user!;
+            const { facilityId } = req.query;
+
+            const stats = await getSurveyStats(user.companyId, facilityId as string | undefined);
+
+            res.json({ success: true, data: stats });
+        } catch (error: any) {
+            logger.error('Error fetching survey stats', { error });
+            res.status(500).json({
+                error: { code: 'INTERNAL_ERROR', message: 'Failed to fetch statistics' }
+            });
+        }
+    }
+);
+
+// ============================================
+// GET /api/surveys/upcoming - Upcoming surveys
+// ============================================
+router.get('/upcoming',
+    authenticate,
+    [
+        query('facilityId').optional().isUUID(),
+        query('days').optional().isInt({ min: 1, max: 365 }),
+    ],
+    async (req: Request, res: Response) => {
+        try {
+            const user = req.user!;
+            const { facilityId, days } = req.query;
+
+            const surveys = await getUpcomingSurveys(
+                user.companyId,
+                facilityId as string | undefined,
+                days ? parseInt(days as string, 10) : 90
+            );
+
+            res.json({ success: true, data: surveys });
+        } catch (error: any) {
+            logger.error('Error fetching upcoming surveys', { error });
+            res.status(500).json({
+                error: { code: 'INTERNAL_ERROR', message: 'Failed to fetch upcoming surveys' }
+            });
+        }
+    }
+);
+
+// ============================================
+// GET /api/surveys/:id - Get single survey
+// ============================================
+router.get('/:id',
+    authenticate,
+    [param('id').isUUID()],
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({
+                    error: { code: 'VALIDATION_ERROR', message: 'Invalid survey ID' }
+                });
+                return;
+            }
+
+            const user = req.user!;
+            const survey = await getSurveyById(req.params.id, user.companyId);
+
+            if (!survey) {
+                res.status(404).json({
+                    error: { code: 'NOT_FOUND', message: 'Survey not found' }
+                });
+                return;
+            }
+
+            // Check facility access for non-admin users
+            if (!await hasFacilityAccess(user, survey.facilityId)) {
+                res.status(403).json({
+                    error: { code: 'FORBIDDEN', message: 'No access to this survey' }
+                });
+                return;
+            }
+
+            // Parse findings from JSON if stored as string
+            let findings = survey.findings;
+            if (typeof findings === 'string') {
+                try {
+                    findings = JSON.parse(findings);
+                } catch {
+                    findings = null;
+                }
+            }
+
+            res.json({
+                success: true,
+                data: { ...survey, findings },
+            });
+        } catch (error: any) {
+            logger.error('Error fetching survey', { error, surveyId: req.params.id });
+            res.status(500).json({
+                error: { code: 'INTERNAL_ERROR', message: 'Failed to fetch survey' }
+            });
+        }
+    }
+);
+
+// ============================================
+// POST /api/surveys - Create survey
+// ============================================
+router.post('/',
+    authenticate,
+    authorize(UserRole.MANAGER),
+    validateSurveyCreate,
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({
+                    error: {
+                        code: 'VALIDATION_ERROR',
+                        message: 'Validation failed',
+                        details: errors.array(),
+                    }
+                });
+                return;
+            }
+
+            const user = req.user!;
+            const data: CreateSurveyInput = {
+                ...req.body,
+                dueDate: new Date(req.body.dueDate),
+                windowStart: req.body.windowStart ? new Date(req.body.windowStart) : undefined,
+                windowEnd: req.body.windowEnd ? new Date(req.body.windowEnd) : undefined,
+            };
+
+            // Check facility access
+            if (!await hasFacilityAccess(user, data.facilityId)) {
+                res.status(403).json({
+                    error: { code: 'FORBIDDEN', message: 'No access to this facility' }
+                });
+                return;
+            }
+
+            const survey = await createSurvey(user.companyId, data);
+
+            res.status(201).json({
+                success: true,
+                data: survey,
+            });
+        } catch (error: any) {
+            logger.error('Error creating survey', { error, user: req.user?.id });
+
+            if (error.message === 'Facility not found') {
+                res.status(400).json({
+                    error: { code: 'INVALID_FACILITY', message: error.message }
+                });
+                return;
+            }
+
+            res.status(500).json({
+                error: { code: 'INTERNAL_ERROR', message: 'Failed to create survey' }
+            });
+        }
+    }
+);
+
+// ============================================
+// PUT /api/surveys/:id - Update survey
+// ============================================
+router.put('/:id',
+    authenticate,
+    authorize(UserRole.MANAGER),
+    validateSurveyUpdate,
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({
+                    error: {
+                        code: 'VALIDATION_ERROR',
+                        message: 'Validation failed',
+                        details: errors.array(),
+                    }
+                });
+                return;
+            }
+
+            const user = req.user!;
+
+            // Check existing survey exists and user has access
+            const existing = await getSurveyById(req.params.id, user.companyId);
+            if (!existing) {
+                res.status(404).json({
+                    error: { code: 'NOT_FOUND', message: 'Survey not found' }
+                });
+                return;
+            }
+
+            if (!await hasFacilityAccess(user, existing.facilityId)) {
+                res.status(403).json({
+                    error: { code: 'FORBIDDEN', message: 'No access to this survey' }
+                });
+                return;
+            }
+
+            const data: UpdateSurveyInput = {
+                ...req.body,
+            };
+
+            if (req.body.dueDate) {
+                data.dueDate = new Date(req.body.dueDate);
+            }
+            if (req.body.windowStart) {
+                data.windowStart = new Date(req.body.windowStart);
+            }
+            if (req.body.windowEnd) {
+                data.windowEnd = new Date(req.body.windowEnd);
+            }
+            if (req.body.completedDate) {
+                data.completedDate = new Date(req.body.completedDate);
+            }
+
+            const survey = await updateSurvey(req.params.id, user.companyId, data);
+
+            res.json({
+                success: true,
+                data: survey,
+            });
+        } catch (error: any) {
+            logger.error('Error updating survey', { error, surveyId: req.params.id });
+            res.status(500).json({
+                error: { code: 'INTERNAL_ERROR', message: 'Failed to update survey' }
+            });
+        }
+    }
+);
+
+// ============================================
+// PATCH /api/surveys/:id/status - Update status
+// ============================================
+router.patch('/:id/status',
+    authenticate,
+    authorize(UserRole.TECHNICIAN),
+    validateStatusUpdate,
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({
+                    error: {
+                        code: 'VALIDATION_ERROR',
+                        message: 'Validation failed',
+                        details: errors.array(),
+                    }
+                });
+                return;
+            }
+
+            const user = req.user!;
+
+            // Check existing survey exists and user has access
+            const existing = await getSurveyById(req.params.id, user.companyId);
+            if (!existing) {
+                res.status(404).json({
+                    error: { code: 'NOT_FOUND', message: 'Survey not found' }
+                });
+                return;
+            }
+
+            if (!await hasFacilityAccess(user, existing.facilityId)) {
+                res.status(403).json({
+                    error: { code: 'FORBIDDEN', message: 'No access to this survey' }
+                });
+                return;
+            }
+
+            const { status } = req.body;
+            const survey = await updateSurveyStatus(req.params.id, user.companyId, status as SurveyStatus);
+
+            res.json({
+                success: true,
+                data: survey,
+            });
+        } catch (error: any) {
+            logger.error('Error updating survey status', { error, surveyId: req.params.id });
+            res.status(500).json({
+                error: { code: 'INTERNAL_ERROR', message: 'Failed to update status' }
+            });
+        }
+    }
+);
+
+// ============================================
+// DELETE /api/surveys/:id - Delete survey
+// ============================================
+router.delete('/:id',
+    authenticate,
+    authorize(UserRole.MANAGER),
+    [param('id').isUUID()],
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({
+                    error: { code: 'VALIDATION_ERROR', message: 'Invalid survey ID' }
+                });
+                return;
+            }
+
+            const user = req.user!;
+
+            // Check existing survey exists and user has access
+            const existing = await getSurveyById(req.params.id, user.companyId);
+            if (!existing) {
+                res.status(404).json({
+                    error: { code: 'NOT_FOUND', message: 'Survey not found' }
+                });
+                return;
+            }
+
+            if (!await hasFacilityAccess(user, existing.facilityId)) {
+                res.status(403).json({
+                    error: { code: 'FORBIDDEN', message: 'No access to this survey' }
+                });
+                return;
+            }
+
+            await deleteSurvey(req.params.id, user.companyId);
+
+            res.json({
+                success: true,
+                message: 'Survey deleted successfully',
+            });
+        } catch (error: any) {
+            logger.error('Error deleting survey', { error, surveyId: req.params.id });
+            res.status(500).json({
+                error: { code: 'INTERNAL_ERROR', message: 'Failed to delete survey' }
+            });
+        }
+    }
+);
+
+export default router;

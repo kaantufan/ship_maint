@@ -15,14 +15,38 @@ type NotificationChannel = 'EMAIL' | 'IN_APP';
 
 const ALL_CHANNELS: NotificationChannel[] = ['EMAIL', 'IN_APP'];
 
-// Template IDs that are valid for email rendering
+// Template IDs that are valid for email rendering (all 18 notification types)
 const VALID_EMAIL_TEMPLATES = new Set<string>([
+  // Auth & Onboarding (3)
   'WELCOME', 'EMAIL_VERIFICATION', 'PASSWORD_RESET',
-  'WO_ASSIGNED', 'WO_COMPLETED',
+  // Work Orders (3)
+  'WO_ASSIGNED', 'WO_COMPLETED', 'WO_OVERDUE',
+  // SLA (2)
   'SLA_WARNING', 'SLA_BREACH',
-  'CERTIFICATE_EXPIRING', 'LOW_STOCK',
-  'MAINTENANCE_REMINDER', 'SCHEDULED_REPORT',
-  'COUNTER_THRESHOLD',
+  // Certificates (2)
+  'CERTIFICATE_EXPIRING', 'CERTIFICATE_EXPIRED',
+  // Inventory (2)
+  'LOW_STOCK', 'STOCK_OUT',
+  // Maintenance (4)
+  'MAINTENANCE_REMINDER', 'MAINTENANCE_OVERDUE', 'MAINTENANCE_APPROVED', 'MAINTENANCE_REJECTED',
+  // Running Hours (2)
+  'RUNNING_HOURS_DUE', 'RUNNING_HOURS_OVERDUE',
+  // Survey (2)
+  'SURVEY_DUE', 'SURVEY_OVERDUE',
+  // Reports & System (3)
+  'SCHEDULED_REPORT', 'COUNTER_THRESHOLD', 'SYSTEM_ALERT',
+]);
+
+// Critical notification types that should send email even if preferences disabled (fallback)
+const CRITICAL_NOTIFICATION_TYPES = new Set<string>([
+  'WO_OVERDUE',          // Urgent work orders
+  'SLA_BREACH',          // SLA violations
+  'CERTIFICATE_EXPIRED', // Expired certificates
+  'STOCK_OUT',           // Critical stock out
+  'MAINTENANCE_OVERDUE', // Overdue maintenance
+  'RUNNING_HOURS_OVERDUE', // Overdue running hours
+  'SURVEY_OVERDUE',      // Overdue surveys
+  'SYSTEM_ALERT',        // System errors (critical severity only)
 ]);
 
 export interface NotificationPayload {
@@ -35,6 +59,79 @@ export interface NotificationPayload {
   facilityId?: string;
   actionUrl?: string;
   emailData?: Record<string, any>;  // data for email template rendering
+  critical?: boolean;         // force email even if disabled in preferences
+}
+
+/**
+ * Check if email should be sent based on user preferences.
+ * Critical notifications bypass preference checks.
+ */
+async function shouldSendEmail(
+  companyId: string,
+  userId: string,
+  type: string,
+  isCritical: boolean,
+): Promise<boolean> {
+  // Critical notifications always send email
+  if (isCritical || CRITICAL_NOTIFICATION_TYPES.has(type)) {
+    return true;
+  }
+
+  // Check user preferences
+  const channels = await getChannelPreferences(companyId, userId, type);
+  return channels.EMAIL;
+}
+
+/**
+ * Fetch company branding data for tenant-aware emails.
+ */
+async function getCompanyBranding(companyId: string): Promise<{
+  name: string;
+  logoUrl?: string;
+  primaryColor?: string;
+  supportEmail?: string;
+} | null> {
+  try {
+    const db = getTenantPrisma(companyId);
+    const company = await db.company.findUnique({
+      where: { id: companyId },
+      select: {
+        name: true,
+        logoUrl: true,
+        primaryColor: true,
+        supportEmail: true,
+        appTitle: true,
+      },
+    });
+    if (!company) return null;
+    return {
+      name: company.appTitle || company.name,
+      logoUrl: company.logoUrl || undefined,
+      primaryColor: company.primaryColor || undefined,
+      supportEmail: company.supportEmail || undefined,
+    };
+  } catch (error) {
+    logger.warn('Failed to fetch company branding', { companyId, error });
+    return null;
+  }
+}
+
+/**
+ * Fetch facility name for facility-aware notifications.
+ */
+async function getFacilityName(companyId: string, facilityId?: string): Promise<string | undefined> {
+  if (!facilityId) return undefined;
+  try {
+    const db = getTenantPrisma(companyId);
+    const facility = await db.facility.findUnique({
+      where: { id: facilityId },
+      select: { name: true },
+    });
+    return facility?.name;
+  } catch (error) {
+    logger.warn('Failed to fetch facility name', { companyId, facilityId, error });
+    return undefined;
+  }
 }
 
 /**
@@ -82,18 +179,38 @@ async function getChannelPreferences(
  */
 function mapToNotificationType(type: string): string {
   const mapping: Record<string, string> = {
-    WO_ASSIGNED: 'WORK_ORDER_ASSIGNED',
-    WO_COMPLETED: 'WORK_ORDER_COMPLETED',
-    SLA_WARNING: 'SYSTEM_ALERT',
-    SLA_BREACH: 'SYSTEM_ALERT',
-    CERTIFICATE_EXPIRING: 'CERTIFICATE_EXPIRING',
-    LOW_STOCK: 'LOW_STOCK',
-    MAINTENANCE_REMINDER: 'MAINTENANCE_DUE',
-    SCHEDULED_REPORT: 'SYSTEM_ALERT',
-    COUNTER_THRESHOLD: 'RUNNING_HOURS_DUE',
+    // Auth & Onboarding
     WELCOME: 'SYSTEM_ALERT',
     EMAIL_VERIFICATION: 'SYSTEM_ALERT',
     PASSWORD_RESET: 'SYSTEM_ALERT',
+    // Work Orders
+    WO_ASSIGNED: 'WORK_ORDER_ASSIGNED',
+    WO_COMPLETED: 'WORK_ORDER_COMPLETED',
+    WO_OVERDUE: 'WORK_ORDER_OVERDUE',
+    // SLA
+    SLA_WARNING: 'SYSTEM_ALERT',
+    SLA_BREACH: 'SYSTEM_ALERT',
+    // Certificates
+    CERTIFICATE_EXPIRING: 'CERTIFICATE_EXPIRING',
+    CERTIFICATE_EXPIRED: 'CERTIFICATE_EXPIRED',
+    // Inventory
+    LOW_STOCK: 'LOW_STOCK',
+    STOCK_OUT: 'LOW_STOCK',
+    // Maintenance
+    MAINTENANCE_REMINDER: 'MAINTENANCE_DUE',
+    MAINTENANCE_OVERDUE: 'MAINTENANCE_OVERDUE',
+    MAINTENANCE_APPROVED: 'MAINTENANCE_APPROVED',
+    MAINTENANCE_REJECTED: 'MAINTENANCE_REJECTED',
+    // Running Hours
+    RUNNING_HOURS_DUE: 'RUNNING_HOURS_DUE',
+    RUNNING_HOURS_OVERDUE: 'RUNNING_HOURS_OVERDUE',
+    // Survey
+    SURVEY_DUE: 'SURVEY_DUE',
+    SURVEY_OVERDUE: 'SURVEY_OVERDUE',
+    // Reports & System
+    SCHEDULED_REPORT: 'SYSTEM_ALERT',
+    COUNTER_THRESHOLD: 'RUNNING_HOURS_DUE',
+    SYSTEM_ALERT: 'SYSTEM_ALERT',
   };
   return mapping[type] || 'SYSTEM_ALERT';
 }
@@ -102,13 +219,15 @@ function mapToNotificationType(type: string): string {
  * Dispatch a notification to a single user across all enabled channels.
  */
 export async function dispatchNotification(payload: NotificationPayload): Promise<void> {
-  const { companyId, userId, userEmail, type, title, message, facilityId, actionUrl, emailData } = payload;
-
-  const channels = await getChannelPreferences(companyId, userId, type);
+  const { companyId, userId, userEmail, type, title, message, facilityId, actionUrl, emailData, critical } = payload;
 
   const results: { channel: string; success: boolean; error?: string }[] = [];
 
-  // IN_APP channel
+  // Check if email should be sent (respects preferences, critical override)
+  const emailEnabled = await shouldSendEmail(companyId, userId, type, critical || false);
+
+  // IN_APP channel - always create unless explicitly disabled
+  const channels = await getChannelPreferences(companyId, userId, type);
   if (channels.IN_APP) {
     try {
       const db = getTenantPrisma(companyId);
@@ -151,9 +270,25 @@ export async function dispatchNotification(payload: NotificationPayload): Promis
   }
 
   // EMAIL channel
-  if (channels.EMAIL && emailData && VALID_EMAIL_TEMPLATES.has(type)) {
+  if (emailEnabled && VALID_EMAIL_TEMPLATES.has(type)) {
     try {
-      const templateResult = renderEmailTemplate(type as EmailTemplateId, emailData);
+      // Fetch tenant branding and facility info
+      const [branding, facilityName] = await Promise.all([
+        getCompanyBranding(companyId),
+        getFacilityName(companyId, facilityId),
+      ]);
+
+      // Merge email data with tenant branding and facility info
+      const mergedEmailData = {
+        ...emailData,
+        companyName: branding?.name,
+        facilityName: emailData?.facilityName || facilityName,
+        logoUrl: branding?.logoUrl,
+        primaryColor: branding?.primaryColor,
+        supportEmail: branding?.supportEmail,
+      };
+
+      const templateResult = renderEmailTemplate(type as EmailTemplateId, mergedEmailData);
       const sent = await sendMail({
         to: userEmail,
         subject: templateResult.subject,
@@ -171,6 +306,7 @@ export async function dispatchNotification(payload: NotificationPayload): Promis
   logger.info('Notification dispatched', {
     userId,
     type,
+    critical: critical || false,
     channels: results.map(r => `${r.channel}:${r.success ? 'ok' : 'fail'}`).join(', '),
   });
 }

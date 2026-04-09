@@ -15,6 +15,7 @@ import {
 import { facilitiesAPI } from '../services/api';
 import { useFacilityStore } from '../store/facilityStore';
 import SectorPicker from '../components/SectorPicker';
+import SectorPresetPreview from '../components/facilities/SectorPresetPreview';
 import { cn } from '../lib/utils';
 
 interface FacilityDetailsForm {
@@ -59,13 +60,10 @@ export default function FacilitySetup() {
     register,
     handleSubmit,
     getValues,
-    watch,
     formState: { errors },
   } = useForm<FacilityDetailsForm>({
     defaultValues: { name: '', identifier: '', flag: '' },
   });
-
-  const watchedName = watch('name');
 
   const createMutation = useMutation({
     mutationFn: (payload: {
@@ -176,17 +174,36 @@ export default function FacilitySetup() {
               animate="center"
               exit="exit"
               transition={{ duration: 0.25, ease: 'easeInOut' }}
+              className="space-y-5"
             >
-              <h2 className="text-lg font-semibold text-n-text mb-1">
-                {t('facilitySetup.chooseSector')}
-              </h2>
-              <p className="text-sm text-n-muted mb-5">
-                {t('facilitySetup.chooseSectorDesc')}
-              </p>
-              <SectorPicker
-                selectedSector={selectedSector}
-                onSelect={setSelectedSector}
-              />
+              <div>
+                <h2 className="text-lg font-semibold text-n-text mb-1">
+                  {t('facilitySetup.chooseSector')}
+                </h2>
+                <p className="text-sm text-n-muted mb-5">
+                  {t('facilitySetup.chooseSectorDesc')}
+                </p>
+                <div data-tour-step="sector">
+                  <SectorPicker
+                    selectedSector={selectedSector}
+                    onSelect={setSelectedSector}
+                  />
+                </div>
+              </div>
+
+              {/* Sector Preset Preview */}
+              <AnimatePresence mode="wait">
+                {selectedSector && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -10 }}
+                    transition={{ duration: 0.2 }}
+                  >
+                    <SectorPresetPreview sector={selectedSector} />
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </motion.div>
           )}
 
@@ -251,15 +268,20 @@ export default function FacilitySetup() {
               animate="center"
               exit="exit"
               transition={{ duration: 0.25, ease: 'easeInOut' }}
+              className="space-y-5"
             >
-              <h2 className="text-lg font-semibold text-n-text mb-1">
-                {t('facilitySetup.reviewConfirm')}
-              </h2>
-              <p className="text-sm text-n-muted mb-5">
-                {t('facilitySetup.reviewConfirmDesc')}
-              </p>
+              <div>
+                <h2 className="text-lg font-semibold text-n-text mb-1">
+                  {t('facilitySetup.reviewConfirm')}
+                </h2>
+                <p className="text-sm text-n-muted mb-5">
+                  {t('facilitySetup.reviewConfirmDesc')}
+                </p>
+              </div>
+
               <div className="space-y-4">
-                <div className="bg-n-panel-alt rounded-lg p-4 space-y-3">
+                {/* Main Review Card */}
+                <div className="bg-n-panel-alt rounded-lg p-4 space-y-3 border border-n-border">
                   <div className="flex items-center gap-3">
                     <div
                       className="w-12 h-12 rounded-xl flex items-center justify-center"
@@ -301,6 +323,9 @@ export default function FacilitySetup() {
                     </div>
                   </div>
                 </div>
+
+                {/* Sector Preset Summary */}
+                <SectorPresetPreview sector={selectedSector} variant="compact" />
               </div>
             </motion.div>
           )}
