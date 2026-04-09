@@ -1,0 +1,1146 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neryth CMMS — Uygulama Yol Haritası & Açık Kaynak Entegrasyon Planı</title>
+<style>
+:root {
+  --primary: #0f172a;
+  --accent: #3b82f6;
+  --accent2: #10b981;
+  --danger: #ef4444;
+  --warning: #f59e0b;
+  --purple: #8b5cf6;
+  --bg: #f8fafc;
+  --card: #ffffff;
+  --border: #e2e8f0;
+  --text: #334155;
+  --text-light: #94a3b8;
+  --code-bg: #1e293b;
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); line-height:1.7; }
+.container { max-width:1400px; margin:0 auto; padding:2rem; }
+h1 { font-size:2.2rem; color:var(--primary); margin-bottom:0.5rem; }
+h2 { font-size:1.6rem; color:var(--primary); margin:2.5rem 0 1rem; padding-bottom:0.5rem; border-bottom:3px solid var(--accent); }
+h3 { font-size:1.25rem; color:var(--primary); margin:1.5rem 0 0.75rem; }
+h4 { font-size:1.05rem; color:var(--primary); margin:1rem 0 0.5rem; }
+p { margin-bottom:1rem; }
+a { color:var(--accent); }
+.subtitle { color:var(--text-light); font-size:1.1rem; margin-bottom:2rem; }
+.date-badge { display:inline-block; background:var(--accent); color:#fff; padding:4px 12px; border-radius:4px; font-size:0.85rem; margin-bottom:1rem; }
+
+.card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.5rem; margin-bottom:1.5rem; box-shadow:0 1px 3px rgba(0,0,0,0.06); }
+.card-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:1.5rem; }
+
+.badge { display:inline-block; padding:3px 10px; border-radius:12px; font-size:0.75rem; font-weight:600; }
+.badge-green { background:#dcfce7; color:#166534; }
+.badge-red { background:#fee2e2; color:#991b1b; }
+.badge-yellow { background:#fef3c7; color:#92400e; }
+.badge-blue { background:#dbeafe; color:#1e40af; }
+.badge-purple { background:#ede9fe; color:#5b21b6; }
+.badge-gray { background:#f1f5f9; color:#475569; }
+
+.table-wrap { overflow-x:auto; margin-bottom:2rem; border-radius:12px; box-shadow:0 1px 3px rgba(0,0,0,0.06); }
+table { width:100%; border-collapse:collapse; background:var(--card); font-size:0.85rem; }
+th { background:var(--primary); color:#fff; padding:12px 14px; text-align:left; font-weight:600; white-space:nowrap; }
+td { padding:10px 14px; border-bottom:1px solid var(--border); vertical-align:top; }
+tr:hover td { background:#f1f5f9; }
+
+code { background:#f1f5f9; padding:2px 6px; border-radius:4px; font-size:0.85em; color:#be185d; }
+pre { background:var(--code-bg); color:#e2e8f0; padding:1.25rem; border-radius:8px; overflow-x:auto; font-size:0.85rem; margin:1rem 0; }
+pre code { background:none; color:inherit; padding:0; }
+
+.phase-header { background:linear-gradient(135deg,var(--primary),#1e3a5f); color:#fff; border-radius:12px; padding:1.5rem; margin-bottom:1.5rem; }
+.phase-header h2 { color:#fff; border:none; margin:0; }
+.phase-header .phase-meta { display:flex; gap:1.5rem; margin-top:0.75rem; font-size:0.9rem; opacity:0.9; flex-wrap:wrap; }
+
+.repo-card { background:linear-gradient(135deg,#f0f9ff,#f0fdf4); border:1px solid #bae6fd; border-radius:10px; padding:1.25rem; margin:1rem 0; }
+.repo-card.recommended { border-color:var(--accent2); border-width:2px; }
+.repo-card h4 { margin:0 0 0.5rem; }
+.repo-card .repo-url { font-size:0.8rem; color:var(--accent); word-break:break-all; }
+.repo-meta { display:flex; gap:1rem; margin:0.5rem 0; flex-wrap:wrap; font-size:0.8rem; }
+.repo-meta span { background:#fff; padding:2px 8px; border-radius:6px; border:1px solid var(--border); }
+
+.risk-card { background:#fff7ed; border-left:4px solid var(--warning); border-radius:8px; padding:1rem; margin:0.75rem 0; }
+.risk-card.high { background:#fef2f2; border-left-color:var(--danger); }
+.risk-card.low { background:#f0fdf4; border-left-color:var(--accent2); }
+
+.dep-chain { display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; margin:1rem 0; font-size:0.9rem; }
+.dep-chain .dep-item { background:var(--primary); color:#fff; padding:4px 12px; border-radius:6px; }
+.dep-chain .dep-arrow { color:var(--accent); font-weight:bold; }
+
+.timeline { position:relative; padding-left:2rem; }
+.timeline::before { content:''; position:absolute; left:0.5rem; top:0; bottom:0; width:3px; background:var(--accent); border-radius:3px; }
+.timeline-item { position:relative; margin-bottom:2rem; }
+.timeline-item::before { content:''; position:absolute; left:-1.65rem; top:0.5rem; width:14px; height:14px; border-radius:50%; background:var(--accent); border:3px solid var(--bg); }
+.timeline-item.done::before { background:var(--accent2); }
+.timeline-item.critical::before { background:var(--danger); }
+
+.toc { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.5rem; margin-bottom:2rem; }
+.toc ol { padding-left:1.5rem; }
+.toc li { margin-bottom:0.5rem; }
+.toc a { color:var(--accent); text-decoration:none; }
+
+.stats-row { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:1rem; margin-bottom:2rem; }
+.stat-card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:1.25rem; text-align:center; }
+.stat-number { font-size:2.2rem; font-weight:800; }
+.stat-label { font-size:0.8rem; color:var(--text-light); margin-top:0.25rem; }
+
+.checklist { list-style:none; padding:0; }
+.checklist li { padding:0.5rem 0; border-bottom:1px solid var(--border); }
+.checklist li::before { content:'☐ '; color:var(--accent); font-weight:bold; }
+
+@media (max-width:768px) {
+  .container { padding:1rem; }
+  h1 { font-size:1.5rem; }
+  .phase-header .phase-meta { flex-direction:column; gap:0.5rem; }
+  table { font-size:0.75rem; }
+  th, td { padding:6px 8px; }
+}
+</style>
+</head>
+<body>
+<div class="container">
+
+<span class="date-badge">Nisan 2026 — Uygulama Planı v1.0</span>
+<h1>Neryth CMMS — Uygulama Yol Haritası & Açık Kaynak Entegrasyon Planı</h1>
+<p class="subtitle">Rekabet analizine dayalı 3 fazlı uygulama planı, her görev için seçilmiş açık kaynak kütüphaneler, riskler, bağımlılıklar ve test stratejileri</p>
+
+<div class="stats-row">
+  <div class="stat-card"><div class="stat-number" style="color:var(--danger)">3</div><div class="stat-label">Faz</div></div>
+  <div class="stat-card"><div class="stat-number" style="color:var(--accent)">22</div><div class="stat-label">Görev</div></div>
+  <div class="stat-card"><div class="stat-number" style="color:var(--accent2)">38+</div><div class="stat-label">Açık Kaynak Repo</div></div>
+  <div class="stat-card"><div class="stat-number" style="color:var(--warning)">~6 ay</div><div class="stat-label">Toplam Süre</div></div>
+  <div class="stat-card"><div class="stat-number" style="color:var(--purple)">0₺</div><div class="stat-label">Lisans Maliyeti</div></div>
+</div>
+
+<div class="toc">
+  <h3>İçindekiler</h3>
+  <ol>
+    <li><a href="#overview">Genel Bakış & Bağımlılık Haritası</a></li>
+    <li><a href="#phase1">Faz 1 — Temel Eksikleri Tamamla (Hafta 1-8)</a></li>
+    <li><a href="#phase2">Faz 2 — AI, Sensör & Mobil (Hafta 8-20)</a></li>
+    <li><a href="#phase3">Faz 3 — Rekabet Üstünlüğü (Hafta 20-28)</a></li>
+    <li><a href="#risks">Risk Matrisi & Azaltma Stratejileri</a></li>
+    <li><a href="#testing">Test Stratejisi</a></li>
+    <li><a href="#sources">Kaynaklar & Repolar</a></li>
+  </ol>
+</div>
+
+<!-- ============================================================ -->
+<!-- SECTION: OVERVIEW -->
+<!-- ============================================================ -->
+<h2 id="overview">1. Genel Bakış & Bağımlılık Haritası</h2>
+
+<div class="card">
+  <h3>Görev Bağımlılık Zinciri</h3>
+  <p>Bazı görevler birbirine bağlıdır. Aşağıdaki zincir, hangi görevin hangisinden önce tamamlanması gerektiğini gösterir:</p>
+
+  <h4>AI/RAG Zinciri:</h4>
+  <div class="dep-chain">
+    <span class="dep-item">pgvector Kurulumu</span>
+    <span class="dep-arrow">→</span>
+    <span class="dep-item">BullMQ Worker</span>
+    <span class="dep-arrow">→</span>
+    <span class="dep-item">Doküman Embedding Pipeline</span>
+    <span class="dep-arrow">→</span>
+    <span class="dep-item">AI Chatbot Aktif</span>
+    <span class="dep-arrow">→</span>
+    <span class="dep-item">RAG Çalışır</span>
+  </div>
+
+  <h4>Kestirimci Bakım Zinciri:</h4>
+  <div class="dep-chain">
+    <span class="dep-item">Sensör Veri Modeli</span>
+    <span class="dep-arrow">→</span>
+    <span class="dep-item">Sensör API Endpoint</span>
+    <span class="dep-arrow">→</span>
+    <span class="dep-item">MTBF/Weibull Algoritmaları</span>
+    <span class="dep-arrow">→</span>
+    <span class="dep-item">Prediction Servisleri</span>
+    <span class="dep-arrow">→</span>
+    <span class="dep-item">Predictive Dashboard</span>
+  </div>
+
+  <h4>Mobil Uygulama Zinciri:</h4>
+  <div class="dep-chain">
+    <span class="dep-item">API Stabilizasyonu</span>
+    <span class="dep-arrow">→</span>
+    <span class="dep-item">React Native Proje Kurulumu</span>
+    <span class="dep-arrow">→</span>
+    <span class="dep-item">Offline DB (WatermelonDB)</span>
+    <span class="dep-arrow">→</span>
+    <span class="dep-item">Push Notification</span>
+    <span class="dep-arrow">→</span>
+    <span class="dep-item">Store Yayını</span>
+  </div>
+
+  <h4>Bağımsız Görevler (Paralel Yapılabilir):</h4>
+  <div class="dep-chain">
+    <span class="dep-item" style="background:var(--accent2)">PDF Export</span>
+    <span class="dep-item" style="background:var(--accent2)">E-posta Bildirimleri</span>
+    <span class="dep-item" style="background:var(--accent2)">Sertifika UI</span>
+    <span class="dep-item" style="background:var(--accent2)">Survey UI</span>
+    <span class="dep-item" style="background:var(--accent2)">Compliance UI</span>
+    <span class="dep-item" style="background:var(--accent2)">Socket.io Mesajlaşma</span>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- PHASE 1 -->
+<!-- ============================================================ -->
+<div class="phase-header" id="phase1">
+  <h2>Faz 1 — Temel Eksikleri Tamamla</h2>
+  <div class="phase-meta">
+    <span>⏱ Süre: Hafta 1-8</span>
+    <span>🎯 Hedef: Türkiye pazarını egale etme</span>
+    <span>📦 8 Görev</span>
+    <span>🔧 Hepsi bağımsız, paralel yapılabilir</span>
+  </div>
+</div>
+
+<!-- Task 1.1 -->
+<div class="card">
+  <h3>1.1 E-posta Bildirimlerini Tüm Event'lere Bağla</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-red">Öncelik: KRİTİK</span>
+    <span class="badge badge-blue">Süre: 3-5 gün</span>
+    <span class="badge badge-green">Bağımlılık: Yok</span>
+  </div>
+
+  <h4>Neden Gerekli?</h4>
+  <p>Bakım724, Repairist ve tüm uluslararası rakipler e-posta bildirimi sunuyor. Neryth'te <code>emailService.ts</code> var ama <code>notificationDispatcher.ts</code> içindeki 15+ bildirim tipinin sadece bir kısmı e-posta kanalına bağlı. Saha yöneticileri sürekli uygulama açmaz — kritik uyarıları e-posta ile almak ister.</p>
+
+  <h4>Nasıl Yapılacak?</h4>
+  <p><code>notificationDispatcher.ts</code> içinde her bildirim tipinde <code>EMAIL</code> kanalı için <code>emailService.sendMail()</code> çağrısı eklenecek. E-posta şablonları (HTML) oluşturulacak — iş emri atandı, bakım zamanı geldi, SLA ihlali, stok düşük gibi şablonlar. Kullanıcının <code>NotificationPreference</code> tablosundaki tercihine göre gönderilecek.</p>
+
+  <h4>Kullanılacak Açık Kaynak Kütüphaneler</h4>
+
+  <div class="repo-card recommended">
+    <h4>📧 Nodemailer <span class="badge badge-green">ÖNERİLEN</span></h4>
+    <div class="repo-url"><a href="https://github.com/nodemailer/nodemailer" target="_blank">github.com/nodemailer/nodemailer</a></div>
+    <div class="repo-meta">
+      <span>⭐ 16.5k+</span>
+      <span>📦 MIT Lisans</span>
+      <span>🔄 Aktif bakım</span>
+      <span>📊 Haftalık 4M+ npm indirme</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Node.js için standart e-posta gönderim kütüphanesi. SMTP, AWS SES, SendGrid desteği. Neryth'te zaten <code>emailService.ts</code> içinde muhtemelen kullanılıyor — sadece tüm event'lere bağlanması gerekiyor.</p>
+    <p style="font-size:0.85rem;"><strong>Neden bu?</strong> Node.js ekosisteminde en olgun, en stabil e-posta kütüphanesi. Alternatif yok denecek kadar standart.</p>
+  </div>
+
+  <div class="repo-card">
+    <h4>🎨 MJML — E-posta Şablon Motoru</h4>
+    <div class="repo-url"><a href="https://github.com/mjmlio/mjml" target="_blank">github.com/mjmlio/mjml</a></div>
+    <div class="repo-meta">
+      <span>⭐ 17k+</span>
+      <span>📦 MIT Lisans</span>
+      <span>🔄 Aktif</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Responsive HTML e-posta şablonları oluşturmak için framework. MJML markup → her e-posta istemcisinde düzgün görünen HTML. Outlook, Gmail, Apple Mail uyumlu.</p>
+    <p style="font-size:0.85rem;"><strong>Neden bu?</strong> Ham HTML e-posta yazmak her istemcide farklı görünür. MJML bu sorunu çözer. İş emri, SLA uyarısı gibi şablonları profesyonel gösterir.</p>
+  </div>
+
+  <div class="risk-card low">
+    <strong>Risk:</strong> Düşük. Mevcut altyapı hazır, sadece bağlantılar eksik. E-posta sunucu konfigürasyonu (SMTP) gerekebilir.<br>
+    <strong>Azaltma:</strong> Geliştirme ortamında <a href="https://github.com/mailhog/MailHog" target="_blank">MailHog</a> (lokal e-posta test sunucusu) kullan. Production'da SendGrid veya AWS SES.
+  </div>
+</div>
+
+<!-- Task 1.2 -->
+<div class="card">
+  <h3>1.2 PDF Rapor Dışa Aktarma</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-red">Öncelik: KRİTİK</span>
+    <span class="badge badge-blue">Süre: 2-3 gün</span>
+    <span class="badge badge-green">Bağımlılık: Yok</span>
+  </div>
+
+  <h4>Neden Gerekli?</h4>
+  <p>Neryth'in raporlama motoru (<code>reportEngine.ts</code>) 5 rapor tipi üretiyor ama sadece CSV ve JSON olarak dışa aktarıyor. Tüm rakipler (UpKeep, MaintainX, Bakım724, Repairist, PBT Pro) PDF desteği sunuyor. Yöneticiler PDF raporu indirip yönetim kuruluna sunar — CSV sunulmaz.</p>
+
+  <h4>Nasıl Yapılacak?</h4>
+  <p><code>reportExporter.ts</code> dosyasına <code>exportToPDF()</code> fonksiyonu eklenecek. İki yaklaşım var:</p>
+
+  <div class="repo-card recommended">
+    <h4>📄 Puppeteer <span class="badge badge-green">ÖNERİLEN</span></h4>
+    <div class="repo-url"><a href="https://github.com/puppeteer/puppeteer" target="_blank">github.com/puppeteer/puppeteer</a></div>
+    <div class="repo-meta">
+      <span>⭐ 89k+</span>
+      <span>📦 Apache-2.0</span>
+      <span>🔄 Google tarafından bakılıyor</span>
+      <span>📊 Haftalık 5M+ npm</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Headless Chrome ile HTML → PDF dönüşümü. Rapor şablonunu HTML/CSS olarak tasarla, Puppeteer ile PDF'e çevir. Grafik, tablo, logo, başlık-altlık tam desteği.</p>
+    <p style="font-size:0.85rem;"><strong>Neden bu?</strong> Raporlar zaten frontend'de HTML olarak render ediliyor. Aynı şablonu Puppeteer'a ver → birebir aynı PDF çıkar. Ekstra şablon motoru öğrenmeye gerek yok.</p>
+  </div>
+
+  <div class="repo-card">
+    <h4>📄 Puppeteer-Report — Gelişmiş PDF</h4>
+    <div class="repo-url"><a href="https://github.com/PejmanNik/puppeteer-report" target="_blank">github.com/PejmanNik/puppeteer-report</a></div>
+    <div class="repo-meta">
+      <span>⭐ 300+</span>
+      <span>📦 MIT</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Puppeteer üzerine kurulu, özel header/footer ve sayfa numarası desteği ekleyen wrapper. Çok sayfalı raporlar için ideal.</p>
+  </div>
+
+  <div class="repo-card">
+    <h4>📄 PDFMake — Alternatif</h4>
+    <div class="repo-url"><a href="https://github.com/bpampuch/pdfmake" target="_blank">github.com/bpampuch/pdfmake</a></div>
+    <div class="repo-meta">
+      <span>⭐ 11.5k+</span>
+      <span>📦 MIT</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">JavaScript nesnesi olarak PDF tanımlama. Headless browser gerektirmez. Daha hafif ama CSS desteği yok — tablolama kendi söz dizimi ile yapılır.</p>
+    <p style="font-size:0.85rem;"><strong>Neden alternatif?</strong> Docker ortamında Puppeteer'ın Chromium bağımlılığı sorun olursa PDFMake daha hafif alternatif. Ama görsel kalite Puppeteer'dan düşük.</p>
+  </div>
+
+  <div class="risk-card">
+    <strong>Risk:</strong> Orta. Puppeteer Docker container'da Chromium gerektirir (~400MB). Alpine Linux'ta font sorunları olabilir.<br>
+    <strong>Azaltma:</strong> <code>puppeteer-core</code> + sistem Chromium kullan (docker image boyutunu azaltır). Veya <code>@sparticuz/chromium</code> serverless versiyonu.
+  </div>
+</div>
+
+<!-- Task 1.3 -->
+<div class="card">
+  <h3>1.3 Sertifika CRUD UI Sayfaları</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-yellow">Öncelik: YÜKSEK</span>
+    <span class="badge badge-blue">Süre: 5-7 gün</span>
+    <span class="badge badge-green">Bağımlılık: Yok</span>
+  </div>
+
+  <h4>Neden Gerekli?</h4>
+  <p>Neryth'in denizcilik sektörü ana hedef pazarı. Veritabanında Certificate modeli 9 klas topluluğu (DNV, Lloyd's, Bureau Veritas, ABS, NK, CCS, RINA, Korean Register, Turkish Lloyd) ve 5 durumla (VALID, EXPIRING_SOON, EXPIRED, SUSPENDED, WITHDRAWN) tanımlı. Ama sertifika oluşturma, düzenleme, listeleme UI sayfaları yok. Hiçbir rakipte bu özellik yok — Neryth'in benzersiz avantajı olacak ama UI olmadan kullanılamaz.</p>
+
+  <h4>Nasıl Yapılacak?</h4>
+  <p>3 sayfa oluşturulacak: <code>Certificates.tsx</code> (liste + filtre), <code>CertificateDetail.tsx</code> (detay + düzenleme), <code>CertificateCreate.tsx</code> (yeni oluşturma). Backend'de <code>/certificates</code> CRUD rotaları eklenecek. Mevcut Fleet Dashboard'daki read-only gösterim bu sayfalara link verecek.</p>
+
+  <p><strong>Özel Bileşenler:</strong> Klas topluluk seçici (9 klas logosu ile), son kullanma tarihi renk kodlaması (yeşil/sarı/kırmızı), endorsement takip listesi, sertifika doküman yükleme.</p>
+
+  <div class="risk-card low">
+    <strong>Risk:</strong> Düşük. DB modeli hazır, Neryth'in mevcut UI pattern'ları (DataTable, InlineEdit) kullanılabilir. Yeni kütüphane gerekmez.<br>
+    <strong>Azaltma:</strong> WorkOrders.tsx'i şablon olarak kullan — aynı pattern'ı uygula.
+  </div>
+</div>
+
+<!-- Task 1.4 -->
+<div class="card">
+  <h3>1.4 Survey/Sörvey CRUD UI Sayfaları</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-yellow">Öncelik: YÜKSEK</span>
+    <span class="badge badge-blue">Süre: 5-7 gün</span>
+    <span class="badge badge-green">Bağımlılık: Yok</span>
+  </div>
+
+  <h4>Neden Gerekli?</h4>
+  <p>Survey modeli 16 sörvey tipini destekliyor (Annual, Intermediate, Special, Tail Shaft, Boiler, Safety Equipment, Safety Radio, Safety Construction, Load Line, IOPP, ISPP, IAPP, CAS, Continuous, Bottom, Other). Bu denizcilik sektöründe zorunlu — class survey'leri zamanında yapılmazsa gemi çalışamaz. Hiçbir genel CMMS'de bu yok.</p>
+
+  <h4>Nasıl Yapılacak?</h4>
+  <p>Sertifika UI'ına benzer yapıda: <code>Surveys.tsx</code> (liste), <code>SurveyDetail.tsx</code> (detay + bulguları), <code>SurveyCreate.tsx</code>. Backend <code>/surveys</code> CRUD rotaları. Maliyet tahmini, bulgular (findings) listesi, durum takibi (6 durum).</p>
+
+  <div class="risk-card low">
+    <strong>Risk:</strong> Düşük. Certificate UI ile paralel geliştirilebilir, aynı pattern.<br>
+    <strong>Azaltma:</strong> Certificate ile aynı sprint'te geliştir — ortak component'lar paylaşılır.
+  </div>
+</div>
+
+<!-- Task 1.5 -->
+<div class="card">
+  <h3>1.5 Compliance Framework UI & Servis Katmanı</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-yellow">Öncelik: YÜKSEK</span>
+    <span class="badge badge-blue">Süre: 7-10 gün</span>
+    <span class="badge badge-green">Bağımlılık: Yok</span>
+  </div>
+
+  <h4>Neden Gerekli?</h4>
+  <p>ComplianceFramework, ComplianceSection, ComplianceCheck modelleri DB'de var. ISM, SOLAS, MARPOL, MLC gibi denizcilik düzenlemeleri tanımlı. Ama servis katmanı eksik, UI sayfaları hiç yok. MaintainX genel uyumluluk sunarken, Neryth sektörel uyumluluk (ISM Code gibi) sunarak fark yaratabilir.</p>
+
+  <h4>Nasıl Yapılacak?</h4>
+  <p>Backend: <code>complianceService.ts</code> oluştur — listFrameworks, getFrameworkSections, checkCompliance, updateCheckStatus. Frontend: <code>Compliance.tsx</code> ana sayfa (framework listesi), <code>ComplianceDetail.tsx</code> (bölüm bazlı kontrol listesi, tesis bazlı durum). Hiyerarşik ağaç görünümü (ISM → Bölüm 1-16 → Alt bölümler → Her biri için kontrol durumu).</p>
+
+  <div class="repo-card">
+    <h4>🌳 React Arborist — Hiyerarşik Ağaç Görünümü</h4>
+    <div class="repo-url"><a href="https://github.com/brimdata/react-arborist" target="_blank">github.com/brimdata/react-arborist</a></div>
+    <div class="repo-meta">
+      <span>⭐ 2.8k+</span>
+      <span>📦 MIT</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Compliance framework'ün hiyerarşik bölüm yapısını görselleştirmek için. Sürükle-bırak, arama, genişlet/daralt desteği.</p>
+  </div>
+
+  <div class="risk-card">
+    <strong>Risk:</strong> Orta. Compliance konusu domain bilgisi gerektirir — ISM Code bölümlerinin doğru tanımlanması lazım.<br>
+    <strong>Azaltma:</strong> İlk sürümde sadece framework yapısını göster, detaylı audit özelliklerini Faz 3'e bırak.
+  </div>
+</div>
+
+<!-- Task 1.6 -->
+<div class="card">
+  <h3>1.6 Sektör Preset UI'ı Tamamla</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-blue">Öncelik: ORTA</span>
+    <span class="badge badge-blue">Süre: 3-5 gün</span>
+    <span class="badge badge-green">Bağımlılık: Yok</span>
+  </div>
+
+  <h4>Neden Gerekli?</h4>
+  <p>Tesis oluşturulurken sektör presetleri (hangi modüller aktif, hangi terminoloji kullanılsın) otomatik uygulanması gerekiyor. Route'lar var ama kullanıcı dostu seçim UI'ı yok. Onboarding deneyiminin kritik parçası.</p>
+
+  <h4>Nasıl Yapılacak?</h4>
+  <p>Tesis oluşturma formuna "Sektör Seç" adımı ekle — 15 sektör kartı, her birinde ikon ve açıklama. Seçim yapıldığında preset otomatik uygulanır (aktif modüller, terminoloji, varsayılan checklist şablonları).</p>
+</div>
+
+<!-- Task 1.7 -->
+<div class="card">
+  <h3>1.7 İş Emri Tartışma / Yorum Sistemi (Socket.io)</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-red">Öncelik: KRİTİK</span>
+    <span class="badge badge-blue">Süre: 7-10 gün</span>
+    <span class="badge badge-green">Bağımlılık: Yok</span>
+  </div>
+
+  <h4>Neden Gerekli?</h4>
+  <p>MaintainX'in en güçlü özelliği gerçek zamanlı mesajlaşma. Teknisyen fotoğraf paylaşıyor, yönetici talimat veriyor — hepsi iş emri üzerinde. Neryth'te bu hiç yok. Tam bir chat uygulaması gerekmez — iş emri bazlı discussion thread'leri yeterli.</p>
+
+  <h4>Nasıl Yapılacak?</h4>
+  <p>DB: <code>WorkOrderComment</code> modeli (userId, workOrderId, content, attachments, createdAt). Backend: Socket.io sunucusu (mevcut SSE altyapısının yanına). Frontend: <code>WorkOrderDetail.tsx</code> altına yorum paneli — mesaj yaz, fotoğraf ekle, gerçek zamanlı güncelleme.</p>
+
+  <div class="repo-card recommended">
+    <h4>🔌 Socket.io <span class="badge badge-green">ÖNERİLEN</span></h4>
+    <div class="repo-url"><a href="https://github.com/socketio/socket.io" target="_blank">github.com/socketio/socket.io</a></div>
+    <div class="repo-meta">
+      <span>⭐ 61k+</span>
+      <span>📦 MIT</span>
+      <span>🔄 Çok aktif</span>
+      <span>📊 Haftalık 6M+ npm</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Bidirectional, event-driven gerçek zamanlı iletişim. Room kavramı ile her iş emri bir "oda" olur — sadece o iş emrini görüntüleyenler mesajları alır. Reconnection, binary streaming (fotoğraf) desteği built-in.</p>
+    <p style="font-size:0.85rem;"><strong>Neden bu?</strong> SSE tek yönlü (sunucu → istemci), Socket.io çift yönlü. Mesajlaşma doğası gereği çift yönlü. Ayrıca mobil uygulamada da aynı Socket.io kullanılabilir.</p>
+  </div>
+
+  <div class="risk-card">
+    <strong>Risk:</strong> Orta. Socket.io sunucusu Redis adapter gerektirir (scaling için). Mevcut auth middleware'in WebSocket'e uyarlanması lazım.<br>
+    <strong>Azaltma:</strong> İlk sürümde tek instance yeterli (Redis adapter sonra). JWT token'ı connection handshake'te doğrula.
+  </div>
+</div>
+
+<!-- Task 1.8 -->
+<div class="card">
+  <h3>1.8 Onboarding Guided Tour</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-blue">Öncelik: ORTA</span>
+    <span class="badge badge-blue">Süre: 3-5 gün</span>
+    <span class="badge badge-green">Bağımlılık: 1.6 (Sektör Preset)</span>
+  </div>
+
+  <h4>Nasıl Yapılacak?</h4>
+  <p>Yeni kullanıcı ilk giriş yaptığında adım adım rehber: tesis oluştur → sektör seç → ilk ekipman ekle → ilk iş emri oluştur.</p>
+
+  <div class="repo-card recommended">
+    <h4>🎯 React Joyride <span class="badge badge-green">ÖNERİLEN</span></h4>
+    <div class="repo-url"><a href="https://github.com/gilbarbara/react-joyride" target="_blank">github.com/gilbarbara/react-joyride</a></div>
+    <div class="repo-meta">
+      <span>⭐ 6.5k+</span>
+      <span>📦 MIT</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">React için adım adım rehber (tour) kütüphanesi. Elementleri vurgula, açıklama göster, "İleri/Geri/Atla" kontrolleri. Neryth'in mevcut React bileşenlerine kolayca entegre olur.</p>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- PHASE 2 -->
+<!-- ============================================================ -->
+<div class="phase-header" id="phase2">
+  <h2>Faz 2 — AI, Sensör & Mobil Uygulama</h2>
+  <div class="phase-meta">
+    <span>⏱ Süre: Hafta 8-20</span>
+    <span>🎯 Hedef: UpKeep & MaintainX ile rekabet</span>
+    <span>📦 8 Görev</span>
+    <span>⚠️ Bağımlılık zincirleri kritik</span>
+  </div>
+</div>
+
+<!-- Task 2.1 -->
+<div class="card">
+  <h3>2.1 pgvector Kurulumu & Embedding Pipeline</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-red">Öncelik: KRİTİK</span>
+    <span class="badge badge-blue">Süre: 3-5 gün</span>
+    <span class="badge badge-green">Bağımlılık: Yok (AI zincirinin temeli)</span>
+  </div>
+
+  <h4>Neden Gerekli?</h4>
+  <p>Tüm RAG (Retrieval Augmented Generation) altyapısının temeli. pgvector olmadan vektör araması yapılamaz, chatbot çalışamaz. Neryth'te <code>DocumentEmbedding</code> tablosu var ama embedding sütunu yorum satırında çünkü pgvector kurulu değil.</p>
+
+  <h4>Nasıl Yapılacak?</h4>
+  <pre><code>-- PostgreSQL'de pgvector kurulumu
+CREATE EXTENSION IF NOT EXISTS vector;
+
+-- Embedding sütununu aktif et (1536 boyut OpenAI / 4096 boyut Qwen3)
+ALTER TABLE "DocumentEmbedding" ADD COLUMN embedding vector(1536);
+
+-- Cosine similarity için index
+CREATE INDEX ON "DocumentEmbedding"
+USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);</code></pre>
+
+  <div class="repo-card recommended">
+    <h4>🧮 pgvector <span class="badge badge-green">ÖNERİLEN — TEMEL</span></h4>
+    <div class="repo-url"><a href="https://github.com/pgvector/pgvector" target="_blank">github.com/pgvector/pgvector</a></div>
+    <div class="repo-meta">
+      <span>⭐ 13k+</span>
+      <span>📦 PostgreSQL Lisans</span>
+      <span>🔄 Çok aktif</span>
+      <span>📊 Production-ready</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">PostgreSQL için açık kaynak vektör benzerlik araması. Ayrı bir vektör veritabanı (Pinecone, Weaviate) gerekmez — mevcut PostgreSQL'de çalışır. L2, inner product, cosine distance desteği. HNSW ve IVFFlat indeksleme.</p>
+    <p style="font-size:0.85rem;"><strong>Neden bu?</strong> Neryth zaten PostgreSQL kullanıyor. Ayrı bir vektör DB'ye gerek yok → altyapı karmaşıklığı sıfır. Prisma ile <code>$queryRaw</code> üzerinden kullanılır.</p>
+  </div>
+
+  <div class="repo-card recommended">
+    <h4>📦 pgvector-node — Node.js Bağlayıcı <span class="badge badge-green">ÖNERİLEN</span></h4>
+    <div class="repo-url"><a href="https://github.com/pgvector/pgvector-node" target="_blank">github.com/pgvector/pgvector-node</a></div>
+    <div class="repo-meta">
+      <span>⭐ 1k+</span>
+      <span>📦 MIT</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">pgvector'ün resmi Node.js/TypeScript bağlayıcısı. Prisma, Knex, Sequelize desteği. <code>pgvector.toSql()</code> ile embedding vektörlerini SQL formatına çevirir.</p>
+  </div>
+
+  <div class="repo-card">
+    <h4>🔗 prisma-extension-pgvector — Prisma Uzantısı</h4>
+    <div class="repo-url"><a href="https://github.com/cwrichardson/prisma-extension-pgvector" target="_blank">github.com/cwrichardson/prisma-extension-pgvector</a></div>
+    <div class="repo-meta">
+      <span>⭐ 100+</span>
+      <span>📦 MIT</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">pgvector-node üzerine kurulu Prisma wrapper. Type-safe vektör araması. Ama Prisma'nın pgvector desteği hâlâ preview — <code>$queryRaw</code> daha güvenilir.</p>
+    <p style="font-size:0.85rem;"><strong>Not:</strong> Prisma'nın resmi pgvector desteği Early Access'te. İlk aşamada <code>$queryRaw</code> kullan, Prisma desteği stable olunca geçiş yap.</p>
+  </div>
+
+  <div class="risk-card">
+    <strong>Risk:</strong> Orta. Docker PostgreSQL image'ına pgvector eklenmesi gerekebilir. Prisma migration'ları pgvector sütununu desteklemeyebilir.<br>
+    <strong>Azaltma:</strong> <code>ankane/pgvector</code> Docker image kullan (pgvector pre-installed). Migration için raw SQL migration dosyası ekle.
+  </div>
+</div>
+
+<!-- Task 2.2 -->
+<div class="card">
+  <h3>2.2 Cloud AI API Entegrasyonu (Ollama Yanına veya Yerine)</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-red">Öncelik: KRİTİK</span>
+    <span class="badge badge-blue">Süre: 5-7 gün</span>
+    <span class="badge badge-purple">Bağımlılık: 2.1 (pgvector)</span>
+  </div>
+
+  <h4>Neden Gerekli?</h4>
+  <p>Mevcut <code>ollamaService.ts</code> yerel Ollama sunucu gerektiriyor — SaaS modeli için uygun değil (her müşteriye Ollama kuramayız). Cloud API (OpenAI, Anthropic, Google) kullanarak hemen çalışan AI chatbot sağlanmalı. Ollama desteği self-hosted müşteriler için korunabilir.</p>
+
+  <h4>Nasıl Yapılacak?</h4>
+  <p><code>aiProviderService.ts</code> oluştur — provider pattern ile: Ollama (yerel), OpenAI (cloud), Anthropic (cloud). Konfigürasyona göre otomatik seçim. Embedding için: OpenAI <code>text-embedding-3-small</code> (ucuz, hızlı) veya yerel Ollama.</p>
+
+  <div class="repo-card recommended">
+    <h4>🧠 LangChain.js <span class="badge badge-green">ÖNERİLEN</span></h4>
+    <div class="repo-url"><a href="https://github.com/langchain-ai/langchainjs" target="_blank">github.com/langchain-ai/langchainjs</a></div>
+    <div class="repo-meta">
+      <span>⭐ 13k+</span>
+      <span>📦 MIT</span>
+      <span>🔄 Çok aktif</span>
+      <span>📊 RAG framework</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">RAG uygulamaları için standart framework. OpenAI, Anthropic, Ollama, Google AI hepsini tek arayüzden kullanma. Document loader'lar (PDF, Word, TXT), text splitter'lar, vector store entegrasyonu (pgvector dahil), chat memory — hepsi built-in.</p>
+    <p style="font-size:0.85rem;"><strong>Neden bu?</strong> Neryth'in mevcut <code>ragService.ts</code> dosyası zaten chunk'lama, embedding, context assembly yapıyor — ama hepsini elle yazmış. LangChain.js bunları standart hale getirir ve provider değiştirmeyi tek satırla yapar. Ayrıca Neryth'in 3 chatbot tipi (HELP, MANUAL, MAINTENANCE) için farklı retrieval stratejileri tanımlanabilir.</p>
+  </div>
+
+  <div class="repo-card">
+    <h4>🤖 Vercel AI SDK — Alternatif (Daha Hafif)</h4>
+    <div class="repo-url"><a href="https://github.com/vercel/ai" target="_blank">github.com/vercel/ai</a></div>
+    <div class="repo-meta">
+      <span>⭐ 10k+</span>
+      <span>📦 Apache-2.0</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Daha minimalist AI SDK. Streaming chat, multi-provider desteği. LangChain.js kadar kapsamlı değil ama daha az opinionated. RAG pipeline'ı kendin kurarsın.</p>
+    <p style="font-size:0.85rem;"><strong>Neden alternatif?</strong> LangChain.js çok büyük bir dependency. Eğer sadece chat + embedding yeterli ise Vercel AI SDK daha hafif.</p>
+  </div>
+
+  <div class="risk-card">
+    <strong>Risk:</strong> Yüksek. API maliyetleri müşteri başına artar. Rate limiting. Veri gizliliği (müşteri dokümanları cloud'a gider).<br>
+    <strong>Azaltma:</strong> Embedding'leri cache'le (bir doküman bir kez embed edilir). Chat completion için context window optimizasyonu. Enterprise müşterilere Ollama (self-hosted) seçeneği sun. API maliyetini fiyata yansıt (Business plan $35'a AI dahil).
+  </div>
+</div>
+
+<!-- Task 2.3 -->
+<div class="card">
+  <h3>2.3 BullMQ Worker Aktifleştirme</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-red">Öncelik: KRİTİK</span>
+    <span class="badge badge-blue">Süre: 3-5 gün</span>
+    <span class="badge badge-purple">Bağımlılık: 2.1 + 2.2</span>
+  </div>
+
+  <h4>Neden Gerekli?</h4>
+  <p>Doküman yüklendiğinde chunk'lama ve embedding async olmalı — kullanıcı beklemez. Mevcut <code>documentProcessor.ts</code> placeholder yanıt dönüyor. BullMQ kuyruğu zaten dependency'lerde var ama worker bağlı değil.</p>
+
+  <div class="repo-card recommended">
+    <h4>📬 BullMQ <span class="badge badge-green">ZATEN MEVCUT</span></h4>
+    <div class="repo-url"><a href="https://github.com/taskforcesh/bullmq" target="_blank">github.com/taskforcesh/bullmq</a></div>
+    <div class="repo-meta">
+      <span>⭐ 6k+</span>
+      <span>📦 MIT</span>
+      <span>🔄 Çok aktif</span>
+      <span>📊 Production-grade</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Redis tabanlı iş kuyruğu. Neryth'te zaten dependency olarak var, Redis de var. Worker sınıfı oluşturulup job processor bağlanacak: <code>documentChunkAndEmbed</code>, <code>generatePrediction</code>, <code>sendEmailNotification</code> gibi job'lar.</p>
+  </div>
+
+  <div class="repo-card">
+    <h4>📊 Bull Board — Kuyruk İzleme Dashboard'u</h4>
+    <div class="repo-url"><a href="https://github.com/felixmosh/bull-board" target="_blank">github.com/felixmosh/bull-board</a></div>
+    <div class="repo-meta">
+      <span>⭐ 2.5k+</span>
+      <span>📦 MIT</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">BullMQ kuyrukları için web UI. Bekleyen/çalışan/başarısız job'ları görüntüle. Admin dashboard'a entegre edilebilir. Debug için çok yararlı.</p>
+  </div>
+</div>
+
+<!-- Task 2.4 -->
+<div class="card">
+  <h3>2.4 Sensör Veri Modeli & API + Kestirimci Bakım Algoritmaları</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-red">Öncelik: KRİTİK</span>
+    <span class="badge badge-blue">Süre: 10-14 gün</span>
+    <span class="badge badge-green">Bağımlılık: Yok (paralel yapılabilir)</span>
+  </div>
+
+  <h4>Neden Gerekli?</h4>
+  <p>Sensör/IoT destekli rakiplere (UpKeep, Bakım724, Servix) taş çıkarmak için. Neryth fiziksel sensör gerektirmeden, hem manuel ölçüm girişi hem de dış API ile sensör verisi kabul edebilecek. Üzerine MTBF, Weibull, trend analizi ile gerçek kestirimci bakım sunacak.</p>
+
+  <h4>Mimari: 3 Katmanlı Sensör Sistemi</h4>
+  <pre><code>// Prisma Schema — Yeni Modeller
+model SensorReading {
+  id          String   @id @default(uuid())
+  companyId   String
+  facilityId  String
+  partId      String
+  sensorType  SensorType  // TEMPERATURE, VIBRATION, PRESSURE, HUMIDITY, CURRENT, RPM, CUSTOM
+  value       Float
+  unit        String      // °C, mm/s, bar, %, A, rpm
+  source      DataSource  // MANUAL, API, MQTT
+  readAt      DateTime
+  createdAt   DateTime    @default(now())
+}
+
+model SensorThreshold {
+  id          String   @id @default(uuid())
+  partId      String
+  sensorType  SensorType
+  warningMin  Float?
+  warningMax  Float?
+  criticalMin Float?
+  criticalMax Float?
+  enabled     Boolean  @default(true)
+}
+
+model PredictionResult {
+  id            String   @id @default(uuid())
+  partId        String
+  predictionType PredictionType // FAILURE_PROBABILITY, NEXT_FAILURE_DATE, MTBF, RUL, COST_FORECAST
+  value         Json     // { probability: 0.78, confidence: 0.85, daysToFailure: 15 }
+  algorithm     String   // WEIBULL, MTBF_SIMPLE, LINEAR_REGRESSION, EXPONENTIAL_SMOOTHING
+  calculatedAt  DateTime
+}</code></pre>
+
+  <h4>Kestirimci Bakım Algoritmaları</h4>
+
+  <div class="repo-card recommended">
+    <h4>📊 simple-statistics <span class="badge badge-green">ÖNERİLEN — İSTATİSTİK</span></h4>
+    <div class="repo-url"><a href="https://github.com/simple-statistics/simple-statistics" target="_blank">github.com/simple-statistics/simple-statistics</a></div>
+    <div class="repo-meta">
+      <span>⭐ 2.9k+</span>
+      <span>📦 ISC</span>
+      <span>📊 Sıfır bağımlılık</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">JavaScript için istatistik kütüphanesi. Mean, median, standard deviation, linear regression, z-score. MTBF hesaplama, trend analizi, anomali tespiti için yeterli. Sıfır dış bağımlılık — production için güvenli.</p>
+    <p style="font-size:0.85rem;"><strong>Kullanım:</strong> MTBF = toplam çalışma süresi / arıza sayısı. Linear regression ile maliyet trendi. Z-score ile anomali tespiti (sensör okumalarında).</p>
+  </div>
+
+  <div class="repo-card recommended">
+    <h4>🔢 mathjs <span class="badge badge-green">ÖNERİLEN — MATEMATİK</span></h4>
+    <div class="repo-url"><a href="https://github.com/josdejong/mathjs" target="_blank">github.com/josdejong/mathjs</a></div>
+    <div class="repo-meta">
+      <span>⭐ 14.5k+</span>
+      <span>📦 Apache-2.0</span>
+      <span>📊 Haftalık 7M+ npm</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Kapsamlı matematik kütüphanesi. Matris işlemleri, istatistik fonksiyonlar, birim dönüşümleri. Weibull parametrelerinin hesaplanması (Maximum Likelihood Estimation) için gerekli matris işlemlerini destekler.</p>
+  </div>
+
+  <div class="repo-card">
+    <h4>🧪 IoT Sensor Data Simulator — Test Aracı</h4>
+    <div class="repo-url"><a href="https://github.com/antonsarg/iot-sensor-data-simulator" target="_blank">github.com/antonsarg/iot-sensor-data-simulator</a></div>
+    <div class="repo-meta">
+      <span>⭐ 200+</span>
+      <span>📦 MIT</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">IoT sensör verisi simülatörü. Gerçekçi sıcaklık, titreşim, basınç verisi üretir. REST API ve MQTT ile gönderebilir. Neryth'in sensör API'sını test etmek için mükemmel — fiziksel donanım gerekmez.</p>
+    <p style="font-size:0.85rem;"><strong>Test Stratejisi:</strong> Simülatör 3 senaryo üretir: (1) Normal çalışma, (2) Yavaş bozulma (giderek artan sıcaklık), (3) Ani arıza. Neryth'in algoritmaları bu senaryoları doğru tespit edebilmeli.</p>
+  </div>
+
+  <h4>Weibull Analizi Implementasyonu</h4>
+  <pre><code>// Basitleştirilmiş Weibull MTBF hesaplama örneği
+// simple-statistics + mathjs kullanarak
+
+import ss from 'simple-statistics';
+import { mean } from 'mathjs';
+
+interface FailureRecord {
+  partId: string;
+  failedAt: Date;
+  operatingHours: number;
+}
+
+function calculateMTBF(failures: FailureRecord[]): {
+  mtbf: number;           // Ortalama arıza arası süre (saat)
+  nextFailureEstimate: Date;
+  failureProbability30Days: number;
+} {
+  const intervals = [];
+  for (let i = 1; i < failures.length; i++) {
+    intervals.push(
+      failures[i].operatingHours - failures[i-1].operatingHours
+    );
+  }
+
+  const mtbf = mean(intervals);
+  const stdDev = ss.standardDeviation(intervals);
+  const lastFailureHours = failures[failures.length - 1].operatingHours;
+  const currentHours = getCurrentOperatingHours();
+  const hoursSinceLastFailure = currentHours - lastFailureHours;
+
+  // Basit olasılık: normal dağılım varsayımı
+  const zScore = (mtbf - hoursSinceLastFailure) / stdDev;
+  const failureProbability = 1 - ss.cumulativeStdNormalProbability(zScore);
+
+  return {
+    mtbf: Math.round(mtbf),
+    nextFailureEstimate: addHoursToDate(new Date(), mtbf - hoursSinceLastFailure),
+    failureProbability30Days: Math.round(failureProbability * 100) / 100,
+  };
+}</code></pre>
+
+  <div class="risk-card">
+    <strong>Risk:</strong> Yüksek. Yeterli geçmiş verisi olmadan tahmin doğruluğu düşük olur. Yanlış tahminler güven kaybına yol açar.<br>
+    <strong>Azaltma:</strong> (1) Minimum veri eşiği koy — en az 5 arıza kaydı olmadan tahmin yapma. (2) Güven aralığı göster — "%78 olasılıkla 15 gün içinde" gibi. (3) Shadow mode — ilk 3 ay tahminleri logla ama kullanıcıya gösterme, doğruluk ölç.
+  </div>
+
+  <div class="risk-card high">
+    <strong>Risk:</strong> Yüksek. Weibull parametreleri (shape β, scale η) hesaplamak ileri düzey istatistik gerektirir. Yanlış parametre → yanlış tahmin.<br>
+    <strong>Azaltma:</strong> İlk sürümde basit MTBF + linear regression kullan (güvenilir, anlaşılır). Weibull'u Faz 3'e bırak veya Python mikroservis olarak çalıştır (<a href="https://github.com/uwasystemhealth/weibull-python" target="_blank">weibull-python</a> kütüphanesi production-tested).
+  </div>
+</div>
+
+<!-- Task 2.5 -->
+<div class="card">
+  <h3>2.5 React Native MVP Mobil Uygulama</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-red">Öncelik: KRİTİK</span>
+    <span class="badge badge-blue">Süre: 6-8 hafta</span>
+    <span class="badge badge-purple">Bağımlılık: API stabilizasyonu (Faz 1 sonrası)</span>
+  </div>
+
+  <h4>Neden Gerekli?</h4>
+  <p>UpKeep ve MaintainX'in en güçlü yönü ödüllü mobil uygulamaları. Bakım724'ün de native uygulaması var. Neryth'in sadece PWA'sı var — Store'da yok, push kısıtlı (özellikle iOS'ta). Saha teknisyenleri %80 mobil kullanır.</p>
+
+  <div class="repo-card recommended">
+    <h4>📱 React Native <span class="badge badge-green">ÖNERİLEN</span></h4>
+    <div class="repo-url"><a href="https://github.com/facebook/react-native" target="_blank">github.com/facebook/react-native</a></div>
+    <div class="repo-meta">
+      <span>⭐ 120k+</span>
+      <span>📦 MIT</span>
+      <span>🔄 Meta tarafından bakılıyor</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Neryth'in frontend'i React — aynı bilgi birikimi, component mantığı ve TypeScript. Tek codebase ile iOS + Android. Expo ile hızlı başlangıç mümkün.</p>
+  </div>
+
+  <div class="repo-card recommended">
+    <h4>💧 WatermelonDB — Offline-First DB <span class="badge badge-green">ÖNERİLEN</span></h4>
+    <div class="repo-url"><a href="https://github.com/Nozbe/WatermelonDB" target="_blank">github.com/Nozbe/WatermelonDB</a></div>
+    <div class="repo-meta">
+      <span>⭐ 10.5k+</span>
+      <span>📦 MIT</span>
+      <span>📊 Production-proven</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">React Native için offline-first veritabanı. Yerel SQLite üzerinde çalışır, sunucu ile otomatik senkronize eder. İnternet kesildiğinde iş emri oluşturma, güncelleme, fotoğraf ekleme — bağlantı geldiğinde senkron.</p>
+    <p style="font-size:0.85rem;"><strong>Neden bu?</strong> UpKeep ve MaintainX'in en çok övülen özelliği offline mod. WatermelonDB bunu React Native'de en iyi çözen kütüphane. Lazy loading ile 10.000+ kayıtta bile hızlı.</p>
+  </div>
+
+  <div class="repo-card">
+    <h4>📷 react-native-camera-kit — QR & Kamera</h4>
+    <div class="repo-url"><a href="https://github.com/teslamotors/react-native-camera-kit" target="_blank">github.com/teslamotors/react-native-camera-kit</a></div>
+    <div class="repo-meta">
+      <span>⭐ 2.3k+</span>
+      <span>📦 MIT</span>
+      <span>🏢 Tesla tarafından geliştirildi</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">QR/barkod tarama ve fotoğraf çekme. Neryth'in ekipman QR'ı tara → detay sayfasına git akışı için. Tesla'nın ürettiği = sanayi kullanımına uygun.</p>
+  </div>
+
+  <div class="repo-card">
+    <h4>🔔 Notifee — Push Notification</h4>
+    <div class="repo-url"><a href="https://github.com/invertase/notifee" target="_blank">github.com/invertase/notifee</a></div>
+    <div class="repo-meta">
+      <span>⭐ 1.8k+</span>
+      <span>📦 Apache-2.0</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">iOS + Android push notification. Local + remote notification. Bildirim kanalları, ses, titreşim özelleştirmesi. Firebase Cloud Messaging (FCM) entegrasyonu.</p>
+  </div>
+
+  <div class="repo-card">
+    <h4>🔗 Atlas CMMS — Referans Uygulama</h4>
+    <div class="repo-url"><a href="https://github.com/Grashjs/cmms" target="_blank">github.com/Grashjs/cmms</a></div>
+    <div class="repo-meta">
+      <span>⭐ 700+</span>
+      <span>📦 AGPLv3</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Açık kaynak CMMS — React Native mobil uygulaması dahil. Kopyalanmayacak ama referans olarak kullanılabilir: ekran akışları, iş emri listesi pattern'ları, fotoğraf yükleme akışı.</p>
+    <p style="font-size:0.85rem;"><strong>Uyarı:</strong> AGPLv3 lisanslı — kodu doğrudan kullanma, sadece referans al. Neryth'in kendi kodu olmalı.</p>
+  </div>
+
+  <div class="risk-card high">
+    <strong>Risk:</strong> Yüksek. React Native geliştirme deneyimi gerektirir. iOS build için Mac + Apple Developer hesabı ($99/yıl). Android için Google Play Console hesabı ($25 tek seferlik). WatermelonDB sync protokolü karmaşık olabilir.<br>
+    <strong>Azaltma:</strong> (1) Expo ile başla — build ve deployment kolaylaşır. (2) İlk sürüm sadece Android (Türkiye'de %80+ Android). iOS 2. sürümde. (3) WatermelonDB sync endpoint'ini Neryth API'sine dedike bir route olarak ekle.
+  </div>
+</div>
+
+<!-- Task 2.6 -->
+<div class="card">
+  <h3>2.6 Sensör Simülatörü & Test Altyapısı</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-yellow">Öncelik: YÜKSEK</span>
+    <span class="badge badge-blue">Süre: 3-5 gün</span>
+    <span class="badge badge-purple">Bağımlılık: 2.4 (Sensör Modeli)</span>
+  </div>
+
+  <h4>Neden Gerekli?</h4>
+  <p>Sensör ve kestirimci bakım özelliklerini fiziksel donanım olmadan test etmek için. Normal çalışma, yavaş bozulma, ani arıza senaryolarını simüle eder. QA ve demo için de kullanılır.</p>
+
+  <h4>Nasıl Yapılacak?</h4>
+  <p>Node.js script: konfigürasyon dosyasında ekipman listesi, sensör tipleri, normal aralıklar tanımlanır. Zamanlayıcıyla Neryth API'sine <code>POST /api/sensor-readings</code> gönderir. 3 mod: Normal, Degradation (giderek artan değerler), Failure (ani sıçrama).</p>
+
+  <div class="repo-card">
+    <h4>🧪 iot-sensor-data-simulator</h4>
+    <div class="repo-url"><a href="https://github.com/antonsarg/iot-sensor-data-simulator" target="_blank">github.com/antonsarg/iot-sensor-data-simulator</a></div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Fork'layıp Neryth'in API formatına uyarla. Web UI ile simülasyon parametrelerini ayarla. Demo günlerinde canlı sensör verisi akışı göster.</p>
+  </div>
+</div>
+
+<!-- Task 2.7 + 2.8 -->
+<div class="card">
+  <h3>2.7 İş Emri Zamanlayıcı (Kronometre) + 2.8 Fotoğraf/Video Geliştirme</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-blue">Öncelik: ORTA</span>
+    <span class="badge badge-blue">Süre: 3-5 gün</span>
+  </div>
+  <p>UpKeep'in iş emri üzerinde başlat/durdur kronometresi var — işçilik saati otomatik hesaplanır. Neryth'te maliyet alanları var ama zamanlayıcı yok. Frontend'e <code>WorkOrderTimer</code> bileşeni ekle, backend'e zaman kaydı endpoint'i ekle.</p>
+</div>
+
+<!-- ============================================================ -->
+<!-- PHASE 3 -->
+<!-- ============================================================ -->
+<div class="phase-header" id="phase3">
+  <h2>Faz 3 — Rekabet Üstünlüğü</h2>
+  <div class="phase-meta">
+    <span>⏱ Süre: Hafta 20-28</span>
+    <span>🎯 Hedef: UpKeep & MaintainX'i geçme</span>
+    <span>📦 6 Görev</span>
+    <span>✨ Diferansiyasyon odaklı</span>
+  </div>
+</div>
+
+<div class="card">
+  <h3>3.1 Özelleştirilebilir Dashboard (Widget Sistemi)</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-yellow">Öncelik: YÜKSEK</span>
+    <span class="badge badge-blue">Süre: 2-3 hafta</span>
+  </div>
+
+  <div class="repo-card recommended">
+    <h4>📊 react-grid-layout <span class="badge badge-green">ÖNERİLEN</span></h4>
+    <div class="repo-url"><a href="https://github.com/react-grid-layout/react-grid-layout" target="_blank">github.com/react-grid-layout/react-grid-layout</a></div>
+    <div class="repo-meta">
+      <span>⭐ 20k+</span>
+      <span>📦 MIT</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Sürükle-bırak grid layout. Kullanıcı widget'ları istediği yere taşır, boyutlandırır. Layout JSON olarak kaydedilir. UpKeep ve MaintainX'in dashboard'larına benzer deneyim.</p>
+    <p style="font-size:0.85rem;"><strong>Widget Örnekleri:</strong> İş Emri Durumu Pasta Grafik, SLA Performans Çubuğu, Filo Sağlık Haritası, Günlük Görevler Listesi, Stok Uyarıları, Sensör Canlı Grafik, Maliyet Trend, Tahmin Kartları.</p>
+  </div>
+</div>
+
+<div class="card">
+  <h3>3.2 Satın Alma (PO) Modülü</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-yellow">Öncelik: YÜKSEK</span>
+    <span class="badge badge-blue">Süre: 2-3 hafta</span>
+  </div>
+  <p>MaintainX Premium ve UpKeep'te var. Akış: düşük stok uyarısı → otomatik PO taslağı → yönetici onayı → tedarikçiye gönderim → teslimat onayı → stok güncelleme. DB modeli: <code>PurchaseOrder</code> (items, supplier, status DRAFT/PENDING/APPROVED/ORDERED/RECEIVED/CANCELLED, totalCost).</p>
+</div>
+
+<div class="card">
+  <h3>3.3 Zapier Entegrasyonu</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-blue">Öncelik: ORTA</span>
+    <span class="badge badge-blue">Süre: 1-2 hafta</span>
+  </div>
+
+  <div class="repo-card recommended">
+    <h4>🔗 Zapier Platform CLI <span class="badge badge-green">ÖNERİLEN</span></h4>
+    <div class="repo-url"><a href="https://github.com/zapier/zapier-platform" target="_blank">github.com/zapier/zapier-platform</a></div>
+    <div class="repo-meta">
+      <span>⭐ 350+</span>
+      <span>📦 UNLICENSED (Zapier)</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Neryth'in webhook altyapısı zaten hazır. Zapier Platform CLI ile "Neryth" entegrasyonu yayınla — Zapier Marketplace'te "Neryth" aranabilir hale gelir. Trigger'lar: İş emri oluşturuldu, SLA ihlali, stok düşük. Action'lar: İş emri oluştur, durum güncelle.</p>
+  </div>
+</div>
+
+<div class="card">
+  <h3>3.4 Offline-First Güçlendirme (PWA + IndexedDB)</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-yellow">Öncelik: YÜKSEK</span>
+    <span class="badge badge-blue">Süre: 2-3 hafta</span>
+  </div>
+
+  <div class="repo-card">
+    <h4>📦 Workbox — Service Worker Toolkit</h4>
+    <div class="repo-url"><a href="https://github.com/GoogleChrome/workbox" target="_blank">github.com/GoogleChrome/workbox</a></div>
+    <div class="repo-meta">
+      <span>⭐ 12.5k+</span>
+      <span>📦 MIT</span>
+      <span>🏢 Google</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">PWA Service Worker kütüphanesi. Cache stratejileri (Stale-While-Revalidate, Network-First, Cache-First), background sync, offline fallback. Neryth'in mevcut PWA altyapısını güçlendirir.</p>
+  </div>
+
+  <div class="repo-card">
+    <h4>🗄️ Dexie.js — IndexedDB Wrapper</h4>
+    <div class="repo-url"><a href="https://github.com/dexie/Dexie.js" target="_blank">github.com/dexie/Dexie.js</a></div>
+    <div class="repo-meta">
+      <span>⭐ 11.5k+</span>
+      <span>📦 Apache-2.0</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">IndexedDB üzerine reactive wrapper. İş emirlerini, checklist'leri yerel olarak sakla. Online olunca sunucuyla senkronize et. React hook'ları ile doğrudan kullanılabilir.</p>
+  </div>
+</div>
+
+<div class="card">
+  <h3>3.5 WhatsApp Business API Entegrasyonu</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-blue">Öncelik: ORTA (Türkiye için YÜKSEK)</span>
+    <span class="badge badge-blue">Süre: 2-3 hafta</span>
+  </div>
+
+  <div class="repo-card recommended">
+    <h4>💬 WhatsApp Node.js SDK (Resmi) <span class="badge badge-green">ÖNERİLEN</span></h4>
+    <div class="repo-url"><a href="https://github.com/WhatsApp/WhatsApp-Nodejs-SDK" target="_blank">github.com/WhatsApp/WhatsApp-Nodejs-SDK</a></div>
+    <div class="repo-meta">
+      <span>⭐ 500+</span>
+      <span>📦 MIT</span>
+      <span>🏢 Meta resmi</span>
+    </div>
+    <p style="margin-top:0.5rem;font-size:0.9rem;">Meta'nın resmi WhatsApp Business Cloud API SDK'sı. TypeScript desteği. Mesaj gönder, bildirim al, şablon mesajlar. Türkiye'de saha iletişimi %90 WhatsApp — iş emri bildirimi ve hızlı durum güncelleme için devrim etkisi yapar.</p>
+    <p style="font-size:0.85rem;"><strong>Kullanım Senaryoları:</strong> "İş emri #1234 size atandı. Kabul etmek için 1, reddetmek için 2 yazın." → Teknisyen WhatsApp'tan yanıtlar → Neryth günceller. Bakım hatırlatma, SLA uyarısı, stok düşük bildirimi.</p>
+  </div>
+
+  <div class="risk-card">
+    <strong>Risk:</strong> Orta. WhatsApp Business API Meta onayı gerektirir. Mesaj başına maliyet var (~$0.005-0.08). Template mesajlar Meta tarafından onaylanmalı.<br>
+    <strong>Azaltma:</strong> İlk sürümde sadece bildirim gönder (tek yönlü — daha ucuz). İki yönlü (yanıtla durum güncelle) Faz 3.5'te.
+  </div>
+</div>
+
+<div class="card">
+  <h3>3.6 Varlık Amortisman Takibi</h3>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <span class="badge badge-blue">Öncelik: ORTA</span>
+    <span class="badge badge-blue">Süre: 1 hafta</span>
+  </div>
+  <p>UpKeep'te var, diğer rakiplerde yok. Ekipmanın satın alma fiyatı, amortisman yöntemi (doğrusal, azalan bakiyeler), ekonomik ömrü tanımlanır. Her rapor döneminde güncel değer hesaplanır. Muhasebe entegrasyonu için önemli.</p>
+</div>
+
+<!-- ============================================================ -->
+<!-- RISK MATRIX -->
+<!-- ============================================================ -->
+<h2 id="risks">5. Risk Matrisi & Azaltma Stratejileri</h2>
+
+<div class="table-wrap">
+<table>
+  <tr>
+    <th>Risk</th>
+    <th>Olasılık</th>
+    <th>Etki</th>
+    <th>Seviye</th>
+    <th>Azaltma Stratejisi</th>
+  </tr>
+  <tr>
+    <td>AI API maliyetleri kontrol dışı artar</td>
+    <td>Orta</td>
+    <td>Yüksek</td>
+    <td><span class="badge badge-red">KRİTİK</span></td>
+    <td>Embedding cache'le (bir kez hesapla), token limiti koy, Ollama self-hosted opsiyonu sun, maliyeti Business plan fiyatına yansıt</td>
+  </tr>
+  <tr>
+    <td>React Native öğrenme eğrisi gecikmelere yol açar</td>
+    <td>Yüksek</td>
+    <td>Yüksek</td>
+    <td><span class="badge badge-red">KRİTİK</span></td>
+    <td>Expo ile başla (kurulumu kolay), Atlas CMMS referans al, ilk sürüm sadece Android, PWA'yı ara çözüm olarak güçlendir</td>
+  </tr>
+  <tr>
+    <td>Kestirimci bakım tahminleri yanlış çıkar</td>
+    <td>Yüksek</td>
+    <td>Orta</td>
+    <td><span class="badge badge-yellow">YÜKSEK</span></td>
+    <td>Shadow mode (3 ay logla, gösterme), minimum veri eşiği (5+ arıza), güven aralığı göster, basit algoritmalarla başla</td>
+  </tr>
+  <tr>
+    <td>pgvector Docker'da performans sorunu</td>
+    <td>Düşük</td>
+    <td>Orta</td>
+    <td><span class="badge badge-blue">ORTA</span></td>
+    <td>HNSW index kullan (IVFFlat'tan hızlı), embedding boyutunu optimize et (1536 → 768 düşürülebilir), connection pooling</td>
+  </tr>
+  <tr>
+    <td>Puppeteer Docker'da bellek tüketimi</td>
+    <td>Orta</td>
+    <td>Düşük</td>
+    <td><span class="badge badge-blue">ORTA</span></td>
+    <td>puppeteer-core + sistem Chromium, tek instance paylaşımlı kullan, PDF sonrası browser kapatma, PDFMake fallback</td>
+  </tr>
+  <tr>
+    <td>WatermelonDB sync çakışmaları</td>
+    <td>Orta</td>
+    <td>Orta</td>
+    <td><span class="badge badge-yellow">YÜKSEK</span></td>
+    <td>Last-writer-wins stratejisi, çakışma log'lama, admin çakışma çözüm paneli</td>
+  </tr>
+  <tr>
+    <td>WhatsApp Business API onay süreci uzar</td>
+    <td>Orta</td>
+    <td>Düşük</td>
+    <td><span class="badge badge-green">DÜŞÜK</span></td>
+    <td>SMS fallback (Netgsm, İleti Merkezi), e-posta bildirimi zaten çalışacak</td>
+  </tr>
+  <tr>
+    <td>Socket.io scaling sorunu (çok kullanıcı)</td>
+    <td>Düşük</td>
+    <td>Orta</td>
+    <td><span class="badge badge-blue">ORTA</span></td>
+    <td>Redis adapter ekle (horizontal scaling), room bazlı bağlantı (sadece açık iş emirleri), heartbeat optimizasyonu</td>
+  </tr>
+</table>
+</div>
+
+<!-- ============================================================ -->
+<!-- TESTING -->
+<!-- ============================================================ -->
+<h2 id="testing">6. Test Stratejisi</h2>
+
+<div class="card">
+  <h3>Her Faz Sonunda Yapılacak Testler</h3>
+
+  <h4>Otomatik Testler (CI/CD)</h4>
+  <ul class="checklist">
+    <li>Backend unit testleri — Vitest (mevcut altyapı)</li>
+    <li>API endpoint testleri — Supertest</li>
+    <li>Frontend component testleri — React Testing Library</li>
+    <li>TypeScript tip kontrolü — <code>npx tsc --noEmit</code></li>
+    <li>Build kontrolü — <code>npm run build</code> hatasız geçmeli</li>
+  </ul>
+
+  <h4>Sensör & Kestirimci Bakım Testleri</h4>
+  <ul class="checklist">
+    <li>IoT Simulator ile 3 senaryo testi (normal, bozulma, arıza)</li>
+    <li>MTBF hesaplama doğruluğu — bilinen verilerle karşılaştır</li>
+    <li>Eşik uyarısı testi — değer eşiği geçtiğinde bildirim üretilmeli</li>
+    <li>Backtest — geçmiş veriye algoritma uygula, gerçek arızalarla karşılaştır</li>
+    <li>Shadow mode doğruluk raporu — 30 gün sonra accuracy ölç</li>
+  </ul>
+
+  <h4>Mobil Uygulama Testleri</h4>
+  <ul class="checklist">
+    <li>Offline mod — Wi-Fi kapat, iş emri oluştur, Wi-Fi aç, senkronize olmalı</li>
+    <li>QR tarama — 10 farklı QR kodu test et</li>
+    <li>Push notification — arka planda bildirim gelme testi</li>
+    <li>Performans — 1000+ iş emri ile liste scroll hızı</li>
+    <li>Farklı cihazlar — en az 5 farklı Android cihaz testi</li>
+  </ul>
+
+  <h4>AI/RAG Testleri</h4>
+  <ul class="checklist">
+    <li>Embedding oluşturma — doküman yükle, embedding DB'de oluşmalı</li>
+    <li>Vektör arama doğruluğu — bilinen soru → doğru doküman chunk'ı dönmeli</li>
+    <li>Chatbot yanıt kalitesi — 20 test sorusu seti ile doğruluk ölç</li>
+    <li>Tenant izolasyonu — Firma A'nın dokümanı Firma B'nin chatbot'unda çıkmamalı</li>
+    <li>Rate limiting — 10 req/min limiti aşıldığında doğru hata dönmeli</li>
+  </ul>
+</div>
+
+<!-- ============================================================ -->
+<!-- SOURCES -->
+<!-- ============================================================ -->
+<h2 id="sources">7. Tüm Açık Kaynak Repolar — Özet Tablosu</h2>
+
+<div class="table-wrap">
+<table>
+  <tr>
+    <th>Repo</th>
+    <th>Amaç</th>
+    <th>GitHub Stars</th>
+    <th>Lisans</th>
+    <th>Faz</th>
+  </tr>
+  <tr><td><a href="https://github.com/nodemailer/nodemailer">nodemailer</a></td><td>E-posta gönderimi</td><td>16.5k+</td><td>MIT</td><td>1</td></tr>
+  <tr><td><a href="https://github.com/mjmlio/mjml">mjml</a></td><td>E-posta şablonları</td><td>17k+</td><td>MIT</td><td>1</td></tr>
+  <tr><td><a href="https://github.com/mailhog/MailHog">MailHog</a></td><td>E-posta test sunucusu</td><td>14k+</td><td>MIT</td><td>1</td></tr>
+  <tr><td><a href="https://github.com/puppeteer/puppeteer">puppeteer</a></td><td>PDF üretimi</td><td>89k+</td><td>Apache-2.0</td><td>1</td></tr>
+  <tr><td><a href="https://github.com/PejmanNik/puppeteer-report">puppeteer-report</a></td><td>Gelişmiş PDF rapor</td><td>300+</td><td>MIT</td><td>1</td></tr>
+  <tr><td><a href="https://github.com/bpampuch/pdfmake">pdfmake</a></td><td>PDF alternatif</td><td>11.5k+</td><td>MIT</td><td>1</td></tr>
+  <tr><td><a href="https://github.com/brimdata/react-arborist">react-arborist</a></td><td>Hiyerarşik ağaç UI</td><td>2.8k+</td><td>MIT</td><td>1</td></tr>
+  <tr><td><a href="https://github.com/socketio/socket.io">socket.io</a></td><td>Gerçek zamanlı mesajlaşma</td><td>61k+</td><td>MIT</td><td>1</td></tr>
+  <tr><td><a href="https://github.com/gilbarbara/react-joyride">react-joyride</a></td><td>Onboarding tour</td><td>6.5k+</td><td>MIT</td><td>1</td></tr>
+  <tr><td><a href="https://github.com/pgvector/pgvector">pgvector</a></td><td>Vektör araması (PostgreSQL)</td><td>13k+</td><td>PostgreSQL</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/pgvector/pgvector-node">pgvector-node</a></td><td>pgvector Node.js bağlayıcı</td><td>1k+</td><td>MIT</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/langchain-ai/langchainjs">langchainjs</a></td><td>RAG framework</td><td>13k+</td><td>MIT</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/vercel/ai">vercel/ai</a></td><td>AI SDK (alternatif)</td><td>10k+</td><td>Apache-2.0</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/taskforcesh/bullmq">bullmq</a></td><td>İş kuyruğu</td><td>6k+</td><td>MIT</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/felixmosh/bull-board">bull-board</a></td><td>Kuyruk izleme UI</td><td>2.5k+</td><td>MIT</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/simple-statistics/simple-statistics">simple-statistics</a></td><td>İstatistik (MTBF)</td><td>2.9k+</td><td>ISC</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/josdejong/mathjs">mathjs</a></td><td>Matematik hesaplama</td><td>14.5k+</td><td>Apache-2.0</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/antonsarg/iot-sensor-data-simulator">iot-sensor-data-simulator</a></td><td>Sensör simülatörü</td><td>200+</td><td>MIT</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/facebook/react-native">react-native</a></td><td>Mobil uygulama</td><td>120k+</td><td>MIT</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/Nozbe/WatermelonDB">WatermelonDB</a></td><td>Offline-first DB</td><td>10.5k+</td><td>MIT</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/teslamotors/react-native-camera-kit">react-native-camera-kit</a></td><td>QR/Kamera (Tesla)</td><td>2.3k+</td><td>MIT</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/invertase/notifee">notifee</a></td><td>Push notification</td><td>1.8k+</td><td>Apache-2.0</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/Grashjs/cmms">Atlas CMMS</a></td><td>Referans RN CMMS</td><td>700+</td><td>AGPLv3</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/uwasystemhealth/weibull-python">weibull-python</a></td><td>Weibull analizi (Python)</td><td>200+</td><td>MIT</td><td>2</td></tr>
+  <tr><td><a href="https://github.com/react-grid-layout/react-grid-layout">react-grid-layout</a></td><td>Dashboard widget grid</td><td>20k+</td><td>MIT</td><td>3</td></tr>
+  <tr><td><a href="https://github.com/zapier/zapier-platform">zapier-platform</a></td><td>Zapier entegrasyonu</td><td>350+</td><td>Zapier</td><td>3</td></tr>
+  <tr><td><a href="https://github.com/GoogleChrome/workbox">workbox</a></td><td>PWA Service Worker</td><td>12.5k+</td><td>MIT</td><td>3</td></tr>
+  <tr><td><a href="https://github.com/dexie/Dexie.js">Dexie.js</a></td><td>IndexedDB wrapper</td><td>11.5k+</td><td>Apache-2.0</td><td>3</td></tr>
+  <tr><td><a href="https://github.com/WhatsApp/WhatsApp-Nodejs-SDK">WhatsApp-Nodejs-SDK</a></td><td>WhatsApp mesajlaşma</td><td>500+</td><td>MIT</td><td>3</td></tr>
+</table>
+</div>
+
+<div style="text-align:center;padding:3rem 0 2rem;color:var(--text-light);font-size:0.85rem;">
+  <p>Bu rapor Nisan 2026 itibariyle hazırlanmıştır.<br>
+  Tüm GitHub yıldız sayıları yaklaşık değerlerdir ve değişebilir.<br>
+  <strong>Neryth CMMS — Uygulama Yol Haritası v1.0</strong></p>
+</div>
+
+</div>
+</body>
+</html>

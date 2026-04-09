@@ -117,7 +117,7 @@ export default function FacilitySetup() {
 
   const canProceedFromStep = (s: number) => {
     if (s === 0) return !!selectedSector;
-    if (s === 1) return !!watchedName?.trim();
+    if (s === 1) return !!getValues('name')?.trim();
     return true;
   };
 
