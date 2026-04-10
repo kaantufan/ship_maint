@@ -6,6 +6,7 @@ import { processDocument } from '../services/ai/documentProcessor';
 import { generateEmbedding, isOllamaAvailable } from '../services/ai/ollamaService';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import { scheduleDocumentProcessing } from '../queues';
 import rateLimit from 'express-rate-limit';
 import logger from '../config/logger';
 
@@ -32,6 +33,12 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimit, async (re
     if (!message || typeof message !== 'string') {
       return res.status(400).json({
         error: { code: 'INVALID_INPUT', message: 'message is required and must be a string' },
+      });
+    }
+
+    if (message.length > 4000) {
+      return res.status(400).json({
+        error: { code: 'INVALID_INPUT', message: 'message must be 4000 characters or less' },
       });
     }
 
@@ -91,12 +98,32 @@ router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimit
       });
     }
 
-    // Placeholder — full BullMQ job queue wiring deferred
+    // Queue the document for async embedding via BullMQ
+    const job = await scheduleDocumentProcessing({
+      documentId,
+      companyId: req.user!.companyId,
+      facilityId: (document as any).facilityId || undefined,
+      filePath: (document as any).filePath || '',
+      fileType: (document as any).fileType || 'unknown',
+      fileName: document.name || 'untitled',
+      uploadedById: req.user!.id,
+      category: (document as any).category || undefined,
+    });
+
+    if (!job) {
+      return res.status(503).json({
+        error: { code: 'SERVICE_UNAVAILABLE', message: 'Document processing queue is not available. Redis may be offline.' },
+      });
+    }
+
+    logger.info('Document embedding job queued', { documentId, jobId: job.id });
+
     res.json({
       success: true,
       data: {
         status: 'queued',
         documentId,
+        jobId: job.id,
         message: 'Document embedding will be processed asynchronously',
       },
     });

@@ -86,6 +86,20 @@ export const sensorsAPI = {
         return data;
     },
 
+    // Latest readings (facility-level)
+    getLatest: async (facilityId?: string) => {
+        const { data } = await api.get('/sensors/latest', { params: facilityId ? { facilityId } : undefined });
+        return data;
+    },
+
+    // History (facility-level, by sensor type)
+    getHistory: async (facilityId?: string, sensorType?: string, timeWindow?: string) => {
+        const { data } = await api.get('/sensors/history', {
+            params: { facilityId, sensorType, timeWindow: timeWindow || '1h' },
+        });
+        return data;
+    },
+
     // Alerts
     getAlerts: async (acknowledged?: boolean) => {
         const { data } = await api.get('/sensor-alerts', { params: { acknowledged } });

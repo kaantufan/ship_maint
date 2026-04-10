@@ -45,12 +45,12 @@ interface Certificate {
   createdAt: string;
 }
 
-const STATUS_CONFIG: Record<string, { label: string; color: string }> = {
-  ACTIVE: { label: 'Active', color: 'text-emerald-500' },
-  EXPIRING_SOON: { label: 'Expiring Soon', color: 'text-amber-500' },
-  EXPIRED: { label: 'Expired', color: 'text-red-500' },
-  RENEWED: { label: 'Renewed', color: 'text-blue-500' },
-  SUSPENDED: { label: 'Suspended', color: 'text-gray-500' },
+const STATUS_KEYS: Record<string, { key: string; color: string }> = {
+  ACTIVE: { key: 'certificates.active', color: 'text-emerald-500' },
+  EXPIRING_SOON: { key: 'certificates.expiringSoon', color: 'text-amber-500' },
+  EXPIRED: { key: 'certificates.expired', color: 'text-red-500' },
+  RENEWED: { key: 'certificates.renewed', color: 'text-blue-500' },
+  SUSPENDED: { key: 'certificates.suspended', color: 'text-gray-500' },
 };
 
 export default function Certificates() {
@@ -256,9 +256,9 @@ export default function Certificates() {
           className="input w-full sm:w-auto min-w-[130px]"
         >
           <option value="">{i18t('certificates.allStatuses')}</option>
-          {Object.entries(STATUS_CONFIG).map(([k, v]) => (
+          {Object.entries(STATUS_KEYS).map(([k, v]) => (
             <option key={k} value={k}>
-              {v.label}
+              {i18t(v.key)}
             </option>
           ))}
         </select>

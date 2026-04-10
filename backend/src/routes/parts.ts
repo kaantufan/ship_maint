@@ -174,16 +174,18 @@ router.post('/',
                 return;
             }
 
-            const intervalDays = maintenanceIntervalDays || 90;
+            const intervalDays = typeof maintenanceIntervalDays === 'number' ? maintenanceIntervalDays : 90;
             const initialNextDate = new Date();
             initialNextDate.setDate(initialNextDate.getDate() + intervalDays);
 
             // Calculate initial next maintenance hours if running hours enabled
-            const isRunningHoursEnabled = runningHoursEnabled === true;
-            const initialHours = currentRunningHours || 0;
+            const isRunningHoursEnabled = runningHoursEnabled === true || runningHoursEnabled === 'true';
+            const initialHours = typeof currentRunningHours === 'number' ? currentRunningHours : (Number(currentRunningHours) || 0);
+            const intervalHours = typeof maintenanceIntervalHours === 'number' ? maintenanceIntervalHours : (maintenanceIntervalHours ? Number(maintenanceIntervalHours) : null);
+            const warnHoursBefore = typeof warningHoursBefore === 'number' ? warningHoursBefore : (Number(warningHoursBefore) || 50);
             let nextMaintenanceHours = null;
-            if (isRunningHoursEnabled && maintenanceIntervalHours) {
-                nextMaintenanceHours = initialHours + maintenanceIntervalHours;
+            if (isRunningHoursEnabled && intervalHours) {
+                nextMaintenanceHours = initialHours + intervalHours;
             }
 
             const part = await db.part.create({
@@ -191,13 +193,13 @@ router.post('/',
                     name, partNumber, description,
                     criticality: criticality || 'MEDIUM',
                     maintenanceIntervalDays: intervalDays,
-                    warningDaysBefore: warningDaysBefore || 7,
+                    warningDaysBefore: typeof warningDaysBefore === 'number' ? warningDaysBefore : 7,
                     systemId,
                     nextMaintenanceDate: initialNextDate,
                     runningHoursEnabled: isRunningHoursEnabled,
                     currentRunningHours: initialHours,
-                    maintenanceIntervalHours: maintenanceIntervalHours || null,
-                    warningHoursBefore: warningHoursBefore || 50,
+                    maintenanceIntervalHours: intervalHours,
+                    warningHoursBefore: warnHoursBefore,
                     nextMaintenanceHours,
                     substitutePartNumber,
                     substitutePartNote,
@@ -207,9 +209,14 @@ router.post('/',
             });
 
             res.status(201).json({ success: true, data: part });
-        } catch (error) {
-            logger.error('Error creating part', { error });
-            res.status(500).json({ success: false, error: 'Failed to create part' });
+        } catch (error: any) {
+            logger.error('Error creating part', {
+                error: error?.message || error,
+                code: error?.code,
+                meta: error?.meta,
+                stack: error?.stack?.split('\n').slice(0, 5).join('\n')
+            });
+            res.status(500).json({ success: false, error: 'Failed to create part', details: error?.message });
         }
     }
 );

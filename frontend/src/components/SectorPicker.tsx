@@ -126,7 +126,8 @@ function SectorCard({ sector, isSelected, onSelect, apiDescription }: SectorCard
   );
 }
 
-function formatSectorName(key: string): string {
+function formatSectorName(key: unknown): string {
+  if (typeof key !== 'string') return String(key || '');
   return key
     .replace(/_/g, ' ')
     .toLowerCase()

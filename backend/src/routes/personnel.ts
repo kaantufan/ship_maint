@@ -428,6 +428,151 @@ router.put('/:id',
     }
 );
 
+// Approve/activate pending personnel (admin or manager with canManagePersonnel)
+router.patch('/:id/approve', authenticate, canManagePersonnelMiddleware, async (req: Request, res: Response) => {
+    try {
+        const db = getTenantPrisma(req.user!.companyId);
+        const existingUser = await db.user.findFirst({
+            where: {
+                id: req.params.id,
+                role: UserRole.TECHNICIAN,
+                companyId: req.user!.companyId
+            },
+            include: { rank: { select: { level: true } } }
+        });
+
+        if (!existingUser) {
+            res.status(404).json({ success: false, error: 'Personnel not found' });
+            return;
+        }
+
+        // Only allow approval of PENDING users
+        if (existingUser.status !== UserStatus.PENDING) {
+            res.status(400).json({ success: false, error: 'Can only approve personnel with PENDING status' });
+            return;
+        }
+
+        // Hierarchical check
+        if (req.user!.role !== UserRole.ADMIN && existingUser.rank) {
+            if (!canManageTargetUser(req.user!, existingUser.rank.level)) {
+                res.status(403).json({ success: false, error: 'Cannot manage this personnel rank' });
+                return;
+            }
+        }
+
+        // Generate a password for the approved user
+        const generatedPassword = generateSecurePassword(12);
+        const passwordHash = await bcrypt.hash(generatedPassword, 10);
+
+        await db.user.update({
+            where: { id: req.params.id },
+            data: {
+                status: UserStatus.APPROVED,
+                emailVerified: true,
+                passwordHash,
+                isActive: true
+            }
+        });
+
+        // Send password via email (non-blocking)
+        sendPasswordEmail(
+            existingUser.email,
+            existingUser.username || existingUser.email,
+            generatedPassword,
+            existingUser.name
+        ).catch((err) => {
+            logger.error('Failed to send approved password email', { error: err });
+        });
+
+        logger.info('Personnel approved', { userId: req.params.id, approvedBy: req.user!.id });
+
+        res.json({
+            success: true,
+            data: {
+                password: generatedPassword
+            },
+            message: 'Personnel approved and password generated. Credentials sent to email.'
+        });
+    } catch (error) {
+        logger.error('Error approving personnel', { error });
+        res.status(500).json({ success: false, error: 'Failed to approve personnel' });
+    }
+});
+
+// Bulk approve pending personnel
+router.post('/bulk-approve', authenticate, canManagePersonnelMiddleware,
+    body('ids').isArray({ min: 1 }),
+    body('ids.*').isString(),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                return;
+            }
+
+            const db = getTenantPrisma(req.user!.companyId);
+            const { ids } = req.body;
+
+            // Fetch all pending users
+            const pendingUsers = await db.user.findMany({
+                where: {
+                    id: { in: ids },
+                    companyId: req.user!.companyId,
+                    status: UserStatus.PENDING,
+                    role: UserRole.TECHNICIAN
+                },
+                select: { id: true, email: true, name: true, username: true }
+            });
+
+            if (pendingUsers.length === 0) {
+                res.status(400).json({ success: false, error: 'No pending personnel found' });
+                return;
+            }
+
+            const results: Array<{ id: string; name: string; password: string }> = [];
+
+            for (const user of pendingUsers) {
+                const generatedPassword = generateSecurePassword(12);
+                const passwordHash = await bcrypt.hash(generatedPassword, 10);
+
+                await db.user.update({
+                    where: { id: user.id },
+                    data: {
+                        status: UserStatus.APPROVED,
+                        emailVerified: true,
+                        passwordHash,
+                        isActive: true
+                    }
+                });
+
+                // Send password via email (non-blocking)
+                sendPasswordEmail(
+                    user.email,
+                    user.username || user.email,
+                    generatedPassword,
+                    user.name
+                ).catch((err) => {
+                    logger.error('Failed to send approved password email', { email: user.email, error: err });
+                });
+
+                results.push({ id: user.id, name: user.name, password: generatedPassword });
+            }
+
+            logger.info('Bulk personnel approved', { count: results.length, approvedBy: req.user!.id });
+
+            res.json({
+                success: true,
+                message: `${results.length} personnel approved`,
+                data: results
+            });
+        } catch (error) {
+            logger.error('Bulk approve error', { error });
+            res.status(500).json({ success: false, error: 'Failed to approve personnel' });
+        }
+    }
+);
+
 // Deactivate personnel (soft delete)
 router.delete('/:id', authenticate, canManagePersonnelMiddleware, async (req: Request, res: Response) => {
     try {

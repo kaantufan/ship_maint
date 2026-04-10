@@ -21,6 +21,7 @@ import { getStorageService, LocalStorageService } from './services/storageServic
 import { initSocketServer } from './socket/socketServer';
 import { initializeWorkers, gracefulShutdown as shutdownWorkers } from './workers';
 import { mountBullBoardRoutes } from './utils/bullboard';
+import { checkRedisAvailability, initializeRedisConnection, initializeQueues } from './queues';
 
 // Validate configuration
 validateConfig();
@@ -289,8 +290,16 @@ const startServer = async () => {
         // Replaces node-cron with persistent, reliable job scheduling
         await initJobQueue();
 
-        // Initialize BullMQ workers for async job processing
-        await initializeWorkers();
+        // Check Redis availability before initializing BullMQ
+        const redisOk = await checkRedisAvailability();
+        if (redisOk) {
+            initializeRedisConnection();
+            initializeQueues();
+            await initializeWorkers();
+            logger.info('Redis + BullMQ workers initialized');
+        } else {
+            logger.warn('⚠ Redis is not running — async job processing (email, PDF, predictions, documents) is disabled. Core API will still function normally.');
+        }
 
         // Defer maintenance checks — run 30 seconds after startup so the server
         // is responsive immediately and DB isn't hammered during boot

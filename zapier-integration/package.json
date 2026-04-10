@@ -1,0 +1,20 @@
+{
+  "name": "neryth-zapier-integration",
+  "version": "1.0.0",
+  "description": "Neryth CMMS Zapier Integration",
+  "main": "index.js",
+  "scripts": {
+    "test": "zapier test",
+    "validate": "zapier validate",
+    "push": "zapier push"
+  },
+  "keywords": ["zapier", "neryth", "cmms", "maintenance"],
+  "author": "Neryth Team",
+  "license": "MIT",
+  "dependencies": {
+    "zapier-platform-core": "15.5.1"
+  },
+  "devDependencies": {
+    "zapier-platform-cli": "15.5.1"
+  }
+}

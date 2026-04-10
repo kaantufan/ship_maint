@@ -6,7 +6,7 @@ export { maintenanceAPI, maintenanceTypesAPI } from './maintenance';
 export { workOrdersAPI } from './workOrders';
 export { inventoryAPI, suppliersAPI } from './inventory';
 export { personnelAPI, ranksAPI } from './personnel';
-export { dashboardAPI, fleetAPI } from './dashboard';
+export { dashboardAPI, dashboardLayoutAPI, slaAPI, predictionAPI, fleetAPI } from './dashboard';
 export { notificationsAPI } from './notifications';
 export { documentsAPI, manualsAPI } from './documents';
 export { brandingAPI } from './branding';
@@ -20,7 +20,6 @@ export { aiAPI } from './ai';
 export { surveysAPI } from './surveys';
 export { certificatesAPI } from './certificates';
 export { complianceAPI } from './compliance';
-export { sensorsAPI, timeEntriesAPI } from './sensors';
-
-// Re-export the axios instance as default for backward compatibility
-export { default } from '../client';
+export { purchaseOrdersAPI } from './purchaseOrders';
+export { sensorsAPI as sensorAPI, timeEntriesAPI } from './sensors';
+export { workOrderCommentsAPI } from './workOrderComments';

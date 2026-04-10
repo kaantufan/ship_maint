@@ -42,6 +42,9 @@ const SurveyDetail = lazy(() => import('./pages/SurveyDetail'));
 const SurveyCreate = lazy(() => import('./pages/SurveyCreate'));
 const Compliance = lazy(() => import('./pages/Compliance'));
 const ComplianceDetail = lazy(() => import('./pages/ComplianceDetail'));
+const PurchaseOrders = lazy(() => import('./pages/PurchaseOrders'));
+const PurchaseOrderDetail = lazy(() => import('./pages/PurchaseOrderDetail'));
+const PurchaseOrderCreate = lazy(() => import('./pages/PurchaseOrderCreate'));
 
 // Admin Pages (lazy)
 const AdminLogin = lazy(() => import('./pages/admin/AdminLogin'));
@@ -129,6 +132,7 @@ function AnimatedRoutes() {
                     }
                 >
                     <Route index element={<AnimatedPage><Dashboard /></AnimatedPage>} />
+                    <Route path="dashboard" element={<AnimatedPage><Dashboard /></AnimatedPage>} />
                     <Route path="fleet" element={<AnimatedPage><FleetDashboard /></AnimatedPage>} />
                     <Route path="facilities" element={<AnimatedPage><Facilities /></AnimatedPage>} />
                     <Route path="facilities/:id" element={<AnimatedPage><FacilityDetail /></AnimatedPage>} />
@@ -156,6 +160,9 @@ function AnimatedRoutes() {
                     <Route path="compliance" element={<AnimatedPage><Compliance /></AnimatedPage>} />
                     <Route path="compliance/:id" element={<AnimatedPage><ComplianceDetail /></AnimatedPage>} />
                     <Route path="pricing" element={<AnimatedPage><Pricing /></AnimatedPage>} />
+                    <Route path="purchase-orders" element={<AnimatedPage><PurchaseOrders /></AnimatedPage>} />
+                    <Route path="purchase-orders/new" element={<AnimatedPage><PurchaseOrderCreate /></AnimatedPage>} />
+                    <Route path="purchase-orders/:id" element={<AnimatedPage><PurchaseOrderDetail /></AnimatedPage>} />
                 </Route>
 
                 {/* Admin routes */}

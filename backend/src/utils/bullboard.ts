@@ -2,7 +2,7 @@ import { ExpressAdapter } from '@bull-board/express';
 import { createBullBoard } from '@bull-board/api';
 import { BullMQAdapter } from '@bull-board/api/bullMQAdapter';
 import { Express, Request, Response, NextFunction } from 'express';
-import { queues, getQueueHealth, QueueHealth } from '../queues';
+import { queues, getQueueHealth, QueueHealth, isRedisAvailable } from '../queues';
 import { getWorkersHealth, WorkerHealth } from '../workers';
 import { requireRole } from '../middleware/requireRole';
 import logger from '../config/logger';
@@ -15,6 +15,11 @@ let serverAdapter: ExpressAdapter | null = null;
  * Mounts at /admin/queues
  */
 export function setupBullBoard(app: Express): void {
+    if (!isRedisAvailable() || !queues) {
+        logger.info('Bull Board skipped — Redis not available');
+        return;
+    }
+
     try {
         // Create Bull Board adapters for all queues
         const queueAdapters = Object.values(queues).map(
@@ -65,6 +70,17 @@ export function setupBullBoard(app: Express): void {
  * GET /api/health/queues
  */
 export async function getQueueHealthEndpoint(req: Request, res: Response): Promise<void> {
+    if (!isRedisAvailable()) {
+        res.json({
+            status: 'disabled',
+            message: 'Redis not available — async job processing is disabled',
+            timestamp: new Date().toISOString(),
+            queues: [],
+            workers: [],
+        });
+        return;
+    }
+
     try {
         const queueHealth = await getQueueHealth();
         const workerHealth = await getWorkersHealth();

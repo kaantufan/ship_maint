@@ -146,21 +146,34 @@ export const queryKeys = {
         frameworkStats: (id: string, facilityId: string) => ['compliance-stats', id, facilityId] as const,
     },
 
-    // Sensors
+    // Purchase Orders
+    purchaseOrders: {
+        all: (params?: Record<string, any>) => ['purchase-orders', params] as const,
+        detail: (id: string) => ['purchase-order', id] as const,
+    },
+
+    // Sensors & Readings
     sensors: {
         all: (filters?: Record<string, any>) => ['sensors', filters] as const,
-        byPart: (partId: string) => ['sensors', 'part', partId] as const,
-        detail: (sensorId: string) => ['sensor', sensorId] as const,
-        readings: (sensorId: string, timeRange?: Record<string, any>) => ['sensor-readings', sensorId, timeRange] as const,
-        readingsByPart: (partId: string, sensorType: string, timeRange?: Record<string, any>) => ['sensor-readings', 'part', partId, sensorType, timeRange] as const,
+        byPart: (partId: string) => ['sensors', 'byPart', partId] as const,
+        readings: (sensorId: string, params?: Record<string, any>) => ['sensor-readings', sensorId, params] as const,
+        readingsByPart: (partId: string, sensorType: string, params?: Record<string, any>) => ['sensor-readings-part', partId, sensorType, params] as const,
         thresholds: (sensorId: string) => ['sensor-thresholds', sensorId] as const,
-        predictions: (partId: string) => ['predictions', partId] as const,
-        alerts: (acknowledged?: boolean) => ['sensor-alerts', acknowledged] as const,
+        latest: (facilityId?: string) => ['sensor-latest', facilityId] as const,
+        history: (partId: string, sensorType: string, params?: Record<string, any>) => ['sensor-history', partId, sensorType, params] as const,
+        alerts: (acknowledgedOrFacilityId?: boolean | string) => ['sensor-alerts', acknowledgedOrFacilityId] as const,
+        stats: (facilityId?: string) => ['sensor-stats', facilityId] as const,
+        predictions: (partId: string) => ['sensor-predictions', partId] as const,
+        anomalies: (partId: string) => ['sensor-anomalies', partId] as const,
+        dashboard: (facilityId?: string) => ['sensor-dashboard', facilityId] as const,
+        liveData: (partId: string) => ['sensor-live', partId] as const,
         simulator: (sensorId: string) => ['sensor-simulator', sensorId] as const,
     },
 
     // Time Entries
     timeEntries: {
         byWorkOrder: (workOrderId: string) => ['time-entries', workOrderId] as const,
+        byUser: (userId: string, params?: Record<string, any>) => ['time-entries-user', userId, params] as const,
+        summary: (params?: Record<string, any>) => ['time-entries-summary', params] as const,
     },
 };

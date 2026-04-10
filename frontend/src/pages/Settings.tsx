@@ -180,9 +180,9 @@ function FacilityTypesTab() {
                     <table className="w-full">
                         <thead>
                             <tr className="bg-n-panel-alt border-b border-n-border">
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">Name</th>
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">Description</th>
-                                <th className="text-right px-4 py-3 text-sm font-medium text-n-muted">Actions</th>
+                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.name')}</th>
+                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.description')}</th>
+                                <th className="text-right px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.actions')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-n-border">
@@ -336,10 +336,10 @@ function RanksTab() {
                     <table className="w-full">
                         <thead>
                             <tr className="bg-n-panel-alt border-b border-n-border">
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">Name</th>
-                                <th className="text-center px-4 py-3 text-sm font-medium text-n-muted">Level</th>
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">Permissions</th>
-                                <th className="text-right px-4 py-3 text-sm font-medium text-n-muted">Actions</th>
+                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.name')}</th>
+                                <th className="text-center px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.level')}</th>
+                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.permissions')}</th>
+                                <th className="text-right px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.actions')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-n-border">
@@ -510,10 +510,10 @@ function MaintenanceTypesTab() {
                     <table className="w-full">
                         <thead>
                             <tr className="bg-n-panel-alt border-b border-n-border">
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">Name</th>
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">Description</th>
-                                <th className="text-center px-4 py-3 text-sm font-medium text-n-muted">Color</th>
-                                <th className="text-right px-4 py-3 text-sm font-medium text-n-muted">Actions</th>
+                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.name')}</th>
+                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.description')}</th>
+                                <th className="text-center px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.color')}</th>
+                                <th className="text-right px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.actions')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-n-border">

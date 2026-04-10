@@ -1,5 +1,5 @@
 import { Worker } from 'bullmq';
-import { queueConnection, closeQueues, QUEUE_NAMES } from '../queues';
+import { queueConnection, closeQueues, QUEUE_NAMES, isRedisAvailable } from '../queues';
 import { createDocumentWorker } from './documentWorker';
 import { createPredictionWorker } from './predictionWorker';
 import { createEmailWorker } from './emailWorker';
@@ -13,9 +13,15 @@ const workers: Map<string, Worker<any>> = new Map();
 let isShuttingDown = false;
 
 /**
- * Initialize and start all BullMQ workers
+ * Initialize and start all BullMQ workers.
+ * If Redis is not available, logs a warning and skips initialization.
  */
 export async function initializeWorkers(): Promise<void> {
+    if (!isRedisAvailable()) {
+        logger.warn('⚠ Redis not available — BullMQ workers will NOT be started. Async jobs (email, PDF, document processing, predictions) are disabled. The API will still serve requests.');
+        return;
+    }
+
     logger.info('Initializing BullMQ workers...');
 
     try {

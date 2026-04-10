@@ -7,7 +7,11 @@
       "Bash(npx vitest:*)",
       "Bash(grep -rn 'prisma.\\\\$queryRaw\\\\|prisma.\\\\$executeRaw' backend/src/ --include=\"*.ts\")",
       "Bash(grep -n \"router\\\\.\\\\\\(get\\\\|post\\\\|put\\\\|patch\\\\|delete\\\\\\)\" backend/src/routes/*.ts)",
-      "Bash(npm ls:*)"
+      "Bash(npm ls:*)",
+      "Bash(git config:*)"
+    ],
+    "additionalDirectories": [
+      "C:\\Users\\kaant\\Desktop\\Personal\\gemi_maintaince\\.git"
     ]
   }
 }

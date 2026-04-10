@@ -27,7 +27,8 @@ interface FacilityDetailsForm {
 // Step keys — resolved to translated labels inside component
 const STEP_KEYS = ['sector', 'details', 'review'] as const;
 
-function formatSectorName(key: string): string {
+function formatSectorName(key: unknown): string {
+  if (typeof key !== 'string') return String(key || '');
   return key
     .replace(/_/g, ' ')
     .toLowerCase()

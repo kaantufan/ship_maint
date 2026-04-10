@@ -148,10 +148,27 @@ export default function Facilities() {
         }
     };
 
-    const getCategoryName = (categoryId: string | undefined) => {
-        if (!categoryId) return 'General';
-        const category = FACILITY_CATEGORIES.find(c => c.id === categoryId);
-        return category?.name || 'General';
+    const SECTOR_LABELS: Record<string, string> = {
+        DEFAULT: 'General', MARITIME: 'Maritime', AVIATION: 'Aviation',
+        HEALTHCARE: 'Healthcare', MANUFACTURING: 'Manufacturing',
+        FACILITY_MANAGEMENT: 'Facility Mgmt', TRANSPORTATION: 'Transport',
+        ENERGY: 'Energy', TELECOMMUNICATIONS: 'Telecom',
+        AGRICULTURE: 'Agriculture', HOSPITALITY: 'Hospitality',
+        EDUCATION: 'Education', RETAIL: 'Retail',
+        CONSTRUCTION: 'Construction', WATER_WASTEWATER: 'Water/Waste',
+    };
+
+    const getCategoryName = (facility: any) => {
+        // V6: prefer sector over categoryId
+        if (facility.sector && facility.sector !== 'DEFAULT') {
+            return SECTOR_LABELS[facility.sector] || facility.sector;
+        }
+        if (facility.facilityType?.name) {
+            return facility.facilityType.name;
+        }
+        if (!facility.categoryId) return SECTOR_LABELS['DEFAULT'];
+        const category = FACILITY_CATEGORIES.find(c => c.id === facility.categoryId);
+        return category?.name || SECTOR_LABELS['DEFAULT'];
     };
 
     const getCategoryIcon = (categoryId: string | undefined) => {
@@ -262,7 +279,7 @@ export default function Facilities() {
                                                     {facility.name}
                                                 </h3>
                                                 <p className="text-xs text-n-muted mt-0.5">
-                                                    {getCategoryName(facility.categoryId)}
+                                                    {getCategoryName(facility)}
                                                     {facility.identifier && ` · ${facility.identifier}`}
                                                     {facility.flag && ` · ${facility.flag}`}
                                                 </p>

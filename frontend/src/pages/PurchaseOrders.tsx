@@ -1,0 +1,305 @@
+import { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
+import { useFacilityStore } from '../store/facilityStore';
+import { purchaseOrdersAPI, suppliersAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
+import {
+  Card,
+  CardContent,
+  Button,
+  Badge,
+  Select,
+  Input
+} from '../components/ui';
+import {
+  Plus,
+  Search,
+  FileText,
+  CheckCircle2,
+  Clock,
+  XCircle,
+  Truck,
+  Package,
+  MoreVertical,
+  Loader2
+} from 'lucide-react';
+import { format } from 'date-fns';
+import { enUS } from 'date-fns/locale';
+
+const STATUS_COLORS = {
+  DRAFT: 'default',
+  PENDING_APPROVAL: 'warning',
+  APPROVED: 'success',
+  ORDERED: 'info',
+  PARTIALLY_RECEIVED: 'warning',
+  RECEIVED: 'success',
+  CANCELLED: 'danger'
+} as const;
+
+const STATUS_ICONS = {
+  DRAFT: FileText,
+  PENDING_APPROVAL: Clock,
+  APPROVED: CheckCircle2,
+  ORDERED: Truck,
+  PARTIALLY_RECEIVED: Package,
+  RECEIVED: CheckCircle2,
+  CANCELLED: XCircle
+};
+
+export default function PurchaseOrders() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const currentFacility = useFacilityStore((s) => s.currentFacility);
+
+  const [page, setPage] = useState(1);
+  const [limit] = useState(20);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [supplierFilter, setSupplierFilter] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const { data: poData, isLoading } = useQuery({
+    queryKey: queryKeys.purchaseOrders.all({ page, limit, status: statusFilter, supplierId: supplierFilter }),
+    queryFn: () => purchaseOrdersAPI.getAll({
+      page,
+      limit,
+      status: statusFilter || undefined,
+      supplierId: supplierFilter || undefined,
+      facilityId: currentFacility?.id
+    })
+  });
+
+  const { data: suppliersData } = useQuery({
+    queryKey: queryKeys.suppliers.all(),
+    queryFn: () => suppliersAPI.getAll()
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: purchaseOrdersAPI.cancel,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() });
+    }
+  });
+
+  const pos = poData?.data?.items || [];
+  const total = poData?.data?.total || 0;
+  const suppliers = suppliersData?.data || [];
+
+  const handleCancel = async (id: string) => {
+    if (!window.confirm(t('purchaseOrders.confirmCancel'))) return;
+    await cancelMutation.mutateAsync(id);
+  };
+
+  const getStatusIcon = (status: string) => {
+    const Icon = STATUS_ICONS[status as keyof typeof STATUS_ICONS] || FileText;
+    return <Icon className="w-4 h-4" />;
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <Loader2 className="w-8 h-8 animate-spin text-[rgb(var(--n-accent))]" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-[rgb(var(--n-text-0))]">
+            {t('purchaseOrders.title')}
+          </h1>
+          <p className="text-sm text-[rgb(var(--n-muted))]">
+            {t('purchaseOrders.subtitle', { count: total })}
+          </p>
+        </div>
+        <Button
+          variant="premium"
+          leftIcon={<Plus className="w-4 h-4" />}
+          onClick={() => navigate('/purchase-orders/create')}
+        >
+          {t('purchaseOrders.createNew')}
+        </Button>
+      </div>
+
+      {/* Filters */}
+      <Card variant="elevated">
+        <CardContent className="p-4">
+          <div className="flex flex-col md:flex-row gap-4">
+            <div className="flex-1 relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--n-muted))]" />
+              <Input
+                placeholder={t('purchaseOrders.searchPlaceholder')}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-10"
+              />
+            </div>
+            <div className="flex gap-2">
+              <Select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                <option value="">{t('purchaseOrders.allStatuses')}</option>
+                <option value="DRAFT">{t('purchaseOrders.status.DRAFT')}</option>
+                <option value="PENDING_APPROVAL">{t('purchaseOrders.status.PENDING_APPROVAL')}</option>
+                <option value="APPROVED">{t('purchaseOrders.status.APPROVED')}</option>
+                <option value="ORDERED">{t('purchaseOrders.status.ORDERED')}</option>
+                <option value="PARTIALLY_RECEIVED">{t('purchaseOrders.status.PARTIALLY_RECEIVED')}</option>
+                <option value="RECEIVED">{t('purchaseOrders.status.RECEIVED')}</option>
+                <option value="CANCELLED">{t('purchaseOrders.status.CANCELLED')}</option>
+              </Select>
+              <Select
+                value={supplierFilter}
+                onChange={(e) => setSupplierFilter(e.target.value)}
+              >
+                <option value="">{t('purchaseOrders.allSuppliers')}</option>
+                {suppliers.map((supplier: any) => (
+                  <option key={supplier.id} value={supplier.id}>
+                    {supplier.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* PO List */}
+      <div className="space-y-4">
+        {pos.length === 0 ? (
+          <Card variant="elevated" className="p-12 text-center">
+            <FileText className="w-12 h-12 text-[rgb(var(--n-muted))] mx-auto mb-4" />
+            <p className="text-lg font-medium text-[rgb(var(--n-text-0))]">
+              {t('purchaseOrders.emptyTitle')}
+            </p>
+            <p className="text-sm text-[rgb(var(--n-muted))] mt-2">
+              {t('purchaseOrders.emptyDescription')}
+            </p>
+            <Button
+              variant="secondary"
+              className="mt-4"
+              leftIcon={<Plus className="w-4 h-4" />}
+              onClick={() => navigate('/purchase-orders/create')}
+            >
+              {t('purchaseOrders.createFirst')}
+            </Button>
+          </Card>
+        ) : (
+          pos.map((po: any) => (
+            <Card
+              key={po.id}
+              variant="elevated"
+              className="hover:border-[rgb(var(--n-accent))] transition-colors cursor-pointer"
+              onClick={() => navigate(`/purchase-orders/${po.id}`)}
+            >
+              <CardContent className="p-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-3 mb-2">
+                      <h3 className="font-semibold text-[rgb(var(--n-text-0))]">
+                        {po.orderNumber}
+                      </h3>
+                      <div className="flex items-center gap-2">
+                        {getStatusIcon(po.status)}
+                        <Badge variant={STATUS_COLORS[po.status as keyof typeof STATUS_COLORS]}>
+                          {t(`purchaseOrders.status.${po.status}`)}
+                        </Badge>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                      <div>
+                        <p className="text-[rgb(var(--n-muted))]">
+                          {t('purchaseOrders.supplier')}
+                        </p>
+                        <p className="font-medium text-[rgb(var(--n-text-0))]">
+                          {po.supplier?.name}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[rgb(var(--n-muted))]">
+                          {t('purchaseOrders.facility')}
+                        </p>
+                        <p className="font-medium text-[rgb(var(--n-text-0))]">
+                          {po.facility?.name}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[rgb(var(--n-muted))]">
+                          {t('purchaseOrders.items')}
+                        </p>
+                        <p className="font-medium text-[rgb(var(--n-text-0))]">
+                          {po._count?.items || po.items?.length || 0}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[rgb(var(--n-muted))]">
+                          {t('purchaseOrders.total')}
+                        </p>
+                        <p className="font-medium text-[rgb(var(--n-text-0))]">
+                          ${po.totalCost?.toLocaleString()}
+                        </p>
+                      </div>
+                    </div>
+                    <p className="text-xs text-[rgb(var(--n-muted))] mt-3">
+                      {t('purchaseOrders.createdAt')}: {format(new Date(po.createdAt), 'dd MMM yyyy', { locale: enUS })}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {po.status === 'DRAFT' && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-[rgb(var(--n-crit))]"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCancel(po.id);
+                        }}
+                      >
+                        <XCircle className="w-4 h-4" />
+                      </Button>
+                    )}
+                    <Button variant="ghost" size="sm">
+                      <MoreVertical className="w-4 h-4" />
+                    </Button>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          ))
+        )}
+      </div>
+
+      {/* Pagination */}
+      {total > limit && (
+        <div className="flex items-center justify-between">
+          <p className="text-sm text-[rgb(var(--n-muted))]">
+            {t('common.showing')} {(page - 1) * limit + 1} - {Math.min(page * limit, total)} {t('common.of')} {total}
+          </p>
+          <div className="flex gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={page === 1}
+              onClick={() => setPage(p => p - 1)}
+            >
+              {t('common.previous')}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={page * limit >= total}
+              onClick={() => setPage(p => p + 1)}
+            >
+              {t('common.next')}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

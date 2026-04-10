@@ -1,100 +1,137 @@
-/**
- * OfflineBanner — Persistent banner shown when device loses network connectivity.
- * Slides in from top with animation, shows connection quality info.
- */
+import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
-import { WifiOff, Wifi, Signal, SignalLow, SignalMedium, RefreshCw } from 'lucide-react';
+import { WifiOff, Wifi, RefreshCw } from 'lucide-react';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
-import type { ConnectionQuality } from '../utils/pwa';
-
-const QUALITY_CONFIG: Record<ConnectionQuality, {
-    icon: React.ElementType;
-    label: string;
-    color: string;
-    bg: string;
-}> = {
-    offline: {
-        icon: WifiOff,
-        label: 'Offline — No internet connection',
-        color: 'text-n-crit',
-        bg: 'bg-n-crit/10 border-n-border',
-    },
-    poor: {
-        icon: SignalLow,
-        label: 'Poor connection — Data may be delayed',
-        color: 'text-n-warn',
-        bg: 'bg-n-warn/10 border-n-border',
-    },
-    fair: {
-        icon: SignalMedium,
-        label: 'Fair connection',
-        color: 'text-n-warn',
-        bg: 'bg-n-warn/10 border-n-border',
-    },
-    good: {
-        icon: Signal,
-        label: '',
-        color: '',
-        bg: '',
-    },
-    excellent: {
-        icon: Wifi,
-        label: '',
-        color: '',
-        bg: '',
-    },
-};
+import { Card } from './ui';
+import { triggerManualSync, getOfflineStats } from '../db/syncEngine';
+import { useAuthStore } from '../store/authStore';
 
 export default function OfflineBanner() {
-    const { isOnline, quality, wasOffline } = useNetworkStatus();
+  const { t } = useTranslation();
+  const { isOnline, wasOffline } = useNetworkStatus();
+  const user = useAuthStore((s) => s.user);
+  
+  const [pendingCount, setPendingCount] = useState(0);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [showDetails, setShowDetails] = useState(false);
+  const [failedCount, setFailedCount] = useState(0);
 
-    // Show banner only for offline, poor, or coming-back-online states
-    const showBanner = !isOnline || quality === 'poor';
-    const showReconnected = wasOffline && isOnline && quality !== 'poor';
+  // Reserved for expanded offline details view
+  void showDetails;
+  void setShowDetails;
+  void failedCount;
 
-    const config = QUALITY_CONFIG[quality];
+  useEffect(() => {
+    if (!user?.companyId) return;
 
-    return (
-        <AnimatePresence>
-            {showBanner && (
-                <motion.div
-                    className={`fixed top-0 left-0 right-0 z-[60] border-b ${config.bg}
-                                flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium
-                                ${config.color}`}
-                    initial={{ y: -50, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    exit={{ y: -50, opacity: 0 }}
-                    transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-                    style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 0.625rem)' }}
-                >
-                    <config.icon className="w-4 h-4 flex-shrink-0" />
-                    <span>{config.label}</span>
-                    {!isOnline && (
-                        <span className="text-xs opacity-75 ml-1">
-                            (Cached data will be shown)
-                        </span>
-                    )}
-                </motion.div>
-            )}
+    const checkPending = async () => {
+      const stats = await getOfflineStats(user.companyId);
+      setPendingCount(stats.pending);
+      setFailedCount(stats.failed);
+    };
 
-            {/* Reconnected toast — shows briefly then fades */}
-            {showReconnected && (
-                <motion.div
-                    className="fixed top-0 left-0 right-0 z-[60]
-                               bg-n-ok/10 border-b border-n-border
-                               flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium
-                               text-n-ok"
-                    initial={{ y: -50, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    exit={{ y: -50, opacity: 0 }}
-                    transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-                    style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 0.625rem)' }}
-                >
-                    <Wifi className="w-4 h-4 flex-shrink-0" />
-                    <span>Connection re-established</span>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin ml-1" />
-                </motion.div>
-            )}
-        </AnimatePresence>
-    );
+    checkPending();
+    const interval = setInterval(checkPending, 5000);
+
+    return () => clearInterval(interval);
+  }, [user?.companyId]);
+
+  useEffect(() => {
+    if (isOnline && wasOffline && user?.companyId && pendingCount > 0) {
+      handleSync();
+    }
+  }, [isOnline, wasOffline, user?.companyId, pendingCount]);
+
+  const handleSync = useCallback(async () => {
+    if (!user?.companyId || isSyncing) return;
+    
+    setIsSyncing(true);
+    setSyncMessage(null);
+    
+    const result = await triggerManualSync(user.companyId);
+    
+    setSyncMessage(result.message);
+    setIsSyncing(false);
+    
+    const stats = await getOfflineStats(user.companyId);
+    setPendingCount(stats.pending);
+    setFailedCount(stats.failed);
+    
+    setTimeout(() => setSyncMessage(null), 3000);
+  }, [user?.companyId, isSyncing]);
+
+  const showBanner = !isOnline || pendingCount > 0 || syncMessage;
+  const showReconnected = wasOffline && isOnline && !syncMessage && !pendingCount;
+
+  if (!showBanner && !showReconnected) return null;
+
+  return (
+    <AnimatePresence>
+      {showBanner && (
+        <motion.div
+          className="fixed bottom-4 left-4 right-4 md:left-auto md:right-4 md:w-96 z-[60]"
+          initial={{ y: 100, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          exit={{ y: 100, opacity: 0 }}
+        >
+          <Card 
+            variant="elevated" 
+            className={`border-l-4 ${
+              isOnline 
+                ? pendingCount > 0 
+                  ? 'border-l-[rgb(var(--n-warn))]' 
+                  : 'border-l-[rgb(var(--n-ok))]' 
+                : 'border-l-[rgb(var(--n-crit))]'
+            }`}
+          >
+            <div className="p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  {isOnline ? (
+                    <Wifi className={`w-5 h-5 ${pendingCount > 0 ? 'text-[rgb(var(--n-warn))]' : 'text-[rgb(var(--n-ok))]'}`} />
+                  ) : (
+                    <WifiOff className="w-5 h-5 text-[rgb(var(--n-crit))]" />
+                  )}
+                  <span className={`font-medium ${
+                    isOnline 
+                      ? pendingCount > 0 ? 'text-[rgb(var(--n-warn))]' : 'text-[rgb(var(--n-ok))]' 
+                      : 'text-[rgb(var(--n-crit))]'
+                  }`}>
+                    {isOnline 
+                      ? pendingCount > 0 ? t('offline.syncPending') : t('offline.online') 
+                      : t('offline.offline')
+                    }
+                  </span>
+                </div>
+              </div>
+              {pendingCount > 0 && (
+                <p className="text-xs text-n-muted">
+                  {t('offline.pendingActions', { count: pendingCount })}
+                </p>
+              )}
+              {syncMessage && (
+                <p className="text-xs text-n-muted">{syncMessage}</p>
+              )}
+            </div>
+          </Card>
+        </motion.div>
+      )}
+      {showReconnected && (
+        <motion.div
+          className="fixed top-0 left-0 right-0 z-[60] flex items-center justify-center gap-2 py-2 bg-[rgb(var(--n-ok))] text-white text-sm font-medium"
+          initial={{ y: -50, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          exit={{ y: -50, opacity: 0 }}
+          transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+          style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 0.625rem)' }}
+        >
+          <Wifi className="w-4 h-4 flex-shrink-0" />
+          <span>Connection re-established</span>
+          <RefreshCw className="w-3.5 h-3.5 animate-spin ml-1" />
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
 }

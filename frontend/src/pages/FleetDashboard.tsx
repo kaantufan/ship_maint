@@ -171,7 +171,8 @@ export default function FleetDashboard() {
                                 key={facility.facilityId}
                                 initial={{ opacity: 0, y: 16 }}
                                 animate={{ opacity: 1, y: 0 }}
-                                transition={{ delay: idx * 0.05, duration: 0.2, ease: [0.4, 0, 0.2, 1] }}
+                                transition={{ delay: Math.min(idx * 0.05, 0.3), duration: 0.25, ease: [0.4, 0, 0.2, 1] }}
+                                style={{ willChange: 'opacity, transform' }}
                             >
                                 <Link to={`/facilities/${facility.facilityId}`} className="block">
                                     <div className={`card p-5 hover:shadow-panel-hover transition-all duration-200 border-l-4 ${

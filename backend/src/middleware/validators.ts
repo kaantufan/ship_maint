@@ -106,18 +106,22 @@ export const validatePartCreate = [
     body('runningHoursEnabled')
         .optional({ values: 'falsy' })
         .isBoolean()
+        .toBoolean()
         .withMessage('runningHoursEnabled must be a boolean'),
     body('currentRunningHours')
         .optional({ values: 'falsy' })
         .isFloat({ min: 0 })
+        .toFloat()
         .withMessage('currentRunningHours must be a non-negative number'),
     body('maintenanceIntervalHours')
         .optional({ values: 'falsy' })
         .isFloat({ min: 1 })
+        .toFloat()
         .withMessage('maintenanceIntervalHours must be a positive number'),
     body('warningHoursBefore')
         .optional({ values: 'falsy' })
         .isFloat({ min: 0 })
+        .toFloat()
         .withMessage('warningHoursBefore must be a non-negative number'),
     // Substitute Part fields
     validateOptionalString('substitutePartNumber', 100),

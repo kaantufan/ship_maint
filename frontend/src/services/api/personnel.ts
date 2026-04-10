@@ -33,6 +33,14 @@ export const personnelAPI = {
         const { data } = await api.patch(`/personnel/${id}/inline`, { field, value });
         return data;
     },
+    approve: async (id: string) => {
+        const { data } = await api.patch(`/personnel/${id}/approve`);
+        return data;
+    },
+    bulkApprove: async (ids: string[]) => {
+        const { data } = await api.post('/personnel/bulk-approve', { ids });
+        return data;
+    },
     bulkDelete: async (ids: string[]) => {
         const { data } = await api.post('/personnel/bulk-delete', { ids });
         return data;

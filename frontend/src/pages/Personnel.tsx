@@ -155,6 +155,25 @@ export default function Personnel() {
         onError: (error: any) => toast.error(error.response?.data?.error || 'Failed')
     });
 
+    const approveMutation = useMutation({
+        mutationFn: (id: string) => personnelAPI.approve(id),
+        onSuccess: (response: any, personId: string) => {
+            queryClient.invalidateQueries({ queryKey: queryKeys.personnel.all() });
+            const newPassword = response?.data?.password;
+            if (newPassword) {
+                const person = personnel.find((p: any) => p.id === personId);
+                setCreatedCredentials({
+                    name: person?.name || '',
+                    username: person?.username || person?.email || '',
+                    password: newPassword,
+                    email: person?.email || '',
+                });
+            }
+            toast.success(i18t('personnel.approvedSuccess') || 'Personnel approved successfully');
+        },
+        onError: (error: any) => toast.error(error.response?.data?.error || 'Failed to approve')
+    });
+
     const handleBulkDelete = () => {
         if (selection.selectedIds.length === 0) return;
 
@@ -403,6 +422,15 @@ export default function Personnel() {
                                 >
                                     <KeyRound className="w-3 h-3" /> {i18t('personnel.resetPassword')}
                                 </button>
+                                {person.status === 'PENDING' && (
+                                    <button
+                                        onClick={() => approveMutation.mutate(person.id)}
+                                        disabled={approveMutation.isPending || isPendingDelete}
+                                        className="text-xs text-n-ok hover:text-n-ok/80 font-medium flex items-center gap-1 transition-colors duration-200 ease-maritime disabled:opacity-50 disabled:cursor-not-allowed"
+                                    >
+                                        <Check className="w-3 h-3" /> {i18t('personnel.approve') || 'Onayla'}
+                                    </button>
+                                )}
                                 {person.status === 'PENDING' && (
                                     <button
                                         onClick={() => resendConfirmationMutation.mutate(person.id)}

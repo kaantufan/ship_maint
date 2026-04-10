@@ -12,8 +12,8 @@ const redisConfig = {
     enableReadyCheck: false,      // Required for BullMQ
 };
 
-// Shared Redis connection for queue management (not for workers)
-export const redisConnection = new Redis(redisConfig);
+// Track whether Redis is available
+let redisAvailable = false;
 
 // Redis connection options for BullMQ
 export const queueConnection = {
@@ -22,6 +22,64 @@ export const queueConnection = {
     password: redisConfig.password,
     db: redisConfig.db,
 };
+
+/**
+ * Check if Redis is reachable before creating persistent connections.
+ * Returns true if Redis responds to PING, false otherwise.
+ */
+export async function checkRedisAvailability(): Promise<boolean> {
+    return new Promise((resolve) => {
+        const testConn = new Redis({
+            ...redisConfig,
+            lazyConnect: true,
+            retryStrategy: () => null, // Don't retry — just fail fast
+            connectTimeout: 3000,
+        });
+
+        testConn.connect()
+            .then(() => testConn.ping())
+            .then(() => {
+                testConn.disconnect();
+                redisAvailable = true;
+                resolve(true);
+            })
+            .catch(() => {
+                testConn.disconnect();
+                redisAvailable = false;
+                resolve(false);
+            });
+    });
+}
+
+export function isRedisAvailable(): boolean {
+    return redisAvailable;
+}
+
+// Shared Redis connection — created lazily after availability check
+let _redisConnection: Redis | null = null;
+
+export function getRedisConnection(): Redis | null {
+    return _redisConnection;
+}
+
+/**
+ * Initialize Redis connection and queues. Call only after checkRedisAvailability() returns true.
+ */
+export function initializeRedisConnection(): void {
+    if (!redisAvailable) return;
+
+    _redisConnection = new Redis(redisConfig);
+
+    _redisConnection.on('error', (err) => {
+        logger.error('Redis connection error', { error: err.message });
+    });
+
+    _redisConnection.on('connect', () => {
+        logger.info('Redis connected for BullMQ');
+    });
+}
+
+// Use getRedisConnection() to access the connection safely
 
 // ============================================
 // Queue Names
@@ -107,7 +165,7 @@ export interface PDFJobData {
 export type JobData = DocumentJobData | PredictionJobData | EmailJobData | PDFJobData;
 
 // ============================================
-// Queue Instances
+// Queue Instances (lazily initialized)
 // ============================================
 
 const defaultQueueOptions: Partial<QueueOptions> = {
@@ -126,69 +184,88 @@ const defaultQueueOptions: Partial<QueueOptions> = {
     },
 };
 
-// Document Processing Queue
-export const documentQueue = new Queue<DocumentJobData>(QUEUE_NAMES.DOCUMENT_PROCESSING, {
-    ...defaultQueueOptions,
-    connection: queueConnection,
-    defaultJobOptions: {
-        ...defaultQueueOptions.defaultJobOptions,
-        attempts: 3,
-        backoff: {
-            type: 'exponential',
-            delay: 10000, // 10 seconds for document processing
-        },
-    },
-});
+// Queues are created only when Redis is available
+let documentQueue: Queue<DocumentJobData> | null = null;
+let predictionQueue: Queue<PredictionJobData> | null = null;
+let emailQueue: Queue<EmailJobData> | null = null;
+let pdfQueue: Queue<PDFJobData> | null = null;
+let queues: Record<QueueName, Queue<any>> | null = null;
 
-// Prediction Calculation Queue
-export const predictionQueue = new Queue<PredictionJobData>(QUEUE_NAMES.PREDICTION_CALCULATION, {
-    ...defaultQueueOptions,
-    connection: queueConnection,
-    defaultJobOptions: {
-        ...defaultQueueOptions.defaultJobOptions,
-        attempts: 2, // Predictions are time-sensitive, fewer retries
-        backoff: {
-            type: 'fixed',
-            delay: 30000, // 30 seconds fixed delay
-        },
-    },
-});
+/**
+ * Initialize all BullMQ queues. Call only after Redis availability is confirmed.
+ */
+export function initializeQueues(): void {
+    if (!redisAvailable) {
+        logger.warn('Skipping queue initialization — Redis not available');
+        return;
+    }
 
-// Email Notification Queue
-export const emailQueue = new Queue<EmailJobData>(QUEUE_NAMES.EMAIL_NOTIFICATION, {
-    ...defaultQueueOptions,
-    connection: queueConnection,
-    defaultJobOptions: {
-        ...defaultQueueOptions.defaultJobOptions,
-        attempts: 5, // More retries for emails
-        backoff: {
-            type: 'exponential',
-            delay: 60000, // 1 minute base delay
+    documentQueue = new Queue<DocumentJobData>(QUEUE_NAMES.DOCUMENT_PROCESSING, {
+        ...defaultQueueOptions,
+        connection: queueConnection,
+        defaultJobOptions: {
+            ...defaultQueueOptions.defaultJobOptions,
+            attempts: 3,
+            backoff: {
+                type: 'exponential',
+                delay: 10000,
+            },
         },
-    },
-});
+    });
 
-// PDF Generation Queue
-export const pdfQueue = new Queue<PDFJobData>(QUEUE_NAMES.PDF_GENERATION, {
-    ...defaultQueueOptions,
-    connection: queueConnection,
-    defaultJobOptions: {
-        ...defaultQueueOptions.defaultJobOptions,
-        attempts: 2,
-        backoff: {
-            type: 'exponential',
-            delay: 15000, // 15 seconds base delay
+    predictionQueue = new Queue<PredictionJobData>(QUEUE_NAMES.PREDICTION_CALCULATION, {
+        ...defaultQueueOptions,
+        connection: queueConnection,
+        defaultJobOptions: {
+            ...defaultQueueOptions.defaultJobOptions,
+            attempts: 2,
+            backoff: {
+                type: 'fixed',
+                delay: 30000,
+            },
         },
-    },
-});
+    });
 
-// Export all queues (typed as any to avoid complex union type issues)
-export const queues: Record<QueueName, Queue<any>> = {
-    [QUEUE_NAMES.DOCUMENT_PROCESSING]: documentQueue,
-    [QUEUE_NAMES.PREDICTION_CALCULATION]: predictionQueue,
-    [QUEUE_NAMES.EMAIL_NOTIFICATION]: emailQueue,
-    [QUEUE_NAMES.PDF_GENERATION]: pdfQueue,
-};
+    emailQueue = new Queue<EmailJobData>(QUEUE_NAMES.EMAIL_NOTIFICATION, {
+        ...defaultQueueOptions,
+        connection: queueConnection,
+        defaultJobOptions: {
+            ...defaultQueueOptions.defaultJobOptions,
+            attempts: 5,
+            backoff: {
+                type: 'exponential',
+                delay: 60000,
+            },
+        },
+    });
+
+    pdfQueue = new Queue<PDFJobData>(QUEUE_NAMES.PDF_GENERATION, {
+        ...defaultQueueOptions,
+        connection: queueConnection,
+        defaultJobOptions: {
+            ...defaultQueueOptions.defaultJobOptions,
+            attempts: 2,
+            backoff: {
+                type: 'exponential',
+                delay: 15000,
+            },
+        },
+    });
+
+    queues = {
+        [QUEUE_NAMES.DOCUMENT_PROCESSING]: documentQueue,
+        [QUEUE_NAMES.PREDICTION_CALCULATION]: predictionQueue,
+        [QUEUE_NAMES.EMAIL_NOTIFICATION]: emailQueue,
+        [QUEUE_NAMES.PDF_GENERATION]: pdfQueue,
+    };
+
+    // Setup queue event listeners
+    setupQueueEvents();
+
+    logger.info('BullMQ queues initialized successfully');
+}
+
+export { documentQueue, predictionQueue, emailQueue, pdfQueue, queues };
 
 // ============================================
 // Job Scheduling Helpers
@@ -197,7 +274,11 @@ export const queues: Record<QueueName, Queue<any>> = {
 export async function scheduleDocumentProcessing(
     data: DocumentJobData,
     options?: { delay?: number; priority?: number; jobId?: string }
-): Promise<Job<DocumentJobData>> {
+): Promise<Job<DocumentJobData> | null> {
+    if (!documentQueue) {
+        logger.warn('Document queue not available — Redis is offline. Job skipped.');
+        return null;
+    }
     return documentQueue.add('process-document', data, {
         delay: options?.delay,
         priority: options?.priority,
@@ -208,7 +289,11 @@ export async function scheduleDocumentProcessing(
 export async function schedulePrediction(
     data: PredictionJobData,
     options?: { delay?: number; priority?: number; jobId?: string }
-): Promise<Job<PredictionJobData>> {
+): Promise<Job<PredictionJobData> | null> {
+    if (!predictionQueue) {
+        logger.warn('Prediction queue not available — Redis is offline. Job skipped.');
+        return null;
+    }
     return predictionQueue.add('generate-prediction', data, {
         delay: options?.delay,
         priority: options?.priority,
@@ -219,7 +304,11 @@ export async function schedulePrediction(
 export async function scheduleEmail(
     data: EmailJobData,
     options?: { delay?: number; priority?: number; jobId?: string }
-): Promise<Job<EmailJobData>> {
+): Promise<Job<EmailJobData> | null> {
+    if (!emailQueue) {
+        logger.warn('Email queue not available — Redis is offline. Job skipped.');
+        return null;
+    }
     const priority = data.priority === 'high' ? 1 : data.priority === 'low' ? 10 : 5;
     return emailQueue.add('send-email', data, {
         delay: options?.delay,
@@ -231,7 +320,11 @@ export async function scheduleEmail(
 export async function schedulePDFGeneration(
     data: PDFJobData,
     options?: { delay?: number; priority?: number; jobId?: string }
-): Promise<Job<PDFJobData>> {
+): Promise<Job<PDFJobData> | null> {
+    if (!pdfQueue) {
+        logger.warn('PDF queue not available — Redis is offline. Job skipped.');
+        return null;
+    }
     return pdfQueue.add('generate-pdf', data, {
         delay: options?.delay,
         priority: options?.priority,
@@ -257,6 +350,7 @@ export interface QueueHealth {
 }
 
 export async function getQueueHealth(): Promise<QueueHealth[]> {
+    if (!queues) return [];
     const results: QueueHealth[] = [];
 
     for (const [name, queue] of Object.entries(queues)) {
@@ -307,97 +401,96 @@ export async function getQueueHealth(): Promise<QueueHealth[]> {
 // ============================================
 
 export async function closeQueues(): Promise<void> {
+    if (!queues) return;
     logger.info('Closing BullMQ queues...');
 
-    await Promise.all([
-        documentQueue.close(),
-        predictionQueue.close(),
-        emailQueue.close(),
-        pdfQueue.close(),
-    ]);
+    const closePromises: Promise<void>[] = [];
+    if (documentQueue) closePromises.push(documentQueue.close());
+    if (predictionQueue) closePromises.push(predictionQueue.close());
+    if (emailQueue) closePromises.push(emailQueue.close());
+    if (pdfQueue) closePromises.push(pdfQueue.close());
 
-    redisConnection.disconnect();
+    await Promise.all(closePromises);
+
+    if (_redisConnection) {
+        _redisConnection.disconnect();
+    }
     logger.info('BullMQ queues closed');
 }
 
 // ============================================
-// Event Listeners for Monitoring
+// Event Listeners for Monitoring (set up after queues are created)
 // ============================================
 
-// Document queue events
-documentQueue.on('completed' as any, (job: Job<DocumentJobData>) => {
-    logger.info('Document processing completed', {
-        jobId: job.id,
-        documentId: job.data.documentId,
-        duration: job.finishedOn! - job.timestamp,
+function setupQueueEvents(): void {
+    if (!documentQueue || !predictionQueue || !emailQueue || !pdfQueue) return;
+
+    // Document queue events
+    documentQueue.on('completed' as any, (job: Job<DocumentJobData>) => {
+        logger.info('Document processing completed', {
+            jobId: job.id,
+            documentId: job.data.documentId,
+            duration: job.finishedOn! - job.timestamp,
+        });
     });
-});
 
-documentQueue.on('failed' as any, (job: Job<DocumentJobData> | undefined, err: Error) => {
-    logger.error('Document processing failed', {
-        jobId: job?.id,
-        documentId: job?.data.documentId,
-        error: err.message,
-        attempts: job?.attemptsMade,
+    documentQueue.on('failed' as any, (job: Job<DocumentJobData> | undefined, err: Error) => {
+        logger.error('Document processing failed', {
+            jobId: job?.id,
+            documentId: job?.data.documentId,
+            error: err.message,
+            attempts: job?.attemptsMade,
+        });
     });
-});
 
-// Prediction queue events
-predictionQueue.on('completed' as any, (job: Job<PredictionJobData>) => {
-    logger.info('Prediction calculation completed', {
-        jobId: job.id,
-        partId: job.data.partId,
-        algorithm: job.data.algorithm,
+    // Prediction queue events
+    predictionQueue.on('completed' as any, (job: Job<PredictionJobData>) => {
+        logger.info('Prediction calculation completed', {
+            jobId: job.id,
+            partId: job.data.partId,
+            algorithm: job.data.algorithm,
+        });
     });
-});
 
-predictionQueue.on('failed' as any, (job: Job<PredictionJobData> | undefined, err: Error) => {
-    logger.error('Prediction calculation failed', {
-        jobId: job?.id,
-        partId: job?.data.partId,
-        error: err.message,
+    predictionQueue.on('failed' as any, (job: Job<PredictionJobData> | undefined, err: Error) => {
+        logger.error('Prediction calculation failed', {
+            jobId: job?.id,
+            partId: job?.data.partId,
+            error: err.message,
+        });
     });
-});
 
-// Email queue events
-emailQueue.on('completed' as any, (job: Job<EmailJobData>) => {
-    logger.info('Email sent successfully', {
-        jobId: job.id,
-        to: job.data.to,
-        template: job.data.templateName,
+    // Email queue events
+    emailQueue.on('completed' as any, (job: Job<EmailJobData>) => {
+        logger.info('Email sent successfully', {
+            jobId: job.id,
+            to: job.data.to,
+            template: job.data.templateName,
+        });
     });
-});
 
-emailQueue.on('failed' as any, (job: Job<EmailJobData> | undefined, err: Error) => {
-    logger.error('Email sending failed', {
-        jobId: job?.id,
-        to: job?.data.to,
-        error: err.message,
+    emailQueue.on('failed' as any, (job: Job<EmailJobData> | undefined, err: Error) => {
+        logger.error('Email sending failed', {
+            jobId: job?.id,
+            to: job?.data.to,
+            error: err.message,
+        });
     });
-});
 
-// PDF queue events
-pdfQueue.on('completed' as any, (job: Job<PDFJobData>) => {
-    logger.info('PDF generation completed', {
-        jobId: job.id,
-        reportType: job.data.reportType,
-        companyId: job.data.companyId,
+    // PDF queue events
+    pdfQueue.on('completed' as any, (job: Job<PDFJobData>) => {
+        logger.info('PDF generation completed', {
+            jobId: job.id,
+            reportType: job.data.reportType,
+            companyId: job.data.companyId,
+        });
     });
-});
 
-pdfQueue.on('failed' as any, (job: Job<PDFJobData> | undefined, err: Error) => {
-    logger.error('PDF generation failed', {
-        jobId: job?.id,
-        reportType: job?.data.reportType,
-        error: err.message,
+    pdfQueue.on('failed' as any, (job: Job<PDFJobData> | undefined, err: Error) => {
+        logger.error('PDF generation failed', {
+            jobId: job?.id,
+            reportType: job?.data.reportType,
+            error: err.message,
+        });
     });
-});
-
-// Global error handler for Redis connection
-redisConnection.on('error', (err) => {
-    logger.error('Redis connection error', { error: err.message });
-});
-
-redisConnection.on('connect', () => {
-    logger.info('Redis connected for BullMQ');
-});
+}

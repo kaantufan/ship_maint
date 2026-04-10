@@ -45,7 +45,17 @@
         "gridView": "Grid View",
         "listView": "List View",
         "clearFilters": "Clear Filters",
-        "all": "All"
+        "facility": "Facility",
+        "allFacilities": "All Facilities",
+        "permissions": "Permissions",
+        "defined": "defined",
+        "newItem": "New Item",
+        "editItem": "Edit Item",
+        "quickActions": "Quick Actions",
+        "review": "Review",
+        "identifier": "Identifier",
+        "flagLocation": "Flag / Location",
+        "untitled": "Untitled"
     },
     "nav": {
         "dashboard": "Dashboard",
@@ -118,7 +128,18 @@
         "upcomingTasks": "Upcoming Tasks",
         "allClear": "All clear.",
         "noUpcomingOrOverdue": "No upcoming or overdue tasks.",
-        "newWorkOrder": "New Work Order"
+        "newWorkOrder": "New Work Order",
+        "totalVessels": "Total Vessels",
+        "activeWorkOrders": "Active Work Orders",
+        "criticalAlerts": "Critical Alerts",
+        "fleetHealth": "Fleet Health",
+        "quickActions": "Quick Actions",
+        "vsLastMonth": "vs last month",
+        "vsLastWeek": "vs last week",
+        "needsAttention": "needs attention",
+        "overdue": "Overdue",
+        "upcoming": "Upcoming",
+        "today": "Today"
     },
     "workOrders": {
         "title": "Work Orders",
@@ -217,7 +238,17 @@
         "minimumStock": "Minimum Stock",
         "unit": "Unit",
         "lowStock": "Low Stock",
-        "movements": "Movements"
+        "movements": "Movements",
+        "subtitle": "Stock tracking and management",
+        "shortageOnly": "Shortage Only",
+        "searchPlaceholder": "Search inventory...",
+        "item": "Item",
+        "partNo": "Part No",
+        "stock": "Stock",
+        "min": "Min.",
+        "location": "Location",
+        "supplier": "Supplier",
+        "newItem": "New Item"
     },
     "personnel": {
         "title": "Personnel Management",
@@ -244,7 +275,20 @@
         "deletePersonnelConfirm": "Are you sure you want to delete this personnel?",
         "canApproveRecords": "Can approve maintenance records",
         "noFacilityAdded": "No facility added yet",
-        "resendSuccess": "Confirmation email resent"
+        "resendSuccess": "Confirmation email resent",
+        "technician": "Technician",
+        "viewer": "Viewer",
+        "requester": "Requester",
+        "manager": "Manager",
+        "tipDoubleClick": "Double-click name or email to edit",
+        "pending": "Pending",
+        "active": "Active",
+        "resendConfirmation": "Resend Confirmation",
+        "facilityAssignmentsUnassigned": "Unassigned",
+        "confirmationEmailNotice": "A confirmation email will be sent. The user must verify their email and set a password before they can sign in.",
+        "noRanksDefined": "No ranks defined yet. Create ranks in Settings first.",
+        "level": "Level",
+        "permissions": "permissions"
     },
     "settings": {
         "title": "Settings",
@@ -336,7 +380,15 @@
         "updateProfile": "Update Profile",
         "changePassword": "Change Password",
         "passwordChanged": "Password changed successfully",
-        "profileUpdated": "Profile updated successfully"
+        "profileUpdated": "Profile updated successfully",
+        "assignedFacilities": "Assigned Facilities",
+        "assignedParts": "Assigned Parts",
+        "password": "Password",
+        "recentActivities": "My Recent Activities",
+        "noAssignedFacility": "No assigned facility found",
+        "noAssignedPart": "No assigned part found",
+        "noMaintenanceRecords": "No maintenance records found.",
+        "allFacilitiesAccess": "You have access to all facilities (Admin)"
     },
     "devices": {
         "title": "Device Management",
@@ -365,7 +417,10 @@
         "of": "of",
         "next": "Next",
         "previous": "Previous",
-        "finish": "Finish Setup",
+        "finish": {
+            "title": "You're All Set!",
+            "content": "You've completed the tour. Explore the platform using the sidebar navigation. Need help? Look for the help button in the bottom right corner."
+        },
         "companyInfo": "Company Information",
         "firstFacility": "Your First Facility",
         "teamSetup": "Team Setup",
@@ -384,10 +439,6 @@
         "workOrder": {
             "title": "Create Work Orders",
             "content": "Quickly create work orders from your dashboard. Work orders track maintenance tasks from creation to completion. Click this button to get started."
-        },
-        "finish": {
-            "title": "You're All Set!",
-            "content": "You've completed the tour. Explore the platform using the sidebar navigation. Need help? Look for the help button in the bottom right corner."
         },
         "buttons": {
             "next": "Next",
@@ -555,9 +606,9 @@
         "deleteFailed": "Failed to delete certificate",
         "deleteTitle": "Delete Certificate",
         "deleteConfirm": "Are you sure you want to delete this certificate? This action cannot be undone.",
-        "created": "Certificate created successfully",
+        "created": "Created",
         "createFailed": "Failed to create certificate",
-        "updated": "Certificate updated successfully",
+        "updated": "Updated",
         "updateFailed": "Failed to update certificate",
         "certificateInfo": "Certificate Information",
         "basicInfo": "Basic Information",
@@ -585,8 +636,6 @@
         "uploadDocument": "Click to upload or drag and drop",
         "viewDocument": "View Document",
         "facility": "Facility",
-        "created": "Created",
-        "updated": "Updated",
         "notes": "Notes",
         "notesPlaceholder": "Additional information about this certificate...",
         "expiryBeforeIssue": "Expiry date must be after issued date"
@@ -788,5 +837,69 @@
             "timeEntryUpdated": "Time entry updated",
             "timeEntryDeleted": "Time entry deleted"
         }
+    },
+    "notifications": {
+        "title": "Notifications",
+        "markAllRead": "Mark All Read",
+        "all": "All",
+        "unread": "Unread",
+        "critical": "Critical",
+        "noNotifications": "No notifications found",
+        "ago": "ago"
+    },
+    "manuals": {
+        "title": "Manuals",
+        "subtitle": "Technical documents and user guides",
+        "searchPlaceholder": "Search manuals...",
+        "all": "All",
+        "download": "Download",
+        "upload": "Upload",
+        "noManuals": "No manuals uploaded yet",
+        "general": "General",
+        "allFacilities": "All Facilities"
+    },
+    "pricing": {
+        "title": "Plans & Pricing",
+        "subtitle": "Choose the plan that fits your needs",
+        "choosePlan": "Choose Plan",
+        "contactUs": "Contact Us",
+        "popular": "Popular",
+        "basic": "Basic",
+        "pro": "Professional",
+        "enterprise": "Enterprise",
+        "basicDesc": "Essential maintenance management for small teams",
+        "proDesc": "Professional solution for mid-size teams",
+        "enterpriseDesc": "For large fleets and enterprise groups",
+        "perMonth": "/month",
+        "quote": "Quote",
+        "maxFacilities": "Max {{count}} facilities",
+        "maxUsers": "Max {{count}} users",
+        "unlimitedFacilities": "Unlimited facilities",
+        "unlimitedUsers": "Unlimited users",
+        "maintenanceRecords": "Maintenance records and tracking",
+        "workOrderManagement": "Work order management",
+        "inventoryManagement": "Inventory management",
+        "supplierManagement": "Supplier management",
+        "emailNotifications": "Email notifications",
+        "emailPushNotifications": "Email and push notifications",
+        "allNotificationChannels": "All notification channels",
+        "certificateTracking": "Certificate and survey tracking",
+        "fleetHealthView": "Fleet health view",
+        "advancedReporting": "Advanced reporting",
+        "apiAccess": "API access",
+        "customDomain": "Custom domain",
+        "faq": "Frequently Asked Questions",
+        "faqTrialEnd": "What happens when the trial ends?",
+        "faqTrialEndAnswer": "When your trial expires, your account is suspended but your data is not deleted. You can continue immediately by choosing a plan.",
+        "faqChangePlan": "Can I change my plan?",
+        "faqChangePlanAnswer": "Yes, you can upgrade or downgrade your plan at any time. The difference is calculated proportionally."
+    },
+    "roles": {
+        "SUPER_ADMIN": "Super Admin",
+        "ADMIN": "Admin",
+        "MANAGER": "Manager",
+        "TECHNICIAN": "Technician",
+        "VIEWER": "Viewer",
+        "REQUESTER": "Requester"
     }
 }

@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { ChevronDown, Building2, Check, Plus } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useFacilityStore, type Sector } from '../store/facilityStore';
@@ -39,6 +40,7 @@ export default function FacilitySwitcher() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+  const { t: i18t } = useTranslation();
   const { currentFacility, setCurrentFacility } = useFacilityStore();
 
   const { data } = useQuery({
@@ -83,7 +85,7 @@ export default function FacilitySwitcher() {
             <SectorBadge sector={currentFacility.sector} />
           </div>
         ) : (
-          <span className="text-n-muted font-medium">Select Facility</span>
+          <span className="text-n-muted font-medium">{i18t('facilities.selectFacility') || 'Tesis Seçin'}</span>
         )}
         <ChevronDown
           size={14}
@@ -117,8 +119,8 @@ export default function FacilitySwitcher() {
                     className={`
                       w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors duration-150
                       ${isSelected
-                        ? 'bg-n-panel-alt/70 text-n-text'
-                        : 'text-n-text-sub hover:bg-n-panel-alt/50 hover:text-n-text'}
+                        ? 'bg-n-panel-alt/70 text-n-text font-medium'
+                        : 'text-n-text hover:bg-n-panel-alt/50'}
                     `}
                   >
                     <Building2 className="w-4 h-4 text-n-muted flex-shrink-0" />
@@ -144,7 +146,7 @@ export default function FacilitySwitcher() {
                 className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-accent hover:bg-n-panel-alt/50 transition-colors duration-150"
               >
                 <Plus className="w-4 h-4" />
-                Manage Facilities
+                {i18t('facilities.manageFacilities') || 'Tesisleri Yönet'}
               </button>
             </div>
           </motion.div>

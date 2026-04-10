@@ -12,6 +12,7 @@ import SearchInput from '../components/SearchInput';
 import { workOrdersAPI, facilitiesAPI, personnelAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin, hasPermission } from '../store/authStore';
+import { useFacilityStore } from '../store/facilityStore';
 import { useTerminology } from '../hooks/useTerminology';
 import Modal from '../components/Modal';
 import EmptyState from '../components/EmptyState';
@@ -19,25 +20,24 @@ import HintButton from '../components/HintButton';
 import StatusBadge from '../components/StatusBadge';
 import toast from 'react-hot-toast';
 
-/* Label-only maps for filter dropdowns */
-const STATUS_CONFIG: Record<string, { label: string }> = {
-    DRAFT: { label: 'Draft' },
-    OPEN: { label: 'Open' },
-    IN_PROGRESS: { label: 'In Progress' },
-    COMPLETED: { label: 'Completed' },
-    CANCELLED: { label: 'Cancelled' },
+/* i18n keys for filter dropdowns — resolved inside component via useStatusConfig() */
+const STATUS_KEYS: Record<string, string> = {
+    DRAFT: 'workOrders.draft',
+    OPEN: 'workOrders.open',
+    IN_PROGRESS: 'workOrders.inProgress',
+    COMPLETED: 'workOrders.completed',
+    CANCELLED: 'workOrders.cancelled',
 };
-const PRIORITY_CONFIG: Record<string, { label: string }> = {
-    LOW: { label: 'Low' },
-    MEDIUM: { label: 'Medium' },
-    HIGH: { label: 'High' },
-    CRITICAL: { label: 'Critical' },
+const PRIORITY_KEYS: Record<string, string> = {
+    LOW: 'workOrders.low',
+    MEDIUM: 'workOrders.medium',
+    HIGH: 'workOrders.high',
+    CRITICAL: 'workOrders.critical',
 };
-
-const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
-    PLANNED: { label: 'Planned', color: 'text-n-accent' },
-    CORRECTIVE: { label: 'Corrective', color: 'text-n-warn' },
-    EMERGENCY: { label: 'Emergency', color: 'text-n-crit' }
+const TYPE_KEYS: Record<string, { key: string; color: string }> = {
+    PLANNED: { key: 'workOrders.planned', color: 'text-n-accent' },
+    CORRECTIVE: { key: 'workOrders.corrective', color: 'text-n-warn' },
+    EMERGENCY: { key: 'workOrders.emergency', color: 'text-n-crit' }
 };
 
 interface WorkOrder {
@@ -72,6 +72,7 @@ interface WorkOrder {
 
 export default function WorkOrders() {
     const { user } = useAuthStore();
+    const { currentFacility } = useFacilityStore();
     const t = useTerminology();
     const { t: i18t } = useTranslation();
     const navigate = useNavigate();
@@ -80,7 +81,7 @@ export default function WorkOrders() {
     const [statusFilter, setStatusFilter] = useState('');
     const [typeFilter, setTypeFilter] = useState('');
     const [priorityFilter, setPriorityFilter] = useState('');
-    const [facilityFilter, setFacilityFilter] = useState('');
+    const [facilityFilter, setFacilityFilter] = useState(currentFacility?.id || '');
     const [showCreateModal, setShowCreateModal] = useState(false);
 
     // Create form state
@@ -148,7 +149,7 @@ export default function WorkOrders() {
         if (!form.facilityId) { setSystems([]); setParts([]); return; }
         const loadSystems = async () => {
             try {
-                const { default: api } = await import('../services/api');
+                const api = (await import('../services/client')).default;
                 const { data } = await api.get('/systems', { params: { facilityId: form.facilityId } });
                 setSystems(data.data || []);
             } catch (e) { console.error(e); }
@@ -161,7 +162,7 @@ export default function WorkOrders() {
         if (!form.systemId) { setParts([]); return; }
         const loadParts = async () => {
             try {
-                const { default: api } = await import('../services/api');
+                const api = (await import('../services/client')).default;
                 const { data } = await api.get('/parts', { params: { systemId: form.systemId } });
                 setParts(data.data || []);
             } catch (e) { console.error(e); }
@@ -322,11 +323,11 @@ export default function WorkOrders() {
             {stats && (
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                     {[
-                        { label: 'Draft', value: stats.draft, color: 'text-n-accent' },
-                        { label: 'Open', value: stats.open, color: 'text-n-accent' },
-                        { label: 'In Progress', value: stats.inProgress, color: 'text-n-warn' },
-                        { label: 'Completed (30d)', value: stats.completed, color: 'text-n-ok' },
-                        { label: 'Overdue', value: stats.overdue, color: 'text-n-crit' },
+                        { label: i18t('workOrders.draft'), value: stats.draft, color: 'text-n-accent' },
+                        { label: i18t('workOrders.open'), value: stats.open, color: 'text-n-accent' },
+                        { label: i18t('workOrders.inProgress'), value: stats.inProgress, color: 'text-n-warn' },
+                        { label: i18t('workOrders.completedLast30'), value: stats.completed, color: 'text-n-ok' },
+                        { label: i18t('workOrders.overdue'), value: stats.overdue, color: 'text-n-crit' },
                     ].map((s) => (
                         <div key={s.label} className="card p-3 text-center">
                             <p className={`text-2xl font-bold ${s.color}`}>{s.value}</p>
@@ -341,24 +342,24 @@ export default function WorkOrders() {
                 <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={i18t('workOrders.searchPlaceholder')} className="flex-1 w-full sm:w-auto min-w-[200px]" />
                 <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="input w-full sm:w-auto min-w-[130px]">
                     <option value="">{i18t('workOrders.allStatuses')}</option>
-                    {Object.entries(STATUS_CONFIG).map(([k, v]) => (
-                        <option key={k} value={k}>{v.label}</option>
+                    {Object.entries(STATUS_KEYS).map(([k, key]) => (
+                        <option key={k} value={k}>{i18t(key)}</option>
                     ))}
                 </select>
                 <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="input w-full sm:w-auto min-w-[120px]">
                     <option value="">{i18t('workOrders.allTypes')}</option>
-                    {Object.entries(TYPE_CONFIG).map(([k, v]) => (
-                        <option key={k} value={k}>{v.label}</option>
+                    {Object.entries(TYPE_KEYS).map(([k, v]) => (
+                        <option key={k} value={k}>{i18t(v.key)}</option>
                     ))}
                 </select>
                 <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="input w-full sm:w-auto min-w-[120px]">
                     <option value="">{i18t('workOrders.allPriorities')}</option>
-                    {Object.entries(PRIORITY_CONFIG).map(([k, v]) => (
-                        <option key={k} value={k}>{v.label}</option>
+                    {Object.entries(PRIORITY_KEYS).map(([k, key]) => (
+                        <option key={k} value={k}>{i18t(key)}</option>
                     ))}
                 </select>
                 <select value={facilityFilter} onChange={(e) => setFacilityFilter(e.target.value)} className="input w-full sm:w-auto min-w-[140px]">
-                    <option value="">All {t.facilities}</option>
+                    {isAdmin(user) && <option value="">{i18t('common.all')} {t.facilities}</option>}
                     {facilities.map((f: any) => (
                         <option key={f.id} value={f.id}>{f.name}</option>
                     ))}
@@ -410,8 +411,8 @@ export default function WorkOrders() {
                                             <span className="text-xs font-mono text-n-muted">{wo.workOrderNumber}</span>
                                             <StatusBadge status={wo.status} />
                                             <StatusBadge status={wo.priority} />
-                                            <span className={`text-xs ${TYPE_CONFIG[wo.type]?.color}`}>
-                                                {TYPE_CONFIG[wo.type]?.label}
+                                            <span className={`text-xs ${TYPE_KEYS[wo.type]?.color}`}>
+                                                {i18t(TYPE_KEYS[wo.type]?.key || '')}
                                             </span>
                                             {overdue && <StatusBadge status="OVERDUE" />}
                                             {wo.waitReasonCode && <StatusBadge status={wo.waitReasonCode} />}
@@ -537,31 +538,31 @@ export default function WorkOrders() {
                 <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
                     {/* Title */}
                     <div>
-                        <label className="label">Title *</label>
+                        <label className="label">{i18t('workOrders.workOrderTitle')} *</label>
                         <input
                             type="text"
                             value={form.title}
                             onChange={(e) => setForm({ ...form, title: e.target.value })}
                             className="input w-full"
-                            placeholder="Work order title"
+                            placeholder={i18t('workOrders.workOrderTitle')}
                         />
                     </div>
 
                     {/* Type + Priority */}
                     <div className="grid grid-cols-2 gap-3">
                         <div>
-                            <label className="label">Type</label>
+                            <label className="label">{i18t('workOrders.type')}</label>
                             <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} className="input w-full">
-                                {Object.entries(TYPE_CONFIG).map(([k, v]) => (
-                                    <option key={k} value={k}>{v.label}</option>
+                                {Object.entries(TYPE_KEYS).map(([k, v]) => (
+                                    <option key={k} value={k}>{i18t(v.key)}</option>
                                 ))}
                             </select>
                         </div>
                         <div>
-                            <label className="label">Priority</label>
+                            <label className="label">{i18t('workOrders.priority')}</label>
                             <select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} className="input w-full">
-                                {Object.entries(PRIORITY_CONFIG).map(([k, v]) => (
-                                    <option key={k} value={k}>{v.label}</option>
+                                {Object.entries(PRIORITY_KEYS).map(([k, key]) => (
+                                    <option key={k} value={k}>{i18t(key)}</option>
                                 ))}
                             </select>
                         </div>
@@ -569,13 +570,13 @@ export default function WorkOrders() {
 
                     {/* Description */}
                     <div>
-                        <label className="label">Description</label>
+                        <label className="label">{i18t('common.description')}</label>
                         <textarea
                             value={form.description}
                             onChange={(e) => setForm({ ...form, description: e.target.value })}
                             className="input w-full"
                             rows={3}
-                            placeholder="Work order description"
+                            placeholder={i18t('common.description')}
                         />
                     </div>
 
@@ -584,7 +585,7 @@ export default function WorkOrders() {
                         <div className="flex items-start gap-2 p-3 rounded-lg bg-n-warn/10 border border-n-warn/20">
                             <AlertTriangle size={16} className="text-n-warn flex-shrink-0 mt-0.5" />
                             <div>
-                                <p className="text-sm font-medium text-n-warn">Repeat Issue Detected</p>
+                                <p className="text-sm font-medium text-n-warn">{i18t('workOrders.repeatIssueDetected')}</p>
                                 <p className="text-xs text-n-warn/80 mt-0.5">
                                     This part had {repeatAlert.count} similar corrective/emergency issue(s) in the last 90 days.
                                     {repeatAlert.lastSeenAt && ` Last seen: ${new Date(repeatAlert.lastSeenAt).toLocaleDateString()}`}
@@ -602,7 +603,7 @@ export default function WorkOrders() {
                                 onChange={(e) => setForm({ ...form, facilityId: e.target.value, systemId: '', partId: '' })}
                                 className="input w-full"
                             >
-                                <option value="">Select</option>
+                                <option value="">{i18t('common.select')}</option>
                                 {facilities.map((f: any) => (
                                     <option key={f.id} value={f.id}>{f.name}</option>
                                 ))}
@@ -616,7 +617,7 @@ export default function WorkOrders() {
                                 className="input w-full"
                                 disabled={!form.facilityId}
                             >
-                                <option value="">Select</option>
+                                <option value="">{i18t('common.select')}</option>
                                 {systems.map((s: any) => (
                                     <option key={s.id} value={s.id}>{s.name}</option>
                                 ))}
@@ -630,7 +631,7 @@ export default function WorkOrders() {
                                 className="input w-full"
                                 disabled={!form.systemId}
                             >
-                                <option value="">Select</option>
+                                <option value="">{i18t('common.select')}</option>
                                 {parts.map((p: any) => (
                                     <option key={p.id} value={p.id}>{p.name}</option>
                                 ))}
@@ -641,15 +642,15 @@ export default function WorkOrders() {
                     {/* Dates + Hours */}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
-                            <label className="label">Scheduled Date</label>
+                            <label className="label">{i18t('workOrders.scheduledDate')}</label>
                             <input type="date" value={form.scheduledDate} onChange={(e) => setForm({ ...form, scheduledDate: e.target.value })} className="input w-full" />
                         </div>
                         <div>
-                            <label className="label">Due Date</label>
+                            <label className="label">{i18t('workOrders.dueDate')}</label>
                             <input type="date" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} className="input w-full" />
                         </div>
                         <div>
-                            <label className="label">Estimated Duration (hours)</label>
+                            <label className="label">{i18t('workOrders.estimatedDuration')}</label>
                             <input type="number" step="0.5" min="0" value={form.estimatedHours} onChange={(e) => setForm({ ...form, estimatedHours: e.target.value })} className="input w-full" />
                         </div>
                     </div>
@@ -657,9 +658,9 @@ export default function WorkOrders() {
                     {/* Assigned To */}
                     {isAdmin(user) && (
                         <div>
-                            <label className="label">Assigned Person</label>
+                            <label className="label">{i18t('workOrders.assignedPerson')}</label>
                             <select value={form.assignedToId} onChange={(e) => setForm({ ...form, assignedToId: e.target.value })} className="input w-full">
-                                <option value="">Unassigned</option>
+                                <option value="">{i18t('common.unassigned')}</option>
                                 {personnel.map((p: any) => (
                                     <option key={p.id} value={p.id}>{p.name} {p.rank ? `(${p.rank.name})` : ''}</option>
                                 ))}
@@ -670,7 +671,7 @@ export default function WorkOrders() {
                     {/* Technician Suggestions */}
                     {isAdmin(user) && techSuggestions.length > 0 && (
                         <div className="p-3 rounded-lg bg-n-accent/5 border border-n-accent/10">
-                            <p className="text-xs font-semibold text-n-text-sub mb-2">Suggested Technicians</p>
+                            <p className="text-xs font-semibold text-n-text-sub mb-2">{i18t('workOrders.suggestedTechnicians')}</p>
                             <div className="space-y-1.5">
                                 {techSuggestions.map((tech) => (
                                     <div key={tech.id} className="flex items-center justify-between py-1.5 px-2 rounded-lg bg-n-panel-alt">
@@ -688,7 +689,7 @@ export default function WorkOrders() {
                                                         : 'bg-n-panel-alt text-n-text-sub hover:bg-n-border/30'
                                                     }`}
                                             >
-                                                {form.assignedToId === tech.id ? 'Selected' : 'Select'}
+                                                {form.assignedToId === tech.id ? i18t('workOrders.selected') : i18t('common.select')}
                                             </button>
                                         </div>
                                     </div>
@@ -699,7 +700,7 @@ export default function WorkOrders() {
 
                     {/* Checklist */}
                     <div>
-                        <label className="label">Checklist</label>
+                        <label className="label">{i18t('workOrders.checklist')}</label>
                         <div className="space-y-2">
                             {form.checklist.map((item, idx) => (
                                 <div key={idx} className="flex items-center gap-2">
@@ -726,7 +727,7 @@ export default function WorkOrders() {
                                         }
                                     }}
                                     className="input flex-1"
-                                    placeholder="Add new step..."
+                                    placeholder={i18t('workOrders.addNewStep')}
                                 />
                                 <button
                                     onClick={() => {
@@ -746,7 +747,7 @@ export default function WorkOrders() {
 
                     {/* Notes */}
                     <div>
-                        <label className="label">Notes</label>
+                        <label className="label">{i18t('common.notes')}</label>
                         <textarea
                             value={form.notes}
                             onChange={(e) => setForm({ ...form, notes: e.target.value })}

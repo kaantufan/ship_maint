@@ -46,6 +46,7 @@ import workOrderCommentRoutes from './workOrderComments';
 import certificateRoutes from './certificates';
 import surveyRoutes from './surveys';
 import complianceRoutes from './compliance';
+import purchaseOrderRoutes from './purchaseOrders';
 import timeEntryRoutes from './timeEntries';
 import { authenticateAdmin } from '../middleware';
 import { prisma } from '../config/database';
@@ -187,6 +188,7 @@ v1.use('/demo', demoRoutes);
 v1.use('/certificates', certificateRoutes);
 v1.use('/surveys', surveyRoutes);
 v1.use('/compliance', complianceRoutes);
+v1.use('/purchase-orders', purchaseOrderRoutes);
 
 // External API (API key auth, separate from user auth)
 router.use('/external', externalApiRoutes);
