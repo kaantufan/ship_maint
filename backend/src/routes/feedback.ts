@@ -44,7 +44,7 @@ router.post('/',
             });
 
             // Notify admin via email (non-blocking)
-            notifyAdminOfFeedback(req.user!.companyId, feedback, req.user!.name).catch(() => {});
+            notifyAdminOfFeedback(req.user!.companyId, feedback, req.user!.name).catch((err) => logger.warn('Admin feedback notification failed', { error: err?.message }));
 
             logger.info('Feedback created', { feedbackId: feedback.id, type, userId: req.user!.id });
 

@@ -52,7 +52,7 @@ async function authenticateExternalApiKey(req: Request, res: Response, next: Nex
     }
 
     // Update lastUsedAt (non-blocking)
-    prisma.apiKey.update({ where: { id: keyRecord.id }, data: { lastUsedAt: new Date() } }).catch(() => {});
+    prisma.apiKey.update({ where: { id: keyRecord.id }, data: { lastUsedAt: new Date() } }).catch((err) => logger.warn('API key lastUsedAt update failed', { error: err?.message }));
 
     const permissions = Array.isArray(keyRecord.permissions) ? keyRecord.permissions as string[] : [];
     res.locals.apiKeyCtx = {

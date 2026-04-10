@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { fleetAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
@@ -16,11 +17,11 @@ import {
     BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell,
 } from 'recharts';
 
-const SEVERITY_CONFIG: Record<string, { color: string; label: string }> = {
-    critical: { color: 'bg-n-crit/10 text-n-crit', label: 'Critical' },
-    high: { color: 'bg-n-warn/10 text-n-warn', label: 'High' },
-    medium: { color: 'bg-n-warn/10 text-n-warn', label: 'Medium' },
-    low: { color: 'bg-n-panel-alt text-n-accent', label: 'Low' },
+const SEVERITY_COLORS: Record<string, string> = {
+    critical: 'bg-n-crit/10 text-n-crit',
+    high: 'bg-n-warn/10 text-n-warn',
+    medium: 'bg-n-warn/10 text-n-warn',
+    low: 'bg-n-panel-alt text-n-accent',
 };
 
 const ALERT_TYPE_ICONS: Record<string, any> = {
@@ -28,9 +29,17 @@ const ALERT_TYPE_ICONS: Record<string, any> = {
 };
 
 export default function FleetDashboard() {
+    const { t } = useTranslation();
     const [healthFilter, setHealthFilter] = useState<'all' | 'critical' | 'warning' | 'good'>('all');
     const [search, setSearch] = useState('');
     const [view, setView] = useState<'grid' | 'chart'>('grid');
+
+    const SEVERITY_CONFIG = useMemo(() => ({
+        critical: { color: SEVERITY_COLORS.critical, label: t('fleet.severity.critical', 'Critical') },
+        high: { color: SEVERITY_COLORS.high, label: t('fleet.severity.high', 'High') },
+        medium: { color: SEVERITY_COLORS.medium, label: t('fleet.severity.medium', 'Medium') },
+        low: { color: SEVERITY_COLORS.low, label: t('fleet.severity.low', 'Low') },
+    }), [t]);
 
     const { data: overviewData, isLoading: overviewLoading } = useQuery({
         queryKey: queryKeys.fleet.overview(),
@@ -104,14 +113,14 @@ export default function FleetDashboard() {
                         <Ship className="w-6 h-6" />
                     </div>
                     <div>
-                        <h1 className="text-2xl font-bold text-n-text">Fleet Overview</h1>
-                        <p className="text-sm text-n-muted">Health status and alerts for all facilities</p>
+                        <h1 className="text-2xl font-bold text-n-text">{t('fleet.overview', 'Fleet Overview')}</h1>
+                        <p className="text-sm text-n-muted">{t('fleet.overviewDesc', 'Health status and alerts for all facilities')}</p>
                     </div>
                 </div>
                 <div className="flex items-center gap-3">
                     <HealthScoreGauge score={overview.overallHealth} size="sm" showLabel={false} />
                     <div>
-                        <div className="text-xs text-n-muted">Fleet Health Score</div>
+                        <div className="text-xs text-n-muted">{t('fleet.healthScore', 'Fleet Health Score')}</div>
                         <div className={`text-lg font-bold ${getScoreColor(overview.overallHealth).text}`}>
                             {Math.round(overview.overallHealth)}%
                         </div>
@@ -121,16 +130,16 @@ export default function FleetDashboard() {
 
             {/* Overview Stats */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <StatCard title="Total Facilities" value={overview.totalFacilities} icon={Building2} color="blue" delay={0} subtitle={`${overview.totalSystems} systems`} />
-                <StatCard title="Overdue Maintenance" value={overview.overdueMaintenance} icon={Wrench} color="red" delay={0.05} subtitle="Emergency response" />
+                <StatCard title={t('fleet.totalFacilities', 'Total Facilities')} value={overview.totalFacilities} icon={Building2} color="blue" delay={0} subtitle={`${overview.totalSystems} ${t('fleet.systems', 'systems')}`} />
+                <StatCard title={t('fleet.overdueMaintenance', 'Overdue Maintenance')} value={overview.overdueMaintenance} icon={Wrench} color="red" delay={0.05} subtitle={t('fleet.emergencyResponse', 'Emergency response')} />
             </div>
 
             {/* Filter Bar + View Toggle */}
             <div className="card p-4">
                 <div className="flex flex-wrap items-center gap-3">
-                    <SearchInput value={search} onChange={setSearch} placeholder="Search facilities..." className="flex-1 min-w-[200px]" />
+                    <SearchInput value={search} onChange={setSearch} placeholder={t('fleet.searchFacilities', 'Search facilities...')} className="flex-1 min-w-[200px]" />
                     <div className="flex items-center gap-1 bg-n-panel-alt rounded-lg p-1">
-                        {([['all', 'All'], ['critical', 'Critical'], ['warning', 'Warning'], ['good', 'Good']] as const).map(([key, label]) => (
+                        {([['all', t('common.all', 'All')], ['critical', t('fleet.severity.critical', 'Critical')], ['warning', t('fleet.severity.warning', 'Warning')], ['good', t('fleet.severity.good', 'Good')]] as const).map(([key, label]) => (
                             <button key={key} onClick={() => setHealthFilter(key)}
                                 className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors duration-200 ${
                                     healthFilter === key
@@ -163,7 +172,7 @@ export default function FleetDashboard() {
                     {filteredFacilities.length === 0 ? (
                         <div className="col-span-full card p-12 text-center">
                             <Ship className="w-12 h-12 mx-auto text-n-muted/40 mb-3" />
-                            <p className="text-n-muted">No facilities found matching filter criteria</p>
+                            <p className="text-n-muted">{t('fleet.noFacilitiesFound', 'No facilities found matching filter criteria')}</p>
                         </div>
                     ) : (
                         filteredFacilities.map((facility: any, idx: number) => (
@@ -198,12 +207,12 @@ export default function FleetDashboard() {
 
                                         {/* Mini Stats */}
                                         <div className="grid grid-cols-1 gap-2 mt-4">
-                                            <MiniStat label="Overdue" value={facility.overdueMaintenanceCount} color={facility.overdueMaintenanceCount > 0 ? 'text-n-crit' : 'text-n-muted'} />
+                                            <MiniStat label={t('fleet.overdue', 'Overdue')} value={facility.overdueMaintenanceCount} color={facility.overdueMaintenanceCount > 0 ? 'text-n-crit' : 'text-n-muted'} />
                                         </div>
 
                                         {/* Footer */}
                                         <div className="flex items-center justify-between mt-4 pt-3 border-t border-n-border">
-                                            <span className="text-xs text-n-muted">{facility.systemCount} systems · {facility.totalParts} parts</span>
+                                            <span className="text-xs text-n-muted">{facility.systemCount} {t('fleet.systems', 'systems')} · {facility.totalParts} {t('fleet.parts', 'parts')}</span>
                                             <ChevronRight className="w-4 h-4 text-n-muted" />
                                         </div>
                                     </div>
@@ -215,10 +224,10 @@ export default function FleetDashboard() {
             ) : (
                 /* Comparison Chart View */
                 <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="card p-6">
-                    <h3 className="text-base font-semibold text-n-text mb-1">Facility Health Comparison</h3>
-                    <p className="text-xs text-n-muted mb-4">Compare facility health scores</p>
+                    <h3 className="text-base font-semibold text-n-text mb-1">{t('fleet.healthComparison', 'Facility Health Comparison')}</h3>
+                    <p className="text-xs text-n-muted mb-4">{t('fleet.compareHealthScores', 'Compare facility health scores')}</p>
                     {chartData.length === 0 ? (
-                        <div className="flex items-center justify-center h-52 text-n-muted">No data</div>
+                        <div className="flex items-center justify-center h-52 text-n-muted">{t('common.noData', 'No data')}</div>
                     ) : (
                         <div style={{ height: Math.max(250, chartData.length * 40 + 60) }}>
                             <ResponsiveContainer width="100%" height="100%">
@@ -227,7 +236,7 @@ export default function FleetDashboard() {
                                     <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 12 }} />
                                     <YAxis type="category" dataKey="name" width={100} tick={{ fontSize: 12 }} />
                                     <Tooltip
-                                        formatter={(value: any) => [`${value}%`, 'Health Score']}
+                                        formatter={(value: any) => [`${value}%`, t('fleet.healthScore', 'Health Score')]}
                                         labelFormatter={(label) => {
                                             const item = chartData.find((d) => d.name === label);
                                             return item?.fullName || label;
@@ -256,7 +265,7 @@ export default function FleetDashboard() {
                                 <div className="p-1.5 rounded-lg bg-n-panel-alt">
                                     <AlertTriangle size={16} className="text-n-crit" />
                                 </div>
-                                <h3 className="font-semibold text-n-text">Fleet Alerts</h3>
+                                <h3 className="font-semibold text-n-text">{t('fleet.alerts', 'Fleet Alerts')}</h3>
                                 {alerts.length > 0 && (
                                     <span className="min-w-[20px] h-5 flex items-center justify-center rounded-full bg-n-crit/10 text-n-crit text-[11px] font-bold px-1.5">
                                         {alerts.length}
@@ -270,8 +279,8 @@ export default function FleetDashboard() {
                                     <div className="p-3 rounded-lg bg-n-ok/10 mb-3">
                                         <Shield size={24} className="text-n-ok" />
                                     </div>
-                                    <p className="text-sm font-medium text-n-text">No alerts</p>
-                                    <p className="text-xs text-n-muted mt-0.5">All facilities are in normal condition</p>
+                                    <p className="text-sm font-medium text-n-text">{t('fleet.noAlerts', 'No alerts')}</p>
+                                    <p className="text-xs text-n-muted mt-0.5">{t('fleet.allNormal', 'All facilities are in normal condition')}</p>
                                 </div>
                             ) : (
                                 alerts.map((alert: any, idx: number) => {
@@ -312,23 +321,23 @@ export default function FleetDashboard() {
                                 <div className="p-1.5 rounded-lg bg-n-panel-alt">
                                     <Activity size={16} className="text-n-accent" />
                                 </div>
-                                <h3 className="font-semibold text-n-text">Facility Comparison</h3>
+                                <h3 className="font-semibold text-n-text">{t('fleet.comparison', 'Facility Comparison')}</h3>
                             </div>
                         </div>
                         <div className="overflow-x-auto">
                             <table className="w-full">
                                 <thead>
                                     <tr className="border-b border-n-border bg-n-panel-alt">
-                                        <th className="text-left p-3 text-xs font-semibold text-n-muted uppercase">Facility</th>
-                                        <th className="text-center p-3 text-xs font-semibold text-n-muted uppercase">Systems</th>
-                                        <th className="text-center p-3 text-xs font-semibold text-n-muted uppercase">Parts</th>
-                                        <th className="text-center p-3 text-xs font-semibold text-n-muted uppercase">Overdue</th>
-                                        <th className="text-center p-3 text-xs font-semibold text-n-muted uppercase">Work Order</th>
+                                        <th className="text-left p-3 text-xs font-semibold text-n-muted uppercase">{t('fleet.facility', 'Facility')}</th>
+                                        <th className="text-center p-3 text-xs font-semibold text-n-muted uppercase">{t('fleet.systems', 'Systems')}</th>
+                                        <th className="text-center p-3 text-xs font-semibold text-n-muted uppercase">{t('fleet.parts', 'Parts')}</th>
+                                        <th className="text-center p-3 text-xs font-semibold text-n-muted uppercase">{t('fleet.overdue', 'Overdue')}</th>
+                                        <th className="text-center p-3 text-xs font-semibold text-n-muted uppercase">{t('workOrders.title', 'Work Orders')}</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {comparison.length === 0 ? (
-                                        <tr><td colSpan={5} className="p-8 text-center text-n-muted">No data</td></tr>
+                                        <tr><td colSpan={5} className="p-8 text-center text-n-muted">{t('common.noData', 'No data')}</td></tr>
                                     ) : (
                                         comparison.map((f: any) => (
                                             <tr key={f.facilityId} className="border-b border-n-border/50 hover:bg-n-panel-alt">

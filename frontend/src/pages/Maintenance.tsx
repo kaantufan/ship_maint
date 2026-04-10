@@ -294,7 +294,7 @@ export default function Maintenance() {
             {/* Filters Bar */}
             <div className="card p-4">
                 <div className="flex flex-col md:flex-row gap-3">
-                    <SearchInput value={search} onChange={setSearch} placeholder={`Search by ${t.part}, ${t.facility.toLowerCase()} or description...`} className="flex-1" />
+                    <SearchInput value={search} onChange={setSearch} placeholder={i18t('maintenance.searchPlaceholder', `${t.part}, ${t.facility.toLowerCase()} veya açıklama ara...`)} className="flex-1" />
                     <div className="flex gap-2">
                         <div className="relative">
                             <select
@@ -313,7 +313,7 @@ export default function Maintenance() {
                             onChange={e => setFacilityFilter(e.target.value)}
                             className="select min-w-[160px]"
                         >
-                            <option value="">All {t.facilities}</option>
+                            <option value="">{`${i18t('common.all')} ${t.facilities}`}</option>
                             {facilities.map((f: any) => (
                                 <option key={f.id} value={f.id}>{f.name}</option>
                             ))}
@@ -440,8 +440,8 @@ export default function Maintenance() {
                     <div className="px-5 py-3 border-t border-n-border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                         <p className="text-xs text-n-muted">
                             {pagination
-                                ? `Page ${pagination.page} / ${Math.max(pagination.pages, 1)} • Total ${pagination.total} records`
-                                : `Total ${records.length} records`}
+                                ? `${t('common.page')} ${pagination.page} / ${Math.max(pagination.pages, 1)} • ${t('common.total')} ${pagination.total} ${t('common.records')}`
+                                : `${t('common.total')} ${records.length} ${t('common.records')}`}
                         </p>
                         <div className="flex items-center gap-2">
                             <button
@@ -449,14 +449,14 @@ export default function Maintenance() {
                                 onClick={() => setPage((prev) => Math.max(1, prev - 1))}
                                 disabled={!pagination || pagination.page <= 1}
                             >
-                                Previous
+                                {t('common.previous')}
                             </button>
                             <button
                                 className="btn-secondary text-xs px-3 py-1.5"
                                 onClick={() => setPage((prev) => prev + 1)}
                                 disabled={!pagination || pagination.page >= pagination.pages}
                             >
-                                Next
+                                {t('common.next')}
                             </button>
                         </div>
                     </div>
@@ -539,12 +539,12 @@ export default function Maintenance() {
                                     step="0.1"
                                     {...register('runningHoursReading', { required: selectedPart?.runningHoursEnabled })}
                                     className="input"
-                                    placeholder={`Current: ${Math.round(selectedPart?.currentRunningHours || 0)} hours`}
+                                    placeholder={`${t('maintenance.counterReading')}: ${Math.round(selectedPart?.currentRunningHours || 0)} ${t('common.hours')}`}
                                 />
                                 <p className="text-xs text-n-accent-light mt-1">
-                                    Enter the equipment counter value at the time of maintenance
+                                    {t('maintenance.counterDescription')}
                                     {selectedPart?.nextMaintenanceHours != null && (
-                                        <span> • Next maintenance: {Math.round(selectedPart.nextMaintenanceHours)} hours</span>
+                                        <span> • {t('maintenance.nextMaintenance')}: {Math.round(selectedPart.nextMaintenanceHours)} {t('common.hours')}</span>
                                     )}
                                 </p>
                             </div>

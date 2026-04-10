@@ -104,7 +104,7 @@ router.delete('/:id', authenticate, async (req: Request, res: Response) => {
                 { browser: session.browser || undefined, os: session.os || undefined, deviceType: session.deviceType },
                 confirmToken,
                 user.name
-            ).catch(() => {});
+            ).catch((err) => logger.warn('Device deletion email failed', { error: err?.message }));
         }
 
         res.json({

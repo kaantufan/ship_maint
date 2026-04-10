@@ -149,13 +149,21 @@ export default function Facilities() {
     };
 
     const SECTOR_LABELS: Record<string, string> = {
-        DEFAULT: 'General', MARITIME: 'Maritime', AVIATION: 'Aviation',
-        HEALTHCARE: 'Healthcare', MANUFACTURING: 'Manufacturing',
-        FACILITY_MANAGEMENT: 'Facility Mgmt', TRANSPORTATION: 'Transport',
-        ENERGY: 'Energy', TELECOMMUNICATIONS: 'Telecom',
-        AGRICULTURE: 'Agriculture', HOSPITALITY: 'Hospitality',
-        EDUCATION: 'Education', RETAIL: 'Retail',
-        CONSTRUCTION: 'Construction', WATER_WASTEWATER: 'Water/Waste',
+        DEFAULT: i18t('sectors.default', 'General'),
+        MARITIME: i18t('sectors.maritime', 'Maritime'),
+        AVIATION: i18t('sectors.aviation', 'Aviation'),
+        HEALTHCARE: i18t('sectors.healthcare', 'Healthcare'),
+        MANUFACTURING: i18t('sectors.manufacturing', 'Manufacturing'),
+        FACILITY_MANAGEMENT: i18t('sectors.facilityManagement', 'Facility Mgmt'),
+        TRANSPORTATION: i18t('sectors.transportation', 'Transport'),
+        ENERGY: i18t('sectors.energy', 'Energy'),
+        TELECOMMUNICATIONS: i18t('sectors.telecommunications', 'Telecom'),
+        AGRICULTURE: i18t('sectors.agriculture', 'Agriculture'),
+        HOSPITALITY: i18t('sectors.hospitality', 'Hospitality'),
+        EDUCATION: i18t('sectors.education', 'Education'),
+        RETAIL: i18t('sectors.retail', 'Retail'),
+        CONSTRUCTION: i18t('sectors.construction', 'Construction'),
+        WATER_WASTEWATER: i18t('sectors.waterWastewater', 'Water/Waste'),
     };
 
     const getCategoryName = (facility: any) => {
@@ -195,8 +203,8 @@ export default function Facilities() {
                 <div className="w-16 h-16 rounded-lg bg-n-crit/10 flex items-center justify-center mb-4">
                     <Building2 className="w-8 h-8 text-n-crit" />
                 </div>
-                <p className="text-lg font-semibold text-n-text">Could not load {t.facilities}</p>
-                <p className="text-n-muted mt-1 text-sm">Check your connection and try again.</p>
+                <p className="text-lg font-semibold text-n-text">{i18t('facilities.loadError', 'Could not load {{facilities}}', { facilities: t.facilities })}</p>
+                <p className="text-n-muted mt-1 text-sm">{i18t('common.connectionError', 'Check your connection and try again.')}</p>
             </div>
         );
     }
@@ -210,14 +218,14 @@ export default function Facilities() {
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="page-title">{t.facilities}</h1>
-                        <HintButton hint={`Manage all your company's ${t.facility.toLowerCase()}/vessel records here. ${t.systems} and ${t.parts} are defined under each ${t.facility.toLowerCase()}.`} />
+                        <HintButton hint={i18t('facilities.hint', `Manage all your company's {{facility}}/vessel records here. {{systems}} and {{parts}} are defined under each {{facility}}.`, { facility: t.facility.toLowerCase(), systems: t.systems, parts: t.parts })} />
                     </div>
-                    <p className="page-subtitle">{facilities.length} {t.facility.toLowerCase()} registered</p>
+                    <p className="page-subtitle">{i18t('facilities.registeredCount', '{{count}} {{facility}} registered', { count: facilities.length, facility: t.facility.toLowerCase() })}</p>
                 </div>
                 {canManage && (
                     <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }} className="btn-primary" onClick={() => openModal()}>
                         <Plus size={16} className="mr-2" />
-                        New {t.facility}
+                        {i18t('facilities.new', 'New {{facility}}', { facility: t.facility })}
                     </motion.button>
                 )}
             </div>
@@ -228,12 +236,12 @@ export default function Facilities() {
                     <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
                         <Building2 size={32} className="text-n-muted" />
                     </div>
-                    <p className="text-base font-semibold text-n-text">No {t.facility.toLowerCase()} added yet</p>
-                    <p className="text-sm text-n-muted mt-1 mb-6">Start by adding a new {t.facility.toLowerCase()}</p>
+                    <p className="text-base font-semibold text-n-text">{i18t('facilities.noFacilities', 'No {{facility}} added yet', { facility: t.facility.toLowerCase() })}</p>
+                    <p className="text-sm text-n-muted mt-1 mb-6">{i18t('facilities.startAdding', 'Start by adding a new {{facility}}', { facility: t.facility.toLowerCase() })}</p>
                     {canManage && (
                         <button className="btn-primary" onClick={() => openModal()}>
                             <Plus size={16} className="mr-2" />
-                            Add First {t.facility}
+                            {i18t('facilities.addFirst', 'Add First {{facility}}', { facility: t.facility })}
                         </button>
                     )}
                 </div>
@@ -340,7 +348,7 @@ export default function Facilities() {
                                         >
                                             <span className="flex items-center gap-1.5">
                                                 <Settings size={13} />
-                                                Manage {t.facility}
+                                                {i18t('facilities.manage', 'Manage {{facility}}', { facility: t.facility })}
                                             </span>
                                             <ChevronRight size={13} />
                                         </Link>
@@ -356,15 +364,15 @@ export default function Facilities() {
             <Modal
                 isOpen={isModalOpen}
                 onClose={closeModal}
-                title={editingFacility ? `Edit ${t.facility}` : `New ${t.facility}`}
+                title={editingFacility ? i18t('facilities.edit', 'Edit {{facility}}', { facility: t.facility }) : i18t('facilities.new', 'New {{facility}}', { facility: t.facility })}
             >
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">{t.facility} Name *</label>
+                        <label className="label">{t.facility} {i18t('common.name', 'Name')} *</label>
                         <input
-                            {...register('name', { required: `${t.facility} name is required` })}
+                            {...register('name', { required: i18t('facilities.nameRequired', '{{facility}} name is required', { facility: t.facility }) })}
                             className="input"
-                            placeholder="E.g.: Ocean Voyager"
+                            placeholder={i18t('facilities.namePlaceholder', 'E.g.: Ocean Voyager')}
                         />
                         {errors.name && (
                             <p className="text-sm text-n-crit mt-1">{errors.name.message}</p>
@@ -373,7 +381,7 @@ export default function Facilities() {
 
                     {/* Category Selection - Grid Cards */}
                     <div>
-                        <label className="label">{t.facility} Category</label>
+                        <label className="label">{t.facility} {i18t('facilities.category', 'Category')}</label>
                         <div className="grid grid-cols-2 gap-2 max-h-64 overflow-y-auto p-1">
                             {FACILITY_CATEGORIES.map((category) => {
                                 const Icon = category.icon;
@@ -414,26 +422,26 @@ export default function Facilities() {
 
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="label">ID / IMO No</label>
+                            <label className="label">{i18t('facilities.idImo', 'ID / IMO No')}</label>
                             <input
                                 {...register('identifier')}
                                 className="input"
-                                placeholder="E.g.: 1234567"
+                                placeholder={i18t('facilities.idPlaceholder', 'E.g.: 1234567')}
                             />
                         </div>
                         <div>
-                            <label className="label">Flag / Location</label>
+                            <label className="label">{i18t('facilities.flagLocation', 'Flag / Location')}</label>
                             <CountrySelect
                                 value={flagValue}
                                 onChange={(val) => setValue('flag', val)}
-                                placeholder="Select country..."
+                                placeholder={i18t('facilities.selectCountry', 'Select country...')}
                             />
                         </div>
                     </div>
 
                     <div className="flex justify-end gap-3 pt-4">
                         <button type="button" onClick={closeModal} className="btn-secondary">
-                            Cancel
+                            {i18t('common.cancel', 'Cancel')}
                         </button>
                         <button
                             type="submit"
@@ -443,7 +451,7 @@ export default function Facilities() {
                             {(createMutation.isPending || updateMutation.isPending) && (
                                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                             )}
-                            {editingFacility ? 'Update' : 'Add'}
+                            {editingFacility ? i18t('common.update', 'Update') : i18t('common.add', 'Add')}
                         </button>
                     </div>
                 </form>
@@ -454,9 +462,9 @@ export default function Facilities() {
                 isOpen={!!deleteId}
                 onClose={() => setDeleteId(null)}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title={`Delete ${t.facility}`}
-                message={`Are you sure you want to delete this ${t.facility.toLowerCase()}? All ${t.systems.toLowerCase()} and ${t.parts.toLowerCase()} will also be deleted.`}
-                confirmText="Delete"
+                title={i18t('facilities.deleteTitle', 'Delete {{facility}}', { facility: t.facility })}
+                message={i18t('facilities.deleteMessage', 'Are you sure you want to delete this {{facility}}? All {{systems}} and {{parts}} will also be deleted.', { facility: t.facility.toLowerCase(), systems: t.systems.toLowerCase(), parts: t.parts.toLowerCase() })}
+                confirmText={i18t('common.delete', 'Delete')}
                 isDestructive
             />
         </div>

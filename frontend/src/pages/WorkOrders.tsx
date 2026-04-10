@@ -753,7 +753,7 @@ export default function WorkOrders() {
                             onChange={(e) => setForm({ ...form, notes: e.target.value })}
                             className="input w-full"
                             rows={2}
-                            placeholder="Ek notlar..."
+                            placeholder={i18t('workOrders.notesPlaceholder') || 'Additional notes...'}
                         />
                     </div>
                 </div>

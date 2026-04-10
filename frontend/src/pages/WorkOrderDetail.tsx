@@ -1,4 +1,5 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
@@ -33,15 +34,16 @@ interface Comment {
     attachments: Array<{ url: string; type: string; name: string }>;
 }
 
-const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
-    PLANNED: { label: 'Planned Maintenance', color: 'text-n-accent' },
-    CORRECTIVE: { label: 'Corrective Maintenance', color: 'text-n-warn' },
-    EMERGENCY: { label: 'Emergency Response', color: 'text-n-crit' }
-};
-
 export default function WorkOrderDetail() {
+    const { t: i18t } = useTranslation();
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
+
+    const TYPE_CONFIG = useMemo(() => ({
+        PLANNED: { label: i18t('workOrders.types.planned', 'Planned Maintenance'), color: 'text-n-accent' },
+        CORRECTIVE: { label: i18t('workOrders.types.corrective', 'Corrective Maintenance'), color: 'text-n-warn' },
+        EMERGENCY: { label: i18t('workOrders.types.emergency', 'Emergency Response'), color: 'text-n-crit' }
+    }), [i18t]);
     const queryClient = useQueryClient();
     const { user } = useAuthStore();
     const t = useTerminology();
@@ -341,7 +343,7 @@ export default function WorkOrderDetail() {
                     {/* Description */}
                     {workOrder.description && (
                         <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
-                            <h3 className="text-sm font-semibold text-n-text mb-2">Description</h3>
+                            <h3 className="text-sm font-semibold text-n-text mb-2">{i18t('common.description', 'Description')}</h3>
                             <p className="text-sm text-n-text-sub whitespace-pre-line leading-relaxed">{workOrder.description}</p>
                         </div>
                     )}
@@ -350,8 +352,8 @@ export default function WorkOrderDetail() {
                     <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
                         <div className="flex items-center justify-between mb-4">
                             <h3 className="text-sm font-semibold text-n-text flex items-center gap-1.5">
-                                Checklist
-                                <HintButton hint="This is the step-by-step checklist for the work order. Mark each step as you complete it. The progress percentage helps you track how much of the work order is done." />
+                                {i18t('workOrders.checklist', 'Checklist')}
+                                <HintButton hint={i18t('workOrders.checklistHint', 'This is the step-by-step checklist for the work order. Mark each step as you complete it. The progress percentage helps you track how much of the work order is done.')} />
                                 {checklistTotal > 0 && (
                                     <span className="ml-2 text-xs font-normal text-n-muted">
                                         {checklistCompleted}/{checklistTotal} ({checklistPercent}%)
@@ -414,7 +416,7 @@ export default function WorkOrderDetail() {
                                     onChange={(e) => setNewChecklistItem(e.target.value)}
                                     onKeyDown={(e) => e.key === 'Enter' && handleAddChecklistItem()}
                                     className="input flex-1"
-                                    placeholder="Add new step..."
+                                    placeholder={i18t('workOrders.addNewStep', 'Add new step...')}
                                 />
                                 <button onClick={handleAddChecklistItem} className="btn-secondary px-3">
                                     <Plus size={16} />
@@ -424,7 +426,7 @@ export default function WorkOrderDetail() {
 
                         {checklistTotal === 0 && (
                             <p className="text-sm text-n-muted text-center py-4">
-                                Checklist is empty
+                                {i18t('workOrders.checklistEmpty', 'Checklist is empty')}
                             </p>
                         )}
                     </div>
@@ -433,7 +435,7 @@ export default function WorkOrderDetail() {
                     {workOrder.stockMovements?.length > 0 && (
                         <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
                             <h3 className="text-sm font-semibold text-n-text mb-3 flex items-center gap-2">
-                                <Package size={16} /> Materials Used
+                                <Package size={16} /> {i18t('workOrders.materialsUsed', 'Materials Used')}
                             </h3>
                             <div className="space-y-2">
                                 {workOrder.stockMovements.map((sm: any) => (
@@ -449,7 +451,7 @@ export default function WorkOrderDetail() {
                     {/* Notes */}
                     {workOrder.notes && (
                         <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
-                            <h3 className="text-sm font-semibold text-n-text mb-2">Notes</h3>
+                            <h3 className="text-sm font-semibold text-n-text mb-2">{i18t('common.notes', 'Notes')}</h3>
                             <p className="text-sm text-n-muted whitespace-pre-line">{workOrder.notes}</p>
                         </div>
                     )}
@@ -459,14 +461,14 @@ export default function WorkOrderDetail() {
                         <div className="p-5 border-b border-n-border">
                             <h3 className="text-sm font-semibold text-n-text flex items-center gap-2">
                                 <MessageSquare size={16} />
-                                Comments
+                                {i18t('workOrders.comments', 'Comments')}
                                 <span className="text-xs font-normal text-n-muted">
                                     ({comments.length})
                                 </span>
                                 {isConnected && (
                                     <span className="ml-auto flex items-center gap-1 text-xs text-n-ok">
                                         <span className="w-2 h-2 rounded-full bg-n-ok animate-pulse" />
-                                        Live
+                                        {i18t('common.live', 'Live')}
                                     </span>
                                 )}
                             </h3>
@@ -497,7 +499,7 @@ export default function WorkOrderDetail() {
                 <div className="space-y-4">
                     {/* Details card */}
                     <div className="bg-n-panel rounded-lg border border-n-border p-5 space-y-4 shadow-panel">
-                        <h3 className="text-sm font-semibold text-n-text flex items-center gap-1.5">Details <HintButton hint={`Shows the work order's ${t.facility.toLowerCase()}, ${t.system.toLowerCase()}, ${t.part.toLowerCase()}, date, and assignment information. When a work order is completed, a maintenance record is automatically created.`} /></h3>
+                        <h3 className="text-sm font-semibold text-n-text flex items-center gap-1.5">{i18t('workOrders.details', 'Details')} <HintButton hint={`Shows the work order's ${t.facility.toLowerCase()}, ${t.system.toLowerCase()}, ${t.part.toLowerCase()}, date, and assignment information. When a work order is completed, a maintenance record is automatically created.`} /></h3>
 
                         <div className="space-y-3">
                             {workOrder.facility && (
@@ -509,36 +511,36 @@ export default function WorkOrderDetail() {
                             {workOrder.part && (
                                 <DetailRow icon={<Wrench size={14} />} label={t.part} value={`${workOrder.part.name}${workOrder.part.partNumber ? ` (${workOrder.part.partNumber})` : ''}`} />
                             )}
-                            <DetailRow icon={<User size={14} />} label="Created By" value={workOrder.createdBy?.name || '-'} />
+                            <DetailRow icon={<User size={14} />} label={i18t('workOrders.createdBy', 'Created By')} value={workOrder.createdBy?.name || '-'} />
                             {workOrder.assignedTo && (
-                                <DetailRow icon={<User size={14} />} label="Assigned To" value={`${workOrder.assignedTo.name}${workOrder.assignedTo.rank ? ` · ${workOrder.assignedTo.rank.name}` : ''}`} />
+                                <DetailRow icon={<User size={14} />} label={i18t('workOrders.assignedTo', 'Assigned To')} value={`${workOrder.assignedTo.name}${workOrder.assignedTo.rank ? ` · ${workOrder.assignedTo.rank.name}` : ''}`} />
                             )}
                             {workOrder.completedBy && (
-                                <DetailRow icon={<CheckCircle2 size={14} />} label="Completed By" value={workOrder.completedBy.name} />
+                                <DetailRow icon={<CheckCircle2 size={14} />} label={i18t('workOrders.completedBy', 'Completed By')} value={workOrder.completedBy.name} />
                             )}
                         </div>
 
                         <div className="border-t border-n-border pt-3 space-y-3">
-                            <DetailRow icon={<Calendar size={14} />} label="Scheduled" value={formatDate(workOrder.scheduledDate)} />
+                            <DetailRow icon={<Calendar size={14} />} label={i18t('workOrders.scheduled', 'Scheduled')} value={formatDate(workOrder.scheduledDate)} />
                             <DetailRow
                                 icon={<Calendar size={14} />}
-                                label="Due Date"
+                                label={i18t('workOrders.dueDate', 'Due Date')}
                                 value={formatDate(workOrder.dueDate)}
                                 valueClass={isOverdue ? 'text-n-crit font-medium' : undefined}
                             />
                             {workOrder.completedDate && (
-                                <DetailRow icon={<Calendar size={14} />} label="Completion" value={formatDate(workOrder.completedDate)} />
+                                <DetailRow icon={<Calendar size={14} />} label={i18t('workOrders.completion', 'Completion')} value={formatDate(workOrder.completedDate)} />
                             )}
                             {workOrder.estimatedHours && (
-                                <DetailRow icon={<Clock size={14} />} label="Estimated" value={`${workOrder.estimatedHours} hours`} />
+                                <DetailRow icon={<Clock size={14} />} label={i18t('workOrders.estimated', 'Estimated')} value={`${workOrder.estimatedHours} ${i18t('common.hours', 'hours')}`} />
                             )}
                             {workOrder.actualHours && (
-                                <DetailRow icon={<Clock size={14} />} label="Actual" value={`${workOrder.actualHours} hours`} />
+                                <DetailRow icon={<Clock size={14} />} label={i18t('workOrders.actual', 'Actual')} value={`${workOrder.actualHours} ${i18t('common.hours', 'hours')}`} />
                             )}
                         </div>
 
                         <div className="border-t border-n-border pt-3">
-                            <DetailRow icon={<FileText size={14} />} label="Created At" value={formatDateTime(workOrder.createdAt)} />
+                            <DetailRow icon={<FileText size={14} />} label={i18t('workOrders.createdAt', 'Created At')} value={formatDateTime(workOrder.createdAt)} />
                         </div>
                     </div>
 
@@ -546,43 +548,43 @@ export default function WorkOrderDetail() {
                     {(!isFinished || workOrder.waitReasonCode) && (
                         <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
                             <h3 className="text-sm font-semibold text-n-text mb-3 flex items-center gap-1.5">
-                                <PauseCircle size={16} /> Waiting Reason
+                                <PauseCircle size={16} /> {i18t('workOrders.waitingReason', 'Waiting Reason')}
                             </h3>
 
                             {editingWaitReason ? (
                                 <div className="space-y-3">
                                     <div>
-                                        <label className="label text-xs">Reason</label>
+                                        <label className="label text-xs">{i18t('workOrders.reason', 'Reason')}</label>
                                         <select
                                             value={waitReasonCode}
                                             onChange={(e) => setWaitReasonCode(e.target.value)}
                                             className="input"
                                         >
-                                            <option value="">No waiting reason</option>
-                                            <option value="WAITING_PART">Waiting for Part</option>
-                                            <option value="WAITING_CUSTOMER_APPROVAL">Waiting for Customer Approval</option>
-                                            <option value="WAITING_EXTERNAL_SERVICE">Waiting for External Service</option>
-                                            <option value="WAITING_CAPACITY">Waiting for Capacity</option>
-                                            <option value="WAITING_OTHER">Other</option>
+                                            <option value="">{i18t('workOrders.noWaitingReason', 'No waiting reason')}</option>
+                                            <option value="WAITING_PART">{i18t('workOrders.waitReasons.part', 'Waiting for Part')}</option>
+                                            <option value="WAITING_CUSTOMER_APPROVAL">{i18t('workOrders.waitReasons.approval', 'Waiting for Customer Approval')}</option>
+                                            <option value="WAITING_EXTERNAL_SERVICE">{i18t('workOrders.waitReasons.external', 'Waiting for External Service')}</option>
+                                            <option value="WAITING_CAPACITY">{i18t('workOrders.waitReasons.capacity', 'Waiting for Capacity')}</option>
+                                            <option value="WAITING_OTHER">{i18t('common.other', 'Other')}</option>
                                         </select>
                                     </div>
                                     {waitReasonCode && (
                                         <div>
-                                            <label className="label text-xs">Note</label>
+                                            <label className="label text-xs">{i18t('common.note', 'Note')}</label>
                                             <textarea
                                                 value={waitReasonNote}
                                                 onChange={(e) => setWaitReasonNote(e.target.value)}
                                                 className="input"
                                                 rows={2}
-                                                placeholder="Additional details..."
+                                                placeholder={i18t('workOrders.additionalDetails', 'Additional details...')}
                                             />
                                         </div>
                                     )}
                                     <div className="flex gap-2">
                                         <button onClick={handleSaveWaitReason} disabled={waitReasonSaving} className="btn-primary btn-sm flex-1">
-                                            {waitReasonSaving ? 'Saving...' : 'Save'}
+                                            {waitReasonSaving ? i18t('common.saving', 'Saving...') : i18t('common.save', 'Save')}
                                         </button>
-                                        <button onClick={() => setEditingWaitReason(false)} className="btn-secondary btn-sm">Cancel</button>
+                                        <button onClick={() => setEditingWaitReason(false)} className="btn-secondary btn-sm">{i18t('common.cancel', 'Cancel')}</button>
                                     </div>
                                 </div>
                             ) : workOrder.waitReasonCode ? (
@@ -593,16 +595,16 @@ export default function WorkOrderDetail() {
                                     )}
                                     {workOrder.waitingSince && (
                                         <p className="text-xs text-n-muted">
-                                            Waiting since {Math.max(0, Math.ceil((Date.now() - new Date(workOrder.waitingSince).getTime()) / (1000 * 60 * 60 * 24)))} days
+                                            {i18t('workOrders.waitingSince', 'Waiting since')} {Math.max(0, Math.ceil((Date.now() - new Date(workOrder.waitingSince).getTime()) / (1000 * 60 * 60 * 24)))} {i18t('common.days', 'days')}
                                         </p>
                                     )}
                                     {canEdit && !isFinished && (
                                         <div className="flex gap-2 pt-1">
-                                            <button onClick={openWaitReasonEdit} className="text-xs text-n-accent hover:text-n-accent-light underline transition-colors duration-200 ease-maritime">Edit</button>
+                                            <button onClick={openWaitReasonEdit} className="text-xs text-n-accent hover:text-n-accent-light underline transition-colors duration-200 ease-maritime">{i18t('common.edit')}</button>
                                             <button
                                                 onClick={() => { setWaitReasonCode(''); setWaitReasonNote(''); handleSaveWaitReason(); }}
                                                 className="text-xs text-n-crit hover:text-n-crit/80 underline transition-colors duration-200 ease-maritime"
-                                            >Clear</button>
+                                            >{i18t('common.clear')}</button>
                                         </div>
                                     )}
                                 </div>
@@ -610,7 +612,7 @@ export default function WorkOrderDetail() {
                                 <div>
                                     {canEdit && (
                                         <button onClick={openWaitReasonEdit} className="btn-secondary btn-sm w-full">
-                                            Set Waiting Reason
+                                            {i18t('workOrders.setWaitingReason', 'Set Waiting Reason')}
                                         </button>
                                     )}
                                     {!canEdit && (

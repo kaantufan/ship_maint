@@ -1,0 +1,1524 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neryth CMMS — Rekabet Analizi Raporu (Nisan 2026)</title>
+<style>
+:root {
+  --bg-primary: #0f1117;
+  --bg-secondary: #1a1d2e;
+  --bg-card: #1e2235;
+  --bg-table-header: #252a40;
+  --bg-table-row: #1a1d2e;
+  --bg-table-row-alt: #15182a;
+  --bg-neryth: #0d2847;
+  --text-primary: #e8eaed;
+  --text-secondary: #9aa0b4;
+  --text-muted: #6b7280;
+  --accent-cyan: #00d4ff;
+  --accent-green: #22c55e;
+  --accent-red: #ef4444;
+  --accent-yellow: #f59e0b;
+  --accent-orange: #f97316;
+  --accent-purple: #a855f7;
+  --border: #2a2f45;
+  --neryth-highlight: #1e3a5f;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  line-height: 1.6;
+  scroll-behavior: smooth;
+}
+
+/* Navigation */
+nav {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: rgba(15, 17, 23, 0.95);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border);
+  padding: 12px 0;
+}
+nav .nav-inner {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 0 24px;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+nav a {
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-size: 13px;
+  padding: 6px 14px;
+  border-radius: 20px;
+  white-space: nowrap;
+  transition: all 0.2s;
+  border: 1px solid transparent;
+}
+nav a:hover {
+  color: var(--accent-cyan);
+  background: rgba(0, 212, 255, 0.08);
+  border-color: rgba(0, 212, 255, 0.2);
+}
+
+/* Container */
+.container {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+/* Header */
+header {
+  text-align: center;
+  padding: 60px 24px 40px;
+  background: linear-gradient(180deg, #0d1525 0%, var(--bg-primary) 100%);
+}
+header h1 {
+  font-size: 2.4rem;
+  font-weight: 700;
+  background: linear-gradient(135deg, var(--accent-cyan), #7dd3fc);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  margin-bottom: 8px;
+}
+header .subtitle {
+  font-size: 1.1rem;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+header .date {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+header .warning-banner {
+  display: inline-block;
+  margin-top: 24px;
+  padding: 12px 28px;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: 8px;
+  color: var(--accent-red);
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+/* Section */
+section {
+  padding: 48px 0;
+  border-top: 1px solid var(--border);
+}
+section h2 {
+  font-size: 1.6rem;
+  font-weight: 700;
+  margin-bottom: 24px;
+  color: var(--accent-cyan);
+}
+section h3 {
+  font-size: 1.15rem;
+  font-weight: 600;
+  margin: 24px 0 12px;
+  color: var(--text-primary);
+}
+
+/* Cards */
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 16px;
+  margin: 20px 0;
+}
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 20px;
+  transition: border-color 0.2s;
+}
+.card:hover { border-color: var(--accent-cyan); }
+.card .card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.card .card-title {
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.card .card-badge {
+  font-size: 0.7rem;
+  padding: 3px 10px;
+  border-radius: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.badge-tr { background: rgba(239, 68, 68, 0.15); color: #f87171; }
+.badge-global { background: rgba(0, 212, 255, 0.15); color: var(--accent-cyan); }
+.card .card-meta {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+}
+.card .card-desc {
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* Stat boxes */
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+  margin: 24px 0;
+}
+.stat-box {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px;
+  text-align: center;
+}
+.stat-box .stat-value {
+  font-size: 2rem;
+  font-weight: 700;
+}
+.stat-box .stat-label {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+.val-green { color: var(--accent-green); }
+.val-red { color: var(--accent-red); }
+.val-yellow { color: var(--accent-yellow); }
+.val-cyan { color: var(--accent-cyan); }
+
+/* Tables */
+.table-wrapper {
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  margin: 20px 0;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  min-width: 900px;
+}
+thead th {
+  background: var(--bg-table-header);
+  color: var(--text-primary);
+  font-weight: 600;
+  padding: 12px 10px;
+  text-align: center;
+  border-bottom: 2px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  white-space: nowrap;
+}
+thead th:first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  z-index: 11;
+  background: var(--bg-table-header);
+  min-width: 220px;
+}
+thead th.neryth-col {
+  background: var(--neryth-highlight);
+  color: var(--accent-cyan);
+  border-left: 2px solid var(--accent-cyan);
+  border-right: 2px solid var(--accent-cyan);
+}
+tbody tr { border-bottom: 1px solid var(--border); }
+tbody tr:nth-child(even) { background: var(--bg-table-row-alt); }
+tbody tr:nth-child(odd) { background: var(--bg-table-row); }
+tbody tr:hover { background: rgba(0, 212, 255, 0.04); }
+tbody td {
+  padding: 10px;
+  text-align: center;
+  vertical-align: middle;
+}
+tbody td:first-child {
+  text-align: left;
+  font-weight: 500;
+  position: sticky;
+  left: 0;
+  background: inherit;
+  z-index: 5;
+  min-width: 220px;
+}
+tbody td.neryth-col {
+  background: rgba(13, 40, 71, 0.5) !important;
+  border-left: 2px solid rgba(0, 212, 255, 0.3);
+  border-right: 2px solid rgba(0, 212, 255, 0.3);
+  font-weight: 600;
+}
+.cat-row td {
+  background: var(--bg-table-header) !important;
+  font-weight: 700;
+  color: var(--accent-cyan);
+  font-size: 0.85rem;
+  padding: 8px 10px;
+  letter-spacing: 0.5px;
+}
+
+/* Status indicators */
+.s-full { color: var(--accent-green); }
+.s-partial { color: var(--accent-yellow); }
+.s-none { color: var(--accent-red); }
+.s-unknown { color: var(--text-muted); }
+
+/* Gap cards */
+.gap-card {
+  background: var(--bg-card);
+  border-radius: 12px;
+  padding: 24px;
+  margin: 16px 0;
+  border-left: 4px solid var(--accent-red);
+}
+.gap-card.severity-critical { border-left-color: var(--accent-red); }
+.gap-card.severity-high { border-left-color: var(--accent-orange); }
+.gap-card.severity-medium { border-left-color: var(--accent-yellow); }
+.gap-card .gap-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.gap-card .gap-title {
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.gap-card .severity-tag {
+  font-size: 0.7rem;
+  padding: 3px 12px;
+  border-radius: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.sev-critical { background: rgba(239, 68, 68, 0.2); color: var(--accent-red); }
+.sev-high { background: rgba(249, 115, 22, 0.2); color: var(--accent-orange); }
+.sev-medium { background: rgba(245, 158, 11, 0.2); color: var(--accent-yellow); }
+.gap-card p {
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+  margin: 8px 0;
+  line-height: 1.6;
+}
+.gap-card .competitors {
+  font-size: 0.82rem;
+  color: var(--accent-cyan);
+  margin-top: 8px;
+}
+
+/* Strength cards */
+.strength-card {
+  background: var(--bg-card);
+  border-radius: 12px;
+  padding: 20px;
+  border-left: 4px solid var(--accent-green);
+  margin: 12px 0;
+}
+.strength-card .str-title {
+  font-weight: 600;
+  color: var(--accent-green);
+  margin-bottom: 6px;
+}
+.strength-card p {
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+/* Score table */
+.score-table td { font-variant-numeric: tabular-nums; }
+.score-high { color: var(--accent-green); font-weight: 700; }
+.score-mid { color: var(--accent-yellow); font-weight: 600; }
+.score-low { color: var(--accent-red); font-weight: 600; }
+
+/* Recommendation */
+.rec-item {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  padding: 16px;
+  background: var(--bg-card);
+  border-radius: 10px;
+  margin: 10px 0;
+  border: 1px solid var(--border);
+}
+.rec-item .rec-priority {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+.p0 { background: rgba(239, 68, 68, 0.2); color: var(--accent-red); }
+.p1 { background: rgba(249, 115, 22, 0.2); color: var(--accent-orange); }
+.p2 { background: rgba(245, 158, 11, 0.2); color: var(--accent-yellow); }
+.p3 { background: rgba(0, 212, 255, 0.2); color: var(--accent-cyan); }
+.rec-item .rec-content .rec-title { font-weight: 600; margin-bottom: 4px; }
+.rec-item .rec-content .rec-desc { font-size: 0.85rem; color: var(--text-secondary); }
+
+/* Conclusion */
+.conclusion-box {
+  background: linear-gradient(135deg, rgba(0, 212, 255, 0.08), rgba(168, 85, 247, 0.08));
+  border: 1px solid rgba(0, 212, 255, 0.2);
+  border-radius: 12px;
+  padding: 32px;
+  margin: 24px 0;
+}
+.conclusion-box p {
+  font-size: 0.95rem;
+  color: var(--text-secondary);
+  margin: 10px 0;
+  line-height: 1.7;
+}
+
+@media print {
+  nav { display: none; }
+  body { background: #fff; color: #111; }
+  .card, .gap-card, .strength-card, .stat-box, .conclusion-box { border: 1px solid #ccc; background: #fafafa; }
+  table { font-size: 10px; }
+}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="nav-inner">
+    <a href="#ozet">Ozet</a>
+    <a href="#rakipler">Rakipler</a>
+    <a href="#karsilastirma">Feature Tablosu</a>
+    <a href="#zayifliklar">Zayifliklar</a>
+    <a href="#gucler">Gucler</a>
+    <a href="#puanlama">Puanlama</a>
+    <a href="#oneriler">Oneriler</a>
+    <a href="#sonuc">Sonuc</a>
+  </div>
+</nav>
+
+<header>
+  <h1>Neryth CMMS — Rekabet Analizi Raporu</h1>
+  <div class="subtitle">Turkiye Top 5 & Global Top 3 Rakip Karsilastirmasi</div>
+  <div class="date">Nisan 2026 | Gizli — Ic Kullanim Icin</div>
+  <div class="warning-banner">SERT VE GERCEKCI DEGERLENDIRME — Pazara cikmadan once bilmen gerekenler</div>
+</header>
+
+<div class="container">
+
+<!-- SECTION 1: EXECUTIVE SUMMARY -->
+<section id="ozet">
+  <h2>1. Yonetici Ozeti</h2>
+  
+  <div class="stat-row">
+    <div class="stat-box">
+      <div class="stat-value val-cyan">8</div>
+      <div class="stat-label">Toplam Rakip Analizi</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-value val-green">13</div>
+      <div class="stat-label">Neryth'in Unique Avantajlari</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-value val-red">8</div>
+      <div class="stat-label">Kritik Eksiklik</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-value val-yellow">7.9/10</div>
+      <div class="stat-label">Genel Rekabet Puani</div>
+    </div>
+  </div>
+
+  <div class="conclusion-box">
+    <p><strong>Durum:</strong> Neryth, AI ve sektorel ozellestirme acisindan TUM rakiplerinin onunde. Hicbir rakipte tesis bazli sektor atama, RAG tabanli chatbot veya AI teknisyen eslestirme yok. Ancak <strong>TEMEL CMMS beklentilerinde kritik bosluklar</strong> var: native mobil uygulama, QR/barkod tarama, tam offline mod ve ERP entegrasyonu.</p>
+    <p><strong>Sert gercek:</strong> Bir musteri demo'da AI chatbot'a "Vay be!" diyecek. Sonra "Native app'iniz var mi?" diye soracak. "Hayir, PWA" dediginizde, masadan kalkmaya baslayacak. Cunku UpKeep, Fiix, BEAM'in hepsinde native app var. Cunku teknisyen sahada App Store'dan indirmek istiyor, URL yazmak degil.</p>
+    <p><strong>Strateji:</strong> Denizcilik PMS segmentini hedefle — orada hicbir genel CMMS rakip olamaz. Fakat bunu yaparken temel CMMS ozelliklerini de tamamlamalisin yoksa "Harika ozellikler ama temeli eksik" algisi olusur.</p>
+  </div>
+</section>
+
+<!-- SECTION 2: COMPETITOR PROFILES -->
+<section id="rakipler">
+  <h2>2. Rakip Profilleri</h2>
+  
+  <h3>Turkiye Rakipleri</h3>
+  <div class="card-grid">
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">Bimser BEAM</span>
+        <span class="card-badge badge-tr">TR</span>
+      </div>
+      <div class="card-meta">1998 | Istanbul | 1,800+ musteri | Cloud + On-Prem</div>
+      <div class="card-desc">Turkiye'nin en buyuk yerel CMMS saglayicisi. IoT + AI entegrasyonu, 200+ hazir rapor, dijital ikiz destegi. Uretim, enerji, saglik, gida sektorlerinde guclu. ERP/MES/SCADA entegrasyonlari mevcut. Fiyatlama: Kurumsal (ozel teklif).</div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">Lena Software (Lena Maint)</span>
+        <span class="card-badge badge-tr">TR</span>
+      </div>
+      <div class="card-meta">Istanbul | Petrol & Gaz Lideri | $30-50/kullanici/ay</div>
+      <div class="card-desc">Shell'in Turkiye'deki 1000+ istasyonunda kullaniliyor. Petrol & gaz sektorunde pazar lideri. SAP entegrasyonu mevcut. Rekabetci fiyatlama ile ozellikle enerji sektorunde guclu konum. 15+ yillik pazar deneyimi.</div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">Repairist</span>
+        <span class="card-badge badge-tr">TR</span>
+      </div>
+      <div class="card-meta">Turkish Startup | Mobil-Odakli | Buyuyen</div>
+      <div class="card-desc">Mobil-first yaklasimla gelistirilen Turk CMMS cozumu. Native iOS/Android uygulamalar ile saha performansinda %30 iyilestirme iddiasi. QR kod destegi, agac yapili varlik yonetimi. APM evrim yol haritasi.</div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">Bakim724</span>
+        <span class="card-badge badge-tr">TR</span>
+      </div>
+      <div class="card-meta">Turkish | Sinursiz Makine | 7/24 Destek</div>
+      <div class="card-desc">Tum paketlerde sinursiz makine kaydi. AI destekli prediktif bakim, QR kod, mobil uyumluluk. 30 gunluk ucretsiz deneme. Turkce-oncelikli arayuz. Uygun fiyat segmentinde konumlaniyor.</div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">IFS Ultimo</span>
+        <span class="card-badge badge-tr">TR</span>
+      </div>
+      <div class="card-meta">Isvec | Gartner #1 EAM | TR'de 25,000+ kullanici</div>
+      <div class="card-desc">Gartner EAM Pazar Payi #1 (2023, ust uste 3. yil, %20.3 pay). Turkiye'de 2004'ten beri faaliyet, 750+ sirket, 25,000+ kullanici. Azure Cloud, EHS entegrasyonu, LOTO, is izinleri. 400+ saglik kurulusu. Kurumsal fiyatlama.</div>
+    </div>
+  </div>
+
+  <h3>Global Rakipler</h3>
+  <div class="card-grid">
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">Fiix (Rockwell Automation)</span>
+        <span class="card-badge badge-global">GLOBAL</span>
+      </div>
+      <div class="card-meta">$45-75/kullanici/ay | 8 dil | AI-Powered</div>
+      <div class="card-desc">Rockwell Automation bunyesinde kurumsal CMMS lideri. GenAI ile receteli is emri olusturma (2025). Asset Risk Predictor ile PLC'lerden gercek zamanli veri. Native iOS/Android, tam offline mod. Enterprise planda API erisimi (1000 cagri/gun).</div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">UpKeep</span>
+        <span class="card-badge badge-global">GLOBAL</span>
+      </div>
+      <div class="card-meta">$20-75/kullanici/ay | #1 Mobil CMMS 2026</div>
+      <div class="card-desc">2026'da #1 CMMS secilen platform. Mobil-first tasarim, native iOS/Android, tam offline calisma. QR kod ile envanter yonetimi. 4,000+ aktif kullanici. Hizli kurulum, dusuk ogrenme egrisi. Ancak AI ve sektorel ozellikler zayif.</div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">Limble CMMS</span>
+        <span class="card-badge badge-global">GLOBAL</span>
+      </div>
+      <div class="card-meta">22 dil | 21 CFR Part 11 | Kullanici Dostu</div>
+      <div class="card-desc">22 dil destegi ile en genis i18n kapsami. FDA uyumlu (21 CFR Part 11). AI PM Builder ile bakim plani olusturma. Workforce Planning, coklu para birimi. Esnek lisanslama (yillik baglanma yok). Kolay kullanim ile hizli buyume.</div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 3: FEATURE COMPARISON TABLE -->
+<section id="karsilastirma">
+  <h2>3. Detayli Feature Karsilastirma Tablosu</h2>
+  <p style="color:var(--text-muted);margin-bottom:16px;font-size:0.85rem;">
+    <span class="s-full">&#10003; Tam</span> &nbsp;|&nbsp;
+    <span class="s-partial">&#9888; Kismi</span> &nbsp;|&nbsp;
+    <span class="s-none">&#10007; Yok</span> &nbsp;|&nbsp;
+    <span class="s-unknown">? Bilinmiyor</span>
+    &nbsp;&nbsp;— Neryth sutunu mavi ile vurgulandi
+  </p>
+
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>Ozellik</th>
+          <th class="neryth-col">NERYTH</th>
+          <th>BEAM</th>
+          <th>Lena</th>
+          <th>Repairist</th>
+          <th>Bakim724</th>
+          <th>IFS</th>
+          <th>Fiix</th>
+          <th>UpKeep</th>
+          <th>Limble</th>
+        </tr>
+      </thead>
+      <tbody>
+        <!-- A) Work Order -->
+        <tr class="cat-row"><td colspan="10">A) IS EMRI YONETIMI</td></tr>
+        <tr>
+          <td>Is emri olusturma/atama/takip</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+        </tr>
+        <tr>
+          <td>Onay is akislari</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+        </tr>
+        <tr>
+          <td>Maliyet takibi (iscilik/parca)</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+        </tr>
+        <tr>
+          <td>Bekleme neden kodlari</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Gercek zamanli yorumlar (WS)</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+
+        <!-- B) PM -->
+        <tr class="cat-row"><td colspan="10">B) KORUYUCU BAKIM</td></tr>
+        <tr>
+          <td>PM zamanlama (tarih bazli)</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+        </tr>
+        <tr>
+          <td>Calisma saati bazli tetikleme</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+        </tr>
+        <tr>
+          <td>Otomatik is emri olusturma</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+        </tr>
+        <tr>
+          <td>PM takvim gorunumu</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+        </tr>
+
+        <!-- C) Asset Management -->
+        <tr class="cat-row"><td colspan="10">C) VARLIK YONETIMI</td></tr>
+        <tr>
+          <td>Hiyerarsik varlik yapisi</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+        </tr>
+        <tr>
+          <td>QR/Barkod tarama</td>
+          <td class="neryth-col s-none" style="font-weight:800;">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+        </tr>
+        <tr>
+          <td>Amortisman takibi</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Varlik yasam dongusu</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+        </tr>
+
+        <!-- D) Inventory -->
+        <tr class="cat-row"><td colspan="10">D) ENVANTER & YEDEK PARCA</td></tr>
+        <tr>
+          <td>Stok takibi</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+        </tr>
+        <tr>
+          <td>Min/Max stok uyarilari</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+        </tr>
+        <tr>
+          <td>BOM (Malzeme Listesi)</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Satin alma siparis yonetimi</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+        </tr>
+
+        <!-- E) Mobile -->
+        <tr class="cat-row"><td colspan="10">E) MOBIL & OFFLINE</td></tr>
+        <tr>
+          <td>Native mobil uygulama (iOS/Android)</td>
+          <td class="neryth-col s-none" style="font-weight:800;">&#10007; PWA</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-none">Resp.</td>
+        </tr>
+        <tr>
+          <td>Tam offline calisma</td>
+          <td class="neryth-col s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Fotograf cekimi/yukleme</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+        </tr>
+        <tr>
+          <td>Push bildirimler</td>
+          <td class="neryth-col s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+        </tr>
+
+        <!-- F) AI -->
+        <tr class="cat-row"><td colspan="10">F) AI & AKILLI OZELLIKLER</td></tr>
+        <tr>
+          <td>Prediktif bakim (AI)</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>RAG tabanli chatbot</td>
+          <td class="neryth-col s-full" style="color:#22c55e;font-weight:800;">&#10003; UNIQUE</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Manuel/dokuman asistani</td>
+          <td class="neryth-col s-full" style="color:#22c55e;font-weight:800;">&#10003; UNIQUE</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>GenAI receteli is emri</td>
+          <td class="neryth-col s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+        </tr>
+        <tr>
+          <td>Ariza olasilik tahmini</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>AI teknisyen eslestirme</td>
+          <td class="neryth-col s-full" style="color:#22c55e;font-weight:800;">&#10003; UNIQUE</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Maliyet tahmini (AI)</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+
+        <!-- G) Reporting -->
+        <tr class="cat-row"><td colspan="10">G) RAPORLAMA & ANALITIK</td></tr>
+        <tr>
+          <td>Hazir rapor sayisi</td>
+          <td class="neryth-col s-partial" style="color:var(--accent-yellow);">5 tur</td>
+          <td class="s-full" style="color:var(--accent-green);">200+</td>
+          <td class="s-partial">Orta</td>
+          <td class="s-partial">Az</td>
+          <td class="s-partial">Az</td>
+          <td class="s-full">Cok</td>
+          <td class="s-full" style="color:var(--accent-green);">100+</td>
+          <td class="s-full">Iyi</td>
+          <td class="s-full">Iyi</td>
+        </tr>
+        <tr>
+          <td>Ozel dashboard</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+        </tr>
+        <tr>
+          <td>Export (PDF/CSV/XLSX)</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+        </tr>
+
+        <!-- H) SLA & Compliance -->
+        <tr class="cat-row"><td colspan="10">H) SLA & UYUMLULUK</td></tr>
+        <tr>
+          <td>SLA yonetimi (yanit/cozum suresi)</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Eskalasyon seviyeleri</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Sertifika yonetimi</td>
+          <td class="neryth-col s-full" style="color:#22c55e;font-weight:800;">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Survey/Denetim yonetimi</td>
+          <td class="neryth-col s-full" style="color:#22c55e;font-weight:800;">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Uyumluluk cerceceleri (ISM/SOLAS)</td>
+          <td class="neryth-col s-full" style="color:#22c55e;font-weight:800;">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Denetim izi (Audit trail)</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+        </tr>
+
+        <!-- I) Enterprise -->
+        <tr class="cat-row"><td colspan="10">I) COKLU KIRACI & KURUMSAL</td></tr>
+        <tr>
+          <td>Multi-tenant mimari</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+        </tr>
+        <tr>
+          <td>Tesis bazli sektor atama</td>
+          <td class="neryth-col s-full" style="color:#22c55e;font-weight:800;">&#10003; UNIQUE</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>White-label (beyaz etiket)</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>RBAC (rol bazli erisim)</td>
+          <td class="neryth-col s-full">&#10003; 6 rol</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+        </tr>
+        <tr>
+          <td>API & Webhook</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">Ent.</td>
+          <td class="s-full">Biz+</td>
+          <td class="s-partial">&#9888;</td>
+        </tr>
+        <tr>
+          <td>Coklu dil destegi (i18n)</td>
+          <td class="neryth-col s-full">11 dil</td>
+          <td class="s-partial">2-3</td>
+          <td class="s-partial">2</td>
+          <td class="s-partial">2</td>
+          <td class="s-none">1</td>
+          <td class="s-full">Cok</td>
+          <td class="s-partial">8</td>
+          <td class="s-none">1-2</td>
+          <td class="s-full">22</td>
+        </tr>
+
+        <!-- J) Notifications -->
+        <tr class="cat-row"><td colspan="10">J) BILDIRIMLER</td></tr>
+        <tr>
+          <td>WhatsApp entegrasyonu</td>
+          <td class="neryth-col s-full" style="color:#22c55e;font-weight:800;">&#10003; UNIQUE</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Bildirim tercihleri (kanal/tur)</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+        </tr>
+
+        <!-- K) Sector -->
+        <tr class="cat-row"><td colspan="10">K) SEKTOREL OZELLIKLER</td></tr>
+        <tr>
+          <td>Denizcilik PMS (ISM/SOLAS/MARPOL)</td>
+          <td class="neryth-col s-full" style="color:#22c55e;font-weight:800;">&#10003; UNIQUE</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Klas kurulusu takibi (DNV, LR vb.)</td>
+          <td class="neryth-col s-full" style="color:#22c55e;font-weight:800;">&#10003; UNIQUE</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>15 sektor destegi</td>
+          <td class="neryth-col s-full" style="color:#22c55e;font-weight:800;">&#10003; UNIQUE</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Filo yonetimi</td>
+          <td class="neryth-col s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+
+        <!-- L) Missing -->
+        <tr class="cat-row"><td colspan="10">L) NERYTH'TE EKSIK — RAKIPLERDE VAR</td></tr>
+        <tr>
+          <td>Native mobil uygulama</td>
+          <td class="neryth-col s-none" style="font-weight:800;color:var(--accent-red);">&#10007; EKSIK</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-none">Resp.</td>
+        </tr>
+        <tr>
+          <td>QR/Barkod tarama</td>
+          <td class="neryth-col s-none" style="font-weight:800;color:var(--accent-red);">&#10007; EKSIK</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+        </tr>
+        <tr>
+          <td>IoT/Sensor donanim entegrasyonu</td>
+          <td class="neryth-col s-none" style="font-weight:800;color:var(--accent-red);">&#10007; Manuel</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>ERP entegrasyonu (SAP/Oracle)</td>
+          <td class="neryth-col s-none" style="font-weight:800;color:var(--accent-red);">&#10007; EKSIK</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-partial">&#9888;</td>
+        </tr>
+        <tr>
+          <td>Guvenlik/Olay yonetimi (EHS)</td>
+          <td class="neryth-col s-none" style="font-weight:800;color:var(--accent-red);">&#10007; EKSIK</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-full">&#10003;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+        <tr>
+          <td>Enerji yonetimi</td>
+          <td class="neryth-col s-none" style="font-weight:800;color:var(--accent-orange);">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-partial">&#9888;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+          <td class="s-none">&#10007;</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- SECTION 4: CRITICAL GAPS -->
+<section id="zayifliklar">
+  <h2>4. Kritik Zayifliklar Analizi — Rakiplerden Geride Oldugun Yerler</h2>
+  <p style="color:var(--accent-red);margin-bottom:24px;font-size:0.9rem;">Asagidaki her madde, bir musterinin seni degil rakibini secmesine neden olabilecek eksiklikler.</p>
+
+  <div class="gap-card severity-critical">
+    <div class="gap-header">
+      <span class="gap-title">1. Native Mobil Uygulama YOK</span>
+      <span class="severity-tag sev-critical">KRITIK</span>
+    </div>
+    <p>Neryth sadece PWA (Progressive Web App) sunuyor. Bir teknisyen sahaya ciktiginda App Store'a girip "CMMS" yazdiginda seni bulamaz. UpKeep'in 2026'da #1 CMMS secilmesinin ana nedeni mobil deneyimi. BEAM, Fiix, Repairist, Lena — hepsinde native iOS/Android app var.</p>
+    <p><strong>Neden kritik:</strong> Kurumsal IT departmanlari MDM (Mobile Device Management) ile native app dagitir. PWA bu surecelere uymaz. Saha teknisyenleri icin native app "olmazsa olmaz" beklentisi.</p>
+    <div class="competitors">Onen gecen rakipler: UpKeep, Fiix, BEAM, Repairist, IFS, Lena</div>
+  </div>
+
+  <div class="gap-card severity-critical">
+    <div class="gap-header">
+      <span class="gap-title">2. QR/Barkod Tarama YOK</span>
+      <span class="severity-tag sev-critical">KRITIK</span>
+    </div>
+    <p>Teknisyen ekipman basina geliyor, telefonu cikariyor, QR kodu okutuyor — aninda varlik bilgisi, gecmis bakimlar, is emri acma ekrani. Bu is akisi CMMS dunyasinin standardi haline geldi. Fiix'te QR okutunca parent asset'e kadar hiyerarsiyi goruyor. Limble'da QR okutup aninda talep formu aciyor.</p>
+    <p><strong>Neden kritik:</strong> Saha verimliligi %30+ artiyor. Demo'larda "QR tarama var mi?" sorusu ilk 5 dakikada geliyor. Yoksa rakip seciliyor.</p>
+    <div class="competitors">Onen gecen rakipler: Fiix, UpKeep, Limble, Repairist, Bakim724</div>
+  </div>
+
+  <div class="gap-card severity-high">
+    <div class="gap-header">
+      <span class="gap-title">3. Tam Offline Mod YOK</span>
+      <span class="severity-tag sev-high">YUKSEK</span>
+    </div>
+    <p>Gemi icinde, fabrika katinda, enerji santralinde, maden ocaginda internet yok. OfflineBanner bilesenin var ama gercek offline-first mimari yok. UpKeep ve Fiix tam offline calisiyor — is emri aciyor, tamamliyor, fotograf cekiyor — sonra senkronize ediyor.</p>
+    <p><strong>Neden kritik:</strong> Denizcilik sektorunu hedefliyorsun ama gemide internet yok! Bu ironik bir durum. Maritime CMMS diyorsan offline ZORUNLU.</p>
+    <div class="competitors">Onen gecen rakipler: UpKeep, Fiix</div>
+  </div>
+
+  <div class="gap-card severity-high">
+    <div class="gap-header">
+      <span class="gap-title">4. ERP Entegrasyonu YOK</span>
+      <span class="severity-tag sev-high">YUKSEK</span>
+    </div>
+    <p>API ve Webhook altyapin var ama SAP, Oracle, Microsoft Dynamics gibi ERP'lerle hazir entegrasyon yok. BEAM tum buyuk ERP'lerle, Lena SAP ile, IFS dogal olarak IFS ERP ile, Fiix Rockwell ekosistemiyle entegre.</p>
+    <p><strong>Neden kritik:</strong> Kurumsal musteriler (100+ calisanli sirketler) CMMS'i ERP'ye baglamadan almaz. Satin alma, muhasebe, envanter akisi ERP ile senkron olmali.</p>
+    <div class="competitors">Onen gecen rakipler: BEAM, Lena, IFS, Fiix</div>
+  </div>
+
+  <div class="gap-card severity-high">
+    <div class="gap-header">
+      <span class="gap-title">5. Hazir Rapor Sayisi Cok Az (5 tur vs 200+)</span>
+      <span class="severity-tag sev-high">YUKSEK</span>
+    </div>
+    <p>5 rapor turu sunuyorsun: WO_SUMMARY, MAINTENANCE_COST, INVENTORY_STATUS, SLA_PERFORMANCE, EQUIPMENT_HEALTH. BEAM 200+ rapor ve 7,200 grafik analiz sunuyor. Fiix 100+ oncelikli rapor sunuyor. Bu fark 40x.</p>
+    <p><strong>Neden kritik:</strong> Yoneticiler, CMMS'ten veri cikaramiyorsa o CMMS'in degerini sorgular. "Teknisyen performans raporu?", "Arizalarin kok neden dagilimi?", "Bakm maliyeti trend analizi?" — bunlara "yakin zamanda" diyemezsin.</p>
+    <div class="competitors">Onen gecen rakipler: BEAM (200+), Fiix (100+), IFS, Limble, UpKeep</div>
+  </div>
+
+  <div class="gap-card severity-medium">
+    <div class="gap-header">
+      <span class="gap-title">6. IoT/Sensor Donanim Entegrasyonu YOK</span>
+      <span class="severity-tag sev-medium">ORTA-YUKSEK</span>
+    </div>
+    <p>Sensor veri modelin var ama tum veriler manuel giriliyor. BEAM IoT + SCADA + MQTT, Fiix PLC titresim/sicaklik/basinc, IFS condition monitoring sunuyor. Industry 4.0 ve dijital donusum projelerinde bu ozellik soruluyor.</p>
+    <p><strong>Not:</strong> Proje tasarimi geregi "software-only" karar verilmisti. Ancak en azindan MQTT broker ve basit REST API ile sensor veri alimi olmali.</p>
+    <div class="competitors">Onen gecen rakipler: BEAM, IFS, Fiix</div>
+  </div>
+
+  <div class="gap-card severity-medium">
+    <div class="gap-header">
+      <span class="gap-title">7. Guvenlik/Olay Yonetimi (EHS) YOK</span>
+      <span class="severity-tag sev-medium">ORTA</span>
+    </div>
+    <p>Is guvenligi olaylari, yaralanma raporlari, LOTO (Kilitle-Etiketle), is izinleri takip edilemiyor. IFS burada lider — EHS modulu tam entegre. Uretim ve enerji sektorunde zorunlu regulator gereksinim.</p>
+    <div class="competitors">Onen gecen rakipler: IFS (tam EHS), BEAM (temel)</div>
+  </div>
+
+  <div class="gap-card severity-medium">
+    <div class="gap-header">
+      <span class="gap-title">8. GenAI Receteli Is Emirleri YOK</span>
+      <span class="severity-tag sev-medium">ORTA</span>
+    </div>
+    <p>Fiix, 2025'te GenAI ile ariza verilerinden otomatik detayli is emri olusturma ozelligini cikardi. Senin RAG chatbot'un var ama chatbot'tan is emri olusturma otomasyonu yok. Bu, AI'in "gosteris" degil "uretkenlik" araci olmasini saglayan ozellik.</p>
+    <div class="competitors">Onen gecen rakipler: Fiix (GenAI WO), Limble (AI PM Builder)</div>
+  </div>
+</section>
+
+<!-- SECTION 5: STRENGTHS -->
+<section id="gucler">
+  <h2>5. Guc Analizi — Neryth'in Unique Avantajlari</h2>
+  <p style="color:var(--accent-green);margin-bottom:24px;font-size:0.9rem;">Asagidaki ozellikler HICBIR rakipte yok. Bu senin "moat"un (hendek).</p>
+
+  <div class="card-grid">
+    <div class="strength-card">
+      <div class="str-title">1. Tesis Bazli Sektor Atama (15 Sektor)</div>
+      <p>Tek sirket altinda denizcilik tesisi + uretim fabrikasi + enerji santrali olabilir. Her tesis kendi sektor ozelliklerini aliyor. HICBIR rakipte yok — hepsi sirket seviyesinde tek sektor.</p>
+    </div>
+    <div class="strength-card">
+      <div class="str-title">2. RAG Tabanli 3 AI Chatbot</div>
+      <p>Help Assistant, Manual Chatbot, Maintenance Assistant — pgvector + Ollama ile. Teknik dokumanlari yutup sorulara kaynak gostererek cevap veriyor. Hicbir CMMS'te yok.</p>
+    </div>
+    <div class="strength-card">
+      <div class="str-title">3. AI Teknisyen Eslestirme</div>
+      <p>Is emrine en uygun teknisyeni yuk, beceri ve konum bazli eslestiriyor. Hicbir rakipte yok.</p>
+    </div>
+    <div class="strength-card">
+      <div class="str-title">4. PLC Gerektirmeyen Prediktif AI</div>
+      <p>Weibull analizi, MTBF hesaplama, trend analizi, anomali tespiti — hepsi yazilim bazli, PLC/sensor baglantisi gerektirmeden. Fiix'in prediktif AI'i pahali PLC'lere bagimli.</p>
+    </div>
+    <div class="strength-card">
+      <div class="str-title">5. Denizcilik PMS Tami Tamina</div>
+      <p>ISM, SOLAS, MARPOL, MLC uyumluluk cerceveleri. 12 klas kurulusu (DNV, LR, BV, ABS...). 16 survey tipi. Hicbir genel CMMS bunlari sunmuyor.</p>
+    </div>
+    <div class="strength-card">
+      <div class="str-title">6. WhatsApp Bildirim Entegrasyonu</div>
+      <p>Ozellikle TR ve MENA pazarinda WhatsApp is iletisiminde dominant. Hicbir rakipte yok.</p>
+    </div>
+    <div class="strength-card">
+      <div class="str-title">7. White-Label + Ozel Terminoloji</div>
+      <p>Logo, renk, favicon, subdomain, custom domain + sektor bazli terminoloji ozellestirmesi. Enterprise musteriler icin kritik.</p>
+    </div>
+    <div class="strength-card">
+      <div class="str-title">8. 6 Kademeli Detayli RBAC</div>
+      <p>SUPER_ADMIN > ADMIN > MANAGER > TECHNICIAN > VIEWER > REQUESTER. 10 bloklama kurali. Cogu rakip 3-4 rol sunar.</p>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 6: SCORING -->
+<section id="puanlama">
+  <h2>6. Puan Karsilastirmasi (1-10 Olcegi)</h2>
+
+  <div class="table-wrapper">
+    <table class="score-table">
+      <thead>
+        <tr>
+          <th>Kategori</th>
+          <th class="neryth-col">NERYTH</th>
+          <th>BEAM</th>
+          <th>Lena</th>
+          <th>Repairist</th>
+          <th>Bakim724</th>
+          <th>IFS</th>
+          <th>Fiix</th>
+          <th>UpKeep</th>
+          <th>Limble</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Is Emri Yonetimi</td><td class="neryth-col score-high">9</td><td class="score-high">9</td><td>7</td><td>6</td><td>6</td><td class="score-high">10</td><td class="score-high">9</td><td>8</td><td>8</td></tr>
+        <tr><td>Koruyucu Bakim</td><td class="neryth-col score-high">9</td><td class="score-high">9</td><td>7</td><td>5</td><td>6</td><td class="score-high">9</td><td class="score-high">9</td><td>8</td><td>8</td></tr>
+        <tr><td>Varlik Yonetimi</td><td class="neryth-col">8</td><td class="score-high">9</td><td>7</td><td>7</td><td>5</td><td class="score-high">10</td><td class="score-high">9</td><td>7</td><td>7</td></tr>
+        <tr><td>Envanter</td><td class="neryth-col score-high">9</td><td class="score-high">9</td><td>6</td><td class="score-low">4</td><td class="score-low">4</td><td class="score-high">9</td><td>8</td><td>7</td><td>6</td></tr>
+        <tr><td>Mobil Deneyim</td><td class="neryth-col score-low">5</td><td>8</td><td>7</td><td>8</td><td>5</td><td>8</td><td class="score-high">9</td><td class="score-high">10</td><td>6</td></tr>
+        <tr><td>AI / ML</td><td class="neryth-col score-high">9</td><td>7</td><td class="score-low">2</td><td class="score-low">1</td><td class="score-low">3</td><td>7</td><td>8</td><td class="score-low">2</td><td class="score-low">3</td></tr>
+        <tr><td>Raporlama</td><td class="neryth-col score-mid">6</td><td class="score-high">10</td><td>6</td><td class="score-low">4</td><td class="score-low">4</td><td class="score-high">9</td><td class="score-high">9</td><td>7</td><td>7</td></tr>
+        <tr><td>SLA / Uyumluluk</td><td class="neryth-col score-high">9</td><td>6</td><td class="score-low">3</td><td class="score-low">2</td><td class="score-low">2</td><td class="score-high">9</td><td>5</td><td class="score-low">3</td><td>5</td></tr>
+        <tr><td>Kurumsal Ozellikler</td><td class="neryth-col score-high">9</td><td>7</td><td>5</td><td class="score-low">3</td><td class="score-low">3</td><td class="score-high">9</td><td>8</td><td>7</td><td>7</td></tr>
+        <tr><td>Sektorel Derinlik</td><td class="neryth-col score-high">10</td><td>5</td><td>6</td><td class="score-low">3</td><td class="score-low">3</td><td>7</td><td class="score-low">4</td><td class="score-low">2</td><td class="score-low">3</td></tr>
+        <tr><td>Entegrasyon</td><td class="neryth-col score-mid">6</td><td class="score-high">9</td><td>7</td><td class="score-low">3</td><td class="score-low">2</td><td class="score-high">10</td><td class="score-high">9</td><td>7</td><td>5</td></tr>
+        <tr><td>Coklu Dil</td><td class="neryth-col">8</td><td class="score-low">4</td><td class="score-low">4</td><td class="score-low">4</td><td class="score-low">2</td><td>8</td><td>6</td><td class="score-low">3</td><td class="score-high">10</td></tr>
+        <tr style="background:var(--bg-table-header);font-weight:700;font-size:0.9rem;">
+          <td>ORTALAMA</td>
+          <td class="neryth-col" style="color:var(--accent-cyan);font-size:1.1rem;">7.9</td>
+          <td>7.7</td>
+          <td>5.4</td>
+          <td>4.2</td>
+          <td>3.8</td>
+          <td style="color:var(--accent-green);">8.8</td>
+          <td>7.8</td>
+          <td>6.1</td>
+          <td>6.3</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="conclusion-box" style="margin-top:24px;">
+    <p><strong>Puan Yorumu:</strong> IFS Ultimo (8.8) acik ara lider — ama kurumsal fiyatlama ve buyuk sirket odagi seni dogrudan tehdit etmiyor. Fiix (7.8) ve BEAM (7.7) en yakin rakipler. Neryth (7.9) toplam puanda iyi ama <strong>Mobil (5) ve Raporlama (6) puanlari ortalamani asagi cekiyor.</strong> AI (9) ve Sektorel Derinlik (10) puanlarin ise pazardaki en yuksek degerler.</p>
+  </div>
+</section>
+
+<!-- SECTION 7: RECOMMENDATIONS -->
+<section id="oneriler">
+  <h2>7. Aksiyon Onerileri (Oncelik Sirasi)</h2>
+
+  <div class="rec-item">
+    <div class="rec-priority p0">P0</div>
+    <div class="rec-content">
+      <div class="rec-title">QR/Barkod Tarama Ekle</div>
+      <div class="rec-desc">En hizli kazanim. Frontend'te kamera erisimi + QR okuma kutuphanesi (html5-qrcode veya jsQR) ile 1-2 sprintte implement edilebilir. Varlik sayfasina QR olusturma, tarama ile varlik/is emri acma eklenebilir.</div>
+    </div>
+  </div>
+  <div class="rec-item">
+    <div class="rec-priority p0">P0</div>
+    <div class="rec-content">
+      <div class="rec-title">Offline Modu Guclendir</div>
+      <div class="rec-desc">Service Worker + IndexedDB ile offline-first mimari. Is emri olusturma, tamamlama, fotograf cekme offline calismali. Denizcilik hedefindeysen bu ZORUNLU. UpKeep'in en buyuk satis noktasi bu.</div>
+    </div>
+  </div>
+  <div class="rec-item">
+    <div class="rec-priority p1">P1</div>
+    <div class="rec-content">
+      <div class="rec-title">Rapor Cesitliligini 25+ Tura Cikar</div>
+      <div class="rec-desc">Teknisyen performansi, ariza kok neden dagilimi, MTTR/MTBF trend, PM uyum orani, maliyet trend analizi, envanter devir hizi, SLA uyum raporu gibi en az 20 yeni rapor tipi ekle.</div>
+    </div>
+  </div>
+  <div class="rec-item">
+    <div class="rec-priority p1">P1</div>
+    <div class="rec-content">
+      <div class="rec-title">ERP Entegrasyon Altyapisi (API Docs + Webhook Sablonlari)</div>
+      <div class="rec-desc">Hazir SAP connector olmasa bile, iyi dokumante edilmis REST API + Webhook sablonlari + Zapier/Make entegrasyonu ile orta olcek firmalari karsilayabilirsin. Swagger/OpenAPI dokumantasyonu SART.</div>
+    </div>
+  </div>
+  <div class="rec-item">
+    <div class="rec-priority p2">P2</div>
+    <div class="rec-content">
+      <div class="rec-title">Native Mobil Uygulama (React Native / Flutter)</div>
+      <div class="rec-desc">Orta vadeli yatirim. React Native ile mevcut React bilginle hizli gelistirme mumkun. En azindan is emri yonetimi + tarama + offline icin MVP nitelikte bir uygulama App Store/Play Store'a cikmali.</div>
+    </div>
+  </div>
+  <div class="rec-item">
+    <div class="rec-priority p2">P2</div>
+    <div class="rec-content">
+      <div class="rec-title">GenAI Is Emri Olusturma</div>
+      <div class="rec-desc">Mevcut RAG altyapin ile chatbot'tan is emri olusturma otomasyonu ekle. Kullanici chatbot'a ariza tarifliyor, AI detayli is emri taslagi olusturuyor. Fiix'in 2025 ozelligine cevap.</div>
+    </div>
+  </div>
+  <div class="rec-item">
+    <div class="rec-priority p3">P3</div>
+    <div class="rec-content">
+      <div class="rec-title">IoT Gateway (MQTT + REST Sensor API)</div>
+      <div class="rec-desc">Basit bir MQTT broker + REST endpoint ile sensor veri alimi. Mevcut SensorReading modeline bagla. Industry 4.0 musterileri icin "baglanti hazirligi" gostermek yeterli.</div>
+    </div>
+  </div>
+  <div class="rec-item">
+    <div class="rec-priority p3">P3</div>
+    <div class="rec-content">
+      <div class="rec-title">EHS / Guvenlik Olay Yonetimi Modulu</div>
+      <div class="rec-desc">Is guvenligi olaylari, yaralanma raporlari, is izinleri, LOTO. Ozellikle uretim ve enerji sektorleri icin regulator zorunluluk. IFS'in en guclu modulu — buna cevap vermek uzun vadede gerekli.</div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 8: CONCLUSION -->
+<section id="sonuc">
+  <h2>8. Sonuc</h2>
+
+  <div class="conclusion-box">
+    <p><strong>Neryth guclu bir urun.</strong> 30+ entegre modul, sofistike AI altyapisi, benzersiz sektorel esneklik. Ancak bir "harika araba" hayal et — turbolu motor, deri koltuklar, panoramik cam tavan — ama lastikleri yazlik ve disarida kar var.</p>
+    <p>AI chatbot'larin, prediktif bakim modellerin, 15 sektorlu tesis mimarisi "turbolu motor". Ama native mobil app yoklugu, QR tarama yoklugu, offline mod zayifligi — bunlar "yazlik lastik". Musteri once lastiklere bakar, sonra motora.</p>
+    <p><strong>Denizcilik PMS segmenti senin "beachhead market"in olabilir.</strong> Orada hicbir genel CMMS rakip olamaz. Ama bunu yaparken bile offline mod SART — cunku gemi icinde internet yok.</p>
+    <p><strong>IFS ile dogrudan rekabet etme</strong> — onlar Enterprise EAM, sen mid-market SaaS. <strong>UpKeep ile mobil deneyimde yarismaya calis</strong> — onlar sektorel derinlikten yoksun. <strong>BEAM ile Turkiye'de karsilasacaksin</strong> — onlarin rapor zenginligi ve ERP entegrasyonu seni zorlayacak.</p>
+    <p style="color:var(--accent-cyan);font-weight:600;font-size:1rem;margin-top:16px;">Oyun plani: Denizcilik + Holding'leri hedefle. QR + Offline'i acil ekle. Rapor sayisini 5x'le. Sonra Native App ile UpKeep'in onune gec.</p>
+  </div>
+
+  <div style="text-align:center;padding:40px 0;color:var(--text-muted);font-size:0.8rem;">
+    <p>Bu rapor Neryth CMMS ic kullanimi icindir. Nisan 2026.</p>
+    <p>Rakip verileri halka acik kaynaklar, web siteleri ve inceleme platformlarindan derlenmistir.</p>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

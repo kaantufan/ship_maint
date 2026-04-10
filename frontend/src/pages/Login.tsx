@@ -52,7 +52,8 @@ export default function Login() {
                 toast.error(t('auth.loginFailed'));
             }
         } catch (error: any) {
-            const message = error.response?.data?.error || t('auth.loginFailed');
+            const errPayload = error.response?.data?.error;
+            const message = typeof errPayload === 'string' ? errPayload : errPayload?.message || t('auth.loginFailed');
             toast.error(message);
         } finally {
             setIsLoading(false);
@@ -187,7 +188,7 @@ export default function Login() {
                                         }
                                     })}
                                     className="input"
-                                    placeholder="user@company.com or username"
+                                    placeholder={t('auth.identifierPlaceholder') || 'user@company.com or username'}
                                     autoComplete="username"
                                 />
                                 {errors.identifier && (
@@ -246,7 +247,7 @@ export default function Login() {
                         </form>
 
                         <p className="text-xs text-center text-n-muted mt-5">
-                            Contact your administrator for access
+                            {t('auth.contactAdmin') || 'Contact your administrator for access'}
                         </p>
 
                         {/* Demo credentials removed for security — use seed data only */}

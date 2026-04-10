@@ -86,7 +86,7 @@ export const auditMiddleware = (
                         },
                         req.user!.companyId,
                         clientIp
-                    ).catch(() => { /* swallow */ });
+                    ).catch((err) => logger.warn('Audit log write failed', { error: err?.message }));
                 });
             }
 

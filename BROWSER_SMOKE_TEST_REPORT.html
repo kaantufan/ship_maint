@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neryth CMMS — Browser Smoke Test Raporu</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; line-height: 1.6; }
+.container { max-width: 1200px; margin: 0 auto; padding: 2rem; }
+h1 { font-size: 2rem; color: #f8fafc; margin-bottom: 0.5rem; }
+h2 { font-size: 1.5rem; color: #7c3aed; margin: 2rem 0 1rem; border-bottom: 2px solid #7c3aed; padding-bottom: 0.5rem; }
+h3 { font-size: 1.1rem; color: #a78bfa; margin: 1.5rem 0 0.5rem; }
+.subtitle { color: #94a3b8; font-size: 0.95rem; margin-bottom: 2rem; }
+.date { color: #64748b; font-size: 0.85rem; }
+
+/* Summary cards */
+.summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin: 1.5rem 0; }
+.summary-card { background: #1e293b; border-radius: 12px; padding: 1.5rem; text-align: center; border: 1px solid #334155; }
+.summary-card .number { font-size: 2.5rem; font-weight: 700; }
+.summary-card .label { color: #94a3b8; font-size: 0.85rem; margin-top: 0.25rem; }
+.green { color: #22c55e; }
+.yellow { color: #eab308; }
+.red { color: #ef4444; }
+.blue { color: #3b82f6; }
+.purple { color: #a78bfa; }
+
+/* Table */
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; background: #1e293b; border-radius: 12px; overflow: hidden; }
+th { background: #334155; color: #e2e8f0; padding: 12px 16px; text-align: left; font-weight: 600; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; }
+td { padding: 12px 16px; border-bottom: 1px solid #334155; font-size: 0.9rem; }
+tr:last-child td { border-bottom: none; }
+tr:hover { background: #263348; }
+
+/* Status badges */
+.badge { display: inline-block; padding: 4px 12px; border-radius: 20px; font-size: 0.75rem; font-weight: 600; }
+.badge-pass { background: #052e16; color: #22c55e; border: 1px solid #166534; }
+.badge-fail { background: #450a0a; color: #ef4444; border: 1px solid #991b1b; }
+.badge-warn { background: #422006; color: #eab308; border: 1px solid #854d0e; }
+.badge-info { background: #0c1329; color: #3b82f6; border: 1px solid #1e40af; }
+.badge-na { background: #1e293b; color: #64748b; border: 1px solid #475569; }
+
+/* Issues */
+.issue-card { background: #1e293b; border-radius: 8px; padding: 1rem 1.5rem; margin: 0.75rem 0; border-left: 4px solid; }
+.issue-critical { border-left-color: #ef4444; }
+.issue-warning { border-left-color: #eab308; }
+.issue-info { border-left-color: #3b82f6; }
+.issue-card .title { font-weight: 600; margin-bottom: 0.25rem; }
+.issue-card .desc { color: #94a3b8; font-size: 0.9rem; }
+
+/* Score */
+.score-section { background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%); border: 2px solid #7c3aed; border-radius: 16px; padding: 2rem; text-align: center; margin: 2rem 0; }
+.score-big { font-size: 5rem; font-weight: 800; background: linear-gradient(135deg, #7c3aed, #a78bfa); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+.score-label { font-size: 1.2rem; color: #94a3b8; }
+
+/* Sidebar analysis */
+.sidebar-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0.5rem; margin: 1rem 0; }
+.sidebar-item { background: #1e293b; padding: 0.75rem 1rem; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
+.sidebar-item .name { font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>Neryth CMMS — Browser Smoke Test Raporu</h1>
+<p class="subtitle">Gerçek tarayıcı üzerinden yapılan UI smoke test sonuçları</p>
+<p class="date">10 Nisan 2026 | Test ortamı: localhost:5173 (Vite Dev Server) | Dil: Türkçe</p>
+
+<!-- SUMMARY -->
+<div class="summary-grid">
+  <div class="summary-card">
+    <div class="number green">15</div>
+    <div class="label">Sayfa Tam Çalışıyor</div>
+  </div>
+  <div class="summary-card">
+    <div class="number yellow">2</div>
+    <div class="label">Kısmen Çalışıyor (Bug var)</div>
+  </div>
+  <div class="summary-card">
+    <div class="number red">2</div>
+    <div class="label">Frontend Yok (404)</div>
+  </div>
+  <div class="summary-card">
+    <div class="number blue">19</div>
+    <div class="label">Toplam Test Edilen</div>
+  </div>
+</div>
+
+<!-- MAIN TABLE -->
+<h2>1. Sayfa Bazlı Test Sonuçları</h2>
+
+<table>
+<thead>
+<tr>
+  <th>#</th>
+  <th>Sayfa</th>
+  <th>URL</th>
+  <th>Sidebar'da?</th>
+  <th>Durum</th>
+  <th>Notlar</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>1</td>
+  <td><strong>Dashboard</strong></td>
+  <td>/dashboard</td>
+  <td><span class="badge badge-pass">Evet</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>4 KPI kartı, takvim, son aktiviteler, işlem merkezi, yaklaşan görevler — hepsi çalışıyor. Tesis seçici (Aegean Wind Farm ENERGY) mevcut.</td>
+</tr>
+<tr>
+  <td>2</td>
+  <td><strong>Work Orders</strong></td>
+  <td>/work-orders</td>
+  <td><span class="badge badge-pass">Evet</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>9 iş emri listeleniyor, durum badge'leri (IN_PROGRESS, PLANNED), öncelik, atama, arama ve filtreleme çalışıyor.</td>
+</tr>
+<tr>
+  <td>3</td>
+  <td><strong>Work Order Detail</strong></td>
+  <td>/work-orders/:id</td>
+  <td><span class="badge badge-na">—</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>Detay sayfası tam işlevsel — durum değiştirme, yorum, checklist, parça kullanımı, zaman kaydı bölümleri görünüyor.</td>
+</tr>
+<tr>
+  <td>4</td>
+  <td><strong>Maintenance</strong></td>
+  <td>/maintenance</td>
+  <td><span class="badge badge-pass">Evet</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>Periyodik bakım planları listeleniyor, sıklık (Every 500 Running Hours), durum badge'leri, arama çalışıyor.</td>
+</tr>
+<tr>
+  <td>5</td>
+  <td><strong>Fleet</strong></td>
+  <td>/fleet</td>
+  <td><span class="badge badge-pass">Evet</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>9 tesis, 28 sistem, 3 gecikmiş bakım uyarısı. Kritik/Uyarı/İyi filtreleri çalışıyor.</td>
+</tr>
+<tr>
+  <td>6</td>
+  <td><strong>Stations (Tesisler)</strong></td>
+  <td>/stations</td>
+  <td><span class="badge badge-pass">Evet</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>9 tesis kartı, sektör etiketleri (Maritime, Healthcare, Energy, Manufacturing), sistem/bakım sayıları, sağlık yüzdesi.</td>
+</tr>
+<tr>
+  <td>7</td>
+  <td><strong>Inventory</strong></td>
+  <td>/inventory</td>
+  <td><span class="badge badge-pass">Evet</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>4 parça listeleniyor, stok uyarı ikonu (minimum altı), parça no, birim, konum, tedarikçi. Düşük stok/eksik filtreleri var.</td>
+</tr>
+<tr>
+  <td>8</td>
+  <td><strong>Suppliers</strong></td>
+  <td>/suppliers</td>
+  <td><span class="badge badge-pass">Evet</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>Tedarikçi listesi, iletişim bilgileri, performans puanı, sertifika sayısı görünüyor.</td>
+</tr>
+<tr>
+  <td>9</td>
+  <td><strong>Manuals</strong></td>
+  <td>/manuals</td>
+  <td><span class="badge badge-pass">Evet</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>"Engine Room Safety Manual" dokümanı mevcut, indirme/silme butonları, kategori filtresi, tesis filtresi çalışıyor.</td>
+</tr>
+<tr>
+  <td>10</td>
+  <td><strong>Certificates</strong></td>
+  <td>/certificates</td>
+  <td><span class="badge badge-pass">Evet</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>Sertifika listesi, son kullanma tarihi uyarıları, düzenle/sil, sertifika detayları görünüyor.</td>
+</tr>
+<tr>
+  <td>11</td>
+  <td><strong>Surveys</strong></td>
+  <td>/surveys</td>
+  <td><span class="badge badge-pass">Evet</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>Anket listesi sayfası, boş state "İlk Anketi Ekle" butonu, oluştur akışı mevcut.</td>
+</tr>
+<tr>
+  <td>12</td>
+  <td><strong>Personnel</strong></td>
+  <td>/personnel</td>
+  <td><span class="badge badge-pass">Evet</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>Kullanıcı kartları, rol (Chief Engineer, ETO, Technician), tesis atamaları, "Onay Yetkili" badge, düzenle/sil/şifre sıfırla, çoklu seçim.</td>
+</tr>
+<tr>
+  <td>13</td>
+  <td><strong>Settings</strong></td>
+  <td>/settings</td>
+  <td><span class="badge badge-pass">Evet</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>7 sekme: Tesis Türleri (84 tür!), Rütbeler, Bakım Türleri, Terminoloji, Dil (Türkçe dropdown), Marka, API ve Entegrasyonlar.</td>
+</tr>
+<tr>
+  <td>14</td>
+  <td><strong>Reports</strong></td>
+  <td>/reports</td>
+  <td><span class="badge badge-fail">Hayır</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>Sayfa çalışıyor! Rapor Oluştur / Kayıtlı Raporlar / Zamanlanmış Raporlar sekmeleri, tarih filtreleri, tesis filtresi. Ama sidebar'da link YOK.</td>
+</tr>
+<tr>
+  <td>15</td>
+  <td><strong>Compliance</strong></td>
+  <td>/compliance</td>
+  <td><span class="badge badge-fail">Hayır</span></td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>Sayfa çalışıyor! Overall Compliance bar, Active Frameworks, Critical Issues KPI'ları. Sidebar'da link YOK.</td>
+</tr>
+<tr>
+  <td>16</td>
+  <td><strong>Purchase Orders</strong></td>
+  <td>/purchase-orders</td>
+  <td><span class="badge badge-fail">Hayır</span></td>
+  <td><span class="badge badge-warn">BUG</span></td>
+  <td>Sayfa VAR ama <strong>i18n çeviri anahtarları kırık</strong> — "purchaseOrders.title", "purchaseOrders.subtitle" gibi raw key'ler gösteriliyor. Sidebar'da link YOK.</td>
+</tr>
+<tr>
+  <td>17</td>
+  <td><strong>SLA</strong></td>
+  <td>/sla</td>
+  <td><span class="badge badge-fail">Hayır</span></td>
+  <td><span class="badge badge-fail">404</span></td>
+  <td>Frontend sayfası YOK. Backend API mevcut (123 satır route, 240 satır service). Tamamen backend-only.</td>
+</tr>
+<tr>
+  <td>18</td>
+  <td><strong>Checklist</strong></td>
+  <td>/checklists</td>
+  <td><span class="badge badge-fail">Hayır</span></td>
+  <td><span class="badge badge-fail">404</span></td>
+  <td>Frontend sayfası YOK. Backend API mevcut (134 satır route, 218 satır service). Tamamen backend-only.</td>
+</tr>
+<tr>
+  <td>19</td>
+  <td><strong>AI Chatbot</strong></td>
+  <td>Floating widget</td>
+  <td><span class="badge badge-info">Widget</span></td>
+  <td><span class="badge badge-warn">PARTIAL</span></td>
+  <td>Chat paneli açılıyor, Help/Manual sekmeleri var, mesaj gönderilebiliyor. Ama Ollama offline olduğu için "AI service temporarily unavailable" hatası. UI kendisi çalışıyor.</td>
+</tr>
+</tbody>
+</table>
+
+<!-- NOTIFICATIONS -->
+<h2>2. Bildirim Sistemi</h2>
+<table>
+<thead>
+<tr><th>Bileşen</th><th>Durum</th><th>Detay</th></tr>
+</thead>
+<tbody>
+<tr>
+  <td>Bildirim Çan İkonu</td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>121 okunmamış bildirim gösteriyor, badge sayacı doğru çalışıyor</td>
+</tr>
+<tr>
+  <td>Bildirim Paneli</td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>Dropdown açılıyor, Tümü/Okunmamış/Kritik filtreleri var</td>
+</tr>
+<tr>
+  <td>Bildirim İçerikleri</td>
+  <td><span class="badge badge-pass">PASS</span></td>
+  <td>"Upcoming: Cutting Tool Set", "Overdue: Fuel Pump" (kırmızı uyarı), zaman damgaları ("23 hours önce") düzgün</td>
+</tr>
+</tbody>
+</table>
+
+<!-- SIDEBAR ANALYSIS -->
+<h2>3. Sidebar Navigasyon Analizi</h2>
+<p style="color: #94a3b8; margin-bottom: 1rem;">Sidebar'da bulunan menü öğeleri ve eksik olanlar:</p>
+
+<h3>Sidebar'da Mevcut (13 link)</h3>
+<div class="sidebar-list">
+  <div class="sidebar-item"><span class="name">Dashboard</span><span class="badge badge-pass">✓</span></div>
+  <div class="sidebar-item"><span class="name">Work Orders</span><span class="badge badge-pass">✓</span></div>
+  <div class="sidebar-item"><span class="name">Maintenance</span><span class="badge badge-pass">✓</span></div>
+  <div class="sidebar-item"><span class="name">Fleet</span><span class="badge badge-pass">✓</span></div>
+  <div class="sidebar-item"><span class="name">Stations</span><span class="badge badge-pass">✓</span></div>
+  <div class="sidebar-item"><span class="name">Inventory</span><span class="badge badge-pass">✓</span></div>
+  <div class="sidebar-item"><span class="name">Suppliers</span><span class="badge badge-pass">✓</span></div>
+  <div class="sidebar-item"><span class="name">Manuals</span><span class="badge badge-pass">✓</span></div>
+  <div class="sidebar-item"><span class="name">Certificates</span><span class="badge badge-pass">✓</span></div>
+  <div class="sidebar-item"><span class="name">Surveys</span><span class="badge badge-pass">✓</span></div>
+  <div class="sidebar-item"><span class="name">Personnel</span><span class="badge badge-pass">✓</span></div>
+  <div class="sidebar-item"><span class="name">Settings</span><span class="badge badge-pass">✓</span></div>
+</div>
+
+<h3>Sidebar'da Eksik (5 sayfa)</h3>
+<div class="sidebar-list">
+  <div class="sidebar-item"><span class="name">Reports</span><span class="badge badge-warn">Sayfa var, link yok</span></div>
+  <div class="sidebar-item"><span class="name">Compliance</span><span class="badge badge-warn">Sayfa var, link yok</span></div>
+  <div class="sidebar-item"><span class="name">Purchase Orders</span><span class="badge badge-warn">Sayfa var (i18n bozuk), link yok</span></div>
+  <div class="sidebar-item"><span class="name">SLA</span><span class="badge badge-fail">Sayfa yok (404)</span></div>
+  <div class="sidebar-item"><span class="name">Checklists</span><span class="badge badge-fail">Sayfa yok (404)</span></div>
+</div>
+
+<!-- CRITICAL ISSUES -->
+<h2>4. Tespit Edilen Sorunlar</h2>
+
+<div class="issue-card issue-critical">
+  <div class="title">KRİTİK: SLA Frontend Sayfası Yok</div>
+  <div class="desc">Backend'de 123 satır route + 240 satır service tamamen implement edilmiş. Ancak /sla URL'si 404 dönüyor. Kullanıcılar SLA kurallarını tanımlayamıyor, izleyemiyor. Rakipler (BEAM, Lena Maint) SLA modülü sunuyor.</div>
+</div>
+
+<div class="issue-card issue-critical">
+  <div class="title">KRİTİK: Checklist Frontend Sayfası Yok</div>
+  <div class="desc">Backend'de 134 satır route + 218 satır service tam çalışır durumda. Ancak /checklists URL'si 404. Checklist builder CMMS'lerin en temel özelliği — şu an kullanılamıyor.</div>
+</div>
+
+<div class="issue-card issue-warning">
+  <div class="title">UYARI: Purchase Orders i18n Çevirileri Kırık</div>
+  <div class="desc">/purchase-orders sayfası açılıyor ama tüm metin alanlarında raw i18n key'leri görünüyor: "purchaseOrders.title", "purchaseOrders.subtitle", "purchaseOrders.searchPlaceholder", "purchaseOrders.emptyTitle" vb. Türkçe locale dosyasına bu key'ler eklenmemiş.</div>
+</div>
+
+<div class="issue-card issue-warning">
+  <div class="title">UYARI: 3 Sayfa Sidebar'da Yok (Reports, Compliance, Purchase Orders)</div>
+  <div class="desc">Bu sayfalar frontend'de mevcut ve çalışıyor ama sidebar menüde linkleri yok. Kullanıcılar bu özelliklerin var olduğunu bile bilemez. URL'yi elle yazarak erişmek zorunda.</div>
+</div>
+
+<div class="issue-card issue-warning">
+  <div class="title">UYARI: AI Chatbot Ollama Bağımlılığı</div>
+  <div class="desc">Chatbot UI çalışıyor ama Ollama sunucusu offline olunca "AI service temporarily unavailable" hatası veriyor. Fallback mesajı doğru çalışıyor — ama gerçek AI yanıtı test edilemedi.</div>
+</div>
+
+<div class="issue-card issue-info">
+  <div class="title">BİLGİ: workOrderCommentService.ts Güvenlik Açığı</div>
+  <div class="desc">Kod smoke testinde tespit edildi: bu dosya global `prisma` client kullanıyor, tenant-scoped `getTenantPrisma(companyId)` yerine. Potansiyel cross-tenant veri sızıntısı riski.</div>
+</div>
+
+<!-- SCORE -->
+<h2>5. Genel Değerlendirme</h2>
+
+<div class="score-section">
+  <div class="score-big">15/19</div>
+  <div class="score-label">Sayfa Tam Çalışıyor (%79)</div>
+</div>
+
+<table>
+<thead>
+<tr><th>Kategori</th><th>Puan</th><th>Açıklama</th></tr>
+</thead>
+<tbody>
+<tr><td>Sidebar Sayfaları (13/13)</td><td><span class="badge badge-pass">%100</span></td><td>Sidebar'daki tüm sayfalar hatasız açılıyor ve çalışıyor</td></tr>
+<tr><td>Gizli Sayfalar (3/5)</td><td><span class="badge badge-warn">%60</span></td><td>Reports + Compliance çalışıyor, PO kısmen, SLA + Checklist 404</td></tr>
+<tr><td>i18n (Türkçe)</td><td><span class="badge badge-warn">%95</span></td><td>Purchase Orders hariç tüm sayfalar Türkçe çevrilmiş</td></tr>
+<tr><td>Bildirim Sistemi</td><td><span class="badge badge-pass">%100</span></td><td>121 bildirim, filtreler, overdue/upcoming ikonları tam çalışıyor</td></tr>
+<tr><td>AI Chatbot</td><td><span class="badge badge-warn">%50</span></td><td>UI çalışıyor, Ollama offline — gerçek AI yanıtı test edilemedi</td></tr>
+<tr><td>Tasarım Tutarlılığı</td><td><span class="badge badge-pass">%95</span></td><td>Tüm sayfalar aynı design system, mor tema, tutarlı layout</td></tr>
+<tr><td>Veri Görünürlüğü</td><td><span class="badge badge-pass">%90</span></td><td>Seed data mevcut — iş emirleri, parçalar, tesisler, personel, bildirimler gerçekçi</td></tr>
+</tbody>
+</table>
+
+<!-- CONCLUSION -->
+<h2>6. Sonuç ve Aksiyon Planı</h2>
+
+<h3>Acil Yapılması Gerekenler (Ship Blocker)</h3>
+<div class="issue-card issue-critical">
+  <div class="title">1. SLA Frontend Sayfası Oluştur</div>
+  <div class="desc">Backend hazır — sadece React sayfası + sidebar link gerekli. Tahmini: 4-6 saat</div>
+</div>
+<div class="issue-card issue-critical">
+  <div class="title">2. Checklist Frontend Sayfası Oluştur</div>
+  <div class="desc">Backend hazır — checklist builder UI + sidebar link gerekli. Tahmini: 6-8 saat</div>
+</div>
+<div class="issue-card issue-critical">
+  <div class="title">3. workOrderCommentService.ts Tenant İzolasyonu Düzelt</div>
+  <div class="desc">Global prisma → getTenantPrisma(companyId) değişikliği. Tahmini: 1 saat</div>
+</div>
+
+<h3>Yüksek Öncelik</h3>
+<div class="issue-card issue-warning">
+  <div class="title">4. Purchase Orders i18n Çevirilerini Ekle</div>
+  <div class="desc">tr.json dosyasına purchaseOrders.* key'lerini ekle. Tahmini: 1 saat</div>
+</div>
+<div class="issue-card issue-warning">
+  <div class="title">5. Reports, Compliance, Purchase Orders Sidebar'a Ekle</div>
+  <div class="desc">3 sayfa var ama menüden erişilemiyor. Sidebar component'e link ekle. Tahmini: 1-2 saat</div>
+</div>
+
+<h3>Olumlu Bulgular</h3>
+<div class="issue-card issue-info">
+  <div class="title">Genel UI Kalitesi Yüksek</div>
+  <div class="desc">Design system tutarlı, Türkçe çevirileri (1 istisna hariç) eksiksiz, seed data gerçekçi, tesis-bazlı sektör sistemi (V6) tam çalışıyor, bildirim sistemi production-ready, 7 sekmeli Settings sayfası zengin konfigürasyon sunuyor.</div>
+</div>
+
+<p style="margin-top: 2rem; color: #64748b; text-align: center; font-size: 0.85rem;">
+  Neryth CMMS Browser Smoke Test Raporu — 10 Nisan 2026<br>
+  Test edilen URL: http://localhost:5173 | Test yöntemi: Chrome üzerinden gerçek kullanıcı simülasyonu
+</p>
+
+</div>
+</body>
+</html>

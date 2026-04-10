@@ -15,6 +15,7 @@ const workOrderRooms = new Map<string, Set<string>>();
 // Initialize Socket.io server
 export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
     io = new SocketIOServer(httpServer, {
+        path: '/ws',
         cors: {
             origin: '*', // Actual CORS validation happens in auth middleware
             credentials: true

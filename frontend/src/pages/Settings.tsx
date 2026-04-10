@@ -50,9 +50,9 @@ export default function SettingsPage() {
     }, [searchParams]);
 
     const tabs = [
-        { id: 'facilityTypes' as ActiveTab, label: i18t('settings.facilityTypes'), icon: Building2 },
-        { id: 'ranks' as ActiveTab, label: i18t('settings.ranks'), icon: Shield },
-        { id: 'maintenanceTypes' as ActiveTab, label: i18t('settings.maintenanceTypes'), icon: Wrench },
+        { id: 'facilityTypes' as ActiveTab, label: i18t('settings.facilityTypes.title', 'Facility Types'), icon: Building2 },
+        { id: 'ranks' as ActiveTab, label: i18t('settings.ranks.title', 'Ranks'), icon: Shield },
+        { id: 'maintenanceTypes' as ActiveTab, label: i18t('settings.maintenanceTypes.title', 'Maintenance Types'), icon: Wrench },
         { id: 'terminology' as ActiveTab, label: i18t('settings.terminology'), icon: Languages },
         { id: 'language' as ActiveTab, label: i18t('settings.language'), icon: Globe },
         ...(isAdminUser ? [{ id: 'branding' as ActiveTab, label: i18t('settings.branding'), icon: Palette }] : []),
@@ -166,11 +166,11 @@ function FacilityTypesTab() {
         <>
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                    <p className="text-sm text-n-muted">{items.length} {t.facility.toLowerCase()} type(s) defined</p>
-                    <HintButton hint={`Define ${t.facility.toLowerCase()} categories such as Ship, Workshop, ${t.facility}. These types are offered as options when creating a new ${t.facility.toLowerCase()}.`} />
+                    <p className="text-sm text-n-muted">{i18t('settings.facilityTypes.count', '{{count}} {{facility}} type(s) defined', { count: items.length, facility: t.facility.toLowerCase() })}</p>
+                    <HintButton hint={i18t('settings.facilityTypes.hint', 'Define {{facility}} categories such as Ship, Workshop, {{facilityUpper}}. These types are offered as options when creating a new {{facility}}.', { facility: t.facility.toLowerCase(), facilityUpper: t.facility })} />
                 </div>
                 <button className="btn-primary btn-sm" onClick={() => open()}>
-                    <Plus className="w-4 h-4 mr-1" /> New Type
+                    <Plus className="w-4 h-4 mr-1" /> {i18t('settings.facilityTypes.new', 'New Type')}
                 </button>
             </div>
 
@@ -204,24 +204,24 @@ function FacilityTypesTab() {
                 </div>
             )}
 
-            <Modal isOpen={isModalOpen} onClose={close} title={editing ? 'Edit Type' : `New ${t.facility} Type`} size="sm">
+            <Modal isOpen={isModalOpen} onClose={close} title={editing ? i18t('settings.facilityTypes.editType', 'Edit Type') : i18t('settings.facilityTypes.newFacilityType', 'New {{facility}} Type', { facility: t.facility })} size="sm">
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">Name *</label>
-                        <input {...register('name', { required: true })} className="input" placeholder="Ship, Workshop, etc." />
+                        <label className="label">{i18t('common.name', 'Name')} *</label>
+                        <input {...register('name', { required: true })} className="input" placeholder={i18t('settings.facilityTypes.namePlaceholder', 'Ship, Workshop, etc.')} />
                     </div>
                     <div>
-                        <label className="label">Description</label>
+                        <label className="label">{i18t('common.description', 'Description')}</label>
                         <input {...register('description')} className="input" />
                     </div>
                     <div className="flex justify-end gap-3 pt-2">
-                        <button type="button" onClick={close} className="btn-secondary">Cancel</button>
-                        <button type="submit" className="btn-primary">{editing ? 'Update' : 'Add'}</button>
+                        <button type="button" onClick={close} className="btn-secondary">{i18t('common.cancel', 'Cancel')}</button>
+                        <button type="submit" className="btn-primary">{editing ? i18t('common.update', 'Update') : i18t('common.add', 'Add')}</button>
                     </div>
                 </form>
             </Modal>
 
-            <ConfirmDialog isOpen={!!deleteId} onClose={() => setDeleteId(null)} onConfirm={() => deleteId && deleteMutation.mutate(deleteId)} title={`Delete ${t.facility} Type`} message="Are you sure you want to delete this type?" confirmText="Delete" isDestructive />
+            <ConfirmDialog isOpen={!!deleteId} onClose={() => setDeleteId(null)} onConfirm={() => deleteId && deleteMutation.mutate(deleteId)} title={i18t('settings.facilityTypes.deleteTitle', 'Delete {{facility}} Type', { facility: t.facility })} message={i18t('settings.facilityTypes.deleteMessage', 'Are you sure you want to delete this type?')} confirmText={i18t('common.delete', 'Delete')} isDestructive />
         </>
     );
 }
@@ -323,11 +323,11 @@ function RanksTab() {
         <>
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                    <p className="text-sm text-n-muted">{items.length} rank(s) defined</p>
-                    <HintButton hint="Define personnel ranks and authority levels. Select permissions by ticking checkboxes for each rank. Higher level ranks inherit permissions from lower levels." />
+                    <p className="text-sm text-n-muted">{i18t('settings.ranks.count', '{{count}} rank(s) defined', { count: items.length })}</p>
+                    <HintButton hint={i18t('settings.ranks.hint', 'Define personnel ranks and authority levels. Select permissions by ticking checkboxes for each rank. Higher level ranks inherit permissions from lower levels.')} />
                 </div>
                 <button className="btn-primary btn-sm" onClick={() => open()}>
-                    <Plus className="w-4 h-4 mr-1" /> New Rank
+                    <Plus className="w-4 h-4 mr-1" /> {i18t('settings.ranks.new', 'New Rank')}
                 </button>
             </div>
 
@@ -381,24 +381,24 @@ function RanksTab() {
                 </div>
             )}
 
-            <Modal isOpen={isModalOpen} onClose={close} title={editing ? 'Edit Rank' : 'New Rank'} size="lg">
+            <Modal isOpen={isModalOpen} onClose={close} title={editing ? i18t('settings.ranks.editRank', 'Edit Rank') : i18t('settings.ranks.newRank', 'New Rank')} size="lg">
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="label">Name *</label>
-                            <input {...register('name', { required: true })} className="input" placeholder="Chief Engineer" />
+                            <label className="label">{i18t('common.name', 'Name')} *</label>
+                            <input {...register('name', { required: true })} className="input" placeholder={i18t('settings.ranks.namePlaceholder', 'Chief Engineer')} />
                         </div>
                         <div>
-                            <label className="label">Level *</label>
+                            <label className="label">{i18t('settings.ranks.level', 'Level')} *</label>
                             <input type="number" {...register('level', { required: true, valueAsNumber: true })} className="input" min={1} max={100} />
-                            <p className="text-xs text-n-muted mt-1">Low number = high authority</p>
+                            <p className="text-xs text-n-muted mt-1">{i18t('settings.ranks.levelHint', 'Low number = high authority')}</p>
                         </div>
                     </div>
                     
                     {/* Permissions Grid */}
                     <div>
-                        <label className="label">Permissions</label>
-                        <p className="text-xs text-n-muted mb-3">Tick checkboxes to grant permissions to this rank</p>
+                        <label className="label">{i18t('settings.ranks.permissions', 'Permissions')}</label>
+                        <p className="text-xs text-n-muted mb-3">{i18t('settings.ranks.permissionsHint', 'Tick checkboxes to grant permissions to this rank')}</p>
                         <div className="grid grid-cols-2 md:grid-cols-3 gap-3 max-h-72 overflow-y-auto p-3 bg-n-panel-alt/50 rounded-xl border border-n-border/50">
                             {RANK_PERMISSIONS.map((perm) => {
                                 const isSelected = selectedPermissions.includes(perm.id);
@@ -434,13 +434,13 @@ function RanksTab() {
                     </div>
 
                     <div className="flex justify-end gap-3 pt-2">
-                        <button type="button" onClick={close} className="btn-secondary">Cancel</button>
-                        <button type="submit" className="btn-primary">{editing ? 'Update' : 'Add'}</button>
+                        <button type="button" onClick={close} className="btn-secondary">{i18t('common.cancel', 'Cancel')}</button>
+                        <button type="submit" className="btn-primary">{editing ? i18t('common.update', 'Update') : i18t('common.add', 'Add')}</button>
                     </div>
                 </form>
             </Modal>
 
-            <ConfirmDialog isOpen={!!deleteId} onClose={() => setDeleteId(null)} onConfirm={() => deleteId && deleteMutation.mutate(deleteId)} title="Delete Rank" message="Are you sure you want to delete this rank?" confirmText="Delete" isDestructive />
+            <ConfirmDialog isOpen={!!deleteId} onClose={() => setDeleteId(null)} onConfirm={() => deleteId && deleteMutation.mutate(deleteId)} title={i18t('settings.ranks.deleteTitle', 'Delete Rank')} message={i18t('settings.ranks.deleteMessage', 'Are you sure you want to delete this rank?')} confirmText={i18t('common.delete', 'Delete')} isDestructive />
         </>
     );
 }
@@ -498,11 +498,11 @@ function MaintenanceTypesTab() {
         <>
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                    <p className="text-sm text-n-muted">{items.length} maintenance type(s) defined</p>
-                    <HintButton hint="Define maintenance categories such as Periodic Maintenance, Troubleshooting, Overhaul. These types can be selected when creating a maintenance record." />
+                    <p className="text-sm text-n-muted">{i18t('settings.maintenanceTypes.count', '{{count}} maintenance type(s) defined', { count: items.length })}</p>
+                    <HintButton hint={i18t('settings.maintenanceTypes.hint', 'Define maintenance categories such as Periodic Maintenance, Troubleshooting, Overhaul. These types can be selected when creating a maintenance record.')} />
                 </div>
                 <button className="btn-primary btn-sm" onClick={() => open()}>
-                    <Plus className="w-4 h-4 mr-1" /> New Maintenance Type
+                    <Plus className="w-4 h-4 mr-1" /> {i18t('settings.maintenanceTypes.new', 'New Maintenance Type')}
                 </button>
             </div>
 
@@ -540,31 +540,31 @@ function MaintenanceTypesTab() {
                 </div>
             )}
 
-            <Modal isOpen={isModalOpen} onClose={close} title={editing ? 'Edit Maintenance Type' : 'New Maintenance Type'} size="sm">
+            <Modal isOpen={isModalOpen} onClose={close} title={editing ? i18t('settings.maintenanceTypes.editType', 'Edit Maintenance Type') : i18t('settings.maintenanceTypes.newType', 'New Maintenance Type')} size="sm">
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">Name *</label>
-                        <input {...register('name', { required: true })} className="input" placeholder="Periodic Maintenance" />
+                        <label className="label">{i18t('common.name', 'Name')} *</label>
+                        <input {...register('name', { required: true })} className="input" placeholder={i18t('settings.maintenanceTypes.namePlaceholder', 'Periodic Maintenance')} />
                     </div>
                     <div>
-                        <label className="label">Description</label>
+                        <label className="label">{i18t('common.description', 'Description')}</label>
                         <input {...register('description')} className="input" />
                     </div>
                     <div>
-                        <label className="label">Color</label>
+                        <label className="label">{i18t('settings.maintenanceTypes.color', 'Color')}</label>
                         <div className="flex items-center gap-2">
                             <input type="color" {...register('color')} className="w-10 h-10 rounded-lg cursor-pointer" />
-                            <span className="text-sm text-n-muted">Used in maintenance calendar</span>
+                            <span className="text-sm text-n-muted">{i18t('settings.maintenanceTypes.colorHint', 'Used in maintenance calendar')}</span>
                         </div>
                     </div>
                     <div className="flex justify-end gap-3 pt-2">
-                        <button type="button" onClick={close} className="btn-secondary">Cancel</button>
-                        <button type="submit" className="btn-primary">{editing ? 'Update' : 'Add'}</button>
+                        <button type="button" onClick={close} className="btn-secondary">{i18t('common.cancel', 'Cancel')}</button>
+                        <button type="submit" className="btn-primary">{editing ? i18t('common.update', 'Update') : i18t('common.add', 'Add')}</button>
                     </div>
                 </form>
             </Modal>
 
-            <ConfirmDialog isOpen={!!deleteId} onClose={() => setDeleteId(null)} onConfirm={() => deleteId && deleteMutation.mutate(deleteId)} title="Delete Maintenance Type" message="Are you sure you want to delete this maintenance type?" confirmText="Delete" isDestructive />
+            <ConfirmDialog isOpen={!!deleteId} onClose={() => setDeleteId(null)} onConfirm={() => deleteId && deleteMutation.mutate(deleteId)} title={i18t('settings.maintenanceTypes.deleteTitle', 'Delete Maintenance Type')} message={i18t('settings.maintenanceTypes.deleteMessage', 'Are you sure you want to delete this maintenance type?')} confirmText={i18t('common.delete', 'Delete')} isDestructive />
         </>
     );
 }
@@ -887,12 +887,12 @@ function FeedbackTab() {
                             <p className="text-sm font-semibold text-n-text">{selectedFeedback.title}</p>
                         </div>
                         <div>
-                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">Description</p>
-                            <p className="text-sm text-n-text-sub whitespace-pre-wrap">{selectedFeedback.description}</p>
+                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">{t('common.description')}</p>
+                            <p className="text-sm text-n-text-sub whitespace-pre-wrap">{selectedFeedback.description || '-'}</p>
                         </div>
                         <div>
-                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">From</p>
-                            <p className="text-sm text-n-text">{selectedFeedback.user?.name} ({selectedFeedback.user?.email})</p>
+                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">{t('settings.feedback.from') || 'From'}</p>
+                            <p className="text-sm text-n-text">{selectedFeedback.user?.name || '-'} ({selectedFeedback.user?.email || '-'})</p>
                         </div>
                         <div>
                             <p className="text-xs text-n-muted uppercase tracking-wide mb-1">Date</p>
