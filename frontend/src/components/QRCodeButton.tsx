@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { qrAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { QrCode, Download, X, Copy, Check } from 'lucide-react';
+import { QrCode, DownloadSimple as Download, X, Copy, Check } from '@phosphor-icons/react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
 

@@ -3,7 +3,7 @@
  * Uses the useServiceWorkerUpdate hook.
  */
 import { motion, AnimatePresence } from 'framer-motion';
-import { Download, X, RefreshCw, CheckCircle2 } from 'lucide-react';
+import { DownloadSimple as Download, X, ArrowsClockwise as RefreshCw, CheckCircle as CheckCircle2 } from '@phosphor-icons/react';
 import { useServiceWorkerUpdate } from '../hooks/useServiceWorkerUpdate';
 import { hapticFeedback } from '../utils/pwa';
 

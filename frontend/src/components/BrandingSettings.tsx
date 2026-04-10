@@ -9,19 +9,19 @@ import { DEFAULT_BRANDING } from '../store/brandingStore';
 import NerythLogo from './NerythLogo';
 import {
     Palette,
-    Upload,
+    UploadSimple as Upload,
     Image,
-    Trash2,
-    Loader2,
-    RotateCcw,
+    Trash,
+    CircleNotch as Loader2,
+    ArrowCounterClockwise as RotateCcw,
     Eye,
-    Save,
-    CheckCircle2,
-    AlertCircle,
-    Type,
-    Mail,
-    ExternalLink,
-} from 'lucide-react';
+    FloppyDisk as Save,
+    CheckCircle as CheckCircle2,
+    WarningCircle as AlertCircle,
+    TextT as Type,
+    EnvelopeSimple as Mail,
+    ArrowSquareOut as ExternalLink,
+} from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import ConfirmDialog from './ConfirmDialog';
 
@@ -152,7 +152,7 @@ function FileUploader({
                             className="p-2 text-n-crit hover:text-n-crit hover:bg-n-crit/10 rounded-lg transition-all"
                             title="Sil"
                         >
-                            <Trash2 size={16} />
+                            <Trash size={16} />
                         </button>
                     )}
                 </div>
@@ -172,7 +172,7 @@ function FileUploader({
                 `}
             >
                 {isUploading ? (
-                    <Loader2 size={24} className="animate-spin text-n-accent" />
+                    <Loader2 size={24} className="animate-spin text-n-accent" weight="fill" />
                 ) : (
                     <>
                         <Upload size={20} className="text-n-muted mb-2" />
@@ -341,7 +341,7 @@ export default function BrandingSettings() {
     if (isLoading) {
         return (
             <div className="flex items-center justify-center py-20">
-                <Loader2 className="animate-spin text-n-accent" size={24} />
+                <Loader2 className="animate-spin text-n-accent" size={24} weight="fill" />
             </div>
         );
     }
@@ -374,7 +374,7 @@ export default function BrandingSettings() {
                         className="btn-primary text-sm gap-1.5"
                     >
                         {updateBranding.isPending ? (
-                            <Loader2 size={14} className="animate-spin" />
+                            <Loader2 size={14} className="animate-spin" weight="fill" />
                         ) : (
                             <Save size={14} />
                         )}

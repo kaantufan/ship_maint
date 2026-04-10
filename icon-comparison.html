@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neryth — Tam Sistem İkon Karşılaştırma</title>
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<script src="https://unpkg.com/lucide@latest"></script>
+<style>
+:root{--ac:79,70,229;--bg:241,243,248;--card:255,255,255;--bdr:209,213,219;--txt:17,24,39;--mut:75,85,99;--ok:22,163,74;--warn:234,138,0;--crit:220,38,38;--pur:109,40,217}
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#e2e6ed;color:rgb(var(--txt));padding:24px 32px;line-height:1.5}
+h1{font-size:32px;font-weight:800;text-align:center;margin-bottom:6px;background:linear-gradient(135deg,rgb(var(--ac)),rgb(var(--pur)));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.sub{text-align:center;color:rgb(var(--mut));font-size:14px;margin-bottom:12px;font-weight:500}
+.badge-info{text-align:center;margin-bottom:36px;display:flex;gap:16px;justify-content:center;flex-wrap:wrap}
+.badge-info span{display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:10px;font-size:13px;font-weight:700}
+.b-total{background:#ddd6fe;color:#6d28d9}
+.b-changed{background:#bbf7d0;color:#15803d}
+.b-new{background:#dbeafe;color:#2563eb}
+.b-same{background:#f3f4f6;color:#6b7280}
+.sec{margin-bottom:44px}
+.sec-h{font-size:21px;font-weight:800;margin-bottom:4px;display:flex;align-items:center;gap:8px;color:#111827}
+.sec-d{color:rgb(75,85,99);font-size:13px;margin-bottom:16px;font-weight:500}
+.cg{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.pn{background:rgb(var(--card));border-radius:14px;padding:20px;border:2px solid rgb(var(--bdr));box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.pn.cur{border-color:#f87171;background:#fff}
+.pn.pro{border-color:#4ade80;background:#fff}
+.pn-l{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:1.4px;margin-bottom:14px;display:flex;align-items:center;gap:5px}
+.pn.cur .pn-l{color:#dc2626}
+.pn.pro .pn-l{color:#15803d}
+
+/* Sidebar */
+.sb{background:#fafafe;border-radius:10px;padding:14px;border:1px solid rgb(var(--bdr))}
+.ng{font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:1.1px;color:rgb(var(--ac));margin:10px 0 4px 8px}
+.ng:first-child{margin-top:0}
+.ni{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;font-size:13px;font-weight:600;color:rgb(55,65,81);cursor:pointer;transition:.15s}
+.ni:hover{background:rgba(var(--ac),.12);color:rgb(var(--txt))}
+.ni.ac{background:rgb(var(--ac));color:#fff}
+.ni.ac i,.ni.ac svg{color:#fff!important;stroke:#fff!important}
+.ni i{font-size:19px;width:22px;text-align:center;color:rgb(55,65,81);flex-shrink:0}
+.ni svg{width:18px;height:18px;stroke:rgb(55,65,81);stroke-width:2;fill:none;flex-shrink:0}
+.ni:hover i,.ni:hover svg{color:rgb(var(--txt));stroke:rgb(var(--txt))}
+
+/* Stat cards */
+.sc-row{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.sc{background:#fff;border-radius:12px;padding:14px;border:1px solid rgb(var(--bdr));display:flex;justify-content:space-between;align-items:flex-start}
+.sc-t{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:rgb(55,65,81)}
+.sc-v{font-size:24px;font-weight:800;margin-top:3px;color:rgb(var(--txt))}
+.sc-tr{font-size:10px;color:rgb(var(--ok));font-weight:600;margin-top:3px}
+.si{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.si.bl{background:rgba(var(--ac),.35);color:rgb(var(--ac))}
+.si.am{background:rgba(var(--warn),.35);color:rgb(var(--warn))}
+.si.rd{background:rgba(var(--crit),.3);color:rgb(var(--crit))}
+.si.gn{background:rgba(var(--ok),.3);color:rgb(var(--ok))}
+.si.pu{background:rgba(var(--pur),.3);color:rgb(var(--pur))}
+.si i{font-size:18px}
+.si svg{width:16px;height:16px;stroke-width:1.75;fill:none}
+.si.bl svg{stroke:rgb(var(--ac))}.si.am svg{stroke:rgb(var(--warn))}.si.rd svg{stroke:rgb(var(--crit))}.si.gn svg{stroke:rgb(var(--ok))}.si.pu svg{stroke:rgb(var(--pur))}
+
+/* Top bar */
+.tb{display:flex;align-items:center;gap:12px;padding:10px 16px;background:#fff;border-radius:10px;border:1px solid rgb(var(--bdr));flex-wrap:wrap}
+.ti{display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:8px;cursor:pointer;color:rgb(var(--mut));transition:.15s}
+.ti:hover{background:rgba(var(--ac),.08);color:rgb(var(--txt))}
+.ti i{font-size:19px;color:rgb(55,65,81)}.ti svg{width:18px;height:18px;stroke-width:2;fill:none;stroke:rgb(55,65,81)}
+.ts{width:1px;height:22px;background:rgb(var(--bdr))}
+
+/* Buttons */
+.br{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.btn{display:inline-flex;align-items:center;gap:7px;padding:9px 18px;border-radius:10px;font-size:13px;font-weight:700;border:none;cursor:pointer;transition:.15s}
+.btn-pm{background:linear-gradient(135deg,rgb(var(--ac)),rgb(var(--pur)));color:#fff;box-shadow:0 4px 14px rgba(var(--ac),.4)}
+.btn-pr{background:rgb(var(--ac));color:#fff}
+.btn-gh{background:transparent;color:rgb(var(--mut));border:1px solid rgb(var(--bdr))}
+.btn-dn{background:rgba(var(--crit),.2);color:rgb(var(--crit))}
+.btn-ok{background:rgba(var(--ok),.2);color:rgb(var(--ok))}
+.btn i{font-size:16px}.btn svg{width:14px;height:14px;stroke-width:2;fill:none}
+.btn-pm svg,.btn-pr svg{stroke:#fff}.btn-gh svg{stroke:rgb(var(--mut))}.btn-dn svg{stroke:rgb(var(--crit))}.btn-ok svg{stroke:rgb(var(--ok))}
+
+/* Badges */
+.bdg-r{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+.bdg{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:7px;font-size:11px;font-weight:700}
+.bdg-op{background:#bfdbfe;color:#1d4ed8}
+.bdg-cr{background:#fecaca;color:#b91c1c}
+.bdg-ov{background:#fed7aa;color:#c2410c}
+.bdg-dr{background:#e5e7eb;color:#4b5563}
+.bdg-pg{background:#ddd6fe;color:#6d28d9}
+.bdg-dn{background:#bbf7d0;color:#15803d}
+.bdg i{font-size:12px}.bdg svg{width:11px;height:11px;stroke-width:2;fill:none}
+
+/* Empty states */
+.es{text-align:center;padding:24px;background:#fff;border-radius:12px;border:1px solid rgb(var(--bdr))}
+.ei{width:48px;height:48px;border-radius:14px;background:rgba(var(--ac),.32);display:flex;align-items:center;justify-content:center;margin:0 auto 10px;color:rgb(var(--ac))}
+.ei i{font-size:26px}.ei svg{width:26px;height:26px;stroke-width:1.5;fill:none;stroke:rgb(var(--ac))}
+.et{font-size:14px;font-weight:700;color:#111827}.ed{font-size:12px;color:rgb(75,85,99);margin-top:3px}
+
+/* FAB */
+.fg{display:flex;flex-direction:column;gap:7px;align-items:flex-end}
+.fab{width:44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:#fff;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25);border:none}
+.fab-c{background:linear-gradient(135deg,rgb(var(--ac)),rgb(var(--pur)))}
+.fab-p{background:rgb(var(--ac))}
+.fab i{font-size:20px}.fab svg{width:20px;height:20px;stroke-width:1.75;fill:none;stroke:#fff}
+
+/* Icon Grid — full mapping */
+.ig{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.ic{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 6px;background:#fff;border-radius:10px;border:1px solid rgb(var(--bdr));text-align:center;transition:.15s}
+.ic:hover{border-color:rgb(var(--ac));box-shadow:0 3px 12px rgba(var(--ac),.2)}
+.ic i{font-size:24px;color:rgb(31,41,55)}
+.ic svg{width:22px;height:22px;stroke:rgb(31,41,55);stroke-width:2;fill:none}
+.ic-n{font-size:9px;color:rgb(55,65,81);font-weight:700;word-break:break-all;line-height:1.2}
+.ic-ctx{font-size:8px;color:rgb(var(--ac));font-weight:600}
+
+/* Table */
+.tbl{width:100%;border-collapse:collapse;font-size:12px}
+.tbl th{padding:8px 10px;text-align:left;font-weight:700;border-bottom:2px solid rgb(var(--bdr));position:sticky;top:0;background:rgb(var(--card))}
+.tbl td{padding:7px 10px;border-bottom:1px solid rgb(var(--bdr));vertical-align:middle}
+.tbl tr:hover{background:rgba(var(--ac),.03)}
+.tbl code{font-size:11px;background:#f3f4f6;padding:2px 5px;border-radius:4px}
+.chg{background:#dcfce7;color:#16a34a;font-weight:700;font-size:10px;padding:2px 6px;border-radius:4px;display:inline-block}
+.same{background:#f3f4f6;color:#6b7280;font-size:10px;padding:2px 6px;border-radius:4px;display:inline-block}
+.ico-pair{display:flex;align-items:center;gap:8px}
+.ico-pair i{font-size:18px;color:rgb(var(--txt))}
+.ico-pair svg{width:18px;height:18px;stroke:rgb(var(--txt));stroke-width:1.75;fill:none}
+
+/* Verdict */
+.vd{background:linear-gradient(135deg,#e0e7ff,#dbeafe);border:2px solid #6366f1;border-radius:14px;padding:28px;text-align:center;margin-top:40px;box-shadow:0 4px 16px rgba(99,102,241,.15)}
+.vd h3{font-size:20px;font-weight:800;color:#312e81;margin-bottom:10px}
+.vd p{font-size:14px;color:#4338ca;max-width:640px;margin:0 auto;font-weight:500}
+.pl{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:14px;text-align:left}
+.pi{display:flex;align-items:center;gap:6px;font-size:12px;color:#312e81;font-weight:600}
+.pi::before{content:'✓';font-weight:800;color:#15803d;font-size:14px}
+
+/* ===== PHOSPHOR DUOTONE OPACITY BOOST ===== */
+/* Varsayılan 0.2 çok silik, 0.45'e çıkarıyoruz */
+.ph-duotone::before { opacity: 0.45 !important; }
+
+/* Fill ikonlar zaten %100 opak, ekstra parlak */
+.ph-fill { font-weight: normal; }
+
+/* KPI ve badge gibi küçük alanlarda fill kullan */
+.si .ph-fill { font-size: 20px !important; }
+.bdg .ph-fill { font-size: 13px !important; }
+
+/* Sidebar ikonları — duotone boosted */
+.pn.pro .ni i[class*="ph-duotone"] { opacity: 1 !important; }
+
+/* Tabs for sections */
+.tab-bar{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}
+.tab-btn{padding:6px 14px;border-radius:8px;font-size:12px;font-weight:600;border:1px solid rgb(var(--bdr));background:#fff;color:rgb(var(--mut));cursor:pointer;transition:.15s}
+.tab-btn:hover{border-color:rgb(var(--ac));color:rgb(var(--ac))}
+.tab-btn.active{background:rgb(var(--ac));color:#fff;border-color:rgb(var(--ac))}
+</style>
+</head>
+<body>
+
+<h1>Neryth — Tam Sistem İkon Karşılaştırma</h1>
+<p class="sub">89 benzersiz Lucide ikonu → Phosphor Icons (Duotone) geçiş önerisi — Onay bekliyor</p>
+<div class="badge-info">
+    <span class="b-total">89 Toplam İkon</span>
+    <span class="b-changed">52 Yeni İkon Önerisi</span>
+    <span class="b-same">37 Aynı Konsept (Duotone Upgrade)</span>
+</div>
+
+<!-- ═══════════════════════════════════
+     1. SIDEBAR NAVİGASYON
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">1. Sidebar Navigasyon</h2>
+<p class="sec-d">En çok görülen ikonlar. Lucide'ın ince çizgileri birbirine karışıyor (ClipboardList ≈ ClipboardCheck). Phosphor duotone daha ayırt edici, iki-ton dolgu ile derinlik katıyor.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide (Outline)</div>
+<div class="sb">
+    <div class="ng">Main Menu</div>
+    <div class="ni ac"><i data-lucide="layout-dashboard"></i> Dashboard</div>
+    <div class="ni"><i data-lucide="list-checks"></i> Work Orders</div>
+    <div class="ni"><i data-lucide="clipboard-list"></i> Maintenance</div>
+    <div class="ng">Assets</div>
+    <div class="ni"><i data-lucide="ship"></i> Fleet</div>
+    <div class="ni"><i data-lucide="building-2"></i> Facilities</div>
+    <div class="ni"><i data-lucide="package"></i> Inventory</div>
+    <div class="ni"><i data-lucide="truck"></i> Suppliers</div>
+    <div class="ng">Reference</div>
+    <div class="ni"><i data-lucide="book-open"></i> Manuals</div>
+    <div class="ni"><i data-lucide="file-text"></i> Certificates</div>
+    <div class="ni"><i data-lucide="clipboard-check"></i> Surveys</div>
+    <div class="ng">Management</div>
+    <div class="ni"><i data-lucide="users"></i> Personnel</div>
+    <div class="ni"><i data-lucide="settings"></i> Settings</div>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor Duotone (Boosted)</div>
+<div class="sb">
+    <div class="ng">Main Menu</div>
+    <div class="ni ac"><i class="ph-duotone ph-squares-four" style="font-size:21px"></i> Dashboard</div>
+    <div class="ni"><i class="ph-duotone ph-clipboard-text" style="font-size:21px;color:rgb(var(--ac))"></i> Work Orders</div>
+    <div class="ni"><i class="ph-duotone ph-wrench" style="font-size:21px;color:rgb(var(--ac))"></i> Maintenance</div>
+    <div class="ng">Assets</div>
+    <div class="ni"><i class="ph-duotone ph-anchor" style="font-size:21px;color:#0369a1"></i> Fleet</div>
+    <div class="ni"><i class="ph-duotone ph-buildings" style="font-size:21px;color:#7c3aed"></i> Facilities</div>
+    <div class="ni"><i class="ph-duotone ph-package" style="font-size:21px;color:#c2410c"></i> Inventory</div>
+    <div class="ni"><i class="ph-duotone ph-truck" style="font-size:21px;color:#0d9488"></i> Suppliers</div>
+    <div class="ng">Reference</div>
+    <div class="ni"><i class="ph-duotone ph-book-open-text" style="font-size:21px;color:#9333ea"></i> Manuals</div>
+    <div class="ni"><i class="ph-duotone ph-certificate" style="font-size:21px;color:#ca8a04"></i> Certificates</div>
+    <div class="ni"><i class="ph-duotone ph-exam" style="font-size:21px;color:#059669"></i> Surveys</div>
+    <div class="ng">Management</div>
+    <div class="ni"><i class="ph-duotone ph-users-three" style="font-size:21px;color:#dc2626"></i> Personnel</div>
+    <div class="ni"><i class="ph-duotone ph-gear-six" style="font-size:21px;color:#6b7280"></i> Settings</div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     2. DASHBOARD KPI KARTLARI
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">2. Dashboard KPI Kartları</h2>
+<p class="sec-d">Küçük boyuttaki ikonlar ayırt edici olmalı. Phosphor <strong>fill</strong> ağırlığı küçük boyutlarda çok daha canlı ve okunaklı.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide</div>
+<div class="sc-row">
+    <div class="sc"><div><div class="sc-t">Toplam Gemi</div><div class="sc-v">9</div><div class="sc-tr">+8%</div></div><div class="si bl"><i data-lucide="ship"></i></div></div>
+    <div class="sc"><div><div class="sc-t">Aktif İş Emri</div><div class="sc-v">12</div><div class="sc-tr" style="color:rgb(var(--crit))">-3%</div></div><div class="si am"><i data-lucide="wrench"></i></div></div>
+    <div class="sc"><div><div class="sc-t">Kritik Uyarı</div><div class="sc-v">2</div><div class="sc-tr" style="color:rgb(var(--crit))">Dikkat</div></div><div class="si rd"><i data-lucide="alert-triangle"></i></div></div>
+    <div class="sc"><div><div class="sc-t">Filo Sağlığı</div><div class="sc-v">94%</div><div class="sc-tr">+2.1%</div></div><div class="si gn"><i data-lucide="activity"></i></div></div>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor Fill (Canlı)</div>
+<div class="sc-row">
+    <div class="sc"><div><div class="sc-t">Toplam Gemi</div><div class="sc-v">9</div><div class="sc-tr">+8%</div></div><div class="si bl"><i class="ph-fill ph-anchor" style="font-size:22px;color:rgb(var(--ac))"></i></div></div>
+    <div class="sc"><div><div class="sc-t">Aktif İş Emri</div><div class="sc-v">12</div><div class="sc-tr" style="color:rgb(var(--crit))">-3%</div></div><div class="si am"><i class="ph-fill ph-wrench" style="font-size:22px;color:rgb(var(--warn))"></i></div></div>
+    <div class="sc"><div><div class="sc-t">Kritik Uyarı</div><div class="sc-v">2</div><div class="sc-tr" style="color:rgb(var(--crit))">Dikkat</div></div><div class="si rd"><i class="ph-fill ph-warning" style="font-size:22px;color:rgb(var(--crit))"></i></div></div>
+    <div class="sc"><div><div class="sc-t">Filo Sağlığı</div><div class="sc-v">94%</div><div class="sc-tr">+2.1%</div></div><div class="si gn"><i class="ph-fill ph-heartbeat" style="font-size:22px;color:rgb(var(--ok))"></i></div></div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     3. ÜST BAR İKONLARI
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">3. Üst Bar & Toolbar</h2>
+<p class="sec-d">Üst bar Help, Theme, Command, Bildirim ikonları. Phosphor daha dolgulu ve tıklanır hissiyat verir.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide</div>
+<div class="tb">
+    <div class="ti"><i data-lucide="home"></i></div>
+    <div class="ti"><i data-lucide="help-circle"></i></div>
+    <div class="ti"><i data-lucide="sun"></i></div>
+    <div class="ti"><i data-lucide="moon"></i></div>
+    <div class="ti"><i data-lucide="command"></i></div>
+    <div class="ts"></div>
+    <div class="ti"><i data-lucide="bell"></i></div>
+    <div class="ti"><i data-lucide="globe"></i></div>
+    <div class="ti"><i data-lucide="search"></i></div>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor Duotone</div>
+<div class="tb">
+    <div class="ti"><i class="ph-duotone ph-house" style="font-size:20px"></i></div>
+    <div class="ti"><i class="ph-duotone ph-question" style="font-size:20px"></i></div>
+    <div class="ti"><i class="ph-duotone ph-sun" style="font-size:20px"></i></div>
+    <div class="ti"><i class="ph-duotone ph-moon" style="font-size:20px"></i></div>
+    <div class="ti"><i class="ph-duotone ph-command" style="font-size:20px"></i></div>
+    <div class="ts"></div>
+    <div class="ti"><i class="ph-duotone ph-bell-ringing" style="font-size:20px"></i></div>
+    <div class="ti"><i class="ph-duotone ph-globe-hemisphere-west" style="font-size:20px"></i></div>
+    <div class="ti"><i class="ph-duotone ph-magnifying-glass" style="font-size:20px"></i></div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     4. AKSİYON BUTONLARI
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">4. Aksiyon Butonları</h2>
+<p class="sec-d">CTA butonları, form işlemleri, CRUD butonları. Phosphor bold ve duotone butonlarla daha iyi bütünleşir.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide</div>
+<div class="br">
+    <button class="btn btn-pm"><i data-lucide="plus"></i> Yeni İş Emri</button>
+    <button class="btn btn-pr"><i data-lucide="save"></i> Kaydet</button>
+    <button class="btn btn-gh"><i data-lucide="edit"></i> Düzenle</button>
+    <button class="btn btn-dn"><i data-lucide="trash-2"></i> Sil</button>
+    <button class="btn btn-ok"><i data-lucide="check-circle-2"></i> Onayla</button>
+    <button class="btn btn-gh"><i data-lucide="download"></i> İndir</button>
+    <button class="btn btn-gh"><i data-lucide="upload"></i> Yükle</button>
+    <button class="btn btn-gh"><i data-lucide="send"></i> Gönder</button>
+    <button class="btn btn-gh"><i data-lucide="printer"></i> Yazdır</button>
+    <button class="btn btn-gh"><i data-lucide="copy"></i> Kopyala</button>
+    <button class="btn btn-gh"><i data-lucide="refresh-cw"></i> Yenile</button>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor (Bold CTA + Fill Aksiyon)</div>
+<div class="br">
+    <button class="btn btn-pm"><i class="ph-bold ph-plus" style="font-size:16px"></i> Yeni İş Emri</button>
+    <button class="btn btn-pr"><i class="ph-fill ph-floppy-disk" style="font-size:16px"></i> Kaydet</button>
+    <button class="btn btn-gh"><i class="ph-bold ph-pencil-simple" style="font-size:16px"></i> Düzenle</button>
+    <button class="btn btn-dn"><i class="ph-fill ph-trash" style="font-size:16px"></i> Sil</button>
+    <button class="btn btn-ok"><i class="ph-fill ph-check-circle" style="font-size:16px"></i> Onayla</button>
+    <button class="btn btn-gh"><i class="ph-bold ph-download-simple" style="font-size:16px"></i> İndir</button>
+    <button class="btn btn-gh"><i class="ph-bold ph-upload-simple" style="font-size:16px"></i> Yükle</button>
+    <button class="btn btn-gh"><i class="ph-fill ph-paper-plane-tilt" style="font-size:16px"></i> Gönder</button>
+    <button class="btn btn-gh"><i class="ph-bold ph-printer" style="font-size:16px"></i> Yazdır</button>
+    <button class="btn btn-gh"><i class="ph-bold ph-copy" style="font-size:16px"></i> Kopyala</button>
+    <button class="btn btn-gh"><i class="ph-bold ph-arrows-clockwise" style="font-size:16px"></i> Yenile</button>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     5. DURUM ROZETLERİ
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">5. Durum Rozetleri (Status Badges)</h2>
+<p class="sec-d">İş emri, bakım, sertifika durumları. Badge boyutunda bile okunabilir ve ayırt edici olmalı.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide</div>
+<div class="bdg-r">
+    <span class="bdg bdg-op"><i data-lucide="circle"></i> Open</span>
+    <span class="bdg bdg-cr"><i data-lucide="alert-circle"></i> Critical</span>
+    <span class="bdg bdg-ov"><i data-lucide="alert-triangle"></i> Overdue</span>
+    <span class="bdg bdg-dr"><i data-lucide="file"></i> Draft</span>
+    <span class="bdg bdg-pg"><i data-lucide="loader-2"></i> In Progress</span>
+    <span class="bdg bdg-dn"><i data-lucide="check-circle-2"></i> Completed</span>
+    <span class="bdg bdg-cr"><i data-lucide="x-circle"></i> Cancelled</span>
+    <span class="bdg bdg-op"><i data-lucide="check"></i> Verified</span>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor Fill (Canlı)</div>
+<div class="bdg-r">
+    <span class="bdg bdg-op"><i class="ph-fill ph-circle" style="font-size:8px"></i> Open</span>
+    <span class="bdg bdg-cr"><i class="ph-fill ph-warning-diamond" style="font-size:14px"></i> Critical</span>
+    <span class="bdg bdg-ov"><i class="ph-fill ph-clock-countdown" style="font-size:14px"></i> Overdue</span>
+    <span class="bdg bdg-dr"><i class="ph-fill ph-note-pencil" style="font-size:14px"></i> Draft</span>
+    <span class="bdg bdg-pg"><i class="ph-fill ph-circle-notch" style="font-size:14px"></i> In Progress</span>
+    <span class="bdg bdg-dn"><i class="ph-fill ph-check-circle" style="font-size:14px"></i> Completed</span>
+    <span class="bdg bdg-cr"><i class="ph-fill ph-x-circle" style="font-size:14px"></i> Cancelled</span>
+    <span class="bdg bdg-op"><i class="ph-fill ph-seal-check" style="font-size:14px"></i> Verified</span>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     6. BOŞ DURUM & YÜKLEME
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">6. Boş Durum & Yükleme Ekranları</h2>
+<p class="sec-d">Veri olmadığında gösterilen büyük ikonlar. Phosphor duotone burada özellikle etkili.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
+    <div class="es"><div class="ei"><i data-lucide="check-circle-2"></i></div><div class="et">Gelen kutusu boş</div><div class="ed">Bekleyen onay yok</div></div>
+    <div class="es"><div class="ei"><i data-lucide="clipboard-list"></i></div><div class="et">Görev yok</div><div class="ed">Her şey yolunda</div></div>
+    <div class="es"><div class="ei"><i data-lucide="inbox"></i></div><div class="et">Boş</div><div class="ed">Henüz veri yok</div></div>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor Duotone (Boosted Opacity)</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
+    <div class="es"><div class="ei" style="background:rgba(var(--ok),.3)"><i class="ph-duotone ph-check-circle" style="font-size:30px;color:rgb(var(--ok))"></i></div><div class="et">Gelen kutusu boş</div><div class="ed">Bekleyen onay yok</div></div>
+    <div class="es"><div class="ei" style="background:rgba(var(--ac),.32)"><i class="ph-duotone ph-clipboard-text" style="font-size:30px;color:rgb(var(--ac))"></i></div><div class="et">Görev yok</div><div class="ed">Her şey yolunda</div></div>
+    <div class="es"><div class="ei" style="background:rgba(var(--pur),.3)"><i class="ph-duotone ph-tray" style="font-size:30px;color:rgb(var(--pur))"></i></div><div class="et">Boş</div><div class="ed">Henüz veri yok</div></div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     7. CHAT & FAB BUTONLARI
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">7. Chat FAB & Bildirim</h2>
+<p class="sec-d">Yüzen chat butonları ve bildirim simgeleri. Phosphor fill FAB boyutunda daha okunaklı.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide</div>
+<div style="display:flex;gap:24px;align-items:center">
+    <div class="fg">
+        <button class="fab fab-c"><i data-lucide="message-circle"></i></button>
+        <button class="fab fab-p"><i data-lucide="message-square"></i></button>
+    </div>
+    <div style="display:flex;gap:10px">
+        <div class="ti" style="border:1px solid rgb(var(--bdr))"><i data-lucide="bell"></i></div>
+        <div class="ti" style="border:1px solid rgb(var(--bdr))"><i data-lucide="check-check"></i></div>
+        <div class="ti" style="border:1px solid rgb(var(--bdr))"><i data-lucide="info"></i></div>
+    </div>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor Fill</div>
+<div style="display:flex;gap:24px;align-items:center">
+    <div class="fg">
+        <button class="fab fab-c"><i class="ph-fill ph-chats-circle" style="font-size:22px"></i></button>
+        <button class="fab fab-p"><i class="ph-fill ph-chat-dots" style="font-size:22px"></i></button>
+    </div>
+    <div style="display:flex;gap:10px">
+        <div class="ti" style="border:1px solid rgb(var(--bdr))"><i class="ph-duotone ph-bell-ringing" style="font-size:20px"></i></div>
+        <div class="ti" style="border:1px solid rgb(var(--bdr))"><i class="ph-duotone ph-checks" style="font-size:20px"></i></div>
+        <div class="ti" style="border:1px solid rgb(var(--bdr))"><i class="ph-duotone ph-info" style="font-size:20px"></i></div>
+    </div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     8. FORM & VERİ GİRİŞ İKONLARI
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">8. Form & Veri Giriş İkonları</h2>
+<p class="sec-d">Login, register, dosya yükleme, input alanları vb. formlarda kullanılan ikonlar.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide</div>
+<div class="ig">
+    <div class="ic"><i data-lucide="eye"></i><div class="ic-n">Eye</div><div class="ic-ctx">Şifre göster</div></div>
+    <div class="ic"><i data-lucide="eye-off"></i><div class="ic-n">EyeOff</div><div class="ic-ctx">Şifre gizle</div></div>
+    <div class="ic"><i data-lucide="mail"></i><div class="ic-n">Mail</div><div class="ic-ctx">Email</div></div>
+    <div class="ic"><i data-lucide="lock"></i><div class="ic-n">Lock</div><div class="ic-ctx">Parola</div></div>
+    <div class="ic"><i data-lucide="user"></i><div class="ic-n">User</div><div class="ic-ctx">Profil</div></div>
+    <div class="ic"><i data-lucide="phone"></i><div class="ic-n">Phone</div><div class="ic-ctx">Telefon</div></div>
+    <div class="ic"><i data-lucide="map-pin"></i><div class="ic-n">MapPin</div><div class="ic-ctx">Konum</div></div>
+    <div class="ic"><i data-lucide="calendar"></i><div class="ic-n">Calendar</div><div class="ic-ctx">Tarih</div></div>
+    <div class="ic"><i data-lucide="image"></i><div class="ic-n">Image</div><div class="ic-ctx">Fotoğraf</div></div>
+    <div class="ic"><i data-lucide="paperclip"></i><div class="ic-n">Paperclip</div><div class="ic-ctx">Ek dosya</div></div>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor Duotone (Boosted + Renkli)</div>
+<div class="ig">
+    <div class="ic"><i class="ph-duotone ph-eye" style="font-size:24px;color:#4f46e5"></i><div class="ic-n">Eye</div><div class="ic-ctx">Şifre göster</div></div>
+    <div class="ic"><i class="ph-duotone ph-eye-slash" style="font-size:24px;color:#6b7280"></i><div class="ic-n">EyeSlash</div><div class="ic-ctx">Şifre gizle</div></div>
+    <div class="ic"><i class="ph-duotone ph-envelope-simple" style="font-size:24px;color:#0369a1"></i><div class="ic-n">EnvelopeSimple</div><div class="ic-ctx">Email</div></div>
+    <div class="ic"><i class="ph-duotone ph-lock" style="font-size:24px;color:#dc2626"></i><div class="ic-n">Lock</div><div class="ic-ctx">Parola</div></div>
+    <div class="ic"><i class="ph-duotone ph-user" style="font-size:24px;color:#7c3aed"></i><div class="ic-n">User</div><div class="ic-ctx">Profil</div></div>
+    <div class="ic"><i class="ph-duotone ph-phone" style="font-size:24px;color:#059669"></i><div class="ic-n">Phone</div><div class="ic-ctx">Telefon</div></div>
+    <div class="ic"><i class="ph-duotone ph-map-pin" style="font-size:24px;color:#e11d48"></i><div class="ic-n">MapPin</div><div class="ic-ctx">Konum</div></div>
+    <div class="ic"><i class="ph-duotone ph-calendar-dots" style="font-size:24px;color:#ea580c"></i><div class="ic-n">CalendarDots</div><div class="ic-ctx">Tarih</div></div>
+    <div class="ic"><i class="ph-duotone ph-image" style="font-size:24px;color:#0891b2"></i><div class="ic-n">Image</div><div class="ic-ctx">Fotoğraf</div></div>
+    <div class="ic"><i class="ph-duotone ph-paperclip" style="font-size:24px;color:#6366f1"></i><div class="ic-n">Paperclip</div><div class="ic-ctx">Ek dosya</div></div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     9. DENİZCİLİK & ENDÜSTRİYEL
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">9. Denizcilik & Endüstriyel İkonlar</h2>
+<p class="sec-d">Sektöre özel ikonlar — gemi, çapa, fabrika, depo, dalga, sensör, uyum vb. Phosphor bunlar için çok daha zengin seçenek sunuyor.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide</div>
+<div class="ig">
+    <div class="ic"><i data-lucide="ship"></i><div class="ic-n">Ship</div><div class="ic-ctx">Gemi</div></div>
+    <div class="ic"><i data-lucide="anchor"></i><div class="ic-n">Anchor</div><div class="ic-ctx">Çapa</div></div>
+    <div class="ic"><i data-lucide="waves"></i><div class="ic-n">Waves</div><div class="ic-ctx">Deniz</div></div>
+    <div class="ic"><i data-lucide="factory"></i><div class="ic-n">Factory</div><div class="ic-ctx">Fabrika</div></div>
+    <div class="ic"><i data-lucide="warehouse"></i><div class="ic-n">Warehouse</div><div class="ic-ctx">Depo</div></div>
+    <div class="ic"><i data-lucide="gauge"></i><div class="ic-n">Gauge</div><div class="ic-ctx">Sensör</div></div>
+    <div class="ic"><i data-lucide="thermometer"></i><div class="ic-n">Thermometer</div><div class="ic-ctx">Sıcaklık</div></div>
+    <div class="ic"><i data-lucide="zap"></i><div class="ic-n">Zap</div><div class="ic-ctx">Enerji</div></div>
+    <div class="ic"><i data-lucide="shield"></i><div class="ic-n">Shield</div><div class="ic-ctx">Güvenlik</div></div>
+    <div class="ic"><i data-lucide="heart-pulse"></i><div class="ic-n">HeartPulse</div><div class="ic-ctx">Sağlık</div></div>
+    <div class="ic"><i data-lucide="scale"></i><div class="ic-n">Scale</div><div class="ic-ctx">Uyum/Hukuk</div></div>
+    <div class="ic"><i data-lucide="brain"></i><div class="ic-n">Brain</div><div class="ic-ctx">AI/Tahmin</div></div>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor Duotone (Boosted + Renkli)</div>
+<div class="ig">
+    <div class="ic"><i class="ph-duotone ph-boat" style="font-size:24px;color:#0369a1"></i><div class="ic-n">Boat</div><div class="ic-ctx">Gemi</div></div>
+    <div class="ic"><i class="ph-duotone ph-anchor" style="font-size:24px;color:#1d4ed8"></i><div class="ic-n">Anchor</div><div class="ic-ctx">Çapa</div></div>
+    <div class="ic"><i class="ph-duotone ph-waves" style="font-size:24px;color:#0891b2"></i><div class="ic-n">Waves</div><div class="ic-ctx">Deniz</div></div>
+    <div class="ic"><i class="ph-duotone ph-factory" style="font-size:24px;color:#a16207"></i><div class="ic-n">Factory</div><div class="ic-ctx">Fabrika</div></div>
+    <div class="ic"><i class="ph-duotone ph-warehouse" style="font-size:24px;color:#92400e"></i><div class="ic-n">Warehouse</div><div class="ic-ctx">Depo</div></div>
+    <div class="ic"><i class="ph-duotone ph-gauge" style="font-size:24px;color:#dc2626"></i><div class="ic-n">Gauge</div><div class="ic-ctx">Sensör</div></div>
+    <div class="ic"><i class="ph-duotone ph-thermometer" style="font-size:24px;color:#ea580c"></i><div class="ic-n">Thermometer</div><div class="ic-ctx">Sıcaklık</div></div>
+    <div class="ic"><i class="ph-duotone ph-lightning" style="font-size:24px;color:#eab308"></i><div class="ic-n">Lightning</div><div class="ic-ctx">Enerji</div></div>
+    <div class="ic"><i class="ph-duotone ph-shield-check" style="font-size:24px;color:#16a34a"></i><div class="ic-n">ShieldCheck</div><div class="ic-ctx">Güvenlik</div></div>
+    <div class="ic"><i class="ph-duotone ph-heartbeat" style="font-size:24px;color:#e11d48"></i><div class="ic-n">Heartbeat</div><div class="ic-ctx">Sağlık</div></div>
+    <div class="ic"><i class="ph-duotone ph-scales" style="font-size:24px;color:#7c3aed"></i><div class="ic-n">Scales</div><div class="ic-ctx">Uyum/Hukuk</div></div>
+    <div class="ic"><i class="ph-duotone ph-brain" style="font-size:24px;color:#9333ea"></i><div class="ic-n">Brain</div><div class="ic-ctx">AI/Tahmin</div></div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     10. TREND & ANALİTİK
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">10. Trend, Grafik & Analitik İkonları</h2>
+<p class="sec-d">Dashboard ve rapor sayfalarında kullanılan trend, grafik, maliyet ikonları.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide</div>
+<div class="ig">
+    <div class="ic"><i data-lucide="trending-up"></i><div class="ic-n">TrendingUp</div><div class="ic-ctx">Artış</div></div>
+    <div class="ic"><i data-lucide="trending-down"></i><div class="ic-n">TrendingDown</div><div class="ic-ctx">Düşüş</div></div>
+    <div class="ic"><i data-lucide="bar-chart-3"></i><div class="ic-n">BarChart3</div><div class="ic-ctx">Grafik</div></div>
+    <div class="ic"><i data-lucide="activity"></i><div class="ic-n">Activity</div><div class="ic-ctx">Aktivite</div></div>
+    <div class="ic"><i data-lucide="dollar-sign"></i><div class="ic-n">DollarSign</div><div class="ic-ctx">Maliyet</div></div>
+    <div class="ic"><i data-lucide="sparkles"></i><div class="ic-n">Sparkles</div><div class="ic-ctx">Premium</div></div>
+    <div class="ic"><i data-lucide="minus"></i><div class="ic-n">Minus</div><div class="ic-ctx">Değişim yok</div></div>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor</div>
+<div class="ig">
+    <div class="ic"><i class="ph-duotone ph-trend-up" style="font-size:22px"></i><div class="ic-n">TrendUp</div><div class="ic-ctx">Artış</div></div>
+    <div class="ic"><i class="ph-duotone ph-trend-down" style="font-size:22px"></i><div class="ic-n">TrendDown</div><div class="ic-ctx">Düşüş</div></div>
+    <div class="ic"><i class="ph-duotone ph-chart-bar" style="font-size:22px"></i><div class="ic-n">ChartBar</div><div class="ic-ctx">Grafik</div></div>
+    <div class="ic"><i class="ph-duotone ph-pulse" style="font-size:22px"></i><div class="ic-n">Pulse</div><div class="ic-ctx">Aktivite</div></div>
+    <div class="ic"><i class="ph-duotone ph-currency-dollar" style="font-size:22px"></i><div class="ic-n">CurrencyDollar</div><div class="ic-ctx">Maliyet</div></div>
+    <div class="ic"><i class="ph-duotone ph-sparkle" style="font-size:22px"></i><div class="ic-n">Sparkle</div><div class="ic-ctx">Premium</div></div>
+    <div class="ic"><i class="ph ph-minus" style="font-size:22px"></i><div class="ic-n">Minus</div><div class="ic-ctx">Değişim yok</div></div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     11. DOSYA & BELGE İKONLARI
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">11. Dosya, Belge & QR İkonları</h2>
+<p class="sec-d">Dosya türleri, indirme/yükleme, QR kod, rapor dışa aktarma ikonları.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide</div>
+<div class="ig">
+    <div class="ic"><i data-lucide="file"></i><div class="ic-n">File</div><div class="ic-ctx">Dosya</div></div>
+    <div class="ic"><i data-lucide="file-text"></i><div class="ic-n">FileText</div><div class="ic-ctx">Belge</div></div>
+    <div class="ic"><i data-lucide="file-check"></i><div class="ic-n">FileCheck</div><div class="ic-ctx">Onaylı dosya</div></div>
+    <div class="ic"><i data-lucide="file-down"></i><div class="ic-n">FileDown</div><div class="ic-ctx">PDF dışa aktar</div></div>
+    <div class="ic"><i data-lucide="file-json"></i><div class="ic-n">FileJson</div><div class="ic-ctx">JSON</div></div>
+    <div class="ic"><i data-lucide="file-spreadsheet"></i><div class="ic-n">FileSpreadsheet</div><div class="ic-ctx">Excel</div></div>
+    <div class="ic"><i data-lucide="qr-code"></i><div class="ic-n">QrCode</div><div class="ic-ctx">QR Kod</div></div>
+    <div class="ic"><i data-lucide="external-link"></i><div class="ic-n">ExternalLink</div><div class="ic-ctx">Dış bağlantı</div></div>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor Duotone</div>
+<div class="ig">
+    <div class="ic"><i class="ph-duotone ph-file" style="font-size:22px"></i><div class="ic-n">File</div><div class="ic-ctx">Dosya</div></div>
+    <div class="ic"><i class="ph-duotone ph-file-text" style="font-size:22px"></i><div class="ic-n">FileText</div><div class="ic-ctx">Belge</div></div>
+    <div class="ic"><i class="ph-duotone ph-file-check" style="font-size:22px"></i><div class="ic-n">FileCheck</div><div class="ic-ctx">Onaylı dosya</div></div>
+    <div class="ic"><i class="ph-duotone ph-file-arrow-down" style="font-size:22px"></i><div class="ic-n">FileArrowDown</div><div class="ic-ctx">PDF dışa aktar</div></div>
+    <div class="ic"><i class="ph-duotone ph-file-code" style="font-size:22px"></i><div class="ic-n">FileCode</div><div class="ic-ctx">JSON</div></div>
+    <div class="ic"><i class="ph-duotone ph-file-xls" style="font-size:22px"></i><div class="ic-n">FileXls</div><div class="ic-ctx">Excel</div></div>
+    <div class="ic"><i class="ph-duotone ph-qr-code" style="font-size:22px"></i><div class="ic-n">QrCode</div><div class="ic-ctx">QR Kod</div></div>
+    <div class="ic"><i class="ph-duotone ph-arrow-square-out" style="font-size:22px"></i><div class="ic-n">ArrowSquareOut</div><div class="ic-ctx">Dış bağlantı</div></div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     12. CİHAZ & BAĞLANTI İKONLARI
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">12. Cihaz, Bağlantı & PWA İkonları</h2>
+<p class="sec-d">Mobil, masaüstü, çevrimiçi/çevrimdışı, kurulum ikonları.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide</div>
+<div class="ig">
+    <div class="ic"><i data-lucide="monitor"></i><div class="ic-n">Monitor</div><div class="ic-ctx">Masaüstü</div></div>
+    <div class="ic"><i data-lucide="smartphone"></i><div class="ic-n">Smartphone</div><div class="ic-ctx">Mobil</div></div>
+    <div class="ic"><i data-lucide="tablet"></i><div class="ic-n">Tablet</div><div class="ic-ctx">Tablet</div></div>
+    <div class="ic"><i data-lucide="wifi"></i><div class="ic-n">Wifi</div><div class="ic-ctx">Çevrimiçi</div></div>
+    <div class="ic"><i data-lucide="wifi-off"></i><div class="ic-n">WifiOff</div><div class="ic-ctx">Çevrimdışı</div></div>
+    <div class="ic"><i data-lucide="share"></i><div class="ic-n">Share</div><div class="ic-ctx">Paylaş</div></div>
+    <div class="ic"><i data-lucide="rocket"></i><div class="ic-n">Rocket</div><div class="ic-ctx">Başlat</div></div>
+    <div class="ic"><i data-lucide="database"></i><div class="ic-n">Database</div><div class="ic-ctx">Veritabanı</div></div>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor Duotone</div>
+<div class="ig">
+    <div class="ic"><i class="ph-duotone ph-desktop" style="font-size:22px"></i><div class="ic-n">Desktop</div><div class="ic-ctx">Masaüstü</div></div>
+    <div class="ic"><i class="ph-duotone ph-device-mobile" style="font-size:22px"></i><div class="ic-n">DeviceMobile</div><div class="ic-ctx">Mobil</div></div>
+    <div class="ic"><i class="ph-duotone ph-device-tablet" style="font-size:22px"></i><div class="ic-n">DeviceTablet</div><div class="ic-ctx">Tablet</div></div>
+    <div class="ic"><i class="ph-duotone ph-wifi-high" style="font-size:22px"></i><div class="ic-n">WifiHigh</div><div class="ic-ctx">Çevrimiçi</div></div>
+    <div class="ic"><i class="ph-duotone ph-wifi-slash" style="font-size:22px"></i><div class="ic-n">WifiSlash</div><div class="ic-ctx">Çevrimdışı</div></div>
+    <div class="ic"><i class="ph-duotone ph-share-network" style="font-size:22px"></i><div class="ic-n">ShareNetwork</div><div class="ic-ctx">Paylaş</div></div>
+    <div class="ic"><i class="ph-duotone ph-rocket-launch" style="font-size:22px"></i><div class="ic-n">RocketLaunch</div><div class="ic-ctx">Başlat</div></div>
+    <div class="ic"><i class="ph-duotone ph-database" style="font-size:22px"></i><div class="ic-n">Database</div><div class="ic-ctx">Veritabanı</div></div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     13. AYARLAR & YÖNETİM
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">13. Ayarlar & Yönetim Sayfası İkonları</h2>
+<p class="sec-d">Settings sayfasında kullanılan ikon grubu — marka, dil, API, entegrasyon, tema vb.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide</div>
+<div class="ig">
+    <div class="ic"><i data-lucide="palette"></i><div class="ic-n">Palette</div><div class="ic-ctx">Tema</div></div>
+    <div class="ic"><i data-lucide="languages"></i><div class="ic-n">Languages</div><div class="ic-ctx">Dil</div></div>
+    <div class="ic"><i data-lucide="key"></i><div class="ic-n">Key</div><div class="ic-ctx">API Key</div></div>
+    <div class="ic"><i data-lucide="key-round"></i><div class="ic-n">KeyRound</div><div class="ic-ctx">Kimlik</div></div>
+    <div class="ic"><i data-lucide="webhook"></i><div class="ic-n">Webhook</div><div class="ic-ctx">Webhook</div></div>
+    <div class="ic"><i data-lucide="toggle-left"></i><div class="ic-n">ToggleLeft</div><div class="ic-ctx">Kapalı</div></div>
+    <div class="ic"><i data-lucide="toggle-right"></i><div class="ic-n">ToggleRight</div><div class="ic-ctx">Açık</div></div>
+    <div class="ic"><i data-lucide="briefcase"></i><div class="ic-n">Briefcase</div><div class="ic-ctx">İş/Rol</div></div>
+    <div class="ic"><i data-lucide="bug"></i><div class="ic-n">Bug</div><div class="ic-ctx">Hata bildir</div></div>
+    <div class="ic"><i data-lucide="lightbulb"></i><div class="ic-n">Lightbulb</div><div class="ic-ctx">Öneri</div></div>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor Duotone</div>
+<div class="ig">
+    <div class="ic"><i class="ph-duotone ph-palette" style="font-size:22px"></i><div class="ic-n">Palette</div><div class="ic-ctx">Tema</div></div>
+    <div class="ic"><i class="ph-duotone ph-translate" style="font-size:22px"></i><div class="ic-n">Translate</div><div class="ic-ctx">Dil</div></div>
+    <div class="ic"><i class="ph-duotone ph-key" style="font-size:22px"></i><div class="ic-n">Key</div><div class="ic-ctx">API Key</div></div>
+    <div class="ic"><i class="ph-duotone ph-identification-card" style="font-size:22px"></i><div class="ic-n">IdentificationCard</div><div class="ic-ctx">Kimlik</div></div>
+    <div class="ic"><i class="ph-duotone ph-webhooks-logo" style="font-size:22px"></i><div class="ic-n">WebhooksLogo</div><div class="ic-ctx">Webhook</div></div>
+    <div class="ic"><i class="ph-duotone ph-toggle-left" style="font-size:22px"></i><div class="ic-n">ToggleLeft</div><div class="ic-ctx">Kapalı</div></div>
+    <div class="ic"><i class="ph-duotone ph-toggle-right" style="font-size:22px"></i><div class="ic-n">ToggleRight</div><div class="ic-ctx">Açık</div></div>
+    <div class="ic"><i class="ph-duotone ph-briefcase" style="font-size:22px"></i><div class="ic-n">Briefcase</div><div class="ic-ctx">İş/Rol</div></div>
+    <div class="ic"><i class="ph-duotone ph-bug" style="font-size:22px"></i><div class="ic-n">Bug</div><div class="ic-ctx">Hata bildir</div></div>
+    <div class="ic"><i class="ph-duotone ph-lightbulb" style="font-size:22px"></i><div class="ic-n">Lightbulb</div><div class="ic-ctx">Öneri</div></div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     14. UI KONTROL İKONLARI (Chevron, Arrow vb.)
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">14. UI Kontrol İkonları (Chevron, Arrow, Sort)</h2>
+<p class="sec-d">Navigasyon okları, sıralama, sayfalama, drag handle gibi küçük kontrol ikonları.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide</div>
+<div class="ig">
+    <div class="ic"><i data-lucide="chevron-left"></i><div class="ic-n">ChevronLeft</div></div>
+    <div class="ic"><i data-lucide="chevron-right"></i><div class="ic-n">ChevronRight</div></div>
+    <div class="ic"><i data-lucide="chevron-down"></i><div class="ic-n">ChevronDown</div></div>
+    <div class="ic"><i data-lucide="chevron-up"></i><div class="ic-n">ChevronUp</div></div>
+    <div class="ic"><i data-lucide="chevrons-left"></i><div class="ic-n">ChevronsLeft</div></div>
+    <div class="ic"><i data-lucide="chevrons-right"></i><div class="ic-n">ChevronsRight</div></div>
+    <div class="ic"><i data-lucide="chevrons-up-down"></i><div class="ic-n">ChevronsUpDown</div></div>
+    <div class="ic"><i data-lucide="arrow-left"></i><div class="ic-n">ArrowLeft</div></div>
+    <div class="ic"><i data-lucide="arrow-right"></i><div class="ic-n">ArrowRight</div></div>
+    <div class="ic"><i data-lucide="arrow-up"></i><div class="ic-n">ArrowUp</div></div>
+    <div class="ic"><i data-lucide="arrow-down"></i><div class="ic-n">ArrowDown</div></div>
+    <div class="ic"><i data-lucide="arrow-up-down"></i><div class="ic-n">ArrowUpDown</div></div>
+    <div class="ic"><i data-lucide="grip-vertical"></i><div class="ic-n">GripVertical</div></div>
+    <div class="ic"><i data-lucide="layout-grid"></i><div class="ic-n">LayoutGrid</div></div>
+    <div class="ic"><i data-lucide="more-vertical"></i><div class="ic-n">MoreVertical</div></div>
+    <div class="ic"><i data-lucide="x"></i><div class="ic-n">X</div></div>
+    <div class="ic"><i data-lucide="menu"></i><div class="ic-n">Menu</div></div>
+    <div class="ic"><i data-lucide="kanban"></i><div class="ic-n">Kanban</div></div>
+    <div class="ic"><i data-lucide="log-out"></i><div class="ic-n">LogOut</div></div>
+    <div class="ic"><i data-lucide="sliders-horizontal"></i><div class="ic-n">SlidersHorizontal</div></div>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor</div>
+<div class="ig">
+    <div class="ic"><i class="ph ph-caret-left" style="font-size:22px"></i><div class="ic-n">CaretLeft</div></div>
+    <div class="ic"><i class="ph ph-caret-right" style="font-size:22px"></i><div class="ic-n">CaretRight</div></div>
+    <div class="ic"><i class="ph ph-caret-down" style="font-size:22px"></i><div class="ic-n">CaretDown</div></div>
+    <div class="ic"><i class="ph ph-caret-up" style="font-size:22px"></i><div class="ic-n">CaretUp</div></div>
+    <div class="ic"><i class="ph ph-caret-double-left" style="font-size:22px"></i><div class="ic-n">CaretDoubleLeft</div></div>
+    <div class="ic"><i class="ph ph-caret-double-right" style="font-size:22px"></i><div class="ic-n">CaretDoubleRight</div></div>
+    <div class="ic"><i class="ph ph-caret-up-down" style="font-size:22px"></i><div class="ic-n">CaretUpDown</div></div>
+    <div class="ic"><i class="ph ph-arrow-left" style="font-size:22px"></i><div class="ic-n">ArrowLeft</div></div>
+    <div class="ic"><i class="ph ph-arrow-right" style="font-size:22px"></i><div class="ic-n">ArrowRight</div></div>
+    <div class="ic"><i class="ph ph-arrow-up" style="font-size:22px"></i><div class="ic-n">ArrowUp</div></div>
+    <div class="ic"><i class="ph ph-arrow-down" style="font-size:22px"></i><div class="ic-n">ArrowDown</div></div>
+    <div class="ic"><i class="ph ph-arrows-down-up" style="font-size:22px"></i><div class="ic-n">ArrowsDownUp</div></div>
+    <div class="ic"><i class="ph-duotone ph-dots-six-vertical" style="font-size:22px"></i><div class="ic-n">DotsSixVertical</div></div>
+    <div class="ic"><i class="ph-duotone ph-grid-four" style="font-size:22px"></i><div class="ic-n">GridFour</div></div>
+    <div class="ic"><i class="ph-bold ph-dots-three-vertical" style="font-size:22px"></i><div class="ic-n">DotsThreeVertical</div></div>
+    <div class="ic"><i class="ph ph-x" style="font-size:22px"></i><div class="ic-n">X</div></div>
+    <div class="ic"><i class="ph ph-list" style="font-size:22px"></i><div class="ic-n">List</div></div>
+    <div class="ic"><i class="ph-duotone ph-kanban" style="font-size:22px"></i><div class="ic-n">Kanban</div></div>
+    <div class="ic"><i class="ph-duotone ph-sign-out" style="font-size:22px"></i><div class="ic-n">SignOut</div></div>
+    <div class="ic"><i class="ph-duotone ph-sliders-horizontal" style="font-size:22px"></i><div class="ic-n">SlidersHorizontal</div></div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     15. STOK & TEDARİK İKONLARI
+     ═══════════════════════════════════ -->
+<div class="sec">
+<h2 class="sec-h">15. Stok, Tedarik & Satın Alma İkonları</h2>
+<p class="sec-d">Envanter yönetimi, satın alma siparişleri, stok uyarıları.</p>
+<div class="cg">
+<div class="pn cur">
+<div class="pn-l">❌ Mevcut — Lucide</div>
+<div class="ig">
+    <div class="ic"><i data-lucide="shopping-cart"></i><div class="ic-n">ShoppingCart</div><div class="ic-ctx">Satın alma</div></div>
+    <div class="ic"><i data-lucide="package-x"></i><div class="ic-n">PackageX</div><div class="ic-ctx">Stok yok</div></div>
+    <div class="ic"><i data-lucide="cog"></i><div class="ic-n">Cog</div><div class="ic-ctx">Parça/Sistem</div></div>
+    <div class="ic"><i data-lucide="check-square"></i><div class="ic-n">CheckSquare</div><div class="ic-ctx">Checkbox ✓</div></div>
+    <div class="ic"><i data-lucide="square"></i><div class="ic-n">Square</div><div class="ic-ctx">Checkbox ☐</div></div>
+</div>
+</div>
+<div class="pn pro">
+<div class="pn-l">✅ Önerilen — Phosphor</div>
+<div class="ig">
+    <div class="ic"><i class="ph-duotone ph-shopping-cart" style="font-size:22px"></i><div class="ic-n">ShoppingCart</div><div class="ic-ctx">Satın alma</div></div>
+    <div class="ic"><i class="ph-duotone ph-package" style="font-size:22px;color:rgb(var(--crit))"></i><div class="ic-n">Package (red)</div><div class="ic-ctx">Stok yok</div></div>
+    <div class="ic"><i class="ph-duotone ph-gear" style="font-size:22px"></i><div class="ic-n">Gear</div><div class="ic-ctx">Parça/Sistem</div></div>
+    <div class="ic"><i class="ph-duotone ph-check-square" style="font-size:22px"></i><div class="ic-n">CheckSquare</div><div class="ic-ctx">Checkbox ✓</div></div>
+    <div class="ic"><i class="ph ph-square" style="font-size:22px"></i><div class="ic-n">Square</div><div class="ic-ctx">Checkbox ☐</div></div>
+</div>
+</div>
+</div>
+</div>
+
+<!-- ═══════════════════════════════════
+     VERDICT
+     ═══════════════════════════════════ -->
+<div class="vd">
+    <h3>Önerinin Özeti: Lucide → Phosphor Icons Geçişi</h3>
+    <p>Tüm 89 Lucide ikonu için Phosphor karşılıkları belirlendi. <strong>3 katmanlı strateji:</strong> KPI/badge/FAB → <strong>fill</strong> (tam dolu, canlı), Sidebar/form/grid → <strong>duotone boosted</strong> (opacity 0.45), UI kontrol okları → <strong>regular</strong> (sade).</p>
+    <div class="pl">
+        <div class="pi">9,072+ ikon (Lucide: ~1,500)</div>
+        <div class="pi">Fill: %100 opak, küçük boyutlarda parlak</div>
+        <div class="pi">Duotone boosted: opacity 0.2→0.45 (CSS fix)</div>
+        <div class="pi">Tree-shakeable — sadece kullanılan ikonlar</div>
+        <div class="pi">TypeScript + React tam destek</div>
+        <div class="pi">MIT lisanslı, ticari kullanıma uygun</div>
+        <div class="pi">Küçük boyutlarda (14-20px) yüksek okunabilirlik</div>
+        <div class="pi">npm: @phosphor-icons/react</div>
+        <div class="pi">Denizcilik/endüstriyel ikonlar zengin</div>
+        <div class="pi">Dark mode uyumlu</div>
+    </div>
+</div>
+
+<script>if(window.lucide)lucide.createIcons();</script>
+</body>
+</html>

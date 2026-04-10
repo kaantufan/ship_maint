@@ -6,7 +6,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ClipboardList, Users, Bell, Building2 } from 'lucide-react';
+import { ClipboardText, Users, Bell, Buildings } from '@phosphor-icons/react';
 import { useAuthStore } from '../store/authStore';
 
 interface QuickAction {
@@ -43,7 +43,7 @@ export default function PersonalAssistant() {
 
     const quickActions: QuickAction[] = [
         {
-            icon: ClipboardList,
+            icon: ClipboardText,
             label: 'Review Assigned Tasks',
             action: () => handleClose('/work-orders'),
         },
@@ -58,7 +58,7 @@ export default function PersonalAssistant() {
             action: () => handleClose('/notifications'),
         },
         {
-            icon: Building2,
+            icon: Buildings,
             label: 'My Facilities',
             action: () => handleClose('/my-facilities'),
         },

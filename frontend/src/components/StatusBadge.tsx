@@ -2,18 +2,18 @@
  * StatusBadge — Neryth 3.1 Cinematic Status System
  * Icon + label badges with strong semantic color identity.
  */
-import type { LucideIcon } from 'lucide-react';
+import type { Icon as IconType } from '@phosphor-icons/react';
 import {
-    AlertTriangle, Clock, CheckCircle2, XCircle,
-    Circle, FileText, Ban, Loader2, CalendarDays,
-    PauseCircle, ChevronUp, Minus, ChevronDown, Wrench,
-    ShieldAlert, CheckCheck, CalendarClock,
-} from 'lucide-react';
+    Warning as AlertTriangle, Clock, CheckCircle as CheckCircle2, XCircle,
+    Circle, FileText, Prohibit as Ban, CircleNotch as Loader2, CalendarBlank as CalendarDays,
+    PauseCircle, CaretUp as ChevronUp, Minus, CaretDown as ChevronDown, Wrench,
+    ShieldWarning as ShieldAlert, Checks as CheckCheck, Timer as CalendarClock,
+} from '@phosphor-icons/react';
 
 /* ── Status type registry ─────────────────────────────────── */
 interface BadgeSpec {
     label: string;
-    icon: LucideIcon;
+    icon: IconType;
     color: string;     /* text / icon */
     bg: string;        /* pill background */
     barColor?: string; /* optional left bar (urgent types) */
@@ -203,7 +203,7 @@ export default function StatusBadge({
         >
             <Icon
                 style={{ width: isSmall ? 11 : 13, height: isSmall ? 11 : 13, flexShrink: 0 }}
-                strokeWidth={2.2}
+                weight="fill"
                 className={spec.pulse ? 'animate-pulse-slow' : undefined}
             />
             {displayLabel}
@@ -254,7 +254,7 @@ export function DaysBadge({ days, unit = 'days', className = '' }: DaysBadgeProp
                 boxShadow: spec.barColor ? `inset 2.5px 0 0 ${spec.barColor}` : undefined,
             }}
         >
-            <Icon style={{ width: 11, height: 11, flexShrink: 0 }} strokeWidth={2.2} />
+            <Icon style={{ width: 11, height: 11, flexShrink: 0 }} weight="fill" />
             {text}
         </span>
     );

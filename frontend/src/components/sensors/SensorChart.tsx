@@ -12,7 +12,7 @@ import {
     Line,
 } from 'recharts';
 import { format, parseISO } from 'date-fns';
-import { Download, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
+import { DownloadSimple as Download, MagnifyingGlassPlus as ZoomIn, MagnifyingGlassMinus as ZoomOut, ArrowCounterClockwise as RotateCcw } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/button';
 import Skeleton from '../ui/Skeleton';

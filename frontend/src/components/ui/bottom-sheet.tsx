@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { cn } from '../../lib/utils';
-import { X } from 'lucide-react';
+import { X } from '@phosphor-icons/react';
 
 /**
  * Neryth 4.0 Bottom Sheet Component

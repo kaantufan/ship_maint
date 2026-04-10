@@ -15,16 +15,16 @@ import {
 } from '../components/ui';
 import {
   Plus,
-  Search,
+  MagnifyingGlass as Search,
   FileText,
-  CheckCircle2,
+  CheckCircle as CheckCircle2,
   Clock,
   XCircle,
   Truck,
   Package,
-  MoreVertical,
-  Loader2
-} from 'lucide-react';
+  DotsThreeVertical as MoreVertical,
+  CircleNotch as Loader2
+} from '@phosphor-icons/react';
 import { format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
 

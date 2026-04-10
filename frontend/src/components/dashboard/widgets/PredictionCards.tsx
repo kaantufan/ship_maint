@@ -4,7 +4,7 @@ import { Card, Badge } from '../../ui';
 import { WidgetProps } from '../types';
 import { useFacilityStore } from '../../../store/facilityStore';
 import { predictionAPI } from '../../../services/api';
-import { Loader2, Brain, AlertTriangle, Clock, Calendar, TrendingUp, Wrench } from 'lucide-react';
+import { CircleNotch as Loader2, Brain, Warning as AlertTriangle, Clock, Calendar, TrendUp as TrendingUp, Wrench } from '@phosphor-icons/react';
 import { format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
 

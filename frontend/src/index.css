@@ -2,6 +2,12 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ── Phosphor Icons — Duotone opacity boost ── */
+/* Default duotone secondary layer is 0.2, too faded for dark UI */
+.ph-duotone::before {
+    opacity: 0.45 !important;
+}
+
 /* ============================================
     NERYTH 3.2 — Premium Purple Design System
     Deep Graphite · Violet Accent · Calm Glass

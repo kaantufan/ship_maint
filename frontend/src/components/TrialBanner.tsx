@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Clock, X, Sparkles } from 'lucide-react';
+import { Clock, X, Sparkle as Sparkles } from '@phosphor-icons/react';
 
 interface TrialBannerProps {
     trialEndsAt?: string | null;

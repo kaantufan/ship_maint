@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, Globe } from 'lucide-react';
+import { CaretDown as ChevronDown, Globe } from '@phosphor-icons/react';
 
 const LANGUAGES = [
     { code: 'en', name: 'English', flag: 'GB' },

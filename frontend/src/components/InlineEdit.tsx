@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, KeyboardEvent } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Loader2, Check, X } from 'lucide-react';
+import { CircleNotch as Loader2, Check, X } from '@phosphor-icons/react';
 
 interface InlineEditProps {
   value: string;

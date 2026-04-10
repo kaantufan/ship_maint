@@ -8,12 +8,12 @@ import {
     Check,
     Thermometer,
     Gauge,
-    Activity,
-    Zap,
-    Droplets,
+    Pulse as Activity,
+    Lightning as Zap,
+    Drop as Droplets,
     Wind,
     Clock,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '../ui/button';
 import { Input, Label, Textarea } from '../ui/input';

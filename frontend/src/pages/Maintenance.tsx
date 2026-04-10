@@ -9,17 +9,17 @@ import { useTerminology } from '../hooks/useTerminology';
 import {
     Wrench,
     Plus,
-    Loader2,
+    CircleNotch as Loader2,
     CheckCircle,
     XCircle,
     Eye,
-    Trash2,
+    Trash as Trash2,
     Calendar,
     User,
     Clock,
     FileText,
-    Pencil,
-} from 'lucide-react';
+    PencilSimple as Pencil,
+} from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import SearchInput from '../components/SearchInput';
 import Modal from '../components/Modal';

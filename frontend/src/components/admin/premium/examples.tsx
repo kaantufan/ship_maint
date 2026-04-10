@@ -8,9 +8,9 @@ import {
     Wrench,
     CheckCircle,
     Clock,
-    Building2,
+    Buildings as Building2,
     ArrowRight,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { ColumnDef } from '@tanstack/react-table';
 
 // Premium UI Components

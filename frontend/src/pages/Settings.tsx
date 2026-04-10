@@ -7,23 +7,23 @@ import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin as checkIsAdmin } from '../store/authStore';
 import {
     Plus,
-    Edit,
-    Trash2,
-    Loader2,
-    Building2,
+    PencilSimple as Edit,
+    Trash as Trash2,
+    CircleNotch as Loader2,
+    Buildings as Building2,
     Shield,
     Wrench,
-    Languages,
+    Translate as Languages,
     Palette,
-    Zap,
+    Lightning as Zap,
     Globe,
-    MessageSquare,
+    ChatText as MessageSquare,
     Bug,
     Lightbulb,
-    TrendingUp,
-    HelpCircle,
+    TrendUp as TrendingUp,
+    Question as HelpCircle,
     Clock
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import HintButton from '../components/HintButton';
 import toast from 'react-hot-toast';
 import Modal from '../components/Modal';
@@ -116,6 +116,7 @@ export default function SettingsPage() {
 // FACILITY TYPES TAB
 // ==========================================
 function FacilityTypesTab() {
+    const { t: i18t } = useTranslation();
     const t = useTerminology();
     const queryClient = useQueryClient();
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -247,6 +248,7 @@ const RANK_PERMISSIONS = [
 // RANKS TAB
 // ==========================================
 function RanksTab() {
+    const { t: i18t } = useTranslation();
     const queryClient = useQueryClient();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editing, setEditing] = useState<any>(null);
@@ -447,6 +449,7 @@ function RanksTab() {
 // MAINTENANCE TYPES TAB
 // ==========================================
 function MaintenanceTypesTab() {
+    const { t: i18t } = useTranslation();
     const queryClient = useQueryClient();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editing, setEditing] = useState<any>(null);

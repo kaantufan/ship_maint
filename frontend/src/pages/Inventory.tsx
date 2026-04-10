@@ -7,12 +7,12 @@ import { useAuthStore, isAdmin } from '../store/authStore';
 import {
     Package,
     Plus,
-    Edit,
-    Trash2,
-    Loader2,
-    RefreshCw,
-    AlertTriangle,
-} from 'lucide-react';
+    PencilSimple as Edit,
+    Trash as Trash2,
+    CircleNotch as Loader2,
+    ArrowsClockwise as RefreshCw,
+    Warning as AlertTriangle,
+} from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import HintButton from '../components/HintButton';
 import SearchInput from '../components/SearchInput';

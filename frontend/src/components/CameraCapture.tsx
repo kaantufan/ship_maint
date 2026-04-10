@@ -7,12 +7,12 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     Camera,
-    RefreshCw,
+    ArrowsClockwise as RefreshCw,
     Check,
     X,
-    SwitchCamera,
-    AlertCircle,
-} from 'lucide-react';
+    CameraRotate as SwitchCamera,
+    WarningCircle as AlertCircle,
+} from '@phosphor-icons/react';
 
 interface CameraCaptureProps {
     /** Called when a photo is captured */

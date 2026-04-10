@@ -9,9 +9,9 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  Loader2,
-  Building2,
-} from 'lucide-react';
+  CircleNotch as Loader2,
+  Buildings as Building2,
+} from '@phosphor-icons/react';
 import { facilitiesAPI } from '../services/api';
 import { useFacilityStore } from '../store/facilityStore';
 import SectorPicker from '../components/SectorPicker';

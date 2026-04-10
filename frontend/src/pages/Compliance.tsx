@@ -6,16 +6,16 @@ import { queryKeys } from '../services/queryKeys';
 import { useFacilityStore } from '../store/facilityStore';
 import {
   Shield,
-  Ship,
-  AlertTriangle,
-  CheckCircle2,
-  ChevronRight,
+  Boat as Ship,
+  Warning as AlertTriangle,
+  CheckCircle as CheckCircle2,
+  CaretRight as ChevronRight,
   FileText,
-  AlertCircle,
-  BookOpen,
-  Scale,
-  HeartPulse
-} from 'lucide-react';
+  WarningCircle as AlertCircle,
+  BookOpenText as BookOpen,
+  Scales as Scale,
+  Heartbeat as HeartPulse
+} from '@phosphor-icons/react';
 import { motion } from 'framer-motion';
 import { ComplianceProgressBar, ComplianceBadge } from '../components/compliance/ComplianceProgressBar';
 import Modal from '../components/Modal';

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Activity, TrendingUp, TrendingDown, Settings, Users } from 'lucide-react';
+import { Pulse as Activity, TrendUp as TrendingUp, TrendDown as TrendingDown, GearSix as Settings, Users } from '@phosphor-icons/react';
 import api from '../../services/client';
 
 interface HighRiskPart {

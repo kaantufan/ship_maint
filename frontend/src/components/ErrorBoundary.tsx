@@ -1,5 +1,5 @@
 import React, { Component, type ReactNode } from 'react';
-import { AlertTriangle, RefreshCw, Home } from 'lucide-react';
+import { Warning as AlertTriangle, ArrowsClockwise as RefreshCw, House as Home } from '@phosphor-icons/react';
 
 interface ErrorBoundaryProps {
     children: ReactNode;

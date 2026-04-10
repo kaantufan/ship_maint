@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { cn } from '../../lib/utils';
-import { Upload, X, File, Image, FileText } from 'lucide-react';
+import { UploadSimple as Upload, X, File, Image, FileText } from '@phosphor-icons/react';
 
 /**
  * Neryth 4.0 File Upload Dropzone

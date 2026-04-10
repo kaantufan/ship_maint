@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useForm } from 'react-hook-form';
-import { ArrowLeft, Save, FileText, Building2, Calendar, DollarSign, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, FloppyDisk as Save, FileText, Buildings as Building2, Calendar, CurrencyDollar as DollarSign, Warning as AlertTriangle } from '@phosphor-icons/react';
 import { surveysAPI, SurveyType, ClassSociety, SurveyFinding, Survey } from '../services/api/surveys';
 import { certificatesAPI } from '../services/api/certificates';
 import { facilitiesAPI } from '../services/api';

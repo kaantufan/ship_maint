@@ -7,23 +7,23 @@ import { useAuthStore, isAdmin } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import { useTranslation } from 'react-i18next';
 import {
-    Building2,
+    Buildings as Building2,
     Plus,
-    Edit,
-    Trash2,
-    Loader2,
-    Settings,
-    ChevronRight,
-    Ship,
+    PencilSimple as Edit,
+    Trash as Trash2,
+    CircleNotch as Loader2,
+    GearSix as Settings,
+    CaretRight as ChevronRight,
+    Boat as Ship,
     Factory,
     Anchor,
     Building,
     Warehouse,
     Waves,
-    Zap,
+    Lightning as Zap,
     Wrench,
     Check,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import HintButton from '../components/HintButton';

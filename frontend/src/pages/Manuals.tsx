@@ -4,12 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { manualsAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import {
-    Download,
-    Trash2,
-    Loader2,
+    DownloadSimple as Download,
+    Trash as Trash2,
+    CircleNotch as Loader2,
     FileText,
-    Upload
-} from 'lucide-react';
+    UploadSimple as Upload
+} from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import HintButton from '../components/HintButton';
 import SearchInput from '../components/SearchInput';

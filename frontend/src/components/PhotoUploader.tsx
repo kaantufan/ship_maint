@@ -3,13 +3,13 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     Camera,
-    ImagePlus,
+    ImageSquare as ImagePlus,
     X,
-    ZoomIn,
-    Trash2,
-    Loader2,
-    Upload,
-} from 'lucide-react';
+    MagnifyingGlassPlus as ZoomIn,
+    Trash,
+    CircleNotch as Loader2,
+    UploadSimple as Upload,
+} from '@phosphor-icons/react';
 import { maintenanceAPI } from '../services/api';
 import CameraCapture from './CameraCapture';
 import toast from 'react-hot-toast';

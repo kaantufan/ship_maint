@@ -10,17 +10,17 @@ import { SurveyStatusBadge } from '../components/surveys/SurveyStatusBadge';
 import { FindingsList } from '../components/surveys/FindingsList';
 import toast from 'react-hot-toast';
 import {
-    ClipboardList,
+    ClipboardText as ClipboardList,
     Plus,
-    Search,
-    Filter,
+    MagnifyingGlass as Search,
+    Funnel as Filter,
     Calendar,
-    Building2,
-    Edit,
-    Trash2,
-    Loader2,
+    Buildings as Building2,
+    PencilSimple as Edit,
+    Trash as Trash2,
+    CircleNotch as Loader2,
     CheckCircle,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { motion } from 'framer-motion';
 import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';

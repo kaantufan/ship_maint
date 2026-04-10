@@ -1,10 +1,11 @@
 import { ReactNode } from 'react';
-import { LucideIcon, TrendingUp, TrendingDown, Minus } from 'lucide-react';
+import type { Icon as IconType } from '@phosphor-icons/react';
+import { TrendUp as TrendingUp, TrendDown as TrendingDown, Minus } from '@phosphor-icons/react';
 
 interface StatCardProps {
     title: string;
     value: number | string;
-    icon: LucideIcon;
+    icon: IconType;
     color: 'blue' | 'green' | 'amber' | 'red' | 'purple' | 'cyan';
     trend?: { value: number; label?: string };
     subtitle?: string;
@@ -85,7 +86,7 @@ export default function StatCard({ title, value, icon: Icon, color, trend, subti
                     className={`flex-shrink-0 p-2.5 rounded-xl transition-all duration-220 ${colors.iconColor}`}
                     style={{ background: colors.iconBg, opacity: 0.85 }}
                 >
-                    <Icon size={16} strokeWidth={1.6} />
+                    <Icon size={16} weight="duotone" />
                 </div>
             </div>
         </div>

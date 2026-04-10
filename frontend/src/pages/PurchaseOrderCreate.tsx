@@ -15,12 +15,12 @@ import {
 } from '../components/ui';
 import {
   Plus,
-  Trash2,
+  Trash as Trash2,
   ArrowLeft,
-  Loader2,
-  Search,
+  CircleNotch as Loader2,
+  MagnifyingGlass as Search,
   Package
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 
 interface POItem {
   id: string;

@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Socket } from 'socket.io-client';
-import { Send, Image, X, Loader2 } from 'lucide-react';
+import { PaperPlaneRight as Send, Image, X, CircleNotch as Loader2 } from '@phosphor-icons/react';
 
 interface Attachment {
     url: string;

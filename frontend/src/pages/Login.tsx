@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { authAPI } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { usePublicBranding } from '../hooks/useBranding';
-import { Eye, EyeOff, Loader2, Shield, BarChart3, Wrench } from 'lucide-react';
+import { Eye, EyeSlash as EyeOff, CircleNotch as Loader2, Shield, ChartBar as BarChart3, Wrench } from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
 import LanguageSelector from '../components/LanguageSelector';
 import toast from 'react-hot-toast';

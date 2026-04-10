@@ -1,5 +1,5 @@
 import { useState, useMemo, ReactNode } from 'react';
-import { ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { CaretUp as ChevronUp, CaretDown as ChevronDown, CaretUpDown as ChevronsUpDown, CaretLeft as ChevronLeft, CaretRight as ChevronRight } from '@phosphor-icons/react';
 
 interface Column<T> {
     key: string;

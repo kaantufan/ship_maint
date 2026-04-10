@@ -1,4 +1,4 @@
-import { Loader2, AlertTriangle } from 'lucide-react';
+import { CircleNotch as Loader2, Warning as AlertTriangle } from '@phosphor-icons/react';
 import Modal from './Modal';
 
 interface ConfirmDialogProps {

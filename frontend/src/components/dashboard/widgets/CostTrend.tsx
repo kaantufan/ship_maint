@@ -4,7 +4,7 @@ import { Card, Select } from '../../ui';
 import { WidgetProps } from '../types';
 import { useFacilityStore } from '../../../store/facilityStore';
 import { workOrdersAPI } from '../../../services/api';
-import { Loader2, TrendingUp, TrendingDown, DollarSign } from 'lucide-react';
+import { CircleNotch as Loader2, TrendUp as TrendingUp, TrendDown as TrendingDown, CurrencyDollar as DollarSign } from '@phosphor-icons/react';
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, LineChart, Line } from 'recharts';
 import { useState } from 'react';
 

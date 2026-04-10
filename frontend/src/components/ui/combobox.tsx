@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { cn } from '../../lib/utils';
-import { ChevronDown, X, Search } from 'lucide-react';
+import { CaretDown as ChevronDown, X, MagnifyingGlass as Search } from '@phosphor-icons/react';
 
 /**
  * Neryth 4.0 Combobox Component

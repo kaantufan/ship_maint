@@ -3,9 +3,9 @@ import { enUS } from 'date-fns/locale';
 import { useNavigate } from 'react-router-dom';
 import {
     Wrench,
-    ClipboardList,
+    ClipboardText as ClipboardList,
     Clock,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import StatusBadge from './StatusBadge';
 
 interface RecentAction {

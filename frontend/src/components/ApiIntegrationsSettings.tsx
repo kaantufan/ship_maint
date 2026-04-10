@@ -8,20 +8,20 @@ import { apiKeysAPI, webhooksAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import {
     Key,
-    Webhook,
+    WebhooksLogo as Webhook,
     Plus,
-    Trash2,
-    Loader2,
+    Trash,
+    CircleNotch as Loader2,
     Copy,
     Check,
-    AlertTriangle,
-    Send,
+    Warning as AlertTriangle,
+    PaperPlaneRight as Send,
     ToggleLeft,
     ToggleRight,
     Shield,
     Clock,
-    Zap,
-} from 'lucide-react';
+    Lightning as Zap,
+} from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import Modal from './Modal';
 import ConfirmDialog from './ConfirmDialog';
@@ -177,7 +177,7 @@ function ApiKeysSection() {
     if (isLoading) {
         return (
             <div className="flex items-center justify-center py-16">
-                <Loader2 className="animate-spin text-n-accent" size={24} />
+                <Loader2 className="animate-spin text-n-accent" size={24} weight="fill" />
             </div>
         );
     }
@@ -275,7 +275,7 @@ function ApiKeysSection() {
                                             className="p-1.5 text-n-crit hover:text-n-crit hover:bg-n-crit/10 rounded-lg transition-all"
                                             title="Revoke"
                                         >
-                                            <Trash2 size={14} />
+                                            <Trash size={14} />
                                         </button>
                                     )}
                                 </div>
@@ -453,7 +453,7 @@ function CreateApiKeyModal({
                         disabled={isCreating || !name.trim() || selectedPerms.length === 0}
                         className="btn-primary text-sm gap-1.5"
                     >
-                        {isCreating ? <Loader2 size={14} className="animate-spin" /> : <Key size={14} />}
+                        {isCreating ? <Loader2 size={14} className="animate-spin" weight="fill" /> : <Key size={14} />}
                         Create
                     </button>
                 </div>
@@ -516,7 +516,7 @@ function WebhooksSection() {
     if (isLoading) {
         return (
             <div className="flex items-center justify-center py-16">
-                <Loader2 className="animate-spin text-n-accent" size={24} />
+                <Loader2 className="animate-spin text-n-accent" size={24} weight="fill" />
             </div>
         );
     }
@@ -622,7 +622,7 @@ function WebhooksSection() {
                                         className="p-1.5 text-n-muted hover:text-n-accent hover:bg-n-accent/10 rounded-lg transition-all"
                                         title="Send Test"
                                     >
-                                        {testingId === sub.id ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                                        {testingId === sub.id ? <Loader2 size={14} className="animate-spin" weight="fill" /> : <Send size={14} />}
                                     </button>
                                     {/* Delete */}
                                     <button
@@ -630,7 +630,7 @@ function WebhooksSection() {
                                         className="p-1.5 text-n-crit hover:text-n-crit hover:bg-n-crit/10 rounded-lg transition-all"
                                         title="Delete"
                                     >
-                                        <Trash2 size={14} />
+                                        <Trash size={14} />
                                     </button>
                                 </div>
                             </div>
@@ -793,7 +793,7 @@ function CreateWebhookModal({
                         disabled={isCreating || !url.trim() || selectedEvents.length === 0}
                         className="btn-primary text-sm gap-1.5"
                     >
-                        {isCreating ? <Loader2 size={14} className="animate-spin" /> : <Webhook size={14} />}
+                        {isCreating ? <Loader2 size={14} className="animate-spin" weight="fill" /> : <Webhook size={14} />}
                         Create
                     </button>
                 </div>

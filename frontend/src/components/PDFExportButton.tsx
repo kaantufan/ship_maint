@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from './ui';
-import { FileDown, Loader2 } from 'lucide-react';
+import { FileArrowDown as FileDown, CircleNotch as Loader2 } from '@phosphor-icons/react';
 import api from '../services/client';
 
 interface PDFExportButtonProps {

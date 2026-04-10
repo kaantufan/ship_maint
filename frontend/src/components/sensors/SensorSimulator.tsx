@@ -4,13 +4,13 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
     Play,
     Square,
-    Activity,
-    TrendingDown,
-    AlertTriangle,
-    Zap,
-    RefreshCw,
-    Save,
-} from 'lucide-react';
+    Pulse as Activity,
+    TrendDown as TrendingDown,
+    Warning as AlertTriangle,
+    Lightning as Zap,
+    ArrowsClockwise as RefreshCw,
+    FloppyDisk as Save,
+} from '@phosphor-icons/react';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { Switch } from '../ui/switch';

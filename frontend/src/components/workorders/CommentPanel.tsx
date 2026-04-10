@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { Socket } from 'socket.io-client';
-import { MessageCircle } from 'lucide-react';
+import { ChatCircle as MessageCircle } from '@phosphor-icons/react';
 import { CommentItem } from './CommentItem';
 
 interface Attachment {

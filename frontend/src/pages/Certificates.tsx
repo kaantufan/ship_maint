@@ -5,9 +5,9 @@ import { useTranslation } from 'react-i18next';
 import {
   FileText,
   Plus,
-  Building2,
-  AlertTriangle,
-} from 'lucide-react';
+  Buildings as Building2,
+  Warning as AlertTriangle,
+} from '@phosphor-icons/react';
 import SearchInput from '../components/SearchInput';
 import DataTable from '../components/DataTable';
 import EmptyState from '../components/EmptyState';

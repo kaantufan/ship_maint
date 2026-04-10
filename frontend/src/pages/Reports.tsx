@@ -4,15 +4,15 @@ import { useTranslation } from 'react-i18next';
 import api from '../services/client';
 import {
     FileText,
-    Download,
-    Trash2,
-    Loader2,
+    DownloadSimple as Download,
+    Trash as Trash2,
+    CircleNotch as Loader2,
     Calendar,
-    BarChart3,
+    ChartBar as BarChart3,
     Clock,
-    FileJson,
-    FileSpreadsheet,
-} from 'lucide-react';
+    FileJs as FileJson,
+    FileXls as FileSpreadsheet,
+} from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import ConfirmDialog from '../components/ConfirmDialog';
 

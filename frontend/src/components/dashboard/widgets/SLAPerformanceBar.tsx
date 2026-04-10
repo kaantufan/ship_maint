@@ -5,7 +5,7 @@ import { Card } from '../../ui';
 import { WidgetProps } from '../types';
 import { useFacilityStore } from '../../../store/facilityStore';
 import { slaAPI } from '../../../services/api';
-import { Loader2 } from 'lucide-react';
+import { CircleNotch as Loader2 } from '@phosphor-icons/react';
 
 export default function SLAPerformanceBar({ config, className }: WidgetProps) {
   const { t } = useTranslation();

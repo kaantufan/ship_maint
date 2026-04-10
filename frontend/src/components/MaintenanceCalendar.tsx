@@ -6,7 +6,7 @@ import {
     getMonth, getYear,
 } from 'date-fns';
 import { enUS } from 'date-fns/locale';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { CaretLeft as ChevronLeft, CaretRight as ChevronRight } from '@phosphor-icons/react';
 
 interface MaintenanceEvent {
     id: string;

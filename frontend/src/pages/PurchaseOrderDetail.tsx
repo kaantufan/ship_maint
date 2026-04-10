@@ -18,14 +18,14 @@ import {
 import {
   ArrowLeft,
   FileText,
-  CheckCircle2,
+  CheckCircle as CheckCircle2,
   Clock,
   Truck,
   Package,
   Printer,
-  Loader2,
-  ChevronRight
-} from 'lucide-react';
+  CircleNotch as Loader2,
+  CaretRight as ChevronRight
+} from '@phosphor-icons/react';
 import { format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
 

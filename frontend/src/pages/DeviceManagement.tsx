@@ -3,15 +3,15 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { devicesAPI } from '../services/api';
 import {
-    Monitor,
-    Smartphone,
-    Tablet,
-    Trash2,
-    Loader2,
+    Desktop as Monitor,
+    DeviceMobile as Smartphone,
+    DeviceTablet as Tablet,
+    Trash as Trash2,
+    CircleNotch as Loader2,
     Shield,
     MapPin,
     Clock
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import ConfirmDialog from '../components/ConfirmDialog';
 

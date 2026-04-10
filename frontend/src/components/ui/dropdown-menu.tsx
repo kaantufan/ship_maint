@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { cn } from '../../lib/utils';
-import { Check, ChevronRight } from 'lucide-react';
+import { Check, CaretRight as ChevronRight } from '@phosphor-icons/react';
 
 /**
  * Neryth 4.0 Dropdown Menu Component

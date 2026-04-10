@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { CheckCircle2, X, ArrowLeft } from 'lucide-react';
+import { CheckCircle as CheckCircle2, X, ArrowLeft } from '@phosphor-icons/react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 

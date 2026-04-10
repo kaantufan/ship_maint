@@ -4,7 +4,7 @@ import { Card, Badge } from '../../ui';
 import { WidgetProps } from '../types';
 import { useFacilityStore } from '../../../store/facilityStore';
 import { workOrdersAPI } from '../../../services/api';
-import { Loader2, Clock, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { CircleNotch as Loader2, Clock, WarningCircle as AlertCircle, CheckCircle as CheckCircle2 } from '@phosphor-icons/react';
 import { formatDistanceToNow } from 'date-fns';
 import { enUS } from 'date-fns/locale';
 import { useNavigate } from 'react-router-dom';

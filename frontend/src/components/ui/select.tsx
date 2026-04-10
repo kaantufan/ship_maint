@@ -2,7 +2,7 @@
  * Simple Select component using native select element
  */
 import * as React from 'react';
-import { ChevronDown } from 'lucide-react';
+import { CaretDown as ChevronDown } from '@phosphor-icons/react';
 import { cn } from '../../lib/utils';
 
 export interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {

@@ -1,4 +1,4 @@
-import { ArrowUpRight, ArrowDownRight, Minus } from 'lucide-react';
+import { ArrowUpRight, ArrowDownRight, Minus } from '@phosphor-icons/react';
 import { motion } from 'framer-motion';
 import type { FC } from 'react';
 

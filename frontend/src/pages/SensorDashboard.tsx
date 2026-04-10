@@ -3,21 +3,21 @@ import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-    Activity,
-    AlertTriangle,
+    Pulse as Activity,
+    Warning as AlertTriangle,
     Bell,
-    Building2,
-    ChevronRight,
-    LayoutGrid,
+    Buildings as Building2,
+    CaretRight as ChevronRight,
+    SquaresFour as LayoutGrid,
     List,
     Plus,
-    RefreshCw,
-    Search,
+    ArrowsClockwise as RefreshCw,
+    MagnifyingGlass as Search,
     Thermometer,
     Gauge,
-    TrendingUp,
-    Zap,
-} from 'lucide-react';
+    TrendUp as TrendingUp,
+    Lightning as Zap,
+} from '@phosphor-icons/react';
 import { Link } from 'react-router-dom';
 import { Card, CardContent, StatCard } from '../components/ui/card';
 import { Button } from '../components/ui/button';

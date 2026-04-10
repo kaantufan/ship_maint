@@ -3,11 +3,11 @@ import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
 import {
     Bell,
-    Save,
-    AlertTriangle,
-    AlertCircle,
+    FloppyDisk as Save,
+    Warning as AlertTriangle,
+    WarningCircle as AlertCircle,
     Plus,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { Button } from '../ui/button';
 import { Input, Label } from '../ui/input';
 import { Switch } from '../ui/switch';

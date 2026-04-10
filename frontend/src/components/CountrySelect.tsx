@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ChevronDown, Search, X, Anchor } from 'lucide-react';
+import { CaretDown as ChevronDown, MagnifyingGlass as Search, X, Anchor } from '@phosphor-icons/react';
 import { countries, type Country } from '../data/countries';
 
 interface CountrySelectProps {

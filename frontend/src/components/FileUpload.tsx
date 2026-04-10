@@ -1,7 +1,7 @@
 import { useState, useRef } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { Upload, FileText, Image, Loader2, Trash2, Download } from 'lucide-react';
+import { UploadSimple as Upload, FileText, Image, CircleNotch as Loader2, Trash as Trash2, DownloadSimple as Download } from '@phosphor-icons/react';
 import { documentsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 

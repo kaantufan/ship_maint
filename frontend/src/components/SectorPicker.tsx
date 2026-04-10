@@ -3,26 +3,26 @@ import { useQuery } from '@tanstack/react-query';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { cn } from '../lib/utils';
+import type { Icon as LucideIcon } from '@phosphor-icons/react';
 import {
-  Ship,
-  Plane,
+  Boat as Ship,
+  Airplane as Plane,
   Heart,
   Factory,
   Building,
   Truck,
-  Zap,
-  Radio,
-  Wheat,
-  Hotel,
+  Lightning as Zap,
+  Broadcast as Radio,
+  Plant as Wheat,
+  Bed as Hotel,
   GraduationCap,
   ShoppingBag,
   HardHat,
-  Droplets,
-  Building2,
-  Loader2,
+  Drop as Droplets,
+  Buildings as Building2,
+  CircleNotch as Loader2,
   Check,
-  type LucideIcon,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 
 interface SectorFromAPI {
   code: string;

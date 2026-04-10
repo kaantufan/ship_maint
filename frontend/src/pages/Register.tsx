@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form';
 import { motion } from 'framer-motion';
 import { registrationAPI } from '../services/api';
 import { useAuthStore } from '../store/authStore';
-import { Eye, EyeOff, Loader2, CheckCircle2, XCircle, Building2, Mail, User, Lock } from 'lucide-react';
+import { Eye, EyeSlash as EyeOff, CircleNotch as Loader2, CheckCircle as CheckCircle2, XCircle, Buildings as Building2, EnvelopeSimple as Mail, User, Lock } from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
 import toast from 'react-hot-toast';
 

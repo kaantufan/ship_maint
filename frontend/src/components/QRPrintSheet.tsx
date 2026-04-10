@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { qrAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { Printer, QrCode, X, CheckSquare, Square, Building2, Cog, Wrench } from 'lucide-react';
+import { Printer, QrCode, X, CheckSquare, Square, Buildings, Gear as Cog, Wrench } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 
 interface QRPrintSheetProps {
@@ -11,7 +11,7 @@ interface QRPrintSheetProps {
 }
 
 const TYPE_ICONS: Record<string, any> = {
-    facility: Building2,
+    facility: Buildings,
     system: Cog,
     part: Wrench,
 };

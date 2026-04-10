@@ -4,10 +4,10 @@ import { fleetAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { Link } from 'react-router-dom';
 import {
-    Ship, Building2, Wrench, AlertTriangle, ChevronRight,
-    SlidersHorizontal, Activity, BarChart3, Shield,
+    Boat as Ship, Buildings as Building2, Wrench, Warning as AlertTriangle, CaretRight as ChevronRight,
+    Sliders as SlidersHorizontal, Pulse as Activity, ChartBar as BarChart3, Shield,
     Clock,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { motion } from 'framer-motion';
 import SearchInput from '../components/SearchInput';
 import HealthScoreGauge, { getScoreColor } from '../components/HealthScoreGauge';

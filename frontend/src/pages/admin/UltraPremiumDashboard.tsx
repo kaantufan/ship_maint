@@ -3,21 +3,21 @@ import { useQuery } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     Users,
-    Activity,
-    ClipboardList,
+    Pulse as Activity,
+    ClipboardText as ClipboardList,
     Clock,
-    Download,
-    ChevronDown,
-    Building2,
+    DownloadSimple as Download,
+    CaretDown as ChevronDown,
+    Buildings as Building2,
     ArrowUpRight,
-    Mail,
+    EnvelopeSimple as Mail,
     Phone,
     MapPin,
     Shield,
-    TrendingUp,
-    RefreshCw,
-    AlertCircle,
-} from 'lucide-react';
+    TrendUp as TrendingUp,
+    ArrowsClockwise as RefreshCw,
+    WarningCircle as AlertCircle,
+} from '@phosphor-icons/react';
 import {
     AreaChart,
     Area,

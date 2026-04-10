@@ -25,7 +25,7 @@ import { Card, Button, Dialog, DialogContent, DialogHeader, DialogTitle } from '
 import WidgetConfigDialog from './WidgetConfigDialog';
 import { useDashboardLayout } from '../../hooks/useDashboardLayout';
 import { useFacilityStore } from '../../store/facilityStore';
-import { Plus, X, LayoutGrid, Settings, GripVertical } from 'lucide-react';
+import { Plus, X, SquaresFour as LayoutGrid, GearSix as Settings, DotsSixVertical as GripVertical } from '@phosphor-icons/react';
 import 'react-grid-layout/css/styles.css';
 
 const ResponsiveGridLayout = RGL.WidthProvider(RGL.Responsive);

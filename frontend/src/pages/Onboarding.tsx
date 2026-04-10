@@ -6,10 +6,10 @@ import { useFacilityStore } from '../store/facilityStore';
 import { demoAPI, facilitiesAPI } from '../services/api';
 import SectorPicker from '../components/SectorPicker';
 import {
-    ChevronRight, ChevronLeft, CheckCircle2,
-    Loader2, Rocket, Database, Building2, Settings, Users,
+    CaretRight as ChevronRight, CaretLeft as ChevronLeft, CheckCircle as CheckCircle2,
+    CircleNotch as Loader2, Rocket, Database, Buildings as Building2, GearSix as Settings, Users,
     Sparkles,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
 import toast from 'react-hot-toast';
 import { useForm } from 'react-hook-form';

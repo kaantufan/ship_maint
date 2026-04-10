@@ -3,7 +3,7 @@
  * Shows a spinner/progress arc during pull and refresh.
  */
 import { motion } from 'framer-motion';
-import { RefreshCw } from 'lucide-react';
+import { ArrowsClockwise as RefreshCw } from '@phosphor-icons/react';
 
 interface PullToRefreshIndicatorProps {
     pullProgress: number;  // 0-1

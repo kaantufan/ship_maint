@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
-import { WifiOff, Wifi, RefreshCw } from 'lucide-react';
+import { WifiSlash as WifiOff, WifiHigh as Wifi, ArrowsClockwise as RefreshCw } from '@phosphor-icons/react';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { Card } from './ui';
 import { triggerManualSync, getOfflineStats } from '../db/syncEngine';

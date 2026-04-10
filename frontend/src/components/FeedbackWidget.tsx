@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { motion, AnimatePresence } from 'framer-motion';
-import { MessageSquarePlus, X, Bug, Lightbulb, TrendingUp, HelpCircle, Loader2, CheckCircle } from 'lucide-react';
+import { ChatText as MessageSquarePlus, X, Bug, Lightbulb, TrendUp as TrendingUp, Question as HelpCircle, CircleNotch as Loader2, CheckCircle } from '@phosphor-icons/react';
 import { feedbackAPI, FeedbackInput } from '../services/api/feedback';
 import toast from 'react-hot-toast';
 

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Edit2, Trash2, Check, X, Paperclip } from 'lucide-react';
+import { PencilSimple as Edit2, Trash as Trash2, Check, X, Paperclip } from '@phosphor-icons/react';
 
 interface Attachment {
     url: string;

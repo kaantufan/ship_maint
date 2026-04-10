@@ -1,17 +1,17 @@
 import { cn } from '../../lib/utils';
+import type { Icon as LucideIcon } from '@phosphor-icons/react';
 import {
   Anchor,
   Shield,
-  Award,
+  Medal as Award,
   CheckCircle,
   Globe,
-  Ship,
-  Building2,
+  Boat as Ship,
+  Buildings as Building2,
   Star,
-  BadgeCheck,
+  ShieldCheck as BadgeCheck,
   Flag,
-  type LucideIcon,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 
 interface ClassSocietySelectorProps {
   value: string | null;

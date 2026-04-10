@@ -2,22 +2,22 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-    Search,
-    Home,
+    MagnifyingGlass as Search,
+    House as Home,
     Users,
-    Building2,
-    ClipboardList,
+    Buildings as Building2,
+    ClipboardText as ClipboardList,
     Plus,
     ListChecks,
     Package,
     Truck,
-    BookOpen,
-    Settings,
+    BookOpenText as BookOpen,
+    GearSix as Settings,
     FileText,
     Wrench,
-    Ship,
+    Boat as Ship,
     X,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { useTerminology } from '../hooks/useTerminology';
 

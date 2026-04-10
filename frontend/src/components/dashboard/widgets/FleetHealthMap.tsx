@@ -4,7 +4,7 @@ import { Card, Badge } from '../../ui';
 import { WidgetProps } from '../types';
 import { useFacilityStore } from '../../../store/facilityStore';
 import { partsAPI, sensorAPI } from '../../../services/api';
-import { Loader2, AlertTriangle, CheckCircle2, AlertCircle } from 'lucide-react';
+import { CircleNotch as Loader2, Warning as AlertTriangle, CheckCircle as CheckCircle2, WarningCircle as AlertCircle } from '@phosphor-icons/react';
 
 interface HealthItem {
   id: string;

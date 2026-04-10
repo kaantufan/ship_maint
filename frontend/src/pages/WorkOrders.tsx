@@ -4,10 +4,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
 import {
-    ClipboardList, Plus, Calendar, Clock,
-    AlertTriangle, XCircle, ChevronRight,
-    User, Building2, Wrench, LayoutList, Kanban
-} from 'lucide-react';
+    ClipboardText as ClipboardList, Plus, Calendar, Clock,
+    Warning as AlertTriangle, XCircle, CaretRight as ChevronRight,
+    User, Buildings as Building2, Wrench, ListDashes as LayoutList, Kanban
+} from '@phosphor-icons/react';
 import SearchInput from '../components/SearchInput';
 import { workOrdersAPI, facilitiesAPI, personnelAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';

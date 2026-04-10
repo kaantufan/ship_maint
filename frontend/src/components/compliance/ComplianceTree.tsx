@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Tree, NodeApi } from 'react-arborist';
-import { ChevronRight, ChevronDown, FileText, Folder, FolderOpen, CheckCircle2, AlertCircle, XCircle, HelpCircle, MinusCircle } from 'lucide-react';
+import { CaretRight as ChevronRight, CaretDown as ChevronDown, FileText, Folder, FolderOpen, CheckCircle as CheckCircle2, WarningCircle as AlertCircle, XCircle, Question as HelpCircle, MinusCircle } from '@phosphor-icons/react';
 import { cn } from '../../lib/utils';
 import type { CheckStatus } from '../../services/api/compliance';
 

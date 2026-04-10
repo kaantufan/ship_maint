@@ -3,13 +3,13 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   X,
   Minus,
-  Send,
-  HelpCircle,
-  BookOpen,
+  PaperPlaneRight as Send,
+  Question as HelpCircle,
+  BookOpenText as BookOpen,
   Wrench,
-  ChevronDown,
-  ChevronUp,
-} from 'lucide-react';
+  CaretDown as ChevronDown,
+  CaretUp as ChevronUp,
+} from '@phosphor-icons/react';
 import { useAIChat } from '../../hooks/useAIChat';
 
 type ChatbotType = 'HELP' | 'MANUAL' | 'MAINTENANCE';

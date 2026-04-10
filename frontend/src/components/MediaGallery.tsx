@@ -2,9 +2,9 @@ import { useState, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  X, ChevronLeft, ChevronRight, ZoomIn, Download,
-  Trash2, Edit3, Check, Image as ImageIcon
-} from 'lucide-react';
+  X, CaretLeft as ChevronLeft, CaretRight as ChevronRight, MagnifyingGlassPlus as ZoomIn, DownloadSimple as Download,
+  Trash, PencilSimple as Edit3, Check, Image as ImageIcon
+} from '@phosphor-icons/react';
 
 interface MediaItem {
   id: string;
@@ -133,7 +133,7 @@ export default function MediaGallery({
                   onClick={(e) => { e.stopPropagation(); onDelete(item.id); }}
                   className="p-1.5 rounded-full bg-red-500/40 hover:bg-red-500/60 text-white"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Trash className="w-4 h-4" />
                 </button>
               )}
             </div>
@@ -177,7 +177,7 @@ export default function MediaGallery({
                 )}
                 {!readOnly && onDelete && (
                   <button onClick={() => { onDelete(currentItem.id); closeLightbox(); }} className="p-2 hover:bg-red-500/30 rounded-lg text-red-400" title={t('common.delete')}>
-                    <Trash2 className="w-5 h-5" />
+                    <Trash className="w-5 h-5" />
                   </button>
                 )}
                 <button onClick={closeLightbox} className="p-2 hover:bg-white/10 rounded-lg">

@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { authAPI } from '../services/api';
-import { ArrowLeft, Loader2, Mail } from 'lucide-react';
+import { ArrowLeft, CircleNotch as Loader2, EnvelopeSimple as Mail } from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
 import toast from 'react-hot-toast';
 

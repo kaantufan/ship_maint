@@ -4,11 +4,11 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { formatDistanceToNow, format } from 'date-fns';
 import { tr } from 'date-fns/locale';
 import {
-    X, Building2, Briefcase, Calendar,
-    ClipboardList, User, Clock, FileText,
-    TrendingUp, Activity, Download,
-    ChevronLeft, ChevronRight, Search, ArrowUpDown
-} from 'lucide-react';
+    X, Buildings as Building2, Briefcase, Calendar,
+    ClipboardText as ClipboardList, User, Clock, FileText,
+    TrendUp as TrendingUp, Pulse as Activity, DownloadSimple as Download,
+    CaretLeft as ChevronLeft, CaretRight as ChevronRight, MagnifyingGlass as Search, ArrowsDownUp as ArrowUpDown
+} from '@phosphor-icons/react';
 import type { WorkOrder } from '../../../../shared/types';
 import toast from 'react-hot-toast';
 

@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { notificationsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { Bell, Check, CheckCheck, Trash2, AlertTriangle, Clock, CheckCircle, XCircle, Info } from 'lucide-react';
+import { Bell, Check, Checks as CheckCheck, Trash, Warning as AlertTriangle, Clock, CheckCircle, XCircle, Info } from '@phosphor-icons/react';
 import { formatDistanceToNow } from 'date-fns';
 
 type NotificationFilter = 'ALL' | 'UNREAD' | 'CRITICAL';
@@ -231,7 +231,7 @@ export default function NotificationBell() {
                                                 className="p-1.5 text-n-muted hover:text-n-crit rounded-lg transition-colors duration-180 hover:bg-n-panel"
                                                 aria-label="Delete notification"
                                             >
-                                                <Trash2 className="w-3.5 h-3.5" />
+                                                <Trash className="w-3.5 h-3.5" />
                                             </button>
                                         </div>
 

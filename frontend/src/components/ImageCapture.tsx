@@ -15,14 +15,14 @@ import { useState, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     Camera,
-    ImagePlus,
+    ImageSquare as ImagePlus,
     X,
-    ZoomIn,
-    Trash2,
-    Upload,
-    Loader2,
-    CheckCircle2,
-} from 'lucide-react';
+    MagnifyingGlassPlus as ZoomIn,
+    Trash,
+    UploadSimple as Upload,
+    CircleNotch as Loader2,
+    CheckCircle as CheckCircle2,
+} from '@phosphor-icons/react';
 import { compressImage, formatFileSize, type CompressedImage, type CompressOptions } from '../utils/pwa';
 import { hapticFeedback } from '../utils/pwa';
 

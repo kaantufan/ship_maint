@@ -9,20 +9,20 @@ import { FindingsList } from '../components/surveys/FindingsList';
 import toast from 'react-hot-toast';
 import {
     ArrowLeft,
-    Building2,
+    Buildings as Building2,
     Calendar,
-    DollarSign,
+    CurrencyDollar as DollarSign,
     FileText,
-    AlertTriangle,
+    Warning as AlertTriangle,
     CheckCircle,
     Clock,
-    Edit,
-    Trash2,
-    Loader2,
-    Download,
+    PencilSimple as Edit,
+    Trash as Trash2,
+    CircleNotch as Loader2,
+    DownloadSimple as Download,
     User,
-    Mail,
-} from 'lucide-react';
+    EnvelopeSimple as Mail,
+} from '@phosphor-icons/react';
 import { motion } from 'framer-motion';
 import { useForm } from 'react-hook-form';
 import Modal from '../components/Modal';

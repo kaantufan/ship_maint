@@ -5,7 +5,7 @@
  */
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Download, X, Share, Plus, Smartphone, Monitor, ArrowUp } from 'lucide-react';
+import { DownloadSimple as Download, X, ShareNetwork as Share, Plus, DeviceMobile as Smartphone, Desktop as Monitor, ArrowUp } from '@phosphor-icons/react';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { hapticFeedback } from '../utils/pwa';
 

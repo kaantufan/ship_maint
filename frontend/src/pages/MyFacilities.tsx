@@ -2,12 +2,12 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
-  Building2,
+  Buildings as Building2,
   Plus,
   Wrench,
-  ClipboardList,
+  ClipboardText as ClipboardList,
   ArrowRight,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useFacilityStore } from '../store/facilityStore';

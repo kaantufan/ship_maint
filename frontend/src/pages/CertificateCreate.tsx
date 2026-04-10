@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useForm } from 'react-hook-form';
-import { ArrowLeft, Save, FileText, Upload, X } from 'lucide-react';
+import { ArrowLeft, FloppyDisk as Save, FileText, UploadSimple as Upload, X } from '@phosphor-icons/react';
 import { certificatesAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore } from '../store/authStore';

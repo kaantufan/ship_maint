@@ -7,18 +7,18 @@ import { queryKeys } from '../services/queryKeys';
 import {
     Users,
     Plus,
-    Edit,
-    Trash2,
-    Loader2,
-    KeyRound,
+    PencilSimple as Edit,
+    Trash as Trash2,
+    CircleNotch as Loader2,
+    Key as KeyRound,
     Shield,
-    Building2,
+    Buildings as Building2,
     Check,
     Clock,
-    Mail,
+    EnvelopeSimple as Mail,
     CheckSquare,
     Square,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import HintButton from '../components/HintButton';
 import SearchInput from '../components/SearchInput';

@@ -2,12 +2,12 @@ import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import {
     Clock,
-    AlertTriangle,
-    TrendingUp,
-    TrendingDown,
-    Activity,
+    Warning as AlertTriangle,
+    TrendUp as TrendingUp,
+    TrendDown as TrendingDown,
+    Pulse as Activity,
     Wrench,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { Card, CardHeader, CardContent } from '../ui/card';
 import { Badge } from '../ui/badge';
 import Skeleton from '../ui/Skeleton';

@@ -7,19 +7,19 @@ import { useAuthStore, isAdmin } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import {
     ArrowLeft,
-    Building2,
+    Buildings as Building2,
     Plus,
-    Edit,
-    Trash2,
-    ChevronDown,
-    ChevronRight,
-    Settings,
+    PencilSimple as Edit,
+    Trash as Trash2,
+    CaretDown as ChevronDown,
+    CaretRight as ChevronRight,
+    GearSix as Settings,
     Wrench,
     Clock,
     Gauge,
     Package,
     X
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';

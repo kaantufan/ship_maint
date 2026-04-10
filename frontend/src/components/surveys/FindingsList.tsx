@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { cn } from '../../lib/utils';
-import { AlertTriangle, CheckCircle, Clock, Plus, Trash2, Edit2 } from 'lucide-react';
+import { Warning as AlertTriangle, CheckCircle, Clock, Plus, Trash as Trash2, PencilSimple as Edit2 } from '@phosphor-icons/react';
 
 // Simple UUID generator
 const generateId = () => Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);

@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { HelpCircle } from 'lucide-react';
+import { Question as HelpCircle } from '@phosphor-icons/react';
 import { useOnboarding } from '../../hooks/useOnboarding';
 
 interface HelpButtonProps {

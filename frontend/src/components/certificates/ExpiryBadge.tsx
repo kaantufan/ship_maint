@@ -1,5 +1,5 @@
 import { cn } from '../../lib/utils';
-import { AlertCircle, Clock, CheckCircle, XCircle, RefreshCw } from 'lucide-react';
+import { WarningCircle as AlertCircle, Clock, CheckCircle, XCircle, ArrowCounterClockwise as RefreshCw } from '@phosphor-icons/react';
 
 interface ExpiryBadgeProps {
   daysUntilExpiry: number;

@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, Building2, Check, Plus } from 'lucide-react';
+import { CaretDown as ChevronDown, Buildings, Check, Plus } from '@phosphor-icons/react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useFacilityStore, type Sector } from '../store/facilityStore';
 import { facilitiesAPI } from '../services/api';
@@ -76,7 +76,7 @@ export default function FacilitySwitcher() {
         className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-sm transition-all duration-200 hover:bg-n-panel-alt/50"
         style={{ background: open ? 'rgb(var(--n-accent) / 0.12)' : 'transparent' }}
       >
-        <Building2 className="w-4 h-4 text-n-muted flex-shrink-0" />
+        <Buildings className="w-4 h-4 text-n-muted flex-shrink-0" />
         {currentFacility ? (
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-n-text font-medium truncate max-w-[140px]">
@@ -123,7 +123,7 @@ export default function FacilitySwitcher() {
                         : 'text-n-text hover:bg-n-panel-alt/50'}
                     `}
                   >
-                    <Building2 className="w-4 h-4 text-n-muted flex-shrink-0" />
+                    <Buildings className="w-4 h-4 text-n-muted flex-shrink-0" />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium truncate">{facility.name}</p>
                       <SectorBadge sector={facility.sector} />

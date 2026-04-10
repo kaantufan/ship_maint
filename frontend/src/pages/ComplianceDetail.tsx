@@ -8,21 +8,21 @@ import { useAuthStore, isAdmin } from '../store/authStore';
 import {
   ArrowLeft,
   Shield,
-  CheckCircle2,
+  CheckCircle as CheckCircle2,
   XCircle,
-  AlertCircle,
-  HelpCircle,
+  WarningCircle as AlertCircle,
+  Question as HelpCircle,
   MinusCircle,
   FileText,
   Calendar,
   User,
-  MessageSquare,
-  Save,
-  Loader2,
-  Search,
-  ChevronRight,
-  Building2
-} from 'lucide-react';
+  ChatText as MessageSquare,
+  FloppyDisk as Save,
+  CircleNotch as Loader2,
+  MagnifyingGlass as Search,
+  CaretRight as ChevronRight,
+  Buildings as Building2
+} from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import { format } from 'date-fns';
 import { ComplianceProgressBar } from '../components/compliance/ComplianceProgressBar';

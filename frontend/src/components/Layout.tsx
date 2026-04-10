@@ -6,28 +6,28 @@ import { useTranslation } from 'react-i18next';
 import { useAdminStore } from '../store/adminStore';
 import { useNetworkStore } from '../store/networkStore';
 import {
-    LayoutDashboard,
-    Building2,
-    ClipboardList,
+    SquaresFour as LayoutDashboard,
+    Buildings as Building2,
+    ClipboardText as ClipboardList,
     ListChecks,
     Users,
-    LogOut,
+    SignOut as LogOut,
     User,
-    Menu,
+    List as Menu,
     X,
     Package,
     Truck,
-    Settings,
-    BookOpen,
-    ChevronsLeft,
-    ChevronsRight,
-    ChevronDown,
-    Ship,
+    GearSix as Settings,
+    BookOpenText as BookOpen,
+    CaretDoubleLeft as ChevronsLeft,
+    CaretDoubleRight as ChevronsRight,
+    CaretDown as ChevronDown,
+    Boat as Ship,
     Monitor,
     Command,
     FileText,
-    ClipboardCheck,
-} from 'lucide-react';
+    Notepad as ClipboardCheck,
+} from '@phosphor-icons/react';
 import { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { authAPI } from '../services/api';
@@ -186,7 +186,7 @@ export default function Layout() {
                     <item.icon
                         className={`relative w-[18px] h-[18px] flex-shrink-0 transition-colors duration-200 ${isActive ? 'text-n-accent-light' : 'group-hover:text-sidebar-text-active'
                             }`}
-                        strokeWidth={1.8}
+                        weight="duotone"
                     />
                     {!collapsed && (
                         <span className={`relative font-medium text-[13px] tracking-tight ${isActive ? 'text-n-accent' : ''
@@ -361,7 +361,7 @@ export default function Layout() {
                                                     }}
                                                 />
                                             )}
-                                            <item.icon className={`relative w-[18px] h-[18px] flex-shrink-0 transition-colors duration-200 ${isActive ? 'text-n-accent-light' : 'group-hover:text-sidebar-text-active'}`} strokeWidth={1.8} />
+                                            <item.icon className={`relative w-[18px] h-[18px] flex-shrink-0 transition-colors duration-200 ${isActive ? 'text-n-accent-light' : 'group-hover:text-sidebar-text-active'}`} weight="duotone" />
                                             {!collapsed && (
                                                 <span className={`relative font-medium text-[13px] ${isActive ? 'text-n-accent' : ''}`}>
                                                     {t[item.name as keyof typeof t]}

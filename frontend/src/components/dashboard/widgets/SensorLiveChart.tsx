@@ -5,7 +5,7 @@ import { Card, Select } from '../../ui';
 import { WidgetProps } from '../types';
 import { useFacilityStore } from '../../../store/facilityStore';
 import { sensorAPI } from '../../../services/api';
-import { Loader2, Activity } from 'lucide-react';
+import { CircleNotch as Loader2, Pulse as Activity } from '@phosphor-icons/react';
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, ReferenceLine } from 'recharts';
 import { useSocket } from '../../../hooks/useSocket';
 

@@ -1,7 +1,7 @@
 import { useState, useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { motion } from 'framer-motion';
-import { X, Upload, Loader2 } from 'lucide-react';
+import { X, UploadSimple as Upload, CircleNotch as Loader2 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 
 interface PhotoUploadProps {

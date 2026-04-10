@@ -6,19 +6,19 @@ import { queryKeys } from '../services/queryKeys';
 import PersonalAssistant from '../components/PersonalAssistant';
 import { useFacilityStore } from '../store/facilityStore';
 import {
-    AlertTriangle,
-    ChevronRight,
+    Warning as AlertTriangle,
+    CaretRight as ChevronRight,
     Clock,
     Plus,
-    Inbox,
-    ClipboardList,
-    CheckCircle2,
-    Ship,
+    Tray as Inbox,
+    ClipboardText as ClipboardList,
+    CheckCircle as CheckCircle2,
+    Boat as Ship,
     Wrench,
-    Activity,
-    Zap,
+    Pulse as Activity,
+    Lightning as Zap,
     Calendar,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { formatDistanceToNow, format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
 import { Link, useNavigate } from 'react-router-dom';

@@ -7,16 +7,16 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-    LayoutDashboard,
+    SquaresFour as LayoutDashboard,
     ListChecks,
-    Building2,
-    ClipboardList,
-    MoreHorizontal,
-    Ship,
+    Buildings,
+    ClipboardText,
+    DotsThree as MoreHorizontal,
+    Boat as Ship,
     Package,
     Truck,
-    BookOpen,
-} from 'lucide-react';
+    BookOpenText,
+} from '@phosphor-icons/react';
 import { useState } from 'react';
 import { useScrollDirection } from '../hooks/useScrollDirection';
 import { useTerminology } from '../hooks/useTerminology';
@@ -37,15 +37,15 @@ export default function BottomNav() {
     const BOTTOM_NAV_ITEMS: NavItem[] = [
         { name: t.dashboard, href: '/', icon: LayoutDashboard },
         { name: t.workOrders, href: '/work-orders', icon: ListChecks },
-        { name: t.facilities, href: '/my-facilities', icon: Building2 },
-        { name: t.maintenance, href: '/maintenance', icon: ClipboardList },
+        { name: t.facilities, href: '/my-facilities', icon: Buildings },
+        { name: t.maintenance, href: '/maintenance', icon: ClipboardText },
     ];
 
     const MORE_ITEMS: NavItem[] = [
         { name: t.fleet, href: '/fleet', icon: Ship },
         { name: t.inventory, href: '/inventory', icon: Package },
         { name: t.suppliers, href: '/suppliers', icon: Truck },
-        { name: t.manuals, href: '/manuals', icon: BookOpen },
+        { name: t.manuals, href: '/manuals', icon: BookOpenText },
     ];
 
     const isHidden = scrollDirection === 'down';

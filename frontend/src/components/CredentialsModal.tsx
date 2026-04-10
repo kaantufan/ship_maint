@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Copy, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Copy, CheckCircle as CheckCircle2, Warning as AlertTriangle } from '@phosphor-icons/react';
 import Modal from './Modal';
 
 interface CredentialsModalProps {

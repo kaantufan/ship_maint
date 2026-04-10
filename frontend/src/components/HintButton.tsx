@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
-import { Info } from 'lucide-react';
+import { Info } from '@phosphor-icons/react';
 
 interface HintButtonProps {
     hint: string;
@@ -58,7 +58,7 @@ export default function HintButton({ hint }: HintButtonProps) {
                 title="Info"
                 type="button"
             >
-                <Info size={11} strokeWidth={2.5} />
+                <Info size={11} weight="bold" />
             </button>
 
             {isOpen && (
@@ -75,7 +75,7 @@ export default function HintButton({ hint }: HintButtonProps) {
                          style={{ borderBottom: '1px solid var(--n-stroke-soft)' }}>
                         <div className="w-4 h-4 rounded-full flex items-center justify-center flex-shrink-0"
                              style={{ background: 'rgba(28,111,212,0.18)', border: '1px solid rgba(28,111,212,0.28)' }}>
-                            <Info size={9} className="text-n-accent" strokeWidth={2.5} />
+                            <Info size={9} className="text-n-accent" weight="bold" />
                         </div>
                         <span className="text-xs font-semibold tracking-wide text-n-accent">
                             What is this?

@@ -7,13 +7,13 @@ import { useTranslation } from 'react-i18next';
 import {
     Truck,
     Plus,
-    Edit,
-    Trash2,
-    Loader2,
-    Mail,
+    PencilSimple as Edit,
+    Trash as Trash2,
+    CircleNotch as Loader2,
+    EnvelopeSimple as Mail,
     Phone,
     MapPin
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';

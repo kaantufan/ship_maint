@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, Button, Switch } from
 import { Input, Select } from '../ui';
 import { getWidgetById } from './WidgetRegistry';
 import type { GridItem } from './types';
-import { Save, X } from 'lucide-react';
+import { FloppyDisk as Save, X } from '@phosphor-icons/react';
 
 interface WidgetConfigDialogProps {
   open: boolean;

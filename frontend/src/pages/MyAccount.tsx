@@ -9,17 +9,17 @@ import { useTerminology } from '../hooks/useTerminology';
 import HintButton from '../components/HintButton';
 import {
     User,
-    Mail,
+    EnvelopeSimple as Mail,
     Shield,
-    Building2,
+    Buildings as Building2,
     Lock,
-    Loader2,
+    CircleNotch as Loader2,
     CheckCircle,
     XCircle,
     Clock,
     Briefcase,
     Wrench
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 

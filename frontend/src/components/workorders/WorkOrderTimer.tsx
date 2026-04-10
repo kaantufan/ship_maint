@@ -5,14 +5,14 @@ import {
     Play,
     Square,
     Clock,
-    Trash2,
-    Edit2,
+    Trash as Trash2,
+    PencilSimple as Edit2,
     Check,
     X,
-    DollarSign,
+    CurrencyDollar as DollarSign,
     History,
     Timer,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import { Button } from '../ui/button';
 import { Input, Textarea } from '../ui/input';
 import { Badge } from '../ui/badge';

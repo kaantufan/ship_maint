@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { LucideIcon } from 'lucide-react';
+import type { Icon as LucideIcon } from '@phosphor-icons/react';
 import type { FC } from 'react';
 import NumberTicker from './NumberTicker';
 import SparklineChart from './SparklineChart';

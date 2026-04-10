@@ -1,21 +1,21 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { Icon as LucideIcon } from '@phosphor-icons/react';
 import {
   Check,
-  FileCheck,
-  ClipboardCheck,
+  File as FileCheck,
+  Notepad as ClipboardCheck,
   ShieldCheck,
-  Building2,
+  Buildings as Building2,
   Clock,
   Package,
   Wrench,
-  Boxes,
+  Cube as Boxes,
   FileText,
-  BookOpen,
+  BookOpenText as BookOpen,
   Bell,
-  BarChart3,
-  type LucideIcon,
-} from 'lucide-react';
+  ChartBar as BarChart3,
+} from '@phosphor-icons/react';
 
 type SectorCode =
   | 'DEFAULT'

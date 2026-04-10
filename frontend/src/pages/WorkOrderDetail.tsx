@@ -3,10 +3,10 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import {
-    ArrowLeft, Calendar, Clock, User, Building2, Wrench, Settings2,
-    CheckCircle2, Circle, Plus, Trash2, Play, XCircle,
-    FileText, Package, PauseCircle, MessageSquare
-} from 'lucide-react';
+    ArrowLeft, Calendar, Clock, User, Buildings as Building2, Wrench, GearSix as Settings2,
+    CheckCircle as CheckCircle2, Circle, Plus, Trash as Trash2, Play, XCircle,
+    FileText, Package, PauseCircle, ChatText as MessageSquare
+} from '@phosphor-icons/react';
 import { workOrdersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin, hasPermission } from '../store/authStore';

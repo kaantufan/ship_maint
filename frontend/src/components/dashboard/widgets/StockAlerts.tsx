@@ -4,7 +4,7 @@ import { Card, Badge, Button } from '../../ui';
 import { WidgetProps } from '../types';
 import { useFacilityStore } from '../../../store/facilityStore';
 import { inventoryAPI } from '../../../services/api';
-import { Loader2, PackageX, ShoppingCart, ArrowRight } from 'lucide-react';
+import { CircleNotch as Loader2, Package as PackageX, ShoppingCart, ArrowRight } from '@phosphor-icons/react';
 import { useNavigate } from 'react-router-dom';
 
 interface StockAlert {

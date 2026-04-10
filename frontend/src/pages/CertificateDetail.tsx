@@ -5,16 +5,16 @@ import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
 import {
   ArrowLeft,
-  Edit,
-  Trash2,
-  ExternalLink,
+  PencilSimple as Edit,
+  Trash as Trash2,
+  ArrowSquareOut as ExternalLink,
   Calendar,
-  Building2,
+  Buildings as Building2,
   FileText,
-  AlertTriangle,
+  Warning as AlertTriangle,
   Clock,
-  FileCheck,
-} from 'lucide-react';
+  FileSearch as FileCheck,
+} from '@phosphor-icons/react';
 import { certificatesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin, hasPermission } from '../store/authStore';
