@@ -1,4 +1,10 @@
 import { prisma } from '../config/database';
+import { getTenantPrisma } from '../config/tenantPrisma';
+
+// B-02: Tenant-scoped migration.
+// Single-tenant ops (getEffectiveLimits, canCreateUser, canCreateFacility, getUsage)
+// now use getTenantPrisma(companyId) → auto-filtered user/facility queries.
+// Platform-wide detectViolations keeps global `prisma` (intentional — scans all tenants).
 
 /**
  * Plan definitions — single source of truth for plan limits.
@@ -90,9 +96,9 @@ export class PlanService {
      */
     async canCreateUser(companyId: string): Promise<{ allowed: boolean; reason?: string; current: number; max: number }> {
         const limits = await this.getEffectiveLimits(companyId);
-        const currentCount = await prisma.user.count({
-            where: { companyId, isActive: true, deletedAt: null },
-        });
+        const db = getTenantPrisma(companyId);
+        // Extension auto-filters by companyId + deletedAt
+        const currentCount = await db.user.count({ where: { isActive: true } });
 
         if (currentCount >= limits.maxUsers) {
             return {
@@ -111,9 +117,9 @@ export class PlanService {
      */
     async canCreateFacility(companyId: string): Promise<{ allowed: boolean; reason?: string; current: number; max: number }> {
         const limits = await this.getEffectiveLimits(companyId);
-        const currentCount = await prisma.facility.count({
-            where: { companyId, deletedAt: null },
-        });
+        const db = getTenantPrisma(companyId);
+        // Extension auto-filters by companyId + deletedAt
+        const currentCount = await db.facility.count({});
 
         if (currentCount >= limits.maxFacilities) {
             return {
@@ -140,10 +146,11 @@ export class PlanService {
      */
     async getUsage(companyId: string): Promise<PlanUsage> {
         const limits = await this.getEffectiveLimits(companyId);
-        
+        const db = getTenantPrisma(companyId);
+
         const [currentUsers, currentFacilities] = await Promise.all([
-            prisma.user.count({ where: { companyId, isActive: true, deletedAt: null } }),
-            prisma.facility.count({ where: { companyId, deletedAt: null } }),
+            db.user.count({ where: { isActive: true } }),
+            db.facility.count({}),
         ]);
 
         return {

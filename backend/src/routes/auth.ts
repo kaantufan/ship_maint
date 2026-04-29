@@ -12,6 +12,7 @@ import { authService } from '../services/authService';
 import { parseUserAgent, isSameDevice } from '../utils/deviceParser';
 import { sendNewDeviceAlert, sendVerificationEmail, sendPasswordEmail, sendPasswordResetEmail, sendWelcomeEmailWithDetails } from '../services/emailService';
 import { generateSecurePassword } from '../utils/password';
+import { verifyTurnstile } from '../services/turnstileService';
 import logger from '../config/logger';
 
 const router = Router();
@@ -63,10 +64,26 @@ router.post('/login',
                 return;
             }
 
-            const { identifier, password } = req.body;
+            const { identifier, password, turnstileToken } = req.body;
             const isEmail = identifier.includes('@');
             const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
             const userAgent = req.headers['user-agent'] || '';
+
+            // Cloudflare Turnstile bot protection (active when TURNSTILE_SECRET_KEY set)
+            const turnstileResult = await verifyTurnstile(turnstileToken, ipAddress);
+            if (!turnstileResult.success) {
+                logger.warn('[Login] Turnstile verification failed', {
+                    identifier,
+                    ipAddress,
+                    reason: turnstileResult.reason,
+                });
+                res.status(400).json({
+                    success: false,
+                    error: 'Bot doğrulaması başarısız. Lütfen sayfayı yenileyin ve tekrar deneyin.',
+                    code: 'TURNSTILE_FAILED',
+                });
+                return;
+            }
 
             // Brute-force protection (use identifier as key)
             const lockCheck = await authService.checkAccountLock(identifier, ipAddress);

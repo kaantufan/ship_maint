@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { motion } from 'framer-motion';
@@ -7,6 +7,8 @@ import { useAuthStore } from '../store/authStore';
 import { Eye, EyeSlash as EyeOff, CircleNotch as Loader2, CheckCircle as CheckCircle2, XCircle, Buildings as Building2, EnvelopeSimple as Mail, User, Lock } from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
 import toast from 'react-hot-toast';
+
+const TURNSTILE_SITE_KEY = (import.meta as any).env?.VITE_TURNSTILE_SITE_KEY || '';
 
 interface RegisterForm {
     companyName: string;
@@ -39,6 +41,34 @@ export default function Register() {
     const companyName = watch('companyName');
     const subdomain = watch('subdomain');
     const password = watch('password');
+
+    // Cloudflare Turnstile (bot protection)
+    const turnstileRef = useRef<HTMLDivElement>(null);
+    const [turnstileToken, setTurnstileToken] = useState<string>('');
+
+    useEffect(() => {
+        if (!TURNSTILE_SITE_KEY) return;
+        const renderWidget = () => {
+            if (!turnstileRef.current || !window.turnstile) return;
+            window.turnstile.render(turnstileRef.current, {
+                sitekey: TURNSTILE_SITE_KEY,
+                theme: 'dark',
+                callback: (token: string) => setTurnstileToken(token),
+                'error-callback': () => setTurnstileToken(''),
+                'expired-callback': () => setTurnstileToken(''),
+            });
+        };
+        if (window.turnstile) {
+            renderWidget();
+        } else {
+            const script = document.createElement('script');
+            script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onTurnstileLoad';
+            script.async = true;
+            script.defer = true;
+            window.onTurnstileLoad = renderWidget;
+            document.head.appendChild(script);
+        }
+    }, []);
 
     // Auto-generate subdomain from company name
     useEffect(() => {
@@ -77,6 +107,10 @@ export default function Register() {
             toast.error('This subdomain is not available!');
             return;
         }
+        if (TURNSTILE_SITE_KEY && !turnstileToken) {
+            toast.error('Lütfen güvenlik doğrulamasını tamamlayın');
+            return;
+        }
         setIsLoading(true);
         try {
             const response = await registrationAPI.register({
@@ -85,7 +119,8 @@ export default function Register() {
                 email: data.email,
                 password: data.password,
                 fullName: data.fullName,
-            });
+                turnstileToken,
+            } as any);
 
             if (response.success && response.data) {
                 login(response.data.accessToken, response.data.refreshToken, {
@@ -351,9 +386,16 @@ export default function Register() {
                                 )}
                             </div>
 
+                            {/* Cloudflare Turnstile (bot protection) */}
+                            {TURNSTILE_SITE_KEY && (
+                                <div className="flex justify-center mt-2">
+                                    <div ref={turnstileRef} />
+                                </div>
+                            )}
+
                             <button
                                 type="submit"
-                                disabled={isLoading || subdomainStatus === 'taken'}
+                                disabled={isLoading || subdomainStatus === 'taken' || (TURNSTILE_SITE_KEY ? !turnstileToken : false)}
                                 className="w-full btn-accent py-2.5 text-sm font-medium mt-2"
                             >
                                 {isLoading ? (

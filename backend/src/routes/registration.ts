@@ -4,6 +4,7 @@ import { prisma } from '../config/database';
 import { config } from '../config';
 import { UserRole, Department } from '@prisma/client';
 import { authService } from '../services/authService';
+import { verifyTurnstile } from '../services/turnstileService';
 import logger from '../config/logger';
 
 const router = Router();
@@ -160,7 +161,24 @@ router.get('/check-subdomain/:subdomain', async (req: Request, res: Response) =>
 // ============================================
 router.post('/', async (req: Request, res: Response) => {
     try {
-        const { companyName, subdomain, email, password, fullName } = req.body;
+        const { companyName, subdomain, email, password, fullName, turnstileToken } = req.body;
+
+        // Cloudflare Turnstile bot protection
+        const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
+        const turnstileResult = await verifyTurnstile(turnstileToken, ipAddress);
+        if (!turnstileResult.success) {
+            logger.warn('[Register] Turnstile verification failed', {
+                email,
+                ipAddress,
+                reason: turnstileResult.reason,
+            });
+            res.status(400).json({
+                success: false,
+                error: 'Bot doğrulaması başarısız. Lütfen sayfayı yenileyin ve tekrar deneyin.',
+                code: 'TURNSTILE_FAILED',
+            });
+            return;
+        }
 
         // --- Validation ---
         const errors: string[] = [];

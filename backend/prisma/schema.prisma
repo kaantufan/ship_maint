@@ -371,6 +371,12 @@ model User {
   emailVerificationToken String?
   emailVerificationExpires DateTime?
 
+  // Phone verification (WhatsApp — B-11)
+  phone                  String?
+  phoneVerified          Boolean   @default(false)
+  phoneVerificationCode  String?
+  phoneVerificationExpires DateTime?
+
   // Password reset
   passwordResetToken   String?
   passwordResetExpires DateTime?
@@ -569,6 +575,9 @@ model Part {
   anomalyLogs       AnomalyLog[]
   predictionLogs    PredictionLog[]
 
+  // V7 Phase 2: Purchase Order line items (B-11 ön gereksinimi)
+  purchaseOrderItems PurchaseOrderItem[]
+
   @@index([companyId])
   @@index([companyId, nextMaintenanceDate])
   @@index([companyId, systemId])
@@ -636,6 +645,7 @@ enum WorkOrderStatus {
   DRAFT
   OPEN
   IN_PROGRESS
+  ON_HOLD      // Askıda — WhatsApp reject, parça bekleme, onay bekleme vb. (B-11)
   COMPLETED
   CANCELLED
 }
@@ -1867,21 +1877,29 @@ model PurchaseOrder {
 }
 
 model PurchaseOrderItem {
-  id              String  @id @default(uuid())
+  id              String   @id @default(uuid())
   purchaseOrderId String
   partId          String?
   description     String
   quantity        Int
   unitPrice       Float
   totalPrice      Float?
-  receivedQty     Int     @default(0)
+  receivedQty     Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  part          Part?         @relation(fields: [partId], references: [id])
 
   @@index([purchaseOrderId])
+  @@index([partId])
   @@map("purchase_order_items")
 }
 
+// PO durum akışı: DRAFT → PENDING_APPROVAL → APPROVED → SENT → PARTIALLY_RECEIVED → RECEIVED
+// CANCELLED her aşamada mümkün; business rules purchaseOrderService.ts'de.
+// PO durum akışı: DRAFT → PENDING_APPROVAL → APPROVED → SENT → PARTIALLY_RECEIVED → RECEIVED
+// CANCELLED her aşamada mümkün; business rules purchaseOrderService.ts'de.
 enum PurchaseOrderStatus {
   DRAFT
   PENDING_APPROVAL
@@ -1890,4 +1908,33 @@ enum PurchaseOrderStatus {
   PARTIALLY_RECEIVED
   RECEIVED
   CANCELLED
+}
+
+// ============================================
+// AI COST TRACKING (A-02)
+// ============================================
+// Her LLM completion sonrası cost hesaplanır ve tenant-scoped log atılır.
+// Dashboard'da aylık kullanım/maliyet widget'ı + per-tenant quota enforcement.
+model AiCostLog {
+  id           String   @id @default(uuid())
+  companyId    String
+  facilityId   String?
+  userId       String?
+  provider     String   // openai | anthropic | ollama
+  model        String   // gpt-4o-mini, text-embedding-3-small, etc.
+  operation    String   // chat | embedding
+  chatbotType  String?  // HELP | MANUAL | MAINTENANCE (chat ise)
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+  totalTokens  Int      @default(0)
+  costUsd      Decimal  @db.Decimal(10, 6) @default(0)
+  durationMs   Int?     // Request latency
+  success      Boolean  @default(true)
+  errorMessage String?
+  createdAt    DateTime @default(now())
+
+  @@index([companyId, createdAt])
+  @@index([companyId, facilityId])
+  @@index([companyId, provider, createdAt])
+  @@map("ai_cost_logs")
 }

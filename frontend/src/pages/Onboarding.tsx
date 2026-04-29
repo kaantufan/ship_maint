@@ -8,7 +8,7 @@ import SectorPicker from '../components/SectorPicker';
 import {
     CaretRight as ChevronRight, CaretLeft as ChevronLeft, CheckCircle as CheckCircle2,
     CircleNotch as Loader2, Rocket, Database, Buildings as Building2, GearSix as Settings, Users,
-    Sparkles,
+    Sparkle as Sparkles,
 } from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
 import toast from 'react-hot-toast';

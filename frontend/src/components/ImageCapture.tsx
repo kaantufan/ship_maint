@@ -18,7 +18,7 @@ import {
     ImageSquare as ImagePlus,
     X,
     MagnifyingGlassPlus as ZoomIn,
-    Trash,
+    Trash as Trash2,
     UploadSimple as Upload,
     CircleNotch as Loader2,
     CheckCircle as CheckCircle2,

@@ -54,7 +54,7 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
                     </>
                 )}
                 <Link
-                    to="/pricing"
+                    to="#"
                     className={`
                         ml-2 px-3 py-0.5 rounded-full text-xs font-semibold transition-colors duration-200
                         ${isExpired

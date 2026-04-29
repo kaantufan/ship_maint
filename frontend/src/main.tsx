@@ -5,6 +5,10 @@ import { Toaster } from 'react-hot-toast';
 import App from './App';
 import './i18n';
 import './index.css';
+import { initSentry } from './utils/sentry';
+
+// B-16: Initialize Sentry before React mounts
+initSentry();
 
 const queryClient = new QueryClient({
     defaultOptions: {

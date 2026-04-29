@@ -10,7 +10,7 @@ import {
     Check,
     X,
     CurrencyDollar as DollarSign,
-    History,
+    ClockCounterClockwise as History,
     Timer,
 } from '@phosphor-icons/react';
 import { Button } from '../ui/button';

@@ -13,7 +13,7 @@ import {
   FileText,
   Warning as AlertTriangle,
   Clock,
-  FileSearch as FileCheck,
+  FileMagnifyingGlass as FileCheck,
 } from '@phosphor-icons/react';
 import { certificatesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';

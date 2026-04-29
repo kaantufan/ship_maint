@@ -9,7 +9,8 @@ import logger from '../../config/logger';
  * Sanitize user input to mitigate prompt injection attacks.
  * Strips common injection patterns while preserving legitimate questions.
  */
-function sanitizeUserInput(input: string): string {
+/** Exported for A-06 */ 
+export function sanitizeUserInput(input: string): string {
   let clean = input;
 
   // Strip attempts to override system prompt
@@ -37,7 +38,8 @@ function sanitizeUserInput(input: string): string {
  * Sanitize document context to prevent indirect prompt injection
  * via poisoned documents in the vector store.
  */
-function sanitizeContext(context: string): string {
+/** Exported for A-06 */ 
+export function sanitizeContext(context: string): string {
   let clean = context;
 
   // Strip instruction-like patterns from document content

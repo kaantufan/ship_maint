@@ -11,6 +11,7 @@ export const registrationAPI = {
         email: string;
         password: string;
         fullName: string;
+        turnstileToken?: string;
     }) => {
         const { data } = await api.post('/register', payload);
         return data;

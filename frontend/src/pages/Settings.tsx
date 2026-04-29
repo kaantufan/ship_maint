@@ -182,7 +182,7 @@ function FacilityTypesTab() {
                         <thead>
                             <tr className="bg-n-panel-alt border-b border-n-border">
                                 <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.name')}</th>
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.description')}</th>
+                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">"Description"</th>
                                 <th className="text-right px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.actions')}</th>
                             </tr>
                         </thead>
@@ -514,7 +514,7 @@ function MaintenanceTypesTab() {
                         <thead>
                             <tr className="bg-n-panel-alt border-b border-n-border">
                                 <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.name')}</th>
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.description')}</th>
+                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">"Description"</th>
                                 <th className="text-center px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.color')}</th>
                                 <th className="text-right px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.actions')}</th>
                             </tr>
@@ -887,11 +887,11 @@ function FeedbackTab() {
                             <p className="text-sm font-semibold text-n-text">{selectedFeedback.title}</p>
                         </div>
                         <div>
-                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">{t('common.description')}</p>
+                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">"Description"</p>
                             <p className="text-sm text-n-text-sub whitespace-pre-wrap">{selectedFeedback.description || '-'}</p>
                         </div>
                         <div>
-                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">{t('settings.feedback.from') || 'From'}</p>
+                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">"From"</p>
                             <p className="text-sm text-n-text">{selectedFeedback.user?.name || '-'} ({selectedFeedback.user?.email || '-'})</p>
                         </div>
                         <div>

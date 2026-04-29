@@ -49,3 +49,49 @@ find "${BACKUP_DIR}" -name "*.tar.gz" -mtime +${RETAIN_DAYS} -delete
 echo "✅ Backup complete!"
 echo "   Location: ${BACKUP_DIR}"
 echo "   Files: db_${DATE}.dump, uploads_${DATE}.tar.gz"
+
+# ════════════════════════════════════════════════════════
+# A-11: Off-site backup (Backblaze B2 via rclone)
+# ════════════════════════════════════════════════════════
+# Opt-in: B2_BUCKET + rclone config yapılandırılmışsa çalışır.
+# rclone config name: "b2-backup" olmalı (~/.config/rclone/rclone.conf)
+# Install: curl https://rclone.org/install.sh | sudo bash
+
+if [ -n "${B2_BUCKET:-}" ] && command -v rclone &> /dev/null; then
+    echo "☁️  Uploading to Backblaze B2..."
+
+    UPLOAD_DB="${BACKUP_DIR}/db_${DATE}.dump"
+    UPLOAD_UPLOADS="${BACKUP_DIR}/uploads_${DATE}.tar.gz"
+
+    # Optional: GPG encryption before upload
+    if [ -n "${BACKUP_GPG_RECIPIENT:-}" ] && command -v gpg &> /dev/null; then
+        echo "🔐 Encrypting backups (GPG recipient: ${BACKUP_GPG_RECIPIENT})..."
+        gpg --yes --trust-model always --encrypt -r "${BACKUP_GPG_RECIPIENT}" \
+            -o "${UPLOAD_DB}.gpg" "${UPLOAD_DB}"
+        gpg --yes --trust-model always --encrypt -r "${BACKUP_GPG_RECIPIENT}" \
+            -o "${UPLOAD_UPLOADS}.gpg" "${UPLOAD_UPLOADS}"
+        UPLOAD_DB="${UPLOAD_DB}.gpg"
+        UPLOAD_UPLOADS="${UPLOAD_UPLOADS}.gpg"
+    fi
+
+    # Upload to B2 (rclone remote name: b2-backup)
+    rclone copy "${UPLOAD_DB}" "b2-backup:${B2_BUCKET}/db/" --progress --transfers 4
+    rclone copy "${UPLOAD_UPLOADS}" "b2-backup:${B2_BUCKET}/uploads/" --progress --transfers 4
+
+    echo "✅ Off-site backup complete: b2://${B2_BUCKET}/"
+    echo "   DB:      ${UPLOAD_DB##*/}"
+    echo "   Uploads: ${UPLOAD_UPLOADS##*/}"
+
+    # Optional: remote retention (B2 lifecycle rule olarak da yapılabilir)
+    if [ -n "${B2_REMOTE_RETAIN_DAYS:-}" ]; then
+        echo "🧹 Pruning B2 files older than ${B2_REMOTE_RETAIN_DAYS} days..."
+        rclone delete "b2-backup:${B2_BUCKET}/" --min-age "${B2_REMOTE_RETAIN_DAYS}d"
+    fi
+else
+    if [ -n "${B2_BUCKET:-}" ]; then
+        echo "⚠️  B2_BUCKET set but rclone not installed — skipping off-site upload."
+        echo "    Install: curl https://rclone.org/install.sh | sudo bash"
+    else
+        echo "ℹ️  B2_BUCKET not set — off-site upload skipped (local-only backup)."
+    fi
+fi

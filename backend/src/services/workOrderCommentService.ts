@@ -1,4 +1,8 @@
-import { prisma } from '../config/database';
+// A-04: Tenant-scoped Prisma migration. Önceki versiyon global `prisma` kullanıyordu
+// → manuel companyId filter'ı unutan her geliştirici cross-tenant leak açabiliyordu.
+// Şimdi `getTenantPrisma(companyId)` ile auto-scoped Prisma extension kullanılıyor.
+
+import { getTenantPrisma } from '../config/tenantPrisma';
 import logger from '../config/logger';
 
 export interface CreateCommentInput {
@@ -25,162 +29,117 @@ export interface CommentWithUser {
     };
 }
 
-// Create a new comment
+/** Create a new comment on a work order. */
 export const createComment = async (input: CreateCommentInput): Promise<CommentWithUser> => {
     const { companyId, workOrderId, userId, content, attachments } = input;
+    const db = getTenantPrisma(companyId);
 
-    // Verify work order exists and belongs to company
-    const workOrder = await prisma.workOrder.findFirst({
-        where: {
-            id: workOrderId,
-            companyId
-        }
+    // Verify work order exists (tenant-scoped automatically by extension)
+    const workOrder = await db.workOrder.findFirst({
+        where: { id: workOrderId },
     });
 
     if (!workOrder) {
         throw new Error('Work order not found');
     }
 
-    // Create comment
-    const comment = await prisma.workOrderComment.create({
+    const comment = await db.workOrderComment.create({
         data: {
             companyId,
             workOrderId,
             userId,
             content,
-            attachments: attachments || []
+            attachments: attachments || [],
         },
         include: {
             user: {
-                select: {
-                    id: true,
-                    name: true,
-                    email: true
-                }
-            }
-        }
+                select: { id: true, name: true, email: true },
+            },
+        },
     });
 
     logger.info(`Comment created: ${comment.id} on work order ${workOrderId}`);
-    return comment;
+    return comment as unknown as CommentWithUser;
 };
 
-// Get comments for a work order with pagination
+/** Get paginated comments for a work order. */
 export const getCommentsByWorkOrder = async (
     companyId: string,
     workOrderId: string,
-    options: {
-        limit?: number;
-        offset?: number;
-    } = {}
+    options: { limit?: number; offset?: number } = {}
 ): Promise<{ comments: CommentWithUser[]; total: number }> => {
     const { limit = 50, offset = 0 } = options;
+    const db = getTenantPrisma(companyId);
 
-    // Verify work order exists and belongs to company
-    const workOrder = await prisma.workOrder.findFirst({
-        where: {
-            id: workOrderId,
-            companyId
-        }
-    });
-
+    const workOrder = await db.workOrder.findFirst({ where: { id: workOrderId } });
     if (!workOrder) {
         throw new Error('Work order not found');
     }
 
-    // Get total count
-    const total = await prisma.workOrderComment.count({
-        where: {
-            workOrderId,
-            companyId
-        }
-    });
+    const total = await db.workOrderComment.count({ where: { workOrderId } });
 
-    // Get comments with user info
-    const comments = await prisma.workOrderComment.findMany({
-        where: {
-            workOrderId,
-            companyId
-        },
+    const comments = await db.workOrderComment.findMany({
+        where: { workOrderId },
         include: {
             user: {
-                select: {
-                    id: true,
-                    name: true,
-                    email: true
-                }
-            }
+                select: { id: true, name: true, email: true },
+            },
         },
-        orderBy: {
-            createdAt: 'asc'
-        },
+        orderBy: { createdAt: 'asc' },
         take: limit,
-        skip: offset
+        skip: offset,
     });
 
-    return { comments, total };
+    return { comments: comments as unknown as CommentWithUser[], total };
 };
 
-// Get a single comment by ID
+/** Get a single comment by ID (tenant-scoped). */
 export const getCommentById = async (
     companyId: string,
     commentId: string
 ): Promise<CommentWithUser | null> => {
-    const comment = await prisma.workOrderComment.findFirst({
-        where: {
-            id: commentId,
-            companyId
-        },
+    const db = getTenantPrisma(companyId);
+
+    const comment = await db.workOrderComment.findFirst({
+        where: { id: commentId },
         include: {
             user: {
-                select: {
-                    id: true,
-                    name: true,
-                    email: true
-                }
-            }
-        }
+                select: { id: true, name: true, email: true },
+            },
+        },
     });
 
-    return comment;
+    return comment as unknown as CommentWithUser | null;
 };
 
-// Delete a comment
+/** Delete a comment. Only owner or ADMIN+ can delete. */
 export const deleteComment = async (
     companyId: string,
     commentId: string,
     userId: string,
     isAdmin: boolean
 ): Promise<boolean> => {
-    // Find the comment
-    const comment = await prisma.workOrderComment.findFirst({
-        where: {
-            id: commentId,
-            companyId
-        }
+    const db = getTenantPrisma(companyId);
+
+    const comment = await db.workOrderComment.findFirst({
+        where: { id: commentId },
     });
 
     if (!comment) {
         throw new Error('Comment not found');
     }
 
-    // Check ownership (only owner or admin can delete)
     if (comment.userId !== userId && !isAdmin) {
         throw new Error('Not authorized to delete this comment');
     }
 
-    // Delete the comment
-    await prisma.workOrderComment.delete({
-        where: {
-            id: commentId
-        }
-    });
+    await db.workOrderComment.delete({ where: { id: commentId } });
 
     logger.info(`Comment deleted: ${commentId} by user ${userId}`);
     return true;
 };
 
-// Update a comment
+/** Update a comment. Only owner or ADMIN+ can edit. */
 export const updateComment = async (
     companyId: string,
     commentId: string,
@@ -189,48 +148,37 @@ export const updateComment = async (
     content: string,
     attachments?: Array<{ url: string; type: string; name: string }>
 ): Promise<CommentWithUser> => {
-    // Find the comment
-    const existingComment = await prisma.workOrderComment.findFirst({
-        where: {
-            id: commentId,
-            companyId
-        }
+    const db = getTenantPrisma(companyId);
+
+    const existingComment = await db.workOrderComment.findFirst({
+        where: { id: commentId },
     });
 
     if (!existingComment) {
         throw new Error('Comment not found');
     }
 
-    // Check ownership (only owner or admin can edit)
     if (existingComment.userId !== userId && !isAdmin) {
         throw new Error('Not authorized to edit this comment');
     }
 
-    // Prepare attachments data
     const attachmentsData = attachments !== undefined
-        ? attachments as any
-        : existingComment.attachments ?? [];
+        ? (attachments as any)
+        : (existingComment.attachments ?? []);
 
-    // Update the comment
-    const comment = await prisma.workOrderComment.update({
-        where: {
-            id: commentId
-        },
+    const comment = await db.workOrderComment.update({
+        where: { id: commentId },
         data: {
             content: content.trim(),
-            attachments: attachmentsData
+            attachments: attachmentsData,
         },
         include: {
             user: {
-                select: {
-                    id: true,
-                    name: true,
-                    email: true
-                }
-            }
-        }
+                select: { id: true, name: true, email: true },
+            },
+        },
     });
 
     logger.info(`Comment updated: ${commentId} by user ${userId}`);
-    return comment;
+    return comment as unknown as CommentWithUser;
 };

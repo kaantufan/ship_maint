@@ -174,6 +174,19 @@ export default defineConfig({
     base: '/',
     build: {
         outDir: 'dist',
-        emptyOutDir: true
+        chunkSizeWarningLimit: 600,
+        rollupOptions: {
+            output: {
+                manualChunks: {
+                    'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+                    'query-vendor': ['@tanstack/react-query'],
+                    'motion-vendor': ['framer-motion'],
+                    'charts-vendor': ['recharts'],
+                    'phosphor-vendor': ['@phosphor-icons/react'],
+                    'i18n-vendor': ['i18next', 'react-i18next'],
+                    'utils-vendor': ['date-fns', 'axios', 'zustand'],
+                },
+            },
+        },
     }
 });

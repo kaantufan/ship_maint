@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { useAuthStore } from '../store/authStore';
+import { useFacilityStore } from '../store/facilityStore';
 
 export const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
@@ -40,6 +41,19 @@ api.interceptors.request.use(
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
         }
+
+        // A-05: Attach current facility context so backend facilityResolver can enforce
+        // facility-level tenant isolation. Opt-out: config.headers['X-Facility-ID-Skip']='true'
+        const skipFacility = config.headers['X-Facility-ID-Skip'] === 'true';
+        if (!skipFacility) {
+            const facilityId = useFacilityStore.getState().currentFacilityId;
+            if (facilityId) {
+                config.headers['X-Facility-ID'] = facilityId;
+            }
+        } else {
+            delete config.headers['X-Facility-ID-Skip'];
+        }
+
         // Attach CSRF token for state-changing requests
         const method = (config.method || 'GET').toUpperCase();
         if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {

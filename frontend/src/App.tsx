@@ -31,7 +31,8 @@ const FleetDashboard = lazy(() => import('./pages/FleetDashboard'));
 const Onboarding = lazy(() => import('./pages/Onboarding'));
 const MyFacilities = lazy(() => import('./pages/MyFacilities'));
 const FacilitySetup = lazy(() => import('./pages/FacilitySetup'));
-const Pricing = lazy(() => import('./pages/Pricing'));
+// Pricing sayfası launch sonrası geri açılacak
+// const Pricing = lazy(() => import('./pages/Pricing'));
 const EmailVerification = lazy(() => import('./pages/EmailVerification'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
@@ -45,6 +46,9 @@ const ComplianceDetail = lazy(() => import('./pages/ComplianceDetail'));
 const PurchaseOrders = lazy(() => import('./pages/PurchaseOrders'));
 const PurchaseOrderDetail = lazy(() => import('./pages/PurchaseOrderDetail'));
 const PurchaseOrderCreate = lazy(() => import('./pages/PurchaseOrderCreate'));
+// Faz 3 — Missing user-facing pages
+const SLAs = lazy(() => import('./pages/SLAs'));
+const Checklists = lazy(() => import('./pages/Checklists'));
 
 // Admin Pages (lazy)
 const AdminLogin = lazy(() => import('./pages/admin/AdminLogin'));
@@ -159,10 +163,14 @@ function AnimatedRoutes() {
                     <Route path="surveys/:id/edit" element={<AnimatedPage><SurveyCreate /></AnimatedPage>} />
                     <Route path="compliance" element={<AnimatedPage><Compliance /></AnimatedPage>} />
                     <Route path="compliance/:id" element={<AnimatedPage><ComplianceDetail /></AnimatedPage>} />
-                    <Route path="pricing" element={<AnimatedPage><Pricing /></AnimatedPage>} />
+                    {/* Pricing route launch sonrası geri açılacak */}
+                    {/* <Route path="pricing" element={<AnimatedPage><Pricing /></AnimatedPage>} /> */}
                     <Route path="purchase-orders" element={<AnimatedPage><PurchaseOrders /></AnimatedPage>} />
                     <Route path="purchase-orders/new" element={<AnimatedPage><PurchaseOrderCreate /></AnimatedPage>} />
                     <Route path="purchase-orders/:id" element={<AnimatedPage><PurchaseOrderDetail /></AnimatedPage>} />
+                    {/* Faz 3 — A-07 SLAs, A-08 Checklists (admin-only write, read for all) */}
+                    <Route path="slas" element={<PersonnelManagerRoute><AnimatedPage><SLAs /></AnimatedPage></PersonnelManagerRoute>} />
+                    <Route path="checklists" element={<PersonnelManagerRoute><AnimatedPage><Checklists /></AnimatedPage></PersonnelManagerRoute>} />
                 </Route>
 
                 {/* Admin routes */}

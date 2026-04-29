@@ -1,7 +1,8 @@
 import { ExpressAdapter } from '@bull-board/express';
 import { createBullBoard } from '@bull-board/api';
 import { BullMQAdapter } from '@bull-board/api/bullMQAdapter';
-import { Express, Request, Response, NextFunction } from 'express';
+import { Express, Request, Response } from 'express';
+import { Queue } from 'bullmq';
 import { queues, getQueueHealth, QueueHealth, isRedisAvailable } from '../queues';
 import { getWorkersHealth, WorkerHealth } from '../workers';
 import { requireRole } from '../middleware/requireRole';
@@ -9,6 +10,23 @@ import logger from '../config/logger';
 
 // Bull Board server adapter
 let serverAdapter: ExpressAdapter | null = null;
+
+/**
+ * Helper: resolve queue by name with 503/404 guard.
+ * Returns null if Redis/queues unavailable or queue not found (response already sent).
+ */
+function resolveQueue(res: Response, queueName: string): Queue<any> | null {
+    if (!queues) {
+        res.status(503).json({ error: 'Queue system is not available — Redis may be offline' });
+        return null;
+    }
+    const queue = (queues as Record<string, Queue<any>>)[queueName];
+    if (!queue) {
+        res.status(404).json({ error: `Queue ${queueName} not found` });
+        return null;
+    }
+    return queue;
+}
 
 /**
  * Setup Bull Board for queue monitoring
@@ -112,7 +130,6 @@ function determineOverallStatus(
 ): 'healthy' | 'degraded' | 'unhealthy' {
     const failedJobs = queueHealth.reduce((sum, q) => sum + q.jobCounts.failed, 0);
     const waitingJobs = queueHealth.reduce((sum, q) => sum + q.jobCounts.waiting, 0);
-    const activeJobs = queueHealth.reduce((sum, q) => sum + q.jobCounts.active, 0);
 
     const nonRunningWorkers = workerHealth.filter(w => !w.isRunning).length;
 
@@ -138,12 +155,8 @@ export async function retryFailedJobs(req: Request, res: Response): Promise<void
     const count = parseInt(req.query.count as string) || 10;
 
     try {
-        const queue = queues[queueName as keyof typeof queues];
-
-        if (!queue) {
-            res.status(404).json({ error: `Queue ${queueName} not found` });
-            return;
-        }
+        const queue = resolveQueue(res, queueName);
+        if (!queue) return;
 
         // Get failed jobs
         const failedJobs = await queue.getFailed(0, count);
@@ -158,11 +171,11 @@ export async function retryFailedJobs(req: Request, res: Response): Promise<void
         }
 
         // Retry jobs
-        const retryPromises = failedJobs.map(job => job.retry());
+        const retryPromises = failedJobs.map((job: any) => job.retry());
         const results = await Promise.allSettled(retryPromises);
 
-        const successful = results.filter(r => r.status === 'fulfilled').length;
-        const failed = results.filter(r => r.status === 'rejected').length;
+        const successful = results.filter((r: PromiseSettledResult<any>) => r.status === 'fulfilled').length;
+        const failed = results.filter((r: PromiseSettledResult<any>) => r.status === 'rejected').length;
 
         logger.info('Retried failed jobs', {
             queueName,
@@ -197,12 +210,8 @@ export async function cleanCompletedJobs(req: Request, res: Response): Promise<v
     const olderThan = parseInt(req.query.olderThan as string) || 24; // hours
 
     try {
-        const queue = queues[queueName as keyof typeof queues];
-
-        if (!queue) {
-            res.status(404).json({ error: `Queue ${queueName} not found` });
-            return;
-        }
+        const queue = resolveQueue(res, queueName);
+        if (!queue) return;
 
         const gracePeriod = olderThan * 60 * 60 * 1000; // Convert to milliseconds
         const cleaned = await queue.clean(gracePeriod, 1000, 'completed');
@@ -237,12 +246,8 @@ export async function pauseQueue(req: Request, res: Response): Promise<void> {
     const { queueName } = req.params;
 
     try {
-        const queue = queues[queueName as keyof typeof queues];
-
-        if (!queue) {
-            res.status(404).json({ error: `Queue ${queueName} not found` });
-            return;
-        }
+        const queue = resolveQueue(res, queueName);
+        if (!queue) return;
 
         await queue.pause();
 
@@ -270,12 +275,8 @@ export async function resumeQueue(req: Request, res: Response): Promise<void> {
     const { queueName } = req.params;
 
     try {
-        const queue = queues[queueName as keyof typeof queues];
-
-        if (!queue) {
-            res.status(404).json({ error: `Queue ${queueName} not found` });
-            return;
-        }
+        const queue = resolveQueue(res, queueName);
+        if (!queue) return;
 
         await queue.resume();
 
@@ -303,12 +304,8 @@ export async function getJobDetails(req: Request, res: Response): Promise<void> 
     const { queueName, jobId } = req.params;
 
     try {
-        const queue = queues[queueName as keyof typeof queues];
-
-        if (!queue) {
-            res.status(404).json({ error: `Queue ${queueName} not found` });
-            return;
-        }
+        const queue = resolveQueue(res, queueName);
+        if (!queue) return;
 
         const job = await queue.getJob(jobId);
 
@@ -367,6 +364,5 @@ export function mountBullBoardRoutes(app: Express): void {
 
 // Export for testing
 export {
-    serverAdapter,
     determineOverallStatus,
 };

@@ -15,6 +15,14 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { enqueueJob, boss, JOBS } from './jobQueue';
 import logger from '../config/logger';
 
+// B-03 audit note: Global `prisma` is kept ONLY inside internal delivery paths
+// (deliverWebhook, handleFailure, sendTestWebhook). These receive an already-validated
+// `subscriptionId` (UUID, unpredictable). Route-level `/webhooks/:id/test` performs
+// tenant ownership check with `getTenantPrisma(companyId).findFirst` BEFORE calling
+// these functions (see routes/webhooks.ts:305). Dispatch path uses tenant-scoped db.
+// Moving internal calls to getTenantPrisma would require an extra lookup just to obtain
+// companyId for an already-owned record — net-negative on performance with no security gain.
+
 // Add webhook job name to JOBS constant
 const WEBHOOK_JOB = 'webhook-delivery';
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { motion } from 'framer-motion';
@@ -11,6 +11,20 @@ import NerythLogo from '../components/NerythLogo';
 import LanguageSelector from '../components/LanguageSelector';
 import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
+
+// Cloudflare Turnstile global type
+declare global {
+    interface Window {
+        turnstile?: {
+            render: (container: string | HTMLElement, opts: any) => string;
+            reset: (widgetId?: string) => void;
+            getResponse: (widgetId?: string) => string | undefined;
+        };
+        onTurnstileLoad?: () => void;
+    }
+}
+
+const TURNSTILE_SITE_KEY = (import.meta as any).env?.VITE_TURNSTILE_SITE_KEY || '';
 
 interface LoginForm {
     identifier: string;
@@ -38,11 +52,44 @@ export default function Login() {
     const loginBgImage = branding.loginBgImage;
 
     const { register, handleSubmit, formState: { errors } } = useForm<LoginForm>();
+    const turnstileRef = useRef<HTMLDivElement>(null);
+    const [turnstileToken, setTurnstileToken] = useState<string>('');
+
+    // Load + render Cloudflare Turnstile widget
+    useEffect(() => {
+        if (!TURNSTILE_SITE_KEY) return;
+
+        const renderWidget = () => {
+            if (!turnstileRef.current || !window.turnstile) return;
+            window.turnstile.render(turnstileRef.current, {
+                sitekey: TURNSTILE_SITE_KEY,
+                theme: 'dark',
+                callback: (token: string) => setTurnstileToken(token),
+                'error-callback': () => setTurnstileToken(''),
+                'expired-callback': () => setTurnstileToken(''),
+            });
+        };
+
+        if (window.turnstile) {
+            renderWidget();
+        } else {
+            const script = document.createElement('script');
+            script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onTurnstileLoad';
+            script.async = true;
+            script.defer = true;
+            window.onTurnstileLoad = renderWidget;
+            document.head.appendChild(script);
+        }
+    }, []);
 
     const onSubmit = async (data: LoginForm) => {
+        if (TURNSTILE_SITE_KEY && !turnstileToken) {
+            toast.error(t('auth.captchaRequired') || 'Lütfen güvenlik doğrulamasını tamamlayın');
+            return;
+        }
         setIsLoading(true);
         try {
-            const response = await authAPI.login(data.identifier, data.password);
+            const response = await authAPI.login(data.identifier, data.password, turnstileToken);
 
             if (response.success && response.data) {
                 login(response.data.accessToken, response.data.refreshToken, response.data.user);
@@ -55,6 +102,9 @@ export default function Login() {
             const errPayload = error.response?.data?.error;
             const message = typeof errPayload === 'string' ? errPayload : errPayload?.message || t('auth.loginFailed');
             toast.error(message);
+            // Reset Turnstile on auth error to prevent token reuse
+            if (window.turnstile) window.turnstile.reset();
+            setTurnstileToken('');
         } finally {
             setIsLoading(false);
         }
@@ -230,9 +280,16 @@ export default function Login() {
                                 </div>
                             </div>
 
+                            {/* Cloudflare Turnstile (bot protection) */}
+                            {TURNSTILE_SITE_KEY && (
+                                <div className="flex justify-center">
+                                    <div ref={turnstileRef} />
+                                </div>
+                            )}
+
                             <button
                                 type="submit"
-                                disabled={isLoading}
+                                disabled={isLoading || (TURNSTILE_SITE_KEY ? !turnstileToken : false)}
                                 className="w-full btn-primary py-2.5 text-sm font-medium"
                             >
                                 {isLoading ? (

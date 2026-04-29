@@ -1,8 +1,12 @@
 import api from '../client';
 
 export const authAPI = {
-    login: async (identifier: string, password: string) => {
-        const { data } = await api.post('/auth/login', { identifier, password });
+    login: async (identifier: string, password: string, turnstileToken?: string) => {
+        const { data } = await api.post('/auth/login', {
+            identifier,
+            password,
+            ...(turnstileToken ? { turnstileToken } : {}),
+        });
         return data;
     },
     refresh: async (refreshToken?: string) => {

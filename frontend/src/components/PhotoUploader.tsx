@@ -6,7 +6,7 @@ import {
     ImageSquare as ImagePlus,
     X,
     MagnifyingGlassPlus as ZoomIn,
-    Trash,
+    Trash as Trash2,
     CircleNotch as Loader2,
     UploadSimple as Upload,
 } from '@phosphor-icons/react';

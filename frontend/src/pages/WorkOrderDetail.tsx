@@ -299,8 +299,8 @@ export default function WorkOrderDetail() {
                             {isOverdue && <StatusBadge status="OVERDUE" size="md" />}
                         </div>
                         <h1 className="text-xl font-bold text-n-text mt-1">{workOrder.title}</h1>
-                        <p className={`text-sm mt-0.5 ${TYPE_CONFIG[workOrder.type]?.color}`}>
-                            {TYPE_CONFIG[workOrder.type]?.label}
+                        <p className={`text-sm mt-0.5 ${TYPE_CONFIG[workOrder.type as keyof typeof TYPE_CONFIG]?.color}`}>
+                            {TYPE_CONFIG[workOrder.type as keyof typeof TYPE_CONFIG]?.label}
                         </p>
                     </div>
                 </div>

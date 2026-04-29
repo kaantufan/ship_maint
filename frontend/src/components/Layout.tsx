@@ -27,6 +27,7 @@ import {
     Command,
     FileText,
     Notepad as ClipboardCheck,
+    Clock,
 } from '@phosphor-icons/react';
 import { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -72,12 +73,19 @@ export default function Layout() {
         { name: t.dashboard, href: '/', icon: LayoutDashboard },
         { name: t.workOrders, href: '/work-orders', icon: ListChecks },
         { name: t.maintenance, href: '/maintenance', icon: ClipboardList },
+        { name: i18t('sla.title') || 'SLA', href: '/slas', icon: Clock },
+        { name: i18t('checklists.title') || 'Checklists', href: '/checklists', icon: ClipboardCheck },
     ];
     /* Reference */
     const referenceNav: NavItemType[] = [
         { name: t.manuals, href: '/manuals', icon: BookOpen },
         { name: t.certificates, href: '/certificates', icon: FileText },
         { name: 'Surveys', href: '/surveys', icon: ClipboardCheck },
+        { name: i18t('compliance.title') || 'Compliance', href: '/compliance', icon: FileText },
+    ];
+    /* Insights — B-06 */
+    const insightsNav: NavItemType[] = [
+        { name: i18t('reports.title') || 'Reports', href: '/reports', icon: FileText },
     ];
     /* Assets — hide /facilities when sector maps facilities→fleet (e.g. Maritime) */
     const assetsNav: NavItemType[] = [
@@ -87,6 +95,7 @@ export default function Layout() {
             : []),
         { name: t.inventory, href: '/inventory', icon: Package },
         { name: t.suppliers, href: '/suppliers', icon: Truck },
+        { name: i18t('purchaseOrders.title') || 'Purchase Orders', href: '/purchase-orders', icon: ClipboardList },
     ];
 
     const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -319,6 +328,9 @@ export default function Layout() {
                     {/* Reference */}
                     <SectionLabel label="Reference" />
                     {referenceNav.map(item => <NavItem key={item.href} item={item} />)}
+
+                    <SectionLabel label="Insights" />
+                    {insightsNav.map(item => <NavItem key={item.href} item={item} />)}
 
                     {/* Management — Personnel (visible to managers) + Settings (admin only) */}
                     {user && (isAdmin(user) || canManagePersonnel(user)) && (

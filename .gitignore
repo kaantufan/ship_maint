@@ -33,3 +33,7 @@ backups/
 
 # Logs
 logs/
+
+# All .env variants (Kaan added 2026-04-23)
+.env.*
+!.env.*.example

@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { authenticate } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
 import { chat } from '../services/ai/ragService';
+import { streamChat as streamChatSvc } from '../services/ai/chatService';
 import { processDocument } from '../services/ai/documentProcessor';
 import { generateEmbedding, isOllamaAvailable } from '../services/ai/ollamaService';
 import { prisma } from '../config/database';
@@ -74,6 +75,56 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimit, async (re
   }
 });
 
+// --- POST /chat/stream — SSE streaming variant of /chat (B-10) ---
+router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimit, async (req: Request, res: Response) => {
+  const { message, chatbotType, facilityId, conversationId } = req.body;
+
+  if (!message || typeof message !== 'string' || message.length > 4000) {
+    return res.status(400).json({ error: { code: 'INVALID_INPUT', message: 'message required (≤4000 chars)' } });
+  }
+  if (!chatbotType || !VALID_CHATBOT_TYPES.includes(chatbotType)) {
+    return res.status(400).json({ error: { code: 'INVALID_INPUT', message: 'chatbotType invalid' } });
+  }
+
+  // SSE headers
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no'); // nginx/caddy: disable buffering
+  res.flushHeaders?.();
+
+  // Heartbeat to keep connection alive on proxies
+  const heartbeat = setInterval(() => {
+    res.write(': ping\n\n');
+  }, 15000);
+
+  const cleanup = () => {
+    clearInterval(heartbeat);
+    try { res.end(); } catch {}
+  };
+
+  req.on('close', cleanup);
+
+  try {
+    for await (const chunk of streamChatSvc(
+      message,
+      chatbotType,
+      req.user!.companyId,
+      req.user!.id,
+      { facilityId, conversationId }
+    )) {
+      res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+      if (chunk.done) break;
+    }
+    res.write('event: end\ndata: {}\n\n');
+  } catch (error) {
+    logger.error('AI stream failed', { error: error instanceof Error ? error.message : String(error) });
+    res.write(`event: error\ndata: ${JSON.stringify({ message: 'Stream failed' })}\n\n`);
+  } finally {
+    cleanup();
+  }
+});
+
 // --- POST /embed-document ---
 
 router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimit, async (req: Request, res: Response) => {
@@ -105,7 +156,7 @@ router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimit
       facilityId: (document as any).facilityId || undefined,
       filePath: (document as any).filePath || '',
       fileType: (document as any).fileType || 'unknown',
-      fileName: document.name || 'untitled',
+      fileName: document.title || document.fileName || 'untitled',
       uploadedById: req.user!.id,
       category: (document as any).category || undefined,
     });
@@ -180,33 +231,25 @@ router.get('/conversations/:id', authenticate, async (req: Request, res: Respons
       error: error instanceof Error ? error.message : String(error),
     });
     res.status(500).json({
-      error: { code: 'GET_ERROR', message: 'Failed to get conversation' },
+      error: { code: 'FETCH_ERROR', message: 'Failed to fetch conversation' },
     });
   }
 });
 
 // --- DELETE /conversations/:id ---
-
 router.delete('/conversations/:id', authenticate, async (req: Request, res: Response) => {
   try {
-    const tenantDb = getTenantPrisma(req.user!.companyId);
-
-    // Verify ownership before deleting
-    const conversation = await tenantDb.ragConversation.findFirst({
+    const db = getTenantPrisma(req.user!.companyId);
+    const conversation = await db.ragConversation.findFirst({
       where: { id: req.params.id, userId: req.user!.id },
     });
-
     if (!conversation) {
       return res.status(404).json({
         error: { code: 'NOT_FOUND', message: 'Conversation not found' },
       });
     }
-
-    await tenantDb.ragConversation.delete({
-      where: { id: req.params.id },
-    });
-
-    res.json({ success: true, data: { deleted: true } });
+    await db.ragConversation.delete({ where: { id: req.params.id } });
+    res.json({ success: true });
   } catch (error) {
     logger.error('Failed to delete conversation', {
       error: error instanceof Error ? error.message : String(error),
@@ -218,25 +261,21 @@ router.delete('/conversations/:id', authenticate, async (req: Request, res: Resp
 });
 
 // --- GET /status ---
-
-router.get('/status', authenticate, async (req: Request, res: Response) => {
+router.get('/status', authenticate, async (_req: Request, res: Response) => {
   try {
     const available = await isOllamaAvailable();
-
     res.json({
       success: true,
       data: {
         available,
         models: {
-          embedding: process.env.OLLAMA_EMBEDDING_MODEL || 'qwen3-embedding:8b',
-          chat: process.env.OLLAMA_CHAT_MODEL || 'llama3.3:8b',
+          embedding: process.env.OPENAI_EMBEDDING_MODEL || process.env.OLLAMA_EMBEDDING_MODEL || 'text-embedding-3-small',
+          chat: process.env.OPENAI_CHAT_MODEL || process.env.OLLAMA_CHAT_MODEL || 'gpt-4o-mini',
         },
       },
     });
   } catch (error) {
-    logger.error('AI status check failed', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    logger.error('AI status check failed', { error });
     res.status(500).json({
       error: { code: 'STATUS_ERROR', message: 'Failed to check AI status' },
     });

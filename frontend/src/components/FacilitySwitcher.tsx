@@ -49,8 +49,16 @@ export default function FacilitySwitcher() {
     staleTime: 2 * 60 * 1000,
   });
 
-  const facilities: Array<{ id: string; name: string; sector: Sector }> =
-    data?.data ?? data ?? [];
+  // B-08: Robust response parsing — missing facilities bug root cause was
+  // naive `data?.data ?? data ?? []` — if backend returns { data: {...paginated} }
+  // or nested, switcher showed 7/9. Handle all common shapes explicitly.
+  const facilities: Array<{ id: string; name: string; sector: Sector }> = (() => {
+    if (Array.isArray(data)) return data;
+    if (Array.isArray(data?.data)) return data.data;
+    if (Array.isArray(data?.facilities)) return data.facilities;
+    if (Array.isArray(data?.data?.facilities)) return data.data.facilities;
+    return [];
+  })();
 
   // Close on outside click
   useEffect(() => {

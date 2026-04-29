@@ -42,6 +42,27 @@ const TENANT_SCOPED_MODELS = new Set([
     'externalWorkOrderMapping',
     'notificationPreference',
     'ragConversation',
+    // Faz 2 — Tenant isolation hardening (19 eksik model eklendi)
+    'workOrderComment',
+    'workOrderAudit',
+    'workOrderSla',
+    'slaConfig',
+    'checklistTemplate',
+    'checklistResponse',
+    'pmThreshold',
+    'timeEntry',
+    'purchaseOrder',
+    'deviceSession',
+    'report',
+    'documentTemplate',
+    'documentEmbedding',
+    'sensorReading',
+    'sensorThreshold',
+    'anomalyLog',
+    'predictionLog',
+    'aiCostLog',
+    // NOT: purchaseOrderItem scope disi — companyId yok, parent PurchaseOrder FK ile korunur
+    // NOT: loginAttempt.companyId nullable oldugu icin scope disinda (kayit kaybi riski)
 ]);
 
 /**

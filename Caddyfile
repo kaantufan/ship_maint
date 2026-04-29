@@ -1,13 +1,18 @@
 # Caddyfile — Production configuration
-# Wildcard subdomain support: *.{$APP_DOMAIN}
-# Custom domain support via on-demand TLS
-# Auto HTTPS via Let's Encrypt
+# Subdomain split:
+#   neryth.com         → static landing page (public, indexable)
+#   app.neryth.com     → CMMS SPA + API (login, dashboard, /api/*)
+#   *.neryth.com       → wildcard for tenant custom domains (future)
+#
+# Auto HTTPS via Let's Encrypt (DNS-01 challenge through Cloudflare API).
+# Cloudflare proxy can be ON (orange cloud) for app.neryth.com — DNS challenge
+# bypasses HTTP-01 and works regardless of proxy state.
 
 {
     # Global options
     email {$ACME_EMAIL:admin@example.com}
 
-    # On-demand TLS for verified custom domains
+    # On-demand TLS for verified custom domains (tenant white-label)
     on_demand_tls {
         ask http://backend:3001/api/internal/check-domain
         interval 5m
@@ -15,78 +20,65 @@
     }
 }
 
-# Main domain (landing / admin panel)
+# ═══════════════════════════════════════════════════════════════════
+# 1) ROOT DOMAIN — Landing Page (public, SEO-friendly)
+# ═══════════════════════════════════════════════════════════════════
 {$APP_DOMAIN:localhost} {
-    root * /srv
+    root * /srv/landing
     encode gzip zstd
 
-    # API reverse proxy
-    handle /api/* {
-        reverse_proxy backend:3001
+    # Block any /api or /app paths from leaking through root domain
+    @blocked path /api/* /app/* /login* /register* /dashboard*
+    handle @blocked {
+        redir https://app.{$APP_DOMAIN}{uri} 301
     }
 
-    # Upload files reverse proxy
-    handle /uploads/* {
-        reverse_proxy backend:3001
-    }
-
-    # SPA fallback
+    # Serve landing.html as the index
     handle {
-        try_files {path} /index.html
-        file_server
-    }
-}
-
-# Wildcard subdomain: tenant1.yourdomain.com, admin.yourdomain.com, etc.
-*.{$APP_DOMAIN:localhost} {
-    root * /srv
-    encode gzip zstd
-
-    # TLS with wildcard cert (requires DNS challenge)
-    tls {
-        dns {$DNS_PROVIDER:cloudflare} {$DNS_API_TOKEN}
-    }
-
-    # API reverse proxy
-    handle /api/* {
-        reverse_proxy backend:3001
-    }
-
-    # Upload files reverse proxy
-    handle /uploads/* {
-        reverse_proxy backend:3001
-    }
-
-    # SPA fallback
-    handle {
-        try_files {path} /index.html
+        try_files {path} /landing.html
         file_server
     }
 
-    # Security headers
+    # Security headers (landing is public)
     header {
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"
         Referrer-Policy "strict-origin-when-cross-origin"
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
         -Server
     }
 }
 
-# Custom domains — on-demand TLS certificate provisioning
-# Matches any domain not covered above; Caddy will call the ask endpoint
-# to verify the domain before issuing a cert
-:443 {
+# ═══════════════════════════════════════════════════════════════════
+# 2) APP SUBDOMAIN — CMMS SPA + API (private, noindex)
+# ═══════════════════════════════════════════════════════════════════
+app.{$APP_DOMAIN:localhost} {
+    root * /srv/app
+    encode gzip zstd
+
+    # TLS via DNS-01 (works behind Cloudflare proxy too)
     tls {
-        on_demand
+        dns {$DNS_PROVIDER:cloudflare} {$DNS_API_TOKEN}
     }
 
-    root * /srv
-    encode gzip zstd
+    # robots.txt — block all crawlers from app subdomain
+    handle /robots.txt {
+        respond "User-agent: *
+Disallow: /
+" 200 {
+            close
+        }
+    }
 
     # API reverse proxy
     handle /api/* {
-        reverse_proxy backend:3001
+        reverse_proxy backend:3001 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
     }
 
     # Upload files reverse proxy
@@ -94,16 +86,94 @@
         reverse_proxy backend:3001
     }
 
-    # SPA fallback
+    # Socket.io (real-time WO comments)
+    handle /socket.io/* {
+        reverse_proxy backend:3001
+    }
+
+    # SPA fallback — all other paths return index.html
     handle {
         try_files {path} /index.html
         file_server
     }
 
-    # Security headers
+    # Security headers (strict — app is private)
     header {
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"
+        X-Robots-Tag "noindex, nofollow, noarchive, nosnippet"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+        -Server
+    }
+}
+
+# ═══════════════════════════════════════════════════════════════════
+# 3) WILDCARD — Tenant white-label custom subdomains (e.g. acme.neryth.com)
+# ═══════════════════════════════════════════════════════════════════
+*.{$APP_DOMAIN:localhost} {
+    root * /srv/app
+    encode gzip zstd
+
+    tls {
+        dns {$DNS_PROVIDER:cloudflare} {$DNS_API_TOKEN}
+    }
+
+    handle /api/* {
+        reverse_proxy backend:3001
+    }
+    handle /uploads/* {
+        reverse_proxy backend:3001
+    }
+    handle /socket.io/* {
+        reverse_proxy backend:3001
+    }
+    handle {
+        try_files {path} /index.html
+        file_server
+    }
+
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        X-Robots-Tag "noindex, nofollow"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        Strict-Transport-Security "max-age=63072000; includeSubDomains"
+        -Server
+    }
+}
+
+# ═══════════════════════════════════════════════════════════════════
+# 4) ON-DEMAND TLS — Tenant fully-custom domains (e.g. maintenance.acme.com)
+# ═══════════════════════════════════════════════════════════════════
+:443 {
+    tls {
+        on_demand
+    }
+
+    root * /srv/app
+    encode gzip zstd
+
+    handle /api/* {
+        reverse_proxy backend:3001
+    }
+    handle /uploads/* {
+        reverse_proxy backend:3001
+    }
+    handle /socket.io/* {
+        reverse_proxy backend:3001
+    }
+    handle {
+        try_files {path} /index.html
+        file_server
+    }
+
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        X-Robots-Tag "noindex, nofollow"
         Referrer-Policy "strict-origin-when-cross-origin"
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
         -Server

@@ -285,7 +285,7 @@ export default function FleetDashboard() {
                             ) : (
                                 alerts.map((alert: any, idx: number) => {
                                     const AlertIcon = ALERT_TYPE_ICONS[alert.type] || AlertTriangle;
-                                    const sev = SEVERITY_CONFIG[alert.severity] || SEVERITY_CONFIG.medium;
+                                    const sev = SEVERITY_CONFIG[alert.severity as keyof typeof SEVERITY_CONFIG] || SEVERITY_CONFIG.medium;
                                     return (
                                         <div key={idx} className="flex items-start gap-3 px-6 py-3.5 hover:bg-n-panel-alt transition-colors duration-200">
                                             <div className={`p-1.5 rounded-lg ${

@@ -440,8 +440,8 @@ export default function Maintenance() {
                     <div className="px-5 py-3 border-t border-n-border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                         <p className="text-xs text-n-muted">
                             {pagination
-                                ? `${t('common.page')} ${pagination.page} / ${Math.max(pagination.pages, 1)} • ${t('common.total')} ${pagination.total} ${t('common.records')}`
-                                : `${t('common.total')} ${records.length} ${t('common.records')}`}
+                                ? `${i18t('common.page')} ${pagination.page} / ${Math.max(pagination.pages, 1)} • ${i18t('common.total')} ${pagination.total} ${i18t('common.records')}`
+                                : `${i18t('common.total')} ${records.length} ${i18t('common.records')}`}
                         </p>
                         <div className="flex items-center gap-2">
                             <button
@@ -449,14 +449,14 @@ export default function Maintenance() {
                                 onClick={() => setPage((prev) => Math.max(1, prev - 1))}
                                 disabled={!pagination || pagination.page <= 1}
                             >
-                                {t('common.previous')}
+                                {i18t('common.previous')}
                             </button>
                             <button
                                 className="btn-secondary text-xs px-3 py-1.5"
                                 onClick={() => setPage((prev) => prev + 1)}
                                 disabled={!pagination || pagination.page >= pagination.pages}
                             >
-                                {t('common.next')}
+                                {i18t('common.next')}
                             </button>
                         </div>
                     </div>
@@ -539,12 +539,12 @@ export default function Maintenance() {
                                     step="0.1"
                                     {...register('runningHoursReading', { required: selectedPart?.runningHoursEnabled })}
                                     className="input"
-                                    placeholder={`${t('maintenance.counterReading')}: ${Math.round(selectedPart?.currentRunningHours || 0)} ${t('common.hours')}`}
+                                    placeholder={`${i18t('maintenance.counterReading')}: ${Math.round(selectedPart?.currentRunningHours || 0)} ${i18t('common.hours')}`}
                                 />
                                 <p className="text-xs text-n-accent-light mt-1">
-                                    {t('maintenance.counterDescription')}
+                                    {i18t('maintenance.counterDescription')}
                                     {selectedPart?.nextMaintenanceHours != null && (
-                                        <span> • {t('maintenance.nextMaintenance')}: {Math.round(selectedPart.nextMaintenanceHours)} {t('common.hours')}</span>
+                                        <span> • {i18t('maintenance.nextMaintenance')}: {Math.round(selectedPart.nextMaintenanceHours)} {i18t('common.hours')}</span>
                                     )}
                                 </p>
                             </div>

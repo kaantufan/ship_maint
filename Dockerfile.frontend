@@ -1,4 +1,7 @@
 # Frontend Dockerfile — Multi-stage build
+# Output structure:
+#   /srv/landing/   → landing.html + img/  (served at neryth.com)
+#   /srv/app/       → React SPA dist/      (served at app.neryth.com)
 FROM node:20-alpine AS builder
 
 WORKDIR /app
@@ -16,19 +19,22 @@ WORKDIR /app
 COPY frontend/ ./frontend/
 COPY shared/ ./shared/
 
-# Build
+# Build SPA
 WORKDIR /app/frontend
 RUN npm run build
 
 # ============================================
-# Production image — Caddy serves static files + reverse proxy
+# Production image — Caddy serves landing + SPA
 # ============================================
 FROM caddy:2-alpine
 
-# Copy built frontend
-COPY --from=builder /app/frontend/dist /srv
+# 1) Landing page → /srv/landing/
+COPY landing_page/ /srv/landing/
 
-# Copy Caddyfile
+# 2) React SPA → /srv/app/
+COPY --from=builder /app/frontend/dist /srv/app
+
+# 3) Caddyfile (routes root vs app subdomain)
 COPY Caddyfile /etc/caddy/Caddyfile
 
 EXPOSE 80 443
