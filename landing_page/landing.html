@@ -1637,5 +1637,24 @@
     });
 
   </script>
+<script>
+(function(){
+  var h = "app." + location.host;
+  var u = location.protocol + "//" + h;
+  document.querySelectorAll('a[href="#cta"]').forEach(function(a){
+    a.href = u + "/login";
+    a.target = "_blank";
+    a.rel = "noopener";
+  });
+  document.querySelectorAll('a[href*="app.neryth.com"]').forEach(function(a){
+    a.href = a.href.replace("app.neryth.com", h);
+    a.target = "_blank";
+    a.rel = "noopener";
+  });
+  var nav = document.querySelector("a.nav-cta");
+  if (nav) nav.textContent = "Open Dashboard →";
+})();
+</script>
 </body>
+
 </html>

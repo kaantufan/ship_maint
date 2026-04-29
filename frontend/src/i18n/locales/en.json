@@ -8,7 +8,9 @@
     "search": "Search",
     "loading": "Loading...",
     "noData": "No data available",
-    "confirm": "Confirm",
+    "confirm": {
+      "areYouSure": "Are You Sure"
+    },
     "back": "Back",
     "submit": "Submit",
     "close": "Close",
@@ -23,7 +25,10 @@
     "time": "Time",
     "type": "Type",
     "all": "All",
-    "filter": "Filter",
+    "filter": {
+      "and": "And",
+      "byCategory": "By Category"
+    },
     "export": "Export",
     "import": "Import",
     "details": "Details",
@@ -64,7 +69,86 @@
     "saving": "Saving...",
     "other": "Other",
     "connectionError": "Check your connection and try again.",
-    "allItems": "All {{items}}"
+    "allItems": "All {{items}}",
+    "action": {
+      "cancel": "Cancel",
+      "delete": "Delete",
+      "select": "Select",
+      "startBy": "Start By",
+      "upload": "Upload"
+    },
+    "active": "Active",
+    "avg": "Avg",
+    "box": "Box",
+    "categories": {
+      "technicalManual": "Technical Manual",
+      "userGuide": "User Guide"
+    },
+    "configure": "Configure",
+    "constraint": {
+      "fileTypes": "File Types"
+    },
+    "cost": "Cost",
+    "couldNotAdd": "Could Not Add",
+    "couldNotDelete": "Could Not Delete",
+    "couldNotUpdate": "Could Not Update",
+    "current": "Current",
+    "deleteConfirm": "Delete Confirm",
+    "deleted": "Deleted",
+    "disconnected": "Disconnected",
+    "drag": "Drag",
+    "error": {
+      "deleteFailed": "Delete Failed",
+      "selectFile": "Select File",
+      "uploadFailed": "Upload Failed"
+    },
+    "form": {
+      "category": "Category",
+      "description": "Description",
+      "file": "File",
+      "title": "Title"
+    },
+    "inactive": "Inactive",
+    "instruction": {
+      "selectFirst": "Select First"
+    },
+    "kilogram": "Kilogram",
+    "label": {
+      "general": "General",
+      "notTied": "Not Tied"
+    },
+    "lastUpdated": "Last Updated",
+    "litre": "Litre",
+    "loadingError": "Failed to load SLAs",
+    "max": "Max",
+    "meter": "Meter",
+    "min": "Min",
+    "minutes": "min",
+    "more": "More",
+    "nameRequired": "Name Required",
+    "noItemsFound": "No Items Found",
+    "of": "Of",
+    "operationFailed": "Operation Failed",
+    "order": "Order",
+    "piece": "Piece",
+    "placeholder": {
+      "briefInfo": "Brief Info",
+      "clickToSelect": "Click To Select",
+      "enterTitle": "Enter Title"
+    },
+    "recordModified": "Record Modified",
+    "remove": "Remove",
+    "retry": "Retry",
+    "set": "Set",
+    "showing": "Showing",
+    "startByAdding": "Start By Adding",
+    "success": {
+      "deleted": "Deleted",
+      "uploaded": "Uploaded"
+    },
+    "types": "Types",
+    "unauthorized": "You do not have permission to perform this action",
+    "updated": "Updated"
   },
   "sectors": {
     "default": "General",
@@ -138,7 +222,8 @@
     "exitImpersonation": "Exit Impersonation",
     "impersonating": "Impersonating",
     "identifierPlaceholder": "user@company.com or username",
-    "contactAdmin": "Contact your administrator for access"
+    "contactAdmin": "Contact your administrator for access",
+    "captchaRequired": "LÃ¼tfen gÃ¼venlik doÄrulamasÄ±nÄ± tamamlayÄ±n"
   },
   "dashboard": {
     "title": "Dashboard",
@@ -167,7 +252,59 @@
     "needsAttention": "needs attention",
     "overdue": "Overdue",
     "upcoming": "Upcoming",
-    "today": "Today"
+    "today": "Today",
+    "widgets": {
+      "addFirst": "Add First",
+      "addWidget": "Add Widget",
+      "costTrend": {
+        "subtitle": "Subtitle",
+        "title": "Title",
+        "total": "Total"
+      },
+      "count": "Count",
+      "dailyTasks": {
+        "allDone": "All Done",
+        "noTasksToday": "No Tasks Today",
+        "subtitle": "Subtitle",
+        "title": "Title"
+      },
+      "emptyDescription": "Empty Description",
+      "emptyTitle": "Empty Title",
+      "fleetHealth": {
+        "criticalSensor": "Critical Sensor",
+        "maintenanceSoon": "Maintenance Soon",
+        "subtitle": "Subtitle",
+        "title": "Title",
+        "warningSensor": "Warning Sensor"
+      },
+      "noConfig": "No Config",
+      "predictions": {
+        "moreDataNeeded": "More Data Needed",
+        "noData": "No Data",
+        "subtitle": "Subtitle",
+        "title": "Title"
+      },
+      "sensorLive": {
+        "title": "Title"
+      },
+      "slaPerformance": {
+        "compliance": "Compliance",
+        "subtitle": "Subtitle",
+        "title": "Title"
+      },
+      "stockAlerts": {
+        "allStockGood": "All Stock Good",
+        "noLowStock": "No Low Stock",
+        "recommended": "Recommended",
+        "subtitle": "Subtitle",
+        "title": "Title"
+      },
+      "title": "Title",
+      "workOrderStatus": {
+        "title": "Title",
+        "total": "Total"
+      }
+    }
   },
   "workOrders": {
     "title": "Work Orders",
@@ -176,7 +313,13 @@
     "assignedTo": "Assigned To",
     "dueDate": "Due Date",
     "scheduledDate": "Scheduled Date",
-    "status": "Status",
+    "status": {
+      "CANCELLED": "C A N C E L L E D",
+      "COMPLETED": "C O M P L E T E D",
+      "IN_PROGRESS": "I N  P R O G R E S S",
+      "ON_HOLD": "O N  H O L D",
+      "OPEN": "O P E N"
+    },
     "open": "Open",
     "inProgress": "In Progress",
     "completed": "Completed",
@@ -241,7 +384,19 @@
       "planned": "Planned Maintenance",
       "corrective": "Corrective Maintenance",
       "emergency": "Emergency Response"
-    }
+    },
+    "clickToStart": "Click To Start",
+    "clickToStop": "Click To Stop",
+    "confirmDeleteTimeEntry": "Confirm Delete Time Entry",
+    "startTimer": "Start Timer",
+    "stopNotesPlaceholder": "Stop Notes Placeholder",
+    "stopTimer": "Stop Timer",
+    "timeHistory": "Time History",
+    "timeTracking": "Time Tracking",
+    "timeTrackingDesc": "Time Tracking Desc",
+    "timerRunning": "Timer Running",
+    "timerStopped": "Timer Stopped",
+    "totalTime": "Total Time"
   },
   "maintenance": {
     "title": "Maintenance Records",
@@ -326,7 +481,20 @@
     "min": "Min.",
     "location": "Location",
     "supplier": "Supplier",
-    "newItem": "New Item"
+    "newItem": "New Item",
+    "adjustment": "Adjustment",
+    "deleteItem": "Delete Item",
+    "in": "In",
+    "itemAdded": "Item Added",
+    "itemName": "Item Name",
+    "movementReason": "Movement Reason",
+    "movementSaved": "Movement Saved",
+    "movementType": "Movement Type",
+    "number": "Number",
+    "out": "Out",
+    "quantity": "Quantity",
+    "stockDataChanged": "Stock Data Changed",
+    "transfer": "Transfer"
   },
   "personnel": {
     "title": "Personnel Management",
@@ -676,7 +844,8 @@
     "exportJSON": "Export JSON",
     "generating": "Generating report...",
     "noReports": "No saved reports yet",
-    "scheduledSoon": "Scheduled reports coming soon"
+    "scheduledSoon": "Scheduled reports coming soon",
+    "exportPDF": "Export P D F"
   },
   "sector": {
     "DEFAULT": "Default",
@@ -757,7 +926,10 @@
     "notesPlaceholder": "Additional information about this certificate...",
     "expiryBeforeIssue": "Expiry date must be after issued date",
     "renewed": "Renewed",
-    "suspended": "Suspended"
+    "suspended": "Suspended",
+    "facilityRequired": "Facility Required",
+    "issuedByRequired": "Issued By Required",
+    "nameRequired": "Name Required"
   },
   "facilitySetup": {
     "title": "Create New Facility",
@@ -851,7 +1023,11 @@
       "flowRate": "Flow Rate",
       "rpm": "RPM",
       "runningHours": "Running Hours",
-      "custom": "Custom"
+      "custom": "Custom",
+      "HUMIDITY": "H U M I D I T Y",
+      "PRESSURE": "P R E S S U R E",
+      "TEMPERATURE": "T E M P E R A T U R E",
+      "VIBRATION": "V I B R A T I O N"
     },
     "status": {
       "active": "Active",
@@ -955,7 +1131,8 @@
       "timeEntryCreated": "Time entry created",
       "timeEntryUpdated": "Time entry updated",
       "timeEntryDeleted": "Time entry deleted"
-    }
+    },
+    "daysCount": "Days Count"
   },
   "notifications": {
     "title": "Notifications",
@@ -1161,6 +1338,96 @@
     "updateFailed": "Update Failed",
     "updated": "Updated",
     "windowEnd": "Window End",
-    "windowStart": "Window Start"
+    "windowStart": "Window Start",
+    "actualCost": "Actual Cost",
+    "basicInfo": "Basic Information",
+    "certificateAssociation": "Certificate Association",
+    "conditions": "Conditions",
+    "conditionsAndNotes": "Conditions & Notes",
+    "conditionsPlaceholder": "Survey conditions, restrictions, or special requirements...",
+    "costs": "Cost Information",
+    "createSubtitle": "Schedule a new survey for your facility",
+    "dates": "Survey Dates",
+    "editSubtitle": "Update survey details and findings",
+    "noCertificate": "No association",
+    "relatedCertificate": "Related Certificate (Optional)",
+    "surveyorInfo": "Surveyor Information",
+    "type": "Survey Type"
+  },
+  "assets": {
+    "depreciation": {
+      "accumulated": "Accumulated",
+      "bookValue": "Book Value",
+      "initial": "Initial",
+      "salvage": "Salvage",
+      "title": "Title",
+      "total": "Total"
+    }
+  },
+  "checklists": {
+    "addField": "Add field",
+    "cloneName": "New name:",
+    "cloned": "Template cloned",
+    "create": "New Template",
+    "createFirst": "Create First Template",
+    "createTitle": "Create Template",
+    "created": "Template created",
+    "description": "Description",
+    "editTitle": "Edit Template",
+    "empty": "No checklist templates",
+    "emptyHint": "Build your first template â define fields once, use them on many work orders.",
+    "fields": "field(s)",
+    "fieldsLabel": "Fields",
+    "fieldsRequired": "All fields must have a label",
+    "name": "Name",
+    "nameRequired": "Name is required",
+    "required": "Req",
+    "subtitle": "Reusable inspection and completion forms for work orders.",
+    "title": "Checklists",
+    "updated": "Template updated"
+  },
+  "compliance": {
+    "title": "Compliance"
+  },
+  "media": {
+    "addCaption": "Add Caption",
+    "noCaption": "No Caption",
+    "noPhotos": "No Photos"
+  },
+  "offline": {
+    "offline": "Offline",
+    "online": "Online",
+    "pendingActions": "Pending Actions",
+    "syncPending": "Sync Pending"
+  },
+  "predictions": {
+    "estimatedFailure": "Estimated Failure",
+    "failureProbability": "Failure Probability",
+    "mtbf": "Mtbf"
+  },
+  "reports": {
+    "title": "Reports"
+  },
+  "sla": {
+    "activeBreaches": "active SLA breaches",
+    "breachesHint": "Work orders exceeding their response or resolution targets.",
+    "create": "New SLA",
+    "createFirst": "Create First SLA",
+    "createTitle": "Create SLA",
+    "created": "SLA created",
+    "editTitle": "Edit SLA",
+    "empty": "No SLAs defined yet",
+    "emptyHint": "Create your first SLA to track work order response and resolution times.",
+    "escalation": "Escalation",
+    "escalationSettings": "Escalation thresholds (advanced)",
+    "name": "Name",
+    "nameRequired": "Name is required",
+    "resolutionTime": "Resolution Target",
+    "resolutionTimeMin": "Resolution Time (min)",
+    "responseTime": "Response Target",
+    "responseTimeMin": "Response Time (min)",
+    "subtitle": "Define response & resolution targets for work orders.",
+    "title": "SLA",
+    "updated": "SLA updated"
   }
 }
