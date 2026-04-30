@@ -2,7 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import logger from '../config/logger';
 
 const router = Router();
@@ -75,9 +75,10 @@ const apiRateLimiter = rateLimit({
   max: 1000,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req: Request) => {
+  // express-rate-limit v7+ requires ipKeyGenerator helper for IPv6-safe fallback
+  keyGenerator: (req: Request, res: Response) => {
     const apiKey = req.headers['x-api-key'] as string;
-    return apiKey ? apiKey.substring(0, 8) : req.ip || 'unknown';
+    return apiKey ? apiKey.substring(0, 8) : ipKeyGenerator(req as any, res as any);
   },
   message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'API rate limit exceeded. Max 1000 requests per hour.' } },
 });
