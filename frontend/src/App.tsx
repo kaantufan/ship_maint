@@ -58,6 +58,20 @@ const TenantList = lazy(() => import('./pages/admin/TenantList'));
 const TenantCreate = lazy(() => import('./pages/admin/TenantCreate'));
 const TenantDetail = lazy(() => import('./pages/admin/TenantDetail'));
 
+// Host classification — used to split SPA into Tenant/Admin/Full surfaces.
+// - admin.<APP_DOMAIN>     → admin SPA only (god dashboard, tenant management)
+// - any other host         → tenant SPA only (normal users)
+// - localhost / dev        → full SPA (both surfaces accessible for development)
+type HostMode = 'admin' | 'tenant' | 'full';
+
+function getHostMode(): HostMode {
+    if (typeof window === 'undefined') return 'tenant';
+    const h = window.location.hostname;
+    if (h === 'localhost' || h === '127.0.0.1' || h.startsWith('192.168.')) return 'full';
+    if (h.startsWith('admin.')) return 'admin';
+    return 'tenant';
+}
+
 // Loading fallback for lazy pages
 function PageLoader() {
     return (
@@ -112,80 +126,169 @@ function PersonnelManagerRoute({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
 }
 
-function AnimatedRoutes() {
+function TenantRoutes() {
     const location = useLocation();
+    return (
+        <Routes location={location}>
+            <Route path="/login" element={<AnimatedPage><Login /></AnimatedPage>} />
+            <Route path="/register" element={<AnimatedPage><Register /></AnimatedPage>} />
+            <Route path="/verify-email" element={<AnimatedPage><EmailVerification /></AnimatedPage>} />
+            <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
+            <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
+            <Route path="/onboarding" element={
+                <ProtectedRoute><AnimatedPage><Onboarding /></AnimatedPage></ProtectedRoute>
+            } />
 
+            <Route
+                path="/"
+                element={
+                    <ProtectedRoute>
+                        <Layout />
+                    </ProtectedRoute>
+                }
+            >
+                <Route index element={<AnimatedPage><Dashboard /></AnimatedPage>} />
+                <Route path="dashboard" element={<AnimatedPage><Dashboard /></AnimatedPage>} />
+                <Route path="fleet" element={<AnimatedPage><FleetDashboard /></AnimatedPage>} />
+                <Route path="facilities" element={<AnimatedPage><Facilities /></AnimatedPage>} />
+                <Route path="facilities/:id" element={<AnimatedPage><FacilityDetail /></AnimatedPage>} />
+                <Route path="work-orders" element={<AnimatedPage><WorkOrders /></AnimatedPage>} />
+                <Route path="work-orders/:id" element={<AnimatedPage><WorkOrderDetail /></AnimatedPage>} />
+                <Route path="certificates" element={<AnimatedPage><Certificates /></AnimatedPage>} />
+                <Route path="certificates/new" element={<AnimatedPage><CertificateCreate /></AnimatedPage>} />
+                <Route path="certificates/:id" element={<AnimatedPage><CertificateDetail /></AnimatedPage>} />
+                <Route path="certificates/:id/edit" element={<AnimatedPage><CertificateCreate /></AnimatedPage>} />
+                <Route path="maintenance" element={<AnimatedPage><Maintenance /></AnimatedPage>} />
+                <Route path="inventory" element={<AnimatedPage><Inventory /></AnimatedPage>} />
+                <Route path="suppliers" element={<AnimatedPage><Suppliers /></AnimatedPage>} />
+                <Route path="manuals" element={<AnimatedPage><Manuals /></AnimatedPage>} />
+                <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
+                <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
+                <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
+                <Route path="my-facilities" element={<AnimatedPage><MyFacilities /></AnimatedPage>} />
+                <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
+                <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
+                <Route path="reports" element={<AnimatedPage><Reports /></AnimatedPage>} />
+                <Route path="surveys" element={<AnimatedPage><Surveys /></AnimatedPage>} />
+                <Route path="surveys/new" element={<AnimatedPage><SurveyCreate /></AnimatedPage>} />
+                <Route path="surveys/:id" element={<AnimatedPage><SurveyDetail /></AnimatedPage>} />
+                <Route path="surveys/:id/edit" element={<AnimatedPage><SurveyCreate /></AnimatedPage>} />
+                <Route path="compliance" element={<AnimatedPage><Compliance /></AnimatedPage>} />
+                <Route path="compliance/:id" element={<AnimatedPage><ComplianceDetail /></AnimatedPage>} />
+                {/* Pricing route launch sonrası geri açılacak */}
+                {/* <Route path="pricing" element={<AnimatedPage><Pricing /></AnimatedPage>} /> */}
+                <Route path="purchase-orders" element={<AnimatedPage><PurchaseOrders /></AnimatedPage>} />
+                <Route path="purchase-orders/new" element={<AnimatedPage><PurchaseOrderCreate /></AnimatedPage>} />
+                <Route path="purchase-orders/:id" element={<AnimatedPage><PurchaseOrderDetail /></AnimatedPage>} />
+                {/* Faz 3 — A-07 SLAs, A-08 Checklists (admin-only write, read for all) */}
+                <Route path="slas" element={<PersonnelManagerRoute><AnimatedPage><SLAs /></AnimatedPage></PersonnelManagerRoute>} />
+                <Route path="checklists" element={<PersonnelManagerRoute><AnimatedPage><Checklists /></AnimatedPage></PersonnelManagerRoute>} />
+            </Route>
+
+            {/* On tenant host, /admin/* falls through to 404 (sızıntı kapalı) */}
+            <Route path="*" element={<AnimatedPage><NotFound /></AnimatedPage>} />
+        </Routes>
+    );
+}
+
+function AdminRoutes() {
+    const location = useLocation();
+    return (
+        <Routes location={location}>
+            <Route path="/" element={<Navigate to="/admin/login" replace />} />
+            {/* Tenant-style URLs on admin host → redirect to /admin/login to prevent UI confusion */}
+            <Route path="/login" element={<Navigate to="/admin/login" replace />} />
+            <Route path="/register" element={<Navigate to="/admin/login" replace />} />
+            <Route path="/forgot-password" element={<Navigate to="/admin/login" replace />} />
+            <Route path="/admin/login" element={<AnimatedPage><AdminLogin /></AnimatedPage>} />
+            <Route path="/admin" element={<AdminLayout />}>
+                <Route index element={<UltraPremiumDashboard />} />
+                <Route path="analytics" element={<UltraPremiumDashboard />} />
+                <Route path="tenants" element={<TenantList />} />
+                <Route path="tenants/new" element={<TenantCreate />} />
+                <Route path="tenants/:id" element={<TenantDetail />} />
+            </Route>
+            <Route path="*" element={<AnimatedPage><NotFound /></AnimatedPage>} />
+        </Routes>
+    );
+}
+
+function FullRoutes() {
+    // Dev/localhost only — combines both tenant and admin surfaces in a single Routes
+    const location = useLocation();
+    return (
+        <Routes location={location}>
+            <Route path="/login" element={<AnimatedPage><Login /></AnimatedPage>} />
+            <Route path="/register" element={<AnimatedPage><Register /></AnimatedPage>} />
+            <Route path="/verify-email" element={<AnimatedPage><EmailVerification /></AnimatedPage>} />
+            <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
+            <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
+            <Route path="/onboarding" element={
+                <ProtectedRoute><AnimatedPage><Onboarding /></AnimatedPage></ProtectedRoute>
+            } />
+
+            <Route
+                path="/"
+                element={
+                    <ProtectedRoute>
+                        <Layout />
+                    </ProtectedRoute>
+                }
+            >
+                <Route index element={<AnimatedPage><Dashboard /></AnimatedPage>} />
+                <Route path="dashboard" element={<AnimatedPage><Dashboard /></AnimatedPage>} />
+                <Route path="fleet" element={<AnimatedPage><FleetDashboard /></AnimatedPage>} />
+                <Route path="facilities" element={<AnimatedPage><Facilities /></AnimatedPage>} />
+                <Route path="facilities/:id" element={<AnimatedPage><FacilityDetail /></AnimatedPage>} />
+                <Route path="work-orders" element={<AnimatedPage><WorkOrders /></AnimatedPage>} />
+                <Route path="work-orders/:id" element={<AnimatedPage><WorkOrderDetail /></AnimatedPage>} />
+                <Route path="certificates" element={<AnimatedPage><Certificates /></AnimatedPage>} />
+                <Route path="certificates/new" element={<AnimatedPage><CertificateCreate /></AnimatedPage>} />
+                <Route path="certificates/:id" element={<AnimatedPage><CertificateDetail /></AnimatedPage>} />
+                <Route path="certificates/:id/edit" element={<AnimatedPage><CertificateCreate /></AnimatedPage>} />
+                <Route path="maintenance" element={<AnimatedPage><Maintenance /></AnimatedPage>} />
+                <Route path="inventory" element={<AnimatedPage><Inventory /></AnimatedPage>} />
+                <Route path="suppliers" element={<AnimatedPage><Suppliers /></AnimatedPage>} />
+                <Route path="manuals" element={<AnimatedPage><Manuals /></AnimatedPage>} />
+                <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
+                <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
+                <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
+                <Route path="my-facilities" element={<AnimatedPage><MyFacilities /></AnimatedPage>} />
+                <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
+                <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
+                <Route path="reports" element={<AnimatedPage><Reports /></AnimatedPage>} />
+                <Route path="surveys" element={<AnimatedPage><Surveys /></AnimatedPage>} />
+                <Route path="surveys/new" element={<AnimatedPage><SurveyCreate /></AnimatedPage>} />
+                <Route path="surveys/:id" element={<AnimatedPage><SurveyDetail /></AnimatedPage>} />
+                <Route path="surveys/:id/edit" element={<AnimatedPage><SurveyCreate /></AnimatedPage>} />
+                <Route path="compliance" element={<AnimatedPage><Compliance /></AnimatedPage>} />
+                <Route path="compliance/:id" element={<AnimatedPage><ComplianceDetail /></AnimatedPage>} />
+                <Route path="purchase-orders" element={<AnimatedPage><PurchaseOrders /></AnimatedPage>} />
+                <Route path="purchase-orders/new" element={<AnimatedPage><PurchaseOrderCreate /></AnimatedPage>} />
+                <Route path="purchase-orders/:id" element={<AnimatedPage><PurchaseOrderDetail /></AnimatedPage>} />
+                <Route path="slas" element={<PersonnelManagerRoute><AnimatedPage><SLAs /></AnimatedPage></PersonnelManagerRoute>} />
+                <Route path="checklists" element={<PersonnelManagerRoute><AnimatedPage><Checklists /></AnimatedPage></PersonnelManagerRoute>} />
+            </Route>
+
+            <Route path="/admin/login" element={<AnimatedPage><AdminLogin /></AnimatedPage>} />
+            <Route path="/admin" element={<AdminLayout />}>
+                <Route index element={<UltraPremiumDashboard />} />
+                <Route path="analytics" element={<UltraPremiumDashboard />} />
+                <Route path="tenants" element={<TenantList />} />
+                <Route path="tenants/new" element={<TenantCreate />} />
+                <Route path="tenants/:id" element={<TenantDetail />} />
+            </Route>
+
+            <Route path="*" element={<AnimatedPage><NotFound /></AnimatedPage>} />
+        </Routes>
+    );
+}
+
+function AnimatedRoutes() {
+    const mode = getHostMode();
     return (
         <Suspense fallback={<PageLoader />}>
-            <Routes location={location}>
-                <Route path="/login" element={<AnimatedPage><Login /></AnimatedPage>} />
-                <Route path="/register" element={<AnimatedPage><Register /></AnimatedPage>} />
-                <Route path="/verify-email" element={<AnimatedPage><EmailVerification /></AnimatedPage>} />
-                <Route path="/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
-                <Route path="/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
-                <Route path="/onboarding" element={
-                    <ProtectedRoute><AnimatedPage><Onboarding /></AnimatedPage></ProtectedRoute>
-                } />
-
-                <Route
-                    path="/"
-                    element={
-                        <ProtectedRoute>
-                            <Layout />
-                        </ProtectedRoute>
-                    }
-                >
-                    <Route index element={<AnimatedPage><Dashboard /></AnimatedPage>} />
-                    <Route path="dashboard" element={<AnimatedPage><Dashboard /></AnimatedPage>} />
-                    <Route path="fleet" element={<AnimatedPage><FleetDashboard /></AnimatedPage>} />
-                    <Route path="facilities" element={<AnimatedPage><Facilities /></AnimatedPage>} />
-                    <Route path="facilities/:id" element={<AnimatedPage><FacilityDetail /></AnimatedPage>} />
-                    <Route path="work-orders" element={<AnimatedPage><WorkOrders /></AnimatedPage>} />
-                    <Route path="work-orders/:id" element={<AnimatedPage><WorkOrderDetail /></AnimatedPage>} />
-                    <Route path="certificates" element={<AnimatedPage><Certificates /></AnimatedPage>} />
-                    <Route path="certificates/new" element={<AnimatedPage><CertificateCreate /></AnimatedPage>} />
-                    <Route path="certificates/:id" element={<AnimatedPage><CertificateDetail /></AnimatedPage>} />
-                    <Route path="certificates/:id/edit" element={<AnimatedPage><CertificateCreate /></AnimatedPage>} />
-                    <Route path="maintenance" element={<AnimatedPage><Maintenance /></AnimatedPage>} />
-                    <Route path="inventory" element={<AnimatedPage><Inventory /></AnimatedPage>} />
-                    <Route path="suppliers" element={<AnimatedPage><Suppliers /></AnimatedPage>} />
-                    <Route path="manuals" element={<AnimatedPage><Manuals /></AnimatedPage>} />
-                    <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
-                    <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
-                    <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
-                    <Route path="my-facilities" element={<AnimatedPage><MyFacilities /></AnimatedPage>} />
-                    <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
-                    <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
-                    <Route path="reports" element={<AnimatedPage><Reports /></AnimatedPage>} />
-                    <Route path="surveys" element={<AnimatedPage><Surveys /></AnimatedPage>} />
-                    <Route path="surveys/new" element={<AnimatedPage><SurveyCreate /></AnimatedPage>} />
-                    <Route path="surveys/:id" element={<AnimatedPage><SurveyDetail /></AnimatedPage>} />
-                    <Route path="surveys/:id/edit" element={<AnimatedPage><SurveyCreate /></AnimatedPage>} />
-                    <Route path="compliance" element={<AnimatedPage><Compliance /></AnimatedPage>} />
-                    <Route path="compliance/:id" element={<AnimatedPage><ComplianceDetail /></AnimatedPage>} />
-                    {/* Pricing route launch sonrası geri açılacak */}
-                    {/* <Route path="pricing" element={<AnimatedPage><Pricing /></AnimatedPage>} /> */}
-                    <Route path="purchase-orders" element={<AnimatedPage><PurchaseOrders /></AnimatedPage>} />
-                    <Route path="purchase-orders/new" element={<AnimatedPage><PurchaseOrderCreate /></AnimatedPage>} />
-                    <Route path="purchase-orders/:id" element={<AnimatedPage><PurchaseOrderDetail /></AnimatedPage>} />
-                    {/* Faz 3 — A-07 SLAs, A-08 Checklists (admin-only write, read for all) */}
-                    <Route path="slas" element={<PersonnelManagerRoute><AnimatedPage><SLAs /></AnimatedPage></PersonnelManagerRoute>} />
-                    <Route path="checklists" element={<PersonnelManagerRoute><AnimatedPage><Checklists /></AnimatedPage></PersonnelManagerRoute>} />
-                </Route>
-
-                {/* Admin routes */}
-                <Route path="/admin/login" element={<AnimatedPage><AdminLogin /></AnimatedPage>} />
-                <Route path="/admin" element={<AdminLayout />}>
-                    <Route index element={<UltraPremiumDashboard />} />
-                    <Route path="analytics" element={<UltraPremiumDashboard />} />
-                    <Route path="tenants" element={<TenantList />} />
-                    <Route path="tenants/new" element={<TenantCreate />} />
-                    <Route path="tenants/:id" element={<TenantDetail />} />
-                </Route>
-
-                {/* 404 catch-all — must be last */}
-                <Route path="*" element={<AnimatedPage><NotFound /></AnimatedPage>} />
-            </Routes>
+            {mode === 'admin' ? <AdminRoutes /> : mode === 'full' ? <FullRoutes /> : <TenantRoutes />}
         </Suspense>
     );
 }

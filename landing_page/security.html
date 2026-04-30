@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Security Overview — Neryth</title>
+<meta name="description" content="Neryth security: authentication, encryption, multi-tenant isolation, audit logging, and incident response.">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://neryth.com/security.html">
+<link rel="icon" type="image/svg+xml" href="/img/favicon.svg">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0A0F0F;--bg-card:#111918;--text:#F0ECE4;--text-secondary:#A8A196;--text-dim:#5E6B68;--accent:#D4A853;--teal:#2A7C7C;--border:rgba(240,236,228,.06);}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font-family:'Inter',-apple-system,sans-serif;background:var(--bg);color:var(--text);line-height:1.7;font-weight:300;font-size:.9rem;-webkit-font-smoothing:antialiased}
+.shell{max-width:780px;margin:0 auto;padding:3rem 1.5rem 5rem}
+nav.lpnav{display:flex;align-items:center;justify-content:space-between;padding:1.2rem 1.5rem;border-bottom:1px solid var(--border);max-width:980px;margin:0 auto}
+nav.lpnav a.brand{color:var(--text);text-decoration:none;font-weight:700;letter-spacing:.05em}
+nav.lpnav a.brand span{color:var(--accent)}
+nav.lpnav .nav-back{font-size:.78rem;color:var(--text-secondary);text-decoration:none;border:1px solid var(--border);padding:.45rem .9rem;border-radius:6px;transition:all .2s}
+nav.lpnav .nav-back:hover{border-color:var(--accent);color:var(--accent)}
+h1{font-size:2.2rem;font-weight:700;letter-spacing:-.02em;margin:0 0 .8rem;color:var(--text)}
+.lede{font-size:1rem;color:var(--text-secondary);margin-bottom:.4rem}
+.updated{font-size:.75rem;color:var(--text-dim);margin-bottom:2.5rem;text-transform:uppercase;letter-spacing:.1em}
+h2{font-size:1.15rem;font-weight:600;color:var(--text);margin:2.2rem 0 .8rem;letter-spacing:-.01em;border-left:3px solid var(--accent);padding-left:.7rem}
+h3{font-size:.92rem;font-weight:600;color:var(--text);margin:1.4rem 0 .5rem}
+p{margin-bottom:1rem;color:var(--text-secondary)}
+ul,ol{margin:.6rem 0 1.2rem 1.4rem;color:var(--text-secondary)}
+li{margin-bottom:.4rem}
+a{color:var(--accent);text-decoration:none;border-bottom:1px dotted rgba(212,168,83,.4)}
+a:hover{border-bottom-style:solid}
+strong{color:var(--text);font-weight:600}
+code{background:rgba(212,168,83,.06);padding:.1rem .35rem;border-radius:3px;font-size:.82em;color:var(--accent);font-family:ui-monospace,monospace}
+.callout{background:rgba(42,124,124,.04);border:1px solid rgba(42,124,124,.14);border-radius:8px;padding:1rem 1.2rem;margin:1.5rem 0;font-size:.86rem}
+table{width:100%;border-collapse:collapse;margin:1rem 0;font-size:.85rem}
+th,td{text-align:left;padding:.65rem .8rem;border-bottom:1px solid var(--border);vertical-align:top}
+th{font-weight:600;color:var(--text);background:rgba(212,168,83,.04)}
+td{color:var(--text-secondary)}
+footer.lp{margin-top:4rem;padding-top:2rem;border-top:1px solid var(--border);font-size:.78rem;color:var(--text-dim);display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}
+footer.lp a{color:var(--text-dim);border:none;margin-left:1rem}
+footer.lp a:hover{color:var(--accent)}
+@media (max-width:640px){.shell{padding:2rem 1rem 3rem}h1{font-size:1.7rem}h2{font-size:1.05rem}}
+</style>
+</head>
+<body>
+<nav class="lpnav"><a href="/" class="brand">N <span>NERYTH</span></a><a href="/" class="nav-back">← Back to Home</a></nav>
+<main class="shell">
+<h1>Security Overview</h1>
+<p class="lede">How Neryth protects your maritime maintenance data.</p>
+<p class="updated">Last updated: 1 May 2026</p>
+
+<p>Security is foundational to Neryth. Below is a summary of the controls we operate. Customers under NDA can request a more detailed security questionnaire.</p>
+
+<h2>Authentication &amp; Access Control</h2>
+<ul>
+<li><strong>Bcrypt</strong> password hashing (work factor ≥ 12).</li>
+<li><strong>JWT + refresh tokens</strong> for session management with short-lived access tokens.</li>
+<li><strong>Role-based access control (RBAC)</strong> with 6 roles: SUPER_ADMIN, ADMIN, MANAGER, TECHNICIAN, VIEWER, REQUESTER.</li>
+<li><strong>Cloudflare Turnstile</strong> bot protection on auth endpoints.</li>
+<li>Password reset via email link with single-use, time-limited tokens.</li>
+<li>Optional Single Sign-On (SSO) on Enterprise tier.</li>
+</ul>
+
+<h2>Tenant Isolation</h2>
+<ul>
+<li>Every database query is scoped through a tenant-aware Prisma extension.</li>
+<li>Cross-tenant data leakage is treated as a P0 incident and a release-blocker.</li>
+<li>Facility-level scoping ensures non-admin users only access assigned facilities.</li>
+</ul>
+
+<h2>Encryption</h2>
+<ul>
+<li><strong>In transit:</strong> TLS 1.2+ with strong cipher suites (HSTS preload, 2-year max-age).</li>
+<li><strong>At rest:</strong> Database and object storage encrypted by the cloud provider.</li>
+<li>Wildcard certificate via Let's Encrypt with automated renewal.</li>
+</ul>
+
+<h2>Network Security</h2>
+<ul>
+<li>Cloudflare WAF, DDoS protection, and bot management at the edge.</li>
+<li>Strict security headers: HSTS, X-Frame-Options DENY, X-Content-Type-Options nosniff, referrer-policy strict-origin-when-cross-origin, restrictive Permissions-Policy.</li>
+<li>App subdomain marked <code>noindex, nofollow</code> at meta and HTTP-header level.</li>
+<li>Rate limiting and circuit breakers on API endpoints.</li>
+</ul>
+
+<h2>Application Security</h2>
+<ul>
+<li>Input validation on every API route.</li>
+<li>Parameterized queries (no raw SQL string concatenation).</li>
+<li>CSRF protection on state-changing requests.</li>
+<li>Strict Content-Type checks on file uploads.</li>
+<li>Dependency scanning and routine update cadence.</li>
+</ul>
+
+<h2>Audit Logging &amp; Monitoring</h2>
+<ul>
+<li>All authentication events, role changes, and sensitive actions logged with actor, IP, and timestamp.</li>
+<li>Sentry-based error reporting with PII scrubbing.</li>
+<li>Log retention: 1 year for audit, 30 days for application logs.</li>
+</ul>
+
+<h2>Backups &amp; Recovery</h2>
+<ul>
+<li>Daily automated PostgreSQL backups with point-in-time recovery.</li>
+<li>File storage replicated across redundant zones.</li>
+<li>Recovery procedures tested periodically.</li>
+</ul>
+
+<h2>Vulnerability Reporting</h2>
+<p>If you discover a security issue, please report it responsibly to <a href="mailto:security@neryth.com">security@neryth.com</a>. We acknowledge reports within 2 business days and aim to remediate validated issues within 30 days, prioritized by severity.</p>
+<p>Please <strong>do not</strong> publicly disclose vulnerabilities before we have had a reasonable opportunity to fix them.</p>
+
+<h2>Compliance Posture</h2>
+<ul>
+<li>GDPR &amp; UK GDPR aligned (see <a href="/gdpr.html">GDPR rights page</a>).</li>
+<li>Turkish KVKK compliant.</li>
+<li>SOC 2 Type II audit on the roadmap.</li>
+</ul>
+
+<h2>Contact</h2>
+<p>Security disclosures: <a href="mailto:security@neryth.com">security@neryth.com</a></p>
+<p>General security questions: <a href="mailto:hello@neryth.com">hello@neryth.com</a></p>
+
+<footer class="lp">
+  <span>© 2026 Neryth · Maritime Maintenance Platform</span>
+  <span><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/gdpr.html">GDPR</a><a href="/security.html">Security</a></span>
+</footer>
+</main>
+</body></html>

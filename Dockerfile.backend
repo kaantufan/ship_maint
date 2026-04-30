@@ -43,8 +43,8 @@ RUN npx prisma generate
 # Copy compiled output
 COPY --from=builder /app/backend/dist ./dist/
 
-# Create uploads directory
-RUN mkdir -p /app/uploads && chown -R node:node /app/uploads
+# Create uploads + logs directories (winston logger writes to /app/logs)
+RUN mkdir -p /app/uploads /app/logs && chown -R node:node /app/uploads /app/logs /app/dist /app/node_modules /app/prisma
 
 # Use non-root user
 USER node
