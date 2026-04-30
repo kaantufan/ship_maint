@@ -48,8 +48,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 
 // API
-import { analyticsAPI, aiUsageAPI } from '../../services/adminApi';
-import type { AiUsageSummary, AiUsageTenantRow, AiUsageTrendPoint, AiUsageModelRow } from '../../services/adminApi';
+import { analyticsAPI } from '../../services/adminApi';
 
 // ============================================
 // TYPES (Real API Response Types)
@@ -412,34 +411,6 @@ export default function UltraPremiumDashboard() {
         refetchInterval: 10000,
     });
 
-    // ──────────────────────────────────────────
-    // AI USAGE QUERIES (god dashboard endpoints)
-    // ──────────────────────────────────────────
-    const { data: aiSummaryRes, refetch: refetchAiSummary } = useQuery({
-        queryKey: ['admin', 'ai-usage', 'summary', selectedPeriod],
-        queryFn: () => aiUsageAPI.summary(selectedPeriod),
-        refetchInterval: 60_000,
-    });
-    const aiSummary: AiUsageSummary | undefined = aiSummaryRes?.data;
-
-    const { data: aiTenantsRes, refetch: refetchAiTenants } = useQuery({
-        queryKey: ['admin', 'ai-usage', 'tenants', selectedPeriod],
-        queryFn: () => aiUsageAPI.byTenant(selectedPeriod, 10),
-    });
-    const aiTopTenants: AiUsageTenantRow[] = aiTenantsRes?.data || [];
-
-    const { data: aiTrendRes, refetch: refetchAiTrend } = useQuery({
-        queryKey: ['admin', 'ai-usage', 'trend', selectedPeriod],
-        queryFn: () => aiUsageAPI.trend(selectedPeriod),
-    });
-    const aiTrend: AiUsageTrendPoint[] = useMemo(() => aiTrendRes?.data || [], [aiTrendRes]);
-
-    const { data: aiModelsRes, refetch: refetchAiModels } = useQuery({
-        queryKey: ['admin', 'ai-usage', 'models', selectedPeriod],
-        queryFn: () => aiUsageAPI.byModel(selectedPeriod),
-    });
-    const aiModels: AiUsageModelRow[] = aiModelsRes?.data || [];
-
     // ==========================================
     // DERIVED DATA
     // ==========================================
@@ -486,44 +457,18 @@ export default function UltraPremiumDashboard() {
         return responseData.logs || [];
     }, [activityLogsData]);
 
-    // Recent users — derived from activity logs (last unique users with activity)
+    // Recent users from users analytics or separate endpoint
     const recentUsers: User[] = useMemo(() => {
-        if (!activityLogs.length) return [];
-        const seen = new Set<string>();
-        const out: User[] = [];
-        for (const log of activityLogs) {
-            const u = log.user;
-            if (!u || seen.has(u.id)) continue;
-            seen.add(u.id);
-            out.push({
-                id: u.id,
-                name: u.name,
-                email: u.email,
-                avatar: u.avatar,
-                company: log.tenant?.name || '—',
-                companyId: log.tenant?.id || '',
-                role: 'USER',
-                workCount: 0,
-                status: 'active',
-                lastActive: log.timestamp,
-                joinDate: log.timestamp,
-            });
-            if (out.length >= 10) break;
-        }
-        return out;
-    }, [activityLogs]);
+        // If API provides recent users, use them; otherwise return empty
+        // This should be populated from a separate endpoint or included in overview
+        return [];
+    }, []);
 
-    // Top companies — derived from AI tenant rows (already ordered by spend).
-    // If no AI activity yet, list stays empty until real tenants generate traffic.
+    // Top companies
     const topCompanies: TopCompany[] = useMemo(() => {
-        return aiTopTenants.slice(0, 5).map((t) => ({
-            id: t.companyId,
-            name: t.companyName,
-            userCount: 0, // populate later via separate endpoint
-            workCount: t.requestCount,
-            trend: 0,
-        }));
-    }, [aiTopTenants]);
+        // If API provides top companies, use them; otherwise return empty
+        return [];
+    }, []);
 
     // Sparkline data for metric cards (last 7 days)
     const userSparkline = useMemo(() => {
@@ -563,10 +508,6 @@ export default function UltraPremiumDashboard() {
         refetchUsers();
         refetchWorks();
         refetchLogs();
-        refetchAiSummary();
-        refetchAiTenants();
-        refetchAiTrend();
-        refetchAiModels();
     };
 
     const handleUserClick = (user: User) => {
@@ -1250,204 +1191,6 @@ export default function UltraPremiumDashboard() {
                                     </tbody>
                                 </table>
                             </div>
-                        </CardContent>
-                    </Card>
-                </motion.div>
-
-                {/* ==========================================
-                    AI USAGE SECTION — Platform-wide LLM observability
-                ========================================== */}
-                <motion.div variants={itemVariants} className="space-y-6">
-                    <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-lg bg-fuchsia-500/10 flex items-center justify-center">
-                            <Activity className="w-5 h-5 text-fuchsia-400" weight="fill" />
-                        </div>
-                        <div>
-                            <h2 className="text-xl font-bold text-zinc-100">AI Usage</h2>
-                            <p className="text-sm text-zinc-400">LLM cost, tokens & model breakdown across all tenants</p>
-                        </div>
-                    </div>
-
-                    {/* AI Summary KPIs */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                        <Card className="bg-white/[0.02] border-white/10 backdrop-blur-xl hover:border-fuchsia-500/30 transition-colors">
-                            <CardContent className="p-5">
-                                <div className="flex items-center justify-between mb-2">
-                                    <p className="text-xs uppercase tracking-wider text-zinc-500">Total Cost</p>
-                                    {aiSummary?.costDeltaPct != null && (
-                                        <span className={`text-xs font-medium px-1.5 py-0.5 rounded ${
-                                            aiSummary.costDeltaPct >= 0 ? 'text-amber-400 bg-amber-500/10' : 'text-emerald-400 bg-emerald-500/10'
-                                        }`}>
-                                            {aiSummary.costDeltaPct >= 0 ? '+' : ''}{aiSummary.costDeltaPct.toFixed(1)}%
-                                        </span>
-                                    )}
-                                </div>
-                                <p className="text-3xl font-bold text-zinc-100 mb-1">
-                                    ${(aiSummary?.totalCostUsd ?? 0).toFixed(2)}
-                                </p>
-                                <p className="text-xs text-zinc-500">
-                                    {aiSummary?.requestCount ?? 0} requests · {(aiSummary?.totalTokens ?? 0).toLocaleString()} tokens
-                                </p>
-                            </CardContent>
-                        </Card>
-
-                        <Card className="bg-white/[0.02] border-white/10 backdrop-blur-xl hover:border-fuchsia-500/30 transition-colors">
-                            <CardContent className="p-5">
-                                <p className="text-xs uppercase tracking-wider text-zinc-500 mb-2">Success Rate</p>
-                                <p className="text-3xl font-bold text-zinc-100 mb-1">
-                                    {((aiSummary?.successRate ?? 1) * 100).toFixed(1)}%
-                                </p>
-                                <p className="text-xs text-zinc-500">
-                                    Avg latency {aiSummary?.avgLatencyMs ?? 0} ms
-                                </p>
-                            </CardContent>
-                        </Card>
-
-                        <Card className="bg-white/[0.02] border-white/10 backdrop-blur-xl hover:border-fuchsia-500/30 transition-colors">
-                            <CardContent className="p-5">
-                                <p className="text-xs uppercase tracking-wider text-zinc-500 mb-2">Chat / Embedding</p>
-                                <div className="space-y-1">
-                                    <div className="flex justify-between text-sm">
-                                        <span className="text-zinc-400">Chat</span>
-                                        <span className="text-zinc-200 font-medium">
-                                            ${(aiSummary?.operations?.chat?.cost ?? 0).toFixed(2)}
-                                        </span>
-                                    </div>
-                                    <div className="flex justify-between text-sm">
-                                        <span className="text-zinc-400">Embedding</span>
-                                        <span className="text-zinc-200 font-medium">
-                                            ${(aiSummary?.operations?.embedding?.cost ?? 0).toFixed(2)}
-                                        </span>
-                                    </div>
-                                </div>
-                            </CardContent>
-                        </Card>
-
-                        <Card className="bg-white/[0.02] border-white/10 backdrop-blur-xl hover:border-fuchsia-500/30 transition-colors">
-                            <CardContent className="p-5">
-                                <p className="text-xs uppercase tracking-wider text-zinc-500 mb-2">Token Mix</p>
-                                <div className="space-y-1">
-                                    <div className="flex justify-between text-sm">
-                                        <span className="text-zinc-400">Input</span>
-                                        <span className="text-zinc-200 font-medium">
-                                            {(aiSummary?.inputTokens ?? 0).toLocaleString()}
-                                        </span>
-                                    </div>
-                                    <div className="flex justify-between text-sm">
-                                        <span className="text-zinc-400">Output</span>
-                                        <span className="text-zinc-200 font-medium">
-                                            {(aiSummary?.outputTokens ?? 0).toLocaleString()}
-                                        </span>
-                                    </div>
-                                </div>
-                            </CardContent>
-                        </Card>
-                    </div>
-
-                    {/* Trend Chart + Top Tenants */}
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                        <Card className="lg:col-span-2 bg-white/[0.02] border-white/10 backdrop-blur-xl">
-                            <CardHeader className="border-b border-white/5 pb-4">
-                                <h3 className="text-lg font-semibold text-zinc-100">Daily Cost Trend</h3>
-                                <p className="text-sm text-zinc-400">USD spend per day · last {selectedPeriod}</p>
-                            </CardHeader>
-                            <CardContent className="p-6">
-                                {aiTrend.length === 0 ? (
-                                    <EmptyState message="No AI activity in this period yet." />
-                                ) : (
-                                    <ResponsiveContainer width="100%" height={260}>
-                                        <AreaChart data={aiTrend}>
-                                            <defs>
-                                                <linearGradient id="aiCostGrad" x1="0" y1="0" x2="0" y2="1">
-                                                    <stop offset="0%" stopColor="#d946ef" stopOpacity={0.5} />
-                                                    <stop offset="100%" stopColor="#d946ef" stopOpacity={0} />
-                                                </linearGradient>
-                                            </defs>
-                                            <CartesianGrid strokeDasharray="3 3" stroke="#ffffff10" />
-                                            <XAxis dataKey="date" stroke="#71717a" fontSize={11}
-                                                tickFormatter={(d) => format(new Date(d), 'MMM dd')} />
-                                            <YAxis stroke="#71717a" fontSize={11}
-                                                tickFormatter={(v) => `$${v}`} />
-                                            <Tooltip
-                                                contentStyle={{ background: '#18181b', border: '1px solid #ffffff20', borderRadius: '8px' }}
-                                                formatter={(v, name) => name === 'costUsd' ? [`$${Number(v).toFixed(4)}`, 'Cost'] : [v as any, name]} />
-                                            <Area type="monotone" dataKey="costUsd" stroke="#d946ef" strokeWidth={2}
-                                                fill="url(#aiCostGrad)" />
-                                        </AreaChart>
-                                    </ResponsiveContainer>
-                                )}
-                            </CardContent>
-                        </Card>
-
-                        <Card className="bg-white/[0.02] border-white/10 backdrop-blur-xl">
-                            <CardHeader className="border-b border-white/5 pb-4">
-                                <h3 className="text-lg font-semibold text-zinc-100">Top Spending Tenants</h3>
-                                <p className="text-sm text-zinc-400">By total cost</p>
-                            </CardHeader>
-                            <CardContent className="p-0">
-                                {aiTopTenants.length === 0 ? (
-                                    <div className="p-6"><EmptyState message="No tenant AI usage yet." /></div>
-                                ) : (
-                                    <div className="divide-y divide-white/5">
-                                        {aiTopTenants.map((t) => (
-                                            <div key={t.companyId} className="px-5 py-3 hover:bg-white/[0.03] transition-colors">
-                                                <div className="flex items-start justify-between gap-2 mb-1">
-                                                    <div className="min-w-0">
-                                                        <p className="text-sm font-medium text-zinc-200 truncate">{t.companyName}</p>
-                                                        <p className="text-xs text-zinc-500">{t.subdomain} · {t.plan}</p>
-                                                    </div>
-                                                    <p className="text-sm font-semibold text-fuchsia-400 whitespace-nowrap">
-                                                        ${t.costUsd.toFixed(2)}
-                                                    </p>
-                                                </div>
-                                                <p className="text-xs text-zinc-500">
-                                                    {t.totalTokens.toLocaleString()} tokens · {t.requestCount} req
-                                                </p>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </CardContent>
-                        </Card>
-                    </div>
-
-                    {/* By Model Table */}
-                    <Card className="bg-white/[0.02] border-white/10 backdrop-blur-xl">
-                        <CardHeader className="border-b border-white/5 pb-4">
-                            <h3 className="text-lg font-semibold text-zinc-100">Models in Use</h3>
-                            <p className="text-sm text-zinc-400">Cost & token breakdown per provider/model</p>
-                        </CardHeader>
-                        <CardContent className="p-0">
-                            {aiModels.length === 0 ? (
-                                <div className="p-6"><EmptyState message="No model usage data yet." /></div>
-                            ) : (
-                                <div className="overflow-x-auto">
-                                    <table className="w-full">
-                                        <thead>
-                                            <tr className="border-b border-white/10">
-                                                <th className="text-left py-3 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">Provider</th>
-                                                <th className="text-left py-3 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">Model</th>
-                                                <th className="text-right py-3 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">Cost</th>
-                                                <th className="text-right py-3 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">Tokens (in / out)</th>
-                                                <th className="text-right py-3 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">Requests</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-white/5">
-                                            {aiModels.map((m) => (
-                                                <tr key={`${m.provider}::${m.model}`} className="hover:bg-white/[0.03] transition-colors">
-                                                    <td className="py-3 px-6 text-sm text-zinc-300">{m.provider}</td>
-                                                    <td className="py-3 px-6 text-sm font-mono text-zinc-200">{m.model}</td>
-                                                    <td className="py-3 px-6 text-sm text-right font-medium text-fuchsia-400">${m.costUsd.toFixed(4)}</td>
-                                                    <td className="py-3 px-6 text-sm text-right text-zinc-300 tabular-nums">
-                                                        {m.inputTokens.toLocaleString()} / {m.outputTokens.toLocaleString()}
-                                                    </td>
-                                                    <td className="py-3 px-6 text-sm text-right text-zinc-300 tabular-nums">{m.requestCount.toLocaleString()}</td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            )}
                         </CardContent>
                     </Card>
                 </motion.div>
