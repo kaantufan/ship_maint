@@ -24,9 +24,21 @@ WORKDIR /app/frontend
 RUN npm run build
 
 # ============================================
+# Caddy with Cloudflare DNS plugin (for DNS-01 challenge)
+# Required because Cloudflare proxy (orange cloud) breaks HTTP-01.
+# ============================================
+FROM caddy:2-builder AS caddy-builder
+
+RUN xcaddy build \
+    --with github.com/caddy-dns/cloudflare
+
+# ============================================
 # Production image — Caddy serves landing + SPA
 # ============================================
 FROM caddy:2-alpine
+
+# Replace stock Caddy with our DNS-plugin build
+COPY --from=caddy-builder /usr/bin/caddy /usr/bin/caddy
 
 # 1) Landing page → /srv/landing/
 COPY landing_page/ /srv/landing/

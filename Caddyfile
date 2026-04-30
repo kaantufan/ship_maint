@@ -27,6 +27,11 @@
     root * /srv/landing
     encode gzip zstd
 
+    # TLS via DNS-01 (required when Cloudflare proxy is ON)
+    tls {
+        dns {$DNS_PROVIDER:cloudflare} {$DNS_API_TOKEN}
+    }
+
     # Block any /api or /app paths from leaking through root domain
     @blocked path /api/* /app/* /login* /register* /dashboard*
     handle @blocked {
@@ -48,6 +53,16 @@
         Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
         -Server
     }
+}
+
+# ═══════════════════════════════════════════════════════════════════
+# 1b) WWW SUBDOMAIN — 301 redirect to apex
+# ═══════════════════════════════════════════════════════════════════
+www.{$APP_DOMAIN:localhost} {
+    tls {
+        dns {$DNS_PROVIDER:cloudflare} {$DNS_API_TOKEN}
+    }
+    redir https://{$APP_DOMAIN}{uri} 301
 }
 
 # ═══════════════════════════════════════════════════════════════════
