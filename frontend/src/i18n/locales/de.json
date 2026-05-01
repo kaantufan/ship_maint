@@ -1189,5 +1189,18 @@
     "restoreSuccess": "{{count}} items restored",
     "undo": "Undo",
     "willBeDeleted": "{{count}} items will be deleted"
+  },
+  "sla": {
+    "title": "SLA"
+  },
+  "checklists": {
+    "title": "Checklisten"
+  },
+  "compliance": {
+    "title": "Compliance"
+  },
+  "reports": {
+    "title": "Berichte",
+    "allFacilities": "Alle Anlagen"
   }
 }

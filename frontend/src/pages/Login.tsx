@@ -111,7 +111,7 @@ export default function Login() {
     };
 
     return (
-        <div className="min-h-screen flex">
+        <div className="dark min-h-screen flex">
             {/* Left Panel — Brand (Deep naval background with maritime pattern) */}
             <div
                 className="hidden lg:flex lg:w-[480px] xl:w-[520px] flex-col justify-between p-10 relative overflow-hidden"

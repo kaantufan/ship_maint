@@ -1212,5 +1212,18 @@
     "updated": "Updated",
     "windowEnd": "Window End",
     "windowStart": "Window Start"
+  },
+  "sla": {
+    "title": "SLA"
+  },
+  "checklists": {
+    "title": "Checklists"
+  },
+  "compliance": {
+    "title": "Compliance"
+  },
+  "reports": {
+    "title": "Reports",
+    "allFacilities": "All Facilities"
   }
 }

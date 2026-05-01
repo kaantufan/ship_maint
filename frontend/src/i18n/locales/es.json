@@ -1189,5 +1189,18 @@
     "ago": "ago",
     "markAllRead": "Mark All Read",
     "all": "All"
+  },
+  "sla": {
+    "title": "SLA"
+  },
+  "checklists": {
+    "title": "Listas de Verificación"
+  },
+  "compliance": {
+    "title": "Cumplimiento"
+  },
+  "reports": {
+    "title": "Informes",
+    "allFacilities": "Todas las Instalaciones"
   }
 }

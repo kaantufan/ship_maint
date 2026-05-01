@@ -310,7 +310,7 @@ export default function Reports() {
                                 onChange={(e) => setForm((prev) => ({ ...prev, facilityId: e.target.value }))}
                                 className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-n-text text-sm focus:ring-2 focus:ring-n-accent/30 focus:border-n-accent outline-none"
                             >
-                                <option value="">All Facilities</option>
+                                <option value="">{t('reports.allFacilities') || 'All Facilities'}</option>
                                 {Array.isArray(facilities) && facilities.map((f: any) => (
                                     <option key={f.id} value={f.id}>
                                         {f.name}

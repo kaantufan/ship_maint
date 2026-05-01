@@ -1212,5 +1212,18 @@
       "ordered": "Sipariş Edilen",
       "alreadyReceived": "Zaten Alındı"
     }
+  },
+  "sla": {
+    "title": "SLA"
+  },
+  "checklists": {
+    "title": "Kontrol Listeleri"
+  },
+  "compliance": {
+    "title": "Uyumluluk"
+  },
+  "reports": {
+    "title": "Raporlar",
+    "allFacilities": "Tüm Tesisler"
   }
 }

@@ -1189,5 +1189,18 @@
     "ago": "ago",
     "markAllRead": "Mark All Read",
     "all": "All"
+  },
+  "sla": {
+    "title": "SLA"
+  },
+  "checklists": {
+    "title": "체크리스트"
+  },
+  "compliance": {
+    "title": "규정 준수"
+  },
+  "reports": {
+    "title": "보고서",
+    "allFacilities": "모든 시설"
   }
 }
