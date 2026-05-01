@@ -32,9 +32,25 @@ export async function generatePDF(htmlContent: string, options: PDFOptions = {})
 
   let browser;
   try {
+    // Detect system chromium (Alpine: /usr/bin/chromium-browser).
+    // Fall back to @sparticuz/chromium binary for serverless environments.
+    const fs = await import("fs");
+    const SYSTEM_CHROMIUM_PATHS = [
+      "/usr/bin/chromium-browser",
+      "/usr/bin/chromium",
+      "/usr/bin/google-chrome",
+    ];
+    const systemPath = SYSTEM_CHROMIUM_PATHS.find((p) => {
+      try { return fs.existsSync(p); } catch { return false; }
+    });
+    const execPath = systemPath || (await chromium.executablePath());
+    const launchArgs = systemPath
+      ? ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--font-render-hinting=none"]
+      : chromium.args;
+
     browser = await puppeteer.launch({
-      args: chromium.args,
-      executablePath: await chromium.executablePath(),
+      args: launchArgs,
+      executablePath: execPath,
       headless: true,
     });
 
