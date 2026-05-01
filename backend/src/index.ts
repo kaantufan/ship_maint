@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import { createServer } from 'http';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -153,6 +153,18 @@ const corsOptions: cors.CorsOptions = {
 };
 app.use(cors(corsOptions));
 
+// CORS rejection error handler — return clean 403 instead of unhandled 500
+// (cors middleware throws Error('Origin not allowed by CORS') on reject)
+app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
+    if (err && err.message && err.message.includes('not allowed by CORS')) {
+        return res.status(403).json({
+            success: false,
+            error: { code: 'CORS_REJECTED', message: 'Origin not allowed' }
+        });
+    }
+    return next(err);
+});
+
 // Ensure Vary: Origin is always set for proper CDN/proxy cache behavior
 app.use((_req, res, next) => {
     res.setHeader('Vary', 'Origin');
@@ -217,6 +229,14 @@ app.use('/api/auth/admin/login', authLimiter);
 app.use('/api/auth/forgot-password', sensitiveAuthLimiter);
 app.use('/api/auth/reset-password', sensitiveAuthLimiter);
 app.use('/api/auth/refresh', refreshLimiter);
+
+// CSRF token endpoint — frontend pings this to get/refresh the cookie.
+// csrfTokenSetter middleware (above) already sets the cookie on every request,
+// so this endpoint just confirms with a clean 200 instead of falling through
+// to the SPA static fallback (which 500s in API-only deployments).
+app.get('/api/csrf-token', (_req: Request, res: Response) => {
+    res.json({ success: true, message: 'CSRF token cookie set' });
+});
 
 // Signed URL file download for local storage (dev mode)
 // In production with S3, files are served via pre-signed S3 URLs
