@@ -1,10 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { authenticate } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
-import { chat } from '../services/ai/ragService';
-import { streamChat as streamChatSvc } from '../services/ai/chatService';
+import { chat, streamChat as streamChatSvc, checkChatHealth } from '../services/ai/chatService';
 import { processDocument } from '../services/ai/documentProcessor';
-import { generateEmbedding, isOllamaAvailable } from '../services/ai/ollamaService';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { scheduleDocumentProcessing } from '../queues';
@@ -49,22 +47,28 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimit, async (re
       });
     }
 
-    const result = await chat({
+    // Use provider-aware chatService.chat (positional args)
+    const result = await chat(
       message,
       chatbotType,
-      companyId: req.user!.companyId,
-      facilityId,
-      userId: req.user!.id,
-      conversationId,
-    });
+      req.user!.companyId,
+      req.user!.id,
+      {
+        facilityId,
+        conversationId,
+      }
+    );
 
     res.json({
       success: true,
       data: {
-        answer: result.answer,
+        // chatService returns `content`, but legacy clients expect `answer` — alias both
+        answer: result.content,
+        content: result.content,
         sources: result.sources,
         confidence: result.confidence,
         conversationId: result.conversationId,
+        tokensUsed: result.tokensUsed,
       },
     });
   } catch (error) {
@@ -260,18 +264,20 @@ router.delete('/conversations/:id', authenticate, async (req: Request, res: Resp
   }
 });
 
-// --- GET /status ---
+// --- GET /status — provider-aware health check ---
 router.get('/status', authenticate, async (_req: Request, res: Response) => {
   try {
-    const available = await isOllamaAvailable();
+    const health = await checkChatHealth();
     res.json({
       success: true,
       data: {
-        available,
+        available: health.healthy,
+        provider: health.provider,
         models: {
           embedding: process.env.OPENAI_EMBEDDING_MODEL || process.env.OLLAMA_EMBEDDING_MODEL || 'text-embedding-3-small',
-          chat: process.env.OPENAI_CHAT_MODEL || process.env.OLLAMA_CHAT_MODEL || 'gpt-4o-mini',
+          chat: health.chatModel,
         },
+        error: health.error,
       },
     });
   } catch (error) {
