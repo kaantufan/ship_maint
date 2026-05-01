@@ -280,7 +280,7 @@ function UserDetailModal({ user, isOpen, onClose }: { user: User | null; isOpen:
                                 <span className="text-xs">Last Active</span>
                             </div>
                             <p className="text-sm font-medium text-zinc-50">
-                                {formatDistanceToNow(new Date(user.lastActive), { addSuffix: true })}
+                                {(user.lastActive ? formatDistanceToNow(new Date(user.lastActive), { addSuffix: true }) : "never")}
                             </p>
                         </div>
                     </div>
@@ -305,7 +305,7 @@ function UserDetailModal({ user, isOpen, onClose }: { user: User | null; isOpen:
                         )}
                         <div className="flex items-center gap-3 text-sm">
                             <Clock className="w-4 h-4 text-zinc-400" />
-                            <span className="text-zinc-300">Joined {format(new Date(user.joinDate), 'MMM dd, yyyy')}</span>
+                            <span className="text-zinc-300">Joined {user.joinDate ? format(new Date(user.joinDate), 'MMM dd, yyyy') : '-'}</span>
                         </div>
                     </div>
 
@@ -420,7 +420,7 @@ export default function UltraPremiumDashboard() {
         if (!usersAnalytics?.dailyActive) return [];
 
         return usersAnalytics.dailyActive.map((day: { date: string; count: number }, index: number) => ({
-            date: format(new Date(day.date), 'MMM dd'),
+            date: day.date ? format(new Date(day.date), 'MMM dd') : '',
             dau: day.count,
             mau: usersAnalytics.monthlyActive?.[index]?.count || day.count * 3,
         }));
@@ -431,7 +431,7 @@ export default function UltraPremiumDashboard() {
         if (!worksAnalytics?.creationTrend) return [];
 
         return worksAnalytics.creationTrend.map((day: { date: string; count: number }, index: number) => ({
-            date: format(new Date(day.date), 'MMM dd'),
+            date: day.date ? format(new Date(day.date), 'MMM dd') : '',
             created: day.count,
             completed: worksAnalytics.completionTrend?.[index]?.count || Math.floor(day.count * 0.7),
         }));
@@ -1022,7 +1022,7 @@ export default function UltraPremiumDashboard() {
                                                             <span className="text-xs text-zinc-500">{log.user.name}</span>
                                                         )}
                                                         <span className="text-xs text-zinc-600">
-                                                            {formatDistanceToNow(new Date(log.timestamp), { addSuffix: true })}
+                                                            {formatDistanceToNow(new Date((log as any).timestamp || (log as any).createdAt || Date.now()), { addSuffix: true })}
                                                         </span>
                                                     </div>
                                                 </div>
@@ -1182,7 +1182,7 @@ export default function UltraPremiumDashboard() {
                                                     </td>
                                                     <td className="py-4 px-6">
                                                         <span className="text-sm text-zinc-400">
-                                                            {formatDistanceToNow(new Date(user.lastActive), { addSuffix: true })}
+                                                            {(user.lastActive ? formatDistanceToNow(new Date(user.lastActive), { addSuffix: true }) : "never")}
                                                         </span>
                                                     </td>
                                                 </tr>
