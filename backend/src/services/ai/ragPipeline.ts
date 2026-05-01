@@ -391,23 +391,24 @@ export async function searchVectors(
         const vectorString = `[${embedding.join(',')}]`;
 
         // Build query with optional filters
+        // Param positions: $1=vector, $2=companyId, $3=topK, then filters extend
         let filterClause = '';
         const params: (string | number | string[] | null)[] = [
-            vectorString,
-            companyId,
-            topK,
+            vectorString,  // $1
+            companyId,     // $2
+            topK,          // $3 -- LIMIT references this
         ];
 
-        // Facility filter
+        // Facility filter (push first, then reference post-push index)
         if (facilityId) {
-            filterClause += ` AND ("facilityId" = ${params.length} OR "facilityId" IS NULL)`;
             params.push(facilityId);
+            filterClause += ` AND ("facilityId" = $${params.length} OR "facilityId" IS NULL)`;
         }
 
-        // Document filter
+        // Document filter (push first, then reference post-push index)
         if (documentIds && documentIds.length > 0) {
-            filterClause += ` AND "documentId" = ANY(${params.length}::uuid[])`;
             params.push(documentIds);
+            filterClause += ` AND "documentId" = ANY($${params.length}::uuid[])`;
         }
 
         const results = await prisma.$queryRawUnsafe<
@@ -428,7 +429,7 @@ export async function searchVectors(
                 AND embedding IS NOT NULL
                 ${filterClause}
             ORDER BY embedding <=> $1::vector
-            LIMIT $${params.length - 1}`,
+            LIMIT $3`,
             ...params
         );
 
