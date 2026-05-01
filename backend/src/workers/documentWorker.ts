@@ -4,7 +4,7 @@ import path from 'path';
 import { queueConnection, DocumentJobData, QUEUE_NAMES } from '../queues';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { extractText, chunkText } from '../services/ai/documentProcessor';
-import { generateEmbedding } from '../services/ai/ollamaService';
+import { generateEmbedding } from '../services/ai/embeddingService';
 import { getStorageService } from '../services/storageService';
 import logger from '../config/logger';
 
