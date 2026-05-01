@@ -85,14 +85,14 @@ async function processChunk(
         await db.$executeRaw`
             INSERT INTO document_embeddings (
                 id,
-                document_id,
-                chunk_index,
+                "documentId",
+                "chunkIndex",
                 content,
                 embedding,
                 metadata,
-                company_id,
-                facility_id,
-                created_at
+                "companyId",
+                "facilityId",
+                "createdAt"
             ) VALUES (
                 gen_random_uuid(),
                 ${documentId},
@@ -207,7 +207,7 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
         // Delete any existing embeddings for this document (re-processing)
         await db.$executeRaw`
             DELETE FROM document_embeddings
-            WHERE document_id = ${documentId} AND company_id = ${companyId}
+            WHERE "documentId" = ${documentId} AND "companyId" = ${companyId}
         `;
 
         // Process each chunk

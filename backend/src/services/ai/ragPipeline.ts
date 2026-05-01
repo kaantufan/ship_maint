@@ -114,7 +114,7 @@ async function storeEmbeddings(
 
                 await tx.$executeRaw`
                     INSERT INTO document_embeddings (
-                        id, content, embedding, metadata, document_id, company_id, facility_id, created_at
+                        id, content, embedding, metadata, "documentId", "companyId", "facilityId", "createdAt"
                     ) VALUES (
                         gen_random_uuid(),
                         ${chunk.content},
@@ -170,8 +170,8 @@ export async function clearDocumentEmbeddings(
     try {
         const result = await db.$executeRaw`
             DELETE FROM document_embeddings
-            WHERE document_id = ${documentId}
-            AND company_id = ${companyId}
+            WHERE "documentId" = ${documentId}
+            AND "companyId" = ${companyId}
         `;
 
         logger.info('Cleared existing embeddings', {
@@ -400,13 +400,13 @@ export async function searchVectors(
 
         // Facility filter
         if (facilityId) {
-            filterClause += ` AND (facility_id = ${params.length} OR facility_id IS NULL)`;
+            filterClause += ` AND ("facilityId" = ${params.length} OR "facilityId" IS NULL)`;
             params.push(facilityId);
         }
 
         // Document filter
         if (documentIds && documentIds.length > 0) {
-            filterClause += ` AND document_id = ANY(${params.length}::uuid[])`;
+            filterClause += ` AND "documentId" = ANY(${params.length}::uuid[])`;
             params.push(documentIds);
         }
 
@@ -424,7 +424,7 @@ export async function searchVectors(
                 metadata::text as metadata,
                 1 - (embedding <=> $1::vector) as similarity
             FROM document_embeddings
-            WHERE company_id = $2
+            WHERE "companyId" = $2
                 AND embedding IS NOT NULL
                 ${filterClause}
             ORDER BY embedding <=> $1::vector
@@ -555,7 +555,7 @@ export async function getDocumentEmbeddingStats(
         let facilityClause = '';
 
         if (facilityId) {
-            facilityClause = 'AND (facility_id = $2 OR facility_id IS NULL)';
+            facilityClause = 'AND ("facilityId" = $2 OR "facilityId" IS NULL)';
             params.push(facilityId);
         }
 
@@ -563,13 +563,13 @@ export async function getDocumentEmbeddingStats(
             Array<{ document_id: string; chunk_count: number; last_updated: Date }>
         >(
             `SELECT
-                document_id,
+                "documentId" AS document_id,
                 COUNT(*) as chunk_count,
-                MAX(created_at) as last_updated
+                MAX("createdAt") as last_updated
             FROM document_embeddings
-            WHERE company_id = $1
+            WHERE "companyId" = $1
             ${facilityClause}
-            GROUP BY document_id
+            GROUP BY "documentId"
             ORDER BY last_updated DESC`,
             ...params
         );
