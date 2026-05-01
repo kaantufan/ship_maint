@@ -209,10 +209,10 @@ export default function Login() {
                 </div>
 
                 <motion.div
-                    initial={{ opacity: 0, y: 20 }}
+                    initial={false}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
                     className="w-full max-w-[400px] relative z-10"
+                    style={{ opacity: 1 }}
                 >
                     {/* Header */}
                     <div className="mb-8 flex items-start justify-between">

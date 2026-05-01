@@ -546,7 +546,7 @@ export default function UltraPremiumDashboard() {
                     HEADER SECTION (Sticky, Glassmorphism)
                 ========================================== */}
                 <motion.div
-                    initial={{ opacity: 0, y: -20 }}
+                    initial={false}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.5 }}
                     className="sticky top-0 z-40 -mx-4 px-4 py-4 bg-[#0a0a0f]/80 backdrop-blur-xl border-b border-white/10 lg:mx-0 lg:px-0 lg:rounded-xl lg:border lg:bg-white/5 lg:backdrop-blur-md"
@@ -609,7 +609,7 @@ export default function UltraPremiumDashboard() {
                                 <AnimatePresence>
                                     {isPeriodDropdownOpen && (
                                         <motion.div
-                                            initial={{ opacity: 0, y: -10 }}
+                                            initial={false}
                                             animate={{ opacity: 1, y: 0 }}
                                             exit={{ opacity: 0, y: -10 }}
                                             className="absolute right-0 mt-2 w-48 bg-[#0f1117] border border-white/10 rounded-lg shadow-2xl z-50 overflow-hidden"
@@ -739,7 +739,7 @@ export default function UltraPremiumDashboard() {
                 <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
                     {/* User Activity Chart - 3 cols (60%) */}
                     <motion.div
-                        initial={{ opacity: 0, y: 20 }}
+                        initial={false}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: 0.2 }}
                         className="lg:col-span-3"
@@ -828,7 +828,7 @@ export default function UltraPremiumDashboard() {
 
                     {/* Work Status Distribution - 2 cols (40%) */}
                     <motion.div
-                        initial={{ opacity: 0, y: 20 }}
+                        initial={false}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: 0.3 }}
                         className="lg:col-span-2"
@@ -895,7 +895,7 @@ export default function UltraPremiumDashboard() {
                     ROW 3: WORK TRENDS (Full width)
                 ========================================== */}
                 <motion.div
-                    initial={{ opacity: 0, y: 20 }}
+                    initial={false}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: 0.4 }}
                 >
@@ -973,7 +973,7 @@ export default function UltraPremiumDashboard() {
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     {/* Activity Feed */}
                     <motion.div
-                        initial={{ opacity: 0, y: 20 }}
+                        initial={false}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: 0.5 }}
                     >
@@ -1005,7 +1005,7 @@ export default function UltraPremiumDashboard() {
                                         activityLogs.slice(0, 20).map((log, index) => (
                                             <motion.div
                                                 key={log.id}
-                                                initial={{ opacity: 0, x: -20 }}
+                                                initial={false}
                                                 animate={{ opacity: 1, x: 0 }}
                                                 transition={{ delay: index * 0.05 }}
                                                 className="flex items-start gap-3 p-3 bg-white/[0.03] hover:bg-white/[0.05] rounded-lg transition-colors border border-white/5"
@@ -1036,7 +1036,7 @@ export default function UltraPremiumDashboard() {
 
                     {/* Top Companies */}
                     <motion.div
-                        initial={{ opacity: 0, y: 20 }}
+                        initial={false}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: 0.6 }}
                     >
@@ -1089,7 +1089,7 @@ export default function UltraPremiumDashboard() {
                     ROW 5: RECENT USERS TABLE (Full width)
                 ========================================== */}
                 <motion.div
-                    initial={{ opacity: 0, y: 20 }}
+                    initial={false}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: 0.7 }}
                 >
