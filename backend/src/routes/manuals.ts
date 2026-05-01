@@ -7,6 +7,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import logger from '../config/logger';
+import { documentQueue } from '../queues';
 
 // Multer config for manual uploads
 const storage = multer.diskStorage({
@@ -138,6 +139,32 @@ router.post('/', authenticate, upload.single('file'),
                     uploadedBy: { select: { id: true, name: true } }
                 }
             });
+
+            // Trigger RAG pipeline: chunk + embed + store in pgvector.
+            // Best-effort enqueue — log on failure but do not fail the upload.
+            try {
+                if (documentQueue) {
+                    await documentQueue.add('process-document', {
+                        documentId: doc.id,
+                        companyId: req.user!.companyId,
+                        facilityId: doc.facilityId || undefined,
+                        filePath: doc.filePath,
+                        fileType: doc.fileType,
+                        fileName: doc.fileName,
+                        uploadedById: req.user!.id,
+                        category: doc.category,
+                    }, {
+                        jobId: `doc-${doc.id}`,
+                        attempts: 3,
+                        backoff: { type: 'exponential', delay: 5000 },
+                    });
+                    logger.info('Document processing job queued', { documentId: doc.id });
+                } else {
+                    logger.warn('Document queue not initialized — skipping RAG pipeline', { documentId: doc.id });
+                }
+            } catch (queueErr) {
+                logger.error('Failed to enqueue document processing job', { documentId: doc.id, error: queueErr });
+            }
 
             res.status(201).json({ success: true, data: doc });
         } catch (error) {
