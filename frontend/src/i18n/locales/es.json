@@ -1164,7 +1164,14 @@
     "confirmPassword": "Confirm Password",
     "alreadyHaveAccount": "Already have an account?",
     "companyName": "Company Name",
-    "createAccount": "Create Account"
+    "createAccount": "Create Account",
+    "beta": {
+      "title": "Registro solo por invitación",
+      "body": "Neryth está actualmente en beta cerrada. Las nuevas empresas son incorporadas por nuestro equipo. Contáctenos.",
+      "requestAccess": "Solicitar acceso beta",
+      "haveAccount": "Ya tengo una cuenta",
+      "contact": "¿Preguntas? Escriba a"
+    }
   },
   "roles": {
     "REQUESTER": "Requester",

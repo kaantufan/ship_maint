@@ -1164,7 +1164,14 @@
     "confirmPassword": "Confirm Password",
     "alreadyHaveAccount": "Already have an account?",
     "companyName": "Company Name",
-    "createAccount": "Create Account"
+    "createAccount": "Create Account",
+    "beta": {
+      "title": "招待制の登録",
+      "body": "Neryth は現在クローズドベータ中です。新規企業は当社チームがセットアップします。お問い合わせください。",
+      "requestAccess": "ベータアクセスをリクエスト",
+      "haveAccount": "すでにアカウントを持っています",
+      "contact": "ご質問は"
+    }
   },
   "roles": {
     "REQUESTER": "Requester",

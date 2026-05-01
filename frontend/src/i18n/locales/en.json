@@ -610,7 +610,14 @@
     "feature3": "Certificate & survey tracking",
     "feature4": "Fleet health overview",
     "feature5": "Inventory management",
-    "feature6": "Advanced reporting"
+    "feature6": "Advanced reporting",
+    "beta": {
+      "title": "Registration is invite-only",
+      "body": "Neryth is currently in closed beta. New companies are onboarded by our team. Reach out and we will set up your account.",
+      "requestAccess": "Request beta access",
+      "haveAccount": "I already have an account",
+      "contact": "Questions? Email"
+    }
   },
   "forgotPassword": {
     "title": "Forgot Password",

@@ -919,7 +919,14 @@
     "password": "Password",
     "signIn": "Sign In",
     "subtitle": "Start your free trial",
-    "title": "Create Account"
+    "title": "Create Account",
+    "beta": {
+      "title": "Registrierung nur auf Einladung",
+      "body": "Neryth befindet sich derzeit in geschlossener Beta. Neue Unternehmen werden von unserem Team eingerichtet. Kontaktieren Sie uns.",
+      "requestAccess": "Beta-Zugang anfordern",
+      "haveAccount": "Ich habe bereits ein Konto",
+      "contact": "Fragen? E-Mail an"
+    }
   },
   "roles": {
     "ADMIN": "Admin",

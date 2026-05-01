@@ -610,7 +610,14 @@
     "feature3": "Sertifika ve sörvey takibi",
     "feature4": "Filo sağlık özeti",
     "feature5": "Envanter yönetimi",
-    "feature6": "Gelişmiş raporlama"
+    "feature6": "Gelişmiş raporlama",
+    "beta": {
+      "title": "Kayıt davet üzerinedir",
+      "body": "Neryth şu anda kapalı betadadır. Yeni şirketler ekibimiz tarafından kuruluyor. Bize ulaşın, hesabınızı biz açalım.",
+      "requestAccess": "Beta erişimi talep et",
+      "haveAccount": "Zaten hesabım var",
+      "contact": "Sorunuz mu var? E-posta:"
+    }
   },
   "forgotPassword": {
     "title": "Şifremi Unuttum",

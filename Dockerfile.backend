@@ -1,6 +1,9 @@
 # Backend Dockerfile — Multi-stage build
 FROM node:20-alpine AS builder
 
+# Prisma 5.22 needs openssl3 explicitly on Alpine (otherwise libssl detection falls back to 1.1.x)
+RUN apk add --no-cache openssl
+
 WORKDIR /app
 
 # Copy package files
@@ -28,7 +31,8 @@ RUN npm run build
 # ============================================
 FROM node:20-alpine AS production
 
-RUN apk add --no-cache dumb-init
+# openssl is required by Prisma's query engine binary at runtime (libssl3 detection)
+RUN apk add --no-cache dumb-init openssl
 
 WORKDIR /app
 

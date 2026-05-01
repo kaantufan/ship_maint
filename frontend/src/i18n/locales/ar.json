@@ -1164,7 +1164,14 @@
     "confirmPassword": "Confirm Password",
     "alreadyHaveAccount": "Already have an account?",
     "companyName": "Company Name",
-    "createAccount": "Create Account"
+    "createAccount": "Create Account",
+    "beta": {
+      "title": "التسجيل بالدعوة فقط",
+      "body": "Neryth حاليًا في مرحلة بيتا مغلقة. تتم إضافة الشركات الجديدة بواسطة فريقنا. تواصل معنا.",
+      "requestAccess": "طلب الوصول التجريبي",
+      "haveAccount": "لدي حساب بالفعل",
+      "contact": "أسئلة؟ راسلنا على"
+    }
   },
   "roles": {
     "REQUESTER": "Requester",

@@ -1164,7 +1164,14 @@
     "confirmPassword": "Confirm Password",
     "alreadyHaveAccount": "Already have an account?",
     "companyName": "Company Name",
-    "createAccount": "Create Account"
+    "createAccount": "Create Account",
+    "beta": {
+      "title": "仅限邀请注册",
+      "body": "Neryth 目前处于封闭测试阶段。新公司由我们的团队负责接入。请联系我们。",
+      "requestAccess": "申请测试访问",
+      "haveAccount": "我已有账户",
+      "contact": "有问题？请邮件至"
+    }
   },
   "roles": {
     "REQUESTER": "Requester",

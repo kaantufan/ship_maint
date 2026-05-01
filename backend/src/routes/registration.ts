@@ -160,6 +160,24 @@ router.get('/check-subdomain/:subdomain', async (req: Request, res: Response) =>
 // REGISTER — Public endpoint
 // ============================================
 router.post('/', async (req: Request, res: Response) => {
+    // ============================================
+    // BETA LOCK — Self-serve registration disabled
+    // Reason: Closed beta. New companies are onboarded by platform admin
+    // via the God Dashboard. Frontend hides /register; this endpoint blocks
+    // direct API hits (bot/script abuse).
+    // To re-enable: remove this block.
+    // ============================================
+    logger.info('[Register] Blocked self-serve registration attempt', {
+        ipAddress: req.ip || req.socket.remoteAddress || 'unknown',
+        userAgent: req.headers['user-agent'],
+    });
+    res.status(403).json({
+        success: false,
+        error: 'Registration is currently invite-only. Please contact sales@neryth.com for access.',
+        code: 'REGISTRATION_DISABLED',
+    });
+    return;
+
     try {
         const { companyName, subdomain, email, password, fullName, turnstileToken } = req.body;
 
