@@ -336,6 +336,22 @@ const startServer = async () => {
             }
         }, 30_000);
 
+        // Login attempts cleanup: delete rows older than 1 hour every 30 minutes.
+        // Beta-friendly: prevents account lockout from accumulating old failed attempts.
+        const oneHourMs = 60 * 60 * 1000;
+        setInterval(async () => {
+            try {
+                const result = await prisma.loginAttempt.deleteMany({
+                    where: { createdAt: { lt: new Date(Date.now() - oneHourMs) } },
+                });
+                if (result.count > 0) {
+                    logger.info("Cleaned up old login attempts", { deleted: result.count });
+                }
+            } catch (err) {
+                logger.warn("Login attempts cleanup failed", { error: err });
+            }
+        }, 30 * 60 * 1000); // every 30 minutes
+
     } catch (error) {
         logger.error('Failed to start server', { error });
         process.exit(1);

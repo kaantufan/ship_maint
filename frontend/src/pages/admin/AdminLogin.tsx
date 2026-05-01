@@ -41,7 +41,7 @@ export default function AdminLogin() {
 
     return (
         <div
-            className="min-h-screen flex items-center justify-center p-6 relative overflow-hidden"
+            className="dark min-h-screen flex items-center justify-center p-6 relative overflow-hidden"
             style={{
                 backgroundColor: '#06090D',
                 backgroundImage: 'radial-gradient(ellipse at 50% 0%, rgba(212, 168, 83, 0.10) 0%, transparent 60%), linear-gradient(180deg, #06090D 0%, #0A0E16 100%)',
