@@ -67,8 +67,8 @@ export default function TenantCreate() {
                                 className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">Subdomain *</label>
-                            <input name="subdomain" value={form.subdomain} onChange={handleChange} required
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">Subdomain (opsiyonel)</label>
+                            <input name="subdomain" value={form.subdomain} onChange={handleChange}
                                 pattern="^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
                                 placeholder="acme"
                                 className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
