@@ -58,6 +58,16 @@ export const resolveTenant = async (
                 return;
             }
 
+            // SPRINT-C1: 'app' subdomain is the default app shell shared across tenants
+            //   (tenant create flow makes subdomains optional — Cloudflare wildcard not configured).
+            //   Tenant scoping for these requests comes from JWT user.companyId in route handlers.
+            //   Skip host-based tenant resolution to avoid auth.ts cross-validation false-403.
+            if (subdomain === 'app') {
+                req.tenantSubdomain = 'app';
+                next();
+                return;
+            }
+
             company = await prisma.company.findUnique({
                 where: { subdomain },
                 select: { id: true, subdomain: true, isActive: true, status: true, plan: true, subscriptionEndDate: true, trialEndsAt: true }
