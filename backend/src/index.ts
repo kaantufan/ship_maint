@@ -37,6 +37,19 @@ const httpServer = createServer(app);
 // Trust proxy (required behind Caddy / Docker)
 app.set('trust proxy', 1);
 
+// Behind Cloudflare → Caddy → backend, req.ip ends up as a Cloudflare edge IP
+// (172.69.x.x / 162.159.x.x) which then leaks into new-device alert emails,
+// audit logs and login_attempts. Cloudflare passes the real client IP in
+// CF-Connecting-IP. This middleware promotes that header onto req.ip so every
+// downstream consumer (auth, mail, audit) sees the actual user IP.
+app.use((req, _res, next) => {
+    const cfIp = req.headers['cf-connecting-ip'];
+    if (cfIp && typeof cfIp === 'string' && cfIp.length > 0) {
+        Object.defineProperty(req, 'ip', { configurable: true, get: () => cfIp });
+    }
+    next();
+});
+
 // Security headers
 app.use(helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
