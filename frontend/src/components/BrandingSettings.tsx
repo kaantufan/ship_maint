@@ -4,6 +4,7 @@
  * colors, logos, app title, and login background.
  */
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useBranding, useBrandingMutations } from '../hooks/useBranding';
 import { DEFAULT_BRANDING } from '../store/brandingStore';
 import NerythLogo from './NerythLogo';
@@ -268,6 +269,7 @@ function BrandPreview({
 }
 
 export default function BrandingSettings() {
+    const { t } = useTranslation();
     const { branding, isLoading } = useBranding();
     const {
         updateBranding,
@@ -352,9 +354,7 @@ export default function BrandingSettings() {
             <div className="flex items-center justify-between">
                 <div>
                     <h3 className="text-lg font-semibold text-n-text flex items-center gap-2">
-                        <Palette size={18} className="text-n-accent" />
-                        Branding Settings
-                    </h3>
+                        <Palette size={18} className="text-n-accent" />{t('settings.brandingTitle')}</h3>
                     <p className="text-sm text-n-muted mt-0.5">
                         Customize the application appearance
                     </p>
@@ -573,7 +573,7 @@ export default function BrandingSettings() {
                 isOpen={showResetConfirm}
                 onClose={() => setShowResetConfirm(false)}
                 onConfirm={handleReset}
-                title="Reset Branding Settings"
+                title={t('settings.resetBranding')}
                 message="All branding settings (colors, logo, favicon, background) will be reset to defaults. This action cannot be undone."
                 confirmText="Reset"
                 variant="danger"

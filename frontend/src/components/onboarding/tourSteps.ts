@@ -69,6 +69,7 @@ export const joyrideLocale = (t: (key: string) => string): Locale => ({
     close: t('onboarding.buttons.skip'),
     last: t('onboarding.buttons.finish'),
     next: t('onboarding.buttons.next'),
+    nextWithProgress: t('onboarding.buttons.nextProgress'),
     skip: t('onboarding.buttons.skip'),
 });
 

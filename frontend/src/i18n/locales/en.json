@@ -509,7 +509,21 @@
       "colorHint": "Used in maintenance calendar",
       "deleteTitle": "Delete Maintenance Type",
       "deleteMessage": "Are you sure you want to delete this maintenance type?"
-    }
+    },
+    "terminologyTitle": "Terminology",
+    "terminologySubtitle": "Customize core concepts to match your industry",
+    "apiTitle": "API & Integrations",
+    "apiSubtitle": "Manage API keys and webhook subscriptions",
+    "brandingTitle": "Branding Settings",
+    "brandingSubtitle": "Customize the application appearance",
+    "feedbackAllTypes": "All Types",
+    "feedbackEmpty": "No feedback yet",
+    "resetBranding": "Reset Branding Settings",
+    "save": "Save",
+    "reset": "Reset",
+    "noApiKeysYet": "No API keys yet",
+    "createApiKeyHint": "Create an API key for ERP or external system integrations",
+    "newKey": "New Key"
   },
   "suppliers": {
     "title": "Suppliers",
@@ -597,7 +611,8 @@
     "os": "Operating System",
     "ip": "IP Address",
     "sessionSecurity": "Session Security",
-    "sessionSecurityDesc": "Personnel accounts can have up to 3 active devices. Admin accounts can have up to 5. Removing a device will log it out immediately."
+    "sessionSecurityDesc": "Personnel accounts can have up to 3 active devices. Admin accounts can have up to 5. Removing a device will log it out immediately.",
+    "emptyHint": "Devices will appear here after you log in"
   },
   "notFound": {
     "title": "Page Not Found",
@@ -639,7 +654,8 @@
       "next": "Next",
       "back": "Back",
       "skip": "Skip Tour",
-      "finish": "Finish"
+      "finish": "Finish",
+      "nextProgress": "Next (Step {step} of {steps})"
     }
   },
   "register": {
@@ -1422,5 +1438,9 @@
     "overdue": "Overdue",
     "upcoming": "Upcoming",
     "noPlanned": "No planned maintenance on this date"
+  },
+  "lastActions": {
+    "empty": "No recent actions.",
+    "emptyHint": "Maintenance and work order activity will appear here."
   }
 }

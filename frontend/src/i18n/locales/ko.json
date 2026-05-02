@@ -512,7 +512,21 @@
     "deleteRank": "등급 삭제",
     "deleteRankConfirm": "이 등급을 삭제하시겠습니까?",
     "deleteMaintenanceType": "유지보수 유형 삭제",
-    "deleteMaintenanceTypeConfirm": "이 유지보수 유형을 삭제하시겠습니까?"
+    "deleteMaintenanceTypeConfirm": "이 유지보수 유형을 삭제하시겠습니까?",
+    "terminologyTitle": "용어",
+    "terminologySubtitle": "업계에 맞게 핵심 개념을 사용자 지정",
+    "apiTitle": "API 및 통합",
+    "apiSubtitle": "API 키 및 webhook 구독 관리",
+    "brandingTitle": "브랜드 설정",
+    "brandingSubtitle": "애플리케이션 모양 사용자 지정",
+    "feedbackAllTypes": "모든 유형",
+    "feedbackEmpty": "아직 피드백이 없습니다",
+    "resetBranding": "브랜드 설정 재설정",
+    "save": "저장",
+    "reset": "재설정",
+    "noApiKeysYet": "아직 API 키가 없습니다",
+    "createApiKeyHint": "ERP 또는 외부 시스템 통합을 위한 API 키 만들기",
+    "newKey": "새 키"
   },
   "errors": {
     "generic": "예상치 못한 오류가 발생했습니다",
@@ -805,7 +819,8 @@
       "skip": "Skip Tour",
       "finish": "Finish",
       "next": "Next",
-      "back": "Back"
+      "back": "Back",
+      "nextProgress": "다음 ({step}/{steps} 단계)"
     },
     "companyInfo": "Company Information",
     "teamSetup": "Team Setup",
@@ -949,7 +964,8 @@
     "sessionSecurityDesc": "Personnel accounts can have up to 3 active devices. Admin accounts can have up to 5. Removing a device will log it out immediately.",
     "os": "Operating System",
     "sessionSecurity": "Session Security",
-    "ip": "IP Address"
+    "ip": "IP Address",
+    "emptyHint": "로그인 후 장치가 여기에 표시됩니다"
   },
   "pricing": {
     "popular": "Popular",
@@ -1442,5 +1458,9 @@
     "overdue": "지연",
     "upcoming": "예정",
     "noPlanned": "이 날짜에 예정된 유지보수가 없습니다"
+  },
+  "lastActions": {
+    "empty": "최근 활동이 없습니다.",
+    "emptyHint": "유지보수 및 작업 지시 활동이 여기에 표시됩니다."
   }
 }

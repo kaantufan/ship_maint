@@ -512,7 +512,21 @@
     "deleteRank": "删除职级",
     "deleteRankConfirm": "确定要删除此职级吗？",
     "deleteMaintenanceType": "删除维护类型",
-    "deleteMaintenanceTypeConfirm": "确定要删除此维护类型吗？"
+    "deleteMaintenanceTypeConfirm": "确定要删除此维护类型吗？",
+    "terminologyTitle": "术语",
+    "terminologySubtitle": "自定义核心概念以匹配您的行业",
+    "apiTitle": "API 和集成",
+    "apiSubtitle": "管理 API 密钥和 webhook 订阅",
+    "brandingTitle": "品牌设置",
+    "brandingSubtitle": "自定义应用程序外观",
+    "feedbackAllTypes": "所有类型",
+    "feedbackEmpty": "暂无反馈",
+    "resetBranding": "重置品牌设置",
+    "save": "保存",
+    "reset": "重置",
+    "noApiKeysYet": "暂无 API 密钥",
+    "createApiKeyHint": "为 ERP 或外部系统集成创建 API 密钥",
+    "newKey": "新密钥"
   },
   "errors": {
     "generic": "发生意外错误",
@@ -805,7 +819,8 @@
       "skip": "Skip Tour",
       "finish": "Finish",
       "next": "Next",
-      "back": "Back"
+      "back": "Back",
+      "nextProgress": "下一步 (第 {step} 步,共 {steps} 步)"
     },
     "companyInfo": "Company Information",
     "teamSetup": "Team Setup",
@@ -949,7 +964,8 @@
     "sessionSecurityDesc": "Personnel accounts can have up to 3 active devices. Admin accounts can have up to 5. Removing a device will log it out immediately.",
     "os": "Operating System",
     "sessionSecurity": "Session Security",
-    "ip": "IP Address"
+    "ip": "IP Address",
+    "emptyHint": "登录后设备将显示在此处"
   },
   "pricing": {
     "popular": "Popular",
@@ -1442,5 +1458,9 @@
     "overdue": "逾期",
     "upcoming": "即将",
     "noPlanned": "此日期没有计划的维护"
+  },
+  "lastActions": {
+    "empty": "无近期活动。",
+    "emptyHint": "维护和工单活动将显示在此处。"
   }
 }

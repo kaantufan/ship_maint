@@ -512,7 +512,21 @@
     "deleteRank": "Excluir patente",
     "deleteRankConfirm": "Tem certeza de que deseja excluir esta patente?",
     "deleteMaintenanceType": "Excluir tipo de manutencao",
-    "deleteMaintenanceTypeConfirm": "Tem certeza de que deseja excluir este tipo de manutencao?"
+    "deleteMaintenanceTypeConfirm": "Tem certeza de que deseja excluir este tipo de manutencao?",
+    "terminologyTitle": "Terminologia",
+    "terminologySubtitle": "Personalize os conceitos-chave para o seu setor",
+    "apiTitle": "API e integrações",
+    "apiSubtitle": "Gerencie chaves de API e assinaturas de webhook",
+    "brandingTitle": "Configurações de marca",
+    "brandingSubtitle": "Personalize a aparência do aplicativo",
+    "feedbackAllTypes": "Todos os tipos",
+    "feedbackEmpty": "Ainda sem feedback",
+    "resetBranding": "Redefinir configurações de marca",
+    "save": "Salvar",
+    "reset": "Redefinir",
+    "noApiKeysYet": "Ainda sem chaves de API",
+    "createApiKeyHint": "Crie uma chave de API para ERP ou integrações externas",
+    "newKey": "Nova chave"
   },
   "errors": {
     "generic": "Ocorreu um erro inesperado",
@@ -805,7 +819,8 @@
       "skip": "Skip Tour",
       "finish": "Finish",
       "next": "Next",
-      "back": "Back"
+      "back": "Back",
+      "nextProgress": "Próximo (Passo {step} de {steps})"
     },
     "companyInfo": "Company Information",
     "teamSetup": "Team Setup",
@@ -949,7 +964,8 @@
     "sessionSecurityDesc": "Personnel accounts can have up to 3 active devices. Admin accounts can have up to 5. Removing a device will log it out immediately.",
     "os": "Operating System",
     "sessionSecurity": "Session Security",
-    "ip": "IP Address"
+    "ip": "IP Address",
+    "emptyHint": "Os dispositivos aparecerão aqui após o login"
   },
   "pricing": {
     "popular": "Popular",
@@ -1442,5 +1458,9 @@
     "overdue": "Atrasado",
     "upcoming": "Próximo",
     "noPlanned": "Sem manutenção programada nesta data"
+  },
+  "lastActions": {
+    "empty": "Sem atividade recente.",
+    "emptyHint": "Atividades de manutenção e ordens de serviço aparecerão aqui."
   }
 }

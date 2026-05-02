@@ -512,7 +512,21 @@
     "deleteRank": "Rang loschen",
     "deleteRankConfirm": "Sind Sie sicher, dass Sie diesen Rang loschen mochten?",
     "deleteMaintenanceType": "Wartungstyp loschen",
-    "deleteMaintenanceTypeConfirm": "Sind Sie sicher, dass Sie diesen Wartungstyp loschen mochten?"
+    "deleteMaintenanceTypeConfirm": "Sind Sie sicher, dass Sie diesen Wartungstyp loschen mochten?",
+    "terminologyTitle": "Terminologie",
+    "terminologySubtitle": "Passen Sie Kernbegriffe an Ihre Branche an",
+    "apiTitle": "API & Integrationen",
+    "apiSubtitle": "Verwalten Sie API-Schlüssel und Webhook-Abonnements",
+    "brandingTitle": "Markeneinstellungen",
+    "brandingSubtitle": "Passen Sie das Erscheinungsbild der Anwendung an",
+    "feedbackAllTypes": "Alle Typen",
+    "feedbackEmpty": "Noch kein Feedback",
+    "resetBranding": "Markeneinstellungen zurücksetzen",
+    "save": "Speichern",
+    "reset": "Zurücksetzen",
+    "noApiKeysYet": "Noch keine API-Schlüssel",
+    "createApiKeyHint": "API-Schlüssel für ERP oder externe Systemintegrationen erstellen",
+    "newKey": "Neuer Schlüssel"
   },
   "errors": {
     "generic": "Ein unerwarteter Fehler ist aufgetreten",
@@ -706,7 +720,8 @@
     "sessionSecurity": "Session Security",
     "sessionSecurityDesc": "Personnel accounts can have up to 3 active devices. Admin accounts can have up to 5. Removing a device will log it out immediately.",
     "subtitle": "Manage your active device sessions",
-    "title": "Device Management"
+    "title": "Device Management",
+    "emptyHint": "Geräte erscheinen hier nach der Anmeldung"
   },
   "facilitySetup": {
     "activeModules": "Active Modules",
@@ -845,7 +860,8 @@
       "back": "Back",
       "finish": "Finish",
       "next": "Next",
-      "skip": "Skip Tour"
+      "skip": "Skip Tour",
+      "nextProgress": "Weiter (Schritt {step} von {steps})"
     },
     "companyInfo": "Company Information",
     "dashboard": {
@@ -1442,5 +1458,9 @@
     "overdue": "Überfällig",
     "upcoming": "Anstehend",
     "noPlanned": "Keine geplante Wartung an diesem Datum"
+  },
+  "lastActions": {
+    "empty": "Keine aktuellen Aktivitäten.",
+    "emptyHint": "Wartungs- und Arbeitsauftragsaktivitäten erscheinen hier."
   }
 }

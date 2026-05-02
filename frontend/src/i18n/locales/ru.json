@@ -512,7 +512,21 @@
     "deleteRank": "Удалить звание",
     "deleteRankConfirm": "Удалить это звание?",
     "deleteMaintenanceType": "Удалить тип ТО",
-    "deleteMaintenanceTypeConfirm": "Удалить этот тип ТО?"
+    "deleteMaintenanceTypeConfirm": "Удалить этот тип ТО?",
+    "terminologyTitle": "Терминология",
+    "terminologySubtitle": "Настройте ключевые понятия в соответствии с вашей отраслью",
+    "apiTitle": "API и интеграции",
+    "apiSubtitle": "Управление ключами API и подписками webhook",
+    "brandingTitle": "Настройки бренда",
+    "brandingSubtitle": "Настройте внешний вид приложения",
+    "feedbackAllTypes": "Все типы",
+    "feedbackEmpty": "Отзывов пока нет",
+    "resetBranding": "Сбросить настройки бренда",
+    "save": "Сохранить",
+    "reset": "Сбросить",
+    "noApiKeysYet": "API-ключей пока нет",
+    "createApiKeyHint": "Создайте ключ API для ERP или интеграций",
+    "newKey": "Новый ключ"
   },
   "errors": {
     "generic": "Произошла непредвиденная ошибка",
@@ -805,7 +819,8 @@
       "skip": "Skip Tour",
       "finish": "Finish",
       "next": "Next",
-      "back": "Back"
+      "back": "Back",
+      "nextProgress": "Далее (Шаг {step} из {steps})"
     },
     "companyInfo": "Company Information",
     "teamSetup": "Team Setup",
@@ -949,7 +964,8 @@
     "sessionSecurityDesc": "Personnel accounts can have up to 3 active devices. Admin accounts can have up to 5. Removing a device will log it out immediately.",
     "os": "Operating System",
     "sessionSecurity": "Session Security",
-    "ip": "IP Address"
+    "ip": "IP Address",
+    "emptyHint": "Устройства появятся здесь после входа"
   },
   "pricing": {
     "popular": "Popular",
@@ -1442,5 +1458,9 @@
     "overdue": "Просрочено",
     "upcoming": "Предстоящее",
     "noPlanned": "На эту дату нет запланированного обслуживания"
+  },
+  "lastActions": {
+    "empty": "Нет недавних действий.",
+    "emptyHint": "Здесь будут отображаться действия по обслуживанию и рабочим заданиям."
   }
 }

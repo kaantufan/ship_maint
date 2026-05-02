@@ -512,7 +512,21 @@
     "deleteRank": "حذف الرتبة",
     "deleteRankConfirm": "هل أنت متأكد من حذف هذه الرتبة؟",
     "deleteMaintenanceType": "حذف نوع الصيانة",
-    "deleteMaintenanceTypeConfirm": "هل أنت متأكد من حذف نوع الصيانة هذا؟"
+    "deleteMaintenanceTypeConfirm": "هل أنت متأكد من حذف نوع الصيانة هذا؟",
+    "terminologyTitle": "المصطلحات",
+    "terminologySubtitle": "تخصيص المفاهيم الأساسية لتناسب صناعتك",
+    "apiTitle": "API والتكاملات",
+    "apiSubtitle": "إدارة مفاتيح API واشتراكات webhook",
+    "brandingTitle": "إعدادات العلامة التجارية",
+    "brandingSubtitle": "تخصيص مظهر التطبيق",
+    "feedbackAllTypes": "جميع الأنواع",
+    "feedbackEmpty": "لا توجد ملاحظات بعد",
+    "resetBranding": "إعادة تعيين إعدادات العلامة التجارية",
+    "save": "حفظ",
+    "reset": "إعادة تعيين",
+    "noApiKeysYet": "لا توجد مفاتيح API بعد",
+    "createApiKeyHint": "أنشئ مفتاح API لتكاملات ERP أو الأنظمة الخارجية",
+    "newKey": "مفتاح جديد"
   },
   "errors": {
     "generic": "حدث خطأ غير متوقع",
@@ -805,7 +819,8 @@
       "skip": "Skip Tour",
       "finish": "Finish",
       "next": "Next",
-      "back": "Back"
+      "back": "Back",
+      "nextProgress": "التالي (الخطوة {step} من {steps})"
     },
     "companyInfo": "Company Information",
     "teamSetup": "Team Setup",
@@ -949,7 +964,8 @@
     "sessionSecurityDesc": "Personnel accounts can have up to 3 active devices. Admin accounts can have up to 5. Removing a device will log it out immediately.",
     "os": "Operating System",
     "sessionSecurity": "Session Security",
-    "ip": "IP Address"
+    "ip": "IP Address",
+    "emptyHint": "ستظهر الأجهزة هنا بعد تسجيل الدخول"
   },
   "pricing": {
     "popular": "Popular",
@@ -1442,5 +1458,9 @@
     "overdue": "متأخر",
     "upcoming": "قادم",
     "noPlanned": "لا توجد صيانة مجدولة في هذا التاريخ"
+  },
+  "lastActions": {
+    "empty": "لا توجد أنشطة حديثة.",
+    "emptyHint": "ستظهر أنشطة الصيانة وأوامر العمل هنا."
   }
 }

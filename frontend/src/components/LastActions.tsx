@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { formatDistanceToNow } from 'date-fns';
 import { enUS } from 'date-fns/locale';
 import { useNavigate } from 'react-router-dom';
@@ -37,14 +38,15 @@ const typeConfig = {
 };
 
 export default function LastActions({ actions }: LastActionsProps) {
+    const { t } = useTranslation();
     const navigate = useNavigate();
 
     if (!actions || actions.length === 0) {
         return (
             <div className="flex flex-col items-center justify-center py-16 text-center">
                 <Clock size={32} className="text-n-muted/30 mb-3" />
-                <p className="text-sm text-n-muted">No recent actions.</p>
-                <p className="text-xs text-n-muted/50 mt-1">Maintenance and work order activity will appear here.</p>
+                <p className="text-sm text-n-muted">{t('lastActions.empty')}</p>
+                <p className="text-xs text-n-muted/50 mt-1">{t('lastActions.emptyHint')}</p>
             </div>
         );
     }

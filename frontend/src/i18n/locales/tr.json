@@ -509,7 +509,21 @@
       "colorHint": "Bakım takviminde kullanılır",
       "deleteTitle": "Bakım Türünü Sil",
       "deleteMessage": "Bu bakım türünü silmek istediğinizden emin misiniz?"
-    }
+    },
+    "terminologyTitle": "Terminoloji",
+    "terminologySubtitle": "Sektörünüze uyacak şekilde temel kavramları özelleştirin",
+    "apiTitle": "API ve Entegrasyonlar",
+    "apiSubtitle": "API anahtarlarını ve webhook aboneliklerini yönetin",
+    "brandingTitle": "Marka Ayarları",
+    "brandingSubtitle": "Uygulama görünümünü özelleştirin",
+    "feedbackAllTypes": "Tüm Türler",
+    "feedbackEmpty": "Henüz geri bildirim yok",
+    "resetBranding": "Marka Ayarlarını Sıfırla",
+    "save": "Kaydet",
+    "reset": "Sıfırla",
+    "noApiKeysYet": "Henüz API anahtarı yok",
+    "createApiKeyHint": "ERP veya harici sistem entegrasyonları için API anahtarı oluşturun",
+    "newKey": "Yeni Anahtar"
   },
   "suppliers": {
     "title": "Tedarikçiler",
@@ -597,7 +611,8 @@
     "os": "İşletim Sistemi",
     "ip": "IP Adresi",
     "sessionSecurity": "Oturum Güvenliği",
-    "sessionSecurityDesc": "Personel hesapları en fazla 3 aktif cihaza sahip olabilir. Yönetici hesapları en fazla 5 cihaza sahip olabilir. Bir cihazı kaldırmak hemen oturumu kapatır."
+    "sessionSecurityDesc": "Personel hesapları en fazla 3 aktif cihaza sahip olabilir. Yönetici hesapları en fazla 5 cihaza sahip olabilir. Bir cihazı kaldırmak hemen oturumu kapatır.",
+    "emptyHint": "Giriş yaptıktan sonra cihazlarınız burada görünecek"
   },
   "notFound": {
     "title": "Sayfa Bulunamadı",
@@ -639,7 +654,8 @@
       "next": "İleri",
       "back": "Geri",
       "skip": "Tur Atla",
-      "finish": "Bitir"
+      "finish": "Bitir",
+      "nextProgress": "Sonraki ({step} / {steps})"
     }
   },
   "register": {
@@ -1422,5 +1438,9 @@
     "overdue": "Geciken",
     "upcoming": "Yaklaşan",
     "noPlanned": "Bu tarihte planlanmış bakım yok"
+  },
+  "lastActions": {
+    "empty": "Yakın zamanda etkinlik yok.",
+    "emptyHint": "Bakım ve iş emri etkinlikleri burada görünecek."
   }
 }

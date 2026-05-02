@@ -3,6 +3,7 @@
  * Only visible to ADMIN / SUPER_ADMIN users on enterprise/pro plans.
  */
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiKeysAPI, webhooksAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
@@ -93,6 +94,7 @@ const WEBHOOK_EVENT_GROUPS = [
 type Section = 'api-keys' | 'webhooks';
 
 export default function ApiIntegrationsSettings() {
+    const { t } = useTranslation();
     const [section, setSection] = useState<Section>('api-keys');
 
     return (
@@ -100,12 +102,8 @@ export default function ApiIntegrationsSettings() {
             {/* Header */}
             <div>
                 <h3 className="text-lg font-semibold text-n-text flex items-center gap-2">
-                    <Zap size={18} className="text-n-accent" />
-                    API & Integrations
-                </h3>
-                <p className="text-sm text-n-muted mt-0.5">
-                    Manage API keys and webhook subscriptions
-                </p>
+                    <Zap size={18} className="text-n-accent" />{t('settings.apiTitle')}</h3>
+                <p className="text-sm text-n-muted mt-0.5">{t('settings.apiSubtitle')}</p>
             </div>
 
             {/* Section toggle */}
@@ -144,6 +142,7 @@ export default function ApiIntegrationsSettings() {
 // API Keys Section
 // ═══════════════════════════════════════════════════════════════════
 function ApiKeysSection() {
+    const { t } = useTranslation();
     const queryClient = useQueryClient();
     const [showCreate, setShowCreate] = useState(false);
     const [newKey, setNewKey] = useState<string | null>(null);
@@ -192,9 +191,7 @@ function ApiKeysSection() {
                     onClick={() => setShowCreate(true)}
                     className="btn-primary text-sm gap-1.5"
                 >
-                    <Plus size={14} />
-                    New Key
-                </button>
+                    <Plus size={14} />{t('settings.newKey')}</button>
             </div>
 
             {/* Key newly created — show once */}
@@ -300,8 +297,8 @@ function ApiKeysSection() {
             ) : (
                 <div className="card p-8 text-center">
                     <Key size={32} className="mx-auto text-n-muted mb-3" />
-                    <p className="text-sm text-n-muted">No API keys yet</p>
-                    <p className="text-xs text-n-muted mt-1">Create an API key for ERP or external system integrations</p>
+                    <p className="text-sm text-n-muted">{t('settings.noApiKeysYet')}</p>
+                    <p className="text-xs text-n-muted mt-1">{t('settings.createApiKeyHint')}</p>
                 </div>
             )}
 

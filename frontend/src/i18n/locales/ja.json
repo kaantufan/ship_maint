@@ -512,7 +512,21 @@
     "deleteRank": "階級を削除",
     "deleteRankConfirm": "この階級を削除してもよろしいですか？",
     "deleteMaintenanceType": "メンテナンスタイプを削除",
-    "deleteMaintenanceTypeConfirm": "このメンテナンスタイプを削除してもよろしいですか？"
+    "deleteMaintenanceTypeConfirm": "このメンテナンスタイプを削除してもよろしいですか？",
+    "terminologyTitle": "用語",
+    "terminologySubtitle": "業界に合わせて主要な概念をカスタマイズ",
+    "apiTitle": "API と統合",
+    "apiSubtitle": "API キーと webhook サブスクリプションを管理",
+    "brandingTitle": "ブランド設定",
+    "brandingSubtitle": "アプリケーションの外観をカスタマイズ",
+    "feedbackAllTypes": "すべてのタイプ",
+    "feedbackEmpty": "まだフィードバックはありません",
+    "resetBranding": "ブランド設定をリセット",
+    "save": "保存",
+    "reset": "リセット",
+    "noApiKeysYet": "まだ API キーがありません",
+    "createApiKeyHint": "ERP または外部システム統合用の API キーを作成",
+    "newKey": "新しいキー"
   },
   "errors": {
     "generic": "予期しないエラーが発生しました",
@@ -805,7 +819,8 @@
       "skip": "Skip Tour",
       "finish": "Finish",
       "next": "Next",
-      "back": "Back"
+      "back": "Back",
+      "nextProgress": "次へ (ステップ {step}/{steps})"
     },
     "companyInfo": "Company Information",
     "teamSetup": "Team Setup",
@@ -949,7 +964,8 @@
     "sessionSecurityDesc": "Personnel accounts can have up to 3 active devices. Admin accounts can have up to 5. Removing a device will log it out immediately.",
     "os": "Operating System",
     "sessionSecurity": "Session Security",
-    "ip": "IP Address"
+    "ip": "IP Address",
+    "emptyHint": "ログイン後にデバイスがここに表示されます"
   },
   "pricing": {
     "popular": "Popular",
@@ -1442,5 +1458,9 @@
     "overdue": "期限超過",
     "upcoming": "予定",
     "noPlanned": "この日に予定されたメンテナンスはありません"
+  },
+  "lastActions": {
+    "empty": "最近のアクティビティはありません。",
+    "emptyHint": "メンテナンスと作業指示のアクティビティがここに表示されます。"
   }
 }

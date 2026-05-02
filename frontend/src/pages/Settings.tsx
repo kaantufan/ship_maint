@@ -573,6 +573,7 @@ function MaintenanceTypesTab() {
 // TERMINOLOGY TAB
 // ==========================================
 function TerminologyTab() {
+    const { t: i18t } = useTranslation();
     const t = useTerminology();
     const { updateUser } = useAuthStore();
     const [form, setForm] = useState({
@@ -621,7 +622,7 @@ function TerminologyTab() {
     return (
         <div className="space-y-4">
             <div className="flex items-center gap-2">
-                <p className="text-sm text-n-muted">Customize core concepts to match your industry</p>
+                <p className="text-sm text-n-muted">{i18t("settings.terminologySubtitle")}</p>
                 <HintButton hint="Default terminology uses the 'Facility → System → Part' hierarchy. You can change this to match your industry. For example, use 'Ship → Engine Room → Equipment' for maritime or 'Factory → Production Line → Machine' for manufacturing." />
             </div>
 
@@ -722,6 +723,7 @@ const statusColors: Record<string, string> = {
 };
 
 function FeedbackTab() {
+    const { t: i18t } = useTranslation();
     const queryClient = useQueryClient();
     const [filterStatus, setFilterStatus] = useState<string>('');
     const [filterType, setFilterType] = useState<string>('');
@@ -795,7 +797,7 @@ function FeedbackTab() {
                     onChange={(e) => setFilterType(e.target.value)}
                     className="input text-sm w-auto"
                 >
-                    <option value="">All Types</option>
+                    <option value="">{i18t("settings.feedbackAllTypes")}</option>
                     <option value="BUG">Bug</option>
                     <option value="FEATURE_REQUEST">Feature Request</option>
                     <option value="IMPROVEMENT">Improvement</option>
@@ -819,7 +821,7 @@ function FeedbackTab() {
             ) : feedbackList.length === 0 ? (
                 <div className="card p-12 text-center">
                     <MessageSquare size={40} className="mx-auto text-n-muted mb-3" />
-                    <p className="text-n-muted text-sm">No feedback yet</p>
+                    <p className="text-n-muted text-sm">{i18t("settings.feedbackEmpty")}</p>
                 </div>
             ) : (
                 <div className="space-y-2">

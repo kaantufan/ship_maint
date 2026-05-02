@@ -46,7 +46,7 @@
 
     # HTML pages: try exact path, then fallback to landing.html
     handle {
-        try_files {path} /landing.html
+        try_files {path} {path}index.html /landing.html
         file_server
     }
 

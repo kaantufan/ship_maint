@@ -101,7 +101,7 @@ export default function DeviceManagement() {
                         <Monitor size={32} className="text-n-muted/40" />
                     </div>
                     <p className="text-base font-semibold text-n-text">{t('devices.noDevices')}</p>
-                    <p className="text-sm text-n-muted mt-1">Devices will appear here after you log in</p>
+                    <p className="text-sm text-n-muted mt-1">{t('devices.emptyHint')}</p>
                 </div>
             ) : (
                 <div className="space-y-3">

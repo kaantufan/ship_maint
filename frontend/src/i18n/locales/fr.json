@@ -512,7 +512,21 @@
     "deleteRank": "Supprimer le grade",
     "deleteRankConfirm": "Etes-vous sur de vouloir supprimer ce grade ?",
     "deleteMaintenanceType": "Supprimer le type de maintenance",
-    "deleteMaintenanceTypeConfirm": "Etes-vous sur de vouloir supprimer ce type de maintenance ?"
+    "deleteMaintenanceTypeConfirm": "Etes-vous sur de vouloir supprimer ce type de maintenance ?",
+    "terminologyTitle": "Terminologie",
+    "terminologySubtitle": "Personnalisez les concepts clés selon votre secteur",
+    "apiTitle": "API et intégrations",
+    "apiSubtitle": "Gérez les clés API et les abonnements webhook",
+    "brandingTitle": "Paramètres de marque",
+    "brandingSubtitle": "Personnalisez l'apparence de l'application",
+    "feedbackAllTypes": "Tous les types",
+    "feedbackEmpty": "Aucun retour pour le moment",
+    "resetBranding": "Réinitialiser les paramètres de marque",
+    "save": "Enregistrer",
+    "reset": "Réinitialiser",
+    "noApiKeysYet": "Aucune clé API",
+    "createApiKeyHint": "Créez une clé API pour ERP ou intégrations externes",
+    "newKey": "Nouvelle clé"
   },
   "errors": {
     "generic": "Une erreur inattendue s'est produite",
@@ -805,7 +819,8 @@
       "skip": "Skip Tour",
       "finish": "Finish",
       "next": "Next",
-      "back": "Back"
+      "back": "Back",
+      "nextProgress": "Suivant (Étape {step} sur {steps})"
     },
     "companyInfo": "Company Information",
     "teamSetup": "Team Setup",
@@ -949,7 +964,8 @@
     "sessionSecurityDesc": "Personnel accounts can have up to 3 active devices. Admin accounts can have up to 5. Removing a device will log it out immediately.",
     "os": "Operating System",
     "sessionSecurity": "Session Security",
-    "ip": "IP Address"
+    "ip": "IP Address",
+    "emptyHint": "Les appareils apparaîtront ici après votre connexion"
   },
   "pricing": {
     "popular": "Popular",
@@ -1442,5 +1458,9 @@
     "overdue": "En retard",
     "upcoming": "À venir",
     "noPlanned": "Aucune maintenance prévue à cette date"
+  },
+  "lastActions": {
+    "empty": "Aucune activité récente.",
+    "emptyHint": "Les activités de maintenance et d'ordres de travail apparaîtront ici."
   }
 }
