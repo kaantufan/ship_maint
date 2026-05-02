@@ -826,6 +826,29 @@ function requireSuperAdmin(req: Request, res: Response): boolean {
     return true;
 }
 
+
+// GET /admin/me — return the authenticated admin's current DB record (fresh role + isActive)
+router.get('/me', async (req: Request, res: Response) => {
+    try {
+        if (!req.adminUser) {
+            res.status(401).json({ success: false, error: { code: 'UNAUTHENTICATED', message: 'Not authenticated' } });
+            return;
+        }
+        const me = await prisma.adminUser.findUnique({
+            where: { id: req.adminUser.id },
+            select: { id: true, email: true, name: true, role: true, isActive: true, lastLoginAt: true, createdAt: true },
+        });
+        if (!me || !me.isActive) {
+            res.status(401).json({ success: false, error: { code: 'INACTIVE', message: 'Admin user inactive or missing' } });
+            return;
+        }
+        res.json({ success: true, data: me });
+    } catch (error) {
+        logger.error('Failed to fetch admin /me', { error });
+        res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to load profile' } });
+    }
+});
+
 // GET /admin/users — list all god users (any admin can see)
 router.get('/users', async (req: Request, res: Response) => {
     try {

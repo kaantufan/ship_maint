@@ -61,7 +61,11 @@ export const adminAuthAPI = {
     login: async (email: string, password: string) => {
         const { data } = await adminApi.post('/auth/admin/login', { email, password });
         return data;
-    }
+    },
+    me: async () => {
+        const { data } = await adminApi.get('/admin/me');
+        return data?.data ?? data;
+    },
 };
 
 // ============================================
