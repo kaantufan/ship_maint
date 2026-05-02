@@ -1,5 +1,12 @@
 import { Outlet, Link, useLocation, Navigate } from 'react-router-dom';
 import { useAdminStore } from '../../store/adminStore';
+import {
+    SquaresFour as DashboardIcon,
+    ChartLine as AnalyticsIcon,
+    Buildings as TenantsIcon,
+    UsersThree as GodUsersIcon,
+    SignOut as LogoutIcon,
+} from '@phosphor-icons/react';
 
 export default function AdminLayout() {
     const { isAdminAuthenticated, adminUser, adminLogout, impersonation } = useAdminStore();
@@ -10,9 +17,10 @@ export default function AdminLayout() {
     }
 
     const navItems = [
-        { to: '/admin', label: 'Dashboard', icon: '📊' },
-        { to: '/admin/analytics', label: 'Analytics', icon: '📈' },
-        { to: '/admin/tenants', label: 'Tenants', icon: '🏢' },
+        { to: '/admin', label: 'Dashboard', Icon: DashboardIcon },
+        { to: '/admin/analytics', label: 'Analytics', Icon: AnalyticsIcon },
+        { to: '/admin/tenants', label: 'Tenants', Icon: TenantsIcon },
+        { to: '/admin/users', label: 'God Users', Icon: GodUsersIcon },
     ];
 
     const isActive = (path: string) => {
@@ -20,52 +28,74 @@ export default function AdminLayout() {
         return location.pathname.startsWith(path);
     };
 
+    const initials = adminUser?.name
+        ? adminUser.name.split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase()
+        : '·';
+
     return (
-        <div className="min-h-screen bg-n-bg">
+        <div className="min-h-screen bg-[#06090F] text-zinc-100">
             {/* Top bar */}
-            <header className="bg-n-bg-deep border-b border-n-border">
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <header className="sticky top-0 z-40 bg-[#06090F]/85 backdrop-blur-xl border-b border-white/10">
+                <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8">
                     <div className="flex items-center justify-between h-14">
-                        <div className="flex items-center gap-6">
-                            <Link to="/admin" className="flex items-center gap-2">
-                                <div className="w-8 h-8 bg-n-accent rounded-lg flex items-center justify-center">
-                                    <svg className="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                        <div className="flex items-center gap-7">
+                            <Link to="/admin" className="flex items-center gap-2.5">
+                                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center shadow-[inset_0_-2px_4px_rgba(0,0,0,0.18)]">
+                                    <svg className="w-4 h-4 text-zinc-950" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.4} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
                                     </svg>
                                 </div>
-                                <span className="text-n-text font-semibold text-sm">Platform Admin</span>
+                                <div className="leading-tight">
+                                    <span className="block text-sm font-semibold text-zinc-100">Platform Admin</span>
+                                    <span className="block text-[10px] uppercase tracking-[0.16em] text-zinc-500">Neryth Operations</span>
+                                </div>
                             </Link>
 
-                            <nav className="flex gap-1">
-                                {navItems.map((item) => (
-                                    <Link
-                                        key={item.to}
-                                        to={item.to}
-                                        className={`px-3 py-1.5 rounded-lg text-sm transition-colors duration-200 ease-maritime ${
-                                            isActive(item.to)
-                                                ? 'bg-n-panel text-n-text'
-                                                : 'text-n-muted hover:text-n-text hover:bg-n-panel-alt'
-                                        }`}
-                                    >
-                                        <span className="mr-1.5">{item.icon}</span>
-                                        {item.label}
-                                    </Link>
-                                ))}
+                            <nav className="flex items-center gap-1">
+                                {navItems.map(({ to, label, Icon }) => {
+                                    const active = isActive(to);
+                                    return (
+                                        <Link
+                                            key={to}
+                                            to={to}
+                                            className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm transition-colors duration-200 ${
+                                                active
+                                                    ? 'bg-amber-500/15 text-amber-100 border border-amber-500/30'
+                                                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/5 border border-transparent'
+                                            }`}
+                                        >
+                                            <Icon size={14} weight={active ? 'fill' : 'regular'} />
+                                            {label}
+                                        </Link>
+                                    );
+                                })}
                             </nav>
                         </div>
 
                         <div className="flex items-center gap-4">
                             {impersonation.isImpersonating && (
-                                <div className="px-3 py-1 bg-n-warn/20 border border-n-warn/30 rounded-lg text-n-warn text-xs">
+                                <div className="flex items-center gap-2 px-3 py-1 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" />
                                     Impersonating: {impersonation.impersonatedCompanyName}
                                 </div>
                             )}
-                            <span className="text-sm text-n-muted">{adminUser?.name}</span>
+
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-7 h-7 rounded-full bg-gradient-to-br from-amber-500/40 to-amber-500/10 border border-amber-500/30 flex items-center justify-center text-[10px] font-semibold text-amber-200">
+                                    {initials}
+                                </div>
+                                <div className="leading-tight hidden sm:block">
+                                    <p className="text-xs text-zinc-100 font-medium">{adminUser?.name}</p>
+                                    <p className="text-[10px] uppercase tracking-wider text-zinc-500">{adminUser?.role.replace('_', ' ')}</p>
+                                </div>
+                            </div>
+
                             <button
                                 onClick={adminLogout}
-                                className="text-sm text-n-muted hover:text-n-text transition-colors duration-200 ease-maritime"
+                                className="p-2 text-zinc-500 hover:text-zinc-100 rounded-md hover:bg-white/5"
+                                title="Çıkış"
                             >
-                                Logout
+                                <LogoutIcon size={16} />
                             </button>
                         </div>
                     </div>
@@ -73,7 +103,7 @@ export default function AdminLayout() {
             </header>
 
             {/* Content */}
-            <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+            <main className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
                 <Outlet />
             </main>
         </div>
