@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  
+<defs>
+  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FBFDFD"></stop>
+    <stop offset=".55" stop-color="#F0F7F7"></stop>
+    <stop offset="1" stop-color="#E0F2F1"></stop>
+  </linearGradient>
+  <linearGradient id="tg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#0D7377"></stop>
+    <stop offset="1" stop-color="#14B8A6"></stop>
+  </linearGradient>
+  <linearGradient id="tg2" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#14B8A6"></stop>
+    <stop offset="1" stop-color="#0D7377"></stop>
+  </linearGradient>
+  <linearGradient id="mintG" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#5EEAD4"></stop>
+    <stop offset="1" stop-color="#14B8A6"></stop>
+  </linearGradient>
+  <radialGradient id="sun" cx=".7" cy=".2" r=".5">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".9"></stop>
+    <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"></stop>
+  </radialGradient>
+  <radialGradient id="floor" cx=".5" cy=".5" r=".7">
+    <stop offset="0" stop-color="#CCFBF1" stop-opacity=".7"></stop>
+    <stop offset="1" stop-color="#CCFBF1" stop-opacity="0"></stop>
+  </radialGradient>
+  <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+    <path d="M40 0 H0 V40" fill="none" stroke="#E2EDED" stroke-width=".7"></path>
+  </pattern>
+</defs>
+  <rect width="1600" height="1000" fill="url(#sky)"></rect>
+  <rect width="1600" height="1000" fill="url(#sun)"></rect>
+  
+  
+  <rect x="0" y="660" width="1600" height="340" fill="#F0F7F7"></rect>
+  <rect x="0" y="660" width="1600" height="340" fill="url(#grid)" opacity=".5"></rect>
+  
+  <g>
+    <rect x="0" y="120" width="1600" height="540" fill="#FFFFFF" opacity=".5"></rect>
+    <g stroke="#E2EDED" stroke-width="1" fill="none">
+      <line x1="200" y1="120" x2="200" y2="660"></line>
+      <line x1="400" y1="120" x2="400" y2="660"></line>
+      <line x1="600" y1="120" x2="600" y2="660"></line>
+      <line x1="800" y1="120" x2="800" y2="660"></line>
+      <line x1="1000" y1="120" x2="1000" y2="660"></line>
+      <line x1="1200" y1="120" x2="1200" y2="660"></line>
+      <line x1="1400" y1="120" x2="1400" y2="660"></line>
+      <line x1="0" y1="380" x2="1600" y2="380"></line>
+    </g>
+  </g>
+  
+  <g>
+    <rect x="0" y="640" width="1600" height="60" fill="#FFFFFF" stroke="#E2EDED"></rect>
+    <rect x="0" y="640" width="1600" height="6" fill="#0D7377"></rect>
+    <g fill="#0A1F24" opacity=".15">
+      <circle cx="80" cy="700" r="20"></circle>
+      <circle cx="240" cy="700" r="20"></circle>
+      <circle cx="400" cy="700" r="20"></circle>
+      <circle cx="560" cy="700" r="20"></circle>
+      <circle cx="720" cy="700" r="20"></circle>
+      <circle cx="880" cy="700" r="20"></circle>
+      <circle cx="1040" cy="700" r="20"></circle>
+      <circle cx="1200" cy="700" r="20"></circle>
+      <circle cx="1360" cy="700" r="20"></circle>
+      <circle cx="1520" cy="700" r="20"></circle>
+    </g>
+  </g>
+  
+  <g>
+    <rect x="160" y="580" width="60" height="60" fill="#14B8A6" rx="3"></rect>
+    <rect x="380" y="580" width="60" height="60" fill="#5EEAD4" rx="3"></rect>
+    <rect x="600" y="580" width="60" height="60" fill="#0D7377" rx="3"></rect>
+    <rect x="820" y="580" width="60" height="60" fill="#FFFFFF" stroke="#E2EDED" rx="3"></rect>
+    <rect x="1040" y="580" width="60" height="60" fill="#14B8A6" rx="3"></rect>
+    <rect x="1260" y="580" width="60" height="60" fill="#5EEAD4" rx="3"></rect>
+  </g>
+  
+  <g transform="translate(200 580)">
+    <rect x="-30" y="-10" width="60" height="20" fill="#3A5963"></rect>
+    <rect x="-8" y="-180" width="16" height="170" fill="#0D7377" rx="4"></rect>
+    <rect x="0" y="-200" width="120" height="14" fill="#0D7377" transform="rotate(-25 0 -190)" rx="4"></rect>
+    <circle cx="0" cy="-180" r="10" fill="#14B8A6"></circle>
+    <circle cx="0" cy="-180" r="4" fill="#FFF"></circle>
+  </g>
+  
+  <g transform="translate(640 580)">
+    <rect x="-30" y="-10" width="60" height="20" fill="#3A5963"></rect>
+    <rect x="-8" y="-220" width="16" height="210" fill="#0D7377" rx="4"></rect>
+    <rect x="0" y="-240" width="140" height="14" fill="#0D7377" transform="rotate(-15 0 -230)" rx="4"></rect>
+    <circle cx="0" cy="-220" r="10" fill="#14B8A6"></circle>
+    <circle cx="120" cy="-238" r="8" fill="#5EEAD4"></circle>
+  </g>
+  
+  <g transform="translate(1080 580)">
+    <rect x="-30" y="-10" width="60" height="20" fill="#3A5963"></rect>
+    <rect x="-8" y="-160" width="16" height="150" fill="#0D7377" rx="4"></rect>
+    <rect x="0" y="-180" width="100" height="14" fill="#0D7377" transform="rotate(-30 0 -170)" rx="4"></rect>
+    <circle cx="0" cy="-160" r="10" fill="#14B8A6"></circle>
+  </g>
+  
+  <g>
+    <rect x="200" y="120" width="120" height="14" fill="#5EEAD4" opacity=".7" rx="3"></rect>
+    <rect x="500" y="120" width="120" height="14" fill="#5EEAD4" opacity=".7" rx="3"></rect>
+    <rect x="800" y="120" width="120" height="14" fill="#5EEAD4" opacity=".7" rx="3"></rect>
+    <rect x="1100" y="120" width="120" height="14" fill="#5EEAD4" opacity=".7" rx="3"></rect>
+  </g>
+  
+  <g transform="translate(80 200)">
+    <rect x="0" y="0" width="280" height="80" rx="14" fill="#FFFFFF" stroke="#E2EDED"></rect>
+    <text x="20" y="24" font-family="JetBrains Mono, monospace" font-size="10" fill="#0D7377" letter-spacing="1">LINE 03 · OEE</text>
+    <text x="20" y="58" font-family="Space Grotesk, sans-serif" font-size="32" fill="#0A1F24" font-weight="600">94.2<tspan font-size="16" fill="#0D7377">%</tspan></text>
+    <circle cx="240" cy="40" r="6" fill="#14B8A6"></circle>
+    <circle cx="240" cy="40" r="14" fill="#14B8A6" opacity=".2"></circle>
+  </g>
+
+</svg>

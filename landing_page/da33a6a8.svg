@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  
+<defs>
+  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FBFDFD"></stop>
+    <stop offset=".55" stop-color="#F0F7F7"></stop>
+    <stop offset="1" stop-color="#E0F2F1"></stop>
+  </linearGradient>
+  <linearGradient id="tg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#0D7377"></stop>
+    <stop offset="1" stop-color="#14B8A6"></stop>
+  </linearGradient>
+  <linearGradient id="tg2" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#14B8A6"></stop>
+    <stop offset="1" stop-color="#0D7377"></stop>
+  </linearGradient>
+  <linearGradient id="mintG" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#5EEAD4"></stop>
+    <stop offset="1" stop-color="#14B8A6"></stop>
+  </linearGradient>
+  <radialGradient id="sun" cx=".7" cy=".2" r=".5">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".9"></stop>
+    <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"></stop>
+  </radialGradient>
+  <radialGradient id="floor" cx=".5" cy=".5" r=".7">
+    <stop offset="0" stop-color="#CCFBF1" stop-opacity=".7"></stop>
+    <stop offset="1" stop-color="#CCFBF1" stop-opacity="0"></stop>
+  </radialGradient>
+  <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+    <path d="M40 0 H0 V40" fill="none" stroke="#E2EDED" stroke-width=".7"></path>
+  </pattern>
+</defs>
+  <rect width="1600" height="1000" fill="url(#sky)"></rect>
+  <rect width="1600" height="1000" fill="url(#sun)"></rect>
+  
+  
+  <rect x="0" y="700" width="1600" height="300" fill="#F0F7F7"></rect>
+  <rect x="0" y="700" width="1600" height="300" fill="url(#grid)" opacity=".5"></rect>
+  
+  <rect x="0" y="0" width="1600" height="700" fill="#FFFFFF"></rect>
+  
+  <g transform="translate(120 200)">
+    <rect x="0" y="0" width="280" height="180" fill="#F0F7F7" stroke="#E2EDED" rx="6"></rect>
+    <g fill="#0D7377" opacity=".7">
+      
+      <rect x="30" y="30" width="60" height="8" rx="2"></rect>
+      <circle cx="30" cy="34" r="10" fill="none" stroke="#0D7377" stroke-width="3"></circle>
+      
+      <rect x="120" y="30" width="50" height="14" fill="#3A5963"></rect>
+      <rect x="100" y="44" width="6" height="60" fill="#0D7377"></rect>
+      
+      <rect x="200" y="30" width="6" height="60" fill="#14B8A6"></rect>
+      <rect x="195" y="20" width="16" height="14" fill="#0D7377" rx="2"></rect>
+      
+      <rect x="40" y="120" width="80" height="8" rx="2" fill="#3A5963"></rect>
+      <circle cx="40" cy="124" r="12" fill="none" stroke="#3A5963" stroke-width="3"></circle>
+      <circle cx="120" cy="124" r="12" fill="none" stroke="#3A5963" stroke-width="3"></circle>
+      
+      <path d="M180 110 L210 130 L240 110 L240 140 L210 160 L180 140 Z" fill="none" stroke="#0D7377" stroke-width="2.5"></path>
+    </g>
+  </g>
+  
+  <g transform="translate(620 540)">
+    
+    <rect x="-20" y="160" width="60" height="20" fill="#3A5963"></rect>
+    <rect x="500" y="160" width="60" height="20" fill="#3A5963"></rect>
+    <rect x="0" y="60" width="20" height="100" fill="#0D7377"></rect>
+    <rect x="520" y="60" width="20" height="100" fill="#0D7377"></rect>
+    <rect x="-10" y="50" width="60" height="20" fill="#3A5963"></rect>
+    <rect x="490" y="50" width="60" height="20" fill="#3A5963"></rect>
+    
+    <g transform="translate(40 -40)">
+      
+      <path d="M0 80 Q20 20 80 10 L160 10 Q190 -30 280 -30 L380 -30 Q420 0 460 10 L500 80 Q500 110 480 110 L420 110 Q420 80 390 80 Q360 80 360 110 L140 110 Q140 80 110 80 Q80 80 80 110 L20 110 Q0 110 0 80 Z" fill="#14B8A6"></path>
+      
+      <path d="M0 80 Q20 20 80 10 L160 10 Q190 -30 280 -30 L380 -30 Q420 0 460 10" fill="none" stroke="#FFF" stroke-width="2" opacity=".5"></path>
+      
+      <path d="M170 0 L260 -20 L370 -20 L420 0 L420 30 L170 30 Z" fill="#0D7377" opacity=".7"></path>
+      <path d="M170 0 L260 -20 L290 -20 L290 30 L170 30 Z" fill="#FFF" opacity=".15"></path>
+      <line x1="290" y1="-15" x2="290" y2="30" stroke="#F0F7F7" stroke-width="2"></line>
+      
+      <line x1="280" y1="40" x2="280" y2="100" stroke="#0D7377" stroke-width="1.5" opacity=".5"></line>
+      
+      <rect x="220" y="50" width="28" height="4" rx="2" fill="#0D7377"></rect>
+      <rect x="320" y="50" width="28" height="4" rx="2" fill="#0D7377"></rect>
+      
+      <circle cx="110" cy="110" r="32" fill="#0A1F24"></circle>
+      <circle cx="110" cy="110" r="20" fill="#3A5963"></circle>
+      <circle cx="110" cy="110" r="6" fill="#E2EDED"></circle>
+      <circle cx="390" cy="110" r="32" fill="#0A1F24"></circle>
+      <circle cx="390" cy="110" r="20" fill="#3A5963"></circle>
+      <circle cx="390" cy="110" r="6" fill="#E2EDED"></circle>
+    </g>
+  </g>
+  
+  <g transform="translate(480 760)" fill="#0D7377">
+    <circle cx="0" cy="-30" r="9"></circle>
+    <rect x="-8" y="-20" width="16" height="28" rx="3"></rect>
+    <rect x="-12" y="0" width="6" height="22" rx="2"></rect>
+    <rect x="6" y="0" width="6" height="22" rx="2"></rect>
+    <rect x="-22" y="-12" width="18" height="22" rx="3" fill="#FFF" stroke="#0D7377"></rect>
+    <rect x="-20" y="-10" width="14" height="2" fill="#14B8A6"></rect>
+    <rect x="-20" y="-6" width="14" height="2" fill="#14B8A6" opacity=".5"></rect>
+  </g>
+  
+  <g transform="translate(1300 660)">
+    <rect x="0" y="0" width="160" height="90" fill="#0D7377" rx="4"></rect>
+    <rect x="0" y="0" width="160" height="22" fill="#0A1F24" rx="4"></rect>
+    <rect x="60" y="-10" width="40" height="14" fill="#0D7377" rx="2"></rect>
+    <line x1="0" y1="40" x2="160" y2="40" stroke="#0A1F24" stroke-width="2"></line>
+    <circle cx="40" cy="60" r="3" fill="#14B8A6"></circle>
+  </g>
+  
+  <g transform="translate(1100 200)">
+    <rect x="0" y="0" width="280" height="80" rx="14" fill="#FFFFFF" stroke="#E2EDED"></rect>
+    <text x="20" y="24" font-family="JetBrains Mono, monospace" font-size="10" fill="#0D7377" letter-spacing="1">SERVICE · 24K MILE</text>
+    <text x="20" y="58" font-family="Space Grotesk, sans-serif" font-size="22" fill="#0A1F24" font-weight="600">Brake pads · OK</text>
+    <circle cx="244" cy="40" r="6" fill="#14B8A6"></circle>
+    <circle cx="244" cy="40" r="14" fill="#14B8A6" opacity=".2"></circle>
+  </g>
+
+</svg>

@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  
+<defs>
+  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FBFDFD"></stop>
+    <stop offset=".55" stop-color="#F0F7F7"></stop>
+    <stop offset="1" stop-color="#E0F2F1"></stop>
+  </linearGradient>
+  <linearGradient id="tg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#0D7377"></stop>
+    <stop offset="1" stop-color="#14B8A6"></stop>
+  </linearGradient>
+  <linearGradient id="tg2" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#14B8A6"></stop>
+    <stop offset="1" stop-color="#0D7377"></stop>
+  </linearGradient>
+  <linearGradient id="mintG" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#5EEAD4"></stop>
+    <stop offset="1" stop-color="#14B8A6"></stop>
+  </linearGradient>
+  <radialGradient id="sun" cx=".7" cy=".2" r=".5">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".9"></stop>
+    <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"></stop>
+  </radialGradient>
+  <radialGradient id="floor" cx=".5" cy=".5" r=".7">
+    <stop offset="0" stop-color="#CCFBF1" stop-opacity=".7"></stop>
+    <stop offset="1" stop-color="#CCFBF1" stop-opacity="0"></stop>
+  </radialGradient>
+  <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+    <path d="M40 0 H0 V40" fill="none" stroke="#E2EDED" stroke-width=".7"></path>
+  </pattern>
+</defs>
+  <rect width="1600" height="1000" fill="url(#sky)"></rect>
+  <rect width="1600" height="1000" fill="url(#sun)"></rect>
+  
+  
+  <rect x="0" y="720" width="1600" height="280" fill="#F0F7F7"></rect>
+  <rect x="0" y="720" width="1600" height="280" fill="url(#grid)" opacity=".5"></rect>
+  
+  <path d="M0 720 Q300 660 600 700 T1200 690 T1600 720 L1600 720 Z" fill="#CCFBF1" opacity=".4"></path>
+  
+  <g>
+    
+    <path d="M260 720 Q200 600 220 480 Q220 440 280 420 Q340 400 400 420 Q460 440 460 480 Q480 600 420 720 Z" fill="#FFFFFF" stroke="#E2EDED" stroke-width="1.5"></path>
+    <ellipse cx="340" cy="420" rx="120" ry="22" fill="#F0F7F7" stroke="#E2EDED"></ellipse>
+    
+    <g opacity=".7">
+      <ellipse cx="340" cy="380" rx="100" ry="36" fill="#CCFBF1"></ellipse>
+      <ellipse cx="320" cy="340" rx="80" ry="30" fill="#CCFBF1" opacity=".7"></ellipse>
+      <ellipse cx="360" cy="300" rx="60" ry="22" fill="#CCFBF1" opacity=".5"></ellipse>
+      <ellipse cx="320" cy="270" rx="40" ry="16" fill="#CCFBF1" opacity=".4"></ellipse>
+    </g>
+    
+    <path d="M620 720 Q560 600 580 480 Q580 440 640 420 Q700 400 760 420 Q820 440 820 480 Q840 600 780 720 Z" fill="#FFFFFF" stroke="#E2EDED" stroke-width="1.5"></path>
+    <ellipse cx="700" cy="420" rx="120" ry="22" fill="#F0F7F7" stroke="#E2EDED"></ellipse>
+    <g opacity=".7">
+      <ellipse cx="700" cy="380" rx="100" ry="36" fill="#CCFBF1"></ellipse>
+      <ellipse cx="680" cy="340" rx="80" ry="30" fill="#CCFBF1" opacity=".7"></ellipse>
+      <ellipse cx="720" cy="300" rx="60" ry="22" fill="#CCFBF1" opacity=".5"></ellipse>
+    </g>
+  </g>
+  
+  <g stroke="#0D7377" stroke-width="6" fill="none">
+    <path d="M460 540 L580 540"></path>
+    <circle cx="520" cy="540" r="12" fill="#FFF" stroke="#0D7377"></circle>
+  </g>
+  
+  <g transform="translate(960 560)">
+    <g>
+      <rect x="0" y="0" width="180" height="100" fill="#0D7377" transform="skewX(-12)"></rect>
+      <g stroke="#14B8A6" stroke-width="1" opacity=".6">
+        <line x1="40" y1="0" x2="40" y2="100"></line>
+        <line x1="80" y1="0" x2="80" y2="100"></line>
+        <line x1="120" y1="0" x2="120" y2="100"></line>
+        <line x1="160" y1="0" x2="160" y2="100"></line>
+        <line x1="0" y1="33" x2="180" y2="33"></line>
+        <line x1="0" y1="66" x2="180" y2="66"></line>
+      </g>
+      <rect x="0" y="0" width="180" height="100" fill="url(#mintG)" opacity=".25" transform="skewX(-12)"></rect>
+    </g>
+    <rect x="80" y="100" width="6" height="40" fill="#3A5963"></rect>
+    <rect x="120" y="100" width="6" height="40" fill="#3A5963"></rect>
+  </g>
+  <g transform="translate(1200 540)">
+    <rect x="0" y="0" width="180" height="100" fill="#0D7377" transform="skewX(-12)"></rect>
+    <g stroke="#14B8A6" stroke-width="1" opacity=".6">
+      <line x1="40" y1="0" x2="40" y2="100"></line>
+      <line x1="80" y1="0" x2="80" y2="100"></line>
+      <line x1="120" y1="0" x2="120" y2="100"></line>
+      <line x1="160" y1="0" x2="160" y2="100"></line>
+      <line x1="0" y1="33" x2="180" y2="33"></line>
+      <line x1="0" y1="66" x2="180" y2="66"></line>
+    </g>
+    <rect x="0" y="0" width="180" height="100" fill="url(#mintG)" opacity=".25" transform="skewX(-12)"></rect>
+    <rect x="80" y="100" width="6" height="40" fill="#3A5963"></rect>
+    <rect x="120" y="100" width="6" height="40" fill="#3A5963"></rect>
+  </g>
+  
+  <g stroke="#3A5963" stroke-width="2" fill="none" opacity=".5">
+    <path d="M1450 720 L1430 540 L1470 540 L1450 720"></path>
+    <line x1="1410" y1="600" x2="1490" y2="600"></line>
+    <line x1="1400" y1="640" x2="1500" y2="640"></line>
+    <line x1="1395" y1="680" x2="1505" y2="680"></line>
+  </g>
+  
+  <g transform="translate(80 180)">
+    <rect x="0" y="0" width="280" height="80" rx="14" fill="#FFFFFF" stroke="#E2EDED"></rect>
+    <text x="20" y="24" font-family="JetBrains Mono, monospace" font-size="10" fill="#0D7377" letter-spacing="1">UNIT 02 · OUTPUT</text>
+    <text x="20" y="58" font-family="Space Grotesk, sans-serif" font-size="32" fill="#0A1F24" font-weight="600">847<tspan font-size="16" fill="#0D7377"> MW</tspan></text>
+    <circle cx="240" cy="40" r="6" fill="#14B8A6"></circle>
+    <circle cx="240" cy="40" r="14" fill="#14B8A6" opacity=".2"></circle>
+  </g>
+
+</svg>
