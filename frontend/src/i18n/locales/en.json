@@ -165,7 +165,8 @@
     "pricing": "Pricing",
     "checklists": "Checklists",
     "sla": "SLA",
-    "admin": "Admin"
+    "admin": "Admin",
+    "insights": "Insights"
   },
   "auth": {
     "login": "Login",
@@ -1308,5 +1309,18 @@
   "reports": {
     "title": "Reports",
     "allFacilities": "All Facilities"
+  },
+  "welcome": {
+    "greeting": "Hello, {{name}}!",
+    "defaultName": "there",
+    "subtitle": "What would you like to do today?",
+    "goToDashboard": "Go to Dashboard",
+    "dontShowAgain": "Don't show again",
+    "actions": {
+      "reviewTasks": "Review Assigned Tasks",
+      "activeTeam": "See Active Team",
+      "notifications": "Check Notifications",
+      "myFacilities": "My Facilities"
+    }
   }
 }

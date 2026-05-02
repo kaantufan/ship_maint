@@ -8,6 +8,7 @@ import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ClipboardText, Users, Bell, Buildings } from '@phosphor-icons/react';
 import { useAuthStore } from '../store/authStore';
+import { useTranslation } from 'react-i18next';
 
 interface QuickAction {
     icon: React.ElementType;
@@ -18,6 +19,7 @@ interface QuickAction {
 export default function PersonalAssistant() {
     const navigate = useNavigate();
     const user = useAuthStore((s) => s.user);
+    const { t } = useTranslation();
     const [visible, setVisible] = useState(false);
     const [dontShowAgain, setDontShowAgain] = useState(false);
 
@@ -44,22 +46,22 @@ export default function PersonalAssistant() {
     const quickActions: QuickAction[] = [
         {
             icon: ClipboardText,
-            label: 'Review Assigned Tasks',
+            label: t('welcome.actions.reviewTasks'),
             action: () => handleClose('/work-orders'),
         },
         {
             icon: Users,
-            label: 'See Active Team',
+            label: t('welcome.actions.activeTeam'),
             action: () => handleClose('/personnel'),
         },
         {
             icon: Bell,
-            label: 'Check Notifications',
+            label: t('welcome.actions.notifications'),
             action: () => handleClose('/notifications'),
         },
         {
             icon: Buildings,
-            label: 'My Facilities',
+            label: t('welcome.actions.myFacilities'),
             action: () => handleClose('/my-facilities'),
         },
     ];
@@ -84,10 +86,10 @@ export default function PersonalAssistant() {
                         {/* Greeting */}
                         <div className="text-center mb-6">
                             <h1 className="text-2xl font-bold text-n-text">
-                                Hello, {user?.name ?? 'there'}! 👋
+                                {t('welcome.greeting', { name: user?.name ?? t('welcome.defaultName') })} 👋
                             </h1>
                             <p className="text-n-text-sub mt-1">
-                                What would you like to do today?
+                                {t('welcome.subtitle')}
                             </p>
                         </div>
 
@@ -117,7 +119,7 @@ export default function PersonalAssistant() {
                             onClick={() => handleClose('/')}
                             className="btn-accent w-full py-2.5 rounded-lg font-medium"
                         >
-                            Go to Dashboard
+                            {t('welcome.goToDashboard')}
                         </button>
 
                         {/* Don't show again */}
@@ -128,7 +130,7 @@ export default function PersonalAssistant() {
                                 onChange={(e) => setDontShowAgain(e.target.checked)}
                                 className="rounded border-n-border"
                             />
-                            <span className="text-xs text-n-muted">Don't show again</span>
+                            <span className="text-xs text-n-muted">{t('welcome.dontShowAgain')}</span>
                         </label>
                     </motion.div>
                 </motion.div>

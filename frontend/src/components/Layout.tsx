@@ -80,7 +80,7 @@ export default function Layout() {
     const referenceNav: NavItemType[] = [
         { name: t.manuals, href: '/manuals', icon: BookOpen },
         { name: t.certificates, href: '/certificates', icon: FileText },
-        { name: 'Surveys', href: '/surveys', icon: ClipboardCheck },
+        { name: i18t('nav.surveys') || 'Surveys', href: '/surveys', icon: ClipboardCheck },
         { name: i18t('compliance.title') || 'Compliance', href: '/compliance', icon: FileText },
     ];
     /* Insights — B-06 */
@@ -336,14 +336,14 @@ export default function Layout() {
                     {operationsNav.map(item => <NavItem key={item.href} item={item} />)}
 
                     {/* Assets */}
-                    <SectionLabel label="Assets" />
+                    <SectionLabel label={i18t('nav.assets')} />
                     {assetsNav.map(item => <NavItem key={item.href} item={item} />)}
 
                     {/* Reference */}
-                    <SectionLabel label="Reference" />
+                    <SectionLabel label={i18t('nav.reference')} />
                     {referenceNav.map(item => <NavItem key={item.href} item={item} />)}
 
-                    <SectionLabel label="Insights" />
+                    <SectionLabel label={i18t('nav.insights')} />
                     {insightsNav.map(item => <NavItem key={item.href} item={item} />)}
 
                     {/* Management — Personnel (visible to managers) + Settings (admin only) */}

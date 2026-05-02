@@ -165,7 +165,8 @@
     "pricing": "Fiyatlandırma",
     "checklists": "Kontrol Listeleri",
     "sla": "SLA",
-    "admin": "Yönetici"
+    "admin": "Yönetici",
+    "insights": "Analizler"
   },
   "auth": {
     "login": "Giriş Yap",
@@ -1308,5 +1309,18 @@
   "reports": {
     "title": "Raporlar",
     "allFacilities": "Tüm Tesisler"
+  },
+  "welcome": {
+    "greeting": "Merhaba, {{name}}!",
+    "defaultName": "kullanıcı",
+    "subtitle": "Bugün ne yapmak istersiniz?",
+    "goToDashboard": "Panele Git",
+    "dontShowAgain": "Tekrar gösterme",
+    "actions": {
+      "reviewTasks": "Görevlerimi İncele",
+      "activeTeam": "Aktif Ekibi Gör",
+      "notifications": "Bildirimleri Kontrol Et",
+      "myFacilities": "Tesislerim"
+    }
   }
 }
