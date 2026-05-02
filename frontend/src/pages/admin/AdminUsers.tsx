@@ -6,8 +6,7 @@ import {
     UserPlus,
     Shield,
     ShieldCheck,
-    LifePreserver,
-    Pencil,
+    Headset,
     Key,
     UserMinus,
     X as Close,
@@ -46,7 +45,7 @@ const ROLE_META: Record<AdminRole, { label: string; tone: string; icon: typeof S
     PLATFORM_SUPPORT: {
         label: 'Platform Support',
         tone: 'bg-zinc-500/15 text-zinc-300 border-zinc-500/30',
-        icon: LifePreserver,
+        icon: Headset,
         description: 'Salt-okunur destek erişimi.',
     },
 };

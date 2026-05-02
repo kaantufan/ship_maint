@@ -104,6 +104,18 @@ export const analyticsAPI = {
         return data?.data ?? data;
     },
 
+
+    // AI usage breakdown
+    getAiUsage: async (period: '7d' | '30d' | '90d' = '30d') => {
+        const { data } = await adminApi.get('/admin/analytics/ai-usage', { params: { period } });
+        return data?.data ?? data;
+    },
+
+    // System health snapshot
+    getSystemHealth: async () => {
+        const { data } = await adminApi.get('/admin/analytics/system-health');
+        return data?.data ?? data;
+    },
     // Company users
     getCompanyUsers: async (companyId: string) => {
         const { data } = await adminApi.get(`/admin/analytics/companies/${companyId}/users`);

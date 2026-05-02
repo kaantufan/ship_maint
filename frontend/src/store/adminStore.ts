@@ -5,7 +5,7 @@ interface AdminUser {
     id: string;
     email: string;
     name: string;
-    role: 'PLATFORM_ADMIN' | 'PLATFORM_SUPPORT';
+    role: 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'PLATFORM_SUPPORT';
 }
 
 interface ImpersonationState {

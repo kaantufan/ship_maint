@@ -404,4 +404,169 @@ router.get('/companies/:id/users',
     }
 );
 
+
+// ============================================
+// AI USAGE ANALYTICS — token + cost breakdown
+// ============================================
+router.get('/ai-usage', async (req: Request, res: Response) => {
+    try {
+        const period = (req.query.period as string) || '30d';
+        const days = period === '7d' ? 7 : period === '90d' ? 90 : 30;
+        const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+
+        const [byModel, byChatbot, dailyTrend, totals] = await Promise.all([
+            prisma.$queryRawUnsafe<Array<{ model: string; provider: string; calls: number; total_tokens: number; cost_usd: number }>>(`
+                SELECT model, provider,
+                       COUNT(*)::int AS calls,
+                       COALESCE(SUM("totalTokens"), 0)::int AS total_tokens,
+                       COALESCE(SUM("costUsd"), 0)::float AS cost_usd
+                FROM ai_cost_logs
+                WHERE "createdAt" >= $1
+                GROUP BY model, provider
+                ORDER BY cost_usd DESC
+                LIMIT 20
+            `, since),
+            prisma.$queryRawUnsafe<Array<{ chatbot_type: string | null; calls: number; cost_usd: number }>>(`
+                SELECT "chatbotType" AS chatbot_type,
+                       COUNT(*)::int AS calls,
+                       COALESCE(SUM("costUsd"), 0)::float AS cost_usd
+                FROM ai_cost_logs
+                WHERE "createdAt" >= $1
+                GROUP BY "chatbotType"
+                ORDER BY calls DESC
+            `, since),
+            prisma.$queryRawUnsafe<Array<{ day: Date; tokens: number; cost: number }>>(`
+                SELECT DATE_TRUNC('day', "createdAt") AS day,
+                       COALESCE(SUM("totalTokens"), 0)::int AS tokens,
+                       COALESCE(SUM("costUsd"), 0)::float AS cost
+                FROM ai_cost_logs
+                WHERE "createdAt" >= $1
+                GROUP BY day
+                ORDER BY day ASC
+            `, since),
+            prisma.$queryRawUnsafe<Array<{ calls: number; tokens: number; cost: number; success_rate: number; avg_ms: number | null }>>(`
+                SELECT COUNT(*)::int AS calls,
+                       COALESCE(SUM("totalTokens"), 0)::int AS tokens,
+                       COALESCE(SUM("costUsd"), 0)::float AS cost,
+                       COALESCE(AVG(CASE WHEN success THEN 1 ELSE 0 END) * 100, 0)::float AS success_rate,
+                       AVG("durationMs")::float AS avg_ms
+                FROM ai_cost_logs
+                WHERE "createdAt" >= $1
+            `, since),
+        ]);
+
+        // Densify daily trend so the chart has every date in range
+        const trendMap = new Map<string, { tokens: number; cost: number }>();
+        dailyTrend.forEach((row) => {
+            trendMap.set(new Date(row.day).toISOString().slice(0, 10), { tokens: Number(row.tokens), cost: Number(row.cost) });
+        });
+        const denseTrend: Array<{ date: string; tokens: number; cost: number }> = [];
+        for (let i = days - 1; i >= 0; i--) {
+            const d = new Date(Date.now() - i * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+            const row = trendMap.get(d);
+            denseTrend.push({ date: d, tokens: row?.tokens ?? 0, cost: row?.cost ?? 0 });
+        }
+
+        const t = totals[0] || { calls: 0, tokens: 0, cost: 0, success_rate: 0, avg_ms: null };
+        res.json({
+            success: true,
+            data: {
+                period,
+                totals: {
+                    calls: Number(t.calls),
+                    tokens: Number(t.tokens),
+                    cost: Number(t.cost),
+                    successRate: Number(t.success_rate),
+                    avgDurationMs: t.avg_ms ? Number(t.avg_ms) : null,
+                },
+                byModel: byModel.map((m) => ({
+                    model: m.model,
+                    provider: m.provider,
+                    calls: Number(m.calls),
+                    totalTokens: Number(m.total_tokens),
+                    costUsd: Number(m.cost_usd),
+                })),
+                byChatbot: byChatbot.map((c) => ({
+                    chatbot: c.chatbot_type || 'unknown',
+                    calls: Number(c.calls),
+                    costUsd: Number(c.cost_usd),
+                })),
+                dailyTrend: denseTrend,
+            },
+        });
+    } catch (error) {
+        logger.error('Failed to load AI usage analytics', { error });
+        res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to load AI usage' } });
+    }
+});
+
+// ============================================
+// SYSTEM HEALTH — uptime, db latency, table sizes, container status
+// ============================================
+router.get('/system-health', async (req: Request, res: Response) => {
+    try {
+        // DB roundtrip latency
+        const tStart = Date.now();
+        await prisma.$queryRawUnsafe<Array<{ ok: number }>>(`SELECT 1 AS ok`);
+        const dbLatencyMs = Date.now() - tStart;
+
+        // Process metrics
+        const memUsage = process.memoryUsage();
+        const uptimeSec = process.uptime();
+
+        // Row counts (sampling — fast on small tables, fine for god dash)
+        const [counts] = await prisma.$queryRawUnsafe<Array<{ companies: number; users: number; work_orders: number; embeddings: number; ai_logs_24h: number }>>(`
+            SELECT
+                (SELECT COUNT(*)::int FROM companies) AS companies,
+                (SELECT COUNT(*)::int FROM users WHERE "deletedAt" IS NULL) AS users,
+                (SELECT COUNT(*)::int FROM work_orders) AS work_orders,
+                (SELECT COUNT(*)::int FROM document_embeddings) AS embeddings,
+                (SELECT COUNT(*)::int FROM ai_cost_logs WHERE "createdAt" >= NOW() - INTERVAL '24 hours') AS ai_logs_24h
+        `);
+
+        // Recent failed login attempts (security health)
+        const [security] = await prisma.$queryRawUnsafe<Array<{ failed_24h: number; locked_now: number }>>(`
+            SELECT
+                (SELECT COUNT(*)::int FROM login_attempts WHERE success = false AND "createdAt" >= NOW() - INTERVAL '24 hours') AS failed_24h,
+                (SELECT COUNT(DISTINCT email)::int FROM login_attempts WHERE success = false AND "createdAt" >= NOW() - INTERVAL '15 minutes' GROUP BY email HAVING COUNT(*) >= 5) AS locked_now
+        `).catch(() => [{ failed_24h: 0, locked_now: 0 }] as any);
+
+        const status = dbLatencyMs < 100 ? 'healthy' : dbLatencyMs < 500 ? 'degraded' : 'unhealthy';
+
+        res.json({
+            success: true,
+            data: {
+                status,
+                checks: {
+                    database: {
+                        status: dbLatencyMs < 500 ? 'ok' : 'slow',
+                        latencyMs: dbLatencyMs,
+                    },
+                    process: {
+                        uptimeSec: Math.round(uptimeSec),
+                        memoryUsedMb: Math.round(memUsage.rss / 1024 / 1024),
+                        memoryHeapMb: Math.round(memUsage.heapUsed / 1024 / 1024),
+                    },
+                    security: {
+                        failedLogins24h: Number(security?.failed_24h ?? 0),
+                        accountsLockedNow: Number(security?.locked_now ?? 0),
+                    },
+                },
+                rowCounts: {
+                    companies: Number(counts.companies),
+                    users: Number(counts.users),
+                    workOrders: Number(counts.work_orders),
+                    embeddings: Number(counts.embeddings),
+                    aiLogs24h: Number(counts.ai_logs_24h),
+                },
+                generatedAt: new Date().toISOString(),
+            },
+        });
+    } catch (error) {
+        logger.error('Failed to load system health', { error });
+        res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to load system health' } });
+    }
+});
+
+
 export default router;
