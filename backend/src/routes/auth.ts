@@ -44,10 +44,21 @@ function setAuthCookies(res: Response, accessToken: string, refreshToken: string
 
 /**
  * Helper: clear auth cookies.
+ *
+ * IMPORTANT: clearCookie attributes (domain, sameSite, secure, path) MUST match
+ * how the cookie was originally set. Browsers silently ignore clearCookie when
+ * scope differs — this is a common source of "logout doesn't actually log out"
+ * bugs. See setAuthCookies above for matching attributes.
  */
 function clearAuthCookies(res: Response) {
-    res.clearCookie('access_token', { path: '/' });
-    res.clearCookie('refresh_token', { path: '/api/auth' });
+    const baseOpts = {
+        httpOnly: true,
+        secure: config.cookieSecure,
+        sameSite: 'strict' as const,
+        domain: config.cookieDomain || undefined,
+    };
+    res.clearCookie('access_token', { ...baseOpts, path: '/' });
+    res.clearCookie('refresh_token', { ...baseOpts, path: '/api/auth' });
 }
 
 // ============================================
@@ -359,8 +370,23 @@ router.post('/logout', async (req: Request, res: Response) => {
     try {
         const refreshToken = req.cookies?.refresh_token || req.body?.refreshToken;
 
+        // Read access token from cookie OR Authorization header (API clients)
+        let accessToken: string | undefined = req.cookies?.access_token;
+        if (!accessToken) {
+            const authHeader = req.headers.authorization;
+            if (authHeader && authHeader.startsWith('Bearer ')) {
+                accessToken = authHeader.substring(7);
+            }
+        }
+
         if (refreshToken) {
             await authService.revokeToken(refreshToken);
+        }
+
+        // Revoke the access token for its remaining lifetime so a leaked / cached
+        // copy can no longer hit /api/auth/me or any authenticated endpoint.
+        if (accessToken) {
+            authService.revokeAccessToken(accessToken);
         }
 
         clearAuthCookies(res);

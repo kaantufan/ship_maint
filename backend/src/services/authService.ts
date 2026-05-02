@@ -25,6 +25,64 @@ interface AccessTokenPayload {
  */
 export class AuthService {
     /**
+     * In-memory access token revocation list. Single-container deployment is
+     * sufficient; for multi-instance, swap to Redis SET with TTL.
+     * Map<sha256(token), expiresAtMs>
+     */
+    private revokedAccessTokens = new Map<string, number>();
+    private revocationCleanupInterval: NodeJS.Timeout | null = null;
+
+    constructor() {
+        // Periodic cleanup of expired revocations every 60s — bounds memory growth.
+        // Entries naturally expire when the underlying JWT exp passes.
+        this.revocationCleanupInterval = setInterval(() => {
+            const now = Date.now();
+            for (const [key, expiresAt] of this.revokedAccessTokens) {
+                if (expiresAt < now) this.revokedAccessTokens.delete(key);
+            }
+        }, 60_000);
+        // Avoid blocking process shutdown
+        if (this.revocationCleanupInterval.unref) {
+            this.revocationCleanupInterval.unref();
+        }
+    }
+
+    /**
+     * Mark a specific access token as revoked until it naturally expires.
+     * Safe to call on already-expired tokens (no-op).
+     */
+    revokeAccessToken(token: string): void {
+        try {
+            const decoded = jwt.decode(token) as { exp?: number } | null;
+            if (!decoded?.exp) return;
+            const expiresAtMs = decoded.exp * 1000;
+            if (expiresAtMs <= Date.now()) return; // already expired, no need
+            this.revokedAccessTokens.set(this.hashToken(token), expiresAtMs);
+        } catch {
+            // ignore malformed tokens — they will fail jwt.verify anyway
+        }
+    }
+
+    /**
+     * Check whether an access token has been explicitly revoked (e.g. via logout).
+     */
+    isAccessTokenRevoked(token: string): boolean {
+        const key = this.hashToken(token);
+        const expiresAt = this.revokedAccessTokens.get(key);
+        if (!expiresAt) return false;
+        if (expiresAt < Date.now()) {
+            this.revokedAccessTokens.delete(key);
+            return false;
+        }
+        return true;
+    }
+
+    /** @internal Exposed for testing only */
+    _clearAccessTokenRevocationsForTesting(): void {
+        this.revokedAccessTokens.clear();
+    }
+
+    /**
      * Generate an access + refresh token pair for a user.
      */
     async generateTokenPair(

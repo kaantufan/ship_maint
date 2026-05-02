@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { config } from '../config';
 import { prisma } from '../config/database';
 import { UserRole } from '@prisma/client';
+import { authService } from '../services/authService';
 
 // Short-lived user cache to avoid hitting DB on every single API call
 // Cache TTL: 60 seconds — user data refreshed once per minute max
@@ -106,6 +107,14 @@ export const authenticate = async (
             res.status(401).json({ success: false, error: 'No token provided' });
             return;
         }
+
+        // BUG-5 fix: explicitly revoked access tokens (logout) must be rejected
+        // even though jwt.verify still passes — until the natural exp.
+        if (authService.isAccessTokenRevoked(token)) {
+            res.status(401).json({ success: false, error: 'Token has been revoked' });
+            return;
+        }
+
         const decoded = jwt.verify(token, config.jwtSecret) as JwtPayload;
 
         // Reject admin tokens in regular user middleware

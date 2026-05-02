@@ -131,8 +131,22 @@ export default function Layout() {
         return () => document.removeEventListener('mousedown', handler);
     }, []);
 
-    const handleLogout = () => {
+    const handleLogout = async () => {
+        // BUG-5 fix: Call backend logout BEFORE clearing local state so the
+        // server can revoke the refresh token AND mark the access token as
+        // revoked. Without this, a leaked access token stays valid for up to
+        // 15 minutes after the user clicks "Log Out".
+        try {
+            await authAPI.logout();
+        } catch {
+            // Swallow network errors — user wants out, log them out locally either way
+        }
         logout();
+        // Belt-and-suspenders: nuke persisted Zustand slice so a stale
+        // `{ user, isAuthenticated: true }` cannot survive in localStorage.
+        try {
+            localStorage.removeItem('auth-storage');
+        } catch {}
         navigate('/login');
     };
 
