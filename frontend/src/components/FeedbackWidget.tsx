@@ -1,18 +1,21 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useForm } from 'react-hook-form';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChatText as MessageSquarePlus, X, Bug, Lightbulb, TrendUp as TrendingUp, Question as HelpCircle, CircleNotch as Loader2, CheckCircle } from '@phosphor-icons/react';
 import { feedbackAPI, FeedbackInput } from '../services/api/feedback';
 import toast from 'react-hot-toast';
 
-const feedbackTypes = [
-    { value: 'BUG', label: 'Bug Report', icon: Bug, color: 'var(--n-crit)' },
-    { value: 'FEATURE_REQUEST', label: 'Feature Request', icon: Lightbulb, color: 'var(--n-warn)' },
-    { value: 'IMPROVEMENT', label: 'Improvement', icon: TrendingUp, color: 'var(--n-ok)' },
-    { value: 'OTHER', label: 'Other', icon: HelpCircle, color: 'var(--n-muted)' },
-] as const;
+// feedbackTypes resolved inside component for i18n
 
 export default function FeedbackWidget() {
+    const { t } = useTranslation();
+    const feedbackTypes = [
+        { value: 'BUG' as const, label: t('feedback.type.BUG'), icon: Bug, color: 'var(--n-crit)' },
+        { value: 'FEATURE_REQUEST' as const, label: t('feedback.type.FEATURE_REQUEST'), icon: Lightbulb, color: 'var(--n-warn)' },
+        { value: 'IMPROVEMENT' as const, label: t('feedback.type.IMPROVEMENT'), icon: TrendingUp, color: 'var(--n-ok)' },
+        { value: 'OTHER' as const, label: t('feedback.type.OTHER'), icon: HelpCircle, color: 'var(--n-muted)' },
+    ];
     const [isOpen, setIsOpen] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [submitted, setSubmitted] = useState(false);
@@ -33,7 +36,7 @@ export default function FeedbackWidget() {
                 reset();
             }, 2000);
         } catch (err: any) {
-            toast.error(err.response?.data?.error || 'Failed to submit feedback');
+            toast.error(err.response?.data?.error || t('feedback.submitError'));
         } finally {
             setIsSubmitting(false);
         }
@@ -58,7 +61,7 @@ export default function FeedbackWidget() {
                 }}
                 whileHover={{ scale: 1.08 }}
                 whileTap={{ scale: 0.95 }}
-                title="Send Feedback"
+                title={t('feedback.title')}
             >
                 <MessageSquarePlus size={20} className="text-white" />
             </motion.button>
@@ -101,16 +104,16 @@ export default function FeedbackWidget() {
                                     >
                                         <CheckCircle size={28} className="text-n-ok" />
                                     </motion.div>
-                                    <h3 className="text-lg font-semibold text-n-text">Thank you!</h3>
-                                    <p className="text-sm text-n-muted mt-1">Your feedback has been submitted.</p>
+                                    <h3 className="text-lg font-semibold text-n-text">{t('feedback.thankYou')}</h3>
+                                    <p className="text-sm text-n-muted mt-1">{t('feedback.submitted')}</p>
                                 </div>
                             ) : (
                                 <>
                                     {/* Header */}
                                     <div className="flex items-center justify-between px-5 pt-5 pb-3">
                                         <div>
-                                            <h3 className="text-base font-semibold text-n-text">Send Feedback</h3>
-                                            <p className="text-xs text-n-muted mt-0.5">Help us improve your experience</p>
+                                            <h3 className="text-base font-semibold text-n-text">{t('feedback.title')}</h3>
+                                            <p className="text-xs text-n-muted mt-0.5">{t('feedback.subtitle')}</p>
                                         </div>
                                         <button
                                             onClick={handleClose}
@@ -161,10 +164,10 @@ export default function FeedbackWidget() {
                                         <div>
                                             <input
                                                 {...register('title', {
-                                                    required: 'Title is required',
-                                                    minLength: { value: 3, message: 'At least 3 characters' },
+                                                    required: t('feedback.validation.titleRequired'),
+                                                    minLength: { value: 3, message: t('feedback.validation.titleMin') },
                                                 })}
-                                                placeholder="Title"
+                                                placeholder={t('feedback.titlePlaceholder')}
                                                 className="input text-sm"
                                                 autoComplete="off"
                                             />
@@ -176,10 +179,10 @@ export default function FeedbackWidget() {
                                         <div>
                                             <textarea
                                                 {...register('description', {
-                                                    required: 'Description is required',
-                                                    minLength: { value: 10, message: 'At least 10 characters' },
+                                                    required: t('feedback.validation.descRequired'),
+                                                    minLength: { value: 10, message: t('feedback.validation.descMin') },
                                                 })}
-                                                placeholder="Describe your feedback in detail..."
+                                                placeholder={t('feedback.descriptionPlaceholder')}
                                                 rows={4}
                                                 className="input text-sm resize-none"
                                             />
@@ -196,10 +199,10 @@ export default function FeedbackWidget() {
                                             {isSubmitting ? (
                                                 <span className="flex items-center justify-center gap-2">
                                                     <Loader2 size={16} className="animate-spin" />
-                                                    Submitting...
+                                                    {t('feedback.submitting')}
                                                 </span>
                                             ) : (
-                                                'Submit Feedback'
+                                                t('feedback.submit')
                                             )}
                                         </button>
                                     </form>

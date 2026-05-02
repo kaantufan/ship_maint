@@ -149,7 +149,10 @@
     "checklists": "Checklists",
     "sla": "SLA",
     "admin": "Admin",
-    "insights": "Insights"
+    "insights": "Insights",
+    "myAccount": "내 계정",
+    "logOut": "로그아웃",
+    "loading": "로드 중..."
   },
   "auth": {
     "login": "로그인",
@@ -523,9 +526,9 @@
     "couldNotDelete": "삭제할 수 없습니다"
   },
   "chat": {
-    "helpAssistant": "도움말 어시스턴트",
-    "manualAssistant": "매뉴얼 어시스턴트",
-    "maintenanceAssistant": "유지보수 어시스턴트",
+    "helpAssistant": "도움말 도우미",
+    "manualAssistant": "매뉴얼 도우미",
+    "maintenanceAssistant": "유지보수 도우미",
     "typing": "입력 중...",
     "loading": "로딩 중...",
     "error": "오류가 발생했습니다. 다시 시도해 주세요.",
@@ -539,7 +542,16 @@
     "send": "보내기",
     "sources": "출처",
     "noSources": "출처를 찾을 수 없습니다",
-    "aiUnavailable": "AI 서비스를 일시적으로 사용할 수 없습니다"
+    "aiUnavailable": "AI 서비스를 일시적으로 사용할 수 없습니다",
+    "tabHelp": "도움말",
+    "tabManual": "매뉴얼",
+    "tabMaintenance": "유지보수",
+    "askAbout": "다음에 대해 물어보세요:",
+    "scopeHelp": "시스템 사용",
+    "scopeManual": "장비 매뉴얼",
+    "scopeMaintenance": "유지보수 작업",
+    "inputPlaceholder": "메시지 입력...",
+    "sendAria": "메시지 보내기"
   },
   "report": {
     "title": "보고서",
@@ -1378,5 +1390,56 @@
     "notNow": "Not Now",
     "offlineTitle": "Offline Ready",
     "offlineBody": "The app can also work without internet."
+  },
+  "feedback": {
+    "title": "피드백 보내기",
+    "subtitle": "더 나은 경험을 만들도록 도와주세요",
+    "type": {
+      "BUG": "버그 리포트",
+      "FEATURE_REQUEST": "기능 요청",
+      "IMPROVEMENT": "개선",
+      "OTHER": "기타"
+    },
+    "titlePlaceholder": "제목",
+    "descriptionPlaceholder": "피드백을 자세히 설명해 주세요...",
+    "submit": "보내기",
+    "submitting": "전송 중...",
+    "thankYou": "감사합니다!",
+    "submitted": "피드백이 전송되었습니다.",
+    "validation": {
+      "titleRequired": "제목은 필수입니다",
+      "titleMin": "최소 3자",
+      "descRequired": "설명은 필수입니다",
+      "descMin": "최소 10자"
+    },
+    "submitError": "피드백 전송에 실패했습니다"
+  },
+  "calendar": {
+    "weekdays": [
+      "월",
+      "화",
+      "수",
+      "목",
+      "금",
+      "토",
+      "일"
+    ],
+    "months": [
+      "1월",
+      "2월",
+      "3월",
+      "4월",
+      "5월",
+      "6월",
+      "7월",
+      "8월",
+      "9월",
+      "10월",
+      "11월",
+      "12월"
+    ],
+    "today": "오늘",
+    "overdue": "지연",
+    "upcoming": "예정"
   }
 }

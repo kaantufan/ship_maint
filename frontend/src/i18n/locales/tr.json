@@ -166,7 +166,10 @@
     "checklists": "Kontrol Listeleri",
     "sla": "SLA",
     "admin": "Yönetici",
-    "insights": "Analizler"
+    "insights": "Analizler",
+    "myAccount": "Hesabım",
+    "logOut": "Çıkış Yap",
+    "loading": "Yükleniyor..."
   },
   "auth": {
     "login": "Giriş Yap",
@@ -762,7 +765,7 @@
   },
   "chat": {
     "helpAssistant": "Yardım Asistanı",
-    "manualAssistant": "Doküman Asistanı",
+    "manualAssistant": "Kılavuz Asistanı",
     "maintenanceAssistant": "Bakım Asistanı",
     "typing": "Yazıyor...",
     "loading": "Yükleniyor...",
@@ -777,7 +780,16 @@
     "send": "Gönder",
     "sources": "Kaynaklar",
     "noSources": "Kaynak bulunamadı",
-    "aiUnavailable": "AI hizmeti geçici olarak kullanılamıyor"
+    "aiUnavailable": "AI hizmeti geçici olarak kullanılamıyor",
+    "tabHelp": "Yardım",
+    "tabManual": "Kılavuz",
+    "tabMaintenance": "Bakım",
+    "askAbout": "Hakkında soru sorun:",
+    "scopeHelp": "sistemin kullanımı",
+    "scopeManual": "ekipman kılavuzları",
+    "scopeMaintenance": "bakım görevleri",
+    "inputPlaceholder": "Mesaj yazın...",
+    "sendAria": "Mesaj gönder"
   },
   "report": {
     "title": "Raporlar",
@@ -1358,5 +1370,56 @@
     "notNow": "Şimdi değil",
     "offlineTitle": "Çevrimdışı Hazır",
     "offlineBody": "Uygulama internet olmadan da çalışabilir."
+  },
+  "feedback": {
+    "title": "Geri Bildirim Gönder",
+    "subtitle": "Deneyiminizi iyileştirmemize yardımcı olun",
+    "type": {
+      "BUG": "Hata Bildirimi",
+      "FEATURE_REQUEST": "Özellik İsteği",
+      "IMPROVEMENT": "İyileştirme",
+      "OTHER": "Diğer"
+    },
+    "titlePlaceholder": "Başlık",
+    "descriptionPlaceholder": "Geri bildiriminizi detaylı şekilde açıklayın...",
+    "submit": "Gönder",
+    "submitting": "Gönderiliyor...",
+    "thankYou": "Teşekkürler!",
+    "submitted": "Geri bildiriminiz iletildi.",
+    "validation": {
+      "titleRequired": "Başlık zorunludur",
+      "titleMin": "En az 3 karakter",
+      "descRequired": "Açıklama zorunludur",
+      "descMin": "En az 10 karakter"
+    },
+    "submitError": "Geri bildirim gönderilemedi"
+  },
+  "calendar": {
+    "weekdays": [
+      "Pzt",
+      "Sal",
+      "Çar",
+      "Per",
+      "Cum",
+      "Cmt",
+      "Paz"
+    ],
+    "months": [
+      "Ocak",
+      "Şubat",
+      "Mart",
+      "Nisan",
+      "Mayıs",
+      "Haziran",
+      "Temmuz",
+      "Ağustos",
+      "Eylül",
+      "Ekim",
+      "Kasım",
+      "Aralık"
+    ],
+    "today": "Bugün",
+    "overdue": "Geciken",
+    "upcoming": "Yaklaşan"
   }
 }

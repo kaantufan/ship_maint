@@ -149,7 +149,10 @@
     "checklists": "Checklists",
     "sla": "SLA",
     "admin": "Admin",
-    "insights": "Insights"
+    "insights": "Insights",
+    "myAccount": "Mi cuenta",
+    "logOut": "Cerrar sesión",
+    "loading": "Cargando..."
   },
   "auth": {
     "login": "Iniciar sesion",
@@ -524,7 +527,7 @@
   },
   "chat": {
     "helpAssistant": "Asistente de ayuda",
-    "manualAssistant": "Asistente de manuales",
+    "manualAssistant": "Asistente de manual",
     "maintenanceAssistant": "Asistente de mantenimiento",
     "typing": "Escribiendo...",
     "loading": "Cargando...",
@@ -539,7 +542,16 @@
     "send": "Enviar",
     "sources": "Fuentes",
     "noSources": "No se encontraron fuentes",
-    "aiUnavailable": "El servicio de IA no está disponible temporalmente"
+    "aiUnavailable": "El servicio de IA no está disponible temporalmente",
+    "tabHelp": "Ayuda",
+    "tabManual": "Manual",
+    "tabMaintenance": "Mantenimiento",
+    "askAbout": "Pregúntame sobre",
+    "scopeHelp": "el uso del sistema",
+    "scopeManual": "los manuales de equipos",
+    "scopeMaintenance": "las tareas de mantenimiento",
+    "inputPlaceholder": "Escribe un mensaje...",
+    "sendAria": "Enviar mensaje"
   },
   "report": {
     "title": "Informes",
@@ -1378,5 +1390,56 @@
     "notNow": "Not Now",
     "offlineTitle": "Offline Ready",
     "offlineBody": "The app can also work without internet."
+  },
+  "feedback": {
+    "title": "Enviar comentarios",
+    "subtitle": "Ayúdanos a mejorar tu experiencia",
+    "type": {
+      "BUG": "Informe de error",
+      "FEATURE_REQUEST": "Solicitud de función",
+      "IMPROVEMENT": "Mejora",
+      "OTHER": "Otro"
+    },
+    "titlePlaceholder": "Título",
+    "descriptionPlaceholder": "Describe tu comentario en detalle...",
+    "submit": "Enviar",
+    "submitting": "Enviando...",
+    "thankYou": "¡Gracias!",
+    "submitted": "Tu comentario ha sido enviado.",
+    "validation": {
+      "titleRequired": "El título es obligatorio",
+      "titleMin": "Al menos 3 caracteres",
+      "descRequired": "La descripción es obligatoria",
+      "descMin": "Al menos 10 caracteres"
+    },
+    "submitError": "No se pudo enviar el comentario"
+  },
+  "calendar": {
+    "weekdays": [
+      "Lun",
+      "Mar",
+      "Mié",
+      "Jue",
+      "Vie",
+      "Sáb",
+      "Dom"
+    ],
+    "months": [
+      "Enero",
+      "Febrero",
+      "Marzo",
+      "Abril",
+      "Mayo",
+      "Junio",
+      "Julio",
+      "Agosto",
+      "Septiembre",
+      "Octubre",
+      "Noviembre",
+      "Diciembre"
+    ],
+    "today": "Hoy",
+    "overdue": "Vencido",
+    "upcoming": "Próximo"
   }
 }

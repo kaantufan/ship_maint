@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useState, useRef, useEffect, type FormEvent } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -22,14 +23,7 @@ interface ChatPanelProps {
   showTypeSelector?: boolean;
 }
 
-const CHATBOT_META: Record<
-  ChatbotType,
-  { label: string; icon: React.ComponentType<{ className?: string }> }
-> = {
-  HELP: { label: 'Help Assistant', icon: HelpCircle },
-  MANUAL: { label: 'Manual Assistant', icon: BookOpen },
-  MAINTENANCE: { label: 'Maintenance Assistant', icon: Wrench },
-};
+// CHATBOT_META resolved inside component for i18n
 
 function ConfidenceBadge({ confidence }: { confidence?: number }) {
   if (confidence == null) return null;
@@ -52,6 +46,7 @@ function SourcesSection({
 }: {
   sources?: Array<{ content: string; similarity: number }>;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   if (!sources || sources.length === 0) return null;
 
@@ -62,7 +57,7 @@ function SourcesSection({
         onClick={() => setOpen((v) => !v)}
         className="text-xs text-n-muted hover:text-n-text-sub flex items-center gap-1"
       >
-        Sources ({sources.length})
+        {t('chat.sources')} ({sources.length})
         {open ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
       </button>
       {open && (
@@ -105,6 +100,12 @@ export default function ChatPanel({
   onChangeChatbotType,
   showTypeSelector = false,
 }: ChatPanelProps) {
+  const { t } = useTranslation();
+  const CHATBOT_META: Record<ChatbotType, { label: string; tab: string; icon: React.ComponentType<{ className?: string }> }> = {
+    HELP: { label: t('chat.helpAssistant'), tab: t('chat.tabHelp'), icon: HelpCircle },
+    MANUAL: { label: t('chat.manualAssistant'), tab: t('chat.tabManual'), icon: BookOpen },
+    MAINTENANCE: { label: t('chat.maintenanceAssistant'), tab: t('chat.tabMaintenance'), icon: Wrench },
+  };
   const { messages, sendMessage, clearChat, isLoading } = useAIChat(chatbotType);
   const [input, setInput] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -186,7 +187,7 @@ export default function ChatPanel({
                       ${active ? 'border-b-2 border-n-accent text-n-accent' : 'text-n-muted hover:text-n-text-sub'}`}
                   >
                     <TabIcon className="w-3.5 h-3.5" />
-                    {m.label.split(' ')[0]}
+                    {m.tab}
                   </button>
                 );
               })}
@@ -199,12 +200,12 @@ export default function ChatPanel({
               <div className="flex flex-col items-center justify-center h-full text-center py-8">
                 <Icon className="w-10 h-10 text-n-muted mb-3" />
                 <p className="text-sm text-n-muted">
-                  Ask me anything about{' '}
+                  {t('chat.askAbout')}{' '}
                   {chatbotType === 'HELP'
-                    ? 'using the system'
+                    ? t('chat.scopeHelp')
                     : chatbotType === 'MANUAL'
-                      ? 'equipment manuals'
-                      : 'maintenance tasks'}
+                      ? t('chat.scopeManual')
+                      : t('chat.scopeMaintenance')}
                   .
                 </p>
               </div>
@@ -252,7 +253,7 @@ export default function ChatPanel({
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Type a message..."
+                placeholder={t('chat.inputPlaceholder')}
                 disabled={isLoading}
                 className="flex-1 min-h-[44px] bg-n-panel border border-n-border rounded-xl px-3 py-2 text-sm
                   text-n-text placeholder:text-n-muted focus:outline-none focus:border-n-accent
@@ -262,7 +263,7 @@ export default function ChatPanel({
                 type="submit"
                 disabled={isLoading || !input.trim()}
                 className="btn-accent p-2.5 rounded-xl disabled:opacity-40 transition-opacity"
-                aria-label="Send message"
+                aria-label={t('chat.sendAria')}
               >
                 <Send className="w-4 h-4" />
               </button>

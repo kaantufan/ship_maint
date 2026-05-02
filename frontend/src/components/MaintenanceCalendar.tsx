@@ -1,4 +1,5 @@
 import { useState, useMemo, type CSSProperties } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
     startOfMonth, endOfMonth, startOfWeek, endOfWeek,
     eachDayOfInterval, format, isSameMonth, isSameDay,
@@ -24,13 +25,12 @@ interface Props {
     overdue: MaintenanceEvent[];
 }
 
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const MONTHS = [
-    'January', 'February', 'March', 'April', 'May', 'June',
-    'July', 'August', 'September', 'October', 'November', 'December',
-];
+// WEEKDAYS / MONTHS resolved inside component for i18n
 
 export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
+    const { t } = useTranslation();
+    const WEEKDAYS = (t('calendar.weekdays', { returnObjects: true }) as string[]) || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const MONTHS = (t('calendar.months', { returnObjects: true }) as string[]) || ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     const [currentMonth, setCurrentMonth] = useState(new Date());
     const [selectedDate, setSelectedDate] = useState<Date | null>(null);
 
@@ -116,7 +116,7 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                         onClick={goToToday}
                         className="text-xs px-3 py-1.5 text-n-text border border-n-border/30 hover:border-n-accent/50 hover:text-n-accent rounded-full transition-colors font-medium ml-auto"
                     >
-                        Today
+                        {t('calendar.today')}
                     </button>
                 </div>
                 <div className="flex items-center justify-between">
@@ -221,7 +221,7 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                     </div>
                     <div className="flex items-center gap-1.5">
                         <span className="w-3 h-3 rounded-full border border-n-text/30" />
-                        Today
+                        {t('calendar.today')}
                     </div>
                 </div>
 

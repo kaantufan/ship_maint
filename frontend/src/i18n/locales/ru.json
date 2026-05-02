@@ -149,7 +149,10 @@
     "checklists": "Checklists",
     "sla": "SLA",
     "admin": "Admin",
-    "insights": "Insights"
+    "insights": "Insights",
+    "myAccount": "Мой аккаунт",
+    "logOut": "Выйти",
+    "loading": "Загрузка..."
   },
   "auth": {
     "login": "Войти",
@@ -523,9 +526,9 @@
     "couldNotDelete": "Не удалось удалить"
   },
   "chat": {
-    "helpAssistant": "Помощник",
+    "helpAssistant": "Ассистент помощи",
     "manualAssistant": "Ассистент по руководствам",
-    "maintenanceAssistant": "Ассистент по ТО",
+    "maintenanceAssistant": "Ассистент по обслуживанию",
     "typing": "Печатает...",
     "loading": "Загрузка...",
     "error": "Произошла ошибка. Попробуйте ещё раз.",
@@ -539,7 +542,16 @@
     "send": "Отправить",
     "sources": "Источники",
     "noSources": "Источники не найдены",
-    "aiUnavailable": "Сервис ИИ временно недоступен"
+    "aiUnavailable": "Сервис ИИ временно недоступен",
+    "tabHelp": "Помощь",
+    "tabManual": "Руководство",
+    "tabMaintenance": "Обслуживание",
+    "askAbout": "Спросите меня о",
+    "scopeHelp": "использовании системы",
+    "scopeManual": "руководствах по оборудованию",
+    "scopeMaintenance": "задачах обслуживания",
+    "inputPlaceholder": "Введите сообщение...",
+    "sendAria": "Отправить сообщение"
   },
   "report": {
     "title": "Отчёты",
@@ -1378,5 +1390,56 @@
     "notNow": "Not Now",
     "offlineTitle": "Offline Ready",
     "offlineBody": "The app can also work without internet."
+  },
+  "feedback": {
+    "title": "Отправить отзыв",
+    "subtitle": "Помогите нам улучшить ваш опыт",
+    "type": {
+      "BUG": "Сообщение об ошибке",
+      "FEATURE_REQUEST": "Запрос функции",
+      "IMPROVEMENT": "Улучшение",
+      "OTHER": "Другое"
+    },
+    "titlePlaceholder": "Заголовок",
+    "descriptionPlaceholder": "Опишите ваш отзыв подробно...",
+    "submit": "Отправить",
+    "submitting": "Отправка...",
+    "thankYou": "Спасибо!",
+    "submitted": "Ваш отзыв отправлен.",
+    "validation": {
+      "titleRequired": "Заголовок обязателен",
+      "titleMin": "Минимум 3 символа",
+      "descRequired": "Описание обязательно",
+      "descMin": "Минимум 10 символов"
+    },
+    "submitError": "Не удалось отправить отзыв"
+  },
+  "calendar": {
+    "weekdays": [
+      "Пн",
+      "Вт",
+      "Ср",
+      "Чт",
+      "Пт",
+      "Сб",
+      "Вс"
+    ],
+    "months": [
+      "Январь",
+      "Февраль",
+      "Март",
+      "Апрель",
+      "Май",
+      "Июнь",
+      "Июль",
+      "Август",
+      "Сентябрь",
+      "Октябрь",
+      "Ноябрь",
+      "Декабрь"
+    ],
+    "today": "Сегодня",
+    "overdue": "Просрочено",
+    "upcoming": "Предстоящее"
   }
 }

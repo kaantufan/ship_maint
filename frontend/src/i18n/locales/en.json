@@ -166,7 +166,10 @@
     "checklists": "Checklists",
     "sla": "SLA",
     "admin": "Admin",
-    "insights": "Insights"
+    "insights": "Insights",
+    "myAccount": "My Account",
+    "logOut": "Log Out",
+    "loading": "Loading..."
   },
   "auth": {
     "login": "Login",
@@ -777,7 +780,16 @@
     "send": "Send",
     "sources": "Sources",
     "noSources": "No sources found",
-    "aiUnavailable": "AI service is temporarily unavailable"
+    "aiUnavailable": "AI service is temporarily unavailable",
+    "tabHelp": "Help",
+    "tabManual": "Manual",
+    "tabMaintenance": "Maintenance",
+    "askAbout": "Ask me anything about",
+    "scopeHelp": "using the system",
+    "scopeManual": "equipment manuals",
+    "scopeMaintenance": "maintenance tasks",
+    "inputPlaceholder": "Type a message...",
+    "sendAria": "Send message"
   },
   "report": {
     "title": "Reports",
@@ -1358,5 +1370,56 @@
     "notNow": "Not Now",
     "offlineTitle": "Offline Ready",
     "offlineBody": "The app can also work without internet."
+  },
+  "feedback": {
+    "title": "Send Feedback",
+    "subtitle": "Help us improve your experience",
+    "type": {
+      "BUG": "Bug Report",
+      "FEATURE_REQUEST": "Feature Request",
+      "IMPROVEMENT": "Improvement",
+      "OTHER": "Other"
+    },
+    "titlePlaceholder": "Title",
+    "descriptionPlaceholder": "Describe your feedback in detail...",
+    "submit": "Submit Feedback",
+    "submitting": "Submitting...",
+    "thankYou": "Thank you!",
+    "submitted": "Your feedback has been submitted.",
+    "validation": {
+      "titleRequired": "Title is required",
+      "titleMin": "At least 3 characters",
+      "descRequired": "Description is required",
+      "descMin": "At least 10 characters"
+    },
+    "submitError": "Failed to submit feedback"
+  },
+  "calendar": {
+    "weekdays": [
+      "Mon",
+      "Tue",
+      "Wed",
+      "Thu",
+      "Fri",
+      "Sat",
+      "Sun"
+    ],
+    "months": [
+      "January",
+      "February",
+      "March",
+      "April",
+      "May",
+      "June",
+      "July",
+      "August",
+      "September",
+      "October",
+      "November",
+      "December"
+    ],
+    "today": "Today",
+    "overdue": "Overdue",
+    "upcoming": "Upcoming"
   }
 }

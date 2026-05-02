@@ -149,7 +149,10 @@
     "checklists": "Checklists",
     "sla": "SLA",
     "admin": "Admin",
-    "insights": "Insights"
+    "insights": "Insights",
+    "myAccount": "マイアカウント",
+    "logOut": "ログアウト",
+    "loading": "読み込み中..."
   },
   "auth": {
     "login": "ログイン",
@@ -537,9 +540,18 @@
     "historyClearedSuccess": "チャット履歴がクリアされました",
     "placeholder": "メッセージを入力...",
     "send": "送信",
-    "sources": "出典",
+    "sources": "ソース",
     "noSources": "出典が見つかりません",
-    "aiUnavailable": "AIサービスは一時的に利用できません"
+    "aiUnavailable": "AIサービスは一時的に利用できません",
+    "tabHelp": "ヘルプ",
+    "tabManual": "マニュアル",
+    "tabMaintenance": "メンテナンス",
+    "askAbout": "次について質問してください:",
+    "scopeHelp": "システムの使用",
+    "scopeManual": "機器マニュアル",
+    "scopeMaintenance": "メンテナンス作業",
+    "inputPlaceholder": "メッセージを入力...",
+    "sendAria": "メッセージを送信"
   },
   "report": {
     "title": "レポート",
@@ -1378,5 +1390,56 @@
     "notNow": "Not Now",
     "offlineTitle": "Offline Ready",
     "offlineBody": "The app can also work without internet."
+  },
+  "feedback": {
+    "title": "フィードバックを送信",
+    "subtitle": "より良いエクスペリエンスのためにご協力ください",
+    "type": {
+      "BUG": "バグ報告",
+      "FEATURE_REQUEST": "機能リクエスト",
+      "IMPROVEMENT": "改善",
+      "OTHER": "その他"
+    },
+    "titlePlaceholder": "タイトル",
+    "descriptionPlaceholder": "フィードバックを詳しく記述してください...",
+    "submit": "送信",
+    "submitting": "送信中...",
+    "thankYou": "ありがとうございます!",
+    "submitted": "フィードバックが送信されました。",
+    "validation": {
+      "titleRequired": "タイトルは必須です",
+      "titleMin": "3 文字以上",
+      "descRequired": "説明は必須です",
+      "descMin": "10 文字以上"
+    },
+    "submitError": "フィードバックの送信に失敗しました"
+  },
+  "calendar": {
+    "weekdays": [
+      "月",
+      "火",
+      "水",
+      "木",
+      "金",
+      "土",
+      "日"
+    ],
+    "months": [
+      "1月",
+      "2月",
+      "3月",
+      "4月",
+      "5月",
+      "6月",
+      "7月",
+      "8月",
+      "9月",
+      "10月",
+      "11月",
+      "12月"
+    ],
+    "today": "今日",
+    "overdue": "期限超過",
+    "upcoming": "予定"
   }
 }

@@ -149,7 +149,10 @@
     "checklists": "Checklists",
     "sla": "SLA",
     "admin": "Admin",
-    "insights": "Insights"
+    "insights": "Insights",
+    "myAccount": "Minha conta",
+    "logOut": "Sair",
+    "loading": "Carregando..."
   },
   "auth": {
     "login": "Entrar",
@@ -524,7 +527,7 @@
   },
   "chat": {
     "helpAssistant": "Assistente de ajuda",
-    "manualAssistant": "Assistente de manuais",
+    "manualAssistant": "Assistente de manual",
     "maintenanceAssistant": "Assistente de manutenção",
     "typing": "Digitando...",
     "loading": "Carregando...",
@@ -539,7 +542,16 @@
     "send": "Enviar",
     "sources": "Fontes",
     "noSources": "Nenhuma fonte encontrada",
-    "aiUnavailable": "O serviço de IA está temporariamente indisponível"
+    "aiUnavailable": "O serviço de IA está temporariamente indisponível",
+    "tabHelp": "Ajuda",
+    "tabManual": "Manual",
+    "tabMaintenance": "Manutenção",
+    "askAbout": "Pergunte-me sobre",
+    "scopeHelp": "uso do sistema",
+    "scopeManual": "manuais de equipamentos",
+    "scopeMaintenance": "tarefas de manutenção",
+    "inputPlaceholder": "Digite uma mensagem...",
+    "sendAria": "Enviar mensagem"
   },
   "report": {
     "title": "Relatórios",
@@ -1378,5 +1390,56 @@
     "notNow": "Not Now",
     "offlineTitle": "Offline Ready",
     "offlineBody": "The app can also work without internet."
+  },
+  "feedback": {
+    "title": "Enviar feedback",
+    "subtitle": "Ajude-nos a melhorar sua experiência",
+    "type": {
+      "BUG": "Relatório de bug",
+      "FEATURE_REQUEST": "Solicitação de recurso",
+      "IMPROVEMENT": "Melhoria",
+      "OTHER": "Outro"
+    },
+    "titlePlaceholder": "Título",
+    "descriptionPlaceholder": "Descreva seu feedback em detalhes...",
+    "submit": "Enviar",
+    "submitting": "Enviando...",
+    "thankYou": "Obrigado!",
+    "submitted": "Seu feedback foi enviado.",
+    "validation": {
+      "titleRequired": "O título é obrigatório",
+      "titleMin": "Pelo menos 3 caracteres",
+      "descRequired": "A descrição é obrigatória",
+      "descMin": "Pelo menos 10 caracteres"
+    },
+    "submitError": "Falha ao enviar feedback"
+  },
+  "calendar": {
+    "weekdays": [
+      "Seg",
+      "Ter",
+      "Qua",
+      "Qui",
+      "Sex",
+      "Sáb",
+      "Dom"
+    ],
+    "months": [
+      "Janeiro",
+      "Fevereiro",
+      "Março",
+      "Abril",
+      "Maio",
+      "Junho",
+      "Julho",
+      "Agosto",
+      "Setembro",
+      "Outubro",
+      "Novembro",
+      "Dezembro"
+    ],
+    "today": "Hoje",
+    "overdue": "Atrasado",
+    "upcoming": "Próximo"
   }
 }

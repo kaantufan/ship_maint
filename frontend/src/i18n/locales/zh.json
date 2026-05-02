@@ -149,7 +149,10 @@
     "checklists": "Checklists",
     "sla": "SLA",
     "admin": "Admin",
-    "insights": "Insights"
+    "insights": "Insights",
+    "myAccount": "我的账户",
+    "logOut": "退出登录",
+    "loading": "加载中..."
   },
   "auth": {
     "login": "登录",
@@ -539,7 +542,16 @@
     "send": "发送",
     "sources": "来源",
     "noSources": "未找到来源",
-    "aiUnavailable": "AI服务暂时不可用"
+    "aiUnavailable": "AI服务暂时不可用",
+    "tabHelp": "帮助",
+    "tabManual": "手册",
+    "tabMaintenance": "维护",
+    "askAbout": "向我询问关于",
+    "scopeHelp": "系统使用",
+    "scopeManual": "设备手册",
+    "scopeMaintenance": "维护任务",
+    "inputPlaceholder": "输入消息...",
+    "sendAria": "发送消息"
   },
   "report": {
     "title": "报告",
@@ -1378,5 +1390,56 @@
     "notNow": "Not Now",
     "offlineTitle": "Offline Ready",
     "offlineBody": "The app can also work without internet."
+  },
+  "feedback": {
+    "title": "发送反馈",
+    "subtitle": "帮助我们改善您的体验",
+    "type": {
+      "BUG": "错误报告",
+      "FEATURE_REQUEST": "功能请求",
+      "IMPROVEMENT": "改进",
+      "OTHER": "其他"
+    },
+    "titlePlaceholder": "标题",
+    "descriptionPlaceholder": "详细描述您的反馈...",
+    "submit": "提交",
+    "submitting": "提交中...",
+    "thankYou": "谢谢!",
+    "submitted": "您的反馈已提交。",
+    "validation": {
+      "titleRequired": "标题为必填项",
+      "titleMin": "至少 3 个字符",
+      "descRequired": "描述为必填项",
+      "descMin": "至少 10 个字符"
+    },
+    "submitError": "提交反馈失败"
+  },
+  "calendar": {
+    "weekdays": [
+      "一",
+      "二",
+      "三",
+      "四",
+      "五",
+      "六",
+      "日"
+    ],
+    "months": [
+      "一月",
+      "二月",
+      "三月",
+      "四月",
+      "五月",
+      "六月",
+      "七月",
+      "八月",
+      "九月",
+      "十月",
+      "十一月",
+      "十二月"
+    ],
+    "today": "今天",
+    "overdue": "逾期",
+    "upcoming": "即将"
   }
 }

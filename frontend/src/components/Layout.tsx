@@ -443,11 +443,11 @@ export default function Layout() {
                         <button
                             onClick={handleLogout}
                             className={`flex items-center gap-3 w-full mt-0.5 text-n-muted hover:bg-n-crit/10 hover:text-n-crit rounded-xl transition-all duration-200 ${collapsed ? 'justify-center p-2' : 'px-3 py-2.5'}`}
-                            title={collapsed ? t.logOut : undefined}
-                            aria-label={t.logOut}
+                            title={collapsed ? i18t('nav.logOut') : undefined}
+                            aria-label={i18t('nav.logOut')}
                         >
                         <LogOut className="w-[18px] h-[18px]" />
-                        {!collapsed && <span className="font-medium text-[13px]">{t.logOut}</span>}
+                        {!collapsed && <span className="font-medium text-[13px]">{i18t('nav.logOut')}</span>}
                     </button>
                 </div>
             </aside>
@@ -549,7 +549,7 @@ export default function Layout() {
                                                     onClick={() => setProfileOpen(false)}
                                                 >
                                                     <User size={15} />
-                                                    {t.myAccount}
+                                                    {i18t('nav.myAccount')}
                                                 </Link>
                                                 <Link
                                                     to="/devices"
@@ -564,7 +564,7 @@ export default function Layout() {
                                                     className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-crit hover:bg-n-crit/10 w-full transition-colors duration-180"
                                                 >
                                                     <LogOut size={15} />
-                                                    {t.logOut}
+                                                    {i18t('nav.logOut')}
                                                 </button>
                                             </div>
                                         </motion.div>

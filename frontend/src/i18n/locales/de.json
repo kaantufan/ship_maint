@@ -149,7 +149,10 @@
     "checklists": "Checklists",
     "sla": "SLA",
     "admin": "Admin",
-    "insights": "Insights"
+    "insights": "Insights",
+    "myAccount": "Mein Konto",
+    "logOut": "Abmelden",
+    "loading": "Wird geladen..."
   },
   "auth": {
     "login": "Anmelden",
@@ -539,7 +542,16 @@
     "send": "Senden",
     "sources": "Quellen",
     "noSources": "Keine Quellen gefunden",
-    "aiUnavailable": "KI-Dienst vorübergehend nicht verfügbar"
+    "aiUnavailable": "KI-Dienst vorübergehend nicht verfügbar",
+    "tabHelp": "Hilfe",
+    "tabManual": "Handbuch",
+    "tabMaintenance": "Wartung",
+    "askAbout": "Fragen Sie mich zu",
+    "scopeHelp": "Systemnutzung",
+    "scopeManual": "Gerätehandbüchern",
+    "scopeMaintenance": "Wartungsaufgaben",
+    "inputPlaceholder": "Nachricht eingeben...",
+    "sendAria": "Nachricht senden"
   },
   "report": {
     "title": "Berichte",
@@ -1378,5 +1390,56 @@
     "notNow": "Not Now",
     "offlineTitle": "Offline Ready",
     "offlineBody": "The app can also work without internet."
+  },
+  "feedback": {
+    "title": "Feedback senden",
+    "subtitle": "Helfen Sie uns, Ihre Erfahrung zu verbessern",
+    "type": {
+      "BUG": "Fehlerbericht",
+      "FEATURE_REQUEST": "Funktionswunsch",
+      "IMPROVEMENT": "Verbesserung",
+      "OTHER": "Sonstiges"
+    },
+    "titlePlaceholder": "Titel",
+    "descriptionPlaceholder": "Beschreiben Sie Ihr Feedback im Detail...",
+    "submit": "Feedback senden",
+    "submitting": "Wird gesendet...",
+    "thankYou": "Danke!",
+    "submitted": "Ihr Feedback wurde gesendet.",
+    "validation": {
+      "titleRequired": "Titel ist erforderlich",
+      "titleMin": "Mindestens 3 Zeichen",
+      "descRequired": "Beschreibung ist erforderlich",
+      "descMin": "Mindestens 10 Zeichen"
+    },
+    "submitError": "Feedback konnte nicht gesendet werden"
+  },
+  "calendar": {
+    "weekdays": [
+      "Mo",
+      "Di",
+      "Mi",
+      "Do",
+      "Fr",
+      "Sa",
+      "So"
+    ],
+    "months": [
+      "Januar",
+      "Februar",
+      "März",
+      "April",
+      "Mai",
+      "Juni",
+      "Juli",
+      "August",
+      "September",
+      "Oktober",
+      "November",
+      "Dezember"
+    ],
+    "today": "Heute",
+    "overdue": "Überfällig",
+    "upcoming": "Anstehend"
   }
 }
