@@ -25,7 +25,7 @@ export default function AdminLogin() {
         try {
             const result = await adminAuthAPI.login(email, password);
             if (result.success) {
-                adminLogin(result.data.token, result.data.admin);
+                adminLogin(result.data.token, result.data.user);
                 navigate('/admin');
             }
         } catch (err: any) {
