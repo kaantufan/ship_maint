@@ -70,9 +70,9 @@ export default function TenantCreate() {
                             <label className="block text-sm font-medium text-n-text-sub mb-1">Subdomain (opsiyonel)</label>
                             <input name="subdomain" value={form.subdomain} onChange={handleChange}
                                 pattern="^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
-                                placeholder="acme"
+                                placeholder="Boş bırak — otomatik oluşturulur"
                                 className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                            <p className="text-xs text-n-muted mt-1">{form.subdomain || 'acme'}.yourdomain.com</p>
+                            <p className="text-xs text-n-muted mt-1">{form.subdomain ? form.subdomain + '.neryth.com' : 'Boş bırakırsan şirket adından otomatik üretilir (Cloudflare DNS gerekmez)'}</p>
                         </div>
                     </div>
 
