@@ -182,6 +182,7 @@ function TenantRoutes() {
                 <Route path="purchase-orders/new" element={<AnimatedPage><PurchaseOrderCreate /></AnimatedPage>} />
                 <Route path="purchase-orders/:id" element={<AnimatedPage><PurchaseOrderDetail /></AnimatedPage>} />
                 {/* Faz 3 — A-07 SLAs, A-08 Checklists (admin-only write, read for all) */}
+                <Route path="sla" element={<Navigate to="/slas" replace />} />
                 <Route path="slas" element={<PersonnelManagerRoute><AnimatedPage><SLAs /></AnimatedPage></PersonnelManagerRoute>} />
                 <Route path="checklists" element={<PersonnelManagerRoute><AnimatedPage><Checklists /></AnimatedPage></PersonnelManagerRoute>} />
             </Route>
@@ -268,6 +269,7 @@ function FullRoutes() {
                 <Route path="purchase-orders" element={<AnimatedPage><PurchaseOrders /></AnimatedPage>} />
                 <Route path="purchase-orders/new" element={<AnimatedPage><PurchaseOrderCreate /></AnimatedPage>} />
                 <Route path="purchase-orders/:id" element={<AnimatedPage><PurchaseOrderDetail /></AnimatedPage>} />
+                <Route path="sla" element={<Navigate to="/slas" replace />} />
                 <Route path="slas" element={<PersonnelManagerRoute><AnimatedPage><SLAs /></AnimatedPage></PersonnelManagerRoute>} />
                 <Route path="checklists" element={<PersonnelManagerRoute><AnimatedPage><Checklists /></AnimatedPage></PersonnelManagerRoute>} />
             </Route>

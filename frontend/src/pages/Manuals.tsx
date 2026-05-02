@@ -165,7 +165,7 @@ export default function Manuals() {
                         <FileText size={32} className="text-n-muted" />
                     </div>
                     <p className="text-base font-semibold text-n-text">{t('manuals.noManuals')}</p>
-                    <p className="text-sm text-n-muted mt-1">{t('common.action.startBy')} {t('manuals.upload').toLowerCase()}</p>
+                    <p className="text-sm text-n-muted mt-1">{t('manuals.emptyHint')}</p>
                 </div>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

@@ -36,6 +36,7 @@ interface PersonnelForm {
     name: string;
     email: string;
     rankId: string;
+    role?: 'ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'VIEWER' | 'REQUESTER';
     facilityIds: string[];
 }
 
@@ -203,12 +204,13 @@ export default function Personnel() {
                 name: person.name,
                 email: person.email,
                 rankId: person.rankId || '',
+                role: (person.role as any) || 'TECHNICIAN',
             });
             const fIds = (person.facilityAssignments || []).map((fa: any) => fa.facilityId || fa.facility?.id).filter(Boolean);
             setSelectedFacilities(fIds);
         } else {
             setEditing(null);
-            reset({ name: '', email: '', rankId: '' });
+            reset({ name: '', email: '', rankId: '', role: 'TECHNICIAN' });
             setSelectedFacilities([]);
         }
         setIsModalOpen(true);
@@ -226,6 +228,7 @@ export default function Personnel() {
             name: d.name,
             email: d.email,
             rankId: d.rankId || undefined,
+            role: d.role || 'TECHNICIAN',
             facilityIds: selectedFacilities,
         };
         if (editing) updateMutation.mutate({ id: editing.id, data: payload });
@@ -459,6 +462,23 @@ export default function Personnel() {
                         <input type="email" {...register('email', { required: true })} className="input" placeholder="user@example.com" />
                         {!editing && <p className="text-xs text-n-muted mt-1">{i18t('personnel.confirmationEmailNotice')}</p>}
                     </div>
+                    {/* Role (RBAC) */}
+                    <div>
+                        <label className="label">{i18t('personnel.role')} *</label>
+                        <select
+                            {...register('role', { required: true })}
+                            className="input"
+                            defaultValue="TECHNICIAN"
+                        >
+                            <option value="ADMIN">{i18t('personnel.roleADMIN')}</option>
+                            <option value="MANAGER">{i18t('personnel.roleMANAGER')}</option>
+                            <option value="TECHNICIAN">{i18t('personnel.roleTECHNICIAN')}</option>
+                            <option value="VIEWER">{i18t('personnel.roleVIEWER')}</option>
+                            <option value="REQUESTER">{i18t('personnel.roleREQUESTER')}</option>
+                        </select>
+                        <p className="text-xs text-n-muted mt-1">{i18t('personnel.roleHint')}</p>
+                    </div>
+
                     
                     {/* Rank Selection - Grid Cards */}
                     <div>

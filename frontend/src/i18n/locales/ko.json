@@ -376,7 +376,9 @@
     "subtitle": "Stock tracking and management",
     "supplier": "Supplier",
     "partNo": "Part No",
-    "min": "Min."
+    "min": "Min.",
+    "itemName": "품목명",
+    "number": "번호"
   },
   "personnel": {
     "title": "인원 관리",
@@ -418,7 +420,13 @@
     "active": "Active",
     "facilityAssignmentsUnassigned": "Unassigned",
     "resendSuccess": "Confirmation email resent",
-    "confirmationEmailNotice": "A confirmation email will be sent. The user must verify their email and set a password before they can sign in."
+    "confirmationEmailNotice": "A confirmation email will be sent. The user must verify their email and set a password before they can sign in.",
+    "roleHint": "RBAC 접근 수준. 자신보다 높은 역할은 할당할 수 없습니다.",
+    "roleADMIN": "관리자",
+    "roleMANAGER": "매니저",
+    "roleTECHNICIAN": "기술자",
+    "roleVIEWER": "뷰어",
+    "roleREQUESTER": "요청자"
   },
   "settings": {
     "title": "설정",
@@ -1058,7 +1066,8 @@
     "download": "Download",
     "searchPlaceholder": "Search manuals...",
     "general": "General",
-    "title": "Manuals"
+    "title": "Manuals",
+    "emptyHint": "업로드부터 시작하세요"
   },
   "facilitySetup": {
     "defaultTemplates": "Default Templates",
@@ -1299,7 +1308,26 @@
     "all": "All"
   },
   "sla": {
-    "title": "SLA"
+    "title": "SLA 구성",
+    "subtitle": "작업 지시의 응답 및 해결 목표를 정의합니다.",
+    "create": "새 SLA",
+    "createFirst": "첫 SLA 만들기",
+    "empty": "아직 정의된 SLA가 없습니다",
+    "emptyHint": "작업 지시의 응답 및 해결 시간을 추적하려면 첫 SLA를 만드세요.",
+    "activeBreaches": "건의 활성 SLA 위반",
+    "breachesHint": "응답 또는 해결 목표를 초과하는 작업 지시.",
+    "responseTime": "응답 목표",
+    "resolutionTime": "해결 목표",
+    "escalation": "에스컬레이션",
+    "created": "SLA가 생성되었습니다",
+    "updated": "SLA가 업데이트되었습니다",
+    "nameRequired": "이름은 필수입니다",
+    "editTitle": "SLA 편집",
+    "createTitle": "SLA 만들기",
+    "name": "이름",
+    "responseTimeMin": "응답 시간 (분)",
+    "resolutionTimeMin": "해결 시간 (분)",
+    "escalationSettings": "에스컬레이션 임계값 (고급)"
   },
   "checklists": {
     "title": "체크리스트",

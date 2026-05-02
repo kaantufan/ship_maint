@@ -393,7 +393,9 @@
     "min": "Min.",
     "location": "Konum",
     "supplier": "Tedarikçi",
-    "newItem": "Yeni Malzeme"
+    "newItem": "Yeni Malzeme",
+    "itemName": "Malzeme Adı",
+    "number": "Numarası"
   },
   "personnel": {
     "title": "Personel Yönetimi",
@@ -435,7 +437,13 @@
     "confirmationEmailNotice": "Bir doğrulama e-postası gönderilecek. Kullanıcı oturum açabilmek için e-postasını doğrulamalı ve bir şifre belirlemesi gerekir.",
     "noRanksDefined": "Henüz rütbe tanımlanmamış. Önce Ayarlar'da rütbe oluşturun.",
     "level": "Seviye",
-    "permissions": "izin"
+    "permissions": "izin",
+    "roleHint": "RBAC erişim seviyesi. Kendi rolünüzden yüksek bir rol atayamazsınız.",
+    "roleADMIN": "Yönetici",
+    "roleMANAGER": "Müdür",
+    "roleTECHNICIAN": "Teknisyen",
+    "roleVIEWER": "Görüntüleyici",
+    "roleREQUESTER": "Talep Eden"
   },
   "settings": {
     "title": "Ayarlar",
@@ -847,7 +855,8 @@
     "upload": "Yükle",
     "noManuals": "Henüz kılavuz yüklenmemiş",
     "general": "Genel",
-    "allFacilities": "Tüm Tesisler"
+    "allFacilities": "Tüm Tesisler",
+    "emptyHint": "Yüklemeye başlayın"
   },
   "facilitySetup": {
     "title": "Yeni Tesis Oluştur",
@@ -1279,7 +1288,26 @@
     }
   },
   "sla": {
-    "title": "SLA"
+    "title": "SLA Yapılandırmaları",
+    "subtitle": "İş emirleri için yanıt ve çözüm sürelerini belirleyin.",
+    "create": "Yeni SLA",
+    "createFirst": "İlk SLA'nızı oluşturun",
+    "empty": "Henüz tanımlı SLA yok",
+    "emptyHint": "İş emirlerinin yanıt ve çözüm sürelerini takip etmek için ilk SLA'nızı oluşturun.",
+    "activeBreaches": "aktif SLA ihlali",
+    "breachesHint": "Yanıt veya çözüm hedefini aşan iş emirleri.",
+    "responseTime": "Yanıt Hedefi",
+    "resolutionTime": "Çözüm Hedefi",
+    "escalation": "Eskalasyon",
+    "created": "SLA oluşturuldu",
+    "updated": "SLA güncellendi",
+    "nameRequired": "Ad alanı zorunludur",
+    "editTitle": "SLA Düzenle",
+    "createTitle": "SLA Oluştur",
+    "name": "Ad",
+    "responseTimeMin": "Yanıt Süresi (dakika)",
+    "resolutionTimeMin": "Çözüm Süresi (dakika)",
+    "escalationSettings": "Eskalasyon eşikleri (gelişmiş)"
   },
   "checklists": {
     "title": "Kontrol Listeleri",

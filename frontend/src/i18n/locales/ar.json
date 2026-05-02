@@ -376,7 +376,9 @@
     "subtitle": "Stock tracking and management",
     "supplier": "Supplier",
     "partNo": "Part No",
-    "min": "Min."
+    "min": "Min.",
+    "itemName": "اسم العنصر",
+    "number": "رقم"
   },
   "personnel": {
     "title": "إدارة الموظفين",
@@ -418,7 +420,13 @@
     "active": "Active",
     "facilityAssignmentsUnassigned": "Unassigned",
     "resendSuccess": "Confirmation email resent",
-    "confirmationEmailNotice": "A confirmation email will be sent. The user must verify their email and set a password before they can sign in."
+    "confirmationEmailNotice": "A confirmation email will be sent. The user must verify their email and set a password before they can sign in.",
+    "roleHint": "مستوى الوصول RBAC. لا يمكنك تعيين دور أعلى من دورك.",
+    "roleADMIN": "مسؤول",
+    "roleMANAGER": "مدير",
+    "roleTECHNICIAN": "فني",
+    "roleVIEWER": "مشاهد",
+    "roleREQUESTER": "مقدم الطلب"
   },
   "settings": {
     "title": "الإعدادات",
@@ -1058,7 +1066,8 @@
     "download": "Download",
     "searchPlaceholder": "Search manuals...",
     "general": "General",
-    "title": "Manuals"
+    "title": "Manuals",
+    "emptyHint": "ابدأ بالتحميل"
   },
   "facilitySetup": {
     "defaultTemplates": "Default Templates",
@@ -1299,7 +1308,26 @@
     "all": "All"
   },
   "sla": {
-    "title": "SLA"
+    "title": "تكوينات SLA",
+    "subtitle": "حدد أهداف الاستجابة والحل لأوامر العمل.",
+    "create": "SLA جديد",
+    "createFirst": "أنشئ أول SLA",
+    "empty": "لم يتم تعريف أي SLA حتى الآن",
+    "emptyHint": "أنشئ أول SLA لتتبع أوقات الاستجابة والحل لأوامر العمل.",
+    "activeBreaches": "انتهاكات SLA نشطة",
+    "breachesHint": "أوامر العمل التي تتجاوز أهداف الاستجابة أو الحل.",
+    "responseTime": "هدف الاستجابة",
+    "resolutionTime": "هدف الحل",
+    "escalation": "التصعيد",
+    "created": "تم إنشاء SLA",
+    "updated": "تم تحديث SLA",
+    "nameRequired": "الاسم مطلوب",
+    "editTitle": "تعديل SLA",
+    "createTitle": "إنشاء SLA",
+    "name": "الاسم",
+    "responseTimeMin": "وقت الاستجابة (دقيقة)",
+    "resolutionTimeMin": "وقت الحل (دقيقة)",
+    "escalationSettings": "عتبات التصعيد (متقدم)"
   },
   "checklists": {
     "title": "قوائم المراجعة",

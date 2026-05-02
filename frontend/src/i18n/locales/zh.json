@@ -376,7 +376,9 @@
     "subtitle": "Stock tracking and management",
     "supplier": "Supplier",
     "partNo": "Part No",
-    "min": "Min."
+    "min": "Min.",
+    "itemName": "物品名称",
+    "number": "编号"
   },
   "personnel": {
     "title": "人员管理",
@@ -418,7 +420,13 @@
     "active": "Active",
     "facilityAssignmentsUnassigned": "Unassigned",
     "resendSuccess": "Confirmation email resent",
-    "confirmationEmailNotice": "A confirmation email will be sent. The user must verify their email and set a password before they can sign in."
+    "confirmationEmailNotice": "A confirmation email will be sent. The user must verify their email and set a password before they can sign in.",
+    "roleHint": "RBAC 访问级别。您无法分配高于自身的角色。",
+    "roleADMIN": "管理员",
+    "roleMANAGER": "经理",
+    "roleTECHNICIAN": "技术员",
+    "roleVIEWER": "查看者",
+    "roleREQUESTER": "申请人"
   },
   "settings": {
     "title": "设置",
@@ -1058,7 +1066,8 @@
     "download": "Download",
     "searchPlaceholder": "Search manuals...",
     "general": "General",
-    "title": "Manuals"
+    "title": "Manuals",
+    "emptyHint": "从上传开始"
   },
   "facilitySetup": {
     "defaultTemplates": "Default Templates",
@@ -1299,7 +1308,26 @@
     "all": "All"
   },
   "sla": {
-    "title": "SLA"
+    "title": "SLA 配置",
+    "subtitle": "为工单定义响应和解决目标。",
+    "create": "新建 SLA",
+    "createFirst": "创建第一个 SLA",
+    "empty": "尚未定义 SLA",
+    "emptyHint": "创建您的第一个 SLA,以跟踪工单的响应和解决时间。",
+    "activeBreaches": "个活动的 SLA 违规",
+    "breachesHint": "超出响应或解决目标的工单。",
+    "responseTime": "响应目标",
+    "resolutionTime": "解决目标",
+    "escalation": "升级",
+    "created": "SLA 已创建",
+    "updated": "SLA 已更新",
+    "nameRequired": "名称为必填项",
+    "editTitle": "编辑 SLA",
+    "createTitle": "创建 SLA",
+    "name": "名称",
+    "responseTimeMin": "响应时间(分钟)",
+    "resolutionTimeMin": "解决时间(分钟)",
+    "escalationSettings": "升级阈值(高级)"
   },
   "checklists": {
     "title": "检查清单",

@@ -376,7 +376,9 @@
     "shortageOnly": "Shortage Only",
     "stock": "Stock",
     "subtitle": "Stock tracking and management",
-    "supplier": "Supplier"
+    "supplier": "Supplier",
+    "itemName": "Artikelname",
+    "number": "Nummer"
   },
   "personnel": {
     "title": "Personalverwaltung",
@@ -418,7 +420,13 @@
     "resendSuccess": "Confirmation email resent",
     "technician": "Technician",
     "tipDoubleClick": "Double-click name or email to edit",
-    "viewer": "Viewer"
+    "viewer": "Viewer",
+    "roleHint": "RBAC-Zugriffsebene. Sie können keine höhere Rolle als Ihre eigene zuweisen.",
+    "roleADMIN": "Administrator",
+    "roleMANAGER": "Manager",
+    "roleTECHNICIAN": "Techniker",
+    "roleVIEWER": "Betrachter",
+    "roleREQUESTER": "Anforderer"
   },
   "settings": {
     "title": "Einstellungen",
@@ -784,7 +792,8 @@
     "searchPlaceholder": "Search manuals...",
     "subtitle": "Technical documents and user guides",
     "title": "Handbücher",
-    "upload": "Upload"
+    "upload": "Upload",
+    "emptyHint": "Beginnen Sie mit dem Hochladen"
   },
   "modules": {
     "analytics": "Analytics",
@@ -1299,7 +1308,26 @@
     "willBeDeleted": "{{count}} items will be deleted"
   },
   "sla": {
-    "title": "SLA"
+    "title": "SLA-Konfigurationen",
+    "subtitle": "Reaktions- und Lösungsziele für Arbeitsaufträge festlegen.",
+    "create": "Neues SLA",
+    "createFirst": "Erstes SLA erstellen",
+    "empty": "Noch keine SLAs definiert",
+    "emptyHint": "Erstellen Sie Ihr erstes SLA, um Reaktions- und Lösungszeiten zu verfolgen.",
+    "activeBreaches": "aktive SLA-Verletzungen",
+    "breachesHint": "Arbeitsaufträge, die ihre Reaktions- oder Lösungsziele überschreiten.",
+    "responseTime": "Reaktionsziel",
+    "resolutionTime": "Lösungsziel",
+    "escalation": "Eskalation",
+    "created": "SLA erstellt",
+    "updated": "SLA aktualisiert",
+    "nameRequired": "Name ist erforderlich",
+    "editTitle": "SLA bearbeiten",
+    "createTitle": "SLA erstellen",
+    "name": "Name",
+    "responseTimeMin": "Reaktionszeit (Min.)",
+    "resolutionTimeMin": "Lösungszeit (Min.)",
+    "escalationSettings": "Eskalations­schwellen (erweitert)"
   },
   "checklists": {
     "title": "Checklisten",

@@ -13,6 +13,28 @@ import { sendVerificationEmail, sendPasswordEmail } from '../services/emailServi
 import { canManageTargetUser, validatePermissionCascade } from '../utils/permissionCascade';
 import logger from '../config/logger';
 
+
+// SPRINT-A5: RBAC role accept on personnel create with self-elevation guard
+const ROLE_RANK: Record<string, number> = {
+    SUPER_ADMIN: 100,
+    ADMIN: 90,
+    MANAGER: 70,
+    TECHNICIAN: 50,
+    VIEWER: 30,
+    REQUESTER: 10,
+};
+function resolveCreateRole(currentUserRole: string, requested?: string): UserRole {
+    const allowed: UserRole[] = [UserRole.ADMIN, UserRole.MANAGER, UserRole.TECHNICIAN, UserRole.VIEWER, UserRole.REQUESTER];
+    const fallback: UserRole = UserRole.TECHNICIAN;
+    if (!requested) return fallback;
+    const requestedUpper = String(requested).toUpperCase();
+    if (!allowed.map(String).includes(requestedUpper)) return fallback;
+    const currentRank = ROLE_RANK[currentUserRole] ?? 0;
+    const requestedRank = ROLE_RANK[requestedUpper] ?? 999;
+    if (requestedRank > currentRank) return fallback; // self-elevation block
+    return (UserRole as any)[requestedUpper] as UserRole ?? fallback;
+}
+
 const router = Router();
 
 // List all personnel in company
@@ -232,7 +254,7 @@ router.post('/',
                             name,
                             username,
                             passwordHash: '', // Empty until verification
-                            role: UserRole.TECHNICIAN,
+                            role: resolveCreateRole(req.user!.role, (req.body as any)?.role),
                             status: UserStatus.PENDING,
                             rankId: rankId || null,
                             invitedById: req.user!.id,
@@ -250,7 +272,7 @@ router.post('/',
                             email,
                             username,
                             passwordHash: '', // Empty until verification
-                            role: UserRole.TECHNICIAN,
+                            role: resolveCreateRole(req.user!.role, (req.body as any)?.role),
                             status: UserStatus.PENDING,
                             rankId: rankId || null,
                             companyId: req.user!.companyId,

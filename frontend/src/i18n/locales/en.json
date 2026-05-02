@@ -393,7 +393,9 @@
     "min": "Min.",
     "location": "Location",
     "supplier": "Supplier",
-    "newItem": "New Item"
+    "newItem": "New Item",
+    "itemName": "Item Name",
+    "number": "Number"
   },
   "personnel": {
     "title": "Personnel Management",
@@ -435,7 +437,13 @@
     "level": "Level",
     "permissions": "permissions",
     "approve": "Approve",
-    "approvedSuccess": "Approved Success"
+    "approvedSuccess": "Approved Success",
+    "roleHint": "RBAC access level. You cannot assign a role higher than your own.",
+    "roleADMIN": "Administrator",
+    "roleMANAGER": "Manager",
+    "roleTECHNICIAN": "Technician",
+    "roleVIEWER": "Viewer",
+    "roleREQUESTER": "Requester"
   },
   "settings": {
     "title": "Settings",
@@ -1090,7 +1098,8 @@
     "upload": "Upload",
     "noManuals": "No manuals uploaded yet",
     "general": "General",
-    "allFacilities": "All Facilities"
+    "allFacilities": "All Facilities",
+    "emptyHint": "Start by uploading"
   },
   "pricing": {
     "title": "Plans & Pricing",
@@ -1279,7 +1288,26 @@
     "windowStart": "Window Start"
   },
   "sla": {
-    "title": "SLA"
+    "title": "SLA Configurations",
+    "subtitle": "Define response & resolution targets for work orders.",
+    "create": "New SLA",
+    "createFirst": "Create First SLA",
+    "empty": "No SLAs defined yet",
+    "emptyHint": "Create your first SLA to track work order response and resolution times.",
+    "activeBreaches": "active SLA breaches",
+    "breachesHint": "Work orders exceeding their response or resolution targets.",
+    "responseTime": "Response Target",
+    "resolutionTime": "Resolution Target",
+    "escalation": "Escalation",
+    "created": "SLA created",
+    "updated": "SLA updated",
+    "nameRequired": "Name is required",
+    "editTitle": "Edit SLA",
+    "createTitle": "Create SLA",
+    "name": "Name",
+    "responseTimeMin": "Response Time (min)",
+    "resolutionTimeMin": "Resolution Time (min)",
+    "escalationSettings": "Escalation thresholds (advanced)"
   },
   "checklists": {
     "title": "Checklists",

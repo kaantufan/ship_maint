@@ -376,7 +376,9 @@
     "subtitle": "Stock tracking and management",
     "supplier": "Supplier",
     "partNo": "Part No",
-    "min": "Min."
+    "min": "Min.",
+    "itemName": "アイテム名",
+    "number": "番号"
   },
   "personnel": {
     "title": "人員管理",
@@ -418,7 +420,13 @@
     "active": "Active",
     "facilityAssignmentsUnassigned": "Unassigned",
     "resendSuccess": "Confirmation email resent",
-    "confirmationEmailNotice": "A confirmation email will be sent. The user must verify their email and set a password before they can sign in."
+    "confirmationEmailNotice": "A confirmation email will be sent. The user must verify their email and set a password before they can sign in.",
+    "roleHint": "RBAC アクセスレベル。自分より上位の役割を割り当てることはできません。",
+    "roleADMIN": "管理者",
+    "roleMANAGER": "マネージャー",
+    "roleTECHNICIAN": "技術者",
+    "roleVIEWER": "閲覧者",
+    "roleREQUESTER": "申請者"
   },
   "settings": {
     "title": "設定",
@@ -1058,7 +1066,8 @@
     "download": "Download",
     "searchPlaceholder": "Search manuals...",
     "general": "General",
-    "title": "Manuals"
+    "title": "Manuals",
+    "emptyHint": "アップロードから始めましょう"
   },
   "facilitySetup": {
     "defaultTemplates": "Default Templates",
@@ -1299,7 +1308,26 @@
     "all": "All"
   },
   "sla": {
-    "title": "SLA"
+    "title": "SLA 設定",
+    "subtitle": "作業指示の応答と解決の目標を定義します。",
+    "create": "新規 SLA",
+    "createFirst": "最初の SLA を作成",
+    "empty": "まだ SLA が定義されていません",
+    "emptyHint": "最初の SLA を作成して、作業指示の応答と解決時間を追跡します。",
+    "activeBreaches": "件の SLA 違反",
+    "breachesHint": "応答または解決目標を超える作業指示。",
+    "responseTime": "応答目標",
+    "resolutionTime": "解決目標",
+    "escalation": "エスカレーション",
+    "created": "SLA を作成しました",
+    "updated": "SLA を更新しました",
+    "nameRequired": "名前は必須です",
+    "editTitle": "SLA を編集",
+    "createTitle": "SLA を作成",
+    "name": "名前",
+    "responseTimeMin": "応答時間(分)",
+    "resolutionTimeMin": "解決時間(分)",
+    "escalationSettings": "エスカレーション闾値(詳細)"
   },
   "checklists": {
     "title": "チェックリスト",

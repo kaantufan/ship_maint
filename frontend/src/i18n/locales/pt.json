@@ -376,7 +376,9 @@
     "subtitle": "Stock tracking and management",
     "supplier": "Supplier",
     "partNo": "Part No",
-    "min": "Min."
+    "min": "Min.",
+    "itemName": "Nome do item",
+    "number": "Número"
   },
   "personnel": {
     "title": "Gestao de pessoal",
@@ -418,7 +420,13 @@
     "active": "Active",
     "facilityAssignmentsUnassigned": "Unassigned",
     "resendSuccess": "Confirmation email resent",
-    "confirmationEmailNotice": "A confirmation email will be sent. The user must verify their email and set a password before they can sign in."
+    "confirmationEmailNotice": "A confirmation email will be sent. The user must verify their email and set a password before they can sign in.",
+    "roleHint": "Nível de acesso RBAC. Você não pode atribuir uma função superior à sua.",
+    "roleADMIN": "Administrador",
+    "roleMANAGER": "Gerente",
+    "roleTECHNICIAN": "Técnico",
+    "roleVIEWER": "Visualizador",
+    "roleREQUESTER": "Solicitante"
   },
   "settings": {
     "title": "Configuracoes",
@@ -1058,7 +1066,8 @@
     "download": "Download",
     "searchPlaceholder": "Search manuals...",
     "general": "General",
-    "title": "Manuals"
+    "title": "Manuals",
+    "emptyHint": "Comece carregando"
   },
   "facilitySetup": {
     "defaultTemplates": "Default Templates",
@@ -1299,7 +1308,26 @@
     "all": "All"
   },
   "sla": {
-    "title": "SLA"
+    "title": "Configurações de SLA",
+    "subtitle": "Definir metas de resposta e resolução para ordens de serviço.",
+    "create": "Novo SLA",
+    "createFirst": "Criar primeiro SLA",
+    "empty": "Nenhum SLA definido",
+    "emptyHint": "Crie seu primeiro SLA para rastrear tempos de resposta e resolução.",
+    "activeBreaches": "violações de SLA ativas",
+    "breachesHint": "Ordens de serviço que excedem as metas de resposta ou resolução.",
+    "responseTime": "Meta de resposta",
+    "resolutionTime": "Meta de resolução",
+    "escalation": "Escalonamento",
+    "created": "SLA criado",
+    "updated": "SLA atualizado",
+    "nameRequired": "O nome é obrigatório",
+    "editTitle": "Editar SLA",
+    "createTitle": "Criar SLA",
+    "name": "Nome",
+    "responseTimeMin": "Tempo de resposta (min)",
+    "resolutionTimeMin": "Tempo de resolução (min)",
+    "escalationSettings": "Limites de escalonamento (avançado)"
   },
   "checklists": {
     "title": "Listas de Verificação",

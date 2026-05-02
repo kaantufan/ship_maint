@@ -376,7 +376,9 @@
     "subtitle": "Stock tracking and management",
     "supplier": "Supplier",
     "partNo": "Part No",
-    "min": "Min."
+    "min": "Min.",
+    "itemName": "Название товара",
+    "number": "Номер"
   },
   "personnel": {
     "title": "Управление персоналом",
@@ -418,7 +420,13 @@
     "active": "Active",
     "facilityAssignmentsUnassigned": "Unassigned",
     "resendSuccess": "Confirmation email resent",
-    "confirmationEmailNotice": "A confirmation email will be sent. The user must verify their email and set a password before they can sign in."
+    "confirmationEmailNotice": "A confirmation email will be sent. The user must verify their email and set a password before they can sign in.",
+    "roleHint": "Уровень доступа RBAC. Нельзя назначить роль выше своей.",
+    "roleADMIN": "Администратор",
+    "roleMANAGER": "Менеджер",
+    "roleTECHNICIAN": "Техник",
+    "roleVIEWER": "Наблюдатель",
+    "roleREQUESTER": "Заявитель"
   },
   "settings": {
     "title": "Настройки",
@@ -1058,7 +1066,8 @@
     "download": "Download",
     "searchPlaceholder": "Search manuals...",
     "general": "General",
-    "title": "Manuals"
+    "title": "Manuals",
+    "emptyHint": "Начните с загрузки"
   },
   "facilitySetup": {
     "defaultTemplates": "Default Templates",
@@ -1299,7 +1308,26 @@
     "all": "All"
   },
   "sla": {
-    "title": "SLA"
+    "title": "Конфигурации SLA",
+    "subtitle": "Определите цели реагирования и разрешения для рабочих заданий.",
+    "create": "Новый SLA",
+    "createFirst": "Создать первый SLA",
+    "empty": "SLA пока не определены",
+    "emptyHint": "Создайте свой первый SLA для отслеживания времени реакции и разрешения.",
+    "activeBreaches": "активных нарушений SLA",
+    "breachesHint": "Рабочие задания, превышающие цели реагирования или разрешения.",
+    "responseTime": "Цель реагирования",
+    "resolutionTime": "Цель разрешения",
+    "escalation": "Эскалация",
+    "created": "SLA создан",
+    "updated": "SLA обновлён",
+    "nameRequired": "Имя обязательно",
+    "editTitle": "Редактировать SLA",
+    "createTitle": "Создать SLA",
+    "name": "Имя",
+    "responseTimeMin": "Время реакции (мин)",
+    "resolutionTimeMin": "Время разрешения (мин)",
+    "escalationSettings": "Пороги эскалации (расширенные)"
   },
   "checklists": {
     "title": "Контрольные Списки",
