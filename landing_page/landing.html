@@ -1669,7 +1669,12 @@
     a.rel = "noopener";
   });
   var nav = document.querySelector("a.nav-cta");
-  if (nav) nav.textContent = "Open Dashboard →";
+  if (nav) {
+    nav.textContent = "Open Dashboard →";
+    nav.href = u + "/login";
+    nav.target = "_blank";
+    nav.rel = "noopener";
+  }
 })();
 </script>
 </body>
