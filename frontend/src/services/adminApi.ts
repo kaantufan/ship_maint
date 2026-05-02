@@ -145,7 +145,7 @@ export const tenantsAPI = {
     },
     create: async (tenantData: {
         name: string;
-        subdomain: string;
+        subdomain?: string;
         plan?: string;
         maxUsers?: number;
         maxFacilities?: number;
@@ -155,7 +155,14 @@ export const tenantsAPI = {
         adminName?: string;
         adminPassword?: string;
     }) => {
-        const { data } = await adminApi.post('/admin/tenants', tenantData);
+        // Strip empty strings so backend triggers subdomain auto-generation +
+        // doesn't choke on optional billing/admin fields that the form leaves blank
+        const cleaned: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(tenantData)) {
+            if (v === '' || v === undefined || v === null) continue;
+            cleaned[k] = v;
+        }
+        const { data } = await adminApi.post('/admin/tenants', cleaned);
         return data;
     },
     update: async (id: string, tenantData: Record<string, unknown>) => {

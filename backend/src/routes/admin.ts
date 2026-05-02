@@ -166,7 +166,7 @@ router.get('/tenants/:id', async (req: Request, res: Response) => {
 // Create new tenant (Company provisioning)
 router.post('/tenants',
     body('name').isString().isLength({ min: 2 }),
-    body('subdomain').isString().isLength({ min: 2, max: 50 }).matches(/^[a-z0-9-]+$/),
+    body('subdomain').optional({ checkFalsy: true }).isString().isLength({ min: 2, max: 50 }).matches(/^[a-z0-9-]+$/),
     body('plan').optional().isIn(['basic', 'pro', 'enterprise']),
     body('adminEmail').optional().isEmail(),
     body('adminName').optional().isString(),
@@ -181,20 +181,45 @@ router.post('/tenants',
                 return;
             }
 
-            const { name, subdomain, plan, adminEmail, adminName, adminPassword, maxUsers, maxFacilities } = req.body;
+            let { name, subdomain, plan, adminEmail, adminName, adminPassword, maxUsers, maxFacilities } = req.body;
 
-            // Check subdomain availability
-            const existing = await prisma.company.findUnique({ where: { subdomain } });
-            if (existing) {
-                res.status(409).json({ success: false, error: 'Subdomain already taken' });
-                return;
-            }
+            const RESERVED_SUBDOMAINS = ['admin', 'api', 'www', 'app', 'mail', 'smtp', 'ftp', 'ns1', 'ns2', 'cdn', 'static', 'assets'];
 
-            // Reserved subdomains
-            const reserved = ['admin', 'api', 'www', 'app', 'mail', 'smtp', 'ftp', 'ns1', 'ns2', 'cdn', 'static', 'assets'];
-            if (reserved.includes(subdomain)) {
-                res.status(400).json({ success: false, error: 'Subdomain is reserved' });
-                return;
+            // Auto-generate subdomain from name if missing — avoids needing a Cloudflare DNS
+            // record per-test-tenant. Slug + 4-hex suffix until unique & non-reserved.
+            if (!subdomain || typeof subdomain !== 'string' || subdomain.trim() === '') {
+                const baseSlug = String(name)
+                    .toLowerCase()
+                    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '') // strip diacritics
+                    .replace(/[^a-z0-9]+/g, '-')
+                    .replace(/^-+|-+$/g, '')
+                    .slice(0, 30) || 'tenant';
+                let candidate = '';
+                for (let attempt = 0; attempt < 8; attempt++) {
+                    const suffix = Math.random().toString(16).slice(2, 6);
+                    candidate = `${baseSlug}-${suffix}`;
+                    if (RESERVED_SUBDOMAINS.includes(candidate)) continue;
+                    const taken = await prisma.company.findUnique({ where: { subdomain: candidate } });
+                    if (!taken) break;
+                    candidate = '';
+                }
+                if (!candidate) {
+                    res.status(500).json({ success: false, error: 'Failed to auto-generate unique subdomain' });
+                    return;
+                }
+                subdomain = candidate;
+                logger.info('Tenant subdomain auto-generated', { name, subdomain });
+            } else {
+                // Explicit subdomain — validate availability and reserved list
+                const existing = await prisma.company.findUnique({ where: { subdomain } });
+                if (existing) {
+                    res.status(409).json({ success: false, error: 'Subdomain already taken' });
+                    return;
+                }
+                if (RESERVED_SUBDOMAINS.includes(subdomain)) {
+                    res.status(400).json({ success: false, error: 'Subdomain is reserved' });
+                    return;
+                }
             }
 
             // Provision tenant in a transaction
