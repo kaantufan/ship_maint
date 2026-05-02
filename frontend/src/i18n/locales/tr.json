@@ -1217,7 +1217,26 @@
     "title": "SLA"
   },
   "checklists": {
-    "title": "Kontrol Listeleri"
+    "title": "Kontrol Listeleri",
+    "subtitle": "İş emirleri için yeniden kullanılabilir muayene ve tamamlama formları.",
+    "create": "Yeni Şablon",
+    "createFirst": "İlk Şablonu Oluştur",
+    "createTitle": "Şablon Oluştur",
+    "editTitle": "Şablonu Düzenle",
+    "empty": "Henüz kontrol listesi şablonu yok",
+    "emptyHint": "Teknisyenlerin iş emirleri sırasında tutarlı muayeneler yapabilmesi için ilk şablonunuzu oluşturun.",
+    "name": "Ad",
+    "description": "Açıklama",
+    "fields": "alan",
+    "fieldsLabel": "Alanlar",
+    "addField": "Alan ekle",
+    "required": "Zorunlu",
+    "nameRequired": "Ad alanı zorunludur",
+    "fieldsRequired": "Tüm alanların bir etiketi olmalıdır",
+    "created": "Şablon oluşturuldu",
+    "updated": "Şablon güncellendi",
+    "cloned": "Şablon kopyalandı",
+    "cloneName": "Yeni ad:"
   },
   "compliance": {
     "title": "Uyumluluk"

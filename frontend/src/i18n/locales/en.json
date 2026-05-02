@@ -1217,7 +1217,26 @@
     "title": "SLA"
   },
   "checklists": {
-    "title": "Checklists"
+    "title": "Checklists",
+    "subtitle": "Reusable inspection and completion forms for work orders.",
+    "create": "New Template",
+    "createFirst": "Create First Template",
+    "createTitle": "Create Template",
+    "editTitle": "Edit Template",
+    "empty": "No checklist templates",
+    "emptyHint": "Create your first checklist template so technicians can complete consistent inspections during work orders.",
+    "name": "Name",
+    "description": "Description",
+    "fields": "field(s)",
+    "fieldsLabel": "Fields",
+    "addField": "Add field",
+    "required": "Req",
+    "nameRequired": "Name is required",
+    "fieldsRequired": "All fields must have a label",
+    "created": "Template created",
+    "updated": "Template updated",
+    "cloned": "Template cloned",
+    "cloneName": "New name:"
   },
   "compliance": {
     "title": "Compliance"
