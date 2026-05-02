@@ -37,7 +37,14 @@
         redir https://app.{$APP_DOMAIN}{uri} 301
     }
 
-    # Serve landing.html as the index
+    # Static assets — serve directly, no fallback (else CF cached HTML for missing files for 4h)
+    @static path /img/* /favicon.ico /site.webmanifest /robots.txt /sitemap.xml *.png *.jpg *.jpeg *.svg *.ico *.webmanifest
+    handle @static {
+        file_server
+        header Cache-Control "public, max-age=86400"
+    }
+
+    # HTML pages: try exact path, then fallback to landing.html
     handle {
         try_files {path} /landing.html
         file_server
