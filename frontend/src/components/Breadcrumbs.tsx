@@ -1,6 +1,7 @@
 import { Link, useLocation } from 'react-router-dom';
 import { CaretRight as ChevronRight, House as Home } from '@phosphor-icons/react';
 import { useTerminology } from '../hooks/useTerminology';
+import { useTranslation } from 'react-i18next';
 
 interface BreadcrumbItem {
     label: string;
@@ -10,6 +11,7 @@ interface BreadcrumbItem {
 export default function Breadcrumbs() {
     const location = useLocation();
     const t = useTerminology();
+    const { t: i18t } = useTranslation();
     const pathSegments = location.pathname.split('/').filter(Boolean);
 
     if (pathSegments.length === 0) return null;
@@ -27,15 +29,19 @@ export default function Breadcrumbs() {
         'personnel': t.personnel,
         'settings': t.settings,
         'account': t.myAccount,
-        'certificates': 'Certificates',
-        'surveys': 'Surveys',
-        'compliance': 'Compliance',
-        'reports': 'Reports',
+        'certificates': i18t('nav.certificates'),
+        'surveys': i18t('nav.surveys'),
+        'compliance': i18t('nav.compliance'),
+        'reports': i18t('nav.reports'),
         'my-facilities': t.facilities,
-        'facility-setup': 'Facility Setup',
-        'devices': 'Devices',
-        'purchase-orders': 'Purchase Orders',
-        'pricing': 'Pricing',
+        'facility-setup': i18t('nav.facilitySetup'),
+        'devices': i18t('nav.devices'),
+        'purchase-orders': i18t('nav.purchaseOrders'),
+        'pricing': i18t('nav.pricing'),
+        'checklists': i18t('nav.checklists'),
+        'sla': i18t('nav.sla'),
+        'profile': t.myAccount,
+        'admin': i18t('nav.admin'),
     };
 
     // UUID pattern to detect and skip raw UUIDs in breadcrumbs

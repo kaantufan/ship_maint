@@ -7,7 +7,7 @@ export default function NotFound() {
     const { t } = useTranslation();
 
     return (
-        <div className="min-h-screen bg-n-panel-alt flex items-center justify-center p-4">
+        <div className="dark min-h-screen bg-n-bg flex items-center justify-center p-4">
             <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}

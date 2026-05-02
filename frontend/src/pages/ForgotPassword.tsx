@@ -33,7 +33,7 @@ export default function ForgotPassword() {
 
     return (
         <div
-            className="min-h-screen flex items-center justify-center p-6 relative overflow-hidden"
+            className="dark min-h-screen flex items-center justify-center p-6 relative overflow-hidden"
             style={{
                 backgroundColor: '#06090D',
                 backgroundImage: 'radial-gradient(ellipse at 50% 0%, rgba(28, 111, 212, 0.08) 0%, transparent 60%), linear-gradient(180deg, #06090D 0%, #0A0E16 100%)',
