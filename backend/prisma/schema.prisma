@@ -22,6 +22,7 @@ datasource db {
 
 // Platform Admin rolü — AdminUser tablosu için
 enum AdminRole {
+  SUPER_ADMIN       // En üst seviye god — diğer god kullanıcıları yönetir
   PLATFORM_ADMIN    // Platform sahibi — tüm tenant'ları yönetir
   PLATFORM_SUPPORT  // Destek personeli — sınırlı yetki (gelecek için)
 }

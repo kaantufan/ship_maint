@@ -805,4 +805,229 @@ export const checkDomainHandler = async (req: Request, res: Response) => {
     }
 };
 
+
+// ============================================
+// ADMIN USER MANAGEMENT (god user CRUD)
+// SUPER_ADMIN only — except GET /users (any admin can list)
+// ============================================
+
+/**
+ * Helper: enforce SUPER_ADMIN-only access on a route.
+ */
+function requireSuperAdmin(req: Request, res: Response): boolean {
+    if (!req.adminUser) {
+        res.status(401).json({ success: false, error: { code: 'UNAUTHENTICATED', message: 'Not authenticated' } });
+        return false;
+    }
+    if (req.adminUser.role !== 'SUPER_ADMIN') {
+        res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'SUPER_ADMIN role required' } });
+        return false;
+    }
+    return true;
+}
+
+// GET /admin/users — list all god users (any admin can see)
+router.get('/users', async (req: Request, res: Response) => {
+    try {
+        const users = await prisma.adminUser.findMany({
+            select: {
+                id: true,
+                email: true,
+                name: true,
+                role: true,
+                isActive: true,
+                lastLoginAt: true,
+                createdAt: true,
+            },
+            orderBy: [
+                { role: 'asc' },
+                { createdAt: 'asc' },
+            ],
+        });
+        res.json({ success: true, data: users });
+    } catch (error) {
+        logger.error('Failed to list admin users', { error });
+        res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to list admin users' } });
+    }
+});
+
+// POST /admin/users — create new god user (SUPER_ADMIN only)
+router.post('/users',
+    body('email').isEmail().normalizeEmail(),
+    body('name').trim().isLength({ min: 2, max: 100 }),
+    body('password').isLength({ min: 12 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage('Password must be 12+ chars with uppercase, lowercase, and a number'),
+    body('role').isIn(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'PLATFORM_SUPPORT']),
+    async (req: Request, res: Response) => {
+        if (!requireSuperAdmin(req, res)) return;
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid input', details: errors.array() } });
+                return;
+            }
+            const { email, name, password, role } = req.body;
+            const existing = await prisma.adminUser.findUnique({ where: { email } });
+            if (existing) {
+                res.status(409).json({ success: false, error: { code: 'EMAIL_EXISTS', message: 'An admin user with this email already exists' } });
+                return;
+            }
+            const passwordHash = await bcrypt.hash(password, 10);
+            const created = await prisma.adminUser.create({
+                data: { email, name, passwordHash, role },
+                select: { id: true, email: true, name: true, role: true, isActive: true, createdAt: true },
+            });
+            await prisma.adminAuditLog.create({
+                data: {
+                    adminUserId: req.adminUser!.id,
+                    action: 'ADMIN_USER_CREATE',
+                    description: `Created admin user ${created.email} with role ${role}`,
+                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown',
+                },
+            });
+            logger.info('Admin user created', { creatorId: req.adminUser!.id, newUserId: created.id, role });
+            res.status(201).json({ success: true, data: created });
+        } catch (error) {
+            logger.error('Failed to create admin user', { error });
+            res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to create admin user' } });
+        }
+    }
+);
+
+// PATCH /admin/users/:id — update role / isActive / name (SUPER_ADMIN only)
+router.patch('/users/:id',
+    param('id').isUUID(),
+    body('role').optional().isIn(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'PLATFORM_SUPPORT']),
+    body('isActive').optional().isBoolean(),
+    body('name').optional().trim().isLength({ min: 2, max: 100 }),
+    async (req: Request, res: Response) => {
+        if (!requireSuperAdmin(req, res)) return;
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid input', details: errors.array() } });
+                return;
+            }
+            const { id } = req.params;
+            const { role, isActive, name } = req.body;
+
+            // Self-modification guard: cannot change own role / cannot deactivate self
+            if (id === req.adminUser!.id) {
+                if (role !== undefined && role !== req.adminUser!.role) {
+                    res.status(400).json({ success: false, error: { code: 'CANNOT_MODIFY_SELF', message: 'Cannot change your own role' } });
+                    return;
+                }
+                if (isActive === false) {
+                    res.status(400).json({ success: false, error: { code: 'CANNOT_MODIFY_SELF', message: 'Cannot deactivate yourself' } });
+                    return;
+                }
+            }
+
+            const target = await prisma.adminUser.findUnique({ where: { id } });
+            if (!target) {
+                res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Admin user not found' } });
+                return;
+            }
+
+            const updated = await prisma.adminUser.update({
+                where: { id },
+                data: {
+                    ...(role !== undefined && { role }),
+                    ...(isActive !== undefined && { isActive }),
+                    ...(name !== undefined && { name }),
+                },
+                select: { id: true, email: true, name: true, role: true, isActive: true, lastLoginAt: true, createdAt: true },
+            });
+
+            await prisma.adminAuditLog.create({
+                data: {
+                    adminUserId: req.adminUser!.id,
+                    action: 'ADMIN_USER_UPDATE',
+                    description: `Updated admin user ${updated.email}: ${JSON.stringify({ role, isActive, name })}`,
+                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown',
+                },
+            });
+            res.json({ success: true, data: updated });
+        } catch (error) {
+            logger.error('Failed to update admin user', { error });
+            res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to update admin user' } });
+        }
+    }
+);
+
+// POST /admin/users/:id/reset-password — generate new password (SUPER_ADMIN only)
+router.post('/users/:id/reset-password',
+    param('id').isUUID(),
+    body('newPassword').isLength({ min: 12 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/),
+    async (req: Request, res: Response) => {
+        if (!requireSuperAdmin(req, res)) return;
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid input' } });
+                return;
+            }
+            const { id } = req.params;
+            const { newPassword } = req.body;
+            const target = await prisma.adminUser.findUnique({ where: { id } });
+            if (!target) {
+                res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Admin user not found' } });
+                return;
+            }
+            const passwordHash = await bcrypt.hash(newPassword, 10);
+            await prisma.adminUser.update({ where: { id }, data: { passwordHash } });
+            await prisma.adminAuditLog.create({
+                data: {
+                    adminUserId: req.adminUser!.id,
+                    action: 'ADMIN_USER_PASSWORD_RESET',
+                    description: `Reset password for admin user ${target.email}`,
+                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown',
+                },
+            });
+            res.json({ success: true, message: 'Password reset successfully' });
+        } catch (error) {
+            logger.error('Failed to reset admin password', { error });
+            res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to reset password' } });
+        }
+    }
+);
+
+// DELETE /admin/users/:id — hard delete (SUPER_ADMIN only, cannot delete self)
+router.delete('/users/:id',
+    param('id').isUUID(),
+    async (req: Request, res: Response) => {
+        if (!requireSuperAdmin(req, res)) return;
+        try {
+            const { id } = req.params;
+            if (id === req.adminUser!.id) {
+                res.status(400).json({ success: false, error: { code: 'CANNOT_DELETE_SELF', message: 'Cannot delete yourself' } });
+                return;
+            }
+            const target = await prisma.adminUser.findUnique({ where: { id } });
+            if (!target) {
+                res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Admin user not found' } });
+                return;
+            }
+            // Audit logs reference admin_users with ON DELETE RESTRICT — soft delete via isActive=false instead
+            const updated = await prisma.adminUser.update({
+                where: { id },
+                data: { isActive: false },
+                select: { id: true, email: true, isActive: true },
+            });
+            await prisma.adminAuditLog.create({
+                data: {
+                    adminUserId: req.adminUser!.id,
+                    action: 'ADMIN_USER_DELETE',
+                    description: `Deactivated admin user ${target.email}`,
+                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown',
+                },
+            });
+            res.json({ success: true, data: updated });
+        } catch (error) {
+            logger.error('Failed to delete admin user', { error });
+            res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to delete admin user' } });
+        }
+    }
+);
+
+
 export default router;

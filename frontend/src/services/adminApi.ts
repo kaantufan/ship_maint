@@ -71,13 +71,13 @@ export const analyticsAPI = {
     // Platform overview stats
     getOverview: async () => {
         const { data } = await adminApi.get('/admin/analytics/overview');
-        return data;
+        return data?.data ?? data;
     },
 
     // User analytics with period
     getUsers: async (period: '7d' | '30d' | '90d' = '30d') => {
         const { data } = await adminApi.get('/admin/analytics/users', { params: { period } });
-        return data;
+        return data?.data ?? data;
     },
 
     // Detailed user info
@@ -89,19 +89,19 @@ export const analyticsAPI = {
     // Work order analytics
     getWorks: async (period: '7d' | '30d' | '90d' = '30d') => {
         const { data } = await adminApi.get('/admin/analytics/works', { params: { period } });
-        return data;
+        return data?.data ?? data;
     },
 
     // Feedback data
     getFeedback: async (page: number = 1, limit: number = 50) => {
         const { data } = await adminApi.get('/admin/analytics/feedback', { params: { page, limit } });
-        return data;
+        return data?.data ?? data;
     },
 
     // Activity logs
     getActivityLogs: async (params?: { limit?: number; userId?: string; action?: string; startDate?: string; endDate?: string }) => {
         const { data } = await adminApi.get('/admin/analytics/activity-logs', { params });
-        return data;
+        return data?.data ?? data;
     },
 
     // Company users
@@ -181,6 +181,33 @@ export const auditLogsAPI = {
         const { data } = await adminApi.get('/admin/audit-logs', { params });
         return data;
     }
+};
+
+
+// ============================================
+// ADMIN USERS (god user CRUD — SUPER_ADMIN only)
+// ============================================
+export const adminUsersAPI = {
+    list: async () => {
+        const { data } = await adminApi.get('/admin/users');
+        return data?.data ?? data;
+    },
+    create: async (payload: { email: string; name: string; password: string; role: 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'PLATFORM_SUPPORT' }) => {
+        const { data } = await adminApi.post('/admin/users', payload);
+        return data?.data ?? data;
+    },
+    update: async (id: string, payload: Partial<{ role: 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'PLATFORM_SUPPORT'; isActive: boolean; name: string }>) => {
+        const { data } = await adminApi.patch(`/admin/users/${id}`, payload);
+        return data?.data ?? data;
+    },
+    resetPassword: async (id: string, newPassword: string) => {
+        const { data } = await adminApi.post(`/admin/users/${id}/reset-password`, { newPassword });
+        return data;
+    },
+    deactivate: async (id: string) => {
+        const { data } = await adminApi.delete(`/admin/users/${id}`);
+        return data?.data ?? data;
+    },
 };
 
 export default adminApi;
