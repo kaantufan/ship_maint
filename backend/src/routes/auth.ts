@@ -117,6 +117,7 @@ router.post('/login',
             };
             let user;
 
+            // Step 1: try strict tenant-scoped lookup (subdomain matched a real tenant)
             if (req.tenantId) {
                 if (isEmail) {
                     user = await prisma.user.findUnique({
@@ -129,23 +130,28 @@ router.post('/login',
                         include: userInclude
                     });
                 }
-            } else {
-                // No tenant context (dev mode / direct access)
-                if (config.nodeEnv === 'development') {
-                    if (isEmail) {
-                        user = await prisma.user.findFirst({
-                            where: { email: identifier },
-                            include: userInclude
-                        });
-                    } else {
-                        user = await prisma.user.findFirst({
-                            where: { username: identifier.toLowerCase() },
-                            include: userInclude
-                        });
-                    }
+            }
+
+            // Step 2: fallback — cross-tenant lookup so users from a tenant whose
+            // subdomain has no DNS record yet can still login from app.neryth.com.
+            // If multiple tenants share the same email, newest match wins (the user
+            // can later access their company from a tenant-aware URL).
+            if (!user) {
+                if (isEmail) {
+                    user = await prisma.user.findFirst({
+                        where: { email: identifier, deletedAt: null },
+                        include: userInclude,
+                        orderBy: { createdAt: 'desc' }
+                    });
                 } else {
-                    res.status(400).json({ success: false, error: 'Tenant context required for login' });
-                    return;
+                    user = await prisma.user.findFirst({
+                        where: { username: identifier.toLowerCase(), deletedAt: null },
+                        include: userInclude,
+                        orderBy: { createdAt: 'desc' }
+                    });
+                }
+                if (user && req.tenantId && user.companyId !== req.tenantId) {
+                    logger.info('[Login] cross-tenant fallback', { identifier, requestedTenant: req.tenantId, actualTenant: user.companyId });
                 }
             }
 

@@ -275,6 +275,10 @@ router.post('/tenants',
                             passwordHash,
                             name: adminName || 'Company Administrator',
                             role: 'ADMIN',
+                            // god dashboard tarafından oluşturulan admin user — email verify
+                            // flow'una sokmaya gerek yok, direkt aktif/onaylı.
+                            status: 'APPROVED',
+                            emailVerified: true,
                             companyId: company.id
                         }
                     });
