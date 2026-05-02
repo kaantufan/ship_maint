@@ -411,6 +411,26 @@ export default function UltraPremiumDashboard() {
         refetchInterval: 10000,
     });
 
+    // AI usage analytics
+    const {
+        data: aiUsage,
+        isLoading: isAiLoading,
+    } = useQuery({
+        queryKey: ['admin', 'ai-usage', selectedPeriod],
+        queryFn: () => analyticsAPI.getAiUsage(selectedPeriod),
+    });
+
+    // System health snapshot — refetch every 30s
+    const {
+        data: systemHealth,
+        isLoading: isHealthLoading,
+        refetch: refetchHealth,
+    } = useQuery({
+        queryKey: ['admin', 'system-health'],
+        queryFn: () => analyticsAPI.getSystemHealth(),
+        refetchInterval: 30000,
+    });
+
     // ==========================================
     // DERIVED DATA
     // ==========================================
@@ -1196,6 +1216,233 @@ export default function UltraPremiumDashboard() {
                 </motion.div>
 
                 {/* ==========================================
+                    AI USAGE SECTION
+                ========================================== */}
+                <motion.div
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.5 }}
+                >
+                    <Card className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl overflow-hidden">
+                        <CardHeader className="p-6 border-b border-white/10">
+                            <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-3">
+                                    <div className="w-10 h-10 rounded-lg bg-amber-500/10 flex items-center justify-center">
+                                        <Activity className="w-5 h-5 text-amber-500" />
+                                    </div>
+                                    <div>
+                                        <h3 className="text-lg font-semibold text-zinc-100">AI Usage & Cost</h3>
+                                        <p className="text-sm text-zinc-400">Token kullanımı, maliyet ve model dağılımı ({selectedPeriod})</p>
+                                    </div>
+                                </div>
+                                {aiUsage?.totals && (
+                                    <div className="hidden md:flex items-center gap-5 text-right">
+                                        <div>
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500">Çağrı</p>
+                                            <p className="text-lg font-semibold text-zinc-100">{aiUsage.totals.calls.toLocaleString()}</p>
+                                        </div>
+                                        <div>
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500">Token</p>
+                                            <p className="text-lg font-semibold text-zinc-100">{aiUsage.totals.tokens.toLocaleString()}</p>
+                                        </div>
+                                        <div>
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500">Maliyet</p>
+                                            <p className="text-lg font-semibold text-amber-300">${(aiUsage.totals.cost ?? 0).toFixed(2)}</p>
+                                        </div>
+                                        <div>
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500">Başarı</p>
+                                            <p className="text-lg font-semibold text-emerald-300">{(aiUsage.totals.successRate ?? 0).toFixed(1)}%</p>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </CardHeader>
+                        <CardContent className="p-6">
+                            {isAiLoading ? (
+                                <ChartSkeleton height={260} />
+                            ) : !aiUsage || (aiUsage.totals?.calls ?? 0) === 0 ? (
+                                <EmptyState message="Bu dönem için AI kullanımı kaydı yok" />
+                            ) : (
+                                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                                    {/* Daily token trend */}
+                                    <div className="lg:col-span-2 h-[260px]">
+                                        <p className="text-xs uppercase tracking-wider text-zinc-500 mb-2">Günlük token kullanımı</p>
+                                        <ResponsiveContainer width="100%" height="100%">
+                                            <ComposedChart data={aiUsage.dailyTrend || []} margin={{ top: 10, right: 10, bottom: 0, left: 0 }}>
+                                                <defs>
+                                                    <linearGradient id="aiTokensGradient" x1="0" y1="0" x2="0" y2="1">
+                                                        <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.4} />
+                                                        <stop offset="95%" stopColor="#f59e0b" stopOpacity={0} />
+                                                    </linearGradient>
+                                                </defs>
+                                                <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
+                                                <XAxis dataKey="date" stroke="#52525b" fontSize={11} tickLine={false} axisLine={false} tickFormatter={(d) => d?.slice(5)} />
+                                                <YAxis stroke="#52525b" fontSize={11} tickLine={false} axisLine={false} />
+                                                <Tooltip contentStyle={{ backgroundColor: '#0f1117', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', color: '#fafafa' }} />
+                                                <Area type="monotone" dataKey="tokens" stroke="#f59e0b" strokeWidth={2} fill="url(#aiTokensGradient)" />
+                                            </ComposedChart>
+                                        </ResponsiveContainer>
+                                    </div>
+
+                                    {/* By chatbot list */}
+                                    <div>
+                                        <p className="text-xs uppercase tracking-wider text-zinc-500 mb-2">Chatbot türüne göre</p>
+                                        <div className="space-y-2.5">
+                                            {(aiUsage.byChatbot || []).slice(0, 5).map((c: any) => {
+                                                const max = Math.max(...(aiUsage.byChatbot || []).map((x: any) => x.calls || 0), 1);
+                                                const pct = ((c.calls || 0) / max) * 100;
+                                                return (
+                                                    <div key={c.chatbot}>
+                                                        <div className="flex items-center justify-between text-xs mb-1">
+                                                            <span className="text-zinc-300 font-medium uppercase">{c.chatbot}</span>
+                                                            <span className="text-zinc-500">{c.calls} çağrı · ${(c.costUsd || 0).toFixed(3)}</span>
+                                                        </div>
+                                                        <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
+                                                            <div className="h-full bg-amber-500/60 rounded-full" style={{ width: `${pct}%` }} />
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                            {(aiUsage.byChatbot || []).length === 0 && (
+                                                <p className="text-xs text-zinc-500">Veri yok</p>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* By model — table */}
+                            {aiUsage?.byModel && aiUsage.byModel.length > 0 && (
+                                <div className="mt-6 pt-6 border-t border-white/10">
+                                    <p className="text-xs uppercase tracking-wider text-zinc-500 mb-3">Modele göre kullanım</p>
+                                    <table className="w-full">
+                                        <thead>
+                                            <tr className="text-left text-[10px] uppercase tracking-wider text-zinc-500">
+                                                <th className="pb-2 font-medium">Model</th>
+                                                <th className="pb-2 font-medium">Provider</th>
+                                                <th className="pb-2 font-medium text-right">Çağrı</th>
+                                                <th className="pb-2 font-medium text-right">Token</th>
+                                                <th className="pb-2 font-medium text-right">Maliyet</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {aiUsage.byModel.slice(0, 6).map((m: any) => (
+                                                <tr key={`${m.provider}-${m.model}`} className="border-t border-white/5">
+                                                    <td className="py-2 text-sm text-zinc-200 font-mono">{m.model}</td>
+                                                    <td className="py-2 text-xs text-zinc-400">{m.provider}</td>
+                                                    <td className="py-2 text-sm text-zinc-300 text-right font-medium">{m.calls}</td>
+                                                    <td className="py-2 text-sm text-zinc-300 text-right font-mono">{m.totalTokens.toLocaleString()}</td>
+                                                    <td className="py-2 text-sm text-amber-300 text-right font-mono">${(m.costUsd || 0).toFixed(4)}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                        </CardContent>
+                    </Card>
+                </motion.div>
+
+                {/* ==========================================
+                    SYSTEM HEALTH SECTION
+                ========================================== */}
+                <motion.div
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.55 }}
+                >
+                    <Card className="bg-white/5 backdrop-blur-md border border-white/10 rounded-xl overflow-hidden">
+                        <CardHeader className="p-6 border-b border-white/10">
+                            <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-3">
+                                    <div className="w-10 h-10 rounded-lg bg-emerald-500/10 flex items-center justify-center">
+                                        <Shield className="w-5 h-5 text-emerald-400" />
+                                    </div>
+                                    <div>
+                                        <h3 className="text-lg font-semibold text-zinc-100">System Health</h3>
+                                        <p className="text-sm text-zinc-400">DB, process ve güvenlik telemetrisi</p>
+                                    </div>
+                                </div>
+                                {systemHealth?.status && (
+                                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border ${
+                                        systemHealth.status === 'healthy' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' :
+                                        systemHealth.status === 'degraded' ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' :
+                                        'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                    }`}>
+                                        <span className={`w-1.5 h-1.5 rounded-full ${
+                                            systemHealth.status === 'healthy' ? 'bg-emerald-400' :
+                                            systemHealth.status === 'degraded' ? 'bg-amber-400' : 'bg-rose-400'
+                                        }`} />
+                                        {systemHealth.status === 'healthy' ? 'Sağlıklı' : systemHealth.status === 'degraded' ? 'Yavaşlamış' : 'Sorunlu'}
+                                    </span>
+                                )}
+                            </div>
+                        </CardHeader>
+                        <CardContent className="p-6">
+                            {isHealthLoading ? (
+                                <ChartSkeleton height={200} />
+                            ) : !systemHealth ? (
+                                <EmptyState message="System health verisi alınamadı" />
+                            ) : (
+                                <>
+                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                        <div className="rounded-lg bg-white/5 border border-white/10 p-4">
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">DB Latency</p>
+                                            <p className="text-2xl font-semibold text-zinc-100 font-mono">{systemHealth.checks?.database?.latencyMs ?? 0}<span className="text-sm text-zinc-500 font-sans"> ms</span></p>
+                                            <p className="text-[10px] text-zinc-500 mt-1">{systemHealth.checks?.database?.status === 'ok' ? 'Normal' : 'Yavaş'}</p>
+                                        </div>
+                                        <div className="rounded-lg bg-white/5 border border-white/10 p-4">
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">Uptime</p>
+                                            <p className="text-2xl font-semibold text-zinc-100 font-mono">{Math.floor((systemHealth.checks?.process?.uptimeSec ?? 0) / 3600)}<span className="text-sm text-zinc-500 font-sans"> sa</span></p>
+                                            <p className="text-[10px] text-zinc-500 mt-1">{Math.floor(((systemHealth.checks?.process?.uptimeSec ?? 0) % 3600) / 60)} dk</p>
+                                        </div>
+                                        <div className="rounded-lg bg-white/5 border border-white/10 p-4">
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">Memory</p>
+                                            <p className="text-2xl font-semibold text-zinc-100 font-mono">{systemHealth.checks?.process?.memoryUsedMb ?? 0}<span className="text-sm text-zinc-500 font-sans"> MB</span></p>
+                                            <p className="text-[10px] text-zinc-500 mt-1">heap {systemHealth.checks?.process?.memoryHeapMb ?? 0} MB</p>
+                                        </div>
+                                        <div className="rounded-lg bg-white/5 border border-white/10 p-4">
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">Failed Logins (24h)</p>
+                                            <p className={`text-2xl font-semibold font-mono ${
+                                                (systemHealth.checks?.security?.failedLogins24h ?? 0) > 20 ? 'text-rose-300' :
+                                                (systemHealth.checks?.security?.failedLogins24h ?? 0) > 5 ? 'text-amber-300' : 'text-zinc-100'
+                                            }`}>{systemHealth.checks?.security?.failedLogins24h ?? 0}</p>
+                                            <p className="text-[10px] text-zinc-500 mt-1">{systemHealth.checks?.security?.accountsLockedNow ?? 0} hesap kilitli</p>
+                                        </div>
+                                    </div>
+
+                                    {/* Row counts */}
+                                    {systemHealth.rowCounts && (
+                                        <div className="mt-5 pt-5 border-t border-white/10 grid grid-cols-2 md:grid-cols-5 gap-4">
+                                            {[
+                                                { label: 'Tenants', value: systemHealth.rowCounts.companies },
+                                                { label: 'Kullanıcılar', value: systemHealth.rowCounts.users },
+                                                { label: 'İş Emirleri', value: systemHealth.rowCounts.workOrders },
+                                                { label: 'Embeddings', value: systemHealth.rowCounts.embeddings },
+                                                { label: 'AI Logs (24h)', value: systemHealth.rowCounts.aiLogs24h },
+                                            ].map((r) => (
+                                                <div key={r.label}>
+                                                    <p className="text-[10px] uppercase tracking-wider text-zinc-500 mb-0.5">{r.label}</p>
+                                                    <p className="text-lg font-semibold text-zinc-100 font-mono">{(r.value ?? 0).toLocaleString()}</p>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    <div className="mt-4 flex items-center justify-between text-[10px] text-zinc-500">
+                                        <span>Son güncelleme: {systemHealth.generatedAt ? new Date(systemHealth.generatedAt).toLocaleTimeString('tr-TR') : '-'}</span>
+                                        <button
+                                            onClick={() => refetchHealth()}
+                                            className="text-zinc-400 hover:text-zinc-100 underline-offset-2 hover:underline"
+                                        >Yenile</button>
+                                    </div>
+                                </>
+                            )}
+                        </CardContent>
+                    </Card>
+                </motion.div>
+
+                                {/* ==========================================
                     USER DETAIL MODAL
                 ========================================== */}
                 <UserDetailModal
