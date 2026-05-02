@@ -1322,5 +1322,13 @@
       "notifications": "Check Notifications",
       "myFacilities": "My Facilities"
     }
+  },
+  "updatePrompt": {
+    "title": "Update Available",
+    "body": "A new version is ready. Restart to update.",
+    "update": "Update",
+    "notNow": "Not Now",
+    "offlineTitle": "Offline Ready",
+    "offlineBody": "The app can also work without internet."
   }
 }

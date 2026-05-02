@@ -6,8 +6,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { DownloadSimple as Download, X, ArrowsClockwise as RefreshCw, CheckCircle as CheckCircle2 } from '@phosphor-icons/react';
 import { useServiceWorkerUpdate } from '../hooks/useServiceWorkerUpdate';
 import { hapticFeedback } from '../utils/pwa';
+import { useTranslation } from 'react-i18next';
 
 export default function UpdatePrompt() {
+    const { t } = useTranslation();
     const {
         needRefresh,
         offlineReady,
@@ -33,9 +35,9 @@ export default function UpdatePrompt() {
                         <Download className="w-5 h-5" />
                     </div>
                     <div className="flex-1 min-w-0">
-                        <p className="font-semibold text-sm">Update Available</p>
+                        <p className="font-semibold text-sm">{t('updatePrompt.title')}</p>
                         <p className="text-xs text-white/70 mt-0.5">
-                            A new version is ready. Restart to update.
+                            {t('updatePrompt.body')}
                         </p>
                         <div className="flex gap-2 mt-3">
                             <button
@@ -47,7 +49,7 @@ export default function UpdatePrompt() {
                                            rounded-lg text-xs font-semibold hover:bg-white/90 transition-colors duration-200"
                             >
                                 <RefreshCw className="w-3.5 h-3.5" />
-                                Update
+                                {t('updatePrompt.update')}
                             </button>
                             <button
                                 onClick={() => {
@@ -57,7 +59,7 @@ export default function UpdatePrompt() {
                                 className="px-3 py-1.5 text-white/60 hover:text-white
                                            rounded-lg text-xs font-medium transition-colors duration-200"
                             >
-                                Not Now
+                                {t('updatePrompt.notNow')}
                             </button>
                         </div>
                     </div>
@@ -83,9 +85,9 @@ export default function UpdatePrompt() {
                 >
                     <CheckCircle2 className="w-6 h-6 flex-shrink-0" />
                     <div className="flex-1 min-w-0">
-                        <p className="font-semibold text-sm">Offline Ready</p>
+                        <p className="font-semibold text-sm">{t('updatePrompt.offlineTitle')}</p>
                         <p className="text-xs text-white/70 mt-0.5">
-                            The app can also work without internet.
+                            {t('updatePrompt.offlineBody')}
                         </p>
                     </div>
                     <button

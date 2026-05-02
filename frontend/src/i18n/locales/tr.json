@@ -1322,5 +1322,13 @@
       "notifications": "Bildirimleri Kontrol Et",
       "myFacilities": "Tesislerim"
     }
+  },
+  "updatePrompt": {
+    "title": "Güncelleme Mevcut",
+    "body": "Yeni bir sürüm hazır. Güncellemek için yeniden başlatın.",
+    "update": "Güncelle",
+    "notNow": "Şimdi değil",
+    "offlineTitle": "Çevrimdışı Hazır",
+    "offlineBody": "Uygulama internet olmadan da çalışabilir."
   }
 }

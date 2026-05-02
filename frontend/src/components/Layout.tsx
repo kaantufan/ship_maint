@@ -557,7 +557,7 @@ export default function Layout() {
                                                     onClick={() => setProfileOpen(false)}
                                                 >
                                                     <Monitor size={15} />
-                                                    Devices
+                                                    {i18t('nav.devices')}
                                                 </Link>
                                                 <button
                                                     onClick={handleLogout}
