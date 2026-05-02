@@ -1440,6 +1440,7 @@
     ],
     "today": "Aujourd'hui",
     "overdue": "En retard",
-    "upcoming": "À venir"
+    "upcoming": "À venir",
+    "noPlanned": "Aucune maintenance prévue à cette date"
   }
 }

@@ -1440,6 +1440,7 @@
     ],
     "today": "今天",
     "overdue": "逾期",
-    "upcoming": "即将"
+    "upcoming": "即将",
+    "noPlanned": "此日期没有计划的维护"
   }
 }

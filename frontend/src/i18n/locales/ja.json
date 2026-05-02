@@ -1440,6 +1440,7 @@
     ],
     "today": "今日",
     "overdue": "期限超過",
-    "upcoming": "予定"
+    "upcoming": "予定",
+    "noPlanned": "この日に予定されたメンテナンスはありません"
   }
 }

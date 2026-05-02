@@ -1420,6 +1420,7 @@
     ],
     "today": "Bugün",
     "overdue": "Geciken",
-    "upcoming": "Yaklaşan"
+    "upcoming": "Yaklaşan",
+    "noPlanned": "Bu tarihte planlanmış bakım yok"
   }
 }

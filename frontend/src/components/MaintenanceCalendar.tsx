@@ -213,11 +213,11 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                 <div className="flex flex-wrap gap-4 mt-4 text-[11px] text-n-muted justify-center">
                     <div className="flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-n-crit opacity-80" />
-                        Overdue
+                        {t("calendar.overdue")}
                     </div>
                     <div className="flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-n-accent opacity-80" />
-                        Upcoming
+                        {t("calendar.upcoming")}
                     </div>
                     <div className="flex items-center gap-1.5">
                         <span className="w-3 h-3 rounded-full border border-n-text/30" />
@@ -232,7 +232,7 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                             {format(selectedDate, 'd MMMM yyyy, EEEE', { locale: enUS })}
                         </h3>
                         {selectedEvents.length === 0 ? (
-                            <p className="text-sm text-n-muted">No planned maintenance on this date</p>
+                            <p className="text-sm text-n-muted">{t("calendar.noPlanned")}</p>
                         ) : (
                             <div className="space-y-2 max-h-40 overflow-y-auto">
                                 {selectedEvents.map(event => (

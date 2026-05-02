@@ -1440,6 +1440,7 @@
     ],
     "today": "Heute",
     "overdue": "Überfällig",
-    "upcoming": "Anstehend"
+    "upcoming": "Anstehend",
+    "noPlanned": "Keine geplante Wartung an diesem Datum"
   }
 }
