@@ -16,6 +16,7 @@ import {
     List as Menu,
     X,
     Package,
+    Truck,
     GearSix as Settings,
     BookOpenText as BookOpen,
     CaretDoubleLeft as ChevronsLeft,
@@ -25,6 +26,8 @@ import {
     Monitor,
     Command,
     FileText,
+    Notepad as ClipboardCheck,
+    Clock,
 } from '@phosphor-icons/react';
 import { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -50,17 +53,10 @@ import HelpButton from './onboarding/HelpButton';
 import BottomTabBar from "./BottomTabBar";
 import QRScanButton from "./QRScanButton";
 
-/* ── Navigation sections (Neryth 4.0 — Pano S11 8-item sidebar) ──
- * ANA MENÜ:        Pano · İş Emirleri · Bakım
- * İŞLETME:         Tesisler/Filo · Envanter · Personel (canManage)
- * BELGELER:        Belgeler (tek item — sayfa içinde sub-tab Kılavuzlar/Sertifikalar/Anketler/Uyumluluk)
- * ANALİZ:          Raporlar
- * YÖNETİM:         Ayarlar (admin only)
- *
- * Sidebar'dan kaldırılanlar (Cmd+K command palette ile erişilebilir):
- *   /slas, /checklists, /certificates, /surveys, /compliance, /suppliers, /purchase-orders, /fleet (facilities sektör-bağlı)
- * Bunlar route olarak korunur, sadece sidebar'dan çıkarıldı (8-item hedefi).
- */
+/* ── Navigation sections ── */
+const personnelNavigation = [
+    { name: 'personnel', href: '/personnel', icon: Users },
+];
 const settingsNavigation = [
     { name: 'settings', href: '/settings', icon: Settings },
 ];
@@ -74,28 +70,34 @@ export default function Layout() {
     const { branding } = useBranding();
     const navigate = useNavigate();
 
-    /* ANA MENÜ — günlük operasyon (3 item) */
+    /* Operations */
     const operationsNav: NavItemType[] = [
         { name: t.dashboard, href: '/', icon: LayoutDashboard },
         { name: t.workOrders, href: '/work-orders', icon: ListChecks },
         { name: t.maintenance, href: '/maintenance', icon: ClipboardList },
+        { name: i18t('sla.title') || 'SLA', href: '/slas', icon: Clock },
+        { name: i18t('checklists.title') || 'Checklists', href: '/checklists', icon: ClipboardCheck },
     ];
-    /* İŞLETME — kaynaklar (2-3 item: Tesisler, Envanter, Personel)
-     * Personel: canManagePersonnel kontrolü ile — viewer'da gizlenir.
-     * Facility/Fleet: sektör-bağlı (Maritime'da "Filo" + Boat ikonu).
-     */
-    const businessNav: NavItemType[] = [
-        { name: t.facilities, href: '/facilities', icon: t.facilities === t.fleet ? Ship : Building2, dataTour: 'facilities-nav' },
-        { name: t.inventory, href: '/inventory', icon: Package },
-        ...(user && canManagePersonnel(user) ? [{ name: t.personnel, href: '/personnel', icon: Users }] : []),
+    /* Reference */
+    const referenceNav: NavItemType[] = [
+        { name: t.manuals, href: '/manuals', icon: BookOpen },
+        { name: t.certificates, href: '/certificates', icon: FileText },
+        { name: i18t('nav.surveys') || 'Surveys', href: '/surveys', icon: ClipboardCheck },
+        { name: i18t('compliance.title') || 'Compliance', href: '/compliance', icon: FileText },
     ];
-    /* BELGELER & UYUMLULUK — tek item, sayfa içinde sub-tab (Kılavuzlar/Sertifikalar/Anketler/Uyumluluk) */
-    const documentsNav: NavItemType[] = [
-        { name: i18t('nav.documents') || 'Belgeler', href: '/manuals', icon: BookOpen },
-    ];
-    /* ANALİZ — Raporlar (1 item) */
+    /* Insights — B-06 */
     const insightsNav: NavItemType[] = [
-        { name: i18t('reports.title') || 'Raporlar', href: '/reports', icon: FileText },
+        { name: i18t('reports.title') || 'Reports', href: '/reports', icon: FileText },
+    ];
+    /* Assets — hide /facilities when sector maps facilities→fleet (e.g. Maritime) */
+    const assetsNav: NavItemType[] = [
+        { name: t.fleet, href: '/fleet', icon: Ship },
+        ...(t.facilities !== t.fleet
+            ? [{ name: t.facilities, href: '/facilities', icon: Building2, dataTour: 'facilities-nav' }]
+            : []),
+        { name: t.inventory, href: '/inventory', icon: Package },
+        { name: t.suppliers, href: '/suppliers', icon: Truck },
+        { name: i18t('purchaseOrders.title') || 'Purchase Orders', href: '/purchase-orders', icon: ClipboardList },
     ];
 
     const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -335,23 +337,25 @@ export default function Layout() {
                     )}
                     {operationsNav.map(item => <NavItem key={item.href} item={item} />)}
 
-                    {/* İŞLETME — Tesisler · Envanter · Personel */}
-                    <SectionLabel label={i18t('nav.business') || 'İşletme'} />
-                    {businessNav.map(item => <NavItem key={item.href} item={item} />)}
+                    {/* Assets */}
+                    <SectionLabel label={i18t('nav.assets')} />
+                    {assetsNav.map(item => <NavItem key={item.href} item={item} />)}
 
-                    {/* BELGELER & UYUMLULUK — tek item (sayfa içinde sub-tab) */}
-                    <SectionLabel label={i18t('nav.documents') || 'Belgeler & Uyumluluk'} />
-                    {documentsNav.map(item => <NavItem key={item.href} item={item} />)}
+                    {/* Reference */}
+                    <SectionLabel label={i18t('nav.reference')} />
+                    {referenceNav.map(item => <NavItem key={item.href} item={item} />)}
 
-                    {/* ANALİZ — Raporlar */}
-                    <SectionLabel label={i18t('nav.insights') || 'Analiz'} />
+                    <SectionLabel label={i18t('nav.insights')} />
                     {insightsNav.map(item => <NavItem key={item.href} item={item} />)}
 
-                    {/* YÖNETİM — Ayarlar (admin only); Personel taşındı→İŞLETME */}
-                    {user && isAdmin(user) && (
+                    {/* Management — Personnel (visible to managers) + Settings (admin only) */}
+                    {user && (isAdmin(user) || canManagePersonnel(user)) && (
                         <>
                             <SectionLabel label={t.management} />
-                            {settingsNavigation.map(item => (
+                            {[
+                                ...(canManagePersonnel(user) ? personnelNavigation : []),
+                                ...(isAdmin(user) ? settingsNavigation : [])
+                            ].map(item => (
                                 <NavLink
                                     key={item.name}
                                     to={item.href}
