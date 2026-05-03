@@ -236,7 +236,7 @@ export default function Checklists() {
                   <button
                     onClick={() => handleClone(tpl)}
                     className="btn btn-sm btn-ghost"
-                    title="Clone"
+                    title={t('checklists.clone') || 'Clone'}
                   >
                     <Copy size={14} />
                   </button>
@@ -272,7 +272,7 @@ export default function Checklists() {
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   className="input w-full"
-                  placeholder="e.g. Daily Equipment Inspection"
+                  placeholder={t('checklists.namePlaceholder') || 'e.g. Daily Equipment Inspection'}
                   required
                 />
               </div>
@@ -316,7 +316,7 @@ export default function Checklists() {
                           value={field.label}
                           onChange={(e) => updateField(field.id, { label: e.target.value })}
                           className="input flex-1"
-                          placeholder="Field label"
+                          placeholder={t('checklists.fieldLabelPlaceholder') || 'Field label'}
                           required
                         />
                         <select
@@ -330,7 +330,7 @@ export default function Checklists() {
                         >
                           {FIELD_TYPES.map((ft) => (
                             <option key={ft.value} value={ft.value}>
-                              {ft.label}
+                              {t(`checklists.fieldTypes.${ft.value}`, ft.label)}
                             </option>
                           ))}
                         </select>
@@ -382,7 +382,7 @@ export default function Checklists() {
                             })
                           }
                           className="input w-full text-xs"
-                          placeholder="Options (comma-separated): OK, Needs attention, Critical"
+                          placeholder={t('checklists.optionsPlaceholder') || 'Options (comma-separated): OK, Needs attention, Critical'}
                         />
                       )}
                     </div>

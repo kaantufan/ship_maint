@@ -1377,7 +1377,19 @@
     "created": "Template created",
     "updated": "Template updated",
     "cloned": "Template cloned",
-    "cloneName": "New name:"
+    "cloneName": "New name:",
+    "namePlaceholder": "مثال: الفحص اليومي للمعدات",
+    "fieldLabelPlaceholder": "تسمية الحقل",
+    "optionsPlaceholder": "الخيارات (مفصولة بفواصل): موافق، انتباه، حرج",
+    "clone": "استنساخ",
+    "fieldTypes": {
+      "TEXT": "نص",
+      "NUMBER": "رقم",
+      "YES_NO": "نعم / لا",
+      "DROPDOWN": "قائمة منسدلة",
+      "PHOTO": "صورة",
+      "SIGNATURE": "توقيع"
+    }
   },
   "compliance": {
     "title": "الامتثال"

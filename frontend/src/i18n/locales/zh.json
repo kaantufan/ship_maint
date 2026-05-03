@@ -1377,7 +1377,19 @@
     "created": "Template created",
     "updated": "Template updated",
     "cloned": "Template cloned",
-    "cloneName": "New name:"
+    "cloneName": "New name:",
+    "namePlaceholder": "例如：每日设备检查",
+    "fieldLabelPlaceholder": "字段标签",
+    "optionsPlaceholder": "选项（逗号分隔）：OK、注意、关键",
+    "clone": "克隆",
+    "fieldTypes": {
+      "TEXT": "文本",
+      "NUMBER": "数字",
+      "YES_NO": "是 / 否",
+      "DROPDOWN": "下拉列表",
+      "PHOTO": "照片",
+      "SIGNATURE": "签名"
+    }
   },
   "compliance": {
     "title": "合规"

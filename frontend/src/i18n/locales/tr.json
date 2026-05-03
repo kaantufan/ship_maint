@@ -1357,7 +1357,19 @@
     "created": "Şablon oluşturuldu",
     "updated": "Şablon güncellendi",
     "cloned": "Şablon kopyalandı",
-    "cloneName": "Yeni ad:"
+    "cloneName": "Yeni ad:",
+    "namePlaceholder": "ör. Günlük Ekipman Kontrolü",
+    "fieldLabelPlaceholder": "Alan etiketi",
+    "optionsPlaceholder": "Seçenekler (virgülle ayrılmış): Tamam, Dikkat, Kritik",
+    "clone": "Kopyala",
+    "fieldTypes": {
+      "TEXT": "Metin",
+      "NUMBER": "Sayı",
+      "YES_NO": "Evet / Hayır",
+      "DROPDOWN": "Açılır Liste",
+      "PHOTO": "Fotoğraf",
+      "SIGNATURE": "İmza"
+    }
   },
   "compliance": {
     "title": "Uyumluluk"

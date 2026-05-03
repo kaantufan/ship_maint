@@ -41,7 +41,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 router.post(
     '/',
     authenticate,
-    authorize(UserRole.MANAGER),
+    authorize(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER),
     async (req: Request, res: Response) => {
         try {
             const companyId = req.user!.companyId;
@@ -58,7 +58,7 @@ router.post(
 router.put(
     '/:id',
     authenticate,
-    authorize(UserRole.MANAGER),
+    authorize(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER),
     async (req: Request, res: Response) => {
         try {
             const companyId = req.user!.companyId;
@@ -80,7 +80,7 @@ router.put(
 router.post(
     '/:id/clone',
     authenticate,
-    authorize(UserRole.MANAGER),
+    authorize(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER),
     async (req: Request, res: Response) => {
         try {
             const companyId = req.user!.companyId;

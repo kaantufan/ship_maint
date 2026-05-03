@@ -1377,7 +1377,19 @@
     "created": "Template created",
     "updated": "Template updated",
     "cloned": "Template cloned",
-    "cloneName": "New name:"
+    "cloneName": "New name:",
+    "namePlaceholder": "ex. Inspeção diária de equipamento",
+    "fieldLabelPlaceholder": "Rótulo do campo",
+    "optionsPlaceholder": "Opções (separadas por vírgula): OK, Atenção, Crítico",
+    "clone": "Clonar",
+    "fieldTypes": {
+      "TEXT": "Texto",
+      "NUMBER": "Número",
+      "YES_NO": "Sim / Não",
+      "DROPDOWN": "Lista suspensa",
+      "PHOTO": "Foto",
+      "SIGNATURE": "Assinatura"
+    }
   },
   "compliance": {
     "title": "Conformidade"

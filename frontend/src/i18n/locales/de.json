@@ -1377,7 +1377,19 @@
     "created": "Template created",
     "updated": "Template updated",
     "cloned": "Template cloned",
-    "cloneName": "New name:"
+    "cloneName": "New name:",
+    "namePlaceholder": "z. B. Tägliche Geräteprüfung",
+    "fieldLabelPlaceholder": "Feldbezeichnung",
+    "optionsPlaceholder": "Optionen (kommagetrennt): OK, Achtung, Kritisch",
+    "clone": "Klonen",
+    "fieldTypes": {
+      "TEXT": "Text",
+      "NUMBER": "Zahl",
+      "YES_NO": "Ja / Nein",
+      "DROPDOWN": "Dropdown",
+      "PHOTO": "Foto",
+      "SIGNATURE": "Unterschrift"
+    }
   },
   "compliance": {
     "title": "Compliance"

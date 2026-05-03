@@ -1377,7 +1377,19 @@
     "created": "Template created",
     "updated": "Template updated",
     "cloned": "Template cloned",
-    "cloneName": "New name:"
+    "cloneName": "New name:",
+    "namePlaceholder": "例：日次機器点検",
+    "fieldLabelPlaceholder": "フィールドラベル",
+    "optionsPlaceholder": "オプション（カンマ区切り）：OK、注意、重要",
+    "clone": "複製",
+    "fieldTypes": {
+      "TEXT": "テキスト",
+      "NUMBER": "数値",
+      "YES_NO": "はい / いいえ",
+      "DROPDOWN": "ドロップダウン",
+      "PHOTO": "写真",
+      "SIGNATURE": "署名"
+    }
   },
   "compliance": {
     "title": "コンプライアンス"

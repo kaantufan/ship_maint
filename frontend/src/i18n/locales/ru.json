@@ -1377,7 +1377,19 @@
     "created": "Template created",
     "updated": "Template updated",
     "cloned": "Template cloned",
-    "cloneName": "New name:"
+    "cloneName": "New name:",
+    "namePlaceholder": "напр. Ежедневный осмотр оборудования",
+    "fieldLabelPlaceholder": "Метка поля",
+    "optionsPlaceholder": "Варианты (через запятую): OK, Внимание, Критично",
+    "clone": "Клонировать",
+    "fieldTypes": {
+      "TEXT": "Текст",
+      "NUMBER": "Число",
+      "YES_NO": "Да / Нет",
+      "DROPDOWN": "Раскрывающийся список",
+      "PHOTO": "Фото",
+      "SIGNATURE": "Подпись"
+    }
   },
   "compliance": {
     "title": "Соответствие"

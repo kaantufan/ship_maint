@@ -1377,7 +1377,19 @@
     "created": "Template created",
     "updated": "Template updated",
     "cloned": "Template cloned",
-    "cloneName": "New name:"
+    "cloneName": "New name:",
+    "namePlaceholder": "예: 일일 장비 점검",
+    "fieldLabelPlaceholder": "필드 라벨",
+    "optionsPlaceholder": "옵션(쉼표 구분): OK, 주의, 중요",
+    "clone": "복제",
+    "fieldTypes": {
+      "TEXT": "텍스트",
+      "NUMBER": "숫자",
+      "YES_NO": "예 / 아니오",
+      "DROPDOWN": "드롭다운",
+      "PHOTO": "사진",
+      "SIGNATURE": "서명"
+    }
   },
   "compliance": {
     "title": "규정 준수"
