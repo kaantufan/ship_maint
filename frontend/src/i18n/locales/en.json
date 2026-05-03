@@ -1678,5 +1678,22 @@
         "systems": "Süreçler"
       }
     }
+  },
+  "units": {
+    "pcs": "adet",
+    "kg": "kg",
+    "g": "gr",
+    "lt": "lt",
+    "l": "lt",
+    "ml": "ml",
+    "m": "m",
+    "mm": "mm",
+    "cm": "cm",
+    "gal": "galon",
+    "box": "kutu",
+    "pack": "paket",
+    "set": "set",
+    "roll": "rulo",
+    "pair": "çift"
   }
 }
