@@ -168,8 +168,10 @@ Phase 10: Final Validation & Polish
 
 ## V6 Facility-Level Architecture
 
-### 15 Sectors (per facility)
-Default (base), Maritime, Aviation, Healthcare, Manufacturing, Facility Management, Transportation, Energy, Telecommunications, Agriculture, Hospitality, Education, Retail, Construction, Water & Wastewater
+### 11 Sectors (per facility) — Neryth 4.0 (3 May 2026)
+Default (base), Maritime, Aviation, Manufacturing, Facility Management, Transportation, Energy, Telecommunications, Agriculture, Construction, Water & Wastewater
+
+> **Note:** Healthcare, Hospitality, Education, Retail removed in 4.0 scope decision — Neryth focuses on industrial/infrastructure/operations sectors. CMMS features (PM/WO/SLA/certificates) align better with this set. Existing tenants with removed sectors get migrated to `DEFAULT` via Prisma migration.
 
 ### RBAC — 6 Roles (deny-by-default)
 `SUPER_ADMIN > ADMIN > MANAGER > TECHNICIAN > VIEWER > REQUESTER`

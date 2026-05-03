@@ -650,16 +650,12 @@
     "DEFAULT": "Padrão",
     "MARITIME": "Marítimo",
     "AVIATION": "Aviação",
-    "HEALTHCARE": "Saúde",
     "MANUFACTURING": "Manufatura",
     "FACILITY_MANAGEMENT": "Gestão de instalações",
     "TRANSPORTATION": "Transporte",
     "ENERGY": "Energia",
     "TELECOMMUNICATIONS": "Telecomunicações",
     "AGRICULTURE": "Agricultura",
-    "HOSPITALITY": "Hotelaria",
-    "EDUCATION": "Educação",
-    "RETAIL": "Varejo",
     "CONSTRUCTION": "Construção",
     "WATER_WASTEWATER": "Água e esgoto"
   },
@@ -1300,9 +1296,7 @@
   "sectors": {
     "default": "General",
     "aviation": "Aviation",
-    "healthcare": "Healthcare",
     "construction": "Construction",
-    "hospitality": "Hospitality",
     "agriculture": "Agriculture",
     "facilityManagement": "Facility Mgmt",
     "telecommunications": "Telecom",
@@ -1310,9 +1304,7 @@
     "maritime": "Maritime",
     "manufacturing": "Manufacturing",
     "transportation": "Transport",
-    "energy": "Energy",
-    "retail": "Retail",
-    "education": "Education"
+    "energy": "Energy"
   },
   "commandPalette": {
     "quickActions": "Quick Actions",

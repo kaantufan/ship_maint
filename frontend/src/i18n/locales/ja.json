@@ -650,16 +650,12 @@
     "DEFAULT": "デフォルト",
     "MARITIME": "海事",
     "AVIATION": "航空",
-    "HEALTHCARE": "医療",
     "MANUFACTURING": "製造",
     "FACILITY_MANAGEMENT": "施設管理",
     "TRANSPORTATION": "輸送",
     "ENERGY": "エネルギー",
     "TELECOMMUNICATIONS": "通信",
     "AGRICULTURE": "農業",
-    "HOSPITALITY": "宿泊業",
-    "EDUCATION": "教育",
-    "RETAIL": "小売",
     "CONSTRUCTION": "建設",
     "WATER_WASTEWATER": "上下水道"
   },
@@ -1300,9 +1296,7 @@
   "sectors": {
     "default": "General",
     "aviation": "Aviation",
-    "healthcare": "Healthcare",
     "construction": "Construction",
-    "hospitality": "Hospitality",
     "agriculture": "Agriculture",
     "facilityManagement": "Facility Mgmt",
     "telecommunications": "Telecom",
@@ -1310,9 +1304,7 @@
     "maritime": "Maritime",
     "manufacturing": "Manufacturing",
     "transportation": "Transport",
-    "energy": "Energy",
-    "retail": "Retail",
-    "education": "Education"
+    "energy": "Energy"
   },
   "commandPalette": {
     "quickActions": "Quick Actions",

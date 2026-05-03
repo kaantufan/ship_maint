@@ -156,22 +156,21 @@ model ErrorTrackingLog {
 
 // ============================================
 // SEKTÖR ENUM (V6 — Facility-Level Sectors)
+// Neryth 4.0 — 11 sektör (3 May 2026 scope kararı)
+// Kaldırılan: HEALTHCARE, HOSPITALITY, EDUCATION, RETAIL
+// (sanayi/altyapı/operasyon odağı; B2C/hizmet sektörleri kapsam dışı)
 // ============================================
 
 enum Sector {
   DEFAULT
   MARITIME
   AVIATION
-  HEALTHCARE
   MANUFACTURING
   FACILITY_MANAGEMENT
   TRANSPORTATION
   ENERGY
   TELECOMMUNICATIONS
   AGRICULTURE
-  HOSPITALITY
-  EDUCATION
-  RETAIL
   CONSTRUCTION
   WATER_WASTEWATER
 }

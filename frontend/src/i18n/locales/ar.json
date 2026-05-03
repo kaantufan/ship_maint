@@ -650,16 +650,12 @@
     "DEFAULT": "افتراضي",
     "MARITIME": "بحري",
     "AVIATION": "طيران",
-    "HEALTHCARE": "رعاية صحية",
     "MANUFACTURING": "تصنيع",
     "FACILITY_MANAGEMENT": "إدارة المنشآت",
     "TRANSPORTATION": "نقل",
     "ENERGY": "طاقة",
     "TELECOMMUNICATIONS": "اتصالات",
     "AGRICULTURE": "زراعة",
-    "HOSPITALITY": "ضيافة",
-    "EDUCATION": "تعليم",
-    "RETAIL": "تجارة التجزئة",
     "CONSTRUCTION": "بناء",
     "WATER_WASTEWATER": "مياه وصرف صحي"
   },
@@ -1300,9 +1296,7 @@
   "sectors": {
     "default": "General",
     "aviation": "Aviation",
-    "healthcare": "Healthcare",
     "construction": "Construction",
-    "hospitality": "Hospitality",
     "agriculture": "Agriculture",
     "facilityManagement": "Facility Mgmt",
     "telecommunications": "Telecom",
@@ -1310,9 +1304,7 @@
     "maritime": "Maritime",
     "manufacturing": "Manufacturing",
     "transportation": "Transport",
-    "energy": "Energy",
-    "retail": "Retail",
-    "education": "Education"
+    "energy": "Energy"
   },
   "commandPalette": {
     "quickActions": "Quick Actions",

@@ -128,16 +128,12 @@
     "default": "General",
     "maritime": "Maritime",
     "aviation": "Aviation",
-    "healthcare": "Healthcare",
     "manufacturing": "Manufacturing",
     "facilityManagement": "Facility Mgmt",
     "transportation": "Transport",
     "energy": "Energy",
     "telecommunications": "Telecom",
     "agriculture": "Agriculture",
-    "hospitality": "Hospitality",
-    "education": "Education",
-    "retail": "Retail",
     "construction": "Construction",
     "waterWastewater": "Water/Waste"
   },
@@ -900,16 +896,12 @@
     "DEFAULT": "Default",
     "MARITIME": "Maritime",
     "AVIATION": "Aviation",
-    "HEALTHCARE": "Healthcare",
     "MANUFACTURING": "Manufacturing",
     "FACILITY_MANAGEMENT": "Facility Management",
     "TRANSPORTATION": "Transportation",
     "ENERGY": "Energy",
     "TELECOMMUNICATIONS": "Telecommunications",
     "AGRICULTURE": "Agriculture",
-    "HOSPITALITY": "Hospitality",
-    "EDUCATION": "Education",
-    "RETAIL": "Retail",
     "CONSTRUCTION": "Construction",
     "WATER_WASTEWATER": "Water & Wastewater"
   },
@@ -1613,43 +1605,11 @@
         "system": "Ünite",
         "systems": "Üniteler"
       },
-      "RETAIL": {
-        "facility": "Mağaza",
-        "facilities": "Mağazalar",
-        "system": "Bölge",
-        "systems": "Bölgeler",
-        "part": "Donanım",
-        "parts": "Donanımlar"
-      },
-      "EDUCATION": {
-        "facility": "Kampüs",
-        "facilities": "Kampüsler",
-        "system": "Bina",
-        "systems": "Binalar",
-        "part": "Demirbaş",
-        "parts": "Demirbaşlar"
-      },
-      "HEALTHCARE": {
-        "facility": "Tesis",
-        "facilities": "Tesisler",
-        "system": "Departman",
-        "systems": "Departmanlar",
-        "part": "Ekipman",
-        "parts": "Ekipman"
-      },
       "AGRICULTURE": {
         "facility": "Çiftlik",
         "facilities": "Çiftlikler",
         "system": "Bölüm",
         "systems": "Bölümler"
-      },
-      "HOSPITALITY": {
-        "facility": "Tesis",
-        "facilities": "Tesisler",
-        "system": "Departman",
-        "systems": "Departmanlar",
-        "part": "Demirbaş",
-        "parts": "Demirbaşlar"
       },
       "TELECOMMUNICATIONS": {
         "facility": "Saha",

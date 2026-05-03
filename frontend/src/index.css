@@ -9,11 +9,12 @@
 }
 
 /* ============================================
-    NERYTH 3.2 — Premium Purple Design System
-    Deep Graphite · Violet Accent · Calm Glass
+    NERYTH 4.0 — Pano S11 Hybrid Design System
+    Glass + Linear Command Bar + Stripe Data-Rich
+    LIGHT default + DARK toggle · Cyan Brand (#06B6D4)
     ============================================ */
 
-/* ── Light Mode — Cool Slate + Violet ── */
+/* ── Light Mode — Cool Slate + Cyan (Ocean Tech) ── */
 :root {
     --n-bg-0: 241 244 250;
     /* #F1F4FA */
@@ -29,32 +30,32 @@
     /* #39435C */
     --n-muted: 75 85 110;
     /* #4B556E — darker muted for better light-mode contrast */
-    --n-accent: 102 81 255;
-    /* #6651FF */
-    --n-accent-light: 131 113 255;
-    /* #8371FF */
+    --n-accent: 6 182 212;
+    /* #06B6D4 — Cyan 500 (Pano S11 brand primary) */
+    --n-accent-light: 34 211 238;
+    /* #22D3EE — Cyan 400 */
     --n-warn: 191 132 53;
     --n-crit: 205 79 97;
     --n-ok: 42 148 112;
 
-    --color-brand-50: 242 240 255;
-    --color-brand-100: 232 227 255;
-    --color-brand-200: 212 202 255;
-    --color-brand-300: 186 171 255;
-    --color-brand-400: 158 138 255;
-    --color-brand-500: 131 113 255;
-    --color-brand-600: 112 90 246;
-    --color-brand-700: 93 70 226;
-    --color-brand-800: 76 58 188;
-    --color-brand-900: 62 49 150;
-    --color-brand-950: 42 34 104;
+    --color-brand-50: 236 254 255;
+    --color-brand-100: 207 250 254;
+    --color-brand-200: 165 243 252;
+    --color-brand-300: 103 232 249;
+    --color-brand-400: 34 211 238;
+    --color-brand-500: 6 182 212;
+    --color-brand-600: 8 145 178;
+    --color-brand-700: 14 116 144;
+    --color-brand-800: 21 94 117;
+    --color-brand-900: 22 78 99;
+    --color-brand-950: 8 51 68;
 
     --n-stroke-soft: rgba(0, 0, 0, 0.10);
-    --n-glow-accent: rgba(102, 81, 255, 0.2);
+    --n-glow-accent: rgba(6, 182, 212, 0.18);
 
     --n-shadow-subtle: 0 1px 3px rgba(0, 0, 0, 0.08);
     --n-shadow-panel: 0 1px 4px rgba(0, 0, 0, 0.10), 0 1px 2px rgba(0, 0, 0, 0.06);
-    --n-shadow-panel-hover: 0 8px 24px rgba(102, 81, 255, 0.14), 0 2px 8px rgba(12, 18, 31, 0.08);
+    --n-shadow-panel-hover: 0 8px 24px rgba(6, 182, 212, 0.14), 0 2px 8px rgba(12, 18, 31, 0.08);
     --n-shadow-elevated: 0 12px 40px -4px rgba(0, 0, 0, 0.14);
     --n-shadow-dropdown: 0 12px 36px -8px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.04);
 
