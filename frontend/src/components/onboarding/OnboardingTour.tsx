@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Joyride, type Step, type Locale, type EventData, type Options } from 'react-joyride';
 import { tourSteps, joyrideLocale } from './tourSteps';
@@ -42,6 +43,9 @@ interface OnboardingTourProps {
 
 export default function OnboardingTour({ run: runProp, onComplete }: OnboardingTourProps) {
     const { t } = useTranslation();
+    const location = useLocation();
+    // S1-T13: only auto-trigger tour on dashboard root, not on every page mount
+    const isDashboardRoute = location.pathname === '/' || location.pathname === '/dashboard';
     const {
         isReady,
         isOnboardingComplete,
@@ -83,7 +87,7 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
             }
         }
         // Priority 2: Auto-run for first-time users (only if not manually started)
-        else if (isReady && !isOnboardingComplete && !isClosing && !manuallyStartedRef.current) {
+        else if (isReady && !isOnboardingComplete && !isClosing && !manuallyStartedRef.current && isDashboardRoute) {
             autoRunTimerRef.current = setTimeout(() => {
                 setIsRunning(true);
             }, 500);
@@ -98,7 +102,7 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
                 clearTimeout(autoRunTimerRef.current);
             }
         };
-    }, [runProp, isReady, isOnboardingComplete, isClosing]);
+    }, [runProp, isReady, isOnboardingComplete, isClosing, isDashboardRoute]);
 
     // Cleanup on unmount - critical for memory management
     useEffect(() => {
