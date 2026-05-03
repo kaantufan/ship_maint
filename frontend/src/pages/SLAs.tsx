@@ -1,6 +1,7 @@
 // A-07: SLA Configuration Page
 // Allows admins to create/edit SLA rules that can be attached to work orders.
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Clock, Plus, PencilSimple, Power, Warning } from '@phosphor-icons/react';
@@ -231,8 +232,8 @@ export default function SLAs() {
         </div>
       )}
 
-      {/* Create/Edit Modal */}
-      {showModal && (
+      {/* Create/Edit Modal — S0-T5: portal'e taşındı (parent transform/filter fix:fixed bozulmasın) + i18n placeholder */}
+      {showModal && createPortal(
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
           <form
             onSubmit={submit}
@@ -251,7 +252,7 @@ export default function SLAs() {
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   className="input w-full"
-                  placeholder="e.g. Standard SLA"
+                  placeholder={t('sla.namePlaceholder') || 'e.g. Standard SLA'}
                   required
                 />
               </div>
@@ -349,7 +350,8 @@ export default function SLAs() {
               </button>
             </div>
           </form>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

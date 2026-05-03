@@ -139,10 +139,12 @@ export default function PurchaseOrders() {
                 className="pl-10"
               />
             </div>
-            <div className="flex gap-2">
+            {/* S0-T4: flex-wrap + min-w on Selects → fix "Tüm Tedarikçile" overflow truncate */}
+            <div className="flex flex-wrap gap-2">
               <Select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
+                className="min-w-[180px]"
               >
                 <option value="">{t('purchaseOrders.allStatuses')}</option>
                 <option value="DRAFT">{t('purchaseOrders.status.DRAFT')}</option>
@@ -156,6 +158,7 @@ export default function PurchaseOrders() {
               <Select
                 value={supplierFilter}
                 onChange={(e) => setSupplierFilter(e.target.value)}
+                className="min-w-[200px]"
               >
                 <option value="">{t('purchaseOrders.allSuppliers')}</option>
                 {suppliers.map((supplier: any) => (

@@ -2,18 +2,19 @@ import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CaretDown as ChevronDown, Globe } from '@phosphor-icons/react';
 
+// S0-T6: native language names (UX best practice — kullanıcı kendi dilini kendi alfabesinde tanır)
 const LANGUAGES = [
     { code: 'en', name: 'English', flag: 'GB' },
-    { code: 'tr', name: 'Turkce', flag: 'TR' },
-    { code: 'es', name: 'Espanol', flag: 'ES' },
-    { code: 'fr', name: 'Francais', flag: 'FR' },
+    { code: 'tr', name: 'Türkçe', flag: 'TR' },
+    { code: 'es', name: 'Español', flag: 'ES' },
+    { code: 'fr', name: 'Français', flag: 'FR' },
     { code: 'de', name: 'Deutsch', flag: 'DE' },
-    { code: 'pt', name: 'Portugues', flag: 'PT' },
-    { code: 'ar', name: 'Arabic', flag: 'SA' },
-    { code: 'zh', name: 'Chinese', flag: 'CN' },
-    { code: 'ja', name: 'Japanese', flag: 'JP' },
-    { code: 'ru', name: 'Russian', flag: 'RU' },
-    { code: 'ko', name: 'Korean', flag: 'KR' },
+    { code: 'pt', name: 'Português', flag: 'PT' },
+    { code: 'ar', name: 'العربية', flag: 'SA' },
+    { code: 'zh', name: '中文', flag: 'CN' },
+    { code: 'ja', name: '日本語', flag: 'JP' },
+    { code: 'ru', name: 'Русский', flag: 'RU' },
+    { code: 'ko', name: '한국어', flag: 'KR' },
 ];
 
 // Simple flag emoji from country code

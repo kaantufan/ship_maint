@@ -1417,7 +1417,8 @@
     "name": "Ad",
     "responseTimeMin": "Yanıt Süresi (dakika)",
     "resolutionTimeMin": "Çözüm Süresi (dakika)",
-    "escalationSettings": "Eskalasyon eşikleri (gelişmiş)"
+    "escalationSettings": "Eskalasyon eşikleri (gelişmiş)",
+    "namePlaceholder": "ör. Standart SLA"
   },
   "checklists": {
     "title": "Kontrol Listeleri",
@@ -1454,11 +1455,13 @@
     }
   },
   "compliance": {
-    "title": "Uyumluluk",
+    "title": "Uyumluluk Durumu",
+    "frameworkCount": "{{count}} çerçeve",
+    "manageFacilitiesCta": "Tesisleri Yönet",
     "errorLoad": "Uyumluluk verileri yüklenemedi",
     "errorRetry": "Bağlantınızı kontrol edin ve tekrar deneyin.",
-    "selectFacility": "Bir tesis seçin",
-    "chooseFacility": "Uyumluluk durumunu görmek için bir tesis seçin."
+    "selectFacility": "Tesis seçin",
+    "chooseFacility": "Uyumluluk durumunu görmek için üst çubuktaki tesis seçicisinden bir tesis seçin veya yeni bir tesis ekleyin."
   },
   "reports": {
     "title": "Raporlar",

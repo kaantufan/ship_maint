@@ -51,9 +51,18 @@ export default function Login() {
     const logoUrl = branding.logoUrl;
     const loginBgImage = branding.loginBgImage;
 
-    const { register, handleSubmit, formState: { errors } } = useForm<LoginForm>();
+    const { register, handleSubmit, reset, formState: { errors } } = useForm<LoginForm>({
+        defaultValues: { identifier: '', password: '' },
+    });
     const turnstileRef = useRef<HTMLDivElement>(null);
     const [turnstileToken, setTurnstileToken] = useState<string>('');
+
+    // S0-T2: Clear any cached form state on mount (post-logout autofill leak fix).
+    // RHF reset() forces controlled state back to empty; combined with autoComplete=off below,
+    // this prevents the "logout → login screen pre-filled with previous credentials" leak.
+    useEffect(() => {
+        reset({ identifier: '', password: '' });
+    }, [reset]);
 
     // Load + render Cloudflare Turnstile widget
     useEffect(() => {
@@ -225,7 +234,8 @@ export default function Login() {
 
                     {/* Form Card */}
                     <div className="card p-7">
-                        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+                        {/* S0-T2: autoComplete=off on form + new-password on pwd to block browser autofill leak */}
+                        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" autoComplete="off">
                             <div>
                                 <label className="label">{t('auth.emailOrUsername')}</label>
                                 <input
@@ -239,7 +249,7 @@ export default function Login() {
                                     })}
                                     className="input"
                                     placeholder={t('auth.identifierPlaceholder') || 'user@company.com or username'}
-                                    autoComplete="username"
+                                    autoComplete="off"
                                 />
                                 {errors.identifier && (
                                     <p className="text-xs text-n-crit mt-1.5 font-medium">{errors.identifier.message}</p>
@@ -260,7 +270,7 @@ export default function Login() {
                                         })}
                                         className="input pr-10"
                                         placeholder="••••••••"
-                                        autoComplete="current-password"
+                                        autoComplete="new-password"
                                     />
                                     <button
                                         type="button"

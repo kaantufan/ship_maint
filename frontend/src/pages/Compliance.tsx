@@ -97,28 +97,44 @@ export default function Compliance() {
     );
   }
 
+  // S0-T7: facility yoksa empty state — sunucu Item-5 key'leri korunur, CTA Link eklenir
   if (!currentFacility) {
     return (
-      <div className="flex flex-col items-center justify-center h-64 text-center">
-        <div className="w-16 h-16 rounded-lg bg-[rgb(var(--n-panel-alt))] flex items-center justify-center mb-4">
-          <Ship className="w-8 h-8 text-[rgb(var(--n-muted))]" />
+      <div className="space-y-6">
+        <div>
+          <h1 className="page-title flex items-center gap-2">
+            <Shield className="w-5 h-5" />
+            {t('compliance.title', 'Uyumluluk Durumu')}
+          </h1>
         </div>
-        <p className="text-lg font-semibold text-[rgb(var(--n-text))]">{t('compliance.selectFacility', 'Select a facility')}</p>
-        <p className="text-[rgb(var(--n-muted))] mt-1 text-sm">{t('compliance.chooseFacility', 'Choose a facility to view compliance status.')}</p>
+        <div className="card flex flex-col items-center py-16 text-center">
+          <div className="w-16 h-16 rounded-lg bg-[rgb(var(--n-panel-alt))] flex items-center justify-center mb-4">
+            <Ship className="w-8 h-8 text-[rgb(var(--n-muted))]" />
+          </div>
+          <p className="text-lg font-semibold text-[rgb(var(--n-text))]">{t('compliance.selectFacility', 'Select a facility')}</p>
+          <p className="text-[rgb(var(--n-muted))] mt-1 text-sm max-w-md">{t('compliance.chooseFacility', 'Choose a facility to view compliance status.')}</p>
+          <Link
+            to="/facilities"
+            className="btn-primary mt-6 inline-flex items-center gap-2"
+          >
+            <Ship className="w-4 h-4" />
+            {t('compliance.manageFacilitiesCta', 'Tesisleri Yönet')}
+          </Link>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      {/* Header */}
+      {/* Header — S0-T7: page title i18n */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="page-title flex items-center gap-2">
             <Shield className="w-5 h-5" />
-            Compliance
+            {t('compliance.title', 'Uyumluluk Durumu')}
           </h1>
-          <p className="page-subtitle">{currentFacility.name} — {frameworks.length} frameworks</p>
+          <p className="page-subtitle">{currentFacility.name} — {t('compliance.frameworkCount', '{{count}} çerçeve', { count: frameworks.length })}</p>
         </div>
       </div>
 
