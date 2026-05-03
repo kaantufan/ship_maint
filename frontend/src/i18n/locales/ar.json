@@ -29,7 +29,7 @@
     "details": "التفاصيل",
     "add": "إضافة",
     "update": "تحديث",
-    "select": "اختيار",
+    "select": "اختر",
     "previous": "السابق",
     "next": "التالي",
     "total": "الإجمالي",
@@ -61,7 +61,7 @@
     "defined": "defined",
     "connectionError": "Check your connection and try again.",
     "gridView": "Grid View",
-    "hours": "hours",
+    "hours": "ساعة",
     "newItem": "New Item",
     "untitled": "Untitled",
     "facility": "Facility",
@@ -119,7 +119,8 @@
       "specification": "Specification",
       "policy": "Policy"
     },
-    "added": "تمت الإضافة"
+    "added": "تمت الإضافة",
+    "notesPlaceholder": "ملاحظات إضافية..."
   },
   "nav": {
     "dashboard": "لوحة التحكم",
@@ -335,7 +336,10 @@
     "recordUpdated": "تم تحديث السجل",
     "deleteRecord": "حذف سجل الصيانة",
     "deleteRecordConfirm": "هل أنت متأكد من حذف هذا السجل؟ لا يمكن التراجع عن هذا الإجراء.",
-    "workDescriptionRequired": "وصف العمل مطلوب"
+    "workDescriptionRequired": "وصف العمل مطلوب",
+    "workDone": "العمل المنجز",
+    "workDonePlaceholder": "تفاصيل العمل المنجز...",
+    "counterReadingLabel": "قراءة العداد (ساعات)"
   },
   "facilities": {
     "title": "المنشآت",

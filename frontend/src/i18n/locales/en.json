@@ -119,7 +119,8 @@
       "specification": "Specification",
       "policy": "Policy"
     },
-    "added": "Added"
+    "added": "Added",
+    "notesPlaceholder": "Additional notes..."
   },
   "sectors": {
     "default": "General",
@@ -352,7 +353,10 @@
     "recordUpdated": "Record updated",
     "deleteRecord": "Delete Maintenance Record",
     "deleteRecordConfirm": "Are you sure you want to delete this record? This action cannot be undone.",
-    "workDescriptionRequired": "Work description is required"
+    "workDescriptionRequired": "Work description is required",
+    "workDone": "Work Done",
+    "workDonePlaceholder": "Details of work performed...",
+    "counterReadingLabel": "Counter Reading (hours)"
   },
   "facilities": {
     "title": "Facilities",

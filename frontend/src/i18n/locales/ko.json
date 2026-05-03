@@ -61,7 +61,7 @@
     "defined": "defined",
     "connectionError": "Check your connection and try again.",
     "gridView": "Grid View",
-    "hours": "hours",
+    "hours": "시간",
     "newItem": "New Item",
     "untitled": "Untitled",
     "facility": "Facility",
@@ -119,7 +119,8 @@
       "specification": "Specification",
       "policy": "Policy"
     },
-    "added": "추가됨"
+    "added": "추가됨",
+    "notesPlaceholder": "추가 메모..."
   },
   "nav": {
     "dashboard": "대시보드",
@@ -335,7 +336,10 @@
     "recordUpdated": "기록이 업데이트되었습니다",
     "deleteRecord": "유지보수 기록 삭제",
     "deleteRecordConfirm": "이 기록을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
-    "workDescriptionRequired": "작업 설명은 필수입니다"
+    "workDescriptionRequired": "작업 설명은 필수입니다",
+    "workDone": "수행된 작업",
+    "workDonePlaceholder": "수행된 작업의 세부 정보...",
+    "counterReadingLabel": "카운터 판독값(시간)"
   },
   "facilities": {
     "title": "시설",

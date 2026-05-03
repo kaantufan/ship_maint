@@ -61,7 +61,7 @@
     "defined": "defined",
     "connectionError": "Check your connection and try again.",
     "gridView": "Grid View",
-    "hours": "hours",
+    "hours": "horas",
     "newItem": "New Item",
     "untitled": "Untitled",
     "facility": "Facility",
@@ -119,7 +119,8 @@
       "specification": "Specification",
       "policy": "Policy"
     },
-    "added": "Adicionado"
+    "added": "Adicionado",
+    "notesPlaceholder": "Notas adicionais..."
   },
   "nav": {
     "dashboard": "Painel",
@@ -314,7 +315,7 @@
     "noRecordsDesc": "Comece criando um novo registro de manutencao",
     "addFirstRecord": "Adicionar primeiro registro de manutencao",
     "performedBy": "Realizado por",
-    "maintenanceType": "Tipo de manutencao",
+    "maintenanceType": "Tipo de manutenção",
     "operation": "Operacao",
     "detail": "Detalhe de manutencao",
     "reviewNote": "Nota de revisao",
@@ -335,7 +336,10 @@
     "recordUpdated": "Registro atualizado",
     "deleteRecord": "Excluir registro de manutencao",
     "deleteRecordConfirm": "Tem certeza de que deseja excluir este registro? Esta acao nao pode ser desfeita.",
-    "workDescriptionRequired": "A descricao do trabalho e obrigatoria"
+    "workDescriptionRequired": "A descricao do trabalho e obrigatoria",
+    "workDone": "Trabalho realizado",
+    "workDonePlaceholder": "Detalhes do trabalho realizado...",
+    "counterReadingLabel": "Leitura do contador (horas)"
   },
   "facilities": {
     "title": "Instalacoes",

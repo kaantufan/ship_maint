@@ -29,7 +29,7 @@
     "details": "Detaylar",
     "add": "Ekle",
     "update": "Güncelle",
-    "select": "Seçin",
+    "select": "Seçiniz",
     "previous": "Önceki",
     "next": "Sonraki",
     "total": "Toplam",
@@ -119,7 +119,8 @@
       "specification": "Şartname",
       "policy": "Politika"
     },
-    "added": "Eklendi"
+    "added": "Eklendi",
+    "notesPlaceholder": "Ek notlar..."
   },
   "sectors": {
     "default": "Genel",
@@ -352,7 +353,10 @@
     "recordUpdated": "Kayıt güncellendi",
     "deleteRecord": "Bakım Kaydını Sil",
     "deleteRecordConfirm": "Bu kaydı silmek istediğinizden emin misiniz? Bu işlem geri alınamaz.",
-    "workDescriptionRequired": "İş açıklaması gereklidir"
+    "workDescriptionRequired": "İş açıklaması gereklidir",
+    "workDone": "Yapılan İşlem",
+    "workDonePlaceholder": "Yapılan işin detayları...",
+    "counterReadingLabel": "Sayaç Okuması (saat)"
   },
   "facilities": {
     "title": "Tesisler",

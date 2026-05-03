@@ -61,7 +61,7 @@
     "defined": "defined",
     "connectionError": "Check your connection and try again.",
     "gridView": "Grid View",
-    "hours": "hours",
+    "hours": "horas",
     "newItem": "New Item",
     "untitled": "Untitled",
     "facility": "Facility",
@@ -119,7 +119,8 @@
       "specification": "Specification",
       "policy": "Policy"
     },
-    "added": "Añadido"
+    "added": "Añadido",
+    "notesPlaceholder": "Notas adicionales..."
   },
   "nav": {
     "dashboard": "Panel",
@@ -335,7 +336,10 @@
     "recordUpdated": "Registro actualizado",
     "deleteRecord": "Eliminar registro de mantenimiento",
     "deleteRecordConfirm": "Esta seguro de que desea eliminar este registro? Esta accion no se puede deshacer.",
-    "workDescriptionRequired": "La descripcion del trabajo es obligatoria"
+    "workDescriptionRequired": "La descripcion del trabajo es obligatoria",
+    "workDone": "Trabajo realizado",
+    "workDonePlaceholder": "Detalles del trabajo realizado...",
+    "counterReadingLabel": "Lectura del contador (horas)"
   },
   "facilities": {
     "title": "Instalaciones",

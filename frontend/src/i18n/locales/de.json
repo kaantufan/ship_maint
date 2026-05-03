@@ -20,7 +20,7 @@
     "email": "E-Mail",
     "description": "Beschreibung",
     "date": "Datum",
-    "time": "Zeit",
+    "time": "Uhrzeit",
     "type": "Typ",
     "all": "Alle",
     "filter": "Filtern",
@@ -29,7 +29,7 @@
     "details": "Details",
     "add": "Hinzufugen",
     "update": "Aktualisieren",
-    "select": "Auswahlen",
+    "select": "Auswählen",
     "previous": "Vorherige",
     "next": "Nachste",
     "total": "Gesamt",
@@ -52,7 +52,7 @@
     "facility": "Facility",
     "flagLocation": "Flag / Location",
     "gridView": "Grid View",
-    "hours": "hours",
+    "hours": "Stunden",
     "identifier": "Identifier",
     "listView": "List View",
     "live": "Live",
@@ -119,7 +119,8 @@
       "specification": "Specification",
       "policy": "Policy"
     },
-    "added": "Hinzugefügt"
+    "added": "Hinzugefügt",
+    "notesPlaceholder": "Zusätzliche Notizen..."
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -314,7 +315,7 @@
     "noRecordsDesc": "Beginnen Sie mit der Erstellung einer neuen Wartungsaufzeichnung",
     "addFirstRecord": "Erste Wartungsaufzeichnung hinzufugen",
     "performedBy": "Durchgefuhrt von",
-    "maintenanceType": "Wartungstyp",
+    "maintenanceType": "Wartungsart",
     "operation": "Vorgang",
     "detail": "Wartungsdetail",
     "reviewNote": "Prufungsnotiz",
@@ -335,7 +336,10 @@
     "recordUpdated": "Eintrag aktualisiert",
     "deleteRecord": "Wartungsaufzeichnung loschen",
     "deleteRecordConfirm": "Sind Sie sicher, dass Sie diesen Eintrag loschen mochten? Diese Aktion kann nicht ruckgangig gemacht werden.",
-    "workDescriptionRequired": "Arbeitsbeschreibung ist erforderlich"
+    "workDescriptionRequired": "Arbeitsbeschreibung ist erforderlich",
+    "workDone": "Durchgeführte Arbeiten",
+    "workDonePlaceholder": "Details der durchgeführten Arbeiten...",
+    "counterReadingLabel": "Zählerstand (Stunden)"
   },
   "facilities": {
     "title": "Anlagen",

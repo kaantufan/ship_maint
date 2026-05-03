@@ -35,7 +35,7 @@
     "total": "Итого",
     "page": "Страница",
     "records": "записей",
-    "notes": "Заметки",
+    "notes": "Примечания",
     "unassigned": "Не назначен",
     "level": "Уровень",
     "color": "Цвет",
@@ -61,7 +61,7 @@
     "defined": "defined",
     "connectionError": "Check your connection and try again.",
     "gridView": "Grid View",
-    "hours": "hours",
+    "hours": "часов",
     "newItem": "New Item",
     "untitled": "Untitled",
     "facility": "Facility",
@@ -119,7 +119,8 @@
       "specification": "Specification",
       "policy": "Policy"
     },
-    "added": "Добавлено"
+    "added": "Добавлено",
+    "notesPlaceholder": "Дополнительные примечания..."
   },
   "nav": {
     "dashboard": "Панель",
@@ -314,7 +315,7 @@
     "noRecordsDesc": "Начните с создания новой записи ТО",
     "addFirstRecord": "Добавить первую запись ТО",
     "performedBy": "Выполнил",
-    "maintenanceType": "Тип ТО",
+    "maintenanceType": "Тип обслуживания",
     "operation": "Операция",
     "detail": "Детали ТО",
     "reviewNote": "Замечание проверки",
@@ -335,7 +336,10 @@
     "recordUpdated": "Запись обновлена",
     "deleteRecord": "Удалить запись ТО",
     "deleteRecordConfirm": "Вы уверены, что хотите удалить эту запись? Это действие нельзя отменить.",
-    "workDescriptionRequired": "Описание работ обязательно"
+    "workDescriptionRequired": "Описание работ обязательно",
+    "workDone": "Выполненная работа",
+    "workDonePlaceholder": "Детали выполненной работы...",
+    "counterReadingLabel": "Показания счётчика (часы)"
   },
   "facilities": {
     "title": "Объекты",

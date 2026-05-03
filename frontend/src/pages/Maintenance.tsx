@@ -501,17 +501,17 @@ export default function Maintenance() {
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
-                            <label className="label">Date *</label>
+                            <label className="label">{i18t('common.date', 'Date')} *</label>
                             <input type="date" {...register('performedDate', { required: true })} className="input" />
                         </div>
                         <div>
-                            <label className="label">Time</label>
+                            <label className="label">{i18t('common.time', 'Time')}</label>
                             <input type="time" {...register('performedTime')} className="input" />
                         </div>
                         <div>
-                            <label className="label">Maintenance Type</label>
+                            <label className="label">{i18t('maintenance.maintenanceType', 'Maintenance Type')}</label>
                             <select {...register('maintenanceTypeId')} className="select">
-                                <option value="">Select</option>
+                                <option value="">{i18t('common.select', 'Select')}</option>
                                 {maintenanceTypes.map((mt: any) => (
                                     <option key={mt.id} value={mt.id}>{mt.name}</option>
                                 ))}
@@ -520,8 +520,8 @@ export default function Maintenance() {
                     </div>
 
                     <div>
-                        <label className="label">Work Done *</label>
-                        <textarea {...register('workDescription', { required: true })} className="input" rows={3} placeholder="Details of work performed..." />
+                        <label className="label">{i18t('maintenance.workDone', 'Work Done')} *</label>
+                        <textarea {...register('workDescription', { required: true })} className="input" rows={3} placeholder={i18t('maintenance.workDonePlaceholder', 'Details of work performed...')} />
                     </div>
 
                     {/* Running Hours Reading - shown when selected part has runningHoursEnabled */}
@@ -532,7 +532,7 @@ export default function Maintenance() {
                             <div className="bg-n-accent/10 p-4 rounded-lg border border-n-accent/20">
                                 <label className="label flex items-center gap-1.5">
                                     <Clock size={14} className="text-n-accent" />
-                                    Counter Reading (hours) *
+                                    {i18t('maintenance.counterReadingLabel', 'Counter Reading (hours)')} *
                                 </label>
                                 <input
                                     type="number"
@@ -552,15 +552,15 @@ export default function Maintenance() {
                     })()}
 
                     <div>
-                        <label className="label">Notes</label>
-                        <textarea {...register('notes')} className="input" rows={2} placeholder="Additional notes..." />
+                        <label className="label">{i18t('common.notes', 'Notes')}</label>
+                        <textarea {...register('notes')} className="input" rows={2} placeholder={i18t('common.notesPlaceholder', 'Additional notes...')} />
                     </div>
 
                     <div className="flex justify-end gap-3 pt-3 border-t border-n-border">
-                        <button type="button" onClick={closeCreate} className="btn-secondary">Cancel</button>
+                        <button type="button" onClick={closeCreate} className="btn-secondary">{i18t('common.cancel', 'Cancel')}</button>
                         <button type="submit" disabled={createMutation.isPending} className="btn-primary">
                             {createMutation.isPending ? <Loader2 size={16} className="animate-spin mr-2" /> : null}
-                            Save
+                            {i18t('common.save', 'Save')}
                         </button>
                     </div>
                 </form>
@@ -570,17 +570,17 @@ export default function Maintenance() {
                 <form onSubmit={handleSubmitEdit(onSubmitEdit)} className="space-y-4">
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
-                            <label className="label">Date *</label>
+                            <label className="label">{i18t('common.date', 'Date')} *</label>
                             <input type="date" {...registerEdit('performedDate', { required: true })} className="input" />
                         </div>
                         <div>
-                            <label className="label">Time</label>
+                            <label className="label">{i18t('common.time', 'Time')}</label>
                             <input type="time" {...registerEdit('performedTime')} className="input" />
                         </div>
                         <div>
-                            <label className="label">Maintenance Type</label>
+                            <label className="label">{i18t('maintenance.maintenanceType', 'Maintenance Type')}</label>
                             <select {...registerEdit('maintenanceTypeId')} className="select">
-                                <option value="">Select</option>
+                                <option value="">{i18t('common.select', 'Select')}</option>
                                 {maintenanceTypes.map((mt: any) => (
                                     <option key={mt.id} value={mt.id}>{mt.name}</option>
                                 ))}
@@ -589,7 +589,7 @@ export default function Maintenance() {
                     </div>
 
                     <div>
-                        <label className="label">Work Done *</label>
+                        <label className="label">{i18t('maintenance.workDone', 'Work Done')} *</label>
                         <textarea
                             {...registerEdit('workDescription', { required: 'Work description is required' })}
                             className="input"
@@ -601,15 +601,15 @@ export default function Maintenance() {
                     </div>
 
                     <div>
-                        <label className="label">Notes</label>
+                        <label className="label">{i18t('common.notes', 'Notes')}</label>
                         <textarea {...registerEdit('notes')} className="input" rows={2} />
                     </div>
 
                     <div className="flex justify-end gap-3 pt-3 border-t border-n-border">
-                        <button type="button" onClick={closeEdit} className="btn-secondary">Cancel</button>
+                        <button type="button" onClick={closeEdit} className="btn-secondary">{i18t('common.cancel', 'Cancel')}</button>
                         <button type="submit" disabled={updateMutation.isPending} className="btn-primary">
                             {updateMutation.isPending ? <Loader2 size={16} className="animate-spin mr-2" /> : null}
-                            Update
+                            {i18t('common.update', 'Update')}
                         </button>
                     </div>
                 </form>
@@ -639,11 +639,11 @@ export default function Maintenance() {
                                 icon={Calendar}
                             />
                             <DetailField label="Performed By" value={viewingRecord.performedBy?.name} icon={User} />
-                            <DetailField label="Maintenance Type" value={viewingRecord.maintenanceType?.name} icon={Clock} />
+                            <DetailField label={i18t('maintenance.maintenanceType', 'Maintenance Type')} value={viewingRecord.maintenanceType?.name} icon={Clock} />
                         </div>
 
                         <div>
-                            <p className="text-xs font-semibold text-n-muted uppercase tracking-wider mb-2">Work Done</p>
+                            <p className="text-xs font-semibold text-n-muted uppercase tracking-wider mb-2">{i18t('maintenance.workDone', 'Work Done')}</p>
                             <p className="text-sm bg-n-panel-alt rounded-lg p-4 leading-relaxed text-n-text-sub">{viewingRecord.workDescription}</p>
                         </div>
 
@@ -713,7 +713,7 @@ export default function Maintenance() {
                         )}
                     </div>
                     <div className="flex justify-end gap-3 pt-3 border-t border-n-border">
-                        <button type="button" onClick={closeRejectModal} className="btn-secondary">Cancel</button>
+                        <button type="button" onClick={closeRejectModal} className="btn-secondary">{i18t('common.cancel', 'Cancel')}</button>
                         <button type="submit" disabled={reviewMutation.isPending} className="btn-primary">
                             {reviewMutation.isPending ? <Loader2 size={16} className="animate-spin mr-2" /> : null}
                             Submit Rejection
