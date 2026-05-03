@@ -50,6 +50,7 @@ import FacilitySwitcher from './FacilitySwitcher';
 import ChatLauncher from './chat/ChatLauncher';
 import OnboardingTour from './onboarding/OnboardingTour';
 import HelpButton from './onboarding/HelpButton';
+import BottomTabBar from "./BottomTabBar";
 
 /* ── Navigation sections ── */
 const personnelNavigation = [
@@ -596,6 +597,7 @@ export default function Layout() {
 
             {/* ===== Onboarding Tour (first-time users only) ===== */}
             <OnboardingTour />
+            <BottomTabBar />
 
             {/* ===== Command Palette ===== */}
             <CommandPalette />

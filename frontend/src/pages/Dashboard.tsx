@@ -38,6 +38,8 @@ import {
 import MaintenanceCalendar from '../components/MaintenanceCalendar';
 import LastActions from '../components/LastActions';
 import StatusBadge, { DaysBadge } from '../components/StatusBadge';
+import QuickActionsBar from "../components/QuickActionsBar";
+import SetupChecklist from "../components/SetupChecklist";
 
 // ============================================
 // DASHBOARD V2.0 - Ultra Premium Dense Layout
@@ -118,6 +120,8 @@ export default function Dashboard() {
         <div className="space-y-8 animate-fade-in">
             {/* V6: Personal Assistant Greeting (first visit of session) */}
             <PersonalAssistant />
+            <QuickActionsBar />
+            <SetupChecklist facilityCount={1} personnelCount={0} partsCount={0} workOrderCount={0} slaCount={0} />
 
             {/* ==========================================
                PAGE HEADER - Premium Style
