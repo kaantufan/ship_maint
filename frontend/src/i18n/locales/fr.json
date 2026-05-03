@@ -1474,7 +1474,11 @@
     }
   },
   "compliance": {
-    "title": "Conformité"
+    "title": "Conformité",
+    "errorLoad": "Impossible de charger les données de conformité",
+    "errorRetry": "Vérifiez votre connexion et réessayez.",
+    "selectFacility": "Sélectionnez une installation",
+    "chooseFacility": "Choisissez une installation pour voir le statut de conformité."
   },
   "reports": {
     "title": "Rapports",

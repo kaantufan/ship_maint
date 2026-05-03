@@ -1454,7 +1454,11 @@
     }
   },
   "compliance": {
-    "title": "Uyumluluk"
+    "title": "Uyumluluk",
+    "errorLoad": "Uyumluluk verileri yüklenemedi",
+    "errorRetry": "Bağlantınızı kontrol edin ve tekrar deneyin.",
+    "selectFacility": "Bir tesis seçin",
+    "chooseFacility": "Uyumluluk durumunu görmek için bir tesis seçin."
   },
   "reports": {
     "title": "Raporlar",

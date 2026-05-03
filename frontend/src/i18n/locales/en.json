@@ -1454,7 +1454,11 @@
     }
   },
   "compliance": {
-    "title": "Compliance"
+    "title": "Compliance",
+    "errorLoad": "Could not load compliance data",
+    "errorRetry": "Check your connection and try again.",
+    "selectFacility": "Select a facility",
+    "chooseFacility": "Choose a facility to view compliance status."
   },
   "reports": {
     "title": "Reports",

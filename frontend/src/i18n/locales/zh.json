@@ -1474,7 +1474,11 @@
     }
   },
   "compliance": {
-    "title": "合规"
+    "title": "合规",
+    "errorLoad": "无法加载合规数据",
+    "errorRetry": "请检查您的连接并重试。",
+    "selectFacility": "选择设施",
+    "chooseFacility": "选择设施以查看合规状态。"
   },
   "reports": {
     "title": "报告",

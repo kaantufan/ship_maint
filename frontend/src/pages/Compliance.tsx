@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { complianceAPI } from '../services/api';
@@ -52,6 +53,7 @@ interface Framework {
 }
 
 export default function Compliance() {
+  const { t } = useTranslation();
   const currentFacility = useFacilityStore((state) => state.currentFacility);
   const [selectedFramework, setSelectedFramework] = useState<Framework | null>(null);
 
@@ -89,8 +91,8 @@ export default function Compliance() {
         <div className="w-16 h-16 rounded-lg bg-rose-500/10 flex items-center justify-center mb-4">
           <AlertCircle className="w-8 h-8 text-rose-500" />
         </div>
-        <p className="text-lg font-semibold text-[rgb(var(--n-text))]">Could not load compliance data</p>
-        <p className="text-[rgb(var(--n-muted))] mt-1 text-sm">Check your connection and try again.</p>
+        <p className="text-lg font-semibold text-[rgb(var(--n-text))]">{t('compliance.errorLoad', 'Could not load compliance data')}</p>
+        <p className="text-[rgb(var(--n-muted))] mt-1 text-sm">{t('compliance.errorRetry', 'Check your connection and try again.')}</p>
       </div>
     );
   }
@@ -101,8 +103,8 @@ export default function Compliance() {
         <div className="w-16 h-16 rounded-lg bg-[rgb(var(--n-panel-alt))] flex items-center justify-center mb-4">
           <Ship className="w-8 h-8 text-[rgb(var(--n-muted))]" />
         </div>
-        <p className="text-lg font-semibold text-[rgb(var(--n-text))]">Select a facility</p>
-        <p className="text-[rgb(var(--n-muted))] mt-1 text-sm">Choose a facility to view compliance status.</p>
+        <p className="text-lg font-semibold text-[rgb(var(--n-text))]">{t('compliance.selectFacility', 'Select a facility')}</p>
+        <p className="text-[rgb(var(--n-muted))] mt-1 text-sm">{t('compliance.chooseFacility', 'Choose a facility to view compliance status.')}</p>
       </div>
     );
   }

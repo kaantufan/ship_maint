@@ -1474,7 +1474,11 @@
     }
   },
   "compliance": {
-    "title": "Compliance"
+    "title": "Compliance",
+    "errorLoad": "Compliance-Daten konnten nicht geladen werden",
+    "errorRetry": "Verbindung prüfen und erneut versuchen.",
+    "selectFacility": "Anlage auswählen",
+    "chooseFacility": "Wählen Sie eine Anlage, um den Compliance-Status anzuzeigen."
   },
   "reports": {
     "title": "Berichte",

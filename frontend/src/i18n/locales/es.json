@@ -1474,7 +1474,11 @@
     }
   },
   "compliance": {
-    "title": "Cumplimiento"
+    "title": "Cumplimiento",
+    "errorLoad": "No se pudieron cargar los datos de cumplimiento",
+    "errorRetry": "Verifique su conexión e intente de nuevo.",
+    "selectFacility": "Seleccione una instalación",
+    "chooseFacility": "Elija una instalación para ver el estado de cumplimiento."
   },
   "reports": {
     "title": "Informes",

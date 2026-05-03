@@ -1474,7 +1474,11 @@
     }
   },
   "compliance": {
-    "title": "규정 준수"
+    "title": "규정 준수",
+    "errorLoad": "규정 준수 데이터를 로드할 수 없습니다",
+    "errorRetry": "연결을 확인하고 다시 시도하세요.",
+    "selectFacility": "시설 선택",
+    "chooseFacility": "규정 준수 상태를 보려면 시설을 선택하세요."
   },
   "reports": {
     "title": "보고서",
