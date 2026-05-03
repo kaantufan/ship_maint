@@ -766,7 +766,9 @@
     "noResults": "No results found",
     "placeholder": "Search commands...",
     "quickActions": "Quick Actions",
-    "title": "Command Palette"
+    "title": "Command Palette",
+    "createFacility": "{{facility}} Ekle",
+    "createMaintenance": "{{maintenance}} Kaydı Ekle"
   },
   "devices": {
     "browser": "Browser",

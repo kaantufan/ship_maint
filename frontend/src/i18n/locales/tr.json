@@ -817,9 +817,11 @@
   "commandPalette": {
     "title": "Komut Paleti",
     "placeholder": "Komutlarda ara...",
-    "navigation": "Navigasyon",
+    "navigation": "Gezinme",
     "quickActions": "Hızlı İşlemler",
-    "noResults": "Sonuç bulunamadı"
+    "noResults": "Sonuç bulunamadı",
+    "createFacility": "{{facility}} Ekle",
+    "createMaintenance": "{{maintenance}} Kaydı Ekle"
   },
   "bulkActions": {
     "selectMultiple": "Çoklu Seç",

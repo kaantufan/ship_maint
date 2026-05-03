@@ -819,7 +819,9 @@
     "placeholder": "Search commands...",
     "navigation": "Navigation",
     "quickActions": "Quick Actions",
-    "noResults": "No results found"
+    "noResults": "No results found",
+    "createFacility": "{{facility}} Ekle",
+    "createMaintenance": "{{maintenance}} Kaydı Ekle"
   },
   "bulkActions": {
     "selectMultiple": "Select Multiple",

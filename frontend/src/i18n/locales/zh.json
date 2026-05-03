@@ -1322,7 +1322,9 @@
     "noResults": "No results found",
     "navigation": "Navigation",
     "title": "Command Palette",
-    "placeholder": "Search commands..."
+    "placeholder": "Search commands...",
+    "createFacility": "{{facility}} Ekle",
+    "createMaintenance": "{{maintenance}} Kaydı Ekle"
   },
   "suppliers": {
     "website": "Website",

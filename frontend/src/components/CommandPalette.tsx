@@ -154,7 +154,7 @@ export default function CommandPalette() {
             },
             {
                 id: 'create-facility',
-                label: `Create ${term.facility}`,
+                label: t("commandPalette.createFacility", "Create {{facility}}", { facility: term.facility }),
                 icon: Building2,
                 path: '/facilities?create=true',
                 shortcut: 'C F',
@@ -169,7 +169,7 @@ export default function CommandPalette() {
             },
             {
                 id: 'create-maintenance',
-                label: `Create ${term.maintenance} Record`,
+                label: t("commandPalette.createMaintenance", "Create {{maintenance}} Record", { maintenance: term.maintenance }),
                 icon: Wrench,
                 path: '/maintenance?create=true',
                 shortcut: 'C M',
