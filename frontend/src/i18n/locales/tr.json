@@ -405,7 +405,8 @@
     "supplier": "Tedarikçi",
     "newItem": "Yeni Malzeme",
     "itemName": "Malzeme Adı",
-    "number": "Numarası"
+    "number": "Numarası",
+    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz."
   },
   "personnel": {
     "title": "Personel Yönetimi",
@@ -453,7 +454,8 @@
     "roleMANAGER": "Müdür",
     "roleTECHNICIAN": "Teknisyen",
     "roleVIEWER": "Görüntüleyici",
-    "roleREQUESTER": "Talep Eden"
+    "roleREQUESTER": "Talep Eden",
+    "hint": "Sistem kullanıcılarını buradan yönetin. Her personele rütbe atayarak yetki seviyelerini belirleyin, {{facility}} ataması ile erişim kapsamını sınırlayın. Bu sayfaya yalnızca {{role}} erişebilir."
   },
   "settings": {
     "title": "Ayarlar",
@@ -600,7 +602,8 @@
     "deleteConfirm": "Bu tedarikçiyi silmek istediğinizden emin misiniz?",
     "registered": "{{count}} tedarikçi kayıtlı",
     "registered_one": "{{count}} tedarikçi kayıtlı",
-    "registered_other": "{{count}} tedarikçi kayıtlı"
+    "registered_other": "{{count}} tedarikçi kayıtlı",
+    "hint": "Yedek {{part}} ve malzeme tedarikçilerinizi buradan yönetin. Bilgilerini kaydederek envanter öğelerinizle ilişkilendirebilirsiniz."
   },
   "fleet": {
     "title": "Filo Paneli",
@@ -654,7 +657,8 @@
     "noAssignedFacility": "Atanmış tesis bulunmuyor",
     "noAssignedPart": "Atanmış parça bulunmuyor",
     "noMaintenanceRecords": "Bakım kaydı bulunamadı.",
-    "allFacilitiesAccess": "Tüm tesislere erişiminiz var (Yönetici)"
+    "allFacilitiesAccess": "Tüm tesislere erişiminiz var (Yönetici)",
+    "hint": "Profil bilgilerinizi, atanmış {{facility}} listenizi ve son aktivitelerinizi buradan görüntüleyebilirsiniz. Şifrenizi de bu sayfadan değiştirebilirsiniz."
   },
   "devices": {
     "title": "Cihaz Yönetimi",

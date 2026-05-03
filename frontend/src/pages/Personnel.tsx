@@ -265,7 +265,7 @@ export default function Personnel() {
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="page-title">{i18t('personnel.title')}</h1>
-                        <HintButton hint={`Manage system users here. You can set authorization levels by assigning ranks to each personnel, and limit access scope with ${t.facility.toLowerCase()} assignments. Only ${i18t('roles.SUPER_ADMIN')} can access this page.`} />
+                        <HintButton hint={i18t("personnel.hint", { facility: t.facility.toLowerCase(), role: i18t("roles.SUPER_ADMIN") })} />
                     </div>
                     <p className="page-subtitle">{i18t('personnel.subtitle')}</p>
                 </div>

@@ -120,7 +120,7 @@ export default function MyAccount() {
         <div className="max-w-4xl mx-auto space-y-6">
             <div className="flex items-center gap-2">
                 <h1 className="page-title">{i18n('account.title')}</h1>
-                <HintButton hint={`You can view your profile information, ${t.facility.toLowerCase()} assignments, and recent activities here. You can also change your password from this page.`} />
+                <HintButton hint={i18n("account.hint", { facility: t.facility.toLowerCase() })} />
             </div>
 
             {/* Profile Card */}

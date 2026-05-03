@@ -193,7 +193,7 @@ export default function Inventory() {
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="page-title">{t('inventory.title')}</h1>
-                        <HintButton hint={`Track your spare ${terminology.part.toLowerCase()} and consumable stocks here. Quickly identify materials below minimum stock level with the '${t('inventory.lowStock')}' filter. You can record stock in/out/transfer movements.`} />
+                        <HintButton hint={t("inventory.hint", { part: terminology.part.toLowerCase(), lowStock: t("inventory.lowStock") })} />
                     </div>
                     <p className="page-subtitle">{t('inventory.subtitle')}</p>
                 </div>

@@ -388,7 +388,8 @@
     "partNo": "Part No",
     "min": "Min.",
     "itemName": "物品名称",
-    "number": "编号"
+    "number": "编号",
+    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz."
   },
   "personnel": {
     "title": "人员管理",
@@ -436,7 +437,8 @@
     "roleMANAGER": "经理",
     "roleTECHNICIAN": "技术员",
     "roleVIEWER": "查看者",
-    "roleREQUESTER": "申请人"
+    "roleREQUESTER": "申请人",
+    "hint": "Sistem kullanıcılarını buradan yönetin. Her personele rütbe atayarak yetki seviyelerini belirleyin, {{facility}} ataması ile erişim kapsamını sınırlayın. Bu sayfaya yalnızca {{role}} erişebilir."
   },
   "settings": {
     "title": "设置",
@@ -1252,7 +1254,8 @@
     "currentPassword": "Current Password",
     "passwordChanged": "Password changed successfully",
     "assignedParts": "Assigned Parts",
-    "noMaintenanceRecords": "No maintenance records found."
+    "noMaintenanceRecords": "No maintenance records found.",
+    "hint": "Profil bilgilerinizi, atanmış {{facility}} listenizi ve son aktivitelerinizi buradan görüntüleyebilirsiniz. Şifrenizi de bu sayfadan değiştirebilirsiniz."
   },
   "fleet": {
     "compareHealthScores": "Compare facility health scores",
@@ -1339,7 +1342,8 @@
     "registered_one": "{{count}} supplier registered",
     "deleteSupplier": "Delete Supplier",
     "create": "New Supplier",
-    "noSuppliers": "No suppliers found"
+    "noSuppliers": "No suppliers found",
+    "hint": "Yedek {{part}} ve malzeme tedarikçilerinizi buradan yönetin. Bilgilerini kaydederek envanter öğelerinizle ilişkilendirebilirsiniz."
   },
   "notFound": {
     "goBack": "Go Back",

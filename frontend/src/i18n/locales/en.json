@@ -405,7 +405,8 @@
     "supplier": "Supplier",
     "newItem": "New Item",
     "itemName": "Item Name",
-    "number": "Number"
+    "number": "Number",
+    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz."
   },
   "personnel": {
     "title": "Personnel Management",
@@ -453,7 +454,8 @@
     "roleMANAGER": "Manager",
     "roleTECHNICIAN": "Technician",
     "roleVIEWER": "Viewer",
-    "roleREQUESTER": "Requester"
+    "roleREQUESTER": "Requester",
+    "hint": "Sistem kullanıcılarını buradan yönetin. Her personele rütbe atayarak yetki seviyelerini belirleyin, {{facility}} ataması ile erişim kapsamını sınırlayın. Bu sayfaya yalnızca {{role}} erişebilir."
   },
   "settings": {
     "title": "Settings",
@@ -600,7 +602,8 @@
     "deleteConfirm": "Are you sure you want to delete this supplier?",
     "registered": "{{count}} supplier registered",
     "registered_one": "{{count}} supplier registered",
-    "registered_other": "{{count}} suppliers registered"
+    "registered_other": "{{count}} suppliers registered",
+    "hint": "Yedek {{part}} ve malzeme tedarikçilerinizi buradan yönetin. Bilgilerini kaydederek envanter öğelerinizle ilişkilendirebilirsiniz."
   },
   "fleet": {
     "title": "Fleet Dashboard",
@@ -654,7 +657,8 @@
     "noAssignedFacility": "No assigned facility found",
     "noAssignedPart": "No assigned part found",
     "noMaintenanceRecords": "No maintenance records found.",
-    "allFacilitiesAccess": "You have access to all facilities (Admin)"
+    "allFacilitiesAccess": "You have access to all facilities (Admin)",
+    "hint": "Profil bilgilerinizi, atanmış {{facility}} listenizi ve son aktivitelerinizi buradan görüntüleyebilirsiniz. Şifrenizi de bu sayfadan değiştirebilirsiniz."
   },
   "devices": {
     "title": "Device Management",

@@ -124,7 +124,7 @@ export default function Suppliers() {
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="page-title">{i18n('suppliers.title')}</h1>
-                        <HintButton hint={`Manage your spare ${t.part.toLowerCase()} and material suppliers here. You can associate supplier information with inventory items by saving their details.`} />
+                        <HintButton hint={i18n("suppliers.hint", { part: t.part.toLowerCase() })} />
                     </div>
                     <p className="page-subtitle">{i18n('suppliers.registered', { count: suppliers.length })}</p>
                 </div>

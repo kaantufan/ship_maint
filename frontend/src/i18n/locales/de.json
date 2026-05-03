@@ -388,7 +388,8 @@
     "subtitle": "Stock tracking and management",
     "supplier": "Supplier",
     "itemName": "Artikelname",
-    "number": "Nummer"
+    "number": "Nummer",
+    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz."
   },
   "personnel": {
     "title": "Personalverwaltung",
@@ -436,7 +437,8 @@
     "roleMANAGER": "Manager",
     "roleTECHNICIAN": "Techniker",
     "roleVIEWER": "Betrachter",
-    "roleREQUESTER": "Anforderer"
+    "roleREQUESTER": "Anforderer",
+    "hint": "Sistem kullanıcılarını buradan yönetin. Her personele rütbe atayarak yetki seviyelerini belirleyin, {{facility}} ataması ile erişim kapsamını sınırlayın. Bu sayfaya yalnızca {{role}} erişebilir."
   },
   "settings": {
     "title": "Einstellungen",
@@ -682,7 +684,8 @@
     "security": "Security",
     "subtitle": "Manage your profile and preferences",
     "title": "My Account",
-    "updateProfile": "Update Profile"
+    "updateProfile": "Update Profile",
+    "hint": "Profil bilgilerinizi, atanmış {{facility}} listenizi ve son aktivitelerinizi buradan görüntüleyebilirsiniz. Şifrenizi de bu sayfadan değiştirebilirsiniz."
   },
   "bulkActions": {
     "cancel": "Abbrechen",
@@ -1339,7 +1342,8 @@
     "specialties": "Specialties",
     "subtitle": "Manage your supplier contacts and information",
     "title": "Lieferanten",
-    "website": "Website"
+    "website": "Website",
+    "hint": "Yedek {{part}} ve malzeme tedarikçilerinizi buradan yönetin. Bilgilerini kaydederek envanter öğelerinizle ilişkilendirebilirsiniz."
   },
   "surveys": {
     "addFirst": "Add First",
