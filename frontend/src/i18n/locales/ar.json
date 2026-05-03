@@ -156,7 +156,9 @@
     "insights": "Insights",
     "myAccount": "حسابي",
     "logOut": "تسجيل الخروج",
-    "loading": "جارٍ التحميل..."
+    "loading": "جارٍ التحميل...",
+    "business": "الأعمال",
+    "documents": "الوثائق"
   },
   "auth": {
     "login": "تسجيل الدخول",

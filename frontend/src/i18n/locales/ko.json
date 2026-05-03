@@ -156,7 +156,9 @@
     "insights": "Insights",
     "myAccount": "내 계정",
     "logOut": "로그아웃",
-    "loading": "로드 중..."
+    "loading": "로드 중...",
+    "business": "비즈니스",
+    "documents": "문서"
   },
   "auth": {
     "login": "로그인",

@@ -156,7 +156,9 @@
     "insights": "Insights",
     "myAccount": "我的账户",
     "logOut": "退出登录",
-    "loading": "加载中..."
+    "loading": "加载中...",
+    "business": "业务",
+    "documents": "文档"
   },
   "auth": {
     "login": "登录",

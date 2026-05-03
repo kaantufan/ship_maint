@@ -169,7 +169,9 @@
     "insights": "Insights",
     "myAccount": "My Account",
     "logOut": "Log Out",
-    "loading": "Loading..."
+    "loading": "Loading...",
+    "business": "Business",
+    "documents": "Documents"
   },
   "auth": {
     "login": "Login",

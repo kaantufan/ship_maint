@@ -156,7 +156,9 @@
     "insights": "Insights",
     "myAccount": "Mein Konto",
     "logOut": "Abmelden",
-    "loading": "Wird geladen..."
+    "loading": "Wird geladen...",
+    "business": "Geschäft",
+    "documents": "Dokumente"
   },
   "auth": {
     "login": "Anmelden",

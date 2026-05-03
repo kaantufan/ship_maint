@@ -169,7 +169,9 @@
     "insights": "Analizler",
     "myAccount": "Hesabım",
     "logOut": "Çıkış Yap",
-    "loading": "Yükleniyor..."
+    "loading": "Yükleniyor...",
+    "business": "İşletme",
+    "documents": "Belgeler"
   },
   "auth": {
     "login": "Giriş Yap",
