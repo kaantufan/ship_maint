@@ -1540,5 +1540,127 @@
   "lastActions": {
     "empty": "Yakın zamanda etkinlik yok.",
     "emptyHint": "Bakım ve iş emri etkinlikleri burada görünecek."
+  },
+  "terminology": {
+    "facility": "Tesis",
+    "facilities": "Tesisler",
+    "system": "Sistem",
+    "systems": "Sistemler",
+    "part": "Parça",
+    "parts": "Parçalar",
+    "dashboard": "Panel",
+    "fleet": "Filo",
+    "workOrders": "İş Emirleri",
+    "maintenance": "Bakım",
+    "inventory": "Envanter",
+    "suppliers": "Tedarikçiler",
+    "manuals": "Kılavuzlar",
+    "certificates": "Sertifikalar",
+    "personnel": "Personel",
+    "settings": "Ayarlar",
+    "management": "Yönetim",
+    "mainMenu": "Ana Menü",
+    "systemAdmin": "Sistem Yöneticisi",
+    "myAccount": "Hesabım",
+    "logOut": "Çıkış",
+    "collapseMenu": "Menüyü Daralt",
+    "expandMenu": "Menüyü Genişlet",
+    "maintenanceSystem": "Bakım Yönetim Sistemi",
+    "sectors": {
+      "MARITIME": {
+        "facility": "Gemi",
+        "facilities": "Filo",
+        "part": "Ekipman",
+        "parts": "Ekipman"
+      },
+      "AVIATION": {
+        "facility": "Uçak",
+        "facilities": "Filo",
+        "part": "Komponent",
+        "parts": "Komponentler"
+      },
+      "MANUFACTURING": {
+        "facility": "Fabrika",
+        "facilities": "Fabrikalar",
+        "system": "Üretim Hattı",
+        "systems": "Üretim Hatları",
+        "part": "Makine",
+        "parts": "Makineler"
+      },
+      "ENERGY": {
+        "facility": "Santral",
+        "facilities": "Santraller",
+        "system": "Ünite",
+        "systems": "Üniteler"
+      },
+      "RETAIL": {
+        "facility": "Mağaza",
+        "facilities": "Mağazalar",
+        "system": "Bölge",
+        "systems": "Bölgeler",
+        "part": "Donanım",
+        "parts": "Donanımlar"
+      },
+      "EDUCATION": {
+        "facility": "Kampüs",
+        "facilities": "Kampüsler",
+        "system": "Bina",
+        "systems": "Binalar",
+        "part": "Demirbaş",
+        "parts": "Demirbaşlar"
+      },
+      "HEALTHCARE": {
+        "facility": "Tesis",
+        "facilities": "Tesisler",
+        "system": "Departman",
+        "systems": "Departmanlar",
+        "part": "Ekipman",
+        "parts": "Ekipman"
+      },
+      "AGRICULTURE": {
+        "facility": "Çiftlik",
+        "facilities": "Çiftlikler",
+        "system": "Bölüm",
+        "systems": "Bölümler"
+      },
+      "HOSPITALITY": {
+        "facility": "Tesis",
+        "facilities": "Tesisler",
+        "system": "Departman",
+        "systems": "Departmanlar",
+        "part": "Demirbaş",
+        "parts": "Demirbaşlar"
+      },
+      "TELECOMMUNICATIONS": {
+        "facility": "Saha",
+        "facilities": "Sahalar",
+        "system": "Ağ",
+        "systems": "Ağlar"
+      },
+      "TRANSPORTATION": {
+        "facility": "Araç",
+        "facilities": "Filo"
+      },
+      "CONSTRUCTION": {
+        "facility": "Proje Sahası",
+        "facilities": "Proje Sahaları",
+        "system": "Bölge",
+        "systems": "Bölgeler"
+      },
+      "FACILITY_MANAGEMENT": {
+        "facility": "Mülk",
+        "facilities": "Mülkler",
+        "system": "Bölge",
+        "systems": "Bölgeler",
+        "part": "Demirbaş",
+        "parts": "Demirbaşlar"
+      },
+      "WATER_WASTEWATER": {
+        "facility": "Tesis",
+        "facilities": "Tesisler",
+        "system": "Süreç",
+        "systems": "Süreçler"
+      }
+    }
   }
 }

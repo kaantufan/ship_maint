@@ -1560,5 +1560,31 @@
   "lastActions": {
     "empty": "Aucune activité récente.",
     "emptyHint": "Les activités de maintenance et d'ordres de travail apparaîtront ici."
+  },
+  "terminology": {
+    "facility": "Installation",
+    "facilities": "Installations",
+    "system": "System",
+    "systems": "Systems",
+    "part": "Part",
+    "parts": "Parts",
+    "dashboard": "Dashboard",
+    "fleet": "Flotte",
+    "workOrders": "Work Orders",
+    "maintenance": "Maintenance",
+    "inventory": "Inventory",
+    "suppliers": "Suppliers",
+    "manuals": "Manuals",
+    "certificates": "Certificates",
+    "personnel": "Personnel",
+    "settings": "Paramètres",
+    "management": "Management",
+    "mainMenu": "Main Menu",
+    "systemAdmin": "System Admin",
+    "myAccount": "Mon Compte",
+    "logOut": "Déconnexion",
+    "collapseMenu": "Collapse Menu",
+    "expandMenu": "Expand Menu",
+    "maintenanceSystem": "Maintenance Management System"
   }
 }

@@ -1560,5 +1560,31 @@
   "lastActions": {
     "empty": "Sem atividade recente.",
     "emptyHint": "Atividades de manutenção e ordens de serviço aparecerão aqui."
+  },
+  "terminology": {
+    "facility": "Instalação",
+    "facilities": "Instalações",
+    "system": "System",
+    "systems": "Systems",
+    "part": "Part",
+    "parts": "Parts",
+    "dashboard": "Dashboard",
+    "fleet": "Frota",
+    "workOrders": "Work Orders",
+    "maintenance": "Manutenção",
+    "inventory": "Inventory",
+    "suppliers": "Suppliers",
+    "manuals": "Manuals",
+    "certificates": "Certificates",
+    "personnel": "Pessoal",
+    "settings": "Configurações",
+    "management": "Management",
+    "mainMenu": "Main Menu",
+    "systemAdmin": "System Admin",
+    "myAccount": "Minha conta",
+    "logOut": "Sair",
+    "collapseMenu": "Collapse Menu",
+    "expandMenu": "Expand Menu",
+    "maintenanceSystem": "Maintenance Management System"
   }
 }

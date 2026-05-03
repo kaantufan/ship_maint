@@ -1560,5 +1560,31 @@
   "lastActions": {
     "empty": "最近のアクティビティはありません。",
     "emptyHint": "メンテナンスと作業指示のアクティビティがここに表示されます。"
+  },
+  "terminology": {
+    "facility": "施設",
+    "facilities": "施設",
+    "system": "System",
+    "systems": "Systems",
+    "part": "Part",
+    "parts": "Parts",
+    "dashboard": "Dashboard",
+    "fleet": "艦隊",
+    "workOrders": "Work Orders",
+    "maintenance": "メンテナンス",
+    "inventory": "Inventory",
+    "suppliers": "Suppliers",
+    "manuals": "Manuals",
+    "certificates": "Certificates",
+    "personnel": "人員",
+    "settings": "設定",
+    "management": "Management",
+    "mainMenu": "Main Menu",
+    "systemAdmin": "System Admin",
+    "myAccount": "マイアカウント",
+    "logOut": "ログアウト",
+    "collapseMenu": "Collapse Menu",
+    "expandMenu": "Expand Menu",
+    "maintenanceSystem": "Maintenance Management System"
   }
 }

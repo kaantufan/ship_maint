@@ -1560,5 +1560,31 @@
   "lastActions": {
     "empty": "لا توجد أنشطة حديثة.",
     "emptyHint": "ستظهر أنشطة الصيانة وأوامر العمل هنا."
+  },
+  "terminology": {
+    "facility": "منشأة",
+    "facilities": "المنشآت",
+    "system": "System",
+    "systems": "Systems",
+    "part": "Part",
+    "parts": "Parts",
+    "dashboard": "Dashboard",
+    "fleet": "الأسطول",
+    "workOrders": "Work Orders",
+    "maintenance": "الصيانة",
+    "inventory": "Inventory",
+    "suppliers": "Suppliers",
+    "manuals": "Manuals",
+    "certificates": "Certificates",
+    "personnel": "الموظفون",
+    "settings": "الإعدادات",
+    "management": "Management",
+    "mainMenu": "Main Menu",
+    "systemAdmin": "System Admin",
+    "myAccount": "حسابي",
+    "logOut": "تسجيل الخروج",
+    "collapseMenu": "Collapse Menu",
+    "expandMenu": "Expand Menu",
+    "maintenanceSystem": "Maintenance Management System"
   }
 }

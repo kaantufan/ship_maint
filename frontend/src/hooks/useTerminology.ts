@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuthStore, DEFAULT_TERMINOLOGY, type Terminology } from '../store/authStore';
 import { useFacilityStore, type Sector } from '../store/facilityStore';
 
@@ -113,18 +114,58 @@ const SECTOR_TERMINOLOGY: Partial<Record<Sector, Partial<Terminology>>> = {
  *        <h1>{t.facilities}</h1>
  */
 export function useTerminology(): Terminology {
+  const { t, i18n } = useTranslation();
   const user = useAuthStore((s) => s.user);
   const currentFacility = useFacilityStore((s) => s.currentFacility);
 
   return useMemo<Terminology>(() => {
-    const sectorOverrides = currentFacility?.sector
-      ? SECTOR_TERMINOLOGY[currentFacility.sector] || {}
-      : {};
+    // Build locale-aware base terminology from i18n
+    const localeDefaults: Terminology = {
+      facility: t('terminology.facility', DEFAULT_TERMINOLOGY.facility),
+      facilities: t('terminology.facilities', DEFAULT_TERMINOLOGY.facilities),
+      system: t('terminology.system', DEFAULT_TERMINOLOGY.system),
+      systems: t('terminology.systems', DEFAULT_TERMINOLOGY.systems),
+      part: t('terminology.part', DEFAULT_TERMINOLOGY.part),
+      parts: t('terminology.parts', DEFAULT_TERMINOLOGY.parts),
+      dashboard: t('terminology.dashboard', DEFAULT_TERMINOLOGY.dashboard),
+      fleet: t('terminology.fleet', DEFAULT_TERMINOLOGY.fleet),
+      workOrders: t('terminology.workOrders', DEFAULT_TERMINOLOGY.workOrders),
+      maintenance: t('terminology.maintenance', DEFAULT_TERMINOLOGY.maintenance),
+      inventory: t('terminology.inventory', DEFAULT_TERMINOLOGY.inventory),
+      suppliers: t('terminology.suppliers', DEFAULT_TERMINOLOGY.suppliers),
+      manuals: t('terminology.manuals', DEFAULT_TERMINOLOGY.manuals),
+      certificates: t('terminology.certificates', DEFAULT_TERMINOLOGY.certificates),
+      personnel: t('terminology.personnel', DEFAULT_TERMINOLOGY.personnel),
+      settings: t('terminology.settings', DEFAULT_TERMINOLOGY.settings),
+      management: t('terminology.management', DEFAULT_TERMINOLOGY.management),
+      mainMenu: t('terminology.mainMenu', DEFAULT_TERMINOLOGY.mainMenu),
+      systemAdmin: t('terminology.systemAdmin', DEFAULT_TERMINOLOGY.systemAdmin),
+      myAccount: t('terminology.myAccount', DEFAULT_TERMINOLOGY.myAccount),
+      logOut: t('terminology.logOut', DEFAULT_TERMINOLOGY.logOut),
+      collapseMenu: t('terminology.collapseMenu', DEFAULT_TERMINOLOGY.collapseMenu),
+      expandMenu: t('terminology.expandMenu', DEFAULT_TERMINOLOGY.expandMenu),
+      maintenanceSystem: t('terminology.maintenanceSystem', DEFAULT_TERMINOLOGY.maintenanceSystem),
+    };
+
+    // Sector override: try locale-specific sector key, fallback to EN const
+    const sector = currentFacility?.sector;
+    const sectorOverrides: Partial<Terminology> = {};
+    if (sector) {
+      const enFallback = SECTOR_TERMINOLOGY[sector] || {};
+      for (const key of Object.keys(enFallback) as (keyof Terminology)[]) {
+        const localeKey = `terminology.sectors.${sector}.${key}`;
+        const fallback = (enFallback as any)[key];
+        const localized = t(localeKey, fallback);
+        if (localized && localized !== localeKey) {
+          (sectorOverrides as any)[key] = localized;
+        }
+      }
+    }
 
     return {
-      ...DEFAULT_TERMINOLOGY,
+      ...localeDefaults,
       ...sectorOverrides,
       ...(user?.terminology || {}),
     };
-  }, [user?.terminology, currentFacility?.sector]);
+  }, [t, i18n.language, user?.terminology, currentFacility?.sector]);
 }

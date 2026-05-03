@@ -1560,5 +1560,31 @@
   "lastActions": {
     "empty": "Keine aktuellen Aktivitäten.",
     "emptyHint": "Wartungs- und Arbeitsauftragsaktivitäten erscheinen hier."
+  },
+  "terminology": {
+    "facility": "Anlage",
+    "facilities": "Anlagen",
+    "system": "System",
+    "systems": "Systeme",
+    "part": "Teil",
+    "parts": "Teile",
+    "dashboard": "Übersicht",
+    "fleet": "Flotte",
+    "workOrders": "Arbeitsaufträge",
+    "maintenance": "Wartung",
+    "inventory": "Bestand",
+    "suppliers": "Lieferanten",
+    "manuals": "Handbücher",
+    "certificates": "Zertifikate",
+    "personnel": "Personal",
+    "settings": "Einstellungen",
+    "management": "Verwaltung",
+    "mainMenu": "Hauptmenü",
+    "systemAdmin": "Systemadministrator",
+    "myAccount": "Mein Konto",
+    "logOut": "Abmelden",
+    "collapseMenu": "Menü einklappen",
+    "expandMenu": "Menü ausklappen",
+    "maintenanceSystem": "Wartungsverwaltungssystem"
   }
 }

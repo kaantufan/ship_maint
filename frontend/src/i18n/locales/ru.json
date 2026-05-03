@@ -1560,5 +1560,31 @@
   "lastActions": {
     "empty": "Нет недавних действий.",
     "emptyHint": "Здесь будут отображаться действия по обслуживанию и рабочим заданиям."
+  },
+  "terminology": {
+    "facility": "Объект",
+    "facilities": "Объекты",
+    "system": "System",
+    "systems": "Systems",
+    "part": "Part",
+    "parts": "Parts",
+    "dashboard": "Dashboard",
+    "fleet": "Флот",
+    "workOrders": "Work Orders",
+    "maintenance": "Обслуживание",
+    "inventory": "Inventory",
+    "suppliers": "Suppliers",
+    "manuals": "Manuals",
+    "certificates": "Certificates",
+    "personnel": "Персонал",
+    "settings": "Настройки",
+    "management": "Management",
+    "mainMenu": "Main Menu",
+    "systemAdmin": "System Admin",
+    "myAccount": "Мой аккаунт",
+    "logOut": "Выйти",
+    "collapseMenu": "Collapse Menu",
+    "expandMenu": "Expand Menu",
+    "maintenanceSystem": "Maintenance Management System"
   }
 }

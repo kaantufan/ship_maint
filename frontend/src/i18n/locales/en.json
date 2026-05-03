@@ -1540,5 +1540,31 @@
   "lastActions": {
     "empty": "No recent actions.",
     "emptyHint": "Maintenance and work order activity will appear here."
+  },
+  "terminology": {
+    "facility": "Facility",
+    "facilities": "Facilities",
+    "system": "System",
+    "systems": "Systems",
+    "part": "Part",
+    "parts": "Parts",
+    "dashboard": "Dashboard",
+    "fleet": "Fleet",
+    "workOrders": "Work Orders",
+    "maintenance": "Maintenance",
+    "inventory": "Inventory",
+    "suppliers": "Suppliers",
+    "manuals": "Manuals",
+    "certificates": "Certificates",
+    "personnel": "Personnel",
+    "settings": "Settings",
+    "management": "Management",
+    "mainMenu": "Main Menu",
+    "systemAdmin": "System Admin",
+    "myAccount": "My Account",
+    "logOut": "Log Out",
+    "collapseMenu": "Collapse Menu",
+    "expandMenu": "Expand Menu",
+    "maintenanceSystem": "Maintenance Management System"
   }
 }

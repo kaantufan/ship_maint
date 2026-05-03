@@ -1560,5 +1560,31 @@
   "lastActions": {
     "empty": "최근 활동이 없습니다.",
     "emptyHint": "유지보수 및 작업 지시 활동이 여기에 표시됩니다."
+  },
+  "terminology": {
+    "facility": "시설",
+    "facilities": "시설",
+    "system": "System",
+    "systems": "Systems",
+    "part": "Part",
+    "parts": "Parts",
+    "dashboard": "Dashboard",
+    "fleet": "함대",
+    "workOrders": "Work Orders",
+    "maintenance": "유지보수",
+    "inventory": "Inventory",
+    "suppliers": "Suppliers",
+    "manuals": "Manuals",
+    "certificates": "Certificates",
+    "personnel": "인원",
+    "settings": "설정",
+    "management": "Management",
+    "mainMenu": "Main Menu",
+    "systemAdmin": "System Admin",
+    "myAccount": "내 계정",
+    "logOut": "로그아웃",
+    "collapseMenu": "Collapse Menu",
+    "expandMenu": "Expand Menu",
+    "maintenanceSystem": "Maintenance Management System"
   }
 }

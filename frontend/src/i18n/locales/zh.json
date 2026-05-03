@@ -1560,5 +1560,31 @@
   "lastActions": {
     "empty": "无近期活动。",
     "emptyHint": "维护和工单活动将显示在此处。"
+  },
+  "terminology": {
+    "facility": "设施",
+    "facilities": "设施",
+    "system": "System",
+    "systems": "Systems",
+    "part": "Part",
+    "parts": "Parts",
+    "dashboard": "Dashboard",
+    "fleet": "船队",
+    "workOrders": "Work Orders",
+    "maintenance": "维护",
+    "inventory": "Inventory",
+    "suppliers": "Suppliers",
+    "manuals": "Manuals",
+    "certificates": "Certificates",
+    "personnel": "人员",
+    "settings": "设置",
+    "management": "Management",
+    "mainMenu": "Main Menu",
+    "systemAdmin": "System Admin",
+    "myAccount": "我的账户",
+    "logOut": "退出",
+    "collapseMenu": "Collapse Menu",
+    "expandMenu": "Expand Menu",
+    "maintenanceSystem": "Maintenance Management System"
   }
 }
