@@ -108,7 +108,7 @@ export default function Onboarding() {
                 <div className="max-w-4xl mx-auto px-6 py-4 flex items-center justify-between">
                     <div className="flex items-center gap-3">
                         <div className="w-8 h-8 rounded-xl flex items-center justify-center"
-                             style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)', boxShadow: '0 0 10px rgba(28,111,212,0.40)' }}>
+                             style={{ background: 'linear-gradient(135deg, #0891B2, #06B6D4)', boxShadow: '0 0 10px rgba(6, 182, 212, 0.40)' }}>
                             <NerythLogo size={18} />
                         </div>
                         <span className="font-semibold text-n-text">Neryth</span>

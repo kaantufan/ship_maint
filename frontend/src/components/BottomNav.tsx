@@ -140,7 +140,7 @@ export default function BottomNav() {
                                                     className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full"
                                                     style={{
                                                         background: 'var(--n-accent)',
-                                                        boxShadow: '0 0 6px rgba(28,111,212,0.6)',
+                                                        boxShadow: '0 0 6px rgba(6, 182, 212, 0.6)',
                                                     }}
                                                     layoutId="bottomNavIndicator"
                                                     transition={{ duration: 0.2, ease: [0.4, 0, 0.2, 1] }}

@@ -130,8 +130,8 @@ export default function MyFacilities() {
                   <div
                     className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0"
                     style={{
-                      background: 'rgba(28,111,212,0.12)',
-                      border: '1px solid rgba(28,111,212,0.18)',
+                      background: 'rgba(6, 182, 212, 0.12)',
+                      border: '1px solid rgba(6, 182, 212, 0.18)',
                     }}
                   >
                     <Building2 size={20} className="text-n-accent" />

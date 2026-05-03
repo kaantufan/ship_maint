@@ -49,7 +49,7 @@ export default function NerythLogo({ className = '', size = 24, color }: NerythL
                 <linearGradient id={r} x1="5" y1="4" x2="43" y2="44" gradientUnits="userSpaceOnUse">
                     <stop offset="0%"   stopColor="#80CAFF" />
                     <stop offset="45%"  stopColor="#5BADF7" />
-                    <stop offset="100%" stopColor="#1C6FD4" />
+                    <stop offset="100%" stopColor="#06B6D4" />
                 </linearGradient>
 
                 {/* Top-face gloss shine (vertical fade) */}
@@ -108,7 +108,7 @@ export default function NerythLogo({ className = '', size = 24, color }: NerythL
             </g>
 
             {/* ────── Subtle bottom glow reflection ────── */}
-            <ellipse cx="24" cy="44" rx="15" ry="1.5" fill="#1C6FD4" opacity="0.18" />
+            <ellipse cx="24" cy="44" rx="15" ry="1.5" fill="#06B6D4" opacity="0.18" />
         </svg>
     );
 }

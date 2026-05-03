@@ -209,8 +209,8 @@ export default function DataTable<T extends Record<string, any>>({
                                             : 'text-n-muted hover:text-n-text'
                                     }`}
                                     style={page === p ? {
-                                        background: 'linear-gradient(135deg, #1560B5, #1C6FD4)',
-                                        boxShadow: '0 0 12px rgba(28,111,212,0.40)',
+                                        background: 'linear-gradient(135deg, #0891B2, #06B6D4)',
+                                        boxShadow: '0 0 12px rgba(6, 182, 212, 0.40)',
                                     } : {}}
                                     onMouseEnter={e => { if (page !== p) (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'; }}
                                     onMouseLeave={e => { if (page !== p) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}

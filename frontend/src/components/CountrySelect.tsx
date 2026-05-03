@@ -150,7 +150,7 @@ export default function CountrySelect({
                                     {maritimeCountries.length > 0 && (
                                         <>
                                             <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider font-semibold text-n-accent-light flex items-center gap-1.5"
-                                                 style={{ background: 'rgba(28,111,212,0.06)' }}>
+                                                 style={{ background: 'rgba(6, 182, 212, 0.06)' }}>
                                                 <Anchor className="w-3 h-3" />
                                                 Maritime Nations
                                             </div>

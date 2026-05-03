@@ -40,7 +40,7 @@ const STATUS_MAP: Record<string, BadgeSpec> = {
         label: 'Upcoming',
         icon: CalendarDays,
         color: '#5BADF7',
-        bg: 'rgba(28,111,212,0.14)',
+        bg: 'rgba(6, 182, 212, 0.14)',
     },
 
     /* ── Maintenance record ── */
@@ -74,13 +74,13 @@ const STATUS_MAP: Record<string, BadgeSpec> = {
         label: 'Open',
         icon: Circle,
         color: '#5BADF7',
-        bg: 'rgba(28,111,212,0.12)',
+        bg: 'rgba(6, 182, 212, 0.12)',
     },
     IN_PROGRESS: {
         label: 'In Progress',
         icon: Loader2,
         color: '#80B8FF',
-        bg: 'rgba(28,111,212,0.16)',
+        bg: 'rgba(6, 182, 212, 0.16)',
     },
     COMPLETED: {
         label: 'Completed',
@@ -115,7 +115,7 @@ const STATUS_MAP: Record<string, BadgeSpec> = {
         label: 'Medium',
         icon: Minus,
         color: '#5BADF7',
-        bg: 'rgba(28,111,212,0.12)',
+        bg: 'rgba(6, 182, 212, 0.12)',
     },
     LOW: {
         label: 'Low',
@@ -141,7 +141,7 @@ const STATUS_MAP: Record<string, BadgeSpec> = {
         label: 'External Service',
         icon: Wrench,
         color: '#5BADF7',
-        bg: 'rgba(28,111,212,0.12)',
+        bg: 'rgba(6, 182, 212, 0.12)',
     },
     WAITING_CAPACITY: {
         label: 'Waiting Capacity',
@@ -234,7 +234,7 @@ export function DaysBadge({ days, unit = 'days', className = '' }: DaysBadgeProp
         spec = { color: '#D9A444', bg: 'rgba(195,138,44,0.16)', barColor: '#C38A2C' };
         text = `${abs}${unitLabel} left`;
     } else {
-        spec = { color: '#5BADF7', bg: 'rgba(28,111,212,0.13)' };
+        spec = { color: '#5BADF7', bg: 'rgba(6, 182, 212, 0.13)' };
         text = `${abs}${unitLabel}`;
     }
 

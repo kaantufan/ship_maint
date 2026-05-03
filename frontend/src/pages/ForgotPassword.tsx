@@ -36,7 +36,7 @@ export default function ForgotPassword() {
             className="dark min-h-screen flex items-center justify-center p-6 relative overflow-hidden"
             style={{
                 backgroundColor: '#06090D',
-                backgroundImage: 'radial-gradient(ellipse at 50% 0%, rgba(28, 111, 212, 0.08) 0%, transparent 60%), linear-gradient(180deg, #06090D 0%, #0A0E16 100%)',
+                backgroundImage: 'radial-gradient(ellipse at 50% 0%, rgba(6, 182, 212, 0.10) 0%, transparent 60%), linear-gradient(180deg, #06090D 0%, #0A0E16 100%)',
             }}
         >
             <div className="absolute inset-0 compass-pattern opacity-30 pointer-events-none" />
@@ -55,7 +55,7 @@ export default function ForgotPassword() {
             >
                 <div className="flex items-center justify-center gap-2 mb-8">
                     <div className="w-11 h-11 rounded-xl flex items-center justify-center"
-                        style={{ background: 'linear-gradient(135deg, #1560B5, #1C6FD4)', boxShadow: '0 0 14px rgba(28,111,212,0.40)' }}>
+                        style={{ background: 'linear-gradient(135deg, #0891B2, #06B6D4)', boxShadow: '0 0 14px rgba(6,182,212,0.40)' }}>
                         <NerythLogo size={26} />
                     </div>
                     <span className="text-xl font-semibold text-n-text">Neryth</span>

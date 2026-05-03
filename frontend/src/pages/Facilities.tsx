@@ -265,7 +265,7 @@ export default function Facilities() {
                                 onMouseEnter={e => {
                                     const el = e.currentTarget as HTMLDivElement;
                                     el.style.transform = 'translateY(-2px)';
-                                    el.style.boxShadow = '0 8px 32px rgba(28,111,212,0.12), 0 4px 12px rgba(0,0,0,0.4)';
+                                    el.style.boxShadow = '0 8px 32px rgba(6, 182, 212, 0.12), 0 4px 12px rgba(0,0,0,0.4)';
                                 }}
                                 onMouseLeave={e => {
                                     const el = e.currentTarget as HTMLDivElement;
@@ -274,13 +274,13 @@ export default function Facilities() {
                                 }}
                             >
                                 <div className="absolute top-0 right-0 w-32 h-20 pointer-events-none"
-                                     style={{ background: 'radial-gradient(ellipse at 100% 0%, rgba(28,111,212,0.07) 0%, transparent 70%)' }} />
+                                     style={{ background: 'radial-gradient(ellipse at 100% 0%, rgba(6, 182, 212, 0.07) 0%, transparent 70%)' }} />
 
                                 <div className="p-5">
                                     <div className="flex items-start justify-between">
                                         <div className="flex items-center gap-3">
                                             <div className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0"
-                                                 style={{ background: 'rgba(28,111,212,0.12)', border: '1px solid rgba(28,111,212,0.18)' }}>
+                                                 style={{ background: 'rgba(6, 182, 212, 0.12)', border: '1px solid rgba(6, 182, 212, 0.18)' }}>
                                                 <CategoryIcon size={20} className="text-n-accent" />
                                             </div>
                                             <div>
@@ -339,7 +339,7 @@ export default function Facilities() {
                                             style={{ color: 'rgb(var(--n-muted))' }}
                                             onMouseEnter={e => {
                                                 const el = e.currentTarget as HTMLAnchorElement;
-                                                el.style.background = 'rgba(28,111,212,0.09)';
+                                                el.style.background = 'rgba(6, 182, 212, 0.09)';
                                                 el.style.color = 'var(--n-accent)';
                                             }}
                                             onMouseLeave={e => {

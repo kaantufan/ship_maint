@@ -286,7 +286,7 @@ export default function WorkOrders() {
                             onClick={() => setViewMode('list')}
                             className="p-2 rounded-lg transition-all duration-180"
                             style={viewMode === 'list' ? {
-                                background: 'rgba(28,111,212,0.18)',
+                                background: 'rgba(6, 182, 212, 0.18)',
                                 color: '#5BADF7',
                             } : { color: 'rgb(var(--n-muted))' }}
                             title="List view"
@@ -298,7 +298,7 @@ export default function WorkOrders() {
                             onClick={() => setViewMode('kanban')}
                             className="p-2 rounded-lg transition-all duration-180"
                             style={viewMode === 'kanban' ? {
-                                background: 'rgba(28,111,212,0.18)',
+                                background: 'rgba(6, 182, 212, 0.18)',
                                 color: '#5BADF7',
                             } : { color: 'rgb(var(--n-muted))' }}
                             title="Kanban view"

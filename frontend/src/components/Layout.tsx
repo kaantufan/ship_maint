@@ -16,7 +16,6 @@ import {
     List as Menu,
     X,
     Package,
-    Truck,
     GearSix as Settings,
     BookOpenText as BookOpen,
     CaretDoubleLeft as ChevronsLeft,
@@ -26,8 +25,6 @@ import {
     Monitor,
     Command,
     FileText,
-    Notepad as ClipboardCheck,
-    Clock,
 } from '@phosphor-icons/react';
 import { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -327,9 +324,9 @@ export default function Layout() {
                     </button>
                 </div>
 
-                {/* Navigation — Pano S11 (5 group, 8 item max) */}
+                {/* Navigation */}
                 <nav className="relative z-10 flex-1 min-h-0 overflow-y-auto sidebar-scroll p-2 space-y-0.5 mt-1">
-                    {/* ANA MENÜ */}
+                    {/* Operations */}
                     {!collapsed && (
                         <p className="px-3 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em]"
                             style={{ color: 'rgb(var(--n-muted) / 0.6)' }}>
@@ -594,4 +591,14 @@ export default function Layout() {
             <ChatLauncher />
 
             {/* ===== Feedback Widget ===== */}
-       
+            <FeedbackWidget />
+
+            {/* ===== Onboarding Tour (first-time users only) ===== */}
+            <OnboardingTour />
+            <BottomTabBar />
+
+            {/* ===== Command Palette ===== */}
+            <CommandPalette />
+        </div>
+    );
+}
