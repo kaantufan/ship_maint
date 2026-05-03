@@ -1461,7 +1461,14 @@
     "errorLoad": "Uyumluluk verileri yüklenemedi",
     "errorRetry": "Bağlantınızı kontrol edin ve tekrar deneyin.",
     "selectFacility": "Tesis seçin",
-    "chooseFacility": "Uyumluluk durumunu görmek için üst çubuktaki tesis seçicisinden bir tesis seçin veya yeni bir tesis ekleyin."
+    "chooseFacility": "Uyumluluk durumunu görmek için üst çubuktaki tesis seçicisinden bir tesis seçin veya yeni bir tesis ekleyin.",
+    "overall": "Genel Uyumluluk",
+    "checksCompliant": "{{compliant}} / {{total}} kontrol uyumlu",
+    "activeFrameworks": "Aktif Çerçeveler",
+    "criticalIssues": "Kritik Sorunlar",
+    "emptyTitle": "Uyumluluk çerçevesi tanımlı değil",
+    "emptyHint": "Şirketiniz için uyumluluk çerçeveleri yapılandırılmalı. Yönetici hesabınızla iletişime geçin.",
+    "sectionsAndChecks": "{{sections}} bölüm · {{checks}} kontrol"
   },
   "reports": {
     "title": "Raporlar",

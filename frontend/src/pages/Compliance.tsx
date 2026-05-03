@@ -138,16 +138,16 @@ export default function Compliance() {
         </div>
       </div>
 
-      {/* Overall Stats Card */}
+      {/* Overall Stats Card — S1-T18: KPI labels i18n */}
       <div className="card p-6">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div>
-            <p className="text-sm text-[rgb(var(--n-muted))]">Overall Compliance</p>
+            <p className="text-sm text-[rgb(var(--n-muted))]">{t("compliance.overall", "Genel Uyumluluk")}</p>
             <div className="mt-2">
               <ComplianceProgressBar percentage={overallPercentage} size="lg" />
             </div>
             <p className="text-xs text-[rgb(var(--n-muted))] mt-2">
-              {Math.round(totalCompliant)} of {totalChecks} checks compliant
+              {t("compliance.checksCompliant", "{{compliant}} / {{total}} kontrol uyumlu", { compliant: Math.round(totalCompliant), total: totalChecks })}
             </p>
           </div>
 
@@ -157,7 +157,7 @@ export default function Compliance() {
             </div>
             <div>
               <p className="text-2xl font-bold text-[rgb(var(--n-text))]">{frameworks.length}</p>
-              <p className="text-sm text-[rgb(var(--n-muted))]">Active Frameworks</p>
+              <p className="text-sm text-[rgb(var(--n-muted))]">{t("compliance.activeFrameworks", "Aktif Çerçeveler")}</p>
             </div>
           </div>
 
@@ -179,7 +179,7 @@ export default function Compliance() {
               )}>
                 {criticalFrameworks}
               </p>
-              <p className="text-sm text-[rgb(var(--n-muted))]">Critical Issues</p>
+              <p className="text-sm text-[rgb(var(--n-muted))]">{t("compliance.criticalIssues", "Kritik Sorunlar")}</p>
             </div>
           </div>
         </div>
@@ -191,9 +191,9 @@ export default function Compliance() {
           <div className="p-4 rounded-lg bg-[rgb(var(--n-panel-alt))] mb-4">
             <Scale className="w-8 h-8 text-[rgb(var(--n-muted))]" />
           </div>
-          <p className="text-base font-semibold text-[rgb(var(--n-text))]">No compliance frameworks</p>
+          <p className="text-base font-semibold text-[rgb(var(--n-text))]">{t("compliance.emptyTitle", "Uyumluluk çerçevesi tanımlı değil")}</p>
           <p className="text-sm text-[rgb(var(--n-muted))] mt-1 mb-6">
-            Compliance frameworks need to be configured for your company.
+            {t("compliance.emptyHint", "Şirketiniz için uyumluluk çerçeveleri yapılandırılmalı. Yönetici hesabınızla iletişime geçin.")}
           </p>
         </div>
       ) : (
@@ -245,7 +245,7 @@ export default function Compliance() {
                     <div className="mt-4 pt-4 border-t border-[rgb(var(--n-stroke-soft))]">
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-xs text-[rgb(var(--n-muted))]">
-                          {framework.totalSections} sections · {framework.totalChecks} checks
+                          {t("compliance.sectionsAndChecks", "{{sections}} bölüm · {{checks}} kontrol", { sections: framework.totalSections, checks: framework.totalChecks })}
                         </span>
                         <ComplianceBadge percentage={framework.compliancePercentage} size="sm" />
                       </div>

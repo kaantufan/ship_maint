@@ -1481,7 +1481,14 @@
     "selectFacility": "Seleccione una instalación",
     "chooseFacility": "Elija una instalación para ver el estado de cumplimiento.",
     "frameworkCount": "{{count}} çerçeve",
-    "manageFacilitiesCta": "Tesisleri Yönet"
+    "manageFacilitiesCta": "Tesisleri Yönet",
+    "overall": "Genel Uyumluluk",
+    "checksCompliant": "{{compliant}} / {{total}} kontrol uyumlu",
+    "activeFrameworks": "Aktif Çerçeveler",
+    "criticalIssues": "Kritik Sorunlar",
+    "emptyTitle": "Uyumluluk çerçevesi tanımlı değil",
+    "emptyHint": "Şirketiniz için uyumluluk çerçeveleri yapılandırılmalı. Yönetici hesabınızla iletişime geçin.",
+    "sectionsAndChecks": "{{sections}} bölüm · {{checks}} kontrol"
   },
   "reports": {
     "title": "Informes",
