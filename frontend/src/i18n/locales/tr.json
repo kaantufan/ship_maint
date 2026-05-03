@@ -582,7 +582,11 @@
     "reset": "Sıfırla",
     "noApiKeysYet": "Henüz API anahtarı yok",
     "createApiKeyHint": "ERP veya harici sistem entegrasyonları için API anahtarı oluşturun",
-    "newKey": "Yeni Anahtar"
+    "newKey": "Yeni Anahtar",
+    "terminologyTab": {
+      "resetToDefault": "Varsayılana Dön",
+      "preview": "Önizleme"
+    }
   },
   "suppliers": {
     "title": "Tedarikçiler",

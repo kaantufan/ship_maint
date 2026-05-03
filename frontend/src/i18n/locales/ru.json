@@ -585,7 +585,11 @@
     "reset": "Сбросить",
     "noApiKeysYet": "API-ключей пока нет",
     "createApiKeyHint": "Создайте ключ API для ERP или интеграций",
-    "newKey": "Новый ключ"
+    "newKey": "Новый ключ",
+    "terminologyTab": {
+      "resetToDefault": "Varsayılana Dön",
+      "preview": "Önizleme"
+    }
   },
   "errors": {
     "generic": "Произошла непредвиденная ошибка",

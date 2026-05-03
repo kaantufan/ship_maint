@@ -585,7 +585,11 @@
     "reset": "重置",
     "noApiKeysYet": "暂无 API 密钥",
     "createApiKeyHint": "为 ERP 或外部系统集成创建 API 密钥",
-    "newKey": "新密钥"
+    "newKey": "新密钥",
+    "terminologyTab": {
+      "resetToDefault": "Varsayılana Dön",
+      "preview": "Önizleme"
+    }
   },
   "errors": {
     "generic": "发生意外错误",

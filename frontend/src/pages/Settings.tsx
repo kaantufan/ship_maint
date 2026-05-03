@@ -658,18 +658,18 @@ function TerminologyTab() {
 
                 <div className="flex items-center justify-between pt-6 mt-4 border-t border-n-border">
                     <button onClick={handleReset} className="btn-secondary text-sm">
-                        Reset to Default
+                        {i18t("settings.terminologyTab.resetToDefault", "Reset to Default")}
                     </button>
                     <button onClick={handleSave} disabled={saving} className="btn-primary">
                         {saving && <Loader2 className="w-4 h-4 animate-spin mr-2" />}
-                        Save
+                        {i18t("common.save", "Save")}
                     </button>
                 </div>
             </div>
 
             {/* Preview */}
             <div className="card p-6">
-                <h3 className="text-sm font-semibold text-n-text mb-3">Preview</h3>
+                <h3 className="text-sm font-semibold text-n-text mb-3">{i18t("settings.terminologyTab.preview", "Preview")}</h3>
                 <div className="text-sm text-n-muted space-y-1">
                     <p>Navigation: <span className="font-medium text-n-text">{form.facilities}</span></p>
                     <p>Hierarchy: <span className="font-medium text-n-text">{form.facility} → {form.system} → {form.part}</span></p>

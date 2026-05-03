@@ -585,7 +585,11 @@
     "reset": "Zurücksetzen",
     "noApiKeysYet": "Noch keine API-Schlüssel",
     "createApiKeyHint": "API-Schlüssel für ERP oder externe Systemintegrationen erstellen",
-    "newKey": "Neuer Schlüssel"
+    "newKey": "Neuer Schlüssel",
+    "terminologyTab": {
+      "resetToDefault": "Varsayılana Dön",
+      "preview": "Önizleme"
+    }
   },
   "errors": {
     "generic": "Ein unerwarteter Fehler ist aufgetreten",

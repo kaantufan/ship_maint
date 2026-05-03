@@ -582,7 +582,11 @@
     "reset": "Reset",
     "noApiKeysYet": "No API keys yet",
     "createApiKeyHint": "Create an API key for ERP or external system integrations",
-    "newKey": "New Key"
+    "newKey": "New Key",
+    "terminologyTab": {
+      "resetToDefault": "Varsayılana Dön",
+      "preview": "Önizleme"
+    }
   },
   "suppliers": {
     "title": "Suppliers",

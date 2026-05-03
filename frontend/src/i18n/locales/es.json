@@ -585,7 +585,11 @@
     "reset": "Restablecer",
     "noApiKeysYet": "Aún no hay claves API",
     "createApiKeyHint": "Crea una clave API para ERP o integraciones externas",
-    "newKey": "Nueva clave"
+    "newKey": "Nueva clave",
+    "terminologyTab": {
+      "resetToDefault": "Varsayılana Dön",
+      "preview": "Önizleme"
+    }
   },
   "errors": {
     "generic": "Ocurrio un error inesperado",
