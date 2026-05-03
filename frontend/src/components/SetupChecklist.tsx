@@ -22,9 +22,9 @@ export default function SetupChecklist({ facilityCount, personnelCount, partsCou
     const term = useTerminology();
 
     const steps = useMemo(() => [
-        { key: "facility", done: facilityCount > 0, label: t("onboarding.setup.firstFacility", { facility: term.facility }), to: "/facilities", duration: t("onboarding.setup.duration1m", "1 dk") },
+        { key: "facility", done: facilityCount > 0, label: t("onboarding.setup.firstFacility", { defaultValue: "İlk {{facility}}", facility: term.facility }), to: "/facilities", duration: t("onboarding.setup.duration1m", "1 dk") },
         { key: "personnel", done: personnelCount > 0, label: t("onboarding.setup.firstPersonnel", "İlk personeli davet et"), to: "/personnel", duration: t("onboarding.setup.duration30s", "30 sn") },
-        { key: "parts", done: partsCount > 0, label: t("onboarding.setup.firstPart", { part: term.part }), to: "/inventory", duration: t("onboarding.setup.duration30s", "30 sn") },
+        { key: "parts", done: partsCount > 0, label: t("onboarding.setup.firstPart", { defaultValue: "İlk {{part}}", part: term.part }), to: "/inventory", duration: t("onboarding.setup.duration30s", "30 sn") },
         { key: "wo", done: workOrderCount > 0, label: t("onboarding.setup.firstWO", "İlk iş emrini oluştur"), to: "/work-orders", duration: t("onboarding.setup.duration1m", "1 dk") },
         { key: "sla", done: slaCount > 0, label: t("onboarding.setup.firstSLA", "İlk SLA yapılandır"), to: "/slas", duration: t("onboarding.setup.duration1m", "1 dk") },
     ], [t, term.facility, term.part, facilityCount, personnelCount, partsCount, workOrderCount, slaCount]);

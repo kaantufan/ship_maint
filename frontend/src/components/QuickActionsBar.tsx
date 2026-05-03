@@ -14,7 +14,7 @@ export default function QuickActionsBar() {
     const actions = [
         { to: "/work-orders?create=true", icon: Plus, label: t("dashboard.quickActions.newWO", "Yeni İş Emri"), color: "text-n-accent" },
         { to: "/maintenance?create=true", icon: Wrench, label: t("dashboard.quickActions.newMaintenance", "Yeni Bakım"), color: "text-emerald-500" },
-        { to: "/facilities?create=true", icon: Buildings, label: t("dashboard.quickActions.newFacility", { facility: term.facility }), color: "text-amber-500" },
+        { to: "/facilities?create=true", icon: Buildings, label: t("dashboard.quickActions.newFacility", { defaultValue: "Yeni {{facility}}", facility: term.facility }), color: "text-amber-500" },
         { to: "/personnel?create=true", icon: UserPlus, label: t("dashboard.quickActions.newPersonnel", "Yeni Personel"), color: "text-rose-500" },
     ];
 
