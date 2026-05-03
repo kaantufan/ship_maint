@@ -93,7 +93,7 @@
     "meter": "m",
     "min": "Min",
     "minutes": "minutes",
-    "more": "More",
+    "more": "more",
     "nameRequired": "Name is required",
     "noItemsFound": "No items found",
     "of": "of",
@@ -118,7 +118,8 @@
       "safetyDocument": "Safety Document",
       "specification": "Specification",
       "policy": "Policy"
-    }
+    },
+    "added": "Added"
   },
   "sectors": {
     "default": "General",
@@ -491,11 +492,61 @@
       "editRank": "Edit Rank",
       "level": "Level",
       "levelHint": "Low number = high authority",
-      "permissions": "Permissions",
+      "permissions": {
+        "WORK_ORDER_CREATE": {
+          "label": "Create Work Orders",
+          "description": "Can create new work orders"
+        },
+        "WORK_ORDER_MANAGE": {
+          "label": "Manage Work Orders",
+          "description": "Can edit and delete work orders"
+        },
+        "WORK_ORDER_APPROVE": {
+          "label": "Approve Work Orders",
+          "description": "Can approve pending work orders"
+        },
+        "MAINTENANCE_CREATE": {
+          "label": "Create Maintenance",
+          "description": "Can create maintenance records"
+        },
+        "MAINTENANCE_APPROVE": {
+          "label": "Approve Maintenance",
+          "description": "Can approve maintenance records"
+        },
+        "INVENTORY_MANAGE": {
+          "label": "Manage Inventory",
+          "description": "Can add, edit, delete inventory items"
+        },
+        "INVENTORY_VIEW": {
+          "label": "View Inventory",
+          "description": "Can view inventory and stock levels"
+        },
+        "FACILITY_MANAGE": {
+          "label": "Manage Facilities",
+          "description": "Can create and edit facilities"
+        },
+        "PERSONNEL_MANAGE": {
+          "label": "Manage Personnel",
+          "description": "Can manage users and assignments"
+        },
+        "REPORT_VIEW": {
+          "label": "View Reports",
+          "description": "Can view reports and analytics"
+        },
+        "REPORT_EXPORT": {
+          "label": "Export Reports",
+          "description": "Can export data and reports"
+        },
+        "SETTINGS_VIEW": {
+          "label": "View Settings",
+          "description": "Can view system settings"
+        }
+      },
       "permissionsHint": "Tick checkboxes to grant permissions to this rank",
       "namePlaceholder": "Chief Engineer",
       "deleteTitle": "Delete Rank",
-      "deleteMessage": "Are you sure you want to delete this rank?"
+      "deleteMessage": "Are you sure you want to delete this rank?",
+      "noPermissions": "No permissions"
     },
     "maintenanceTypes": {
       "title": "Maintenance Types",

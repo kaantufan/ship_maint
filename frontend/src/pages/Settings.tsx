@@ -131,20 +131,20 @@ function FacilityTypesTab() {
 
     const createMutation = useMutation({
         mutationFn: (d: { name: string; description?: string }) => facilityTypesAPI.create(d),
-        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.types() }); toast.success('Added'); close(); },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not add')
+        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.types() }); toast.success(i18t('common.added', 'Added')); close(); },
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotAdd', 'Could not add'))
     });
 
     const updateMutation = useMutation({
         mutationFn: ({ id, data }: { id: string; data: any }) => facilityTypesAPI.update(id, data),
-        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.types() }); toast.success('Updated'); close(); },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not update')
+        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.types() }); toast.success(i18t('common.updated', 'Updated')); close(); },
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotUpdate', 'Could not update'))
     });
 
     const deleteMutation = useMutation({
         mutationFn: (id: string) => facilityTypesAPI.delete(id),
-        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.types() }); toast.success('Deleted'); setDeleteId(null); },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not delete')
+        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.types() }); toast.success(i18t('common.deleted', 'Deleted')); setDeleteId(null); },
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotDelete', 'Could not delete'))
     });
 
     const open = (item?: any) => {
@@ -182,7 +182,7 @@ function FacilityTypesTab() {
                         <thead>
                             <tr className="bg-n-panel-alt border-b border-n-border">
                                 <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.name')}</th>
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">"Description"</th>
+                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.description', 'Description')}</th>
                                 <th className="text-right px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.actions')}</th>
                             </tr>
                         </thead>
@@ -268,20 +268,20 @@ function RanksTab() {
 
     const createMutation = useMutation({
         mutationFn: (d: { name: string; level: number; permissions?: string[] }) => ranksAPI.create(d),
-        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.ranks.all() }); toast.success('Added'); close(); },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not add')
+        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.ranks.all() }); toast.success(i18t('common.added', 'Added')); close(); },
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotAdd', 'Could not add'))
     });
 
     const updateMutation = useMutation({
         mutationFn: ({ id, data }: { id: string; data: any }) => ranksAPI.update(id, data),
-        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.ranks.all() }); toast.success('Updated'); close(); },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not update')
+        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.ranks.all() }); toast.success(i18t('common.updated', 'Updated')); close(); },
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotUpdate', 'Could not update'))
     });
 
     const deleteMutation = useMutation({
         mutationFn: (id: string) => ranksAPI.delete(id),
-        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.ranks.all() }); toast.success('Deleted'); setDeleteId(null); },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not delete')
+        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.ranks.all() }); toast.success(i18t('common.deleted', 'Deleted')); setDeleteId(null); },
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotDelete', 'Could not delete'))
     });
 
     const open = (item?: any) => {
@@ -356,15 +356,15 @@ function RanksTab() {
                                                     const permDef = RANK_PERMISSIONS.find(p => p.id === perm);
                                                     return (
                                                         <span key={perm} className="badge badge-info text-[10px]">
-                                                            {permDef?.label || perm}
+                                                            {i18t(`settings.ranks.permissions.${perm}.label`, permDef?.label || perm)}
                                                         </span>
                                                     );
                                                 })
                                             ) : (
-                                                <span className="text-xs text-n-muted">No permissions</span>
+                                                <span className="text-xs text-n-muted">{i18t('settings.ranks.noPermissions', 'No permissions')}</span>
                                             )}
                                             {(item.permissions || []).length > 4 && (
-                                                <span className="text-xs text-n-muted">+{(item.permissions || []).length - 4} more</span>
+                                                <span className="text-xs text-n-muted">+{(item.permissions || []).length - 4} {i18t('common.more', 'more')}</span>
                                             )}
                                         </div>
                                     </td>
@@ -463,20 +463,20 @@ function MaintenanceTypesTab() {
 
     const createMutation = useMutation({
         mutationFn: (d: { name: string; description?: string; color?: string }) => maintenanceTypesAPI.create(d),
-        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.types() }); toast.success('Added'); close(); },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not add')
+        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.types() }); toast.success(i18t('common.added', 'Added')); close(); },
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotAdd', 'Could not add'))
     });
 
     const updateMutation = useMutation({
         mutationFn: ({ id, data }: { id: string; data: any }) => maintenanceTypesAPI.update(id, data),
-        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.types() }); toast.success('Updated'); close(); },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not update')
+        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.types() }); toast.success(i18t('common.updated', 'Updated')); close(); },
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotUpdate', 'Could not update'))
     });
 
     const deleteMutation = useMutation({
         mutationFn: (id: string) => maintenanceTypesAPI.delete(id),
-        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.types() }); toast.success('Deleted'); setDeleteId(null); },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not delete')
+        onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.types() }); toast.success(i18t('common.deleted', 'Deleted')); setDeleteId(null); },
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotDelete', 'Could not delete'))
     });
 
     const open = (item?: any) => {
@@ -514,7 +514,7 @@ function MaintenanceTypesTab() {
                         <thead>
                             <tr className="bg-n-panel-alt border-b border-n-border">
                                 <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.name')}</th>
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">"Description"</th>
+                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.description', 'Description')}</th>
                                 <th className="text-center px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.color')}</th>
                                 <th className="text-right px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.actions')}</th>
                             </tr>
@@ -889,7 +889,7 @@ function FeedbackTab() {
                             <p className="text-sm font-semibold text-n-text">{selectedFeedback.title}</p>
                         </div>
                         <div>
-                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">"Description"</p>
+                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">{i18t('common.description', 'Description')}</p>
                             <p className="text-sm text-n-text-sub whitespace-pre-wrap">{selectedFeedback.description || '-'}</p>
                         </div>
                         <div>

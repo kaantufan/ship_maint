@@ -72,12 +72,12 @@
     "configure": "Configure",
     "constraint": "Constraint",
     "cost": "Cost",
-    "couldNotAdd": "Could not add",
-    "couldNotDelete": "Could not delete",
-    "couldNotUpdate": "Could not update",
+    "couldNotAdd": "追加できませんでした",
+    "couldNotDelete": "削除できませんでした",
+    "couldNotUpdate": "更新できませんでした",
     "current": "Current",
     "deleteConfirm": "Are you sure you want to delete this?",
-    "deleted": "Deleted",
+    "deleted": "削除済み",
     "disconnected": "Disconnected",
     "drag": "Drag",
     "error": "Error",
@@ -93,7 +93,7 @@
     "meter": "m",
     "min": "Min",
     "minutes": "minutes",
-    "more": "More",
+    "more": "他",
     "nameRequired": "Name is required",
     "noItemsFound": "No items found",
     "of": "of",
@@ -110,7 +110,7 @@
     "success": "Success",
     "types": "Types",
     "unauthorized": "Unauthorized",
-    "updated": "Updated",
+    "updated": "更新済み",
     "categories": {
       "technicalManual": "Technical Manual",
       "userGuide": "User Guide",
@@ -118,7 +118,8 @@
       "safetyDocument": "Safety Document",
       "specification": "Specification",
       "policy": "Policy"
-    }
+    },
+    "added": "追加済み"
   },
   "nav": {
     "dashboard": "ダッシュボード",
@@ -454,7 +455,56 @@
       "namePlaceholder": "Chief Engineer",
       "deleteTitle": "Delete Rank",
       "editRank": "Edit Rank",
-      "permissions": "Permissions",
+      "permissions": {
+        "WORK_ORDER_CREATE": {
+          "label": "WORK_ORDER_CREATE",
+          "description": ""
+        },
+        "WORK_ORDER_MANAGE": {
+          "label": "WORK_ORDER_MANAGE",
+          "description": ""
+        },
+        "WORK_ORDER_APPROVE": {
+          "label": "WORK_ORDER_APPROVE",
+          "description": ""
+        },
+        "MAINTENANCE_CREATE": {
+          "label": "MAINTENANCE_CREATE",
+          "description": ""
+        },
+        "MAINTENANCE_APPROVE": {
+          "label": "MAINTENANCE_APPROVE",
+          "description": ""
+        },
+        "INVENTORY_MANAGE": {
+          "label": "INVENTORY_MANAGE",
+          "description": ""
+        },
+        "INVENTORY_VIEW": {
+          "label": "INVENTORY_VIEW",
+          "description": ""
+        },
+        "FACILITY_MANAGE": {
+          "label": "FACILITY_MANAGE",
+          "description": ""
+        },
+        "PERSONNEL_MANAGE": {
+          "label": "PERSONNEL_MANAGE",
+          "description": ""
+        },
+        "REPORT_VIEW": {
+          "label": "REPORT_VIEW",
+          "description": ""
+        },
+        "REPORT_EXPORT": {
+          "label": "REPORT_EXPORT",
+          "description": ""
+        },
+        "SETTINGS_VIEW": {
+          "label": "SETTINGS_VIEW",
+          "description": ""
+        }
+      },
       "permissionsHint": "Tick checkboxes to grant permissions to this rank",
       "level": "Level",
       "count": "{{count}} rank(s) defined",
@@ -463,7 +513,8 @@
       "deleteMessage": "Are you sure you want to delete this rank?",
       "newRank": "New Rank",
       "title": "Ranks",
-      "hint": "Define personnel ranks and authority levels. Select permissions by ticking checkboxes for each rank. Higher level ranks inherit permissions from lower levels."
+      "hint": "Define personnel ranks and authority levels. Select permissions by ticking checkboxes for each rank. Higher level ranks inherit permissions from lower levels.",
+      "noPermissions": "権限なし"
     },
     "maintenanceTypes": {
       "namePlaceholder": "Periodic Maintenance",

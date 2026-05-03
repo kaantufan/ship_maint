@@ -93,7 +93,7 @@
     "meter": "m",
     "min": "Min",
     "minutes": "dakika",
-    "more": "Daha fazla",
+    "more": "daha",
     "nameRequired": "Ad alanı zorunludur",
     "noItemsFound": "Kayıt bulunamadı",
     "of": "/",
@@ -118,7 +118,8 @@
       "safetyDocument": "Güvenlik Dokümanı",
       "specification": "Şartname",
       "policy": "Politika"
-    }
+    },
+    "added": "Eklendi"
   },
   "sectors": {
     "default": "Genel",
@@ -491,11 +492,61 @@
       "editRank": "Rütbeyi Düzenle",
       "level": "Seviye",
       "levelHint": "Düşük sayı = yüksek yetki",
-      "permissions": "İzinler",
+      "permissions": {
+        "WORK_ORDER_CREATE": {
+          "label": "İş Emri Oluştur",
+          "description": "Yeni iş emri oluşturabilir"
+        },
+        "WORK_ORDER_MANAGE": {
+          "label": "İş Emirlerini Yönet",
+          "description": "İş emirlerini düzenleyebilir ve silebilir"
+        },
+        "WORK_ORDER_APPROVE": {
+          "label": "İş Emirlerini Onayla",
+          "description": "Bekleyen iş emirlerini onaylayabilir"
+        },
+        "MAINTENANCE_CREATE": {
+          "label": "Bakım Oluştur",
+          "description": "Bakım kayıtları oluşturabilir"
+        },
+        "MAINTENANCE_APPROVE": {
+          "label": "Bakım Onayla",
+          "description": "Bakım kayıtlarını onaylayabilir"
+        },
+        "INVENTORY_MANAGE": {
+          "label": "Envanter Yönet",
+          "description": "Envanter ekleyebilir, düzenleyebilir, silebilir"
+        },
+        "INVENTORY_VIEW": {
+          "label": "Envanter Görüntüle",
+          "description": "Envanter ve stok seviyelerini görüntüleyebilir"
+        },
+        "FACILITY_MANAGE": {
+          "label": "Tesisleri Yönet",
+          "description": "Tesis oluşturabilir ve düzenleyebilir"
+        },
+        "PERSONNEL_MANAGE": {
+          "label": "Personel Yönet",
+          "description": "Kullanıcıları ve atamaları yönetebilir"
+        },
+        "REPORT_VIEW": {
+          "label": "Raporları Görüntüle",
+          "description": "Raporları ve analitiği görüntüleyebilir"
+        },
+        "REPORT_EXPORT": {
+          "label": "Raporları Dışa Aktar",
+          "description": "Verileri ve raporları dışa aktarabilir"
+        },
+        "SETTINGS_VIEW": {
+          "label": "Ayarları Görüntüle",
+          "description": "Sistem ayarlarını görüntüleyebilir"
+        }
+      },
       "permissionsHint": "Bu rütbeye izin vermek için onay kutularını işaretleyin",
       "namePlaceholder": "Başmühendis",
       "deleteTitle": "Rütbeyi Sil",
-      "deleteMessage": "Bu rütbeyi silmek istediğinizden emin misiniz?"
+      "deleteMessage": "Bu rütbeyi silmek istediğinizden emin misiniz?",
+      "noPermissions": "İzin yok"
     },
     "maintenanceTypes": {
       "title": "Bakım Türleri",

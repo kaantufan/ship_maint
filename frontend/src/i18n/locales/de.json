@@ -72,12 +72,12 @@
     "configure": "Configure",
     "constraint": "Constraint",
     "cost": "Cost",
-    "couldNotAdd": "Could not add",
-    "couldNotDelete": "Could not delete",
-    "couldNotUpdate": "Could not update",
+    "couldNotAdd": "Konnte nicht hinzufügen",
+    "couldNotDelete": "Konnte nicht löschen",
+    "couldNotUpdate": "Konnte nicht aktualisieren",
     "current": "Current",
     "deleteConfirm": "Are you sure you want to delete this?",
-    "deleted": "Deleted",
+    "deleted": "Gelöscht",
     "disconnected": "Disconnected",
     "drag": "Drag",
     "error": "Error",
@@ -93,7 +93,7 @@
     "meter": "m",
     "min": "Min",
     "minutes": "minutes",
-    "more": "More",
+    "more": "weitere",
     "nameRequired": "Name is required",
     "noItemsFound": "No items found",
     "of": "of",
@@ -110,7 +110,7 @@
     "success": "Success",
     "types": "Types",
     "unauthorized": "Unauthorized",
-    "updated": "Updated",
+    "updated": "Aktualisiert",
     "categories": {
       "technicalManual": "Technical Manual",
       "userGuide": "User Guide",
@@ -118,7 +118,8 @@
       "safetyDocument": "Safety Document",
       "specification": "Specification",
       "policy": "Policy"
-    }
+    },
+    "added": "Hinzugefügt"
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -461,9 +462,59 @@
       "namePlaceholder": "Chief Engineer",
       "new": "New Rank",
       "newRank": "New Rank",
-      "permissions": "Permissions",
+      "permissions": {
+        "WORK_ORDER_CREATE": {
+          "label": "Arbeitsaufträge erstellen",
+          "description": "Kann neue Arbeitsaufträge erstellen"
+        },
+        "WORK_ORDER_MANAGE": {
+          "label": "Arbeitsaufträge verwalten",
+          "description": "Kann Arbeitsaufträge bearbeiten und löschen"
+        },
+        "WORK_ORDER_APPROVE": {
+          "label": "Arbeitsaufträge genehmigen",
+          "description": "Kann ausstehende Arbeitsaufträge genehmigen"
+        },
+        "MAINTENANCE_CREATE": {
+          "label": "Wartung erstellen",
+          "description": "Kann Wartungsdatensätze erstellen"
+        },
+        "MAINTENANCE_APPROVE": {
+          "label": "Wartung genehmigen",
+          "description": "Kann Wartungsdatensätze genehmigen"
+        },
+        "INVENTORY_MANAGE": {
+          "label": "Bestand verwalten",
+          "description": "Kann Bestand hinzufügen, bearbeiten, löschen"
+        },
+        "INVENTORY_VIEW": {
+          "label": "Bestand anzeigen",
+          "description": "Kann Bestand und Lagerbestände anzeigen"
+        },
+        "FACILITY_MANAGE": {
+          "label": "Anlagen verwalten",
+          "description": "Kann Anlagen erstellen und bearbeiten"
+        },
+        "PERSONNEL_MANAGE": {
+          "label": "Personal verwalten",
+          "description": "Kann Benutzer und Zuweisungen verwalten"
+        },
+        "REPORT_VIEW": {
+          "label": "Berichte anzeigen",
+          "description": "Kann Berichte und Analysen anzeigen"
+        },
+        "REPORT_EXPORT": {
+          "label": "Berichte exportieren",
+          "description": "Kann Daten und Berichte exportieren"
+        },
+        "SETTINGS_VIEW": {
+          "label": "Einstellungen anzeigen",
+          "description": "Kann Systemeinstellungen anzeigen"
+        }
+      },
       "permissionsHint": "Tick checkboxes to grant permissions to this rank",
-      "title": "Ranks"
+      "title": "Ranks",
+      "noPermissions": "Keine Berechtigungen"
     },
     "maintenanceTypes": {
       "color": "Color",
