@@ -80,7 +80,7 @@ const statusOptions = [
     { value: 'SCHEDULED', label: 'Scheduled', color: 'bg-blue-500' },
     { value: 'DUE_SOON', label: 'Due Soon', color: 'bg-yellow-500' },
     { value: 'OVERDUE', label: 'Overdue', color: 'bg-red-500' },
-    { value: 'IN_PROGRESS', label: 'In Progress', color: 'bg-purple-500' },
+    { value: 'IN_PROGRESS', label: 'In Progress', color: 'bg-cyan-500' },
     { value: 'COMPLETED', label: 'Completed', color: 'bg-green-500' },
     { value: 'POSTPONED', label: 'Postponed', color: 'bg-gray-500' },
 ];

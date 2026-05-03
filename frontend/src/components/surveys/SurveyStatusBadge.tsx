@@ -30,7 +30,7 @@ const statusConfig: Record<SurveyStatus, { label: string; color: string }> = {
     },
     IN_PROGRESS: {
         label: 'In Progress',
-        color: 'bg-purple-500/10 text-purple-500 border-purple-500/20',
+        color: 'bg-cyan-500/10 text-cyan-500 border-cyan-500/20',
     },
     COMPLETED: {
         label: 'Completed',

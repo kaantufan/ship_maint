@@ -36,7 +36,7 @@ import type { Sensor, SensorType, SensorStatus, SensorAlert } from '../types/sen
 const SENSOR_TYPE_CONFIG: Record<SensorType, { icon: React.ReactNode; color: string; label: string }> = {
     TEMPERATURE: { icon: <Thermometer className="w-4 h-4" />, color: 'text-orange-400', label: 'temperature' },
     PRESSURE: { icon: <Gauge className="w-4 h-4" />, color: 'text-blue-400', label: 'pressure' },
-    VIBRATION: { icon: <Activity className="w-4 h-4" />, color: 'text-purple-400', label: 'vibration' },
+    VIBRATION: { icon: <Activity className="w-4 h-4" />, color: 'text-cyan-400', label: 'vibration' },
     VOLTAGE: { icon: <Zap className="w-4 h-4" />, color: 'text-yellow-400', label: 'voltage' },
     CURRENT: { icon: <Zap className="w-4 h-4" />, color: 'text-amber-400', label: 'current' },
     HUMIDITY: { icon: <Activity className="w-4 h-4" />, color: 'text-cyan-400', label: 'humidity' },

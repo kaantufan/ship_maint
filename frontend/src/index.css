@@ -763,7 +763,7 @@ select option {
 }
 
 /* Legacy aliases — kept for compat */
-.glow-purple-sm {
+.glow-cyan-sm {
     box-shadow: 0 0 16px rgb(var(--n-accent) / 0.20);
 }
 

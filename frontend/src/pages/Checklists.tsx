@@ -165,7 +165,7 @@ export default function Checklists() {
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-semibold flex items-center gap-2">
-            <ClipboardCheck className="text-purple-400" size={28} />
+            <ClipboardCheck className="text-cyan-400" size={28} />
             {t('checklists.title') || 'Checklist Templates'}
           </h1>
           <p className="text-n-muted mt-1">
