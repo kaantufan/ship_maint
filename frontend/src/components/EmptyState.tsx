@@ -1,6 +1,13 @@
-import type { Icon as IconType } from '@phosphor-icons/react';
-import { Tray as Inbox } from '@phosphor-icons/react';
+import type { Icon as IconType } from "@phosphor-icons/react";
+import { Tray as Inbox } from "@phosphor-icons/react";
 
+/**
+ * EmptyState — 4-tier shared component (Audit S2-T18).
+ * Tier 1: icon (illustration placeholder)
+ * Tier 2: title (single-line)
+ * Tier 3: description (1-2 sentences, max-w-sm)
+ * Tier 4: action (primary CTA) + secondaryLink (e.g. template library link)
+ */
 interface EmptyStateProps {
     icon?: IconType;
     title: string;
@@ -9,9 +16,14 @@ interface EmptyStateProps {
         label: string;
         onClick: () => void;
     };
+    secondaryLink?: {
+        label: string;
+        onClick?: () => void;
+        href?: string;
+    };
 }
 
-export default function EmptyState({ icon: Icon = Inbox, title, description, action }: EmptyStateProps) {
+export default function EmptyState({ icon: Icon = Inbox, title, description, action, secondaryLink }: EmptyStateProps) {
     return (
         <div className="flex flex-col items-center justify-center py-16 px-4">
             <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
@@ -28,6 +40,23 @@ export default function EmptyState({ icon: Icon = Inbox, title, description, act
                 >
                     {action.label}
                 </button>
+            )}
+            {secondaryLink && (
+                secondaryLink.href ? (
+                    <a
+                        href={secondaryLink.href}
+                        className="mt-2 text-xs text-n-accent hover:text-n-accent-light underline-offset-2 hover:underline transition-colors"
+                    >
+                        {secondaryLink.label}
+                    </a>
+                ) : (
+                    <button
+                        onClick={secondaryLink.onClick}
+                        className="mt-2 text-xs text-n-accent hover:text-n-accent-light underline-offset-2 hover:underline transition-colors"
+                    >
+                        {secondaryLink.label}
+                    </button>
+                )
             )}
         </div>
     );
