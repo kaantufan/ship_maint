@@ -61,20 +61,20 @@ export default function Manuals() {
         mutationFn: (formData: FormData) => manualsAPI.upload(formData),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.manuals.all() });
-            toast.success(t('common.success.uploaded'));
+            toast.success(t('manuals.uploaded'));
             closeModal();
         },
-        onError: () => toast.error(t('common.error.uploadFailed'))
+        onError: () => toast.error(t('manuals.uploadFailed'))
     });
 
     const deleteMutation = useMutation({
         mutationFn: (id: string) => manualsAPI.delete(id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.manuals.all() });
-            toast.success(t('common.success.deleted'));
+            toast.success(t('common.deleted'));
             setDeleteId(null);
         },
-        onError: () => toast.error(t('common.error.deleteFailed'))
+        onError: () => toast.error(t('manuals.deleteFailed'))
     });
 
     const closeModal = () => {
@@ -85,7 +85,7 @@ export default function Manuals() {
 
     const onSubmit = (d: ManualForm) => {
         if (!selectedFile) {
-            toast.error(t('common.error.selectFile'));
+            toast.error(t('manuals.selectFile'));
             return;
         }
         const formData = new FormData();
@@ -126,7 +126,7 @@ export default function Manuals() {
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="page-title">{t('manuals.title')}</h1>
-                        <HintButton hint={`${t('manuals.searchPlaceholder')} ${t('common.filter.byCategory')} ${term.facility.toLowerCase()} ${t('common.filter.and')} ${term.system.toLowerCase()}.`} />
+                        <HintButton hint={`${t('manuals.searchPlaceholder')} ${t('manuals.filterByCategory')} ${term.facility.toLowerCase()} ${t('common.and')} ${term.system.toLowerCase()}.`} />
                     </div>
                     <p className="page-subtitle">{t('manuals.subtitle')}</p>
                 </div>
@@ -140,8 +140,8 @@ export default function Manuals() {
                 <SearchInput value={search} onChange={setSearch} placeholder={t('manuals.searchPlaceholder')} className="flex-1 min-w-[200px]" />
                 <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="select min-w-[160px]">
                     <option value="">{t('manuals.all')}</option>
-                    <option value="TECHNICAL_MANUAL">{t('common.categories.technicalManual')}</option>
-                    <option value="USER_GUIDE">{t('common.categories.userGuide')}</option>
+                    <option value="TECHNICAL_MANUAL">{t('manuals.categories.TECHNICAL_MANUAL')}</option>
+                    <option value="USER_GUIDE">{t('manuals.categories.USER_GUIDE')}</option>
                     <option value="GENERAL">{t('manuals.general')}</option>
                 </select>
                 <select value={facilityFilter} onChange={e => setFacilityFilter(e.target.value)} className="select min-w-[160px]">
@@ -182,8 +182,8 @@ export default function Manuals() {
                             </div>
                             <div className="mt-3 flex flex-wrap gap-1.5">
                                 <span className="badge badge-info text-xs">
-                                    {manual.category === 'TECHNICAL_MANUAL' && t('common.categories.technicalManual')}
-                                    {manual.category === 'USER_GUIDE' && t('common.categories.userGuide')}
+                                    {manual.category === 'TECHNICAL_MANUAL' && t('manuals.categories.TECHNICAL_MANUAL')}
+                                    {manual.category === 'USER_GUIDE' && t('manuals.categories.USER_GUIDE')}
                                     {manual.category === 'GENERAL' && t('manuals.general')}
                                     {!['TECHNICAL_MANUAL', 'USER_GUIDE', 'GENERAL'].includes(manual.category) && manual.category}
                                 </span>
@@ -220,29 +220,29 @@ export default function Manuals() {
             )}
 
             {/* Upload Modal */}
-            <Modal isOpen={isModalOpen} onClose={closeModal} title={t('common.action.upload') + ' ' + t('manuals.title').toLowerCase()} size="md">
+            <Modal isOpen={isModalOpen} onClose={closeModal} title={t('common.upload') + ' ' + t('manuals.title').toLowerCase()} size="md">
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">{t('common.form.title')} *</label>
-                        <input {...register('title', { required: true })} className="input" placeholder={t('common.placeholder.enterTitle')} />
+                        <label className="label">{t('manuals.titleField')} *</label>
+                        <input {...register('title', { required: true })} className="input" placeholder={t('manuals.enterTitle')} />
                     </div>
                     <div>
-                        <label className="label">{t('common.form.description')}</label>
-                        <textarea {...register('description')} className="input" rows={2} placeholder={t('common.placeholder.briefInfo')} />
+                        <label className="label">{t('common.description')}</label>
+                        <textarea {...register('description')} className="input" rows={2} placeholder={t('manuals.briefInfo')} />
                     </div>
                     <div>
-                        <label className="label">{t('common.form.category')}</label>
+                        <label className="label">{t('manuals.category')}</label>
                         <select {...register('category')} className="select">
                             <option value="GENERAL">{t('manuals.general')}</option>
-                            <option value="TECHNICAL_MANUAL">{t('common.categories.technicalManual')}</option>
-                            <option value="USER_GUIDE">{t('common.categories.userGuide')}</option>
+                            <option value="TECHNICAL_MANUAL">{t('manuals.categories.TECHNICAL_MANUAL')}</option>
+                            <option value="USER_GUIDE">{t('manuals.categories.USER_GUIDE')}</option>
                         </select>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                         <div>
                             <label className="label">{term.facility}</label>
                             <select {...register('facilityId')} className="select">
-                                <option value="">{t('common.label.general')} ({t('common.label.notTied')} {term.facility.toLowerCase()})</option>
+                                <option value="">{t('manuals.general')} ({t('manuals.notTied')} {term.facility.toLowerCase()})</option>
                                 {facilities.map((f: any) => (
                                     <option key={f.id} value={f.id}>{f.name}</option>
                                 ))}
@@ -251,13 +251,13 @@ export default function Manuals() {
                         <div>
                             <label className="label">{term.system}</label>
                             <select {...register('systemId')} className="select" disabled={!watchFacilityId}>
-                                <option value="">{t('common.action.select')}</option>
+                                <option value="">{t('common.select')}</option>
                             </select>
-                            <p className="text-xs text-n-muted mt-0.5">{t('common.instruction.selectFirst')} {term.facility.toLowerCase()}</p>
+                            <p className="text-xs text-n-muted mt-0.5">{t('manuals.selectFirst')} {term.facility.toLowerCase()}</p>
                         </div>
                     </div>
                     <div>
-                        <label className="label">{t('common.form.file')} *</label>
+                        <label className="label">{t('manuals.file')} *</label>
                         <div className="border-2 border-dashed border-n-border rounded-lg p-4 text-center">
                             {selectedFile ? (
                                 <div className="flex items-center justify-center gap-2">
@@ -269,15 +269,15 @@ export default function Manuals() {
                             ) : (
                                 <label className="cursor-pointer">
                                     <Upload className="w-8 h-8 text-n-muted mx-auto mb-2" />
-                                    <p className="text-sm text-n-muted">{t('common.placeholder.clickToSelect')}</p>
-                                    <p className="text-xs text-n-muted mt-1">{t('common.constraint.fileTypes')}</p>
+                                    <p className="text-sm text-n-muted">{t('manuals.clickToSelect')}</p>
+                                    <p className="text-xs text-n-muted mt-1">{t('manuals.fileTypes')}</p>
                                     <input type="file" className="hidden" onChange={e => setSelectedFile(e.target.files?.[0] || null)} />
                                 </label>
                             )}
                         </div>
                     </div>
                     <div className="flex justify-end gap-3 pt-2">
-                        <button type="button" onClick={closeModal} className="btn-secondary">{t('common.action.cancel')}</button>
+                        <button type="button" onClick={closeModal} className="btn-secondary">{t('common.cancel')}</button>
                         <button type="submit" disabled={uploadMutation.isPending} className="btn-primary">
                             {uploadMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Upload className="w-4 h-4 mr-2" />}
                             {t('manuals.upload')}
@@ -290,9 +290,9 @@ export default function Manuals() {
                 isOpen={!!deleteId}
                 onClose={() => setDeleteId(null)}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title={t('common.action.delete') + ' ' + t('manuals.title').toLowerCase()}
-                message={t('common.confirm.areYouSure')}
-                confirmText={t('common.action.delete')}
+                title={t('common.delete') + ' ' + t('manuals.title').toLowerCase()}
+                message={t('manuals.areYouSure')}
+                confirmText={t('common.delete')}
                 isDestructive
             />
         </div>

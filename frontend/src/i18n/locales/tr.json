@@ -120,7 +120,9 @@
       "policy": "Politika"
     },
     "added": "Eklendi",
-    "notesPlaceholder": "Ek notlar..."
+    "notesPlaceholder": "Ek notlar...",
+    "upload": "Yükle",
+    "and": "ve"
   },
   "sectors": {
     "default": "Genel",
@@ -939,7 +941,32 @@
     "noManuals": "Henüz kılavuz yüklenmemiş",
     "general": "Genel",
     "allFacilities": "Tüm Tesisler",
-    "emptyHint": "Yüklemeye başlayın"
+    "emptyHint": "Yüklemeye başlayın",
+    "areYouSure": "Bu kılavuzu silmek istediğinizden emin misiniz?",
+    "fileTypes": "PDF, DOC, DOCX, TXT (Max 50MB)",
+    "deleteFailed": "Silme başarısız",
+    "selectFile": "Lütfen bir dosya seçin",
+    "uploadFailed": "Yükleme başarısız",
+    "filterByCategory": "Kategoriye Göre",
+    "category": "Kategori",
+    "file": "Dosya",
+    "titleField": "Başlık",
+    "selectFirst": "Önce {{item}} seçin",
+    "notTied": "Belirli bir tesise bağlı değil",
+    "briefInfo": "Bu kılavuz hakkında kısa bilgi",
+    "clickToSelect": "Dosya seçmek için tıklayın",
+    "enterTitle": "Kılavuz başlığını girin",
+    "uploaded": "Kılavuz yüklendi, indeksleme arka planda devam ediyor",
+    "categories": {
+      "TECHNICAL_MANUAL": "Teknik Kılavuz",
+      "USER_GUIDE": "Kullanıcı Kılavuzu",
+      "SPECIFICATION": "Şartname",
+      "POLICY": "Politika",
+      "PROCEDURE": "Prosedür",
+      "TRAINING": "Eğitim",
+      "OTHER": "Diğer",
+      "GENERAL": "Genel"
+    }
   },
   "facilitySetup": {
     "title": "Yeni Tesis Oluştur",

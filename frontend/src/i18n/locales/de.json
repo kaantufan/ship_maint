@@ -120,7 +120,9 @@
       "policy": "Policy"
     },
     "added": "Hinzugefügt",
-    "notesPlaceholder": "Zusätzliche Notizen..."
+    "notesPlaceholder": "Zusätzliche Notizen...",
+    "upload": "Hochladen",
+    "and": "und"
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -869,13 +871,38 @@
     "all": "All",
     "allFacilities": "All Facilities",
     "download": "Download",
-    "general": "General",
+    "general": "Allgemein",
     "noManuals": "No manuals uploaded yet",
     "searchPlaceholder": "Search manuals...",
     "subtitle": "Technical documents and user guides",
     "title": "Handbücher",
     "upload": "Upload",
-    "emptyHint": "Beginnen Sie mit dem Hochladen"
+    "emptyHint": "Beginnen Sie mit dem Hochladen",
+    "areYouSure": "Möchten Sie dieses Handbuch wirklich löschen?",
+    "fileTypes": "PDF, DOC, DOCX, TXT (max 50 MB)",
+    "deleteFailed": "Löschen fehlgeschlagen",
+    "selectFile": "Bitte Datei auswählen",
+    "uploadFailed": "Hochladen fehlgeschlagen",
+    "filterByCategory": "Nach Kategorie",
+    "category": "Kategorie",
+    "file": "Datei",
+    "titleField": "Titel",
+    "selectFirst": "Zuerst {{item}} auswählen",
+    "notTied": "Nicht an eine bestimmte Anlage gebunden",
+    "briefInfo": "Kurze Beschreibung des Handbuchs",
+    "clickToSelect": "Klicken zum Auswählen",
+    "enterTitle": "Titel eingeben",
+    "uploaded": "Handbuch hochgeladen, Indexierung im Hintergrund",
+    "categories": {
+      "TECHNICAL_MANUAL": "Technisches Handbuch",
+      "USER_GUIDE": "Benutzerhandbuch",
+      "SPECIFICATION": "Spezifikation",
+      "POLICY": "Richtlinie",
+      "PROCEDURE": "Verfahren",
+      "TRAINING": "Schulung",
+      "OTHER": "Sonstige",
+      "GENERAL": "Allgemein"
+    }
   },
   "modules": {
     "analytics": "Analytics",
