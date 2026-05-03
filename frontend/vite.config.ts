@@ -7,7 +7,7 @@ export default defineConfig({
     plugins: [
         react(),
         VitePWA({
-            registerType: 'prompt', // User chooses when to update
+            registerType: 'autoUpdate', // Auto silent update on new deploy (no user prompt)
             includeAssets: ['favicon.svg', 'icons/icon.svg'],
             workbox: {
                 // Precache: app shell (HTML, CSS, JS, fonts)
@@ -85,8 +85,9 @@ export default defineConfig({
                         },
                     },
                 ],
-                // Skip waiting on demand (controlled via prompt)
-                skipWaiting: false,
+                // Skip waiting: yeni SW hemen aktif (autoUpdate mode)
+                cleanupOutdatedCaches: true,
+                skipWaiting: true,
                 clientsClaim: true,
                 // Fallback for navigation requests when offline
                 navigateFallback: 'index.html',
