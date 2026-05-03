@@ -152,7 +152,12 @@ function FacilityTypesTab() {
         else { setEditing(null); reset({ name: '', description: '' }); }
         setIsModalOpen(true);
     };
-    const close = () => { setIsModalOpen(false); setEditing(null); reset(); };
+    const close = () => {
+        setIsModalOpen(false);
+        setEditing(null);
+        // Defer reset to next microtask to avoid React state-batching race with Modal exit animation
+        queueMicrotask(() => reset());
+    };
 
     const onSubmit = (d: { name: string; description?: string }) => {
         const cleaned = { name: d.name, description: d.description?.trim() || undefined };
@@ -297,7 +302,12 @@ function RanksTab() {
         }
         setIsModalOpen(true);
     };
-    const close = () => { setIsModalOpen(false); setEditing(null); setSelectedPermissions([]); reset(); };
+    const close = () => {
+        setIsModalOpen(false);
+        setEditing(null);
+        setSelectedPermissions([]);
+        queueMicrotask(() => reset());
+    };
 
     const onSubmit = (d: { name: string; level: number; permissions: string[] }) => {
         const payload = { 
@@ -484,7 +494,12 @@ function MaintenanceTypesTab() {
         else { setEditing(null); reset({ name: '', description: '', color: '#3B82F6' }); }
         setIsModalOpen(true);
     };
-    const close = () => { setIsModalOpen(false); setEditing(null); reset(); };
+    const close = () => {
+        setIsModalOpen(false);
+        setEditing(null);
+        // Defer reset to next microtask to avoid React state-batching race with Modal exit animation
+        queueMicrotask(() => reset());
+    };
 
     const onSubmit = (d: { name: string; description?: string; color?: string }) => {
         const cleaned = { name: d.name, description: d.description?.trim() || undefined, color: d.color || undefined };
