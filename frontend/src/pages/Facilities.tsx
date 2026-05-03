@@ -32,6 +32,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import CountrySelect from '../components/CountrySelect';
 import { useForm } from 'react-hook-form';
 import { cn } from '../lib/utils';
+import SectorBadge from "../components/SectorBadge";
 
 // ==========================================
 // FACILITY CATEGORIES - Predefined List (8-10 categories)
@@ -286,6 +287,7 @@ export default function Facilities() {
                                                 <h3 className="font-semibold text-n-text text-sm tracking-tight">
                                                     {facility.name}
                                                 </h3>
+                                {facility.sector && <SectorBadge sector={facility.sector} />}
                                                 <p className="text-xs text-n-muted mt-0.5">
                                                     {getCategoryName(facility)}
                                                     {facility.identifier && ` · ${facility.identifier}`}

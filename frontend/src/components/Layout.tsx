@@ -51,6 +51,7 @@ import ChatLauncher from './chat/ChatLauncher';
 import OnboardingTour from './onboarding/OnboardingTour';
 import HelpButton from './onboarding/HelpButton';
 import BottomTabBar from "./BottomTabBar";
+import QRScanButton from "./QRScanButton";
 
 /* ── Navigation sections ── */
 const personnelNavigation = [
@@ -508,6 +509,7 @@ export default function Layout() {
                                 <span className="text-xs font-medium">Ctrl K</span>
                             </button>
 
+                            <QRScanButton onScan={(code) => console.log("QR:", code)} />
                             <NotificationBell />
 
                             {/* Profile dropdown — Glass */}

@@ -20,6 +20,7 @@ import { useTerminology } from '../hooks/useTerminology';
 import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
+import StockLevelBar from "../components/StockLevelBar";
 
 interface InventoryForm {
     name: string;
@@ -310,7 +311,7 @@ export default function Inventory() {
                                                     </>
                                                 )}
                                             </td>
-                                            <td className="px-4 py-3 text-center text-sm text-n-muted">{item.minimumStock}</td>
+                                            <td className="px-4 py-3 text-center text-sm text-n-muted"><div className="flex items-center justify-center gap-2"><span>{item.minimumStock}</span><StockLevelBar current={item.currentStock} min={item.minimumStock} /></div></td>
                                             <td className="px-4 py-3 text-sm text-n-muted">{t(`units.${item.unit}`, item.unit) as string}</td>
                                             <td className="px-4 py-3 text-sm text-n-muted">{item.location || '-'}</td>
                                             <td className="px-4 py-3 text-sm text-n-muted">{item.supplier?.name || '-'}</td>
