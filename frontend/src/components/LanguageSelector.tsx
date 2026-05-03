@@ -3,18 +3,15 @@ import { useTranslation } from 'react-i18next';
 import { CaretDown as ChevronDown, Globe } from '@phosphor-icons/react';
 
 // S0-T6: native language names (UX best practice — kullanıcı kendi dilini kendi alfabesinde tanır)
+// S1-T17: 6 active languages — AR/FR/JA/KO/PT bundles still loaded but UI hides them
+//         (re-enable by adding to this list when full translation effort is scheduled)
 const LANGUAGES = [
     { code: 'en', name: 'English', flag: 'GB' },
     { code: 'tr', name: 'Türkçe', flag: 'TR' },
     { code: 'es', name: 'Español', flag: 'ES' },
-    { code: 'fr', name: 'Français', flag: 'FR' },
-    { code: 'de', name: 'Deutsch', flag: 'DE' },
-    { code: 'pt', name: 'Português', flag: 'PT' },
-    { code: 'ar', name: 'العربية', flag: 'SA' },
     { code: 'zh', name: '中文', flag: 'CN' },
-    { code: 'ja', name: '日本語', flag: 'JP' },
+    { code: 'de', name: 'Deutsch', flag: 'DE' },
     { code: 'ru', name: 'Русский', flag: 'RU' },
-    { code: 'ko', name: '한국어', flag: 'KR' },
 ];
 
 // Simple flag emoji from country code

@@ -464,51 +464,51 @@
       "permissions": {
         "WORK_ORDER_CREATE": {
           "label": "WORK_ORDER_CREATE",
-          "description": ""
+          "description": "Yeni iş emri oluşturabilir"
         },
         "WORK_ORDER_MANAGE": {
           "label": "WORK_ORDER_MANAGE",
-          "description": ""
+          "description": "İş emirlerini düzenleyebilir ve silebilir"
         },
         "WORK_ORDER_APPROVE": {
           "label": "WORK_ORDER_APPROVE",
-          "description": ""
+          "description": "Bekleyen iş emirlerini onaylayabilir"
         },
         "MAINTENANCE_CREATE": {
           "label": "MAINTENANCE_CREATE",
-          "description": ""
+          "description": "Bakım kayıtları oluşturabilir"
         },
         "MAINTENANCE_APPROVE": {
           "label": "MAINTENANCE_APPROVE",
-          "description": ""
+          "description": "Bakım kayıtlarını onaylayabilir"
         },
         "INVENTORY_MANAGE": {
           "label": "INVENTORY_MANAGE",
-          "description": ""
+          "description": "Envanter ekleyebilir, düzenleyebilir, silebilir"
         },
         "INVENTORY_VIEW": {
           "label": "INVENTORY_VIEW",
-          "description": ""
+          "description": "Envanter ve stok seviyelerini görüntüleyebilir"
         },
         "FACILITY_MANAGE": {
           "label": "FACILITY_MANAGE",
-          "description": ""
+          "description": "Tesis oluşturabilir ve düzenleyebilir"
         },
         "PERSONNEL_MANAGE": {
           "label": "PERSONNEL_MANAGE",
-          "description": ""
+          "description": "Kullanıcıları ve atamaları yönetebilir"
         },
         "REPORT_VIEW": {
           "label": "REPORT_VIEW",
-          "description": ""
+          "description": "Raporları ve analitiği görüntüleyebilir"
         },
         "REPORT_EXPORT": {
           "label": "REPORT_EXPORT",
-          "description": ""
+          "description": "Verileri ve raporları dışa aktarabilir"
         },
         "SETTINGS_VIEW": {
           "label": "SETTINGS_VIEW",
-          "description": ""
+          "description": "Sistem ayarlarını görüntüleyebilir"
         }
       },
       "permissionsHint": "Tick checkboxes to grant permissions to this rank",
@@ -1437,7 +1437,8 @@
     "name": "名称",
     "responseTimeMin": "响应时间(分钟)",
     "resolutionTimeMin": "解决时间(分钟)",
-    "escalationSettings": "升级阈值(高级)"
+    "escalationSettings": "升级阈值(高级)",
+    "namePlaceholder": "ör. Standart SLA"
   },
   "checklists": {
     "title": "检查清单",
@@ -1478,7 +1479,9 @@
     "errorLoad": "无法加载合规数据",
     "errorRetry": "请检查您的连接并重试。",
     "selectFacility": "选择设施",
-    "chooseFacility": "选择设施以查看合规状态。"
+    "chooseFacility": "选择设施以查看合规状态。",
+    "frameworkCount": "{{count}} çerçeve",
+    "manageFacilitiesCta": "Tesisleri Yönet"
   },
   "reports": {
     "title": "报告",
@@ -1585,6 +1588,102 @@
     "logOut": "退出",
     "collapseMenu": "Collapse Menu",
     "expandMenu": "Expand Menu",
-    "maintenanceSystem": "Maintenance Management System"
+    "maintenanceSystem": "Maintenance Management System",
+    "sectors": {
+      "MARITIME": {
+        "facility": "Gemi",
+        "facilities": "Filo",
+        "part": "Ekipman",
+        "parts": "Ekipman"
+      },
+      "AVIATION": {
+        "facility": "Uçak",
+        "facilities": "Filo",
+        "part": "Komponent",
+        "parts": "Komponentler"
+      },
+      "MANUFACTURING": {
+        "facility": "Fabrika",
+        "facilities": "Fabrikalar",
+        "system": "Üretim Hattı",
+        "systems": "Üretim Hatları",
+        "part": "Makine",
+        "parts": "Makineler"
+      },
+      "ENERGY": {
+        "facility": "Santral",
+        "facilities": "Santraller",
+        "system": "Ünite",
+        "systems": "Üniteler"
+      },
+      "RETAIL": {
+        "facility": "Mağaza",
+        "facilities": "Mağazalar",
+        "system": "Bölge",
+        "systems": "Bölgeler",
+        "part": "Donanım",
+        "parts": "Donanımlar"
+      },
+      "EDUCATION": {
+        "facility": "Kampüs",
+        "facilities": "Kampüsler",
+        "system": "Bina",
+        "systems": "Binalar",
+        "part": "Demirbaş",
+        "parts": "Demirbaşlar"
+      },
+      "HEALTHCARE": {
+        "facility": "Tesis",
+        "facilities": "Tesisler",
+        "system": "Departman",
+        "systems": "Departmanlar",
+        "part": "Ekipman",
+        "parts": "Ekipman"
+      },
+      "AGRICULTURE": {
+        "facility": "Çiftlik",
+        "facilities": "Çiftlikler",
+        "system": "Bölüm",
+        "systems": "Bölümler"
+      },
+      "HOSPITALITY": {
+        "facility": "Tesis",
+        "facilities": "Tesisler",
+        "system": "Departman",
+        "systems": "Departmanlar",
+        "part": "Demirbaş",
+        "parts": "Demirbaşlar"
+      },
+      "TELECOMMUNICATIONS": {
+        "facility": "Saha",
+        "facilities": "Sahalar",
+        "system": "Ağ",
+        "systems": "Ağlar"
+      },
+      "TRANSPORTATION": {
+        "facility": "Araç",
+        "facilities": "Filo"
+      },
+      "CONSTRUCTION": {
+        "facility": "Proje Sahası",
+        "facilities": "Proje Sahaları",
+        "system": "Bölge",
+        "systems": "Bölgeler"
+      },
+      "FACILITY_MANAGEMENT": {
+        "facility": "Mülk",
+        "facilities": "Mülkler",
+        "system": "Bölge",
+        "systems": "Bölgeler",
+        "part": "Demirbaş",
+        "parts": "Demirbaşlar"
+      },
+      "WATER_WASTEWATER": {
+        "facility": "Tesis",
+        "facilities": "Tesisler",
+        "system": "Süreç",
+        "systems": "Süreçler"
+      }
+    }
   }
 }

@@ -216,13 +216,13 @@ jobs:
           ignore-unfixed: true
 
   i18n-parity:
-    name: i18n Parity Check
+    name: i18n Parity Check (strict)
     runs-on: ubuntu-latest
     needs: [lint-and-typecheck]
     steps:
       - uses: actions/checkout@v4
-      - name: Run parity script
-        run: node scripts/check-i18n-parity.js
+      - name: Run parity script (strict — fails on missing/extra/empty across 6 active locales)
+        run: node scripts/check-i18n-parity.js --strict
 
   frontend-test:
     name: Frontend Tests (vitest)
