@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { dashboardAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import PersonalAssistant from '../components/PersonalAssistant';
-import { useFacilityStore } from '../store/facilityStore';
+import { useFacilityStore, type Sector } from '../store/facilityStore';
+import { useTerminology } from '../hooks/useTerminology';
 import {
     Warning as AlertTriangle,
     CaretRight as ChevronRight,
@@ -14,10 +15,13 @@ import {
     ClipboardText as ClipboardList,
     CheckCircle as CheckCircle2,
     Boat as Ship,
+    Buildings as Building2,
     Wrench,
     Pulse as Activity,
     Lightning as Zap,
     Calendar,
+    Package,
+    ShieldCheck,
 } from '@phosphor-icons/react';
 import { formatDistanceToNow, format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
@@ -42,13 +46,99 @@ import QuickActionsBar from "../components/QuickActionsBar";
 import SetupChecklist from "../components/SetupChecklist";
 
 // ============================================
-// DASHBOARD V2.0 - Ultra Premium Dense Layout
+// DASHBOARD V7.1 — Sector-Aware Premium Layout
 // ============================================
+
+// Fleet sektörleri (memory: feedback_widgets_ok_sidebar_redesign)
+const FLEET_SECTORS: Sector[] = ['MARITIME', 'AVIATION', 'TRANSPORTATION'];
+
+// Sektörel KPI #4 (sağ üst KPI kartı) etiketi/değer kaynağı
+function getHealthKpi(sector: Sector | undefined, t: (k: string) => string, stats: any) {
+    switch (sector) {
+        case 'MANUFACTURING':
+            return { label: t('dashboard.oeeScore'), value: stats.oee != null ? `${stats.oee}%` : '—', icon: <Activity size={18} /> };
+        case 'ENERGY':
+            return { label: t('dashboard.gridUptime'), value: stats.gridUptime != null ? `${stats.gridUptime}%` : '—', icon: <Zap size={18} /> };
+        case 'TELECOMMUNICATIONS':
+            return { label: t('dashboard.networkUptime'), value: stats.networkUptime != null ? `${stats.networkUptime}%` : '—', icon: <Activity size={18} /> };
+        case 'WATER_WASTEWATER':
+            return { label: t('dashboard.processUptime'), value: stats.processUptime != null ? `${stats.processUptime}%` : '—', icon: <Activity size={18} /> };
+        case 'TRANSPORTATION':
+            return { label: t('dashboard.fleetReadiness'), value: stats.fleetReadiness != null ? `${stats.fleetReadiness}%` : '—', icon: <Activity size={18} /> };
+        case 'AGRICULTURE':
+        case 'CONSTRUCTION':
+            return { label: t('dashboard.equipmentReadiness'), value: stats.equipmentReadiness != null ? `${stats.equipmentReadiness}%` : '—', icon: <Activity size={18} /> };
+        case 'MARITIME':
+        case 'AVIATION':
+        default:
+            return { label: t('dashboard.healthScore'), value: stats.healthScore != null ? `${stats.healthScore}%` : '—', icon: <Activity size={18} /> };
+    }
+}
+
+// Sektörel KPI #3 (kritik) etiketi/değer kaynağı
+function getCriticalKpi(sector: Sector | undefined, t: (k: string) => string, stats: any, overdueLen: number) {
+    switch (sector) {
+        case 'MARITIME':
+        case 'AVIATION':
+            return { label: t('dashboard.expiringCerts'), value: stats.expiringCerts ?? 0, icon: <ShieldCheck size={18} /> };
+        case 'TELECOMMUNICATIONS':
+            return { label: t('dashboard.slaBreachRisk'), value: stats.slaBreachRisk ?? 0, icon: <AlertTriangle size={18} /> };
+        case 'ENERGY':
+            return { label: t('dashboard.criticalAlarms'), value: stats.criticalAlarms ?? overdueLen, icon: <AlertTriangle size={18} /> };
+        case 'WATER_WASTEWATER':
+            return { label: t('dashboard.regulatoryDue'), value: stats.regulatoryDue ?? 0, icon: <ShieldCheck size={18} /> };
+        case 'AGRICULTURE':
+            return { label: t('dashboard.seasonalTasks'), value: stats.seasonalTasks ?? 0, icon: <Calendar size={18} /> };
+        case 'CONSTRUCTION':
+            return { label: t('dashboard.siteRisks'), value: stats.siteRisks ?? 0, icon: <AlertTriangle size={18} /> };
+        case 'TRANSPORTATION':
+            return { label: t('dashboard.overdueServices'), value: stats.overdueServices ?? overdueLen, icon: <AlertTriangle size={18} /> };
+        case 'FACILITY_MANAGEMENT':
+            return { label: t('dashboard.pendingRequests'), value: stats.pendingRequests ?? 0, icon: <Inbox size={18} /> };
+        case 'MANUFACTURING':
+        default:
+            return { label: t('dashboard.criticalAlerts'), value: stats.criticalAlerts ?? overdueLen, icon: <AlertTriangle size={18} /> };
+    }
+}
+
+// Sektörel KPI #2 (aktif iş) etiketi/değer kaynağı
+function getActiveWorkKpi(sector: Sector | undefined, t: (k: string) => string, stats: any) {
+    switch (sector) {
+        case 'MARITIME':
+        case 'AVIATION':
+            return { label: t('dashboard.activeJobs'), value: stats.activeWorkOrders ?? 0 };
+        case 'TRANSPORTATION':
+            return { label: t('dashboard.activeServiceOrders'), value: stats.activeWorkOrders ?? 0 };
+        case 'TELECOMMUNICATIONS':
+            return { label: t('dashboard.openTickets'), value: stats.activeWorkOrders ?? 0 };
+        default:
+            return { label: t('dashboard.activeWorkOrders'), value: stats.activeWorkOrders ?? 0 };
+    }
+}
+
+// Quick actions sektör matrisi (NERYTH_V71_SECTOR_TERMINOLOGY_MATRIX.md §7)
+function getQuickActions(sector: Sector | undefined, term: ReturnType<typeof useTerminology>) {
+    const isFleet = sector ? FLEET_SECTORS.includes(sector) : false;
+    if (isFleet) {
+        return [
+            { label: term.fleet, href: '/fleet', icon: <Ship size={14} /> },
+            { label: term.maintenance, href: '/maintenance', icon: <Wrench size={14} /> },
+            { label: term.inventory, href: '/inventory', icon: <Package size={14} /> },
+        ];
+    }
+    return [
+        { label: term.facilities, href: '/facilities', icon: <Building2 size={14} /> },
+        { label: term.maintenance, href: '/maintenance', icon: <Wrench size={14} /> },
+        { label: term.inventory, href: '/inventory', icon: <Package size={14} /> },
+    ];
+}
 
 export default function Dashboard() {
     const navigate = useNavigate();
     const { t } = useTranslation();
+    const term = useTerminology();
     const currentFacility = useFacilityStore((s) => s.currentFacility);
+    const sector = currentFacility?.sector;
 
     const facilityId = currentFacility?.id;
 
@@ -78,6 +168,16 @@ export default function Dashboard() {
     const overdue = overdueData?.data || [];
     const activities = activityData?.data || [];
     const stats = statsData?.data || {};
+
+    // V7.1: Toplam tesis sayısı — backend `stats.facilities` (her sektörde aynı)
+    // Eski `stats.totalVessels` field'ı V6 stub'tu, kaldırıldı.
+    const totalFacilities = stats.facilities ?? stats.totalFacilities ?? 0;
+
+    // V7.1: Sektörel KPI çözümleyiciler
+    const healthKpi = getHealthKpi(sector, t, stats);
+    const criticalKpi = getCriticalKpi(sector, t, stats, overdue.length);
+    const activeWorkKpi = getActiveWorkKpi(sector, t, stats);
+    const quickActions = getQuickActions(sector, term);
 
     const calendarUpcoming = useMemo(() => upcoming.map((item: any) => ({
         id: item.id, title: item.title || item.name, date: item.date,
@@ -124,13 +224,13 @@ export default function Dashboard() {
             <SetupChecklist facilityCount={1} personnelCount={0} partsCount={0} workOrderCount={0} slaCount={0} />
 
             {/* ==========================================
-               PAGE HEADER - Premium Style
+               PAGE HEADER — Sector-aware
                ========================================== */}
             <div data-tour="dashboard-header" className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
                 <div className="space-y-1">
                     <div className="flex items-center gap-3">
                         <h1 className="text-4xl font-bold tracking-tight text-[rgb(var(--n-text-0))]">
-                            {t('dashboard.fleetOverview')}
+                            {t('dashboard.overviewTitle', { entity: term.facilities })}
                         </h1>
                         <Badge variant="outline" dot dotPosition="left" className="hidden sm:flex">
                             {t('dashboard.liveTracking')}
@@ -174,35 +274,35 @@ export default function Dashboard() {
             </div>
 
             {/* ==========================================
-               KPI STATS ROW
+               KPI STATS ROW — Sector-aware
                ========================================== */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <StatCard
-                    title={t('dashboard.totalVessels')}
-                    value={stats.totalVessels || 0}
-                    trend={{ value: 8, label: t('dashboard.vsLastMonth') }}
-                    icon={<Ship size={18} />}
+                    title={t('dashboard.totalEntity', { entity: term.facilities })}
+                    value={totalFacilities}
+                    trend={stats.facilitiesTrend ? { value: stats.facilitiesTrend, label: t('dashboard.vsLastMonth') } : undefined}
+                    icon={(sector && FLEET_SECTORS.includes(sector)) ? <Ship size={18} /> : <Building2 size={18} />}
                     iconColor="default"
                 />
                 <StatCard
-                    title={t('dashboard.activeWorkOrders')}
-                    value={stats.activeWorkOrders || 0}
-                    trend={{ value: -3, label: t('dashboard.vsLastWeek') }}
+                    title={activeWorkKpi.label}
+                    value={activeWorkKpi.value}
+                    trend={stats.activeWorkOrdersTrend ? { value: stats.activeWorkOrdersTrend, label: t('dashboard.vsLastWeek') } : undefined}
                     icon={<Wrench size={18} />}
                     iconColor="warning"
                 />
                 <StatCard
-                    title={t('dashboard.criticalAlerts')}
-                    value={stats.criticalAlerts || overdue.length}
-                    trend={{ value: overdue.length > 0 ? 1 : 0, label: t('dashboard.needsAttention') }}
-                    icon={<AlertTriangle size={18} />}
-                    iconColor={overdue.length > 0 ? 'danger' : 'success'}
+                    title={criticalKpi.label}
+                    value={criticalKpi.value}
+                    trend={{ value: Number(criticalKpi.value) > 0 ? 1 : 0, label: t('dashboard.needsAttention') }}
+                    icon={criticalKpi.icon}
+                    iconColor={Number(criticalKpi.value) > 0 ? 'danger' : 'success'}
                 />
                 <StatCard
-                    title={t('dashboard.fleetHealth')}
-                    value={`${stats.fleetHealth || 94}%`}
-                    trend={{ value: 2.1, label: t('dashboard.vsLastMonth') }}
-                    icon={<Activity size={18} />}
+                    title={healthKpi.label}
+                    value={healthKpi.value}
+                    trend={stats.healthTrend ? { value: stats.healthTrend, label: t('dashboard.vsLastMonth') } : undefined}
+                    icon={healthKpi.icon}
                     iconColor="success"
                 />
             </div>
@@ -211,17 +311,15 @@ export default function Dashboard() {
                MAIN CONTENT GRID (BENTO LAYOUT)
                ========================================== */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 auto-rows-fr">
-                
-                {/* ── Fleet Health & Calendar ── */}
                 <SpotlightCard className="lg:col-span-2 flex flex-col">
                     <CardHeader
                         title={t('dashboard.schedule')}
                         icon={<Calendar size={18} className="text-[rgb(var(--n-accent))]" />}
                         action={
                             <Link to="/maintenance">
-                                <Button 
-                                    variant="ghost" 
-                                    size="sm" 
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
                                     rightIcon={<ChevronRight size={16} />}
                                     className="text-[rgb(var(--n-accent))] hover:text-[rgb(var(--n-accent-light))]"
                                 >
@@ -235,7 +333,6 @@ export default function Dashboard() {
                     </CardContent>
                 </SpotlightCard>
 
-                {/* ── Recent Activity Timeline ── */}
                 <Card variant="elevated" className="flex flex-col">
                     <CardHeader
                         title={t('dashboard.recentActivity')}
@@ -251,8 +348,6 @@ export default function Dashboard() {
                ACTION CENTER & CRITICAL STATUS
                ========================================== */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                
-                {/* ── Action Center ── */}
                 <Card variant="elevated" className="flex flex-col">
                     <CardHeader
                         title={t('dashboard.actionCenter')}
@@ -308,16 +403,15 @@ export default function Dashboard() {
                     </CardContent>
                 </Card>
 
-                {/* ── Critical Status ── */}
-                <Card 
-                    variant="elevated" 
+                <Card
+                    variant="elevated"
                     className="flex flex-col"
                     accent={overdue.length > 0 ? 'danger' : 'default'}
                 >
                     <CardHeader
                         title={overdue.length > 0 ? t('dashboard.criticalAttention') : t('dashboard.upcomingTasks')}
                         icon={
-                            overdue.length > 0 
+                            overdue.length > 0
                                 ? <AlertTriangle size={16} className="text-[rgb(var(--n-crit))]" />
                                 : <Clock size={16} className="text-[rgb(var(--n-muted))]" />
                         }
@@ -381,39 +475,24 @@ export default function Dashboard() {
             </div>
 
             {/* ==========================================
-               QUICK ACTIONS BAR - Premium Style
+               QUICK ACTIONS BAR — Sector-aware
                ========================================== */}
             <div className="flex flex-wrap items-center gap-2 pt-4 border-t border-[rgb(var(--n-border))]/30">
                 <span className="text-xs font-semibold text-[rgb(var(--n-muted))] uppercase tracking-wider mr-2">
                     {t('dashboard.quickActions')}
                 </span>
-                <Button 
-                    variant="secondary" 
-                    size="sm" 
-                    leftIcon={<Ship size={14} />}
-                    onClick={() => navigate('/fleet')}
-                    className="rounded-full"
-                >
-                    {t('nav.fleet')}
-                </Button>
-                <Button 
-                    variant="secondary" 
-                    size="sm" 
-                    leftIcon={<Wrench size={14} />}
-                    onClick={() => navigate('/maintenance')}
-                    className="rounded-full"
-                >
-                    {t('nav.maintenance')}
-                </Button>
-                <Button 
-                    variant="secondary" 
-                    size="sm" 
-                    leftIcon={<Zap size={14} />}
-                    onClick={() => navigate('/inventory')}
-                    className="rounded-full"
-                >
-                    {t('nav.inventory')}
-                </Button>
+                {quickActions.map((qa) => (
+                    <Button
+                        key={qa.href}
+                        variant="secondary"
+                        size="sm"
+                        leftIcon={qa.icon}
+                        onClick={() => navigate(qa.href)}
+                        className="rounded-full"
+                    >
+                        {qa.label}
+                    </Button>
+                ))}
             </div>
         </div>
     );
