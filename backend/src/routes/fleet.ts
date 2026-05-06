@@ -16,6 +16,19 @@ const router = Router();
  *   +2 per expiring certificate (within 30 days)
  *   +8 per overdue survey
  */
+
+// V6 facility isolation - admins see all company facilities; non-admins only assigned ones.
+// Returns null = no filter (admin); array = filter by these facility ids
+async function getAccessibleFacilityIds(user: { id: string; companyId: string; role: string }): Promise<string[] | null> {
+    if (user.role === 'SUPER_ADMIN' || user.role === 'ADMIN') return null;
+    const { prisma } = await import('../config/database');
+    const rows = await prisma.facilityAssignment.findMany({
+        where: { userId: user.id },
+        select: { facilityId: true }
+    });
+    return rows.map(r => r.facilityId);
+}
+
 function calculateHealthScore(data: {
     overdueMaintenanceCount: number;
     expiredCertCount: number;
@@ -42,12 +55,14 @@ function getHealthColor(score: number): 'good' | 'warning' | 'critical' {
 router.get('/overview', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-        const ck = cacheKey(user.companyId, 'fleet', 'overview');
+        const accessibleIds = await getAccessibleFacilityIds(user);
+        const ck = cacheKey(user.companyId, 'fleet', 'overview', accessibleIds ? accessibleIds.sort().join(',') : 'all');
         const cached = cache.get<any>(ck);
         if (cached) { res.json({ success: true, data: cached }); return; }
 
         const db = getTenantPrisma(user.companyId) as any;
         const now = new Date();
+        const partFacilityFilter = accessibleIds ? { system: { facilityId: { in: accessibleIds } } } : {};
 
         const [
             totalFacilities,
@@ -60,10 +75,10 @@ router.get('/overview', authenticate, async (req: Request, res: Response) => {
             overdueSurveys,
             openWorkOrders,
         ] = await Promise.all([
-            db.facility.count({ where: { deletedAt: null } }),
-            db.system.count({ where: { deletedAt: null } }),
-            db.part.count({ where: { deletedAt: null } }),
-            db.part.count({ where: { deletedAt: null, nextMaintenanceDate: { lt: now } } }),
+            db.facility.count({ where: { deletedAt: null, ...(accessibleIds ? { id: { in: accessibleIds } } : {}) } }),
+            db.system.count({ where: { deletedAt: null, ...(accessibleIds ? { facilityId: { in: accessibleIds } } : {}) } }),
+            db.part.count({ where: { deletedAt: null, ...partFacilityFilter } }),
+            db.part.count({ where: { deletedAt: null, nextMaintenanceDate: { lt: now }, ...partFacilityFilter } }),
             db.part.count({
                 where: {
                     deletedAt: null,
@@ -126,6 +141,7 @@ router.get('/overview', authenticate, async (req: Request, res: Response) => {
 router.get('/health-scores', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
+        const accessibleIds = await getAccessibleFacilityIds(user);
         const ck = cacheKey(user.companyId, 'fleet', 'health-scores');
         const cached = cache.get<any>(ck);
         if (cached) { res.json({ success: true, data: cached }); return; }
@@ -136,7 +152,7 @@ router.get('/health-scores', authenticate, async (req: Request, res: Response) =
         const thirtyDaysLater = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
 
         const facilities = await db.facility.findMany({
-            where: { deletedAt: null },
+            where: { deletedAt: null, ...(accessibleIds ? { id: { in: accessibleIds } } : {}) },
             include: {
                 facilityType: true,
                 systems: {
@@ -255,6 +271,7 @@ router.get('/health-scores', authenticate, async (req: Request, res: Response) =
 router.get('/alerts', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
+        const accessibleIds = await getAccessibleFacilityIds(user);
         const limit = Math.min(Number(req.query.limit) || 20, 50);
 
         const db = getTenantPrisma(user.companyId) as any;
@@ -265,7 +282,7 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
         // Collect alerts from different sources in parallel
         const [overdueParts, expiringCerts, overdueSurveys] = await Promise.all([
             db.part.findMany({
-                where: { deletedAt: null, nextMaintenanceDate: { lt: now } },
+                where: { deletedAt: null, nextMaintenanceDate: { lt: now }, ...(accessibleIds ? { system: { facilityId: { in: accessibleIds } } } : {}) },
                 select: {
                     id: true,
                     name: true,
@@ -285,6 +302,7 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
                 where: {
                     expiryDate: { lte: thirtyDays },
                     status: { not: 'RENEWED' },
+                    ...(accessibleIds ? { facilityId: { in: accessibleIds } } : {}),
                 },
                 select: {
                     id: true,
@@ -300,6 +318,7 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
                 where: {
                     dueDate: { lte: sevenDays },
                     status: { notIn: ['COMPLETED', 'POSTPONED'] },
+                    ...(accessibleIds ? { facilityId: { in: accessibleIds } } : {}),
                 },
                 select: {
                     id: true,
@@ -380,6 +399,7 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
 router.get('/comparison', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
+        const accessibleIds = await getAccessibleFacilityIds(user);
         const ck = cacheKey(user.companyId, 'fleet', 'comparison');
         const cached = cache.get<any>(ck);
         if (cached) { res.json({ success: true, data: cached }); return; }
@@ -388,7 +408,7 @@ router.get('/comparison', authenticate, async (req: Request, res: Response) => {
         const now = new Date();
 
         const facilities = await db.facility.findMany({
-            where: { deletedAt: null },
+            where: { deletedAt: null, ...(accessibleIds ? { id: { in: accessibleIds } } : {}) },
             select: {
                 id: true,
                 name: true,
