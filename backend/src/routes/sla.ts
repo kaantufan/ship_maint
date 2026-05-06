@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { authenticate, authorize } from '../middleware';
+import { authenticate, authorize, requireRole } from '../middleware';
 import { UserRole } from '@prisma/client';
 import * as slaService from '../services/slaService';
 
@@ -104,7 +104,7 @@ router.put(
 
 // ─── POST /attach — Attach SLA to work order ─────────────────────────
 
-router.post('/attach', authenticate, async (req: Request, res: Response) => {
+router.post('/attach', authenticate, requireRole('MANAGER'), async (req: Request, res: Response) => {
     try {
         const companyId = req.user!.companyId;
         const { workOrderId, slaConfigId } = req.body;
