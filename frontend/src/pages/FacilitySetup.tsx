@@ -61,10 +61,16 @@ export default function FacilitySetup() {
     register,
     handleSubmit,
     getValues,
+    watch,
     formState: { errors },
   } = useForm<FacilityDetailsForm>({
     defaultValues: { name: '', identifier: '', flag: '' },
+    mode: 'onChange',
   });
+
+  // Subscribe to name changes so the "Next" button reactively enables/disables
+  // as the user types. getValues() alone does not trigger re-render.
+  const watchedName = watch('name');
 
   const createMutation = useMutation({
     mutationFn: (payload: {
@@ -116,7 +122,7 @@ export default function FacilitySetup() {
 
   const canProceedFromStep = (s: number) => {
     if (s === 0) return !!selectedSector;
-    if (s === 1) return !!getValues('name')?.trim();
+    if (s === 1) return !!watchedName?.trim();
     return true;
   };
 

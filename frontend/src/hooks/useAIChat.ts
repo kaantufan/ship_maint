@@ -5,7 +5,7 @@ import { useState, useCallback, useRef } from 'react';
 import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { aiAPI } from '../services/api';
-import { API_BASE_URL } from '../services/client';
+import { API_BASE_URL, getCookie } from '../services/client';
 
 type ChatbotType = 'HELP' | 'MANUAL' | 'MAINTENANCE';
 
@@ -98,11 +98,15 @@ export function useAIChat(chatbotType: ChatbotType, options: UseAIChatOptions = 
       abortRef.current = new AbortController();
 
       try {
+        // CSRF: backend csrfProtection requires X-CSRF-Token on POST/PUT/PATCH/DELETE.
+        // axios interceptor handles this for normal API calls; raw fetch must do it manually.
+        const csrfToken = getCookie('csrf-token');
         const res = await fetch(`${API_BASE_URL}/ai/chat/stream`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: token ? `Bearer ${token}` : '',
+            ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
             ...(currentFacilityId ? { 'X-Facility-ID': currentFacilityId } : {}),
           },
           body: JSON.stringify({

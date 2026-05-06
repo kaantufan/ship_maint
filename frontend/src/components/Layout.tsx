@@ -5,6 +5,7 @@ import { useTerminology } from '../hooks/useTerminology';
 import { useTranslation } from 'react-i18next';
 import { useAdminStore } from '../store/adminStore';
 import { useNetworkStore } from '../store/networkStore';
+import { useFacilityStore, type Sector } from '../store/facilityStore';
 import {
     SquaresFour as LayoutDashboard,
     Buildings as Building2,
@@ -69,6 +70,12 @@ export default function Layout() {
     const { initialize } = useNetworkStore();
     const { branding } = useBranding();
     const navigate = useNavigate();
+    const currentFacility = useFacilityStore((s) => s.currentFacility);
+
+    // Fleet only makes sense for sectors that operate moving/distributed assets.
+    // Stationary sectors (manufacturing, energy, facility mgmt, agriculture, etc.) hide it.
+    const FLEET_SECTORS: Sector[] = ['MARITIME', 'AVIATION', 'TRANSPORTATION'];
+    const showFleet = !!currentFacility?.sector && FLEET_SECTORS.includes(currentFacility.sector);
 
     /* Operations */
     const operationsNav: NavItemType[] = [
@@ -89,10 +96,11 @@ export default function Layout() {
     const insightsNav: NavItemType[] = [
         { name: i18t('reports.title') || 'Reports', href: '/reports', icon: FileText },
     ];
-    /* Assets — hide /facilities when sector maps facilities→fleet (e.g. Maritime) */
+    /* Assets — Fleet only for sectors that operate fleets; otherwise hide /fleet entirely.
+       Facilities is shown in all sectors except Maritime where terminology overlaps. */
     const assetsNav: NavItemType[] = [
-        { name: t.fleet, href: '/fleet', icon: Ship },
-        ...(t.facilities !== t.fleet
+        ...(showFleet ? [{ name: t.fleet, href: '/fleet', icon: Ship }] : []),
+        ...((!showFleet || t.facilities !== t.fleet)
             ? [{ name: t.facilities, href: '/facilities', icon: Building2, dataTour: 'facilities-nav' }]
             : []),
         { name: t.inventory, href: '/inventory', icon: Package },
