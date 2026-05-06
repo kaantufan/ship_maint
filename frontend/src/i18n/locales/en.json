@@ -190,7 +190,7 @@
     "emailOrUsernameRequired": "Email or username is required",
     "enterValidCredentials": "Enter a valid email or username",
     "passwordRequired": "Password is required",
-    "passwordMinLength": "Password must be at least 6 characters",
+    "passwordMinLength": "Password must be at least 8 characters",
     "signingIn": "Signing in...",
     "noAccount": "Don't have an account?",
     "tryFree": "Try Free",

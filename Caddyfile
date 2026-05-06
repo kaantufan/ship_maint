@@ -59,7 +59,11 @@
         Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
         # P1-BUG-002 fix: CSP on landing HTML (was missing — only API had CSP)
         Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        # SECURITY fingerprint strip
         -Server
+        -Via
+        -Last-Modified
+        -X-Powered-By
     }
 }
 
@@ -94,12 +98,25 @@ Disallow: /
         }
     }
 
+    # Service Worker — never cache (so emergency SW updates propagate immediately
+    # instead of waiting up to max-age, which used to be 4h).
+    @sw path /sw.js /workbox-*.js /registerSW.js
+    handle @sw {
+        header Cache-Control "no-cache, no-store, must-revalidate"
+        file_server
+    }
+
     # API reverse proxy
     handle /api/* {
         reverse_proxy backend:3001 {
             header_up Host {host}
-            header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-For {remote_host}
+            # SECURITY: trust Cloudflare's CF-Connecting-IP for the real client IP.
+            # Falls back to {remote_host} if the header is absent (direct hit).
+            # Backend rate-limit + audit log read req.ip — without this, every
+            # request is bucketed by the CF edge IP and one botnet collapses the
+            # whole limiter for legitimate users.
+            header_up X-Real-IP {http.request.header.CF-Connecting-IP}
+            header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
             header_up X-Forwarded-Proto {scheme}
         }
     }
@@ -130,7 +147,11 @@ Disallow: /
         Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
         # P1-BUG-002 fix: CSP on app SPA HTML (was missing — backend helmet only set CSP on /api/*)
         Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https: wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
-        -Server
+        # SECURITY fingerprint strip:
+        -Server          # Cloudflare/Caddy "server" header
+        -Via             # "via: 1.1 Caddy" reverse-proxy fingerprint
+        -Last-Modified   # deploy-time oracle (build mtime → patch-window guess)
+        -X-Powered-By    # belt-and-suspenders (Express also disables this)
     }
 }
 
@@ -145,8 +166,73 @@ Disallow: /
         dns {$DNS_PROVIDER:cloudflare} {$DNS_API_TOKEN}
     }
 
+    @sw path /sw.js /workbox-*.js /registerSW.js
+    handle @sw {
+        header Cache-Control "no-cache, no-store, must-revalidate"
+        file_server
+    }
+
     handle /api/* {
+        reverse_proxy backend:3001 {
+            header_up Host {host}
+            header_up X-Real-IP {http.request.header.CF-Connecting-IP}
+            header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+    handle /uploads/* {
         reverse_proxy backend:3001
+    }
+    handle /socket.io/* {
+        reverse_proxy backend:3001
+    }
+    handle {
+        try_files {path} /index.html
+        file_server
+    }
+
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        X-Robots-Tag "noindex, nofollow"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        # consistency with apex/app: same 2y + preload directive
+        Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+        # P1-BUG-002 fix: CSP on wildcard tenant HTML
+        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https: wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        # SECURITY fingerprint strip
+        -Server
+        -Via
+        -Last-Modified
+        -X-Powered-By
+    }
+}
+
+# ═══════════════════════════════════════════════════════════════════
+# 4) ON-DEMAND TLS — Tenant fully-custom domains (e.g. maintenance.acme.com)
+# ═══════════════════════════════════════════════════════════════════
+:443 {
+    tls {
+        on_demand
+    }
+
+    root * /srv/app
+    encode gzip zstd
+
+    @sw path /sw.js /workbox-*.js /registerSW.js
+    handle @sw {
+        header Cache-Control "no-cache, no-store, must-revalidate"
+        file_server
+    }
+
+    handle /api/* {
+        reverse_proxy backend:3001 {
+            header_up Host {host}
+            header_up X-Real-IP {http.request.header.CF-Connecting-IP}
+            header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+            header_up X-Forwarded-Proto {scheme}
+        }
     }
     handle /uploads/* {
         reverse_proxy backend:3001
@@ -166,43 +252,10 @@ Disallow: /
         Referrer-Policy "strict-origin-when-cross-origin"
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
         Strict-Transport-Security "max-age=63072000; includeSubDomains"
-        # P1-BUG-002 fix: CSP on wildcard tenant HTML
-        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https: wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        # SECURITY fingerprint strip
         -Server
-    }
-}
-
-# ═══════════════════════════════════════════════════════════════════
-# 4) ON-DEMAND TLS — Tenant fully-custom domains (e.g. maintenance.acme.com)
-# ═══════════════════════════════════════════════════════════════════
-:443 {
-    tls {
-        on_demand
-    }
-
-    root * /srv/app
-    encode gzip zstd
-
-    handle /api/* {
-        reverse_proxy backend:3001
-    }
-    handle /uploads/* {
-        reverse_proxy backend:3001
-    }
-    handle /socket.io/* {
-        reverse_proxy backend:3001
-    }
-    handle {
-        try_files {path} /index.html
-        file_server
-    }
-
-    header {
-        X-Content-Type-Options "nosniff"
-        X-Frame-Options "DENY"
-        X-Robots-Tag "noindex, nofollow"
-        Referrer-Policy "strict-origin-when-cross-origin"
-        Permissions-Policy "camera=(), microphone=(), geolocation=()"
-        -Server
+        -Via
+        -Last-Modified
+        -X-Powered-By
     }
 }

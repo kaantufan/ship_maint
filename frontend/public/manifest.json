@@ -1,7 +1,7 @@
 {
-  "name": "Neryth — Maritime Maintenance Platform",
+  "name": "Neryth — Maintenance Management Platform",
   "short_name": "Neryth",
-  "description": "All-in-one maritime maintenance management. Work orders, inspections, spare parts, compliance tracking — from a single dashboard.",
+  "description": "Multi-sector maintenance management. Work orders, inspections, spare parts, compliance — across maritime, aviation, manufacturing, energy, and more.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

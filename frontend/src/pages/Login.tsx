@@ -263,14 +263,18 @@ export default function Login() {
                                         type={showPassword ? 'text' : 'password'}
                                         {...register('password', {
                                             required: t('auth.passwordRequired'),
+                                            // SECURITY: must match backend (auth.ts:69 — isLength min 8).
+                                            // 6-char client-side passes UI but backend rejects with
+                                            // "Invalid input" → length oracle that bypasses the
+                                            // failed-login lockout counter.
                                             minLength: {
-                                                value: 6,
+                                                value: 8,
                                                 message: t('auth.passwordMinLength')
                                             }
                                         })}
                                         className="input pr-10"
                                         placeholder="••••••••"
-                                        autoComplete="new-password"
+                                        autoComplete="current-password"
                                     />
                                     <button
                                         type="button"

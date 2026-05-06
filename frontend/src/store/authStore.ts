@@ -129,13 +129,33 @@ export const useAuthStore = create<AuthState>()(
         }),
         {
             name: 'auth-storage',
-            // SECURITY: Only persist user info, NOT tokens.
-            // Tokens live in memory only — httpOnly cookies handle auth on page refresh.
-            // This prevents XSS attacks from stealing tokens via localStorage.
+            // SECURITY: tokens NEVER persisted (memory + httpOnly cookies handle
+            // auth refresh — XSS cannot steal them via localStorage).
+            //
+            // PII strip on persist: `email`, `companyName`, `terminology`, and
+            // verification flags are the post-XSS exfiltration surface (phishing
+            // target list, tenant fingerprint, billing tier hint). They are
+            // re-fetched from /api/auth/me on every page load, so removing them
+            // from localStorage does not break UX.
+            //
+            // We KEEP `id`, `name`, `role`, `companyId`, `rank` because the
+            // permission helpers (canApprove, hasPermission, canManageRank,
+            // canManagePersonnel) read them synchronously during render and
+            // must work before /me completes.
             partialize: (state) => ({
-                user: state.user,
-                isAuthenticated: state.isAuthenticated
-            })
+                user: state.user
+                    ? {
+                          id: state.user.id,
+                          name: state.user.name,
+                          role: state.user.role,
+                          rankId: state.user.rankId,
+                          rank: state.user.rank,
+                          companyId: state.user.companyId,
+                          // STRIPPED: email, companyName, terminology, emailVerified, username
+                      }
+                    : null,
+                isAuthenticated: state.isAuthenticated,
+            }),
         }
     )
 );

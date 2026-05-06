@@ -51,12 +51,20 @@ export const errorHandler = (
     );
 };
 
-// Not found handler
+// Not found handler — generic message so we don't echo the requested path/method
+// back to the client (that's a free routing-pattern oracle for an attacker
+// fuzzing the surface). The full path is still in the request log for ops use.
 export const notFoundHandler = (
     req: Request,
     res: Response
 ): void => {
+    logger.info('404 not found', {
+        method: req.method,
+        path: req.originalUrl,
+        ip: req.ip,
+        requestId: (req as any).requestId,
+    });
     res.status(404).json(
-        buildErrorResponse(ErrorCode.NOT_FOUND, `Route ${req.method} ${req.path} not found`)
+        buildErrorResponse(ErrorCode.NOT_FOUND, 'Not Found')
     );
 };

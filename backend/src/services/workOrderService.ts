@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { WorkOrderStatus, WorkOrderType, WorkOrderPriority } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
 import { createNotification } from '../utils/notifications';
@@ -91,28 +92,26 @@ const WO_INCLUDE = {
 // ─── Service ───────────────────────────────────────────────────────────
 
 /**
- * Generate next sequential work order number for a company.
- * Pattern: WO-YYYY-NNNN
+ * Generate a non-sequential work order number for a company.
+ *
+ * SECURITY: a sequential `WO-2026-0042` pattern lets a competitor or an
+ * unauthenticated visitor estimate a tenant's monthly volume just by polling
+ * for the highest-numbered WO they can access. We keep the year segment
+ * (so users still get rough chronology in the UI) but the trailing 6 chars
+ * are random uppercase hex (16,777,216 possibilities per year), which is
+ * unguessable in practice.
+ *
+ * Caller pattern: catch P2002 (unique constraint) and retry — collision odds
+ * are ~1 in 16 M per call, so a single retry is more than enough.
  */
 export async function generateWorkOrderNumber(
-    db: any,
-    companyId?: string
+    _db: any,
+    _companyId?: string
 ): Promise<string> {
     const year = new Date().getFullYear();
-    const prefix = `WO-${year}-`;
-
-    const where: any = { workOrderNumber: { startsWith: prefix } };
-    if (companyId) where.companyId = companyId;
-
-    const lastWO = await db.workOrder.findFirst({
-        where,
-        orderBy: { workOrderNumber: 'desc' }
-    });
-
-    if (!lastWO) return `${prefix}0001`;
-
-    const lastNum = parseInt(lastWO.workOrderNumber.replace(prefix, ''), 10);
-    return `${prefix}${String(lastNum + 1).padStart(4, '0')}`;
+    // 3 random bytes → 6 hex chars, ~16.7M possibilities/year per tenant
+    const random = crypto.randomBytes(3).toString('hex').toUpperCase();
+    return `WO-${year}-${random}`;
 }
 
 /**

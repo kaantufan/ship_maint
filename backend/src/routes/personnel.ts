@@ -175,7 +175,13 @@ router.post('/',
             // Validate email (syntax, disposable, MX)
             const emailValidation = await validateEmailComplete(email);
             if (!emailValidation.valid) {
-                res.status(400).json({ success: false, error: emailValidation.reason || 'Invalid email address' });
+                // Generic error so an attacker can't tell "syntax invalid",
+                // "disposable domain", "MX missing", or "already in use" apart.
+                logger.info('Personnel create — email validation failed', {
+                    companyId: req.user!.companyId,
+                    reason: emailValidation.reason,
+                });
+                res.status(400).json({ success: false, error: 'Validation failed' });
                 return;
             }
 
@@ -183,9 +189,15 @@ router.post('/',
             const existing = await db.user.findFirst({
                 where: { email, companyId: req.user!.companyId, _includeDeleted: true } as any
             });
-            // If user exists and is NOT soft-deleted → truly active, block creation
+            // If user exists and is NOT soft-deleted → truly active, block creation.
+            // Use the same generic 400 we use for syntactic-invalid email so an
+            // ADMIN/MANAGER cannot enumerate which emails already belong to the
+            // tenant by trying to add them.
             if (existing && !existing.deletedAt && existing.isActive !== false) {
-                res.status(409).json({ success: false, error: 'Email already in use in this company' });
+                logger.info('Personnel create — duplicate email blocked', {
+                    companyId: req.user!.companyId,
+                });
+                res.status(400).json({ success: false, error: 'Validation failed' });
                 return;
             }
             // If a deactivated/soft-deleted user exists with same email, we'll restore & overwrite

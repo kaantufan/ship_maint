@@ -177,7 +177,7 @@
     "emailOrUsernameRequired": "电子邮件或用户名为必填项",
     "enterValidCredentials": "请输入有效的电子邮件或用户名",
     "passwordRequired": "密码为必填项",
-    "passwordMinLength": "密码至少需要6个字符",
+    "passwordMinLength": "密码至少需要8个字符",
     "signingIn": "登录中...",
     "noAccount": "没有账户？",
     "tryFree": "免费试用",

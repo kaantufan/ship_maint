@@ -190,7 +190,7 @@
     "emailOrUsernameRequired": "E-posta veya kullanıcı adı gereklidir",
     "enterValidCredentials": "Geçerli bir e-posta veya kullanıcı adı girin",
     "passwordRequired": "Şifre gereklidir",
-    "passwordMinLength": "Şifre en az 6 karakter olmalıdır",
+    "passwordMinLength": "Şifre en az 8 karakter olmalıdır",
     "signingIn": "Giriş yapılıyor...",
     "noAccount": "Hesabınız yok mu?",
     "tryFree": "Ücretsiz Deneyin",

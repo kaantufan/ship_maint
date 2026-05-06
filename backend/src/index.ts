@@ -34,6 +34,15 @@ const app = express();
 // Create HTTP server for Socket.io integration
 const httpServer = createServer(app);
 
+// SECURITY: disable Express default ETag generation.
+// Weak ETag on JSON API responses leaks a deterministic content hash + creates
+// a timing oracle (304 fast path vs full body) without giving us caching value
+// — API content is mostly dynamic and tenant-scoped.
+app.disable('etag');
+
+// SECURITY: hide Express signature.
+app.disable('x-powered-by');
+
 // Trust proxy (required behind Caddy / Docker)
 app.set('trust proxy', 1);
 
@@ -196,10 +205,13 @@ app.use(sanitizeInput);
 // Normalize all error responses to { success: false, error: { code, message } }
 app.use(normalizeErrorResponse);
 
-// Request ID for log correlation
-app.use((req, res, next) => {
+// Request ID for server-side log correlation only.
+// We do NOT echo it back in the response header — that lets a third party
+// fingerprint requests across domains and gives an attacker a stable handle
+// for log-poisoning / correlation attacks. The ID is still attached to logs,
+// Sentry events, and audit trails (via req.requestId).
+app.use((req, _res, next) => {
     (req as any).requestId = crypto.randomUUID();
-    res.setHeader('X-Request-ID', (req as any).requestId);
     next();
 });
 

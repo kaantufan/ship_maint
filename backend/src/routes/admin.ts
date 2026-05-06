@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
 import { body, param, query, validationResult } from 'express-validator';
 import dns from 'dns';
@@ -22,6 +23,24 @@ const router = Router();
 
 router.get('/dashboard', async (req: Request, res: Response) => {
     try {
+        // SECURITY: `recentTenants` exposes tenant subdomains (= the URL where
+        // the tenant lives). PLATFORM_SUPPORT does not need that to do
+        // read-only support, and a leaked support account would otherwise
+        // map every customer's location. Only privileged admins see it.
+        const requester = (req as any).adminUser;
+        const isPrivileged =
+            requester?.role === 'SUPER_ADMIN' || requester?.role === 'PLATFORM_ADMIN';
+
+        const baseQueries = await Promise.all([
+            prisma.company.count(),
+            prisma.company.count({ where: { status: 'active' } }),
+            prisma.company.count({ where: { status: 'suspended' } }),
+            prisma.company.count({ where: { status: 'trial' } }),
+            prisma.user.count(),
+            prisma.user.count({ where: { isActive: true } }),
+            prisma.company.groupBy({ by: ['plan'], _count: true }),
+        ]);
+
         const [
             totalTenants,
             activeTenants,
@@ -30,21 +49,22 @@ router.get('/dashboard', async (req: Request, res: Response) => {
             totalUsers,
             activeUsers,
             planDistribution,
-            recentTenants
-        ] = await Promise.all([
-            prisma.company.count(),
-            prisma.company.count({ where: { status: 'active' } }),
-            prisma.company.count({ where: { status: 'suspended' } }),
-            prisma.company.count({ where: { status: 'trial' } }),
-            prisma.user.count(),
-            prisma.user.count({ where: { isActive: true } }),
-            prisma.company.groupBy({ by: ['plan'], _count: true }),
-            prisma.company.findMany({
-                take: 10,
-                orderBy: { createdAt: 'desc' },
-                select: { id: true, name: true, subdomain: true, plan: true, status: true, createdAt: true }
-            })
-        ]);
+        ] = baseQueries;
+
+        const recentTenants = isPrivileged
+            ? await prisma.company.findMany({
+                  take: 10,
+                  orderBy: { createdAt: 'desc' },
+                  select: {
+                      id: true,
+                      name: true,
+                      subdomain: true,
+                      plan: true,
+                      status: true,
+                      createdAt: true,
+                  },
+              })
+            : [];
 
         res.json({
             success: true,
@@ -56,8 +76,8 @@ router.get('/dashboard', async (req: Request, res: Response) => {
                 totalUsers,
                 activeUsers,
                 planDistribution: planDistribution.map(p => ({ plan: p.plan, count: p._count })),
-                recentTenants
-            }
+                recentTenants,
+            },
         });
     } catch (error) {
         logger.error('Admin dashboard error', { error });
@@ -196,7 +216,12 @@ router.post('/tenants',
                     .slice(0, 30) || 'tenant';
                 let candidate = '';
                 for (let attempt = 0; attempt < 8; attempt++) {
-                    const suffix = Math.random().toString(16).slice(2, 6);
+                    // SECURITY: use crypto.randomBytes instead of Math.random().
+                    // Math.random is predictable (Mersenne Twister, not seeded
+                    // securely) which lets an attacker pre-compute the next
+                    // generated suffix and race the create call to claim it
+                    // for a different tenant. randomBytes(3) → 6 hex chars.
+                    const suffix = crypto.randomBytes(3).toString('hex');
                     candidate = `${baseSlug}-${suffix}`;
                     if (RESERVED_SUBDOMAINS.includes(candidate)) continue;
                     const taken = await prisma.company.findUnique({ where: { subdomain: candidate } });
@@ -878,10 +903,22 @@ router.get('/me', async (req: Request, res: Response) => {
     }
 });
 
-// GET /admin/users — list all god users (any admin can see)
+// GET /admin/users — list god users.
+// SECURITY: PLATFORM_SUPPORT (read-only support tier) used to see every
+// SUPER_ADMIN / PLATFORM_ADMIN email + lastLoginAt → built-in phishing target
+// list. We now scope by role:
+//   - SUPER_ADMIN / PLATFORM_ADMIN: see the full list
+//   - PLATFORM_SUPPORT (and anyone else): see only their own row
 router.get('/users', async (req: Request, res: Response) => {
     try {
+        const requester = (req as any).adminUser;
+        const isPrivileged =
+            requester?.role === 'SUPER_ADMIN' || requester?.role === 'PLATFORM_ADMIN';
+
+        const where = isPrivileged ? {} : { id: requester?.id };
+
         const users = await prisma.adminUser.findMany({
+            where,
             select: {
                 id: true,
                 email: true,

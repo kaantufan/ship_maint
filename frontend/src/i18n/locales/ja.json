@@ -177,7 +177,7 @@
     "emailOrUsernameRequired": "メールまたはユーザー名が必要です",
     "enterValidCredentials": "有効なメールまたはユーザー名を入力してください",
     "passwordRequired": "パスワードが必要です",
-    "passwordMinLength": "パスワードは6文字以上です",
+    "passwordMinLength": "パスワードは8文字以上です",
     "signingIn": "サインイン中...",
     "noAccount": "アカウントをお持ちでないですか？",
     "tryFree": "無料で試す",

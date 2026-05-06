@@ -1,0 +1,13 @@
+# Neryth Security Policy (RFC 9116)
+# https://www.rfc-editor.org/rfc/rfc9116
+
+Contact: mailto:security@neryth.com
+Expires: 2027-05-06T23:59:59Z
+Preferred-Languages: en, tr
+Canonical: https://neryth.com/.well-known/security.txt
+Policy: https://neryth.com/security
+Acknowledgments: https://neryth.com/security/hall-of-fame
+
+# Scope: neryth.com, *.neryth.com (excluding tenant white-label domains)
+# Out-of-scope: third-party services (Cloudflare, Let's Encrypt CA, etc.)
+# Please do not run automated scans that may degrade service for tenants.

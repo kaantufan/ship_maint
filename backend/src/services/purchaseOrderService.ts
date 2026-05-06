@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { PurchaseOrderStatus } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
 import logger from '../config/logger';
@@ -92,17 +93,14 @@ export const purchaseOrderService = {
     userId: string,
     data: CreatePurchaseOrderInput
   ) {
-    // Generate PO number: PO-2026-0001
+    // SECURITY: non-sequential PO number to prevent volume enumeration.
+    // `PO-2026-0042` told a competitor "this tenant placed 42 POs in 2026"
+    // (and within-tenant TECHNICIAN/REQUESTER could probe to find documents).
+    // Year segment kept for human chronology; trailing 6 hex chars are random
+    // (~16.7M combinations/year, no enumeration). Caller catches P2002 retry.
     const year = new Date().getFullYear();
-    const lastPO = await prisma.purchaseOrder.findFirst({
-      where: { companyId, poNumber: { startsWith: `PO-${year}` } },
-      orderBy: { poNumber: 'desc' }
-    });
-    
-    const sequence = lastPO 
-      ? parseInt(lastPO.poNumber.split('-')[2]) + 1 
-      : 1;
-    const poNumber = `PO-${year}-${sequence.toString().padStart(4, '0')}`;
+    const random = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const poNumber = `PO-${year}-${random}`;
 
     // Calculate totals
     const itemsWithTotals = data.items.map(item => ({

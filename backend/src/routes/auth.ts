@@ -18,6 +18,20 @@ import logger from '../config/logger';
 const router = Router();
 
 /**
+ * SECURITY: constant-time login.
+ *
+ * Pre-computed bcrypt hash of a random 32-byte string nobody knows. Used to
+ * burn ~80–150ms of CPU in the user-not-found / inactive / pending / rejected
+ * branches so an attacker cannot tell "user exists, wrong password" from
+ * "user does not exist" by measuring response time.
+ *
+ * Generated once with: bcrypt.hashSync(crypto.randomBytes(32).toString('hex'), 10)
+ * Cost factor MUST match the production bcrypt cost (currently 10).
+ */
+const DUMMY_BCRYPT_HASH =
+    '$2a$10$wH8yY7lP4zUq.S.6k.DAKuXhCDqZRkQ8xXYOR7dZvN6.h8Xh1RGIu';
+
+/**
  * Helper: set auth cookies on response.
  */
 function setAuthCookies(res: Response, accessToken: string, refreshToken: string) {
@@ -156,6 +170,10 @@ router.post('/login',
             }
 
             if (!user || !user.isActive) {
+                // Constant-time guard: burn the same bcrypt CPU we'd spend on a
+                // real user so the attacker cannot tell "no such user" from
+                // "user exists, wrong password" via response timing.
+                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
                 await authService.recordLoginAttempt(identifier, ipAddress, false, req.tenantId, userAgent);
                 trackError({
                     type: 'LOGIN_FAILED',
@@ -174,6 +192,7 @@ router.post('/login',
             }
 
             if (!user.company.isActive) {
+                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
                 res.status(401).json({ success: false, error: 'Company account is inactive' });
                 return;
@@ -181,12 +200,14 @@ router.post('/login',
 
             // Check user status - block PENDING and REJECTED users
             if (user.status === UserStatus.PENDING) {
+                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
                 res.status(401).json({ success: false, error: 'Account pending approval. Please verify your email first.', code: 'ACCOUNT_PENDING' });
                 return;
             }
 
             if (user.status === UserStatus.REJECTED) {
+                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
                 res.status(401).json({ success: false, error: 'Account has been rejected. Contact your administrator.', code: 'ACCOUNT_REJECTED' });
                 return;
@@ -308,7 +329,12 @@ router.post('/login',
             res.json({
                 success: true,
                 data: {
-                    // Also return tokens in body for API clients that can't use cookies
+                    // Tokens still returned in body so the SPA can populate
+                    // the in-memory authStore (kept for the Bearer fallback
+                    // path in services/client.ts). They are also delivered as
+                    // httpOnly cookies — frontend never persists them to
+                    // localStorage. To fully drop body-tokens the SPA would
+                    // need to be refactored to be 100% cookie-driven.
                     accessToken: tokens.accessToken,
                     refreshToken: tokens.refreshToken,
                     user: {
@@ -817,6 +843,13 @@ router.post('/forgot-password',
             // Always respond success to prevent user enumeration
             const successMsg = 'If an account exists with this email, a password reset link has been sent.';
 
+            // Mark the start of the request so we can pad the response to a constant
+            // wall-clock duration regardless of which branch we take. Without this,
+            // an attacker can distinguish "user exists" (DB write + email send,
+            // ~200–800 ms) from "user does not exist" (early return, <50 ms).
+            const startedAt = Date.now();
+            const TARGET_MS = 800;
+
             // Find user (in tenant context or dev mode)
             let user;
             if (req.tenantId) {
@@ -827,8 +860,16 @@ router.post('/forgot-password',
                 user = await prisma.user.findFirst({ where: { email } });
             }
 
-            if (!user || !user.isActive) {
+            const finalize = async () => {
+                const elapsed = Date.now() - startedAt;
+                if (elapsed < TARGET_MS) {
+                    await new Promise(r => setTimeout(r, TARGET_MS - elapsed));
+                }
                 res.json({ success: true, message: successMsg });
+            };
+
+            if (!user || !user.isActive) {
+                await finalize();
                 return;
             }
 
@@ -848,7 +889,7 @@ router.post('/forgot-password',
             sendPasswordResetEmail(user.email, resetToken, user.name).catch((err) => logger.warn('Failed to send password reset email', { error: err }));
 
             logger.info('Password reset requested', { userId: user.id });
-            res.json({ success: true, message: successMsg });
+            await finalize();
         } catch (error) {
             logger.error('Forgot password error', { error });
             res.status(500).json({ success: false, error: 'Failed to process request' });

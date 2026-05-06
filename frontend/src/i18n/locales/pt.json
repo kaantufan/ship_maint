@@ -177,7 +177,7 @@
     "emailOrUsernameRequired": "E-mail ou nome de usuario e obrigatorio",
     "enterValidCredentials": "Insira um e-mail ou nome de usuario valido",
     "passwordRequired": "A senha e obrigatoria",
-    "passwordMinLength": "A senha deve ter pelo menos 6 caracteres",
+    "passwordMinLength": "A senha deve ter pelo menos 8 caracteres",
     "signingIn": "Entrando...",
     "noAccount": "Nao tem conta?",
     "tryFree": "Teste gratis",

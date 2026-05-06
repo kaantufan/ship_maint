@@ -177,7 +177,7 @@
     "emailOrUsernameRequired": "البريد الإلكتروني أو اسم المستخدم مطلوب",
     "enterValidCredentials": "أدخل بريداً إلكترونياً أو اسم مستخدم صالحاً",
     "passwordRequired": "كلمة المرور مطلوبة",
-    "passwordMinLength": "يجب أن تكون كلمة المرور 6 أحرف على الأقل",
+    "passwordMinLength": "يجب أن تكون كلمة المرور 8 أحرف على الأقل",
     "signingIn": "جاري تسجيل الدخول...",
     "noAccount": "ليس لديك حساب؟",
     "tryFree": "جرب مجاناً",

@@ -3,7 +3,11 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import path from 'path';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+    // SECURITY: drop console.* and debugger statements from production bundles.
+    // Default esbuild minifier does NOT drop console.log → leaks user/tenant IDs,
+    // API responses, JWT prefixes to anyone with DevTools open.
+    esbuild: mode === 'production' ? { drop: ['console', 'debugger'] } : {},
     plugins: [
         react(),
         VitePWA({
@@ -96,7 +100,7 @@ export default defineConfig({
             manifest: {
                 name: 'Neryth — Maintenance Management Platform',
                 short_name: 'Neryth',
-                description: 'Denizcilik sektörü için bakım, envanter, uyumluluk ve iş emri yönetim platformu.',
+                description: 'Multi-sector maintenance, inventory, compliance, and work-order management platform.',
                 start_url: '/',
                 display: 'standalone',
                 orientation: 'any',
@@ -190,4 +194,4 @@ export default defineConfig({
             },
         },
     }
-});
+}));

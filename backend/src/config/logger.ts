@@ -1,16 +1,86 @@
 import winston from 'winston';
 import path from 'path';
 
-const { combine, timestamp, printf, colorize, json, errors } = winston.format;
+const { combine, timestamp, printf, colorize, json, errors, format } = winston.format;
 
 /**
  * Structured logger for the application.
  * - JSON format in production for log aggregation
  * - Colorized console output in development
  * - Includes tenantId, userId, requestId in every log line
+ * - Strips PII / secrets from every log line (see redactSensitive below)
  */
 
+/**
+ * SECURITY: PII / secret scrub.
+ *
+ * Walks the meta object and rewrites any value associated with a sensitive key
+ * (email, password, token, secret, key, authorization, cookie, otp, phone,
+ * apiKey, jwt, csrf) to '[redacted]'. Also masks any free-form string that
+ * looks like an email so calls like `logger.info(\`Login: ${user.email}\`)`
+ * cannot leak addresses to disk / Sentry / stdout.
+ *
+ * The whole log pipeline runs through this — every transport (console, file,
+ * Sentry forward) sees the already-redacted value.
+ */
+const SENSITIVE_KEY_PATTERN =
+    /(password|passwd|pwd|secret|token|jwt|apikey|api[-_]?key|authorization|cookie|csrf|otp|mfa|totp|refresh|access[-_]?token|session[-_]?id|credit[-_]?card|cvv|ssn)/i;
+const PII_KEY_PATTERN = /(email|phone|mobile|tel|address|ipaddress|ip[-_]?address)/i;
+// Catches plain emails inside any string field (including templated messages)
+const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+
+function maskEmail(email: string): string {
+    const [local, domain] = email.split('@');
+    if (!domain) return '[email]';
+    const lead = local.slice(0, 2);
+    return `${lead}***@${domain}`;
+}
+
+function redactValue(key: string, value: unknown): unknown {
+    if (value == null) return value;
+    if (SENSITIVE_KEY_PATTERN.test(key)) return '[redacted]';
+    if (PII_KEY_PATTERN.test(key)) {
+        if (typeof value === 'string') {
+            // For email-shaped values, keep first 2 chars + domain.
+            // Phones/addresses get full mask.
+            if (/email/i.test(key) && value.includes('@')) return maskEmail(value);
+            return '[redacted]';
+        }
+        return '[redacted]';
+    }
+    if (typeof value === 'string') {
+        // Catch emails embedded in free-form strings.
+        return value.replace(EMAIL_REGEX, m => maskEmail(m));
+    }
+    if (Array.isArray(value)) return value.map((v, i) => redactValue(String(i), v));
+    if (typeof value === 'object') return redactObject(value as Record<string, unknown>);
+    return value;
+}
+
+function redactObject(obj: Record<string, unknown>): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+        out[k] = redactValue(k, v);
+    }
+    return out;
+}
+
+const redactSensitive = format((info) => {
+    // The `message` field can be a string or an object — handle both.
+    if (typeof info.message === 'string') {
+        info.message = info.message.replace(EMAIL_REGEX, m => maskEmail(m));
+    }
+    // Walk meta — preserve well-known structural keys (level/timestamp/...).
+    const reserved = new Set(['level', 'message', 'timestamp', 'service']);
+    for (const [k, v] of Object.entries(info)) {
+        if (reserved.has(k)) continue;
+        info[k] = redactValue(k, v);
+    }
+    return info;
+})();
+
 const devFormat = combine(
+    redactSensitive,
     colorize(),
     timestamp({ format: 'HH:mm:ss' }),
     errors({ stack: true }),
@@ -20,13 +90,14 @@ const devFormat = combine(
             userId ? `user:${userId}` : null,
             requestId ? `req:${requestId}` : null,
         ].filter(Boolean).join(' ');
-        
+
         const metaStr = Object.keys(meta).length > 0 ? ` ${JSON.stringify(meta)}` : '';
         return `${timestamp} ${level}: ${ctx ? `[${ctx}] ` : ''}${message}${metaStr}`;
     })
 );
 
 const prodFormat = combine(
+    redactSensitive,
     timestamp(),
     errors({ stack: true }),
     json()

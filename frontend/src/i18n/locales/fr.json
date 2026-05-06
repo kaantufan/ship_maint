@@ -177,7 +177,7 @@
     "emailOrUsernameRequired": "L'e-mail ou le nom d'utilisateur est requis",
     "enterValidCredentials": "Entrez un e-mail ou nom d'utilisateur valide",
     "passwordRequired": "Le mot de passe est requis",
-    "passwordMinLength": "Le mot de passe doit contenir au moins 6 caracteres",
+    "passwordMinLength": "Le mot de passe doit contenir au moins 8 caracteres",
     "signingIn": "Connexion en cours...",
     "noAccount": "Pas de compte ?",
     "tryFree": "Essai gratuit",
