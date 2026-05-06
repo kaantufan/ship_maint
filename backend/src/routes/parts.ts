@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, authorize, validatePartCreate, validatePartUpdate } from '../middleware';
+import {authenticate, requireRole, validatePartCreate, validatePartUpdate} from '../middleware';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
 
@@ -146,7 +146,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 // Create part (admin only, verify system belongs to company)
 router.post('/',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     validatePartCreate,
     async (req: Request, res: Response) => {
         try {
@@ -224,7 +224,7 @@ router.post('/',
 // Update part (admin only, company-scoped)
 router.put('/:id',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     validatePartUpdate,
     async (req: Request, res: Response) => {
         try {
@@ -272,7 +272,7 @@ router.put('/:id',
 // Delete part (admin only, company-scoped)
 router.delete('/:id',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

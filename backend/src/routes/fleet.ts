@@ -84,26 +84,18 @@ router.get('/overview', authenticate, async (req: Request, res: Response) => {
                     deletedAt: null,
                     nextMaintenanceDate: {
                         gte: now,
-                        lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000),
-                    },
-                },
-            }),
+                        lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)}}}),
             db.certificate.count({ where: { expiryDate: { lt: now }, status: { not: 'RENEWED' } } }),
             db.certificate.count({
                 where: {
                     expiryDate: {
                         gte: now,
-                        lte: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
-                    },
-                    status: { not: 'RENEWED' },
-                },
-            }),
+                        lte: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)},
+                    status: { not: 'RENEWED' }}}),
             db.survey.count({
                 where: {
                     dueDate: { lt: now },
-                    status: { notIn: ['COMPLETED', 'POSTPONED'] },
-                },
-            }),
+                    status: { notIn: ['COMPLETED', 'POSTPONED'] }}}),
             db.workOrder.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } }),
         ]);
 
@@ -112,8 +104,7 @@ router.get('/overview', authenticate, async (req: Request, res: Response) => {
             expiredCertCount: expiredCerts,
             upcomingMaintenanceCount: upcomingMaintenance,
             expiringCertCount: expiringCerts,
-            overdueSurveyCount: overdueSurveys,
-        });
+            overdueSurveyCount: overdueSurveys});
 
         const data = {
             totalFacilities,
@@ -126,8 +117,7 @@ router.get('/overview', authenticate, async (req: Request, res: Response) => {
             overdueSurveys,
             openWorkOrders,
             overallHealth,
-            healthStatus: getHealthColor(overallHealth),
-        };
+            healthStatus: getHealthColor(overallHealth)};
 
         cache.set(ck, data, 60);
         res.json({ success: true, data });
@@ -157,11 +147,8 @@ router.get('/health-scores', authenticate, async (req: Request, res: Response) =
                 facilityType: true,
                 systems: {
                     where: { deletedAt: null },
-                    select: { id: true },
-                },
-            },
-            orderBy: { name: 'asc' },
-        });
+                    select: { id: true }}},
+            orderBy: { name: 'asc' }});
 
         const scores = await Promise.all(
             facilities.map(async (facility: any) => {
@@ -181,51 +168,38 @@ router.get('/health-scores', authenticate, async (req: Request, res: Response) =
                               where: {
                                   systemId: { in: systemIds },
                                   deletedAt: null,
-                                  nextMaintenanceDate: { lt: now },
-                              },
-                          })
+                                  nextMaintenanceDate: { lt: now }}})
                         : 0,
                     systemIds.length > 0
                         ? db.part.count({
                               where: {
                                   systemId: { in: systemIds },
                                   deletedAt: null,
-                                  nextMaintenanceDate: { gte: now, lte: sevenDaysLater },
-                              },
-                          })
+                                  nextMaintenanceDate: { gte: now, lte: sevenDaysLater }}})
                         : 0,
                     db.certificate.count({
                         where: {
                             facilityId: facility.id,
                             expiryDate: { lt: now },
-                            status: { not: 'RENEWED' },
-                        },
-                    }),
+                            status: { not: 'RENEWED' }}}),
                     db.certificate.count({
                         where: {
                             facilityId: facility.id,
                             expiryDate: { gte: now, lte: thirtyDaysLater },
-                            status: { not: 'RENEWED' },
-                        },
-                    }),
+                            status: { not: 'RENEWED' }}}),
                     db.survey.count({
                         where: {
                             facilityId: facility.id,
                             dueDate: { lt: now },
-                            status: { notIn: ['COMPLETED', 'POSTPONED'] },
-                        },
-                    }),
+                            status: { notIn: ['COMPLETED', 'POSTPONED'] }}}),
                     systemIds.length > 0
                         ? db.part.count({
-                              where: { systemId: { in: systemIds }, deletedAt: null },
-                          })
+                              where: { systemId: { in: systemIds }, deletedAt: null }})
                         : 0,
                     db.workOrder.count({
                         where: {
                             facilityId: facility.id,
-                            status: { in: ['OPEN', 'IN_PROGRESS'] },
-                        },
-                    }),
+                            status: { in: ['OPEN', 'IN_PROGRESS'] }}}),
                 ]);
 
                 const healthScore = calculateHealthScore({
@@ -233,8 +207,7 @@ router.get('/health-scores', authenticate, async (req: Request, res: Response) =
                     expiredCertCount,
                     upcomingMaintenanceCount,
                     expiringCertCount,
-                    overdueSurveyCount,
-                });
+                    overdueSurveyCount});
 
                 return {
                     facilityId: facility.id,
@@ -251,8 +224,7 @@ router.get('/health-scores', authenticate, async (req: Request, res: Response) =
                     expiredCertCount,
                     expiringCertCount,
                     overdueSurveyCount,
-                    openWorkOrders,
-                };
+                    openWorkOrders};
             }),
         );
 
@@ -291,45 +263,35 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
                     system: {
                         select: {
                             name: true,
-                            facility: { select: { id: true, name: true } },
-                        },
-                    },
-                },
+                            facility: { select: { id: true, name: true } }}}},
                 orderBy: { nextMaintenanceDate: 'asc' },
-                take: limit,
-            }),
+                take: limit}),
             db.certificate.findMany({
                 where: {
                     expiryDate: { lte: thirtyDays },
                     status: { not: 'RENEWED' },
-                    ...(accessibleIds ? { facilityId: { in: accessibleIds } } : {}),
-                },
+                    ...(accessibleIds ? { facilityId: { in: accessibleIds } } : {})},
                 select: {
                     id: true,
                     name: true,
                     expiryDate: true,
                     category: true,
-                    facility: { select: { id: true, name: true } },
-                },
+                    facility: { select: { id: true, name: true } }},
                 orderBy: { expiryDate: 'asc' },
-                take: limit,
-            }),
+                take: limit}),
             db.survey.findMany({
                 where: {
                     dueDate: { lte: sevenDays },
                     status: { notIn: ['COMPLETED', 'POSTPONED'] },
-                    ...(accessibleIds ? { facilityId: { in: accessibleIds } } : {}),
-                },
+                    ...(accessibleIds ? { facilityId: { in: accessibleIds } } : {})},
                 select: {
                     id: true,
                     surveyType: true,
                     dueDate: true,
                     classSociety: true,
-                    facility: { select: { id: true, name: true } },
-                },
+                    facility: { select: { id: true, name: true } }},
                 orderBy: { dueDate: 'asc' },
-                take: limit,
-            }),
+                take: limit}),
         ]);
 
         // Merge and prioritize
@@ -346,8 +308,7 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
                 facilityName: p.system?.facility?.name,
                 entityId: p.id,
                 date: p.nextMaintenanceDate,
-                daysOverdue,
-            });
+                daysOverdue});
         });
 
         expiringCerts.forEach((c: any) => {
@@ -361,8 +322,7 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
                 facilityName: c.facility?.name,
                 entityId: c.id,
                 date: c.expiryDate,
-                daysLeft,
-            });
+                daysLeft});
         });
 
         overdueSurveys.forEach((s: any) => {
@@ -376,8 +336,7 @@ router.get('/alerts', authenticate, async (req: Request, res: Response) => {
                 facilityName: s.facility?.name,
                 entityId: s.id,
                 date: s.dueDate,
-                daysLeft,
-            });
+                daysLeft});
         });
 
         // Sort by severity, then by date
@@ -417,20 +376,15 @@ router.get('/comparison', authenticate, async (req: Request, res: Response) => {
                         systems: true,
                         certificates: true,
                         surveys: true,
-                        workOrders: true,
-                    },
-                },
-            },
-            orderBy: { name: 'asc' },
-        });
+                        workOrders: true}}},
+            orderBy: { name: 'asc' }});
 
         const comparison = await Promise.all(
             facilities.map(async (f: any) => {
                 const systemIds = await db.system
                     .findMany({
                         where: { facilityId: f.id, deletedAt: null },
-                        select: { id: true },
-                    })
+                        select: { id: true }})
                     .then((systems: any[]) => systems.map((s) => s.id));
 
                 const [totalParts, overdueParts, completedRecords] = await Promise.all([
@@ -442,17 +396,13 @@ router.get('/comparison', authenticate, async (req: Request, res: Response) => {
                               where: {
                                   systemId: { in: systemIds },
                                   deletedAt: null,
-                                  nextMaintenanceDate: { lt: now },
-                              },
-                          })
+                                  nextMaintenanceDate: { lt: now }}})
                         : 0,
                     systemIds.length > 0
                         ? db.maintenanceRecord.count({
                               where: {
                                   part: { systemId: { in: systemIds } },
-                                  status: 'APPROVED',
-                              },
-                          })
+                                  status: 'APPROVED'}})
                         : 0,
                 ]);
 
@@ -465,8 +415,7 @@ router.get('/comparison', authenticate, async (req: Request, res: Response) => {
                     completedRecords,
                     certificates: f._count.certificates,
                     surveys: f._count.surveys,
-                    workOrders: f._count.workOrders,
-                };
+                    workOrders: f._count.workOrders};
             }),
         );
 

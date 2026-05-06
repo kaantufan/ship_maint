@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, authorize, checkFacilityAccess } from '../middleware';
-import { UserRole, DocumentCategory } from '@prisma/client';
+import {authenticate, requireRole, checkFacilityAccess} from '../middleware';
+import { DocumentCategory } from '@prisma/client';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
@@ -171,12 +171,10 @@ router.post('/', authenticate, upload.single('file'), checkFacilityAccess,
                         fileType: doc.fileType,
                         fileName: doc.fileName,
                         uploadedById: req.user!.id,
-                        category: doc.category,
-                    }, {
+                        category: doc.category}, {
                         jobId: `doc-${doc.id}`,
                         attempts: 3,
-                        backoff: { type: 'exponential', delay: 5000 },
-                    });
+                        backoff: { type: 'exponential', delay: 5000 }});
                     logger.info('Document processing job queued', { documentId: doc.id });
                 } else {
                     logger.warn('Document queue not initialized — skipping RAG pipeline', { documentId: doc.id });
@@ -226,7 +224,7 @@ router.put('/:id', authenticate, checkFacilityAccess,
 );
 
 // Delete document (admin only)
-router.delete('/:id', authenticate, authorize(UserRole.ADMIN),
+router.delete('/:id', authenticate, requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

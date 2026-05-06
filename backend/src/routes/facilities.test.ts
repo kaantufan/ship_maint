@@ -6,12 +6,10 @@ import { buildFacility, buildPart, buildSystem, buildMaintenanceRecord } from '.
 // ─── Module mocks (must be before imports of modules under test) ────────────
 
 vi.mock('../config/tenantPrisma', () => ({
-    getTenantPrisma: vi.fn(),
-}));
+    getTenantPrisma: vi.fn()}));
 
 vi.mock('../config/logger', () => ({
-    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
-}));
+    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }}));
 
 vi.mock('../config/cache', () => {
     const store = new Map<string, any>();
@@ -20,16 +18,13 @@ vi.mock('../config/cache', () => {
             get: vi.fn((key: string) => store.get(key)),
             set: vi.fn((key: string, data: any, _ttl: number) => store.set(key, data)),
             clear: vi.fn(() => store.clear()),
-            invalidate: vi.fn((key: string) => store.delete(key)),
-        },
+            invalidate: vi.fn((key: string) => store.delete(key))},
         cacheKey: vi.fn((...parts: string[]) => parts.join(':')),
         cache: {
             get: vi.fn((key: string) => store.get(key)),
             set: vi.fn((key: string, data: any, _ttl: number) => store.set(key, data)),
             clear: vi.fn(() => store.clear()),
-            invalidate: vi.fn((key: string) => store.delete(key)),
-        },
-    };
+            invalidate: vi.fn((key: string) => store.delete(key))}};
 });
 
 vi.mock('../middleware', () => ({
@@ -39,14 +34,12 @@ vi.mock('../middleware', () => ({
     validateFacilityCreate: [] as any[],
     validateFacilityUpdate: [] as any[],
     validateSupplierCreate: [] as any[],
-    validateSupplierUpdate: [] as any[],
-}));
+    validateSupplierUpdate: [] as any[]}));
 
 vi.mock('express-validator', () => ({
     validationResult: vi.fn(() => ({
         isEmpty: () => true,
-        array: () => [],
-    })),
+        array: () => []})),
     body: vi.fn(() => ({
         trim: vi.fn().mockReturnThis(),
         notEmpty: vi.fn().mockReturnThis(),
@@ -55,19 +48,15 @@ vi.mock('express-validator', () => ({
         isEmail: vi.fn().mockReturnThis(),
         isBoolean: vi.fn().mockReturnThis(),
         optional: vi.fn().mockReturnThis(),
-        withMessage: vi.fn().mockReturnThis(),
-    })),
+        withMessage: vi.fn().mockReturnThis()})),
     param: vi.fn(() => ({
         isUUID: vi.fn().mockReturnThis(),
-        withMessage: vi.fn().mockReturnThis(),
-    })),
+        withMessage: vi.fn().mockReturnThis()})),
     query: vi.fn(() => ({
         optional: vi.fn().mockReturnThis(),
         isInt: vi.fn().mockReturnThis(),
         withMessage: vi.fn().mockReturnThis(),
-        toInt: vi.fn().mockReturnThis(),
-    })),
-}));
+        toInt: vi.fn().mockReturnThis()}))}));
 
 vi.mock('@prisma/client', () => ({
     UserRole: {
@@ -76,8 +65,7 @@ vi.mock('@prisma/client', () => ({
         MANAGER: 'MANAGER',
         TECHNICIAN: 'TECHNICIAN',
         VIEWER: 'VIEWER',
-        REQUESTER: 'REQUESTER',
-    },
+        REQUESTER: 'REQUESTER'},
     Sector: {
         DEFAULT: 'DEFAULT',
         MARITIME: 'MARITIME',
@@ -89,8 +77,7 @@ vi.mock('@prisma/client', () => ({
         TELECOMMUNICATIONS: 'TELECOMMUNICATIONS',
         AGRICULTURE: 'AGRICULTURE',
         CONSTRUCTION: 'CONSTRUCTION',
-        WATER_WASTEWATER: 'WATER_WASTEWATER',
-    },
+        WATER_WASTEWATER: 'WATER_WASTEWATER'},
     NotificationType: {
         MAINTENANCE_DUE: 'MAINTENANCE_DUE',
         MAINTENANCE_OVERDUE: 'MAINTENANCE_OVERDUE',
@@ -101,9 +88,7 @@ vi.mock('@prisma/client', () => ({
         CERTIFICATE_EXPIRING: 'CERTIFICATE_EXPIRING',
         CERTIFICATE_EXPIRED: 'CERTIFICATE_EXPIRED',
         SURVEY_DUE: 'SURVEY_DUE',
-        SURVEY_OVERDUE: 'SURVEY_OVERDUE',
-    },
-}));
+        SURVEY_OVERDUE: 'SURVEY_OVERDUE'}}));
 
 // ─── Now import modules under test ──────────────────────────────────────────
 
@@ -167,8 +152,7 @@ describe('Facilities Routes', () => {
             expect(mockPrisma.facility.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { deletedAt: null },
-                    orderBy: { name: 'asc' },
-                })
+                    orderBy: { name: 'asc' }})
             );
         });
 
@@ -186,9 +170,7 @@ describe('Facilities Routes', () => {
                 expect.objectContaining({
                     where: {
                         deletedAt: null,
-                        assignments: { some: { userId: personnel.id } },
-                    },
-                })
+                        assignments: { some: { userId: personnel.id } }}})
             );
         });
 
@@ -217,8 +199,7 @@ describe('Facilities Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'fac-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -233,8 +214,7 @@ describe('Facilities Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -251,8 +231,7 @@ describe('Facilities Routes', () => {
             const req = createMockReq({
                 user: createMockPersonnel(),
                 params: { id: 'fac-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -267,14 +246,12 @@ describe('Facilities Routes', () => {
             mockPrisma.facility.findFirst.mockResolvedValue(facility);
             mockPrisma.facilityAssignment.findFirst.mockResolvedValue({
                 userId: personnel.id,
-                facilityId: 'fac-1',
-            });
+                facilityId: 'fac-1'});
 
             const req = createMockReq({
                 user: personnel,
                 params: { id: 'fac-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -289,8 +266,7 @@ describe('Facilities Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'fac-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -312,8 +288,7 @@ describe('Facilities Routes', () => {
                 user: createMockUser(),
                 body: { name: 'New Vessel', identifier: 'NV-001', flag: 'TR' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -326,15 +301,13 @@ describe('Facilities Routes', () => {
         it('returns 400 when validation fails', async () => {
             (validationResult as any).mockReturnValueOnce({
                 isEmpty: () => false,
-                array: () => [{ msg: 'name is required' }],
-            });
+                array: () => [{ msg: 'name is required' }]});
 
             const req = createMockReq({
                 user: createMockUser(),
                 body: {},
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -352,8 +325,7 @@ describe('Facilities Routes', () => {
                 user: createMockUser(),
                 body: { name: 'Dup Ship', identifier: 'EXISTING' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -369,8 +341,7 @@ describe('Facilities Routes', () => {
                 user: createMockUser(),
                 body: { name: 'Vessel' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -394,8 +365,7 @@ describe('Facilities Routes', () => {
                 user: createMockUser(),
                 params: { id: 'fac-1' },
                 body: { name: 'Updated Name' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -411,8 +381,7 @@ describe('Facilities Routes', () => {
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
                 body: { name: 'X' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -424,15 +393,13 @@ describe('Facilities Routes', () => {
         it('returns 400 when validation fails on update', async () => {
             (validationResult as any).mockReturnValueOnce({
                 isEmpty: () => false,
-                array: () => [{ msg: 'name too long' }],
-            });
+                array: () => [{ msg: 'name too long' }]});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'fac-1' },
                 body: { name: 'x'.repeat(300) },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -453,8 +420,7 @@ describe('Facilities Routes', () => {
                 user: createMockUser(),
                 params: { id: 'fac-1' },
                 body: { identifier: 'TAKEN' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -476,8 +442,7 @@ describe('Facilities Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'fac-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -487,8 +452,7 @@ describe('Facilities Routes', () => {
             expect(mockPrisma.facility.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'fac-1' },
-                    data: { deletedAt: expect.any(Date) },
-                })
+                    data: { deletedAt: expect.any(Date) }})
             );
         });
 
@@ -500,8 +464,7 @@ describe('Facilities Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'fac-2' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -518,8 +481,7 @@ describe('Facilities Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'ghost' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -536,8 +498,7 @@ describe('Facilities Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'fac-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -591,8 +552,7 @@ describe('Dashboard Routes', () => {
                 overdueMaintenance: 0,
                 upcomingMaintenance: 0,
                 lowStockItems: 0,
-                openWorkOrders: 0,
-            };
+                openWorkOrders: 0};
             (cache.get as any).mockReturnValueOnce(cachedData);
 
             const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
@@ -626,9 +586,7 @@ describe('Dashboard Routes', () => {
             expect(mockPrisma.facility.count).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        assignments: { some: { userId: personnel.id } },
-                    }),
-                })
+                        assignments: { some: { userId: personnel.id } }})})
             );
         });
 
@@ -659,17 +617,14 @@ describe('Dashboard Routes', () => {
                     criticality: 'HIGH',
                     system: {
                         name: 'Main Engine',
-                        facility: { id: 'f1', name: 'Vessel Alpha' },
-                    },
-                }),
+                        facility: { id: 'f1', name: 'Vessel Alpha' }}}),
             ];
             mockPrisma.part.findMany.mockResolvedValue(parts);
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: {},
-                query: { days: '30' },
-            });
+                query: { days: '30' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -687,8 +642,7 @@ describe('Dashboard Routes', () => {
             const req = createMockReq({
                 user: personnel,
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -697,9 +651,7 @@ describe('Dashboard Routes', () => {
             expect(mockPrisma.part.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        assignments: { some: { userId: personnel.id } },
-                    }),
-                })
+                        assignments: { some: { userId: personnel.id } }})})
             );
         });
 
@@ -730,9 +682,7 @@ describe('Dashboard Routes', () => {
                     criticality: 'CRITICAL',
                     system: {
                         name: 'Fuel System',
-                        facility: { id: 'f1', name: 'Tanker Beta' },
-                    },
-                }),
+                        facility: { id: 'f1', name: 'Tanker Beta' }}}),
             ];
             mockPrisma.part.findMany.mockResolvedValue(parts);
 
@@ -754,8 +704,7 @@ describe('Dashboard Routes', () => {
             const req = createMockReq({
                 user: personnel,
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -763,9 +712,7 @@ describe('Dashboard Routes', () => {
             expect(mockPrisma.part.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        assignments: { some: { userId: personnel.id } },
-                    }),
-                })
+                        assignments: { some: { userId: personnel.id } }})})
             );
         });
 
@@ -795,19 +742,15 @@ describe('Dashboard Routes', () => {
                     part: {
                         name: 'Bilge Pump',
                         system: {
-                            facility: { name: 'Ferry Gamma' },
-                        },
-                    },
-                    createdAt: new Date(),
-                }),
+                            facility: { name: 'Ferry Gamma' }}},
+                    createdAt: new Date()}),
             ];
             mockPrisma.maintenanceRecord.findMany.mockResolvedValue(records);
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: {},
-                query: { limit: '5' },
-            });
+                query: { limit: '5' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -825,8 +768,7 @@ describe('Dashboard Routes', () => {
             const req = createMockReq({
                 user: personnel,
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -835,10 +777,7 @@ describe('Dashboard Routes', () => {
                 expect.objectContaining({
                     where: expect.objectContaining({
                         part: {
-                            assignments: { some: { userId: personnel.id } },
-                        },
-                    }),
-                })
+                            assignments: { some: { userId: personnel.id } }}})})
             );
         });
 
@@ -905,15 +844,13 @@ describe('Suppliers Routes', () => {
                 deletedAt: null,
                 inventoryItems: [
                     { id: 'inv1', name: 'Bolt', partNumber: 'B-100', currentStock: 50 },
-                ],
-            };
+                ]};
             mockPrisma.supplier.findFirst.mockResolvedValue(supplier);
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 's1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -929,8 +866,7 @@ describe('Suppliers Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -945,8 +881,7 @@ describe('Suppliers Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 's1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -968,8 +903,7 @@ describe('Suppliers Routes', () => {
                 email: 'john@supplier.com',
                 phone: '+1234567890',
                 address: '123 Main St',
-                companyId: 'company-1',
-            };
+                companyId: 'company-1'};
             mockPrisma.supplier.create.mockResolvedValue(created);
 
             const req = createMockReq({
@@ -979,11 +913,9 @@ describe('Suppliers Routes', () => {
                     contactInfo: 'John',
                     email: 'john@supplier.com',
                     phone: '+1234567890',
-                    address: '123 Main St',
-                },
+                    address: '123 Main St'},
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -996,15 +928,13 @@ describe('Suppliers Routes', () => {
         it('returns 400 when validation fails', async () => {
             (validationResult as any).mockReturnValueOnce({
                 isEmpty: () => false,
-                array: () => [{ msg: 'name is required' }],
-            });
+                array: () => [{ msg: 'name is required' }]});
 
             const req = createMockReq({
                 user: createMockUser(),
                 body: {},
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1023,11 +953,9 @@ describe('Suppliers Routes', () => {
                     contactInfo: '  padded  ',
                     email: '  test@test.com  ',
                     phone: '  123  ',
-                    address: '  addr  ',
-                },
+                    address: '  addr  '},
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1038,9 +966,7 @@ describe('Suppliers Routes', () => {
                         contactInfo: 'padded',
                         email: 'test@test.com',
                         phone: '123',
-                        address: 'addr',
-                    }),
-                })
+                        address: 'addr'})})
             );
         });
 
@@ -1051,8 +977,7 @@ describe('Suppliers Routes', () => {
                 user: createMockUser(),
                 body: { name: 'Supplier' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1074,8 +999,7 @@ describe('Suppliers Routes', () => {
                 user: createMockUser(),
                 params: { id: 's1' },
                 body: { name: 'Updated' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1091,8 +1015,7 @@ describe('Suppliers Routes', () => {
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
                 body: { name: 'X' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1104,15 +1027,13 @@ describe('Suppliers Routes', () => {
         it('returns 400 when validation fails on update', async () => {
             (validationResult as any).mockReturnValueOnce({
                 isEmpty: () => false,
-                array: () => [{ msg: 'email must be valid' }],
-            });
+                array: () => [{ msg: 'email must be valid' }]});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 's1' },
                 body: { email: 'bad-email' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1129,8 +1050,7 @@ describe('Suppliers Routes', () => {
                 user: createMockUser(),
                 params: { id: 's1' },
                 body: { name: 'Y' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1148,15 +1068,13 @@ describe('Suppliers Routes', () => {
             mockPrisma.supplier.findFirst.mockResolvedValue({
                 id: 's1',
                 deletedAt: null,
-                _count: { inventoryItems: 0 },
-            });
+                _count: { inventoryItems: 0 }});
             mockPrisma.supplier.update.mockResolvedValue({});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 's1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1166,8 +1084,7 @@ describe('Suppliers Routes', () => {
             expect(mockPrisma.supplier.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 's1' },
-                    data: { deletedAt: expect.any(Date) },
-                })
+                    data: { deletedAt: expect.any(Date) }})
             );
         });
 
@@ -1175,14 +1092,12 @@ describe('Suppliers Routes', () => {
             mockPrisma.supplier.findFirst.mockResolvedValue({
                 id: 's1',
                 deletedAt: null,
-                _count: { inventoryItems: 3 },
-            });
+                _count: { inventoryItems: 3 }});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 's1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1199,8 +1114,7 @@ describe('Suppliers Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'ghost' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1213,15 +1127,13 @@ describe('Suppliers Routes', () => {
             mockPrisma.supplier.findFirst.mockResolvedValue({
                 id: 's1',
                 deletedAt: null,
-                _count: { inventoryItems: 0 },
-            });
+                _count: { inventoryItems: 0 }});
             mockPrisma.supplier.update.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 's1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1254,8 +1166,7 @@ describe('Notifications Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: {},
-                query: { page: '1', limit: '20' },
-            });
+                query: { page: '1', limit: '20' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1267,8 +1178,7 @@ describe('Notifications Routes', () => {
                 page: 1,
                 limit: 20,
                 total: 2,
-                pages: 1,
-            });
+                pages: 1});
         });
 
         it('filters unread-only notifications', async () => {
@@ -1281,8 +1191,7 @@ describe('Notifications Routes', () => {
             const req = createMockReq({
                 user,
                 params: {},
-                query: { unreadOnly: 'true' },
-            });
+                query: { unreadOnly: 'true' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1291,9 +1200,7 @@ describe('Notifications Routes', () => {
                 expect.objectContaining({
                     where: expect.objectContaining({
                         userId: user.id,
-                        isRead: false,
-                    }),
-                })
+                        isRead: false})})
             );
         });
 
@@ -1307,8 +1214,7 @@ describe('Notifications Routes', () => {
             const req = createMockReq({
                 user,
                 params: {},
-                query: { type: 'MAINTENANCE_DUE' },
-            });
+                query: { type: 'MAINTENANCE_DUE' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1316,9 +1222,7 @@ describe('Notifications Routes', () => {
             expect(mockPrisma.notification.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        type: 'MAINTENANCE_DUE',
-                    }),
-                })
+                        type: 'MAINTENANCE_DUE'})})
             );
         });
 
@@ -1326,8 +1230,7 @@ describe('Notifications Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: {},
-                query: { type: 'INVALID_TYPE' },
-            });
+                query: { type: 'INVALID_TYPE' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1342,8 +1245,7 @@ describe('Notifications Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1369,8 +1271,7 @@ describe('Notifications Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.data.count).toBe(7);
             expect(mockPrisma.notification.count).toHaveBeenCalledWith({
-                where: { userId: user.id, isRead: false },
-            });
+                where: { userId: user.id, isRead: false }});
         });
 
         it('returns 500 on error', async () => {
@@ -1395,15 +1296,13 @@ describe('Notifications Routes', () => {
             mockPrisma.notification.findFirst.mockResolvedValue({
                 id: 'n1',
                 userId: user.id,
-                isRead: false,
-            });
+                isRead: false});
             mockPrisma.notification.update.mockResolvedValue({});
 
             const req = createMockReq({
                 user,
                 params: { id: 'n1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1412,8 +1311,7 @@ describe('Notifications Routes', () => {
             expect(res.body.message).toBe('Notification marked as read');
             expect(mockPrisma.notification.update).toHaveBeenCalledWith({
                 where: { id: 'n1' },
-                data: { isRead: true },
-            });
+                data: { isRead: true }});
         });
 
         it('returns 404 when notification does not exist', async () => {
@@ -1422,8 +1320,7 @@ describe('Notifications Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1439,8 +1336,7 @@ describe('Notifications Routes', () => {
             const req = createMockReq({
                 user: createMockUser({ id: 'different-user' }),
                 params: { id: 'n1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1456,8 +1352,7 @@ describe('Notifications Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'n1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1484,8 +1379,7 @@ describe('Notifications Routes', () => {
             expect(res.body.message).toBe('All notifications marked as read');
             expect(mockPrisma.notification.updateMany).toHaveBeenCalledWith({
                 where: { userId: user.id, isRead: false },
-                data: { isRead: true },
-            });
+                data: { isRead: true }});
         });
 
         it('succeeds even when there are zero unread notifications', async () => {
@@ -1520,15 +1414,13 @@ describe('Notifications Routes', () => {
             const user = createMockUser();
             mockPrisma.notification.findFirst.mockResolvedValue({
                 id: 'n1',
-                userId: user.id,
-            });
+                userId: user.id});
             mockPrisma.notification.delete.mockResolvedValue({});
 
             const req = createMockReq({
                 user,
                 params: { id: 'n1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1536,8 +1428,7 @@ describe('Notifications Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.message).toBe('Notification deleted');
             expect(mockPrisma.notification.delete).toHaveBeenCalledWith({
-                where: { id: 'n1' },
-            });
+                where: { id: 'n1' }});
         });
 
         it('returns 404 when notification does not exist', async () => {
@@ -1546,8 +1437,7 @@ describe('Notifications Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1562,8 +1452,7 @@ describe('Notifications Routes', () => {
             const req = createMockReq({
                 user: createMockUser({ id: 'other-user' }),
                 params: { id: 'n1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1579,8 +1468,7 @@ describe('Notifications Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'n1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);

@@ -19,16 +19,14 @@ function setAuthCookies(res: Response, accessToken: string, refreshToken: string
         sameSite: 'strict',
         domain: config.cookieDomain || undefined,
         maxAge: 15 * 60 * 1000,
-        path: '/',
-    });
+        path: '/'});
     res.cookie('refresh_token', refreshToken, {
         httpOnly: true,
         secure: config.cookieSecure,
         sameSite: 'strict',
         domain: config.cookieDomain || undefined,
         maxAge: 7 * 24 * 60 * 60 * 1000,
-        path: '/api/auth',
-    });
+        path: '/api/auth'});
 }
 
 /**
@@ -46,8 +44,7 @@ async function seedCompanyDefaults(companyId: string) {
     for (const ft of defaultFacilityTypes) {
         try {
             await prisma.facilityType.create({
-                data: { ...ft, companyId },
-            });
+                data: { ...ft, companyId }});
         } catch (e) {
             // Skip if already exists
         }
@@ -68,8 +65,7 @@ async function seedCompanyDefaults(companyId: string) {
             canManagePersonnel: true,
             maxManageableLevel: 3,
             canAssignPermissions: true,
-            canCreateRanks: false,
-        },
+            canCreateRanks: false},
         {
             name: 'Senior Technician',
             level: 2,
@@ -79,8 +75,7 @@ async function seedCompanyDefaults(companyId: string) {
                 'MAINTENANCE_VIEW', 'MAINTENANCE_CREATE',
                 'WORK_ORDER_VIEW', 'WORK_ORDER_CREATE',
                 'INVENTORY_VIEW',
-            ],
-        },
+            ]},
         {
             name: 'Technician',
             level: 3,
@@ -90,14 +85,12 @@ async function seedCompanyDefaults(companyId: string) {
                 'MAINTENANCE_VIEW', 'MAINTENANCE_CREATE',
                 'WORK_ORDER_VIEW',
                 'INVENTORY_VIEW',
-            ],
-        },
+            ]},
     ];
     for (const rank of defaultRanks) {
         try {
             await prisma.rank.create({
-                data: { ...rank, companyId },
-            });
+                data: { ...rank, companyId }});
         } catch (e) {
             // Skip if already exists
         }
@@ -112,8 +105,7 @@ async function seedCompanyDefaults(companyId: string) {
     for (const mt of defaultMaintenanceTypes) {
         try {
             await prisma.maintenanceType.create({
-                data: { ...mt, companyId },
-            });
+                data: { ...mt, companyId }});
         } catch (e) {
             // Skip if already exists
         }
@@ -132,8 +124,7 @@ router.get('/check-subdomain/:subdomain', async (req: Request, res: Response) =>
         if (!/^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/.test(slug)) {
             res.status(400).json({
                 success: false,
-                error: 'Subdomain must be 3-32 characters, containing only lowercase letters, digits, and hyphens.',
-            });
+                error: 'Subdomain must be 3-32 characters, containing only lowercase letters, digits, and hyphens.'});
             return;
         }
 
@@ -148,8 +139,7 @@ router.get('/check-subdomain/:subdomain', async (req: Request, res: Response) =>
         const existing = await prisma.company.findUnique({ where: { subdomain: slug } });
         res.json({
             success: true,
-            data: { available: !existing },
-        });
+            data: { available: !existing }});
     } catch (error) {
         logger.error('Subdomain check error', { error });
         res.status(500).json({ success: false, error: 'Subdomain check failed.' });
@@ -169,13 +159,11 @@ router.post('/', async (req: Request, res: Response) => {
     // ============================================
     logger.info('[Register] Blocked self-serve registration attempt', {
         ipAddress: req.ip || req.socket.remoteAddress || 'unknown',
-        userAgent: req.headers['user-agent'],
-    });
+        userAgent: req.headers['user-agent']});
     res.status(403).json({
         success: false,
         error: 'Registration is currently invite-only. Please contact sales@neryth.com for access.',
-        code: 'REGISTRATION_DISABLED',
-    });
+        code: 'REGISTRATION_DISABLED'});
     return;
 
     try {
@@ -188,13 +176,11 @@ router.post('/', async (req: Request, res: Response) => {
             logger.warn('[Register] Turnstile verification failed', {
                 email,
                 ipAddress,
-                reason: turnstileResult.reason,
-            });
+                reason: turnstileResult.reason});
             res.status(400).json({
                 success: false,
                 error: 'Bot doğrulaması başarısız. Lütfen sayfayı yenileyin ve tekrar deneyin.',
-                code: 'TURNSTILE_FAILED',
-            });
+                code: 'TURNSTILE_FAILED'});
             return;
         }
 
@@ -261,11 +247,9 @@ router.post('/', async (req: Request, res: Response) => {
                         fleet: true,
                         advancedReports: true,
                         apiAccess: false,
-                        customDomain: false,
-                    }),
+                        customDomain: false}),
                     terminology: JSON.stringify({}), // V6: terminology is now per-facility sector
-                },
-            });
+                }});
 
             // Create admin user
             const user = await tx.user.create({
@@ -275,14 +259,10 @@ router.post('/', async (req: Request, res: Response) => {
                     name: fullName.trim(),
                     role: UserRole.ADMIN,
                     companyId: company.id,
-                    onboardingCompleted: false,
-                },
+                    onboardingCompleted: false},
                 include: {
                     company: {
-                        select: { id: true, name: true, isActive: true, terminology: true },
-                    },
-                },
-            });
+                        select: { id: true, name: true, isActive: true, terminology: true }}}});
 
             return { company, user };
         });
@@ -309,8 +289,7 @@ router.post('/', async (req: Request, res: Response) => {
         logger.info('New company registered', {
             companyId: result.company.id,
             subdomain: slug,
-            email: normalizedEmail,
-        });
+            email: normalizedEmail});
 
         res.status(201).json({
             success: true,
@@ -325,18 +304,14 @@ router.post('/', async (req: Request, res: Response) => {
                     companyId: result.company.id,
                     companyName: result.company.name,
                     onboardingCompleted: result.user.onboardingCompleted,
-                    terminology: result.user.company.terminology,
-                },
+                    terminology: result.user.company.terminology},
                 company: {
                     id: result.company.id,
                     name: result.company.name,
                     subdomain: result.company.subdomain,
                     plan: result.company.plan,
                     status: result.company.status,
-                    trialEndsAt: result.company.trialEndsAt,
-                },
-            },
-        });
+                    trialEndsAt: result.company.trialEndsAt}}});
     } catch (error) {
         logger.error('Registration error', { error });
         res.status(500).json({ success: false, error: 'Registration failed. Please try again.' });

@@ -172,8 +172,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 
         const record = await db.maintenanceRecord.findFirst({
             where: {
-                id: req.params.id,
-            },
+                id: req.params.id},
             include: {
                 part: {
                     include: {

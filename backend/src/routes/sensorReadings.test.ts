@@ -10,14 +10,11 @@ const { mockPrisma, mockSensorService, mockLogger, mockAuthenticate, mockRequire
             sensorReading: {
                 findMany: vi.fn().mockResolvedValue([]),
                 count: vi.fn().mockResolvedValue(0),
-                create: vi.fn().mockResolvedValue({}),
-            },
+                create: vi.fn().mockResolvedValue({})},
             sensorThreshold: {
                 findFirst: vi.fn().mockResolvedValue(null),
                 create: vi.fn().mockResolvedValue({}),
-                update: vi.fn().mockResolvedValue({}),
-            },
-        };
+                update: vi.fn().mockResolvedValue({})}};
 
         const mockSensorService = {
             createSensorReading: vi.fn(),
@@ -25,15 +22,13 @@ const { mockPrisma, mockSensorService, mockLogger, mockAuthenticate, mockRequire
             getSensorStats: vi.fn(),
             setThreshold: vi.fn(),
             getThresholds: vi.fn(),
-            importSensorReadings: vi.fn(),
-        };
+            importSensorReadings: vi.fn()};
 
         const mockLogger = {
             info: vi.fn(),
             warn: vi.fn(),
             error: vi.fn(),
-            debug: vi.fn(),
-        };
+            debug: vi.fn()};
 
         const mockAuthenticate = vi.fn((req: any, res: any, next: any) => {
             req.user = { id: 'user-1', companyId: 'company-1', role: 'TECHNICIAN' };
@@ -47,8 +42,7 @@ const { mockPrisma, mockSensorService, mockLogger, mockAuthenticate, mockRequire
             mockSensorService,
             mockLogger,
             mockAuthenticate,
-            mockRequireRole,
-        };
+            mockRequireRole};
     }
 );
 
@@ -56,26 +50,21 @@ const { mockPrisma, mockSensorService, mockLogger, mockAuthenticate, mockRequire
 // Module mocks
 // ============================================
 vi.mock('../config/database', () => ({
-    prisma: mockPrisma,
-}));
+    prisma: mockPrisma}));
 
 vi.mock('../config/tenantPrisma', () => ({
-    getTenantPrisma: vi.fn(() => mockPrisma),
-}));
+    getTenantPrisma: vi.fn(() => mockPrisma)}));
 
 vi.mock('../services/sensorService', () => mockSensorService);
 
 vi.mock('../config/logger', () => ({
-    default: mockLogger,
-}));
+    default: mockLogger}));
 
 vi.mock('../middleware', () => ({
-    authenticate: mockAuthenticate,
-}));
+    authenticate: mockAuthenticate}));
 
 vi.mock('../middleware/requireRole', () => ({
-    requireRole: mockRequireRole,
-}));
+    requireRole: mockRequireRole}));
 
 // ============================================
 // Import router after mocks
@@ -92,8 +81,7 @@ function createMockReq(overrides: Record<string, any> = {}): any {
         query: {},
         params: {},
         body: {},
-        ...overrides,
-    };
+        ...overrides};
 }
 
 function createMockRes(): any {
@@ -107,8 +95,7 @@ function createMockRes(): any {
         json(data: any) {
             this.body = data;
             return this;
-        },
-    };
+        }};
     return res;
 }
 
@@ -149,8 +136,7 @@ describe('Sensor Readings Routes', () => {
                     sensorType: 'TEMPERATURE',
                     value: 85.5,
                     unit: '°C',
-                    recordedAt: new Date(),
-                },
+                    recordedAt: new Date()},
             ];
 
             mockPrisma.sensorReading.findMany.mockResolvedValue(readings);
@@ -180,8 +166,7 @@ describe('Sensor Readings Routes', () => {
 
             expect(mockPrisma.sensorReading.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: expect.objectContaining({ partId: 'part-1', companyId: 'company-1' }),
-                })
+                    where: expect.objectContaining({ partId: 'part-1', companyId: 'company-1' })})
             );
         });
 
@@ -196,8 +181,7 @@ describe('Sensor Readings Routes', () => {
 
             expect(mockPrisma.sensorReading.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: expect.objectContaining({ sensorType: 'TEMPERATURE' }),
-                })
+                    where: expect.objectContaining({ sensorType: 'TEMPERATURE' })})
             );
         });
 
@@ -208,9 +192,7 @@ describe('Sensor Readings Routes', () => {
             const req = createMockReq({
                 query: {
                     startDate: '2024-01-01T00:00:00Z',
-                    endDate: '2024-01-31T23:59:59Z',
-                },
-            });
+                    endDate: '2024-01-31T23:59:59Z'}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -218,9 +200,7 @@ describe('Sensor Readings Routes', () => {
             expect(mockPrisma.sensorReading.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        recordedAt: expect.any(Object),
-                    }),
-                })
+                        recordedAt: expect.any(Object)})})
             );
         });
 
@@ -250,23 +230,19 @@ describe('Sensor Readings Routes', () => {
                 sensorType: 'TEMPERATURE',
                 value: 85.5,
                 unit: '°C',
-                recordedAt: new Date(),
-            };
+                recordedAt: new Date()};
 
             mockSensorService.createSensorReading.mockResolvedValue({
                 reading,
                 alerts: [],
-                anomalyResult: { isAnomaly: false },
-            });
+                anomalyResult: { isAnomaly: false }});
 
             const req = createMockReq({
                 body: {
                     partId: 'part-1',
                     sensorType: 'TEMPERATURE',
                     value: 85.5,
-                    unit: '°C',
-                },
-            });
+                    unit: '°C'}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -287,23 +263,19 @@ describe('Sensor Readings Routes', () => {
                 partId: 'part-1',
                 sensorType: 'TEMPERATURE',
                 value: 150.0,
-                unit: '°C',
-            };
+                unit: '°C'};
 
             mockSensorService.createSensorReading.mockResolvedValue({
                 reading,
                 alerts: [{ severity: 'CRITICAL', message: 'High temperature detected' }],
-                anomalyResult: { isAnomaly: true, score: 0.9 },
-            });
+                anomalyResult: { isAnomaly: true, score: 0.9 }});
 
             const req = createMockReq({
                 body: {
                     partId: 'part-1',
                     sensorType: 'TEMPERATURE',
                     value: 150.0,
-                    unit: '°C',
-                },
-            });
+                    unit: '°C'}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -321,9 +293,7 @@ describe('Sensor Readings Routes', () => {
                     partId: 'part-1',
                     sensorType: 'TEMPERATURE',
                     value: 85.5,
-                    unit: '°C',
-                },
-            });
+                    unit: '°C'}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -362,8 +332,7 @@ describe('Sensor Readings Routes', () => {
 
             const req = createMockReq({
                 params: { partId: 'part-1' },
-                query: { sensorType: 'VIBRATION' },
-            });
+                query: { sensorType: 'VIBRATION' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -391,15 +360,13 @@ describe('Sensor Readings Routes', () => {
                 avg: 85.5,
                 min: 75.0,
                 max: 95.0,
-                stdDev: 5.2,
-            };
+                stdDev: 5.2};
 
             mockSensorService.getSensorStats.mockResolvedValue(stats);
 
             const req = createMockReq({
                 params: { partId: 'part-1' },
-                query: { sensorType: 'TEMPERATURE', period: '24h' },
-            });
+                query: { sensorType: 'TEMPERATURE', period: '24h' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -424,8 +391,7 @@ describe('Sensor Readings Routes', () => {
                 minValue: 20,
                 maxValue: 100,
                 warningThreshold: 90,
-                criticalThreshold: 95,
-            };
+                criticalThreshold: 95};
 
             mockSensorService.setThreshold.mockResolvedValue(threshold);
 
@@ -436,9 +402,7 @@ describe('Sensor Readings Routes', () => {
                     minValue: 20,
                     maxValue: 100,
                     warningThreshold: 90,
-                    criticalThreshold: 95,
-                },
-            });
+                    criticalThreshold: 95}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -459,13 +423,11 @@ describe('Sensor Readings Routes', () => {
             mockPrisma.sensorThreshold.update.mockResolvedValue({
                 id: 'threshold-1',
                 warningThreshold: 85,
-                criticalThreshold: 90,
-            });
+                criticalThreshold: 90});
 
             const req = createMockReq({
                 params: { id: 'threshold-1' },
-                body: { warningThreshold: 85, criticalThreshold: 90 },
-            });
+                body: { warningThreshold: 85, criticalThreshold: 90 }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -476,9 +438,7 @@ describe('Sensor Readings Routes', () => {
                     where: { id: 'threshold-1' },
                     data: expect.objectContaining({
                         warningThreshold: 85,
-                        criticalThreshold: 90,
-                    }),
-                })
+                        criticalThreshold: 90})})
             );
         });
 
@@ -487,8 +447,7 @@ describe('Sensor Readings Routes', () => {
 
             const req = createMockReq({
                 params: { id: 'non-existent' },
-                body: { warningThreshold: 85 },
-            });
+                body: { warningThreshold: 85 }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -533,8 +492,7 @@ describe('Sensor Readings Routes', () => {
                 successCount: 50,
                 errorCount: 0,
                 alertsGenerated: 2,
-                errors: [],
-            };
+                errors: []};
 
             mockSensorService.importSensorReadings.mockResolvedValue(result);
 
@@ -544,10 +502,7 @@ describe('Sensor Readings Routes', () => {
                         partId: 'part-1',
                         sensorType: 'TEMPERATURE',
                         value: 80 + i,
-                        unit: '°C',
-                    })),
-                },
-            });
+                        unit: '°C'}))}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -562,8 +517,7 @@ describe('Sensor Readings Routes', () => {
                 successCount: 45,
                 errorCount: 5,
                 alertsGenerated: 1,
-                errors: ['Error 1', 'Error 2', 'Error 3', 'Error 4', 'Error 5'],
-            };
+                errors: ['Error 1', 'Error 2', 'Error 3', 'Error 4', 'Error 5']};
 
             mockSensorService.importSensorReadings.mockResolvedValue(result);
 
@@ -573,10 +527,7 @@ describe('Sensor Readings Routes', () => {
                         partId: 'part-1',
                         sensorType: 'TEMPERATURE',
                         value: 80 + i,
-                        unit: '°C',
-                    })),
-                },
-            });
+                        unit: '°C'}))}});
             const res = createMockRes();
 
             await handler(req, res);

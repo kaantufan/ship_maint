@@ -11,7 +11,6 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, authorize } from '../middleware/auth';
-import { UserRole } from '@prisma/client';
 import { generateWorkOrderNumber } from '../services/workOrderService';
 import { prisma } from '../config/database';
 import logger from '../config/logger';
@@ -28,7 +27,7 @@ const router = Router();
 router.post(
     '/facilities/:facilityId/integrations',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
@@ -43,8 +42,7 @@ router.post(
             // Verify facility belongs to this company
             const facility = await db.facility.findFirst({
                 where: { id: facilityId },
-                select: { id: true },
-            });
+                select: { id: true }});
             if (!facility) {
                 res.status(404).json({ success: false, error: 'Facility not found' });
                 return;
@@ -52,13 +50,11 @@ router.post(
 
             // Check for duplicate system name within facility
             const existing = await db.externalIntegration.findFirst({
-                where: { facilityId, systemName: systemName.trim() },
-            });
+                where: { facilityId, systemName: systemName.trim() }});
             if (existing) {
                 res.status(409).json({
                     success: false,
-                    error: 'An integration with this system name already exists for this facility',
-                });
+                    error: 'An integration with this system name already exists for this facility'});
                 return;
             }
 
@@ -70,23 +66,19 @@ router.post(
                     systemName: systemName.trim(),
                     secretHash: secret, // Stored as plaintext for HMAC verification
                     facilityId,
-                    companyId: req.user!.companyId,
-                },
+                    companyId: req.user!.companyId},
                 select: {
                     id: true,
                     systemName: true,
                     enabled: true,
                     facilityId: true,
-                    createdAt: true,
-                },
-            });
+                    createdAt: true}});
 
             logger.info('External integration created', {
                 integrationId: integration.id,
                 systemName: integration.systemName,
                 facilityId,
-                companyId: req.user!.companyId,
-            });
+                companyId: req.user!.companyId});
 
             res.status(201).json({
                 success: true,
@@ -94,8 +86,7 @@ router.post(
                     ...integration,
                     secret, // Return secret ONCE — user must save it
                 },
-                warning: 'The webhook secret will not be shown again. Store it in a safe place.',
-            });
+                warning: 'The webhook secret will not be shown again. Store it in a safe place.'});
         } catch (error) {
             logger.error('Failed to create external integration', { error });
             res.status(500).json({ success: false, error: 'Failed to create integration' });
@@ -117,8 +108,7 @@ router.get(
             // Verify facility belongs to this company
             const facility = await db.facility.findFirst({
                 where: { id: facilityId },
-                select: { id: true },
-            });
+                select: { id: true }});
             if (!facility) {
                 res.status(404).json({ success: false, error: 'Facility not found' });
                 return;
@@ -132,10 +122,8 @@ router.get(
                     enabled: true,
                     facilityId: true,
                     createdAt: true,
-                    updatedAt: true,
-                },
-                orderBy: { createdAt: 'desc' },
-            });
+                    updatedAt: true},
+                orderBy: { createdAt: 'desc' }});
 
             res.json({ success: true, data: integrations });
         } catch (error) {
@@ -151,7 +139,7 @@ router.get(
 router.put(
     '/:id',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
@@ -160,8 +148,7 @@ router.put(
 
             // Verify integration belongs to this company
             const existing = await db.externalIntegration.findFirst({
-                where: { id },
-            });
+                where: { id }});
             if (!existing) {
                 res.status(404).json({ success: false, error: 'Integration not found' });
                 return;
@@ -188,15 +175,12 @@ router.put(
                     systemName: true,
                     enabled: true,
                     facilityId: true,
-                    updatedAt: true,
-                },
-            });
+                    updatedAt: true}});
 
             logger.info('External integration updated', {
                 integrationId: id,
                 companyId: req.user!.companyId,
-                changes: Object.keys(updateData),
-            });
+                changes: Object.keys(updateData)});
 
             res.json({ success: true, data: updated });
         } catch (error) {
@@ -212,7 +196,7 @@ router.put(
 router.delete(
     '/:id',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
@@ -220,8 +204,7 @@ router.delete(
 
             // Verify integration belongs to this company
             const existing = await db.externalIntegration.findFirst({
-                where: { id },
-            });
+                where: { id }});
             if (!existing) {
                 res.status(404).json({ success: false, error: 'Integration not found' });
                 return;
@@ -231,8 +214,7 @@ router.delete(
 
             logger.info('External integration deleted', {
                 integrationId: id,
-                companyId: req.user!.companyId,
-            });
+                companyId: req.user!.companyId});
 
             res.json({ success: true, message: 'Integration deleted' });
         } catch (error) {
@@ -266,8 +248,7 @@ router.post('/webhook/receive', async (req: Request, res: Response) => {
         if (!facilityId || !externalSystemId || !action) {
             res.status(400).json({
                 success: false,
-                error: 'facilityId, externalSystemId, and action are required',
-            });
+                error: 'facilityId, externalSystemId, and action are required'});
             return;
         }
 
@@ -276,15 +257,12 @@ router.post('/webhook/receive', async (req: Request, res: Response) => {
             where: {
                 facilityId,
                 systemName: externalSystemId,
-                enabled: true,
-            },
+                enabled: true},
             select: {
                 id: true,
                 secretHash: true,
                 companyId: true,
-                facilityId: true,
-            },
-        });
+                facilityId: true}});
 
         if (!integration) {
             res.status(404).json({ success: false, error: 'Integration not found or disabled' });
@@ -305,8 +283,7 @@ router.post('/webhook/receive', async (req: Request, res: Response) => {
         if (!isValid) {
             logger.warn('Invalid webhook signature', {
                 integrationId: integration.id,
-                facilityId,
-            });
+                facilityId});
             res.status(401).json({ success: false, error: 'Invalid signature' });
             return;
         }
@@ -320,16 +297,14 @@ router.post('/webhook/receive', async (req: Request, res: Response) => {
                 if (!data || !data.title) {
                     res.status(400).json({
                         success: false,
-                        error: 'data.title is required for CREATE_WORK_ORDER',
-                    });
+                        error: 'data.title is required for CREATE_WORK_ORDER'});
                     return;
                 }
 
                 // Verify facility exists in company
                 const facility = await db.facility.findFirst({
                     where: { id: facilityId },
-                    select: { id: true },
-                });
+                    select: { id: true }});
                 if (!facility) {
                     res.status(404).json({ success: false, error: 'Facility not found' });
                     return;
@@ -339,13 +314,11 @@ router.post('/webhook/receive', async (req: Request, res: Response) => {
                 const systemUser = await db.user.findFirst({
                     where: { role: 'ADMIN' },
                     select: { id: true },
-                    orderBy: { createdAt: 'asc' },
-                });
+                    orderBy: { createdAt: 'asc' }});
                 if (!systemUser) {
                     res.status(500).json({
                         success: false,
-                        error: 'No admin user found to attribute work order creation',
-                    });
+                        error: 'No admin user found to attribute work order creation'});
                     return;
                 }
 
@@ -363,13 +336,10 @@ router.post('/webhook/receive', async (req: Request, res: Response) => {
                         status: 'OPEN',
                         facilityId,
                         createdById: systemUser.id,
-                        companyId,
-                    },
+                        companyId},
                     select: {
                         id: true,
-                        workOrderNumber: true,
-                    },
-                });
+                        workOrderNumber: true}});
 
                 // Create external mapping
                 await db.externalWorkOrderMapping.create({
@@ -379,24 +349,19 @@ router.post('/webhook/receive', async (req: Request, res: Response) => {
                         externalWOId: data.externalWOId || `EXT-${Date.now()}`,
                         integrationId: integration.id,
                         facilityId,
-                        companyId,
-                    },
-                });
+                        companyId}});
 
                 logger.info('Work order created via external webhook', {
                     workOrderId: workOrder.id,
                     workOrderNumber: workOrder.workOrderNumber,
                     integrationId: integration.id,
-                    externalSystemId,
-                });
+                    externalSystemId});
 
                 res.status(201).json({
                     success: true,
                     data: {
                         workOrderId: workOrder.id,
-                        workOrderNumber: workOrder.workOrderNumber,
-                    },
-                });
+                        workOrderNumber: workOrder.workOrderNumber}});
                 return;
             }
 
@@ -404,8 +369,7 @@ router.post('/webhook/receive', async (req: Request, res: Response) => {
                 res.status(400).json({
                     success: false,
                     error: `Unknown action: ${action}`,
-                    supportedActions: ['CREATE_WORK_ORDER'],
-                });
+                    supportedActions: ['CREATE_WORK_ORDER']});
                 return;
         }
     } catch (error) {

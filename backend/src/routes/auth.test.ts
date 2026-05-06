@@ -14,34 +14,26 @@ const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailS
             create: vi.fn().mockResolvedValue({}),
             update: vi.fn().mockResolvedValue({}),
             updateMany: vi.fn().mockResolvedValue({ count: 0 }),
-            count: vi.fn().mockResolvedValue(0),
-        },
+            count: vi.fn().mockResolvedValue(0)},
         company: {
             findUnique: vi.fn().mockResolvedValue(null),
-            update: vi.fn().mockResolvedValue({}),
-        },
+            update: vi.fn().mockResolvedValue({})},
         adminUser: {
             findUnique: vi.fn().mockResolvedValue(null),
-            update: vi.fn().mockResolvedValue({}),
-        },
+            update: vi.fn().mockResolvedValue({})},
         adminAuditLog: {
-            create: vi.fn().mockResolvedValue({}),
-        },
+            create: vi.fn().mockResolvedValue({})},
         refreshToken: {
             findUnique: vi.fn().mockResolvedValue(null),
-            updateMany: vi.fn().mockResolvedValue({ count: 0 }),
-        },
+            updateMany: vi.fn().mockResolvedValue({ count: 0 })},
         deviceSession: {
             findMany: vi.fn().mockResolvedValue([]),
             create: vi.fn().mockResolvedValue({}),
             update: vi.fn().mockResolvedValue({}),
-            updateMany: vi.fn().mockResolvedValue({ count: 0 }),
-        },
+            updateMany: vi.fn().mockResolvedValue({ count: 0 })},
         maintenanceRecord: {
             findMany: vi.fn().mockResolvedValue([]),
-            count: vi.fn().mockResolvedValue(0),
-        },
-    };
+            count: vi.fn().mockResolvedValue(0)}};
 
     const mockAuthService = {
         checkAccountLock: vi.fn().mockResolvedValue({ locked: false }),
@@ -49,37 +41,31 @@ const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailS
         generateTokenPair: vi.fn().mockResolvedValue({ accessToken: 'mock-access-token', refreshToken: 'mock-refresh-token' }),
         refreshTokens: vi.fn().mockResolvedValue(null),
         revokeToken: vi.fn().mockResolvedValue(true),
-        revokeAllUserTokens: vi.fn().mockResolvedValue(undefined),
-    };
+        revokeAllUserTokens: vi.fn().mockResolvedValue(undefined)};
 
     const mockBcrypt = {
         compare: vi.fn().mockResolvedValue(false),
-        hash: vi.fn().mockResolvedValue('hashed-password'),
-    };
+        hash: vi.fn().mockResolvedValue('hashed-password')};
 
     const mockJwt = {
         sign: vi.fn().mockReturnValue('mock-admin-jwt-token'),
-        verify: vi.fn(),
-    };
+        verify: vi.fn()};
 
     const mockLogger = {
         info: vi.fn(),
         warn: vi.fn(),
         error: vi.fn(),
-        debug: vi.fn(),
-    };
+        debug: vi.fn()};
 
     const mockEmailService = {
         sendNewDeviceAlert: vi.fn().mockResolvedValue(true),
         sendVerificationEmail: vi.fn().mockResolvedValue(true),
         sendPasswordEmail: vi.fn().mockResolvedValue(true),
         sendPasswordResetEmail: vi.fn().mockResolvedValue(true),
-        sendWelcomeEmailWithDetails: vi.fn().mockResolvedValue(true),
-    };
+        sendWelcomeEmailWithDetails: vi.fn().mockResolvedValue(true)};
 
     const mockPasswordUtil = {
-        generateSecurePassword: vi.fn().mockReturnValue('SecureP@ss123'),
-    };
+        generateSecurePassword: vi.fn().mockReturnValue('SecureP@ss123')};
 
     return { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailService, mockPasswordUtil };
 });
@@ -88,55 +74,44 @@ const { mockPrisma, mockAuthService, mockBcrypt, mockJwt, mockLogger, mockEmailS
 // Module mocks
 // ============================================
 vi.mock('../config/database', () => ({
-    prisma: mockPrisma,
-}));
+    prisma: mockPrisma}));
 
 vi.mock('../config', () => ({
     config: {
         jwtSecret: 'test-secret-key-at-least-16-chars',
         nodeEnv: 'development',
         cookieSecure: false,
-        cookieDomain: '',
-    },
-}));
+        cookieDomain: ''}}));
 
 vi.mock('../config/logger', () => ({
-    default: mockLogger,
-}));
+    default: mockLogger}));
 
 vi.mock('bcryptjs', () => ({
-    default: mockBcrypt,
-}));
+    default: mockBcrypt}));
 
 vi.mock('jsonwebtoken', () => ({
-    default: mockJwt,
-}));
+    default: mockJwt}));
 
 vi.mock('../services/authService', () => ({
-    authService: mockAuthService,
-}));
+    authService: mockAuthService}));
 
 vi.mock('../services/emailService', () => ({
     sendNewDeviceAlert: mockEmailService.sendNewDeviceAlert,
     sendVerificationEmail: mockEmailService.sendVerificationEmail,
     sendPasswordEmail: mockEmailService.sendPasswordEmail,
     sendPasswordResetEmail: mockEmailService.sendPasswordResetEmail,
-    sendWelcomeEmailWithDetails: mockEmailService.sendWelcomeEmailWithDetails,
-}));
+    sendWelcomeEmailWithDetails: mockEmailService.sendWelcomeEmailWithDetails}));
 
 vi.mock('../utils/password', () => ({
-    generateSecurePassword: mockPasswordUtil.generateSecurePassword,
-}));
+    generateSecurePassword: mockPasswordUtil.generateSecurePassword}));
 
 vi.mock('../utils/deviceParser', () => ({
     parseUserAgent: vi.fn().mockReturnValue({
         browser: 'Chrome 120',
         os: 'Windows',
         deviceType: 'desktop',
-        deviceName: 'Chrome 120 on Windows',
-    }),
-    isSameDevice: vi.fn().mockReturnValue(false),
-}));
+        deviceName: 'Chrome 120 on Windows'}),
+    isSameDevice: vi.fn().mockReturnValue(false)}));
 
 // Mock the middleware — authenticate just attaches req.user and calls next,
 // authorize just calls next if role matches
@@ -158,8 +133,7 @@ vi.mock('../middleware', () => ({
                 _res.status(403).json({ success: false, error: 'Insufficient permissions' });
             }
         };
-    }),
-}));
+    })}));
 
 // ============================================
 // Import the router under test
@@ -203,8 +177,7 @@ const MOCK_COMPANY = {
     subdomain: 'testcorp',
     status: 'active',
     plan: 'PROFESSIONAL',
-    trialEndsAt: null,
-};
+    trialEndsAt: null};
 
 function buildMockDbUser(overrides: Record<string, any> = {}) {
     return {
@@ -228,10 +201,8 @@ function buildMockDbUser(overrides: Record<string, any> = {}) {
             name: 'Test Corp',
             isActive: true,
             logoUrl: null,
-            terminology: {},
-        },
-        ...overrides,
-    };
+            terminology: {}},
+        ...overrides};
 }
 
 // ============================================
@@ -276,8 +247,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { password: 'password123' },
                 tenantId: 'company-1',
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -295,8 +265,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: '12' },
                 tenantId: 'company-1',
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -313,8 +282,7 @@ describe('Auth Routes', () => {
                 body: { identifier: 'test@example.com', password: 'password123' },
                 tenantId: 'company-1',
                 ip: '127.0.0.1',
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -343,8 +311,7 @@ describe('Auth Routes', () => {
                     method: 'POST',
                     body: { identifier: 'test@example.com', password: 'password123' },
                     // tenantId NOT set — exercises cross-tenant fallback path
-                    headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-                });
+                    headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
                 const res = buildRes();
 
                 await handler(req, res);
@@ -366,8 +333,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'nonexistent@example.com', password: 'password123' },
                 tenantId: 'company-1',
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -384,8 +350,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: 'password123' },
                 tenantId: 'company-1',
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -396,15 +361,13 @@ describe('Auth Routes', () => {
 
         it('should return 401 when company is inactive', async () => {
             mockPrisma.user.findUnique.mockResolvedValue(buildMockDbUser({
-                company: { id: 'company-1', name: 'Dead Corp', isActive: false, logoUrl: null, terminology: {} },
-            }));
+                company: { id: 'company-1', name: 'Dead Corp', isActive: false, logoUrl: null, terminology: {} }}));
 
             const req = createMockReq({
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: 'password123' },
                 tenantId: 'company-1',
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -421,8 +384,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: 'wrongpassword' },
                 tenantId: 'company-1',
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -446,8 +408,7 @@ describe('Auth Routes', () => {
                 body: { identifier: 'test@example.com', password: 'password123' },
                 tenantId: 'company-1',
                 ip: '127.0.0.1',
-                headers: { 'user-agent': 'Mozilla/5.0 Chrome/120', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'Mozilla/5.0 Chrome/120', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -477,8 +438,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'testuser', password: 'password123' },
                 tenantId: 'company-1',
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -488,8 +448,7 @@ describe('Auth Routes', () => {
             // Should have used the username compound lookup
             expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { username_companyId: { username: 'testuser', companyId: 'company-1' } },
-                })
+                    where: { username_companyId: { username: 'testuser', companyId: 'company-1' } }})
             );
         });
 
@@ -503,8 +462,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: 'password123' },
                 // No tenantId
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -514,9 +472,7 @@ describe('Auth Routes', () => {
                 expect.objectContaining({
                     where: expect.objectContaining({
                         email: 'test@example.com',
-                        deletedAt: null,
-                    }),
-                })
+                        deletedAt: null})})
             );
         });
 
@@ -539,8 +495,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: 'password123' },
                 tenantId: 'company-1',
-                headers: { 'user-agent': 'NewBrowser/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'NewBrowser/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -549,14 +504,12 @@ describe('Auth Routes', () => {
             // The oldest session (ds-3) should have been evicted
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { id: 'rt-old-3', revokedAt: null },
-                })
+                    where: { id: 'rt-old-3', revokedAt: null }})
             );
             expect(mockPrisma.deviceSession.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'ds-3' },
-                    data: { isActive: false },
-                })
+                    data: { isActive: false }})
             );
         });
 
@@ -572,8 +525,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: 'password123' },
                 tenantId: 'company-1',
-                headers: { 'user-agent': 'Mozilla/5.0 Chrome/120', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'Mozilla/5.0 Chrome/120', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -606,8 +558,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: 'password123' },
                 tenantId: 'company-1',
-                headers: { 'user-agent': 'Chrome/120', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'Chrome/120', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -617,8 +568,7 @@ describe('Auth Routes', () => {
             expect(mockPrisma.deviceSession.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'ds-1' },
-                    data: expect.objectContaining({ lastActiveAt: expect.any(Date) }),
-                })
+                    data: expect.objectContaining({ lastActiveAt: expect.any(Date) })})
             );
             // No new device alert
             expect(mockEmailService.sendNewDeviceAlert).not.toHaveBeenCalled();
@@ -634,8 +584,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: 'password123' },
                 tenantId: 'company-1',
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -655,8 +604,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'POST',
                 body: {},
-                cookies: {},
-            });
+                cookies: {}});
             const res = buildRes();
 
             await handler(req, res);
@@ -668,14 +616,12 @@ describe('Auth Routes', () => {
         it('should refresh tokens from cookie', async () => {
             mockAuthService.refreshTokens.mockResolvedValue({
                 accessToken: 'new-access-token',
-                refreshToken: 'new-refresh-token',
-            });
+                refreshToken: 'new-refresh-token'});
 
             const req = createMockReq({
                 method: 'POST',
                 body: {},
-                cookies: { refresh_token: 'valid-refresh-token' },
-            });
+                cookies: { refresh_token: 'valid-refresh-token' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -691,14 +637,12 @@ describe('Auth Routes', () => {
         it('should refresh tokens from body when no cookie', async () => {
             mockAuthService.refreshTokens.mockResolvedValue({
                 accessToken: 'new-access-token',
-                refreshToken: 'new-refresh-token',
-            });
+                refreshToken: 'new-refresh-token'});
 
             const req = createMockReq({
                 method: 'POST',
                 body: { refreshToken: 'body-refresh-token' },
-                cookies: {},
-            });
+                cookies: {}});
             const res = buildRes();
 
             await handler(req, res);
@@ -713,8 +657,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'POST',
                 body: {},
-                cookies: { refresh_token: 'expired-refresh-token' },
-            });
+                cookies: { refresh_token: 'expired-refresh-token' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -731,8 +674,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'POST',
                 body: {},
-                cookies: { refresh_token: 'some-token' },
-            });
+                cookies: { refresh_token: 'some-token' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -752,8 +694,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'POST',
                 body: {},
-                cookies: { refresh_token: 'some-refresh-token' },
-            });
+                cookies: { refresh_token: 'some-refresh-token' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -769,8 +710,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'POST',
                 body: { refreshToken: 'body-token' },
-                cookies: {},
-            });
+                cookies: {}});
             const res = buildRes();
 
             await handler(req, res);
@@ -783,8 +723,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'POST',
                 body: {},
-                cookies: {},
-            });
+                cookies: {}});
             const res = buildRes();
 
             await handler(req, res);
@@ -800,8 +739,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'POST',
                 body: {},
-                cookies: { refresh_token: 'some-token' },
-            });
+                cookies: { refresh_token: 'some-token' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -821,8 +759,7 @@ describe('Auth Routes', () => {
         it('should revoke all tokens for authenticated user', async () => {
             const req = createMockReq({
                 method: 'POST',
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -839,8 +776,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -863,8 +799,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { email: 'not-an-email', password: 'password123' },
-            });
+                body: { email: 'not-an-email', password: 'password123' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -881,8 +816,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'POST',
                 body: { email: 'admin@test.com', password: 'password123' },
-                isAdminDomain: false,
-            });
+                isAdminDomain: false});
             const res = buildRes();
 
             await handler(req, res);
@@ -898,8 +832,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { email: 'admin@test.com', password: 'password123' },
-            });
+                body: { email: 'admin@test.com', password: 'password123' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -915,13 +848,11 @@ describe('Auth Routes', () => {
                 name: 'Admin',
                 role: 'SUPER_ADMIN',
                 passwordHash: 'hashed',
-                isActive: false,
-            });
+                isActive: false});
 
             const req = createMockReq({
                 method: 'POST',
-                body: { email: 'admin@test.com', password: 'password123' },
-            });
+                body: { email: 'admin@test.com', password: 'password123' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -937,14 +868,12 @@ describe('Auth Routes', () => {
                 name: 'Admin',
                 role: 'SUPER_ADMIN',
                 passwordHash: 'hashed',
-                isActive: true,
-            });
+                isActive: true});
             mockBcrypt.compare.mockResolvedValue(false);
 
             const req = createMockReq({
                 method: 'POST',
-                body: { email: 'admin@test.com', password: 'wrongpassword' },
-            });
+                body: { email: 'admin@test.com', password: 'wrongpassword' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -960,15 +889,13 @@ describe('Auth Routes', () => {
                 name: 'Super Admin',
                 role: 'SUPER_ADMIN',
                 passwordHash: 'hashed',
-                isActive: true,
-            });
+                isActive: true});
             mockBcrypt.compare.mockResolvedValue(true);
 
             const req = createMockReq({
                 method: 'POST',
                 body: { email: 'admin@test.com', password: 'password123' },
-                ip: '10.0.0.1',
-            });
+                ip: '10.0.0.1'});
             const res = buildRes();
 
             await handler(req, res);
@@ -982,24 +909,20 @@ describe('Auth Routes', () => {
             expect(mockPrisma.adminUser.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'admin-1' },
-                    data: { lastLoginAt: expect.any(Date) },
-                })
+                    data: { lastLoginAt: expect.any(Date) }})
             );
             // Audit log created
             expect(mockPrisma.adminAuditLog.create).toHaveBeenCalledWith(
                 expect.objectContaining({
                     data: expect.objectContaining({
                         adminUserId: 'admin-1',
-                        action: 'ADMIN_LOGIN',
-                    }),
-                })
+                        action: 'ADMIN_LOGIN'})})
             );
             // JWT signed with correct payload
             expect(mockJwt.sign).toHaveBeenCalledWith(
                 expect.objectContaining({
                     adminId: 'admin-1',
-                    type: 'admin',
-                }),
+                    type: 'admin'}),
                 'test-secret-key-at-least-16-chars',
                 { expiresIn: '12h' }
             );
@@ -1010,8 +933,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { email: 'admin@test.com', password: 'password123' },
-            });
+                body: { email: 'admin@test.com', password: 'password123' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -1043,13 +965,11 @@ describe('Auth Routes', () => {
                 name: 'Acme Corp',
                 logoUrl: 'https://acme.com/logo.png',
                 subdomain: 'acme',
-                terminology: { facility: 'Ship', facilities: 'Ships' },
-            });
+                terminology: { facility: 'Ship', facilities: 'Ships' }});
 
             const req = createMockReq({
                 method: 'GET',
-                tenantId: 'company-1',
-            });
+                tenantId: 'company-1'});
             const res = buildRes();
 
             await handler(req, res);
@@ -1061,8 +981,7 @@ describe('Auth Routes', () => {
             expect(mockPrisma.company.findUnique).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'company-1' },
-                    select: { name: true, logoUrl: true, subdomain: true, terminology: true },
-                })
+                    select: { name: true, logoUrl: true, subdomain: true, terminology: true }})
             );
         });
 
@@ -1071,8 +990,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'GET',
-                tenantId: 'company-1',
-            });
+                tenantId: 'company-1'});
             const res = buildRes();
 
             await handler(req, res);
@@ -1095,8 +1013,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'PUT',
                 body: { facility: 'Vessel', facilities: 'Vessels', system: 'Module', systems: 'Modules' },
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1112,10 +1029,7 @@ describe('Auth Routes', () => {
                             facility: 'Vessel',
                             facilities: 'Vessels',
                             system: 'Module',
-                            systems: 'Modules',
-                        }),
-                    },
-                })
+                            systems: 'Modules'})}})
             );
         });
 
@@ -1125,8 +1039,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'PUT',
                 body: { part: 'Component' },
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1135,9 +1048,7 @@ describe('Auth Routes', () => {
             expect(mockPrisma.company.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     data: {
-                        terminology: { part: 'Component' },
-                    },
-                })
+                        terminology: { part: 'Component' }}})
             );
         });
 
@@ -1147,8 +1058,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'PUT',
                 body: { facility: 'Ship' },
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1177,14 +1087,12 @@ describe('Auth Routes', () => {
                 companyId: 'company-1',
                 company: { name: 'Test Corp', terminology: {}, status: 'active', plan: 'PROFESSIONAL', trialEndsAt: null },
                 facilityAssignments: [],
-                partAssignments: [],
-            };
+                partAssignments: []};
             mockPrisma.user.findUnique.mockResolvedValue(userProfile);
 
             const req = createMockReq({
                 method: 'GET',
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1196,8 +1104,7 @@ describe('Auth Routes', () => {
             expect(res.body.data.company.name).toBe('Test Corp');
             expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { id: 'user-1' },
-                })
+                    where: { id: 'user-1' }})
             );
         });
 
@@ -1218,14 +1125,12 @@ describe('Auth Routes', () => {
                 ],
                 partAssignments: [
                     { part: { id: 'p-1', name: 'Engine' } },
-                ],
-            };
+                ]};
             mockPrisma.user.findUnique.mockResolvedValue(userProfile);
 
             const req = createMockReq({
                 method: 'GET',
-                user: createMockPersonnel(),
-            });
+                user: createMockPersonnel()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1240,8 +1145,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'GET',
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1265,8 +1169,7 @@ describe('Auth Routes', () => {
                     status: 'COMPLETED',
                     part: { system: { facility: { id: 'f-1', name: 'Ship A' } } },
                     maintenanceType: { id: 'mt-1', name: 'Routine', color: '#00FF00' },
-                    approvedBy: { id: 'u-admin', name: 'Admin' },
-                },
+                    approvedBy: { id: 'u-admin', name: 'Admin' }},
             ];
             mockPrisma.maintenanceRecord.findMany.mockResolvedValue(records);
             mockPrisma.maintenanceRecord.count.mockResolvedValue(1);
@@ -1274,8 +1177,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'GET',
                 query: { page: '1', limit: '10' },
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1296,8 +1198,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'GET',
                 query: { status: 'APPROVED' },
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1308,9 +1209,7 @@ describe('Auth Routes', () => {
                     where: expect.objectContaining({
                         status: 'APPROVED',
                         performedById: 'user-1',
-                        companyId: 'company-1',
-                    }),
-                })
+                        companyId: 'company-1'})})
             );
         });
 
@@ -1318,8 +1217,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'GET',
                 query: { status: 'INVALID_STATUS' },
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1335,8 +1233,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'GET',
                 query: { status: 'ALL' },
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1345,8 +1242,7 @@ describe('Auth Routes', () => {
             // 'status' should NOT be in the where clause
             expect(mockPrisma.maintenanceRecord.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: expect.not.objectContaining({ status: expect.anything() }),
-                })
+                    where: expect.not.objectContaining({ status: expect.anything() })})
             );
         });
 
@@ -1357,8 +1253,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'GET',
                 query: {},
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1374,8 +1269,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'GET',
                 query: {},
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1400,8 +1294,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'POST',
                 body: { currentPassword: '12', newPassword: 'ab' },
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1416,8 +1309,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'POST',
                 body: { currentPassword: 'oldpass123', newPassword: 'newpass123' },
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1433,8 +1325,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'POST',
                 body: { currentPassword: 'wrongpass123', newPassword: 'newpass123' },
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1451,8 +1342,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'POST',
                 body: { currentPassword: 'oldpass123', newPassword: 'newpass123' },
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1464,8 +1354,7 @@ describe('Auth Routes', () => {
             expect(mockPrisma.user.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'user-1' },
-                    data: { passwordHash: 'new-hashed-password' },
-                })
+                    data: { passwordHash: 'new-hashed-password' }})
             );
             expect(mockAuthService.revokeAllUserTokens).toHaveBeenCalledWith('user-1');
         });
@@ -1476,8 +1365,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'POST',
                 body: { currentPassword: 'oldpass123', newPassword: 'newpass123' },
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1501,8 +1389,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'a-token-that-is-long-enough-but-invalid' },
-            });
+                body: { token: 'a-token-that-is-long-enough-but-invalid' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -1516,8 +1403,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'a-very-long-invalid-verification-token-here' },
-            });
+                body: { token: 'a-very-long-invalid-verification-token-here' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -1538,16 +1424,14 @@ describe('Auth Routes', () => {
                 emailVerificationExpires: new Date(Date.now() + 3600000),
                 createdAt,
                 company: { name: 'Maritime Corp' },
-                invitedBy: { name: 'Admin User' },
-            };
+                invitedBy: { name: 'Admin User' }};
             mockPrisma.user.findFirst.mockResolvedValue(unverifiedUser);
             mockBcrypt.hash.mockResolvedValue('hashed-generated-password');
             mockPasswordUtil.generateSecurePassword.mockReturnValue('GenP@ss99');
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'valid-verification-token-1234567890' },
-            });
+                body: { token: 'valid-verification-token-1234567890' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -1565,9 +1449,7 @@ describe('Auth Routes', () => {
                         emailVerified: true,
                         emailVerificationToken: null,
                         emailVerificationExpires: null,
-                        passwordHash: 'hashed-generated-password',
-                    }),
-                })
+                        passwordHash: 'hashed-generated-password'})})
             );
             // Welcome email sent with full details
             expect(mockEmailService.sendWelcomeEmailWithDetails).toHaveBeenCalledWith(
@@ -1586,8 +1468,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'a-very-long-verification-token-1234' },
-            });
+                body: { token: 'a-very-long-verification-token-1234' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -1612,8 +1493,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { email: 'doesnotexist@example.com' },
-            });
+                body: { email: 'doesnotexist@example.com' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -1648,8 +1528,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { email: 'inactive@example.com' },
-            });
+                body: { email: 'inactive@example.com' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -1664,14 +1543,12 @@ describe('Auth Routes', () => {
                 id: 'user-1',
                 email: 'existing@example.com',
                 name: 'Existing User',
-                isActive: true,
-            };
+                isActive: true};
             mockPrisma.user.findFirst.mockResolvedValue(existingUser);
 
             const req = createMockReq({
                 method: 'POST',
-                body: { email: 'existing@example.com' },
-            });
+                body: { email: 'existing@example.com' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -1684,9 +1561,7 @@ describe('Auth Routes', () => {
                     where: { id: 'user-1' },
                     data: expect.objectContaining({
                         passwordResetToken: expect.any(String),
-                        passwordResetExpires: expect.any(Date),
-                    }),
-                })
+                        passwordResetExpires: expect.any(Date)})})
             );
             // Reset email sent
             expect(mockEmailService.sendPasswordResetEmail).toHaveBeenCalledWith(
@@ -1702,8 +1577,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'POST',
                 body: { email: 'user@tenant.com' },
-                tenantId: 'company-1',
-            });
+                tenantId: 'company-1'});
             const res = buildRes();
 
             await handler(req, res);
@@ -1711,8 +1585,7 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { email_companyId: { email: 'user@tenant.com', companyId: 'company-1' } },
-                })
+                    where: { email_companyId: { email: 'user@tenant.com', companyId: 'company-1' } }})
             );
         });
 
@@ -1721,8 +1594,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { email: 'test@example.com' },
-            });
+                body: { email: 'test@example.com' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -1746,8 +1618,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'long-enough-but-invalid-reset-token', newPassword: 'NewPassword123' },
-            });
+                body: { token: 'long-enough-but-invalid-reset-token', newPassword: 'NewPassword123' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -1761,8 +1632,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'invalid-but-long-enough-reset-token', newPassword: 'NewPassword123' },
-            });
+                body: { token: 'invalid-but-long-enough-reset-token', newPassword: 'NewPassword123' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -1777,15 +1647,13 @@ describe('Auth Routes', () => {
                 email: 'test@example.com',
                 name: 'Test User',
                 passwordResetToken: 'valid-reset-token-that-is-long-enough',
-                passwordResetExpires: new Date(Date.now() + 3600000),
-            };
+                passwordResetExpires: new Date(Date.now() + 3600000)};
             mockPrisma.user.findFirst.mockResolvedValue(userWithResetToken);
             mockBcrypt.hash.mockResolvedValue('new-hashed-password');
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'valid-reset-token-that-is-long-enough', newPassword: 'NewPassword123' },
-            });
+                body: { token: 'valid-reset-token-that-is-long-enough', newPassword: 'NewPassword123' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -1800,9 +1668,7 @@ describe('Auth Routes', () => {
                     data: expect.objectContaining({
                         passwordHash: 'new-hashed-password',
                         passwordResetToken: null,
-                        passwordResetExpires: null,
-                    }),
-                })
+                        passwordResetExpires: null})})
             );
             // All tokens revoked
             expect(mockAuthService.revokeAllUserTokens).toHaveBeenCalledWith('user-1');
@@ -1810,8 +1676,7 @@ describe('Auth Routes', () => {
             expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { userId: 'user-1', isActive: true },
-                    data: { isActive: false },
-                })
+                    data: { isActive: false }})
             );
         });
 
@@ -1820,8 +1685,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'some-long-enough-reset-token-value', newPassword: 'NewPassword123' },
-            });
+                body: { token: 'some-long-enough-reset-token-value', newPassword: 'NewPassword123' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -1847,8 +1711,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'myusername', password: 'password123' },
                 // No tenantId, dev mode
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await loginHandler(req, res);
@@ -1858,9 +1721,7 @@ describe('Auth Routes', () => {
                 expect.objectContaining({
                     where: expect.objectContaining({
                         username: 'myusername',
-                        deletedAt: null,
-                    }),
-                })
+                        deletedAt: null})})
             );
         });
 
@@ -1871,9 +1732,7 @@ describe('Auth Routes', () => {
                     name: 'Maritime Corp',
                     isActive: true,
                     logoUrl: null,
-                    terminology: { facility: 'Vessel', system: 'Equipment' },
-                },
-            });
+                    terminology: { facility: 'Vessel', system: 'Equipment' }}});
             mockPrisma.user.findUnique.mockResolvedValue(user);
             mockBcrypt.compare.mockResolvedValue(true);
             mockPrisma.refreshToken.findUnique.mockResolvedValue({ id: 'rt-1' });
@@ -1884,8 +1743,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: 'password123' },
                 tenantId: 'company-1',
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await loginHandler(req, res);
@@ -1897,16 +1755,14 @@ describe('Auth Routes', () => {
         it('refresh should prefer cookie token over body token', async () => {
             mockAuthService.refreshTokens.mockResolvedValue({
                 accessToken: 'new-at',
-                refreshToken: 'new-rt',
-            });
+                refreshToken: 'new-rt'});
 
             const refreshHandler = getHandler('post', '/refresh');
 
             const req = createMockReq({
                 method: 'POST',
                 body: { refreshToken: 'body-token' },
-                cookies: { refresh_token: 'cookie-token' },
-            });
+                cookies: { refresh_token: 'cookie-token' }});
             const res = buildRes();
 
             await refreshHandler(req, res);
@@ -1925,8 +1781,7 @@ describe('Auth Routes', () => {
             const req = createMockReq({
                 method: 'GET',
                 query: { page: '2', limit: '10' },
-                user: createMockUser(),
-            });
+                user: createMockUser()});
             const res = buildRes();
 
             await handler(req, res);
@@ -1940,8 +1795,7 @@ describe('Auth Routes', () => {
             expect(mockPrisma.maintenanceRecord.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     skip: 10,
-                    take: 10,
-                })
+                    take: 10})
             );
         });
 
@@ -1953,8 +1807,7 @@ describe('Auth Routes', () => {
                 name: 'Admin',
                 role: 'SUPER_ADMIN',
                 passwordHash: 'hashed',
-                isActive: true,
-            });
+                isActive: true});
             mockBcrypt.compare.mockResolvedValue(true);
 
             const adminLoginHandler = getHandler('post', '/admin/login');
@@ -1985,8 +1838,7 @@ describe('Auth Routes', () => {
                 emailVerificationExpires: new Date(Date.now() + 3600000),
                 createdAt,
                 company: { name: 'Maritime Corp' },
-                invitedBy: null,
-            };
+                invitedBy: null};
             mockPrisma.user.findFirst.mockResolvedValue(unverifiedUser);
             mockBcrypt.hash.mockResolvedValue('hashed-pw');
             mockPasswordUtil.generateSecurePassword.mockReturnValue('GenP@ss99');
@@ -1995,8 +1847,7 @@ describe('Auth Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { token: 'long-enough-verification-token' },
-            });
+                body: { token: 'long-enough-verification-token' }});
             const res = buildRes();
 
             await verifyHandler(req, res);
@@ -2025,8 +1876,7 @@ describe('Auth Routes', () => {
                 method: 'POST',
                 body: { identifier: 'test@example.com', password: 'password123' },
                 tenantId: 'company-1',
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await loginHandler(req, res);

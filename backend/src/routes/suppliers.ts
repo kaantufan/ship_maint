@@ -1,8 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, authorize, validateSupplierCreate, validateSupplierUpdate } from '../middleware';
-import { UserRole } from '@prisma/client';
+import {authenticate, requireRole, validateSupplierCreate, validateSupplierUpdate} from '../middleware';
 import logger from '../config/logger';
 
 const router = Router();
@@ -47,7 +46,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 });
 
 // Create supplier (admin only)
-router.post('/', authenticate, authorize(UserRole.ADMIN), validateSupplierCreate,
+router.post('/', authenticate, requireRole('ADMIN'), validateSupplierCreate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -73,7 +72,7 @@ router.post('/', authenticate, authorize(UserRole.ADMIN), validateSupplierCreate
 );
 
 // Update supplier (admin only)
-router.put('/:id', authenticate, authorize(UserRole.ADMIN), validateSupplierUpdate,
+router.put('/:id', authenticate, requireRole('ADMIN'), validateSupplierUpdate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -107,7 +106,7 @@ router.put('/:id', authenticate, authorize(UserRole.ADMIN), validateSupplierUpda
 );
 
 // Delete supplier (admin only)
-router.delete('/:id', authenticate, authorize(UserRole.ADMIN),
+router.delete('/:id', authenticate, requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

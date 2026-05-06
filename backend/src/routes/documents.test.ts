@@ -4,51 +4,40 @@ import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpe
 // ─── Module mocks (must be before imports of modules under test) ────────────
 
 vi.mock('../config/tenantPrisma', () => ({
-    getTenantPrisma: vi.fn(),
-}));
+    getTenantPrisma: vi.fn()}));
 
 vi.mock('../config/logger', () => ({
-    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
-}));
+    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }}));
 
 vi.mock('../middleware', () => ({
     authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
-    authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),
-}));
+    authorize: vi.fn(() => (_req: any, _res: any, next: any) => next())}));
 
 vi.mock('../middleware/auth', () => ({
-    authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
-}));
+    authenticate: vi.fn((_req: any, _res: any, next: any) => next())}));
 
 vi.mock('express-validator', () => ({
     validationResult: vi.fn(() => ({
         isEmpty: () => true,
-        array: () => [],
-    })),
-}));
+        array: () => []}))}));
 
 vi.mock('@prisma/client', () => ({
     UserRole: {
         ADMIN: 'ADMIN',
-        TECHNICIAN: 'TECHNICIAN',
-    },
+        TECHNICIAN: 'TECHNICIAN'},
     DocumentCategory: {
         MAINTENANCE_RECORD: 'MAINTENANCE_RECORD',
         MANUAL: 'MANUAL',
         CERTIFICATE: 'CERTIFICATE',
         REPORT: 'REPORT',
-        OTHER: 'OTHER',
-    },
-}));
+        OTHER: 'OTHER'}}));
 
 vi.mock('../services/storageService', () => ({
     getStorageService: vi.fn().mockReturnValue({
         upload: vi.fn().mockResolvedValue('tenant/documents/abc-123.pdf'),
         delete: vi.fn().mockResolvedValue(undefined),
-        getSignedUrl: vi.fn().mockResolvedValue('https://signed-url.com/file'),
-    }),
-    LocalStorageService: vi.fn(),
-}));
+        getSignedUrl: vi.fn().mockResolvedValue('https://signed-url.com/file')}),
+    LocalStorageService: vi.fn()}));
 
 vi.mock('../config/database', () => {
     const mockDeviceSession = {
@@ -57,32 +46,25 @@ vi.mock('../config/database', () => {
         findUnique: vi.fn().mockResolvedValue(null),
         create: vi.fn().mockResolvedValue({}),
         update: vi.fn().mockResolvedValue({}),
-        delete: vi.fn().mockResolvedValue({}),
-    };
+        delete: vi.fn().mockResolvedValue({})};
     const mockRefreshToken = {
         findUnique: vi.fn().mockResolvedValue(null),
-        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
-    };
+        updateMany: vi.fn().mockResolvedValue({ count: 0 })};
     const mockUser = {
-        findUnique: vi.fn().mockResolvedValue(null),
-    };
+        findUnique: vi.fn().mockResolvedValue(null)};
     return {
         prisma: {
             deviceSession: mockDeviceSession,
             refreshToken: mockRefreshToken,
-            user: mockUser,
-        },
-    };
+            user: mockUser}};
 });
 
 vi.mock('../services/emailService', () => ({
-    sendDeviceDeletionConfirmation: vi.fn().mockResolvedValue(undefined),
-}));
+    sendDeviceDeletionConfirmation: vi.fn().mockResolvedValue(undefined)}));
 
 vi.mock('multer', () => {
     const multerMock: any = () => ({
-        single: () => (_req: any, _res: any, next: any) => next(),
-    });
+        single: () => (_req: any, _res: any, next: any) => next()});
     multerMock.memoryStorage = vi.fn().mockReturnValue({});
     multerMock.diskStorage = vi.fn().mockReturnValue({});
     return { default: multerMock };
@@ -92,12 +74,10 @@ vi.mock('fs', () => ({
     default: {
         existsSync: vi.fn().mockReturnValue(true),
         mkdirSync: vi.fn(),
-        unlinkSync: vi.fn(),
-    },
+        unlinkSync: vi.fn()},
     existsSync: vi.fn().mockReturnValue(true),
     mkdirSync: vi.fn(),
-    unlinkSync: vi.fn(),
-}));
+    unlinkSync: vi.fn()}));
 
 // ─── Now import modules under test ──────────────────────────────────────────
 
@@ -132,16 +112,12 @@ function buildTenantPrisma() {
             create: vi.fn().mockResolvedValue({}),
             update: vi.fn().mockResolvedValue({}),
             delete: vi.fn().mockResolvedValue({}),
-            count: vi.fn().mockResolvedValue(0),
-        },
+            count: vi.fn().mockResolvedValue(0)},
         maintenanceRecord: {
-            findFirst: vi.fn().mockResolvedValue(null),
-        },
+            findFirst: vi.fn().mockResolvedValue(null)},
         facility: {
-            findUnique: vi.fn().mockResolvedValue(null),
-        },
-        $transaction: vi.fn().mockImplementation((arr: any) => Promise.all(arr)),
-    };
+            findUnique: vi.fn().mockResolvedValue(null)},
+        $transaction: vi.fn().mockImplementation((arr: any) => Promise.all(arr))};
 }
 
 // ─── Shared setup ───────────────────────────────────────────────────────────
@@ -175,20 +151,17 @@ describe('Documents Routes', () => {
                 fileSize: 1024,
                 category: 'MAINTENANCE_RECORD',
                 uploadedById: 'user-1',
-                companyId: 'company-1',
-            };
+                companyId: 'company-1'};
             mockDb.document.create.mockResolvedValue(createdDoc);
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { maintenanceRecordId: 'mr-1' },
-            } as any);
+                params: { maintenanceRecordId: 'mr-1' }} as any);
             (req as any).file = {
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
-                buffer: Buffer.from('pdf data'),
-            };
+                buffer: Buffer.from('pdf data')};
             const res = createMockRes();
 
             await handler(req, res);
@@ -202,8 +175,7 @@ describe('Documents Routes', () => {
         it('returns 400 when no file is uploaded', async () => {
             const req = createMockReq({
                 user: createMockUser(),
-                params: { maintenanceRecordId: 'mr-1' },
-            } as any);
+                params: { maintenanceRecordId: 'mr-1' }} as any);
             // No req.file set
             const res = createMockRes();
 
@@ -218,14 +190,12 @@ describe('Documents Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { maintenanceRecordId: 'nonexistent' },
-            } as any);
+                params: { maintenanceRecordId: 'nonexistent' }} as any);
             (req as any).file = {
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
-                buffer: Buffer.from('pdf data'),
-            };
+                buffer: Buffer.from('pdf data')};
             const res = createMockRes();
 
             await handler(req, res);
@@ -240,14 +210,12 @@ describe('Documents Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { maintenanceRecordId: 'mr-1' },
-            } as any);
+                params: { maintenanceRecordId: 'mr-1' }} as any);
             (req as any).file = {
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
-                buffer: Buffer.from('data'),
-            };
+                buffer: Buffer.from('data')};
             const res = createMockRes();
 
             await handler(req, res);
@@ -264,13 +232,11 @@ describe('Documents Routes', () => {
         it('redirects to signed URL for existing document', async () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
-                filePath: 'tenant/documents/abc.pdf',
-            });
+                filePath: 'tenant/documents/abc.pdf'});
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'doc-1' },
-            } as any);
+                params: { id: 'doc-1' }} as any);
             const res = createMockRes();
 
             await handler(req, res);
@@ -284,8 +250,7 @@ describe('Documents Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'nonexistent' },
-            } as any);
+                params: { id: 'nonexistent' }} as any);
             const res = createMockRes();
 
             await handler(req, res);
@@ -299,8 +264,7 @@ describe('Documents Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'doc-1' },
-            } as any);
+                params: { id: 'doc-1' }} as any);
             const res = createMockRes();
 
             await handler(req, res);
@@ -318,13 +282,11 @@ describe('Documents Routes', () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
                 uploadedById: 'user-1',
-                filePath: 'tenant/documents/abc.pdf',
-            });
+                filePath: 'tenant/documents/abc.pdf'});
 
             const req = createMockReq({
                 user: createMockUser({ id: 'user-1' }),
-                params: { id: 'doc-1' },
-            } as any);
+                params: { id: 'doc-1' }} as any);
             const res = createMockRes();
 
             await handler(req, res);
@@ -338,13 +300,11 @@ describe('Documents Routes', () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
                 uploadedById: 'other-user',
-                filePath: 'tenant/documents/abc.pdf',
-            });
+                filePath: 'tenant/documents/abc.pdf'});
 
             const req = createMockReq({
                 user: createMockUser({ id: 'admin-1', role: 'ADMIN' as any }),
-                params: { id: 'doc-1' },
-            } as any);
+                params: { id: 'doc-1' }} as any);
             const res = createMockRes();
 
             await handler(req, res);
@@ -357,13 +317,11 @@ describe('Documents Routes', () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
                 uploadedById: 'other-user',
-                filePath: 'tenant/documents/abc.pdf',
-            });
+                filePath: 'tenant/documents/abc.pdf'});
 
             const req = createMockReq({
                 user: createMockUser({ id: 'user-3', role: 'TECHNICIAN' as any }),
-                params: { id: 'doc-1' },
-            } as any);
+                params: { id: 'doc-1' }} as any);
             const res = createMockRes();
 
             await handler(req, res);
@@ -377,8 +335,7 @@ describe('Documents Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'nonexistent' },
-            } as any);
+                params: { id: 'nonexistent' }} as any);
             const res = createMockRes();
 
             await handler(req, res);
@@ -391,14 +348,12 @@ describe('Documents Routes', () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
                 uploadedById: 'user-1',
-                filePath: 'tenant/documents/abc.pdf',
-            });
+                filePath: 'tenant/documents/abc.pdf'});
             mockDb.document.delete.mockRejectedValue(new Error('DB failure'));
 
             const req = createMockReq({
                 user: createMockUser({ id: 'user-1' }),
-                params: { id: 'doc-1' },
-            } as any);
+                params: { id: 'doc-1' }} as any);
             const res = createMockRes();
 
             await handler(req, res);
@@ -415,13 +370,11 @@ describe('Documents Routes', () => {
         it('redirects to signed URL for download', async () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
-                filePath: 'tenant/documents/abc.pdf',
-            });
+                filePath: 'tenant/documents/abc.pdf'});
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'doc-1' },
-            } as any);
+                params: { id: 'doc-1' }} as any);
             const res = createMockRes();
 
             await handler(req, res);
@@ -435,8 +388,7 @@ describe('Documents Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'nonexistent' },
-            } as any);
+                params: { id: 'nonexistent' }} as any);
             const res = createMockRes();
 
             await handler(req, res);
@@ -478,8 +430,7 @@ describe('Manuals Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: {},
-                query: { category: 'MANUAL', facilityId: 'f1' },
-            });
+                query: { category: 'MANUAL', facilityId: 'f1' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -488,9 +439,7 @@ describe('Manuals Routes', () => {
                 expect.objectContaining({
                     where: expect.objectContaining({
                         category: 'MANUAL',
-                        facilityId: 'f1',
-                    }),
-                })
+                        facilityId: 'f1'})})
             );
         });
 
@@ -518,8 +467,7 @@ describe('Manuals Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'doc-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -534,8 +482,7 @@ describe('Manuals Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -554,22 +501,19 @@ describe('Manuals Routes', () => {
                 id: 'doc-new',
                 title: 'New Manual',
                 category: 'MANUAL',
-                fileName: 'manual.pdf',
-            };
+                fileName: 'manual.pdf'};
             mockDb.document.create.mockResolvedValue(createdDoc);
 
             const req = createMockReq({
                 user: createMockUser(),
                 body: { title: 'New Manual', category: 'MANUAL', description: 'A manual' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             (req as any).file = {
                 originalname: 'manual.pdf',
                 mimetype: 'application/pdf',
                 size: 2048,
-                path: '/uploads/manuals/1234.pdf',
-            };
+                path: '/uploads/manuals/1234.pdf'};
             const res = createMockRes();
 
             await handler(req, res);
@@ -584,8 +528,7 @@ describe('Manuals Routes', () => {
                 user: createMockUser(),
                 body: { title: 'No File Manual', category: 'MANUAL' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             // No req.file
             const res = createMockRes();
 
@@ -600,14 +543,12 @@ describe('Manuals Routes', () => {
                 user: createMockUser(),
                 body: { description: 'some description' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             (req as any).file = {
                 originalname: 'manual.pdf',
                 mimetype: 'application/pdf',
                 size: 2048,
-                path: '/uploads/manuals/1234.pdf',
-            };
+                path: '/uploads/manuals/1234.pdf'};
             const res = createMockRes();
 
             await handler(req, res);
@@ -621,14 +562,12 @@ describe('Manuals Routes', () => {
                 user: createMockUser(),
                 body: { title: 'Doc', category: 'INVALID_CATEGORY' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             (req as any).file = {
                 originalname: 'manual.pdf',
                 mimetype: 'application/pdf',
                 size: 2048,
-                path: '/uploads/manuals/1234.pdf',
-            };
+                path: '/uploads/manuals/1234.pdf'};
             const res = createMockRes();
 
             await handler(req, res);
@@ -644,14 +583,12 @@ describe('Manuals Routes', () => {
                 user: createMockUser(),
                 body: { title: 'Doc', category: 'MANUAL' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             (req as any).file = {
                 originalname: 'manual.pdf',
                 mimetype: 'application/pdf',
                 size: 2048,
-                path: '/uploads/manuals/1234.pdf',
-            };
+                path: '/uploads/manuals/1234.pdf'};
             const res = createMockRes();
 
             await handler(req, res);
@@ -673,8 +610,7 @@ describe('Manuals Routes', () => {
                 user: createMockUser(),
                 params: { id: 'doc-1' },
                 body: { title: 'Updated Title' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -690,8 +626,7 @@ describe('Manuals Routes', () => {
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
                 body: { title: 'X' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -708,14 +643,12 @@ describe('Manuals Routes', () => {
         it('deletes a document successfully', async () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
-                filePath: 'uploads/manuals/1234.pdf',
-            });
+                filePath: 'uploads/manuals/1234.pdf'});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'doc-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -731,8 +664,7 @@ describe('Manuals Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -744,15 +676,13 @@ describe('Manuals Routes', () => {
         it('returns 500 on delete error', async () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
-                filePath: 'uploads/manuals/1234.pdf',
-            });
+                filePath: 'uploads/manuals/1234.pdf'});
             mockDb.document.delete.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'doc-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -783,8 +713,7 @@ describe('Devices Routes', () => {
                     ipAddress: '192.168.1.1',
                     lastIpAddress: '192.168.1.1',
                     lastActiveAt: new Date(),
-                    createdAt: new Date(),
-                },
+                    createdAt: new Date()},
             ];
             (prisma.deviceSession.findMany as any).mockResolvedValue(sessions);
 
@@ -792,8 +721,7 @@ describe('Devices Routes', () => {
                 user: createMockUser(),
                 params: {},
                 query: {},
-                cookies: {},
-            });
+                cookies: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -810,8 +738,7 @@ describe('Devices Routes', () => {
                 user: createMockUser(),
                 params: {},
                 query: {},
-                cookies: {},
-            });
+                cookies: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -832,20 +759,17 @@ describe('Devices Routes', () => {
                 isActive: true,
                 browser: 'Chrome',
                 os: 'Windows',
-                deviceType: 'desktop',
-            };
+                deviceType: 'desktop'};
             (prisma.deviceSession.findFirst as any).mockResolvedValue(session);
             (prisma.deviceSession.update as any).mockResolvedValue({});
             (prisma.user.findUnique as any).mockResolvedValue({
                 email: 'test@example.com',
-                name: 'Test User',
-            });
+                name: 'Test User'});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'ds-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -862,8 +786,7 @@ describe('Devices Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -878,8 +801,7 @@ describe('Devices Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'ds-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -900,8 +822,7 @@ describe('Devices Routes', () => {
                 isActive: true,
                 refreshTokenId: 'rt-1',
                 deleteConfirmToken: 'valid-token',
-                deleteConfirmExpires: new Date(Date.now() + 60 * 60 * 1000),
-            };
+                deleteConfirmExpires: new Date(Date.now() + 60 * 60 * 1000)};
             (prisma.deviceSession.findFirst as any).mockResolvedValue(session);
             (prisma.refreshToken.updateMany as any).mockResolvedValue({ count: 1 });
             (prisma.deviceSession.update as any).mockResolvedValue({});
@@ -909,8 +830,7 @@ describe('Devices Routes', () => {
             const req = createMockReq({
                 body: { token: 'valid-token' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -921,8 +841,7 @@ describe('Devices Routes', () => {
             expect(prisma.deviceSession.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'ds-1' },
-                    data: expect.objectContaining({ isActive: false }),
-                })
+                    data: expect.objectContaining({ isActive: false })})
             );
         });
 
@@ -930,8 +849,7 @@ describe('Devices Routes', () => {
             const req = createMockReq({
                 body: {},
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -946,8 +864,7 @@ describe('Devices Routes', () => {
             const req = createMockReq({
                 body: { token: 'expired-token' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -966,8 +883,7 @@ describe('Devices Routes', () => {
                 id: 'ds-1',
                 userId: 'user-1',
                 isActive: true,
-                refreshTokenId: 'rt-1',
-            };
+                refreshTokenId: 'rt-1'};
             (prisma.deviceSession.findFirst as any).mockResolvedValue(session);
             (prisma.refreshToken.updateMany as any).mockResolvedValue({ count: 1 });
             (prisma.deviceSession.update as any).mockResolvedValue({});
@@ -975,8 +891,7 @@ describe('Devices Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'ds-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -987,8 +902,7 @@ describe('Devices Routes', () => {
             expect(prisma.deviceSession.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'ds-1' },
-                    data: { isActive: false },
-                })
+                    data: { isActive: false }})
             );
         });
 
@@ -998,8 +912,7 @@ describe('Devices Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1014,8 +927,7 @@ describe('Devices Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'ds-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);

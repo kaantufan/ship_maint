@@ -1,8 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, authorize, validateInventoryItemCreate, validateInventoryItemUpdate, validateStockMovement } from '../middleware';
-import { UserRole } from '@prisma/client';
+import {authenticate, requireRole, validateInventoryItemCreate, validateInventoryItemUpdate, validateStockMovement} from '../middleware';
 import logger from '../config/logger';
 import { createInventoryItem, recordStockMovement } from '../services/inventoryService';
 import { BusinessRuleError, OptimisticLockError } from '../services/workOrderService';
@@ -74,7 +73,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 });
 
 // Create inventory item
-router.post('/', authenticate, authorize(UserRole.ADMIN), validateInventoryItemCreate,
+router.post('/', authenticate, requireRole('ADMIN'), validateInventoryItemCreate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -97,7 +96,7 @@ router.post('/', authenticate, authorize(UserRole.ADMIN), validateInventoryItemC
 );
 
 // Update inventory item
-router.put('/:id', authenticate, authorize(UserRole.ADMIN), validateInventoryItemUpdate,
+router.put('/:id', authenticate, requireRole('ADMIN'), validateInventoryItemUpdate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -135,7 +134,7 @@ router.put('/:id', authenticate, authorize(UserRole.ADMIN), validateInventoryIte
 );
 
 // Delete inventory item (admin only)
-router.delete('/:id', authenticate, authorize(UserRole.ADMIN),
+router.delete('/:id', authenticate, requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

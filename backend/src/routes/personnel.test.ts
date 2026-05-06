@@ -3,18 +3,15 @@ import { Request, Response } from 'express';
 
 // ─── Mocks ────────────────────────────────────────────────────────────
 vi.mock('../config/tenantPrisma', () => ({
-    getTenantPrisma: vi.fn(),
-}));
+    getTenantPrisma: vi.fn()}));
 vi.mock('../config/logger', () => ({
-    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
-}));
+    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() }}));
 vi.mock('../middleware', () => ({
     authenticate: (_req: any, _res: any, next: any) => next(),
     authorize: () => (_req: any, _res: any, next: any) => next(),
     canManagePersonnelMiddleware: (_req: any, _res: any, next: any) => next(),
     checkUserLimit: (_req: any, _res: any, next: any) => next(),
-    hasPermission: () => (_req: any, _res: any, next: any) => next(),
-}));
+    hasPermission: () => (_req: any, _res: any, next: any) => next()}));
 // Create a chainable mock that is also a valid Express middleware (callable)
 function createValidatorChain(): any {
     const fn: any = (_req: any, _res: any, next: any) => next();
@@ -44,25 +41,19 @@ function createValidatorChain(): any {
 
 vi.mock('express-validator', () => ({
     validationResult: vi.fn(),
-    body: () => createValidatorChain(),
-}));
+    body: () => createValidatorChain()}));
 vi.mock('bcryptjs', () => ({
-    default: { hash: vi.fn().mockResolvedValue('hashed-password') },
-}));
+    default: { hash: vi.fn().mockResolvedValue('hashed-password') }}));
 vi.mock('../utils/password', () => ({
-    generateSecurePassword: vi.fn().mockReturnValue('SecurePass123!'),
-}));
+    generateSecurePassword: vi.fn().mockReturnValue('SecurePass123!')}));
 vi.mock('../utils/usernameGenerator', () => ({
-    generateUsername: vi.fn().mockResolvedValue('john.doe'),
-}));
+    generateUsername: vi.fn().mockResolvedValue('john.doe')}));
 vi.mock('../utils/emailVerifier', () => ({
-    verifyEmailMx: vi.fn().mockResolvedValue(true),
-}));
+    verifyEmailMx: vi.fn().mockResolvedValue(true)}));
 vi.mock('../services/emailService', () => ({
     sendVerificationEmail: vi.fn().mockResolvedValue(undefined),
     sendPasswordEmail: vi.fn().mockResolvedValue(undefined),
-    sendWelcomeEmail: vi.fn().mockResolvedValue(undefined),
-}));
+    sendWelcomeEmail: vi.fn().mockResolvedValue(undefined)}));
 
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { validationResult } from 'express-validator';
@@ -175,8 +166,7 @@ describe('GET /:id - get personnel detail', () => {
             name: 'Alice',
             facilityAssignments: [],
             partAssignments: [],
-            maintenanceRecords: [],
-        });
+            maintenanceRecords: []});
         mockPrisma.user.findFirst.mockResolvedValue(personnel);
 
         const req = createMockReq({ user: createMockUser(), params: { id: 'p1' } });
@@ -245,8 +235,7 @@ describe('POST / - create personnel', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { name: 'Jane Doe', email: 'jane@test.com' },
-        });
+            body: { name: 'Jane Doe', email: 'jane@test.com' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -261,8 +250,7 @@ describe('POST / - create personnel', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { name: 'J', email: 'bad' },
-        });
+            body: { name: 'J', email: 'bad' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -277,8 +265,7 @@ describe('POST / - create personnel', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { name: 'Jane', email: 'existing@test.com' },
-        });
+            body: { name: 'Jane', email: 'existing@test.com' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -295,8 +282,7 @@ describe('POST / - create personnel', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { name: 'Jane', email: 'jane@test.com', rankId: 'bad-rank' },
-        });
+            body: { name: 'Jane', email: 'jane@test.com', rankId: 'bad-rank' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -311,8 +297,7 @@ describe('POST / - create personnel', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { name: 'Jane', email: 'jane@test.com', facilityIds: ['f1', 'f2'] },
-        });
+            body: { name: 'Jane', email: 'jane@test.com', facilityIds: ['f1', 'f2'] }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -327,8 +312,7 @@ describe('POST / - create personnel', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { name: 'Jane', email: 'jane@test.com', partIds: ['p1'] },
-        });
+            body: { name: 'Jane', email: 'jane@test.com', partIds: ['p1'] }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -350,15 +334,13 @@ describe('POST / - create personnel', () => {
             const txMock: any = {
                 user: { create: vi.fn().mockResolvedValue(newUser) },
                 facilityAssignment: { createMany: txCreateMany },
-                partAssignment: { createMany: txPartCreateMany },
-            };
+                partAssignment: { createMany: txPartCreateMany }};
             return fn(txMock);
         });
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { name: 'Jane', email: 'jane@test.com', facilityIds: ['f1', 'f2'], partIds: ['p1'] },
-        });
+            body: { name: 'Jane', email: 'jane@test.com', facilityIds: ['f1', 'f2'], partIds: ['p1'] }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -374,8 +356,7 @@ describe('POST / - create personnel', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { name: 'Jane', email: 'jane@test.com' },
-        });
+            body: { name: 'Jane', email: 'jane@test.com' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -401,8 +382,7 @@ describe('PUT /:id - update personnel', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'p1' },
-            body: { name: 'Updated Name' },
-        });
+            body: { name: 'Updated Name' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -417,8 +397,7 @@ describe('PUT /:id - update personnel', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'non-existent' },
-            body: { name: 'Updated' },
-        });
+            body: { name: 'Updated' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -433,8 +412,7 @@ describe('PUT /:id - update personnel', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'p1' },
-            body: { name: 'x'.repeat(200) },
-        });
+            body: { name: 'x'.repeat(200) }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -457,16 +435,14 @@ describe('PUT /:id - update personnel', () => {
             const txMock: any = {
                 user: { update: txUserUpdate },
                 facilityAssignment: { deleteMany: txDeleteMany, createMany: txCreateMany },
-                partAssignment: { deleteMany: vi.fn(), createMany: vi.fn() },
-            };
+                partAssignment: { deleteMany: vi.fn(), createMany: vi.fn() }};
             return fn(txMock);
         });
 
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'p1' },
-            body: { facilityIds: ['f1', 'f2'] },
-        });
+            body: { facilityIds: ['f1', 'f2'] }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -490,16 +466,14 @@ describe('PUT /:id - update personnel', () => {
             const txMock: any = {
                 user: { update: txUserUpdate },
                 facilityAssignment: { deleteMany: vi.fn(), createMany: vi.fn() },
-                partAssignment: { deleteMany: txPartDeleteMany, createMany: txPartCreateMany },
-            };
+                partAssignment: { deleteMany: txPartDeleteMany, createMany: txPartCreateMany }};
             return fn(txMock);
         });
 
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'p1' },
-            body: { partIds: ['part-1'] },
-        });
+            body: { partIds: ['part-1'] }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -517,8 +491,7 @@ describe('PUT /:id - update personnel', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'p1' },
-            body: { name: 'Updated' },
-        });
+            body: { name: 'Updated' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -549,8 +522,7 @@ describe('DELETE /:id - deactivate personnel', () => {
         expect(res.body.message).toBe('Personnel deactivated');
         expect(mockPrisma.user.update).toHaveBeenCalledWith({
             where: { id: 'p1' },
-            data: expect.objectContaining({ isActive: false }),
-        });
+            data: expect.objectContaining({ isActive: false })});
     });
 
     it('should return 404 when personnel not found', async () => {
@@ -636,8 +608,7 @@ describe('POST /:id/reset-password - reset password', () => {
 
         expect(mockPrisma.user.update).toHaveBeenCalledWith({
             where: { id: 'p1' },
-            data: { passwordHash: 'hashed-password' },
-        });
+            data: { passwordHash: 'hashed-password' }});
     });
 
     it('should return 500 when database fails during password reset', async () => {

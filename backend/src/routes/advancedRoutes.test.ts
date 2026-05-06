@@ -22,8 +22,7 @@ function createModelMock() {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
         count: vi.fn().mockResolvedValue(0),
         aggregate: vi.fn().mockResolvedValue({}),
-        groupBy: vi.fn().mockResolvedValue([]),
-    };
+        groupBy: vi.fn().mockResolvedValue([])};
 }
 
 function createExtendedMockPrisma(): any {
@@ -39,8 +38,7 @@ function createExtendedMockPrisma(): any {
 // ─── Module mocks (must be before imports of modules under test) ────────────
 
 vi.mock('../config/tenantPrisma', () => ({
-    getTenantPrisma: vi.fn(),
-}));
+    getTenantPrisma: vi.fn()}));
 
 vi.mock('../config/database', () => {
     const _mkModel = () => ({
@@ -55,8 +53,7 @@ vi.mock('../config/database', () => {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
         count: vi.fn().mockResolvedValue(0),
         aggregate: vi.fn().mockResolvedValue({}),
-        groupBy: vi.fn().mockResolvedValue([]),
-    });
+        groupBy: vi.fn().mockResolvedValue([])});
     const _allModels = [
         'user', 'company', 'facility', 'system', 'part',
         'maintenanceRecord', 'inventoryItem', 'stockMovement',
@@ -83,8 +80,7 @@ vi.mock('../config/database', () => {
 });
 
 vi.mock('../config/logger', () => ({
-    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
-}));
+    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }}));
 
 vi.mock('../config/cache', () => {
     const cache = {
@@ -92,22 +88,18 @@ vi.mock('../config/cache', () => {
         set: vi.fn(),
         invalidate: vi.fn(),
         invalidateTenant: vi.fn(),
-        clear: vi.fn(),
-    };
+        clear: vi.fn()};
     return {
         default: cache,
         cache,
-        cacheKey: vi.fn((...args: string[]) => args.join(':')),
-    };
+        cacheKey: vi.fn((...args: string[]) => args.join(':'))};
 });
 
 vi.mock('../config', () => ({
     config: {
         appUrl: 'http://localhost:5173',
         port: 3001,
-        nodeEnv: 'test',
-    },
-}));
+        nodeEnv: 'test'}}));
 
 vi.mock('../middleware', () => ({
     authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
@@ -117,13 +109,11 @@ vi.mock('../middleware', () => ({
     checkPartAccess: vi.fn((_req: any, _res: any, next: any) => next()),
     validateBomCreate: [] as any[],
     validateBomUpdate: [] as any[],
-    validateRunningHoursLog: [] as any[],
-}));
+    validateRunningHoursLog: [] as any[]}));
 
 vi.mock('../middleware/auth', () => ({
     authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
-    authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),
-}));
+    authorize: vi.fn(() => (_req: any, _res: any, next: any) => next())}));
 
 vi.mock('express-validator', () => {
     const makeChain = (): any => {
@@ -141,30 +131,23 @@ vi.mock('express-validator', () => {
     return {
         validationResult: vi.fn(() => ({
             isEmpty: () => true,
-            array: () => [],
-        })),
+            array: () => []})),
         body: vi.fn(() => makeChain()),
         param: vi.fn(() => makeChain()),
-        query: vi.fn(() => makeChain()),
-    };
+        query: vi.fn(() => makeChain())};
 });
 
 vi.mock('@prisma/client', () => ({
     UserRole: {
         ADMIN: 'ADMIN',
-        TECHNICIAN: 'TECHNICIAN',
-    },
+        TECHNICIAN: 'TECHNICIAN'},
     NotificationType: {
         RUNNING_HOURS_DUE: 'RUNNING_HOURS_DUE',
-        RUNNING_HOURS_OVERDUE: 'RUNNING_HOURS_OVERDUE',
-    },
-}));
+        RUNNING_HOURS_OVERDUE: 'RUNNING_HOURS_OVERDUE'}}));
 
 vi.mock('../services/planService', () => ({
     planService: {
-        canUseFeature: vi.fn().mockResolvedValue(true),
-    },
-}));
+        canUseFeature: vi.fn().mockResolvedValue(true)}}));
 
 vi.mock('../middleware/apiKeyAuth', () => ({
     API_PERMISSIONS: [
@@ -175,8 +158,7 @@ vi.mock('../middleware/apiKeyAuth', () => ({
         'read:work-orders', 'write:work-orders',
         'read:inventory', 'write:inventory',
         'read:fleet',
-    ],
-}));
+    ]}));
 
 vi.mock('../services/webhookService', () => ({
     WEBHOOK_EVENTS: [
@@ -184,21 +166,17 @@ vi.mock('../services/webhookService', () => ({
         'maintenance.completed', 'maintenance.overdue',
         'inventory.low_stock',
     ],
-    sendTestWebhook: vi.fn().mockResolvedValue({ success: true, statusCode: 200, duration: 150, error: null }),
-}));
+    sendTestWebhook: vi.fn().mockResolvedValue({ success: true, statusCode: 200, duration: 150, error: null })}));
 
 vi.mock('../services/storageService', () => ({
     getStorageService: vi.fn(() => ({
         upload: vi.fn().mockResolvedValue('branding/logo.png'),
         delete: vi.fn().mockResolvedValue(undefined),
-        getSignedUrl: vi.fn().mockResolvedValue('https://signed-url.example.com/logo.png'),
-    })),
-}));
+        getSignedUrl: vi.fn().mockResolvedValue('https://signed-url.example.com/logo.png')}))}));
 
 vi.mock('multer', () => {
     const multerInstance = {
-        single: vi.fn(() => (_req: any, _res: any, next: any) => next()),
-    };
+        single: vi.fn(() => (_req: any, _res: any, next: any) => next())};
     const multerFn: any = vi.fn(() => multerInstance);
     multerFn.memoryStorage = vi.fn(() => ({}));
     return { default: multerFn };
@@ -207,24 +185,17 @@ vi.mock('multer', () => {
 vi.mock('crypto', () => ({
     default: {
         randomBytes: vi.fn(() => ({
-            toString: vi.fn().mockReturnValue('a'.repeat(64)),
-        })),
-    },
+            toString: vi.fn().mockReturnValue('a'.repeat(64))}))},
     randomBytes: vi.fn(() => ({
-        toString: vi.fn().mockReturnValue('a'.repeat(64)),
-    })),
-}));
+        toString: vi.fn().mockReturnValue('a'.repeat(64))}))}));
 
 vi.mock('bcryptjs', () => ({
     default: {
-        hash: vi.fn().mockResolvedValue('$2a$10$hashedkey'),
-    },
-    hash: vi.fn().mockResolvedValue('$2a$10$hashedkey'),
-}));
+        hash: vi.fn().mockResolvedValue('$2a$10$hashedkey')},
+    hash: vi.fn().mockResolvedValue('$2a$10$hashedkey')}));
 
 vi.mock('../utils/notifications', () => ({
-    createBulkNotifications: vi.fn().mockResolvedValue(undefined),
-}));
+    createBulkNotifications: vi.fn().mockResolvedValue(undefined)}));
 
 vi.mock('../services/workOrderService', () => ({
     BusinessRuleError: class BusinessRuleError extends Error {
@@ -232,12 +203,10 @@ vi.mock('../services/workOrderService', () => ({
             super(message);
             this.name = 'BusinessRuleError';
         }
-    },
-}));
+    }}));
 
 vi.mock('../utils/urlValidator', () => ({
-    validatePublicUrl: vi.fn().mockResolvedValue(null),
-}));
+    validatePublicUrl: vi.fn().mockResolvedValue(null)}));
 
 vi.mock('../middleware/validators', () => ({
     validateApiKeyCreate: [] as any[],
@@ -247,8 +216,7 @@ vi.mock('../middleware/validators', () => ({
     validateBomCreate: [] as any[],
     validateBomUpdate: [] as any[],
     validateRunningHoursLog: [] as any[],
-    validateRepeatCheck: [] as any[],
-}));
+    validateRepeatCheck: [] as any[]}));
 
 // ─── Now import modules under test ──────────────────────────────────────────
 
@@ -413,13 +381,11 @@ describe('Fleet Routes', () => {
                 {
                     id: 'f-1', name: 'Ship A', identifier: 'SA-001', isActive: true,
                     facilityType: { name: 'Cargo' },
-                    systems: [{ id: 's-1' }, { id: 's-2' }],
-                },
+                    systems: [{ id: 's-1' }, { id: 's-2' }]},
                 {
                     id: 'f-2', name: 'Ship B', identifier: 'SB-002', isActive: true,
                     facilityType: { name: 'Tanker' },
-                    systems: [],
-                },
+                    systems: []},
             ]);
             // For Ship A: overdue=0, upcoming=0, expiredCert=0, expiringCert=0, overdueSurvey=0, totalParts=5, openWO=0
             mockPrisma.part.count.mockResolvedValue(0);
@@ -464,8 +430,7 @@ describe('Fleet Routes', () => {
                     name: 'Engine Filter',
                     nextMaintenanceDate: pastDate,
                     criticality: 'CRITICAL',
-                    system: { name: 'Main Engine', facility: { id: 'f-1', name: 'Ship A' } },
-                },
+                    system: { name: 'Main Engine', facility: { id: 'f-1', name: 'Ship A' } }},
             ]);
             mockPrisma.certificate.findMany.mockResolvedValue([]);
             mockPrisma.survey.findMany.mockResolvedValue([]);
@@ -490,8 +455,7 @@ describe('Fleet Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: {},
-                query: { limit: '5' },
-            });
+                query: { limit: '5' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -512,8 +476,7 @@ describe('Fleet Routes', () => {
                     name: 'Class Certificate',
                     expiryDate: futureDate,
                     category: 'CLASS',
-                    facility: { id: 'f-1', name: 'Ship A' },
-                },
+                    facility: { id: 'f-1', name: 'Ship A' }},
             ]);
             mockPrisma.survey.findMany.mockResolvedValue([]);
 
@@ -548,8 +511,7 @@ describe('Fleet Routes', () => {
             mockPrisma.facility.findMany.mockResolvedValue([
                 {
                     id: 'f-1', name: 'Ship A',
-                    _count: { systems: 3, certificates: 5, surveys: 2, workOrders: 4 },
-                },
+                    _count: { systems: 3, certificates: 5, surveys: 2, workOrders: 4 }},
             ]);
             mockPrisma.system.findMany.mockResolvedValue([{ id: 's-1' }]);
             mockPrisma.part.count.mockResolvedValue(10);
@@ -615,8 +577,7 @@ describe('Branding Routes', () => {
                 faviconUrl: null,
                 appTitle: 'AcmeMaint',
                 supportEmail: 'support@acme.com',
-                supportUrl: 'https://support.acme.com',
-            });
+                supportUrl: 'https://support.acme.com'});
 
             const req = createMockReq({ params: {}, query: { subdomain: 'acme' } });
             const res = createMockRes();
@@ -674,8 +635,7 @@ describe('Branding Routes', () => {
                 emailLogoUrl: null,
                 appTitle: null,
                 supportEmail: null,
-                supportUrl: null,
-            });
+                supportUrl: null});
 
             const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
             const res = createMockRes();
@@ -725,8 +685,7 @@ describe('Branding Routes', () => {
                 accentColor: '#0000FF',
                 appTitle: 'My App',
                 supportEmail: null,
-                supportUrl: null,
-            });
+                supportUrl: null});
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -734,11 +693,9 @@ describe('Branding Routes', () => {
                     primaryColor: '#FF0000',
                     secondaryColor: '#00FF00',
                     accentColor: '#0000FF',
-                    appTitle: 'My App',
-                },
+                    appTitle: 'My App'},
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -752,8 +709,7 @@ describe('Branding Routes', () => {
                 user: createMockUser(),
                 body: { primaryColor: 'not-a-hex' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -767,8 +723,7 @@ describe('Branding Routes', () => {
                 user: createMockUser(),
                 body: {},
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -785,8 +740,7 @@ describe('Branding Routes', () => {
                 user: createMockUser(),
                 body: { appTitle: 'New Title' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -836,8 +790,7 @@ describe('Branding Routes', () => {
                 logoUrl: 'branding/logo.png',
                 faviconUrl: null,
                 loginBgImage: null,
-                emailLogoUrl: null,
-            });
+                emailLogoUrl: null});
             globalPrisma.company.update.mockResolvedValue({});
 
             const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
@@ -878,8 +831,7 @@ describe('API Keys Routes', () => {
                     id: 'k-1', name: 'Production Key', prefix: 'gemi_abcdefg',
                     permissions: ['read:facilities'], lastUsedAt: null,
                     expiresAt: null, isActive: true, rateLimit: 1000,
-                    createdAt: new Date(), updatedAt: new Date(),
-                },
+                    createdAt: new Date(), updatedAt: new Date()},
             ];
             mockPrisma.apiKey.findMany.mockResolvedValue(keys);
 
@@ -894,8 +846,7 @@ describe('API Keys Routes', () => {
             // Verify the select does NOT include keyHash
             expect(mockPrisma.apiKey.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    select: expect.not.objectContaining({ keyHash: true }),
-                })
+                    select: expect.not.objectContaining({ keyHash: true })})
             );
         });
 
@@ -924,15 +875,13 @@ describe('API Keys Routes', () => {
                 permissions: ['read:facilities'],
                 expiresAt: null,
                 rateLimit: 1000,
-                createdAt: new Date(),
-            });
+                createdAt: new Date()});
 
             const req = createMockReq({
                 user: createMockUser(),
                 body: { name: 'New Key', permissions: ['read:facilities'] },
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -947,15 +896,13 @@ describe('API Keys Routes', () => {
             // Make validationResult return an error for missing name
             (validationResult as any).mockReturnValueOnce({
                 isEmpty: () => false,
-                array: () => [{ msg: 'name is required' }],
-            });
+                array: () => [{ msg: 'name is required' }]});
 
             const req = createMockReq({
                 user: createMockUser(),
                 body: {},
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -971,8 +918,7 @@ describe('API Keys Routes', () => {
                 user: createMockUser(),
                 body: { name: 'One Too Many' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -989,8 +935,7 @@ describe('API Keys Routes', () => {
                 user: createMockUser(),
                 body: { name: 'Key' },
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1009,15 +954,13 @@ describe('API Keys Routes', () => {
                 id: 'k-1', name: 'Updated Name', prefix: 'gemi_abcdefg',
                 permissions: ['read:facilities', 'read:systems'],
                 expiresAt: null, rateLimit: 500, isActive: true,
-                lastUsedAt: null, updatedAt: new Date(),
-            });
+                lastUsedAt: null, updatedAt: new Date()});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'k-1' },
                 body: { name: 'Updated Name', permissions: ['read:facilities', 'read:systems'], rateLimit: 500 },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1033,8 +976,7 @@ describe('API Keys Routes', () => {
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
                 body: { name: 'X' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1051,8 +993,7 @@ describe('API Keys Routes', () => {
                 user: createMockUser(),
                 params: { id: 'k-1' },
                 body: { name: 'Y' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1072,8 +1013,7 @@ describe('API Keys Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'k-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1083,8 +1023,7 @@ describe('API Keys Routes', () => {
             expect(mockPrisma.apiKey.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'k-1' },
-                    data: { isActive: false },
-                })
+                    data: { isActive: false }})
             );
         });
 
@@ -1094,8 +1033,7 @@ describe('API Keys Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'ghost' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1111,8 +1049,7 @@ describe('API Keys Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'k-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1128,14 +1065,12 @@ describe('API Keys Routes', () => {
         it('returns usage stats for an API key', async () => {
             mockPrisma.apiKey.findFirst.mockResolvedValue({
                 id: 'k-1', name: 'My Key', prefix: 'gemi_abcdefg',
-                lastUsedAt: null, rateLimit: 1000, createdAt: new Date(),
-            });
+                lastUsedAt: null, rateLimit: 1000, createdAt: new Date()});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'k-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1153,8 +1088,7 @@ describe('API Keys Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1169,8 +1103,7 @@ describe('API Keys Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'k-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1195,8 +1128,7 @@ describe('Webhooks Routes', () => {
                     id: 'wh-1', url: 'https://example.com/webhook',
                     events: ['work_order.created'], isActive: true,
                     failCount: 0, lastError: null,
-                    createdAt: new Date(), updatedAt: new Date(),
-                },
+                    createdAt: new Date(), updatedAt: new Date()},
             ];
             mockPrisma.webhookSubscription.findMany.mockResolvedValue(subscriptions);
 
@@ -1231,19 +1163,16 @@ describe('Webhooks Routes', () => {
             mockPrisma.webhookSubscription.create.mockResolvedValue({
                 id: 'wh-new', url: 'https://example.com/hook',
                 events: ['work_order.created'], isActive: true,
-                createdAt: new Date(),
-            });
+                createdAt: new Date()});
 
             const req = createMockReq({
                 user: createMockUser(),
                 body: {
                     url: 'https://example.com/hook',
                     events: ['work_order.created'],
-                    skipVerification: true,
-                },
+                    skipVerification: true},
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1261,8 +1190,7 @@ describe('Webhooks Routes', () => {
                 user: createMockUser(),
                 body: { events: ['work_order.created'] },
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1278,8 +1206,7 @@ describe('Webhooks Routes', () => {
                 user: createMockUser(),
                 body: { url: 'not-a-url', events: ['work_order.created'] },
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1293,8 +1220,7 @@ describe('Webhooks Routes', () => {
                 user: createMockUser(),
                 body: { url: 'https://example.com/hook', events: [] },
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1311,11 +1237,9 @@ describe('Webhooks Routes', () => {
                 body: {
                     url: 'https://example.com/hook',
                     events: ['work_order.created'],
-                    skipVerification: true,
-                },
+                    skipVerification: true},
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1330,11 +1254,9 @@ describe('Webhooks Routes', () => {
                 body: {
                     url: 'https://example.com/hook',
                     events: ['invalid.event', 'another.invalid'],
-                    skipVerification: true,
-                },
+                    skipVerification: true},
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1352,11 +1274,9 @@ describe('Webhooks Routes', () => {
                 body: {
                     url: 'https://example.com/hook',
                     events: ['work_order.created'],
-                    skipVerification: true,
-                },
+                    skipVerification: true},
                 params: {},
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1374,18 +1294,15 @@ describe('Webhooks Routes', () => {
             mockPrisma.webhookSubscription.update.mockResolvedValue({
                 id: 'wh-1', url: 'https://new-url.com/hook',
                 events: ['work_order.updated'], isActive: true,
-                failCount: 0, lastError: null, updatedAt: new Date(),
-            });
+                failCount: 0, lastError: null, updatedAt: new Date()});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'wh-1' },
                 body: {
                     url: 'https://new-url.com/hook',
-                    events: ['work_order.updated'],
-                },
-                query: {},
-            });
+                    events: ['work_order.updated']},
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1398,15 +1315,13 @@ describe('Webhooks Routes', () => {
             mockPrisma.webhookSubscription.findFirst.mockResolvedValue({ id: 'wh-1', isActive: false });
             mockPrisma.webhookSubscription.update.mockResolvedValue({
                 id: 'wh-1', isActive: true, failCount: 0, lastError: null,
-                url: 'https://example.com', events: [], updatedAt: new Date(),
-            });
+                url: 'https://example.com', events: [], updatedAt: new Date()});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'wh-1' },
                 body: { isActive: true },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1417,9 +1332,7 @@ describe('Webhooks Routes', () => {
                     data: expect.objectContaining({
                         isActive: true,
                         failCount: 0,
-                        lastError: null,
-                    }),
-                })
+                        lastError: null})})
             );
         });
 
@@ -1430,8 +1343,7 @@ describe('Webhooks Routes', () => {
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
                 body: { url: 'https://x.com' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1447,8 +1359,7 @@ describe('Webhooks Routes', () => {
                 user: createMockUser(),
                 params: { id: 'wh-1' },
                 body: { url: 'not-valid-url' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1465,8 +1376,7 @@ describe('Webhooks Routes', () => {
                 user: createMockUser(),
                 params: { id: 'wh-1' },
                 body: { isActive: false },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1486,8 +1396,7 @@ describe('Webhooks Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'wh-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1502,8 +1411,7 @@ describe('Webhooks Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'ghost' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1519,8 +1427,7 @@ describe('Webhooks Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'wh-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1539,8 +1446,7 @@ describe('Webhooks Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'wh-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1557,8 +1463,7 @@ describe('Webhooks Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1574,8 +1479,7 @@ describe('Webhooks Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'wh-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1599,16 +1503,14 @@ describe('BOM Routes', () => {
             const bomEntries = [
                 {
                     id: 'bom-1', partId: 'p-1', inventoryItemId: 'inv-1', quantity: 2,
-                    inventoryItem: { id: 'inv-1', name: 'Filter', partNumber: 'FLT-001', unit: 'pcs', currentStock: 10, minimumStock: 5 },
-                },
+                    inventoryItem: { id: 'inv-1', name: 'Filter', partNumber: 'FLT-001', unit: 'pcs', currentStock: 10, minimumStock: 5 }},
             ];
             mockPrisma.billOfMaterial.findMany.mockResolvedValue(bomEntries);
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1624,8 +1526,7 @@ describe('BOM Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'nonexistent' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1640,8 +1541,7 @@ describe('BOM Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1660,15 +1560,13 @@ describe('BOM Routes', () => {
             mockPrisma.billOfMaterial.findFirst.mockResolvedValue(null); // no duplicate
             mockPrisma.billOfMaterial.create.mockResolvedValue({
                 id: 'bom-new', partId: 'p-1', inventoryItemId: 'inv-1', quantity: 3,
-                inventoryItem: { id: 'inv-1', name: 'Filter', partNumber: 'FLT-001', unit: 'pcs', currentStock: 10, minimumStock: 5 },
-            });
+                inventoryItem: { id: 'inv-1', name: 'Filter', partNumber: 'FLT-001', unit: 'pcs', currentStock: 10, minimumStock: 5 }});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1' },
                 body: { inventoryItemId: 'inv-1', quantity: 3 },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1685,8 +1583,7 @@ describe('BOM Routes', () => {
                 user: createMockUser(),
                 params: { partId: 'nonexistent' },
                 body: { inventoryItemId: 'inv-1', quantity: 1 },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1703,8 +1600,7 @@ describe('BOM Routes', () => {
                 user: createMockUser(),
                 params: { partId: 'p-1' },
                 body: { inventoryItemId: 'nonexistent', quantity: 1 },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1722,8 +1618,7 @@ describe('BOM Routes', () => {
                 user: createMockUser(),
                 params: { partId: 'p-1' },
                 body: { inventoryItemId: 'inv-1', quantity: 1 },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1742,8 +1637,7 @@ describe('BOM Routes', () => {
                 user: createMockUser(),
                 params: { partId: 'p-1' },
                 body: { inventoryItemId: 'inv-1', quantity: 1 },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1760,15 +1654,13 @@ describe('BOM Routes', () => {
             mockPrisma.billOfMaterial.findFirst.mockResolvedValue({ id: 'bom-1', partId: 'p-1' });
             mockPrisma.billOfMaterial.update.mockResolvedValue({
                 id: 'bom-1', quantity: 5, notes: 'Updated',
-                inventoryItem: { id: 'inv-1', name: 'Filter', partNumber: 'FLT-001', unit: 'pcs', currentStock: 10, minimumStock: 5 },
-            });
+                inventoryItem: { id: 'inv-1', name: 'Filter', partNumber: 'FLT-001', unit: 'pcs', currentStock: 10, minimumStock: 5 }});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1', bomId: 'bom-1' },
                 body: { quantity: 5, notes: 'Updated' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1784,8 +1676,7 @@ describe('BOM Routes', () => {
                 user: createMockUser(),
                 params: { partId: 'p-1', bomId: 'nonexistent' },
                 body: { quantity: 2 },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1802,8 +1693,7 @@ describe('BOM Routes', () => {
                 user: createMockUser(),
                 params: { partId: 'p-1', bomId: 'bom-1' },
                 body: { quantity: 2 },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1823,8 +1713,7 @@ describe('BOM Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1', bomId: 'bom-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1839,8 +1728,7 @@ describe('BOM Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1', bomId: 'ghost' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1856,8 +1744,7 @@ describe('BOM Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1', bomId: 'bom-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1887,8 +1774,7 @@ describe('Running Hours Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1' },
-                query: { page: '1', limit: '50' },
-            });
+                query: { page: '1', limit: '50' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1904,8 +1790,7 @@ describe('Running Hours Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'nonexistent' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1920,8 +1805,7 @@ describe('Running Hours Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1942,12 +1826,10 @@ describe('Running Hours Routes', () => {
                 nextMaintenanceHours: null,
                 warningHoursBefore: 50,
                 assignments: [],
-                system: { name: 'Main Engine', facility: { id: 'f-1', name: 'Ship A' } },
-            });
+                system: { name: 'Main Engine', facility: { id: 'f-1', name: 'Ship A' } }});
             const logResult = {
                 id: 'rh-new', reading: 1100, partId: 'p-1',
-                recordedBy: { id: 'u-1', name: 'John' },
-            };
+                recordedBy: { id: 'u-1', name: 'John' }};
             mockPrisma.runningHoursLog.create.mockResolvedValue(logResult);
             mockPrisma.part.update.mockResolvedValue({});
 
@@ -1955,8 +1837,7 @@ describe('Running Hours Routes', () => {
                 user: createMockUser(),
                 params: { partId: 'p-1' },
                 body: { reading: 1100, notes: 'Monthly reading' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1973,8 +1854,7 @@ describe('Running Hours Routes', () => {
                 user: createMockUser(),
                 params: { partId: 'nonexistent' },
                 body: { reading: 500 },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1987,15 +1867,13 @@ describe('Running Hours Routes', () => {
             mockPrisma.part.findFirst.mockResolvedValue({
                 id: 'p-1', runningHoursEnabled: false,
                 currentRunningHours: 0, assignments: [],
-                system: { name: 'Main', facility: { id: 'f-1', name: 'Ship' } },
-            });
+                system: { name: 'Main', facility: { id: 'f-1', name: 'Ship' } }});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1' },
                 body: { reading: 500 },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -2010,15 +1888,13 @@ describe('Running Hours Routes', () => {
                 runningHoursEnabled: true,
                 currentRunningHours: 1000,
                 assignments: [],
-                system: { name: 'Main', facility: { id: 'f-1', name: 'Ship' } },
-            });
+                system: { name: 'Main', facility: { id: 'f-1', name: 'Ship' } }});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1' },
                 body: { reading: 500 },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -2032,16 +1908,14 @@ describe('Running Hours Routes', () => {
                 id: 'p-1', runningHoursEnabled: true,
                 currentRunningHours: 0, nextMaintenanceHours: null,
                 warningHoursBefore: 50, assignments: [],
-                system: { name: 'Main', facility: { id: 'f-1', name: 'Ship' } },
-            });
+                system: { name: 'Main', facility: { id: 'f-1', name: 'Ship' } }});
             mockPrisma.$transaction.mockRejectedValue(new Error('TX error'));
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { partId: 'p-1' },
                 body: { reading: 100 },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -2063,8 +1937,7 @@ describe('Scan Routes', () => {
         it('redirects facility scan to correct frontend URL', async () => {
             const req = createMockReq({
                 params: { entityType: 'facility', entityId: 'f-123' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
             // The redirect in scan.ts uses (statusCode, url) pattern
             (res as any).redirect = vi.fn((statusOrUrl: any, url?: any) => {
@@ -2092,8 +1965,7 @@ describe('Scan Routes', () => {
         it('redirects system scan to facilities URL', async () => {
             const req = createMockReq({
                 params: { entityType: 'system', entityId: 'sys-456' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
             (res as any).redirect = vi.fn();
 
@@ -2108,8 +1980,7 @@ describe('Scan Routes', () => {
         it('redirects part scan to facilities URL', async () => {
             const req = createMockReq({
                 params: { entityType: 'part', entityId: 'part-789' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
             (res as any).redirect = vi.fn();
 
@@ -2124,8 +1995,7 @@ describe('Scan Routes', () => {
         it('returns 400 for invalid entity type', async () => {
             const req = createMockReq({
                 params: { entityType: 'invalid', entityId: 'abc' },
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
             (res as any).send = vi.fn().mockReturnValue(res);
             (res as any).redirect = vi.fn();

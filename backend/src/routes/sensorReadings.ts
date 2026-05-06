@@ -41,8 +41,7 @@ router.get(
                 startDate,
                 endDate,
                 limit = '100',
-                offset = '0',
-            } = req.query;
+                offset = '0'} = req.query;
 
             const { getTenantPrisma } = await import('../config/tenantPrisma');
             const prisma = getTenantPrisma(companyId);
@@ -65,8 +64,7 @@ router.get(
                     where,
                     orderBy: { recordedAt: 'desc' },
                     take: parseInt(limit as string),
-                    skip: parseInt(offset as string),
-                }),
+                    skip: parseInt(offset as string)}),
                 prisma.sensorReading.count({ where }),
             ]);
 
@@ -76,17 +74,14 @@ router.get(
                     total,
                     limit: parseInt(limit as string),
                     offset: parseInt(offset as string),
-                    hasMore: parseInt(offset as string) + readings.length < total,
-                },
+                    hasMore: parseInt(offset as string) + readings.length < total},
                 filters: {
                     partId,
                     sensorType,
                     facilityId,
                     source,
                     startDate,
-                    endDate,
-                },
-            });
+                    endDate}});
         } catch (error) {
             logger.error('Failed to get sensor readings', { error });
             return errorResponse(res, 500, 'Failed to get sensor readings', ErrorCode.INTERNAL_ERROR);
@@ -132,8 +127,7 @@ router.post(
                 reading,
                 alertsGenerated: alerts.length,
                 anomalyDetected: anomalyResult?.isAnomaly || false,
-                anomalyResult,
-            });
+                anomalyResult});
         } catch (error) {
             logger.error('Failed to create sensor reading', { error, body: req.body });
             return errorResponse(res, 500, 'Failed to create sensor reading', ErrorCode.INTERNAL_ERROR);
@@ -182,8 +176,7 @@ router.get(
                 partId,
                 sensorType: sensorType || 'all',
                 count: history.length,
-                readings: history,
-            });
+                readings: history});
         } catch (error) {
             logger.error('Failed to get sensor history', { error, partId: req.params.partId });
             return errorResponse(res, 500, 'Failed to get sensor history', ErrorCode.INTERNAL_ERROR);
@@ -221,8 +214,7 @@ router.get(
                 partId,
                 sensorType,
                 period,
-                stats,
-            });
+                stats});
         } catch (error) {
             logger.error('Failed to get sensor stats', { error, partId: req.params.partId });
             return errorResponse(res, 500, 'Failed to get sensor stats', ErrorCode.INTERNAL_ERROR);
@@ -297,8 +289,7 @@ router.put(
 
             // Verify threshold exists and belongs to company
             const existing = await prisma.sensorThreshold.findFirst({
-                where: { id, companyId },
-            });
+                where: { id, companyId }});
 
             if (!existing) {
                 return errorResponse(res, 404, 'Threshold not found', ErrorCode.NOT_FOUND);
@@ -314,9 +305,7 @@ router.put(
                     ...(warningThreshold !== undefined && { warningThreshold }),
                     ...(criticalThreshold !== undefined && { criticalThreshold }),
                     ...(enabled !== undefined && { enabled }),
-                    facilityId,
-                },
-            });
+                    facilityId}});
 
             logger.info('Threshold updated', { thresholdId: id, companyId });
 

@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { validationResult, body, param, query } from 'express-validator';
-import { authenticate, authorize } from '../middleware';
-import { UserRole, SurveyStatus, SurveyType, ClassSociety } from '@prisma/client';
+import {authenticate, requireRole} from '../middleware';
+import { SurveyStatus, SurveyType, ClassSociety } from '@prisma/client';
 import { isAdminRole } from '../config/rbac';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {
@@ -14,8 +14,7 @@ import {
     getSurveyStats,
     getUpcomingSurveys,
     CreateSurveyInput,
-    UpdateSurveyInput,
-} from '../services/surveyService';
+    UpdateSurveyInput} from '../services/surveyService';
 import logger from '../config/logger';
 
 const router = Router();
@@ -29,9 +28,7 @@ async function hasFacilityAccess(user: any, facilityId: string): Promise<boolean
     const assignment = await db.facilityAssignment.findFirst({
         where: {
             userId: user.id,
-            facilityId: facilityId,
-        },
-    });
+            facilityId: facilityId}});
     return !!assignment;
 }
 
@@ -81,8 +78,7 @@ router.get('/',
                     error: {
                         code: 'VALIDATION_ERROR',
                         message: 'Invalid query parameters',
-                        details: errors.array(),
-                    }
+                        details: errors.array()}
                 });
                 return;
             }
@@ -105,16 +101,14 @@ router.get('/',
                 classSociety: classSociety as ClassSociety | undefined,
                 search: search as string | undefined,
                 dueDateFrom: dueDateFrom ? new Date(dueDateFrom as string) : undefined,
-                dueDateTo: dueDateTo ? new Date(dueDateTo as string) : undefined,
-            };
+                dueDateTo: dueDateTo ? new Date(dueDateTo as string) : undefined};
 
             const result = await listSurveys(user.companyId, filters);
 
             res.json({
                 success: true,
                 data: result.surveys,
-                meta: { total: result.total },
-            });
+                meta: { total: result.total }});
         } catch (error: any) {
             logger.error('Error listing surveys', { error, user: req.user?.id });
             res.status(500).json({
@@ -231,8 +225,7 @@ router.get('/:id',
 
             res.json({
                 success: true,
-                data: { ...survey, findings },
-            });
+                data: { ...survey, findings }});
         } catch (error: any) {
             logger.error('Error fetching survey', { error, surveyId: req.params.id });
             res.status(500).json({
@@ -247,7 +240,7 @@ router.get('/:id',
 // ============================================
 router.post('/',
     authenticate,
-    authorize(UserRole.MANAGER),
+    requireRole('MANAGER'),
     validateSurveyCreate,
     async (req: Request, res: Response) => {
         try {
@@ -257,8 +250,7 @@ router.post('/',
                     error: {
                         code: 'VALIDATION_ERROR',
                         message: 'Validation failed',
-                        details: errors.array(),
-                    }
+                        details: errors.array()}
                 });
                 return;
             }
@@ -268,8 +260,7 @@ router.post('/',
                 ...req.body,
                 dueDate: new Date(req.body.dueDate),
                 windowStart: req.body.windowStart ? new Date(req.body.windowStart) : undefined,
-                windowEnd: req.body.windowEnd ? new Date(req.body.windowEnd) : undefined,
-            };
+                windowEnd: req.body.windowEnd ? new Date(req.body.windowEnd) : undefined};
 
             // Check facility access
             if (!await hasFacilityAccess(user, data.facilityId)) {
@@ -283,8 +274,7 @@ router.post('/',
 
             res.status(201).json({
                 success: true,
-                data: survey,
-            });
+                data: survey});
         } catch (error: any) {
             logger.error('Error creating survey', { error, user: req.user?.id });
 
@@ -307,7 +297,7 @@ router.post('/',
 // ============================================
 router.put('/:id',
     authenticate,
-    authorize(UserRole.MANAGER),
+    requireRole('MANAGER'),
     validateSurveyUpdate,
     async (req: Request, res: Response) => {
         try {
@@ -317,8 +307,7 @@ router.put('/:id',
                     error: {
                         code: 'VALIDATION_ERROR',
                         message: 'Validation failed',
-                        details: errors.array(),
-                    }
+                        details: errors.array()}
                 });
                 return;
             }
@@ -342,8 +331,7 @@ router.put('/:id',
             }
 
             const data: UpdateSurveyInput = {
-                ...req.body,
-            };
+                ...req.body};
 
             if (req.body.dueDate) {
                 data.dueDate = new Date(req.body.dueDate);
@@ -362,8 +350,7 @@ router.put('/:id',
 
             res.json({
                 success: true,
-                data: survey,
-            });
+                data: survey});
         } catch (error: any) {
             logger.error('Error updating survey', { error, surveyId: req.params.id });
             res.status(500).json({
@@ -378,7 +365,7 @@ router.put('/:id',
 // ============================================
 router.patch('/:id/status',
     authenticate,
-    authorize(UserRole.TECHNICIAN),
+    requireRole('TECHNICIAN'),
     validateStatusUpdate,
     async (req: Request, res: Response) => {
         try {
@@ -388,8 +375,7 @@ router.patch('/:id/status',
                     error: {
                         code: 'VALIDATION_ERROR',
                         message: 'Validation failed',
-                        details: errors.array(),
-                    }
+                        details: errors.array()}
                 });
                 return;
             }
@@ -417,8 +403,7 @@ router.patch('/:id/status',
 
             res.json({
                 success: true,
-                data: survey,
-            });
+                data: survey});
         } catch (error: any) {
             logger.error('Error updating survey status', { error, surveyId: req.params.id });
             res.status(500).json({
@@ -433,7 +418,7 @@ router.patch('/:id/status',
 // ============================================
 router.delete('/:id',
     authenticate,
-    authorize(UserRole.MANAGER),
+    requireRole('MANAGER'),
     [param('id').isUUID()],
     async (req: Request, res: Response) => {
         try {
@@ -467,8 +452,7 @@ router.delete('/:id',
 
             res.json({
                 success: true,
-                message: 'Survey deleted successfully',
-            });
+                message: 'Survey deleted successfully'});
         } catch (error: any) {
             logger.error('Error deleting survey', { error, surveyId: req.params.id });
             res.status(500).json({

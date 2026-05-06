@@ -15,8 +15,7 @@ const qrRateLimiter = rateLimit({
     max: 50,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many QR requests. Please try again later.' } },
-});
+    message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many QR requests. Please try again later.' } }});
 
 // Stricter limiter for batch operations
 const qrBatchLimiter = rateLimit({
@@ -24,8 +23,7 @@ const qrBatchLimiter = rateLimit({
     max: 5,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many batch QR requests. Please try again later.' } },
-});
+    message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many batch QR requests. Please try again later.' } }});
 
 // Apply QR rate limiter to all routes
 router.use(qrRateLimiter);
@@ -84,8 +82,7 @@ router.get('/:entityType/:entityId', authenticate, async (req: Request, res: Res
         // Get company subdomain
         const company = await db.company.findFirst({
             where: { id: user.companyId },
-            select: { subdomain: true },
-        });
+            select: { subdomain: true }});
 
         const buffer = await generateQRPng(
             entityType as QREntityType,
@@ -97,8 +94,7 @@ router.get('/:entityType/:entityId', authenticate, async (req: Request, res: Res
         res.set({
             'Content-Type': 'image/png',
             'Content-Disposition': `inline; filename="${entityType}-${entityId.substring(0, 8)}.png"`,
-            'Cache-Control': 'public, max-age=86400',
-        });
+            'Cache-Control': 'public, max-age=86400'});
         res.send(buffer);
     } catch (error) {
         logger.error('Failed to generate QR PNG', { error });
@@ -128,16 +124,14 @@ router.get('/:entityType/:entityId/svg', authenticate, async (req: Request, res:
 
         const company = await db.company.findFirst({
             where: { id: user.companyId },
-            select: { subdomain: true },
-        });
+            select: { subdomain: true }});
 
         const svg = await generateQRSvg(entityType as QREntityType, entityId, company?.subdomain);
 
         res.set({
             'Content-Type': 'image/svg+xml',
             'Content-Disposition': `inline; filename="${entityType}-${entityId.substring(0, 8)}.svg"`,
-            'Cache-Control': 'public, max-age=86400',
-        });
+            'Cache-Control': 'public, max-age=86400'});
         res.send(svg);
     } catch (error) {
         logger.error('Failed to generate QR SVG', { error });
@@ -166,8 +160,7 @@ router.post('/batch', qrBatchLimiter, authenticate, async (req: Request, res: Re
         const db = getTenantPrisma(user.companyId) as any;
         const company = await db.company.findFirst({
             where: { id: user.companyId },
-            select: { subdomain: true },
-        });
+            select: { subdomain: true }});
 
         // Resolve labels
         const enrichedItems = await Promise.all(
@@ -176,8 +169,7 @@ router.post('/batch', qrBatchLimiter, authenticate, async (req: Request, res: Re
                 return {
                     entityType: item.entityType as QREntityType,
                     entityId: item.entityId,
-                    label: name || `${item.entityType}-${item.entityId.substring(0, 8)}`,
-                };
+                    label: name || `${item.entityType}-${item.entityId.substring(0, 8)}`};
             })
         );
 
@@ -186,8 +178,7 @@ router.post('/batch', qrBatchLimiter, authenticate, async (req: Request, res: Re
         // Stream ZIP
         res.set({
             'Content-Type': 'application/zip',
-            'Content-Disposition': 'attachment; filename="qr-codes.zip"',
-        });
+            'Content-Disposition': 'attachment; filename="qr-codes.zip"'});
 
         const archive = archiver('zip', { zlib: { level: 6 } });
         archive.pipe(res);
@@ -216,30 +207,26 @@ router.get('/labels/:facilityId', authenticate, async (req: Request, res: Respon
 
         const facility = await db.facility.findFirst({
             where: { id: facilityId },
-            select: { id: true, name: true, identifier: true },
-        });
+            select: { id: true, name: true, identifier: true }});
         if (!facility) {
             return res.status(404).json({ error: 'Facility not found' });
         }
 
         const company = await db.company.findFirst({
             where: { id: user.companyId },
-            select: { subdomain: true },
-        });
+            select: { subdomain: true }});
 
         // Get systems
         const systems = await db.system.findMany({
             where: { facilityId },
             select: { id: true, name: true },
-            orderBy: { name: 'asc' },
-        });
+            orderBy: { name: 'asc' }});
 
         // Get parts (through systems)
         const parts = await db.part.findMany({
             where: { system: { facilityId } },
             select: { id: true, name: true, partNumber: true, system: { select: { name: true } } },
-            orderBy: { name: 'asc' },
-        });
+            orderBy: { name: 'asc' }});
 
         // Build label data — collect all items as { type, id, name, subtitle }
         const labels: { type: QREntityType; id: string; name: string; subtitle: string; scanUrl: string }[] = [];
@@ -250,8 +237,7 @@ router.get('/labels/:facilityId', authenticate, async (req: Request, res: Respon
             id: facility.id,
             name: facility.name,
             subtitle: facility.identifier || '',
-            scanUrl: buildScanUrl('facility', facility.id, company?.subdomain),
-        });
+            scanUrl: buildScanUrl('facility', facility.id, company?.subdomain)});
 
         for (const sys of systems) {
             labels.push({
@@ -259,8 +245,7 @@ router.get('/labels/:facilityId', authenticate, async (req: Request, res: Respon
                 id: sys.id,
                 name: sys.name,
                 subtitle: facility.name,
-                scanUrl: buildScanUrl('system', sys.id, company?.subdomain),
-            });
+                scanUrl: buildScanUrl('system', sys.id, company?.subdomain)});
         }
 
         for (const part of parts) {
@@ -269,16 +254,14 @@ router.get('/labels/:facilityId', authenticate, async (req: Request, res: Respon
                 id: part.id,
                 name: part.name,
                 subtitle: part.partNumber ? `P/N: ${part.partNumber}` : (part.system?.name || ''),
-                scanUrl: buildScanUrl('part', part.id, company?.subdomain),
-            });
+                scanUrl: buildScanUrl('part', part.id, company?.subdomain)});
         }
 
         // Return JSON data (frontend will render the print view)
         res.json({
             facility: { id: facility.id, name: facility.name, identifier: facility.identifier },
             labels,
-            totalCount: labels.length,
-        });
+            totalCount: labels.length});
     } catch (error) {
         logger.error('Failed to generate QR labels', { error });
         res.status(500).json({ error: 'Failed to generate QR labels' });
@@ -307,8 +290,7 @@ router.get('/:entityType/:entityId/info', authenticate, async (req: Request, res
 
         const company = await db.company.findFirst({
             where: { id: user.companyId },
-            select: { subdomain: true },
-        });
+            select: { subdomain: true }});
 
         const scanUrl = buildScanUrl(entityType as QREntityType, entityId, company?.subdomain);
 
@@ -327,8 +309,7 @@ router.get('/:entityType/:entityId/info', authenticate, async (req: Request, res
             entityName: name,
             scanUrl,
             pngDataUrl,
-            svgContent,
-        });
+            svgContent});
     } catch (error) {
         logger.error('Failed to get QR info', { error });
         res.status(500).json({ error: 'Failed to get QR info' });

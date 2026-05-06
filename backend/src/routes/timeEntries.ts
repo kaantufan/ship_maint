@@ -38,13 +38,11 @@ router.post(
                 workOrderId,
                 userId,
                 hourlyRate,
-                companyId,
-            });
+                companyId});
 
             return successResponse(res, {
                 timeEntry,
-                message: 'Timer started successfully',
-            });
+                message: 'Timer started successfully'});
         } catch (error) {
             logger.error('Failed to start timer', { error, workOrderId: req.params.id });
 
@@ -101,13 +99,11 @@ router.post(
 
             const timeEntry = await timeEntryService.stopTimer(prisma, {
                 timeEntryId: activeTimer.id,
-                companyId,
-            });
+                companyId});
 
             return successResponse(res, {
                 timeEntry,
-                message: 'Timer stopped successfully',
-            });
+                message: 'Timer stopped successfully'});
         } catch (error) {
             logger.error('Failed to stop timer', { error, workOrderId: req.params.id });
 
@@ -160,8 +156,7 @@ router.get(
 
             return successResponse(res, {
                 timeEntries,
-                summary: costSummary,
-            });
+                summary: costSummary});
         } catch (error) {
             logger.error('Failed to get time entries', { error, workOrderId: req.params.id });
             return errorResponse(res, 500, 'Failed to get time entries', ErrorCode.INTERNAL_ERROR);
@@ -188,8 +183,7 @@ router.get(
             if (!activeTimer) {
                 return successResponse(res, {
                     hasActiveTimer: false,
-                    timeEntry: null,
-                });
+                    timeEntry: null});
             }
 
             // Calculate elapsed time
@@ -200,8 +194,7 @@ router.get(
                 hasActiveTimer: true,
                 timeEntry: activeTimer,
                 elapsedMinutes,
-                elapsedFormatted: `${Math.floor(elapsedMinutes / 60)}h ${elapsedMinutes % 60}m`,
-            });
+                elapsedFormatted: `${Math.floor(elapsedMinutes / 60)}h ${elapsedMinutes % 60}m`});
         } catch (error) {
             logger.error('Failed to get active timer', { error });
             return errorResponse(res, 500, 'Failed to get active timer', ErrorCode.INTERNAL_ERROR);
@@ -263,8 +256,7 @@ router.put(
             const input: timeEntryService.UpdateTimeEntryInput = {
                 ...(startTime && { startTime: new Date(startTime) }),
                 ...(endTime !== undefined && { endTime: endTime ? new Date(endTime) : null }),
-                ...(hourlyRate !== undefined && { hourlyRate }),
-            };
+                ...(hourlyRate !== undefined && { hourlyRate })};
 
             const updatedEntry = await timeEntryService.updateTimeEntry(
                 prisma,
@@ -275,8 +267,7 @@ router.put(
 
             return successResponse(res, {
                 timeEntry: updatedEntry,
-                message: 'Time entry updated successfully',
-            });
+                message: 'Time entry updated successfully'});
         } catch (error) {
             logger.error('Failed to update time entry', { error, timeEntryId: req.params.id });
 
@@ -342,8 +333,7 @@ router.delete(
             await timeEntryService.deleteTimeEntry(prisma, timeEntryId, companyId);
 
             return successResponse(res, {
-                message: 'Time entry deleted successfully',
-            });
+                message: 'Time entry deleted successfully'});
         } catch (error) {
             logger.error('Failed to delete time entry', { error, timeEntryId: req.params.id });
 
@@ -399,8 +389,7 @@ router.get(
             const userIds = [...new Set(entries.map(e => e.userId))];
             const users = await prisma.user.findMany({
                 where: { id: { in: userIds }, companyId },
-                select: { id: true, name: true, email: true },
-            });
+                select: { id: true, name: true, email: true }});
             const userMap = new Map(users.map(u => [u.id, u]));
 
             const costByUser = new Map<string, { name: string; totalCost: number; totalMinutes: number }>();
@@ -410,8 +399,7 @@ router.get(
                     const existing = costByUser.get(entry.userId) || {
                         name: user.name,
                         totalCost: 0,
-                        totalMinutes: 0,
-                    };
+                        totalMinutes: 0};
                     existing.totalCost += entry.totalCost || 0;
                     existing.totalMinutes += entry.duration || 0;
                     costByUser.set(entry.userId, existing);
@@ -422,10 +410,8 @@ router.get(
                 summary: costSummary,
                 costByUser: Array.from(costByUser.entries()).map(([userId, data]) => ({
                     userId,
-                    ...data,
-                })),
-                timeEntries: entries,
-            });
+                    ...data})),
+                timeEntries: entries});
         } catch (error) {
             logger.error('Failed to get cost breakdown', { error, workOrderId: req.params.id });
             return errorResponse(res, 500, 'Failed to get cost breakdown', ErrorCode.INTERNAL_ERROR);
@@ -458,13 +444,11 @@ router.post(
 
             const timeEntry = await timeEntryService.stopTimer(prisma, {
                 timeEntryId,
-                companyId,
-            });
+                companyId});
 
             return successResponse(res, {
                 timeEntry,
-                message: 'Timer stopped successfully',
-            });
+                message: 'Timer stopped successfully'});
         } catch (error) {
             logger.error('Failed to stop timer by ID', { error, timeEntryId: req.params.id });
 
@@ -534,17 +518,14 @@ router.get(
             return successResponse(res, {
                 period: {
                     startDate: startDate.toISOString(),
-                    endDate: endDate.toISOString(),
-                },
+                    endDate: endDate.toISOString()},
                 summary: {
                     totalMinutes,
                     totalHours: parseFloat((totalMinutes / 60).toFixed(2)),
                     totalCost: parseFloat(totalCost.toFixed(2)),
                     entryCount: entries.length,
-                    workOrderCount: workOrderIds.size,
-                },
-                entries,
-            });
+                    workOrderCount: workOrderIds.size},
+                entries});
         } catch (error) {
             logger.error('Failed to get user time summary', { error });
             return errorResponse(res, 500, 'Failed to get time summary', ErrorCode.INTERNAL_ERROR);

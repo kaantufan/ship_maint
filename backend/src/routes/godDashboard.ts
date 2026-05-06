@@ -16,8 +16,7 @@ const godRateLimiter = rateLimit({
     message: { success: false, error: 'Too many god dashboard requests, slow down' },
     standardHeaders: true,
     legacyHeaders: false,
-    validate: false,
-});
+    validate: false});
 router.use(godRateLimiter);
 
 // PLATFORM_ADMIN role enforcement — only PLATFORM_ADMIN can access god endpoints
@@ -172,8 +171,7 @@ router.get('/errors',
                         userId: true,
                         ipAddress: true,
                         metadata: true,
-                        createdAt: true,
-                    },
+                        createdAt: true},
                     orderBy: { createdAt: 'desc' },
                     skip: (page - 1) * pageSize,
                     take: pageSize
@@ -436,8 +434,7 @@ router.get('/system-health', async (req: Request, res: Response) => {
             heapUsed: memUsage.heapUsed,
             heapTotal: memUsage.heapTotal,
             rss: memUsage.rss,
-            external: memUsage.external,
-        };
+            external: memUsage.external};
 
         // CPU info
         const cpus = os.cpus();
@@ -450,8 +447,7 @@ router.get('/system-health', async (req: Request, res: Response) => {
         const cpu = {
             model: cpus[0]?.model ?? 'Unknown',
             count: cpus.length,
-            usage: Math.round(cpuUsage * 10) / 10,
-        };
+            usage: Math.round(cpuUsage * 10) / 10};
 
         // DB latency check
         const dbStart = Date.now();
@@ -476,8 +472,7 @@ router.get('/system-health', async (req: Request, res: Response) => {
             totalErrors24h,
             errorRate: totalRequests24h > 0
                 ? Math.round((totalErrors24h / totalRequests24h) * 10000) / 100
-                : 0,
-        };
+                : 0};
 
         res.json({
             success: true,
@@ -486,8 +481,7 @@ router.get('/system-health', async (req: Request, res: Response) => {
                 cpu,
                 uptime: process.uptime(),
                 dbLatency,
-                apiStats,
-            }
+                apiStats}
         });
     } catch (error) {
         logger.error('God system-health error', { error });
@@ -721,14 +715,12 @@ router.get('/facilities',
                         _count: {
                             select: {
                                 assignments: true,
-                                workOrders: true,
-                            }
+                                workOrders: true}
                         }
                     },
                     orderBy: { createdAt: 'desc' },
                     skip: (page - 1) * limit,
-                    take: limit,
-                }),
+                    take: limit}),
                 prisma.facility.count({ where }),
             ]);
 
@@ -743,8 +735,7 @@ router.get('/facilities',
                 facilityType: f.facilityType?.name ?? null,
                 personnelCount: f._count.assignments,
                 taskCount: f._count.workOrders,
-                createdAt: f.createdAt,
-            }));
+                createdAt: f.createdAt}));
 
             res.json({
                 success: true,
@@ -753,9 +744,7 @@ router.get('/facilities',
                     page,
                     limit,
                     total,
-                    totalPages: Math.ceil(total / limit),
-                },
-            });
+                    totalPages: Math.ceil(total / limit)}});
         } catch (error) {
             logger.error('God facilities error', { error });
             res.status(500).json({ success: false, error: 'Failed to fetch facilities' });

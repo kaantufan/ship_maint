@@ -5,7 +5,7 @@ import jwt from 'jsonwebtoken';
 import { body, validationResult } from 'express-validator';
 import { prisma } from '../config/database';
 import { config } from '../config';
-import { authenticate, authorize } from '../middleware';
+import {authenticate, requireRole} from '../middleware';
 import { trackError } from '../middleware/errorTracker';
 import { MaintenanceStatus, UserRole, UserStatus } from '@prisma/client';
 import { authService } from '../services/authService';
@@ -42,8 +42,7 @@ function setAuthCookies(res: Response, accessToken: string, refreshToken: string
         sameSite: 'strict',
         domain: config.cookieDomain || undefined,
         maxAge: 15 * 60 * 1000, // 15 minutes
-        path: '/',
-    });
+        path: '/'});
 
     // Refresh token cookie — long-lived, only sent to /api/auth endpoints
     res.cookie('refresh_token', refreshToken, {
@@ -52,8 +51,7 @@ function setAuthCookies(res: Response, accessToken: string, refreshToken: string
         sameSite: 'strict',
         domain: config.cookieDomain || undefined,
         maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-        path: '/api/auth',
-    });
+        path: '/api/auth'});
 }
 
 /**
@@ -69,8 +67,7 @@ function clearAuthCookies(res: Response) {
         httpOnly: true,
         secure: config.cookieSecure,
         sameSite: 'strict' as const,
-        domain: config.cookieDomain || undefined,
-    };
+        domain: config.cookieDomain || undefined};
     res.clearCookie('access_token', { ...baseOpts, path: '/' });
     res.clearCookie('refresh_token', { ...baseOpts, path: '/api/auth' });
 }
@@ -100,13 +97,11 @@ router.post('/login',
                 logger.warn('[Login] Turnstile verification failed', {
                     identifier,
                     ipAddress,
-                    reason: turnstileResult.reason,
-                });
+                    reason: turnstileResult.reason});
                 res.status(400).json({
                     success: false,
                     error: 'Bot doğrulaması başarısız. Lütfen sayfayı yenileyin ve tekrar deneyin.',
-                    code: 'TURNSTILE_FAILED',
-                });
+                    code: 'TURNSTILE_FAILED'});
                 return;
             }
 
@@ -247,8 +242,7 @@ router.post('/login',
                     ipAddress: true,
                     lastIpAddress: true,
                     isActive: true,
-                    refreshTokenId: true,
-                },
+                    refreshTokenId: true},
                 orderBy: { lastActiveAt: 'desc' }
             });
 
@@ -386,8 +380,7 @@ router.post('/refresh', async (req: Request, res: Response) => {
             success: true,
             data: {
                 accessToken: tokens.accessToken,
-                refreshToken: tokens.refreshToken,
-            }
+                refreshToken: tokens.refreshToken}
         });
     } catch (error) {
         logger.error('Token refresh error', { error });
@@ -550,7 +543,7 @@ router.get('/branding', async (req: Request, res: Response) => {
 // ============================================
 router.put('/terminology',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     body('facility').optional().isString().isLength({ min: 1, max: 50 }),
     body('facilities').optional().isString().isLength({ min: 1, max: 50 }),
     body('system').optional().isString().isLength({ min: 1, max: 50 }),

@@ -1,8 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, authorize, validateMaintenanceTypeCreate, validateMaintenanceTypeUpdate } from '../middleware';
-import { UserRole } from '@prisma/client';
+import {authenticate, requireRole, validateMaintenanceTypeCreate, validateMaintenanceTypeUpdate} from '../middleware';
 
 const router = Router();
 
@@ -24,7 +23,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 });
 
 // Create maintenance type (admin only)
-router.post('/', authenticate, authorize(UserRole.ADMIN), validateMaintenanceTypeCreate,
+router.post('/', authenticate, requireRole('ADMIN'), validateMaintenanceTypeCreate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -49,7 +48,7 @@ router.post('/', authenticate, authorize(UserRole.ADMIN), validateMaintenanceTyp
 );
 
 // Update maintenance type (admin only)
-router.put('/:id', authenticate, authorize(UserRole.ADMIN), validateMaintenanceTypeUpdate,
+router.put('/:id', authenticate, requireRole('ADMIN'), validateMaintenanceTypeUpdate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -83,7 +82,7 @@ router.put('/:id', authenticate, authorize(UserRole.ADMIN), validateMaintenanceT
 );
 
 // Delete maintenance type (admin only)
-router.delete('/:id', authenticate, authorize(UserRole.ADMIN),
+router.delete('/:id', authenticate, requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

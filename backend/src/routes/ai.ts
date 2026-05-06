@@ -23,8 +23,7 @@ const aiRateLimitBurst = rateLimit({
   keyGenerator: aiUserKey,
   message: { error: { code: 'AI_BURST_LIMIT', message: 'Cok hizli istek atiyorsunuz. Lutfen biraz bekleyin.' } },
   standardHeaders: true,
-  legacyHeaders: false,
-});
+  legacyHeaders: false});
 
 // Daily cap: kullanici basina gunluk 100 AI sorgusu (anti-abuse + butce kontrolu)
 const aiRateLimitDaily = rateLimit({
@@ -33,8 +32,7 @@ const aiRateLimitDaily = rateLimit({
   keyGenerator: aiUserKey,
   message: { error: { code: 'AI_DAILY_LIMIT', message: 'Gunluk AI sorgu limitiniz (100) doldu. Yarin tekrar deneyin.' } },
   standardHeaders: true,
-  legacyHeaders: false,
-});
+  legacyHeaders: false});
 
 // --- POST /chat ---
 
@@ -46,20 +44,17 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
 
     if (!message || typeof message !== 'string') {
       return res.status(400).json({
-        error: { code: 'INVALID_INPUT', message: 'message is required and must be a string' },
-      });
+        error: { code: 'INVALID_INPUT', message: 'message is required and must be a string' }});
     }
 
     if (message.length > 4000) {
       return res.status(400).json({
-        error: { code: 'INVALID_INPUT', message: 'message must be 4000 characters or less' },
-      });
+        error: { code: 'INVALID_INPUT', message: 'message must be 4000 characters or less' }});
     }
 
     if (!chatbotType || !VALID_CHATBOT_TYPES.includes(chatbotType)) {
       return res.status(400).json({
-        error: { code: 'INVALID_INPUT', message: 'chatbotType must be one of: HELP, MANUAL, MAINTENANCE' },
-      });
+        error: { code: 'INVALID_INPUT', message: 'chatbotType must be one of: HELP, MANUAL, MAINTENANCE' }});
     }
 
     // Use provider-aware chatService.chat (positional args)
@@ -70,8 +65,7 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
       req.user!.id,
       {
         facilityId,
-        conversationId,
-      }
+        conversationId}
     );
 
     res.json({
@@ -83,14 +77,11 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
         sources: result.sources,
         confidence: result.confidence,
         conversationId: result.conversationId,
-        tokensUsed: result.tokensUsed,
-      },
-    });
+        tokensUsed: result.tokensUsed}});
   } catch (error) {
     logger.error('AI chat failed', { error: error instanceof Error ? error.message : String(error) });
     res.status(500).json({
-      error: { code: 'AI_CHAT_ERROR', message: 'Failed to process AI chat request' },
-    });
+      error: { code: 'AI_CHAT_ERROR', message: 'Failed to process AI chat request' }});
   }
 });
 
@@ -152,20 +143,17 @@ router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimit
 
     if (!documentId || typeof documentId !== 'string') {
       return res.status(400).json({
-        error: { code: 'INVALID_INPUT', message: 'documentId is required' },
-      });
+        error: { code: 'INVALID_INPUT', message: 'documentId is required' }});
     }
 
     // Verify document belongs to the company
     const tenantDb = getTenantPrisma(req.user!.companyId);
     const document = await tenantDb.document.findFirst({
-      where: { id: documentId },
-    });
+      where: { id: documentId }});
 
     if (!document) {
       return res.status(404).json({
-        error: { code: 'NOT_FOUND', message: 'Document not found' },
-      });
+        error: { code: 'NOT_FOUND', message: 'Document not found' }});
     }
 
     // Queue the document for async embedding via BullMQ
@@ -177,13 +165,11 @@ router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimit
       fileType: (document as any).fileType || 'unknown',
       fileName: document.title || document.fileName || 'untitled',
       uploadedById: req.user!.id,
-      category: (document as any).category || undefined,
-    });
+      category: (document as any).category || undefined});
 
     if (!job) {
       return res.status(503).json({
-        error: { code: 'SERVICE_UNAVAILABLE', message: 'Document processing queue is not available. Redis may be offline.' },
-      });
+        error: { code: 'SERVICE_UNAVAILABLE', message: 'Document processing queue is not available. Redis may be offline.' }});
     }
 
     logger.info('Document embedding job queued', { documentId, jobId: job.id });
@@ -194,16 +180,12 @@ router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimit
         status: 'queued',
         documentId,
         jobId: job.id,
-        message: 'Document embedding will be processed asynchronously',
-      },
-    });
+        message: 'Document embedding will be processed asynchronously'}});
   } catch (error) {
     logger.error('Document embedding request failed', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+      error: error instanceof Error ? error.message : String(error)});
     res.status(500).json({
-      error: { code: 'EMBED_ERROR', message: 'Failed to queue document for embedding' },
-    });
+      error: { code: 'EMBED_ERROR', message: 'Failed to queue document for embedding' }});
   }
 });
 
@@ -215,17 +197,14 @@ router.get('/conversations', authenticate, async (req: Request, res: Response) =
     const conversations = await tenantDb.ragConversation.findMany({
       where: { userId: req.user!.id },
       orderBy: { updatedAt: 'desc' },
-      take: 20,
-    });
+      take: 20});
 
     res.json({ success: true, data: conversations });
   } catch (error) {
     logger.error('Failed to list conversations', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+      error: error instanceof Error ? error.message : String(error)});
     res.status(500).json({
-      error: { code: 'LIST_ERROR', message: 'Failed to list conversations' },
-    });
+      error: { code: 'LIST_ERROR', message: 'Failed to list conversations' }});
   }
 });
 
@@ -235,23 +214,19 @@ router.get('/conversations/:id', authenticate, async (req: Request, res: Respons
   try {
     const tenantDb = getTenantPrisma(req.user!.companyId);
     const conversation = await tenantDb.ragConversation.findFirst({
-      where: { id: req.params.id, userId: req.user!.id },
-    });
+      where: { id: req.params.id, userId: req.user!.id }});
 
     if (!conversation) {
       return res.status(404).json({
-        error: { code: 'NOT_FOUND', message: 'Conversation not found' },
-      });
+        error: { code: 'NOT_FOUND', message: 'Conversation not found' }});
     }
 
     res.json({ success: true, data: conversation });
   } catch (error) {
     logger.error('Failed to get conversation', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+      error: error instanceof Error ? error.message : String(error)});
     res.status(500).json({
-      error: { code: 'FETCH_ERROR', message: 'Failed to fetch conversation' },
-    });
+      error: { code: 'FETCH_ERROR', message: 'Failed to fetch conversation' }});
   }
 });
 
@@ -260,22 +235,18 @@ router.delete('/conversations/:id', authenticate, async (req: Request, res: Resp
   try {
     const db = getTenantPrisma(req.user!.companyId);
     const conversation = await db.ragConversation.findFirst({
-      where: { id: req.params.id, userId: req.user!.id },
-    });
+      where: { id: req.params.id, userId: req.user!.id }});
     if (!conversation) {
       return res.status(404).json({
-        error: { code: 'NOT_FOUND', message: 'Conversation not found' },
-      });
+        error: { code: 'NOT_FOUND', message: 'Conversation not found' }});
     }
     await db.ragConversation.delete({ where: { id: req.params.id } });
     res.json({ success: true });
   } catch (error) {
     logger.error('Failed to delete conversation', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+      error: error instanceof Error ? error.message : String(error)});
     res.status(500).json({
-      error: { code: 'DELETE_ERROR', message: 'Failed to delete conversation' },
-    });
+      error: { code: 'DELETE_ERROR', message: 'Failed to delete conversation' }});
   }
 });
 
@@ -290,16 +261,12 @@ router.get('/status', authenticate, async (_req: Request, res: Response) => {
         provider: health.provider,
         models: {
           embedding: process.env.OPENAI_EMBEDDING_MODEL || process.env.OLLAMA_EMBEDDING_MODEL || 'text-embedding-3-small',
-          chat: health.chatModel,
-        },
-        error: health.error,
-      },
-    });
+          chat: health.chatModel},
+        error: health.error}});
   } catch (error) {
     logger.error('AI status check failed', { error });
     res.status(500).json({
-      error: { code: 'STATUS_ERROR', message: 'Failed to check AI status' },
-    });
+      error: { code: 'STATUS_ERROR', message: 'Failed to check AI status' }});
   }
 });
 

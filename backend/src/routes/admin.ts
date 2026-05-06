@@ -61,9 +61,7 @@ router.get('/dashboard', async (req: Request, res: Response) => {
                       subdomain: true,
                       plan: true,
                       status: true,
-                      createdAt: true,
-                  },
-              })
+                      createdAt: true}})
             : [];
 
         res.json({
@@ -76,9 +74,7 @@ router.get('/dashboard', async (req: Request, res: Response) => {
                 totalUsers,
                 activeUsers,
                 planDistribution: planDistribution.map(p => ({ plan: p.plan, count: p._count })),
-                recentTenants,
-            },
-        });
+                recentTenants}});
     } catch (error) {
         logger.error('Admin dashboard error', { error });
         res.status(500).json({ success: false, error: 'Failed to load dashboard' });
@@ -450,8 +446,7 @@ const impersonateLimiter = rateLimit({
     message: { success: false, error: 'Too many impersonation attempts, slow down' },
     standardHeaders: true,
     legacyHeaders: false,
-    validate: false,
-});
+    validate: false});
 
 // Enhanced Impersonate — can target any user in a tenant (God shadow mode)
 // Requires PLATFORM_ADMIN role and password re-verification
@@ -489,8 +484,7 @@ router.post('/tenants/:id/impersonate', impersonateLimiter, async (req: Request,
                     targetCompanyId: req.params.id,
                     description: `Failed impersonation re-authentication attempt`,
                     ipAddress: req.ip || 'unknown',
-                    userAgent: req.headers['user-agent'] || undefined,
-                }
+                    userAgent: req.headers['user-agent'] || undefined}
             });
             res.status(403).json({ success: false, error: 'Password verification failed' });
             return;
@@ -890,8 +884,7 @@ router.get('/me', async (req: Request, res: Response) => {
         }
         const me = await prisma.adminUser.findUnique({
             where: { id: req.adminUser.id },
-            select: { id: true, email: true, name: true, role: true, isActive: true, lastLoginAt: true, createdAt: true },
-        });
+            select: { id: true, email: true, name: true, role: true, isActive: true, lastLoginAt: true, createdAt: true }});
         if (!me || !me.isActive) {
             res.status(401).json({ success: false, error: { code: 'INACTIVE', message: 'Admin user inactive or missing' } });
             return;
@@ -926,13 +919,11 @@ router.get('/users', async (req: Request, res: Response) => {
                 role: true,
                 isActive: true,
                 lastLoginAt: true,
-                createdAt: true,
-            },
+                createdAt: true},
             orderBy: [
                 { role: 'asc' },
                 { createdAt: 'asc' },
-            ],
-        });
+            ]});
         res.json({ success: true, data: users });
     } catch (error) {
         logger.error('Failed to list admin users', { error });
@@ -963,16 +954,13 @@ router.post('/users',
             const passwordHash = await bcrypt.hash(password, 10);
             const created = await prisma.adminUser.create({
                 data: { email, name, passwordHash, role },
-                select: { id: true, email: true, name: true, role: true, isActive: true, createdAt: true },
-            });
+                select: { id: true, email: true, name: true, role: true, isActive: true, createdAt: true }});
             await prisma.adminAuditLog.create({
                 data: {
                     adminUserId: req.adminUser!.id,
                     action: 'ADMIN_USER_CREATE',
                     description: `Created admin user ${created.email} with role ${role}`,
-                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown',
-                },
-            });
+                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown'}});
             logger.info('Admin user created', { creatorId: req.adminUser!.id, newUserId: created.id, role });
             res.status(201).json({ success: true, data: created });
         } catch (error) {
@@ -1022,19 +1010,15 @@ router.patch('/users/:id',
                 data: {
                     ...(role !== undefined && { role }),
                     ...(isActive !== undefined && { isActive }),
-                    ...(name !== undefined && { name }),
-                },
-                select: { id: true, email: true, name: true, role: true, isActive: true, lastLoginAt: true, createdAt: true },
-            });
+                    ...(name !== undefined && { name })},
+                select: { id: true, email: true, name: true, role: true, isActive: true, lastLoginAt: true, createdAt: true }});
 
             await prisma.adminAuditLog.create({
                 data: {
                     adminUserId: req.adminUser!.id,
                     action: 'ADMIN_USER_UPDATE',
                     description: `Updated admin user ${updated.email}: ${JSON.stringify({ role, isActive, name })}`,
-                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown',
-                },
-            });
+                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown'}});
             res.json({ success: true, data: updated });
         } catch (error) {
             logger.error('Failed to update admin user', { error });
@@ -1069,9 +1053,7 @@ router.post('/users/:id/reset-password',
                     adminUserId: req.adminUser!.id,
                     action: 'ADMIN_USER_PASSWORD_RESET',
                     description: `Reset password for admin user ${target.email}`,
-                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown',
-                },
-            });
+                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown'}});
             res.json({ success: true, message: 'Password reset successfully' });
         } catch (error) {
             logger.error('Failed to reset admin password', { error });
@@ -1100,16 +1082,13 @@ router.delete('/users/:id',
             const updated = await prisma.adminUser.update({
                 where: { id },
                 data: { isActive: false },
-                select: { id: true, email: true, isActive: true },
-            });
+                select: { id: true, email: true, isActive: true }});
             await prisma.adminAuditLog.create({
                 data: {
                     adminUserId: req.adminUser!.id,
                     action: 'ADMIN_USER_DELETE',
                     description: `Deactivated admin user ${target.email}`,
-                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown',
-                },
-            });
+                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown'}});
             res.json({ success: true, data: updated });
         } catch (error) {
             logger.error('Failed to delete admin user', { error });

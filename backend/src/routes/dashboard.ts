@@ -373,20 +373,16 @@ router.get('/recent-actions', authenticate, checkFacilityAccess, async (req: Req
                     part: {
                         select: { name: true, system: { select: { facility: { select: { name: true } } } } }
                     },
-                    performedBy: { select: { name: true } },
-                },
+                    performedBy: { select: { name: true } }},
                 orderBy: { createdAt: 'desc' },
-                take: 10,
-            }),
+                take: 10}),
             db.workOrder.findMany({
                 where: workOrderWhere,
                 include: {
                     createdBy: { select: { name: true } },
-                    facility: { select: { name: true } },
-                },
+                    facility: { select: { name: true } }},
                 orderBy: { createdAt: 'desc' },
-                take: 10,
-            }),
+                take: 10}),
         ]);
 
         // Merge and sort by date
@@ -401,8 +397,7 @@ router.get('/recent-actions', authenticate, checkFacilityAccess, async (req: Req
                 facilityName: m.part.system.facility.name,
                 performedBy: m.performedBy.name,
                 performedAt: m.createdAt,
-                status: m.status,
-            })),
+                status: m.status})),
             ...recentWorkOrders.map(wo => ({
                 id: wo.id,
                 type: 'workOrder' as const,
@@ -411,8 +406,7 @@ router.get('/recent-actions', authenticate, checkFacilityAccess, async (req: Req
                 facilityName: wo.facility?.name || '',
                 performedBy: wo.createdBy.name,
                 performedAt: wo.createdAt,
-                status: wo.status,
-            })),
+                status: wo.status})),
         ]
             .sort((a, b) => new Date(b.performedAt).getTime() - new Date(a.performedAt).getTime())
             .slice(0, 10);

@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { authenticate, authorize } from '../middleware';
-import { UserRole } from '@prisma/client';
+import {authenticate, requireRole} from '../middleware';
 import { prisma } from '../config/database';
 import { seedDemoData, clearDemoData } from '../services/demoSeedService';
 import logger from '../config/logger';
@@ -8,7 +7,7 @@ import logger from '../config/logger';
 const router = Router();
 
 // All demo routes require authentication + ADMIN role
-router.use(authenticate, authorize(UserRole.ADMIN));
+router.use(authenticate, requireRole('ADMIN'));
 
 // ============================================
 // SEED DEMO DATA
@@ -23,8 +22,7 @@ router.post('/seed', async (req: Request, res: Response) => {
         if (existingFacilities > 0) {
             res.status(409).json({
                 success: false,
-                error: 'Demo data already loaded. Clear existing data first.',
-            });
+                error: 'Demo data already loaded. Clear existing data first.'});
             return;
         }
 
@@ -33,8 +31,7 @@ router.post('/seed', async (req: Request, res: Response) => {
         res.json({
             success: true,
             message: 'Demo data loaded successfully!',
-            data: stats,
-        });
+            data: stats});
     } catch (error) {
         logger.error('Demo seed error', { error, companyId: req.user?.companyId });
         res.status(500).json({ success: false, error: 'Failed to load demo data.' });
@@ -52,8 +49,7 @@ router.delete('/clear', async (req: Request, res: Response) => {
 
         res.json({
             success: true,
-            message: 'All demo data cleared.',
-        });
+            message: 'All demo data cleared.'});
     } catch (error) {
         logger.error('Demo clear error', { error, companyId: req.user?.companyId });
         res.status(500).json({ success: false, error: 'Failed to clear demo data.' });
@@ -69,13 +65,11 @@ router.post('/onboarding-complete', async (req: Request, res: Response) => {
 
         await prisma.user.update({
             where: { id: userId },
-            data: { onboardingCompleted: true },
-        });
+            data: { onboardingCompleted: true }});
 
         res.json({
             success: true,
-            message: 'Onboarding completed!',
-        });
+            message: 'Onboarding completed!'});
     } catch (error) {
         logger.error('Onboarding complete error', { error, userId: req.user?.id });
         res.status(500).json({ success: false, error: 'Could not complete onboarding.' });

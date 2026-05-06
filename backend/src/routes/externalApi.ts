@@ -32,8 +32,7 @@ async function authenticateExternalApiKey(req: Request, res: Response, next: Nex
 
     const prefix = apiKey.substring(0, 8);
     const keyRecord = await prisma.apiKey.findFirst({
-      where: { prefix, isActive: true },
-    });
+      where: { prefix, isActive: true }});
 
     if (!keyRecord) {
       res.status(401).json({ error: { code: 'INVALID_API_KEY', message: 'Invalid API key' } });
@@ -58,8 +57,7 @@ async function authenticateExternalApiKey(req: Request, res: Response, next: Nex
     res.locals.apiKeyCtx = {
       companyId: keyRecord.companyId,
       permissions,
-      keyId: keyRecord.id,
-    } satisfies ApiKeyContext;
+      keyId: keyRecord.id} satisfies ApiKeyContext;
 
     next();
   } catch (error) {
@@ -80,8 +78,7 @@ const apiRateLimiter = rateLimit({
     const apiKey = req.headers['x-api-key'] as string;
     return apiKey ? apiKey.substring(0, 8) : ipKeyGenerator(req as any, res as any);
   },
-  message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'API rate limit exceeded. Max 1000 requests per hour.' } },
-});
+  message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'API rate limit exceeded. Max 1000 requests per hour.' } }});
 
 // Apply rate limiter and API key auth to all external routes
 router.use(apiRateLimiter);
@@ -106,9 +103,7 @@ async function logApiCall(companyId: string, userId: string, entityType: string,
         entityId,
         description,
         companyId,
-        userId,
-      },
-    });
+        userId}});
   } catch (error) {
     logger.error('Failed to log external API call', { error, entityType });
   }
@@ -128,8 +123,7 @@ router.post('/work-orders', async (req: Request, res: Response) => {
     // Validate facility belongs to company
     const db = getTenantPrisma(ctx.companyId);
     const facility = await db.facility.findFirst({
-      where: { id: facilityId, deletedAt: null },
-    });
+      where: { id: facilityId, deletedAt: null }});
 
     if (!facility) {
       return res.status(404).json({ error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found or not accessible' } });
@@ -140,8 +134,7 @@ router.post('/work-orders', async (req: Request, res: Response) => {
     // Find a default user for createdById (first admin of the company)
     const adminUser = await db.user.findFirst({
       where: { role: 'ADMIN', deletedAt: null },
-      select: { id: true },
-    });
+      select: { id: true }});
 
     if (!adminUser) {
       return res.status(400).json({ error: { code: 'NO_ADMIN_USER', message: 'No admin user found for this company' } });
@@ -162,9 +155,7 @@ router.post('/work-orders', async (req: Request, res: Response) => {
         partId: equipmentId || null,
         estimatedHours: estimatedHours ? Number(estimatedHours) : null,
         createdById: adminUser.id,
-        companyId: ctx.companyId,
-      },
-    });
+        companyId: ctx.companyId}});
 
     await logApiCall(ctx.companyId, adminUser.id, 'WorkOrder', workOrder.id, `External API: Created WO ${workOrder.workOrderNumber}`);
 
@@ -174,9 +165,7 @@ router.post('/work-orders', async (req: Request, res: Response) => {
         workOrderId: workOrder.id,
         workOrderNumber: workOrder.workOrderNumber,
         status: workOrder.status,
-        createdAt: workOrder.createdAt,
-      },
-    });
+        createdAt: workOrder.createdAt}});
   } catch (error) {
     logger.error('External API: Failed to create work order', { error });
     res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Failed to create work order' } });
@@ -210,20 +199,17 @@ router.get('/work-orders', async (req: Request, res: Response) => {
           facilityId: true,
           createdAt: true,
           dueDate: true,
-          completedDate: true,
-        },
+          completedDate: true},
         orderBy: { createdAt: 'desc' },
         skip,
-        take,
-      }),
+        take}),
       db.workOrder.count({ where }),
     ]);
 
     res.json({
       success: true,
       data: workOrders,
-      pagination: { page: Number(page) || 1, limit: take, total, totalPages: Math.ceil(total / take) },
-    });
+      pagination: { page: Number(page) || 1, limit: take, total, totalPages: Math.ceil(total / take) }});
   } catch (error) {
     logger.error('External API: Failed to list work orders', { error });
     res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Failed to list work orders' } });
@@ -242,9 +228,7 @@ router.get('/work-orders/:id', async (req: Request, res: Response) => {
       include: {
         facility: { select: { id: true, name: true } },
         part: { select: { id: true, name: true } },
-        assignedTo: { select: { id: true, name: true } },
-      },
-    });
+        assignedTo: { select: { id: true, name: true } }}});
 
     if (!workOrder) {
       return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Work order not found' } });
@@ -272,10 +256,8 @@ router.get('/facilities', async (req: Request, res: Response) => {
         identifier: true,
         sector: true,
         isActive: true,
-        createdAt: true,
-      },
-      orderBy: { name: 'asc' },
-    });
+        createdAt: true},
+      orderBy: { name: 'asc' }});
 
     res.json({ success: true, data: facilities });
   } catch (error) {

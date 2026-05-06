@@ -16,7 +16,6 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, authorize } from '../middleware/auth';
 import { planService } from '../services/planService';
 import { API_PERMISSIONS } from '../middleware/apiKeyAuth';
-import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
 import { validationResult } from 'express-validator';
 import { validateApiKeyCreate } from '../middleware/validators';
@@ -29,11 +28,10 @@ const apiKeyLimiter = rateLimit({
     max: 5,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many API key operations. Please try again later.' } },
-});
+    message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many API key operations. Please try again later.' } }});
 
 // All routes require authentication + ADMIN
-router.use(authenticate, authorize(UserRole.ADMIN));
+router.use(authenticate, requireRole('ADMIN'));
 
 // ─── Middleware: check apiAccess feature flag ─────────────────────
 router.use(async (req: Request, res: Response, next) => {
@@ -44,8 +42,7 @@ router.use(async (req: Request, res: Response, next) => {
             res.status(403).json({
                 success: false,
                 error: 'API access is not available in your current plan',
-                upgrade: 'Upgrade to Enterprise plan',
-            });
+                upgrade: 'Upgrade to Enterprise plan'});
             return;
         }
         next();
@@ -73,10 +70,8 @@ router.get('/', async (req: Request, res: Response) => {
                 isActive: true,
                 rateLimit: true,
                 createdAt: true,
-                updatedAt: true,
-            },
-            orderBy: { createdAt: 'desc' },
-        });
+                updatedAt: true},
+            orderBy: { createdAt: 'desc' }});
 
         res.json({ success: true, data: keys });
     } catch (error) {
@@ -119,8 +114,7 @@ router.post('/', apiKeyLimiter, ...validateApiKeyCreate, async (req: Request, re
 
         // Limit: max 10 active keys per company
         const activeCount = await db.apiKey.count({
-            where: { isActive: true },
-        });
+            where: { isActive: true }});
         if (activeCount >= 10) {
             res.status(400).json({ success: false, error: 'Maximum 10 active API keys can be created' });
             return;
@@ -143,8 +137,7 @@ router.post('/', apiKeyLimiter, ...validateApiKeyCreate, async (req: Request, re
                 permissions: validPerms,
                 expiresAt: expiresAt ? new Date(expiresAt) : null,
                 rateLimit: rateLimit ? Math.max(1, Math.min(10000, Number(rateLimit) || 1000)) : 1000,
-                companyId: req.user!.companyId,
-            },
+                companyId: req.user!.companyId},
             select: {
                 id: true,
                 name: true,
@@ -152,16 +145,13 @@ router.post('/', apiKeyLimiter, ...validateApiKeyCreate, async (req: Request, re
                 permissions: true,
                 expiresAt: true,
                 rateLimit: true,
-                createdAt: true,
-            },
-        });
+                createdAt: true}});
 
         logger.info('API key created', {
             keyId: apiKey.id,
             name: apiKey.name,
             companyId: req.user!.companyId,
-            prefix,
-        });
+            prefix});
 
         res.status(201).json({
             success: true,
@@ -169,8 +159,7 @@ router.post('/', apiKeyLimiter, ...validateApiKeyCreate, async (req: Request, re
                 ...apiKey,
                 key: rawKey, // ⚠️ PLAIN KEY — SHOWN ONLY ONCE
             },
-            warning: 'This API key will not be shown again. Store it in a safe place.',
-        });
+            warning: 'This API key will not be shown again. Store it in a safe place.'});
     } catch (error) {
         logger.error('Failed to create API key', { error });
         res.status(500).json({ success: false, error: 'Could not create API key' });
@@ -188,8 +177,7 @@ router.put('/:id', async (req: Request, res: Response) => {
 
         // Verify key belongs to company (defence-in-depth)
         const existing = await db.apiKey.findFirst({
-            where: { id },
-        });
+            where: { id }});
         if (!existing) {
             res.status(404).json({ success: false, error: 'API key not found' });
             return;
@@ -221,9 +209,7 @@ router.put('/:id', async (req: Request, res: Response) => {
                 rateLimit: true,
                 isActive: true,
                 lastUsedAt: true,
-                updatedAt: true,
-            },
-        });
+                updatedAt: true}});
 
         res.json({ success: true, data: updated });
     } catch (error) {
@@ -242,8 +228,7 @@ router.delete('/:id', async (req: Request, res: Response) => {
 
         // Verify key belongs to company (defence-in-depth)
         const existing = await db.apiKey.findFirst({
-            where: { id },
-        });
+            where: { id }});
         if (!existing) {
             res.status(404).json({ success: false, error: 'API key not found' });
             return;
@@ -251,8 +236,7 @@ router.delete('/:id', async (req: Request, res: Response) => {
 
         await db.apiKey.update({
             where: { id },
-            data: { isActive: false },
-        });
+            data: { isActive: false }});
 
         logger.info('API key revoked', { keyId: id, companyId: req.user!.companyId });
 
@@ -280,9 +264,7 @@ router.get('/:id/usage', async (req: Request, res: Response) => {
                 prefix: true,
                 lastUsedAt: true,
                 rateLimit: true,
-                createdAt: true,
-            },
-        });
+                createdAt: true}});
         if (!existing) {
             res.status(404).json({ success: false, error: 'API key not found' });
             return;
@@ -304,9 +286,7 @@ router.get('/:id/usage', async (req: Request, res: Response) => {
             data: {
                 key: existing,
                 usage: days,
-                totalRequests: 0,
-            },
-        });
+                totalRequests: 0}});
     } catch (error) {
         logger.error('Failed to get API key usage', { error });
         res.status(500).json({ success: false, error: 'Could not retrieve usage data' });

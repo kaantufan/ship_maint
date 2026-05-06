@@ -8,42 +8,32 @@ const { mockPrisma, mockBcrypt, mockAuthService, mockLogger } = vi.hoisted(() =>
     const mockPrisma = {
         company: {
             findUnique: vi.fn().mockResolvedValue(null),
-            create: vi.fn().mockResolvedValue({}),
-        },
+            create: vi.fn().mockResolvedValue({})},
         user: {
             findFirst: vi.fn().mockResolvedValue(null),
-            create: vi.fn().mockResolvedValue({}),
-        },
+            create: vi.fn().mockResolvedValue({})},
         facilityType: {
-            create: vi.fn().mockResolvedValue({}),
-        },
+            create: vi.fn().mockResolvedValue({})},
         rank: {
-            create: vi.fn().mockResolvedValue({}),
-        },
+            create: vi.fn().mockResolvedValue({})},
         maintenanceType: {
-            create: vi.fn().mockResolvedValue({}),
-        },
-        $transaction: vi.fn(),
-    };
+            create: vi.fn().mockResolvedValue({})},
+        $transaction: vi.fn()};
 
     const mockBcrypt = {
         hash: vi.fn().mockResolvedValue('hashed-password'),
-        compare: vi.fn().mockResolvedValue(false),
-    };
+        compare: vi.fn().mockResolvedValue(false)};
 
     const mockAuthService = {
         generateTokenPair: vi.fn().mockResolvedValue({
             accessToken: 'mock-access-token',
-            refreshToken: 'mock-refresh-token',
-        }),
-    };
+            refreshToken: 'mock-refresh-token'})};
 
     const mockLogger = {
         info: vi.fn(),
         warn: vi.fn(),
         error: vi.fn(),
-        debug: vi.fn(),
-    };
+        debug: vi.fn()};
 
     return { mockPrisma, mockBcrypt, mockAuthService, mockLogger };
 });
@@ -52,41 +42,32 @@ const { mockPrisma, mockBcrypt, mockAuthService, mockLogger } = vi.hoisted(() =>
 // Module mocks
 // ============================================
 vi.mock('../config/database', () => ({
-    prisma: mockPrisma,
-}));
+    prisma: mockPrisma}));
 
 vi.mock('../config', () => ({
     config: {
         jwtSecret: 'test-secret-key-at-least-16-chars',
         nodeEnv: 'development',
         cookieSecure: false,
-        cookieDomain: '',
-    },
-}));
+        cookieDomain: ''}}));
 
 vi.mock('../config/logger', () => ({
-    default: mockLogger,
-}));
+    default: mockLogger}));
 
 vi.mock('bcryptjs', () => ({
-    default: mockBcrypt,
-}));
+    default: mockBcrypt}));
 
 vi.mock('../services/authService', () => ({
-    authService: mockAuthService,
-}));
+    authService: mockAuthService}));
 
 vi.mock('@prisma/client', () => ({
     UserRole: {
         ADMIN: 'ADMIN',
-        TECHNICIAN: 'TECHNICIAN',
-    },
+        TECHNICIAN: 'TECHNICIAN'},
     Department: {
         TECHNICAL: 'TECHNICAL',
         DECK: 'DECK',
-        ENGINE: 'ENGINE',
-    },
-}));
+        ENGINE: 'ENGINE'}}));
 
 // ============================================
 // Import the router under test
@@ -124,8 +105,7 @@ const VALID_REGISTRATION = {
     subdomain: 'acme-maritime',
     email: 'captain@acme.com',
     password: 'SecurePass123!',
-    fullName: 'Captain Hook',
-};
+    fullName: 'Captain Hook'};
 
 function buildTransactionResult(overrides: Record<string, any> = {}) {
     return {
@@ -137,8 +117,7 @@ function buildTransactionResult(overrides: Record<string, any> = {}) {
             status: 'trial',
             trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
             isActive: true,
-            ...overrides.company,
-        },
+            ...overrides.company},
         user: {
             id: 'user-new',
             email: 'captain@acme.com',
@@ -150,11 +129,8 @@ function buildTransactionResult(overrides: Record<string, any> = {}) {
                 id: 'company-new',
                 name: 'Acme Maritime',
                 isActive: true,
-                terminology: JSON.stringify({ facility: 'Vessel', system: 'System', part: 'Equipment' }),
-            },
-            ...overrides.user,
-        },
-    };
+                terminology: JSON.stringify({ facility: 'Vessel', system: 'System', part: 'Equipment' })},
+            ...overrides.user}};
 }
 
 // ============================================
@@ -169,8 +145,7 @@ describe('Registration Routes', () => {
         mockBcrypt.hash.mockResolvedValue('hashed-password');
         mockAuthService.generateTokenPair.mockResolvedValue({
             accessToken: 'mock-access-token',
-            refreshToken: 'mock-refresh-token',
-        });
+            refreshToken: 'mock-refresh-token'});
     });
 
     // ==========================================
@@ -184,8 +159,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'GET',
-                params: { subdomain: 'my-company' },
-            });
+                params: { subdomain: 'my-company' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -200,8 +174,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'GET',
-                params: { subdomain: 'taken' },
-            });
+                params: { subdomain: 'taken' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -214,8 +187,7 @@ describe('Registration Routes', () => {
         it('should return available: false with reason: reserved for reserved subdomains', async () => {
             const req = createMockReq({
                 method: 'GET',
-                params: { subdomain: 'admin' },
-            });
+                params: { subdomain: 'admin' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -232,8 +204,7 @@ describe('Registration Routes', () => {
                 vi.clearAllMocks();
                 const req = createMockReq({
                     method: 'GET',
-                    params: { subdomain: reserved },
-                });
+                    params: { subdomain: reserved }});
                 const res = createMockRes();
 
                 await handler(req, res);
@@ -246,8 +217,7 @@ describe('Registration Routes', () => {
         it('should return 400 for invalid subdomain format (too short)', async () => {
             const req = createMockReq({
                 method: 'GET',
-                params: { subdomain: 'ab' },
-            });
+                params: { subdomain: 'ab' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -260,8 +230,7 @@ describe('Registration Routes', () => {
         it('should return 400 for subdomain with invalid characters', async () => {
             const req = createMockReq({
                 method: 'GET',
-                params: { subdomain: 'My_Company!' },
-            });
+                params: { subdomain: 'My_Company!' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -273,8 +242,7 @@ describe('Registration Routes', () => {
         it('should return 400 for subdomain starting with hyphen', async () => {
             const req = createMockReq({
                 method: 'GET',
-                params: { subdomain: '-invalid-start' },
-            });
+                params: { subdomain: '-invalid-start' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -288,8 +256,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'GET',
-                params: { subdomain: 'My-Company' },
-            });
+                params: { subdomain: 'My-Company' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -299,8 +266,7 @@ describe('Registration Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(mockPrisma.company.findUnique).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { subdomain: 'my-company' },
-                })
+                    where: { subdomain: 'my-company' }})
             );
         });
 
@@ -309,8 +275,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'GET',
-                params: { subdomain: 'valid-sub' },
-            });
+                params: { subdomain: 'valid-sub' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -339,9 +304,7 @@ describe('Registration Routes', () => {
                     subdomain: 'testco',
                     email: 'a@b.com',
                     password: 'password123',
-                    fullName: 'Tester',
-                },
-            });
+                    fullName: 'Tester'}});
             const res = buildRes();
             await handler(req, res);
             expect(res.statusCode).toBe(403);
@@ -360,8 +323,7 @@ describe('Registration Routes', () => {
                 method: 'POST',
                 body: { ...VALID_REGISTRATION },
                 ip: '127.0.0.1',
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -388,8 +350,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION },
-            });
+                body: { ...VALID_REGISTRATION }});
             const res = buildRes();
 
             await handler(req, res);
@@ -401,16 +362,14 @@ describe('Registration Routes', () => {
                 'mock-access-token',
                 expect.objectContaining({
                     httpOnly: true,
-                    path: '/',
-                })
+                    path: '/'})
             );
             expect(res.cookie).toHaveBeenCalledWith(
                 'refresh_token',
                 'mock-refresh-token',
                 expect.objectContaining({
                     httpOnly: true,
-                    path: '/api/auth',
-                })
+                    path: '/api/auth'})
             );
         });
 
@@ -420,8 +379,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION },
-            });
+                body: { ...VALID_REGISTRATION }});
             const res = buildRes();
 
             await handler(req, res);
@@ -435,8 +393,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION },
-            });
+                body: { ...VALID_REGISTRATION }});
             const res = buildRes();
 
             await handler(req, res);
@@ -456,8 +413,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION },
-            });
+                body: { ...VALID_REGISTRATION }});
             const res = buildRes();
 
             await handler(req, res);
@@ -467,8 +423,7 @@ describe('Registration Routes', () => {
                 expect.objectContaining({
                     companyId: 'company-new',
                     subdomain: 'acme-maritime',
-                    email: 'captain@acme.com',
-                })
+                    email: 'captain@acme.com'})
             );
         });
 
@@ -477,8 +432,7 @@ describe('Registration Routes', () => {
         it('should return 400 when company name is missing', async () => {
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION, companyName: '' },
-            });
+                body: { ...VALID_REGISTRATION, companyName: '' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -491,8 +445,7 @@ describe('Registration Routes', () => {
         it('should return 400 when company name is too short', async () => {
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION, companyName: 'A' },
-            });
+                body: { ...VALID_REGISTRATION, companyName: 'A' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -504,8 +457,7 @@ describe('Registration Routes', () => {
         it('should return 400 when subdomain format is invalid', async () => {
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION, subdomain: 'a' },
-            });
+                body: { ...VALID_REGISTRATION, subdomain: 'a' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -517,8 +469,7 @@ describe('Registration Routes', () => {
         it('should return 400 when email is invalid', async () => {
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION, email: 'not-an-email' },
-            });
+                body: { ...VALID_REGISTRATION, email: 'not-an-email' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -530,8 +481,7 @@ describe('Registration Routes', () => {
         it('should return 400 when password is too short (less than 8 chars)', async () => {
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION, password: 'short' },
-            });
+                body: { ...VALID_REGISTRATION, password: 'short' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -543,8 +493,7 @@ describe('Registration Routes', () => {
         it('should return 400 when full name is missing', async () => {
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION, fullName: '' },
-            });
+                body: { ...VALID_REGISTRATION, fullName: '' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -561,9 +510,7 @@ describe('Registration Routes', () => {
                     subdomain: '',
                     email: 'bad',
                     password: '12',
-                    fullName: '',
-                },
-            });
+                    fullName: ''}});
             const res = buildRes();
 
             await handler(req, res);
@@ -582,8 +529,7 @@ describe('Registration Routes', () => {
         it('should return 409 when subdomain is reserved', async () => {
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION, subdomain: 'admin' },
-            });
+                body: { ...VALID_REGISTRATION, subdomain: 'admin' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -597,8 +543,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION },
-            });
+                body: { ...VALID_REGISTRATION }});
             const res = buildRes();
 
             await handler(req, res);
@@ -613,8 +558,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION },
-            });
+                body: { ...VALID_REGISTRATION }});
             const res = buildRes();
 
             await handler(req, res);
@@ -630,8 +574,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION },
-            });
+                body: { ...VALID_REGISTRATION }});
             const res = buildRes();
 
             await handler(req, res);
@@ -649,8 +592,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION },
-            });
+                body: { ...VALID_REGISTRATION }});
             const res = buildRes();
 
             await handler(req, res);
@@ -671,8 +613,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION, email: 'Captain@ACME.com' },
-            });
+                body: { ...VALID_REGISTRATION, email: 'Captain@ACME.com' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -681,8 +622,7 @@ describe('Registration Routes', () => {
             // The email check should use the normalized email
             expect(mockPrisma.user.findFirst).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { email: 'captain@acme.com' },
-                })
+                    where: { email: 'captain@acme.com' }})
             );
         });
 
@@ -692,8 +632,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION, subdomain: 'Acme-Maritime' },
-            });
+                body: { ...VALID_REGISTRATION, subdomain: 'Acme-Maritime' }});
             const res = buildRes();
 
             await handler(req, res);
@@ -701,8 +640,7 @@ describe('Registration Routes', () => {
             expect(res.statusCode).toBe(201);
             expect(mockPrisma.company.findUnique).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { subdomain: 'acme-maritime' },
-                })
+                    where: { subdomain: 'acme-maritime' }})
             );
         });
 
@@ -710,8 +648,7 @@ describe('Registration Routes', () => {
 
             const req = createMockReq({
                 method: 'POST',
-                body: { ...VALID_REGISTRATION },
-            });
+                body: { ...VALID_REGISTRATION }});
             const res = buildRes();
 
             await handler(req, res);

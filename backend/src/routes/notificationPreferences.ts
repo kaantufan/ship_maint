@@ -68,10 +68,8 @@ router.get('/preferences', authenticate, async (req: Request, res: Response) => 
                 id: true,
                 channel: true,
                 type: true,
-                enabled: true,
-            },
-            orderBy: [{ channel: 'asc' }, { type: 'asc' }],
-        });
+                enabled: true},
+            orderBy: [{ channel: 'asc' }, { type: 'asc' }]});
 
         if (preferences.length === 0) {
             // Return defaults (not yet persisted)
@@ -79,16 +77,14 @@ router.get('/preferences', authenticate, async (req: Request, res: Response) => 
             res.json({
                 success: true,
                 data: defaults,
-                isDefault: true,
-            });
+                isDefault: true});
             return;
         }
 
         res.json({
             success: true,
             data: preferences,
-            isDefault: false,
-        });
+            isDefault: false});
     } catch (error) {
         logger.error('Failed to fetch notification preferences', { error });
         res.status(500).json({ success: false, error: 'Failed to fetch preferences' });
@@ -110,8 +106,7 @@ router.put('/preferences', authenticate, async (req: Request, res: Response) => 
         if (!Array.isArray(preferences) || preferences.length === 0) {
             res.status(400).json({
                 success: false,
-                error: 'preferences must be a non-empty array of { channel, type, enabled }',
-            });
+                error: 'preferences must be a non-empty array of { channel, type, enabled }'});
             return;
         }
 
@@ -143,24 +138,19 @@ router.put('/preferences', authenticate, async (req: Request, res: Response) => 
                         userId,
                         channel,
                         type,
-                        companyId,
-                    },
-                },
+                        companyId}},
                 update: { enabled },
                 create: {
                     userId,
                     channel,
                     type,
                     enabled,
-                    companyId,
-                },
+                    companyId},
                 select: {
                     id: true,
                     channel: true,
                     type: true,
-                    enabled: true,
-                },
-            });
+                    enabled: true}});
             results.push(upserted);
         }
 
@@ -172,14 +162,12 @@ router.put('/preferences', authenticate, async (req: Request, res: Response) => 
         logger.info('Notification preferences updated', {
             userId,
             companyId,
-            updatedCount: results.length,
-        });
+            updatedCount: results.length});
 
         res.json({
             success: true,
             data: results,
-            ...(errors.length > 0 ? { warnings: errors } : {}),
-        });
+            ...(errors.length > 0 ? { warnings: errors } : {})});
     } catch (error) {
         logger.error('Failed to update notification preferences', { error });
         res.status(500).json({ success: false, error: 'Failed to update preferences' });

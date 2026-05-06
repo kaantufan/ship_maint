@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, authorize, validateRankCreate, validateRankUpdate } from '../middleware';
+import {authenticate, requireRole, validateRankCreate, validateRankUpdate} from '../middleware';
 import { UserRole } from '@prisma/client';
 import { validateRankLevelCascade, validatePermissionCascade } from '../utils/permissionCascade';
 
@@ -144,8 +144,7 @@ router.put('/:id', authenticate, canManageRanksMiddleware, validateRankUpdate,
                     ...(name !== undefined && { name }),
                     ...(level !== undefined && { level }),
                     ...(canApprove !== undefined && { canApprove }),
-                    ...(permissions !== undefined && { permissions }),
-                }
+                    ...(permissions !== undefined && { permissions })}
             });
             res.json({ success: true, data: rank });
         } catch (error: any) {
@@ -159,7 +158,7 @@ router.put('/:id', authenticate, canManageRanksMiddleware, validateRankUpdate,
 );
 
 // Delete rank (admin only — personnel cannot delete ranks)
-router.delete('/:id', authenticate, authorize(UserRole.ADMIN),
+router.delete('/:id', authenticate, requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

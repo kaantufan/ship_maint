@@ -19,7 +19,6 @@ import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, authorize } from '../middleware/auth';
 import { getStorageService } from '../services/storageService';
-import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
 
 const router = Router();
@@ -31,8 +30,7 @@ const brandingUploadLimiter = rateLimit({
     max: 10,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many branding upload requests. Please try again later.' } },
-});
+    message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many branding upload requests. Please try again later.' } }});
 
 // Multer for image uploads (branding assets)
 const upload = multer({
@@ -62,8 +60,7 @@ const DEFAULT_BRANDING = {
     loginBgImage: null,
     emailLogoUrl: null,
     supportEmail: null,
-    supportUrl: null,
-};
+    supportUrl: null};
 
 /**
  * GET /branding/public?subdomain=xxx
@@ -79,8 +76,7 @@ router.get('/public', async (req: Request, res: Response) => {
             // Return default branding
             return res.set('Cache-Control', 'public, max-age=3600').json({
                 success: true,
-                data: DEFAULT_BRANDING,
-            });
+                data: DEFAULT_BRANDING});
         }
 
         const company = await prisma.company.findUnique({
@@ -95,15 +91,12 @@ router.get('/public', async (req: Request, res: Response) => {
                 faviconUrl: true,
                 appTitle: true,
                 supportEmail: true,
-                supportUrl: true,
-            },
-        });
+                supportUrl: true}});
 
         if (!company) {
             return res.set('Cache-Control', 'public, max-age=300').json({
                 success: true,
-                data: DEFAULT_BRANDING,
-            });
+                data: DEFAULT_BRANDING});
         }
 
         // Generate signed URLs for stored assets
@@ -133,9 +126,7 @@ router.get('/public', async (req: Request, res: Response) => {
                 faviconUrl: faviconSignedUrl,
                 loginBgImage: loginBgSignedUrl,
                 supportEmail: company.supportEmail,
-                supportUrl: company.supportUrl,
-            },
-        });
+                supportUrl: company.supportUrl}});
     } catch (error) {
         logger.error('Error fetching public branding:', error);
         res.status(500).json({ success: false, error: 'Could not retrieve branding data' });
@@ -162,9 +153,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                 emailLogoUrl: true,
                 appTitle: true,
                 supportEmail: true,
-                supportUrl: true,
-            },
-        });
+                supportUrl: true}});
 
         if (!company) {
             return res.status(404).json({ success: false, error: 'Company not found' });
@@ -206,9 +195,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                 emailLogoUrl: company.emailLogoUrl,
                 emailLogoSignedUrl,
                 supportEmail: company.supportEmail,
-                supportUrl: company.supportUrl,
-            },
-        });
+                supportUrl: company.supportUrl}});
     } catch (error) {
         logger.error('Error fetching branding:', error);
         res.status(500).json({ success: false, error: 'Could not retrieve branding data' });
@@ -219,7 +206,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
  * PUT /branding
  * ADMIN only — update branding settings (colors, title, support info).
  */
-router.put('/', authenticate, authorize(UserRole.ADMIN), async (req: Request, res: Response) => {
+router.put('/', authenticate, requireRole('ADMIN'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const { primaryColor, secondaryColor, accentColor, appTitle, supportEmail, supportUrl } = req.body;
@@ -268,9 +255,7 @@ router.put('/', authenticate, authorize(UserRole.ADMIN), async (req: Request, re
                 accentColor: true,
                 appTitle: true,
                 supportEmail: true,
-                supportUrl: true,
-            },
-        });
+                supportUrl: true}});
 
         logger.info(`Branding updated for company ${user.companyId}`);
         res.json({ success: true, data: updated });
@@ -284,7 +269,7 @@ router.put('/', authenticate, authorize(UserRole.ADMIN), async (req: Request, re
  * POST /branding/logo
  * ADMIN only — upload company logo.
  */
-router.post('/logo', brandingUploadLimiter, authenticate, authorize(UserRole.ADMIN), upload.single('file'), async (req: Request, res: Response) => {
+router.post('/logo', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const file = req.file;
@@ -302,8 +287,7 @@ router.post('/logo', brandingUploadLimiter, authenticate, authorize(UserRole.ADM
 
         await prisma.company.update({
             where: { id: user.companyId },
-            data: { logoUrl: key },
-        });
+            data: { logoUrl: key }});
 
         const signedUrl = await storageService.getSignedUrl(key, 7200);
 
@@ -319,7 +303,7 @@ router.post('/logo', brandingUploadLimiter, authenticate, authorize(UserRole.ADM
  * POST /branding/favicon
  * ADMIN only — upload favicon.
  */
-router.post('/favicon', brandingUploadLimiter, authenticate, authorize(UserRole.ADMIN), upload.single('file'), async (req: Request, res: Response) => {
+router.post('/favicon', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const file = req.file;
@@ -336,8 +320,7 @@ router.post('/favicon', brandingUploadLimiter, authenticate, authorize(UserRole.
 
         await prisma.company.update({
             where: { id: user.companyId },
-            data: { faviconUrl: key },
-        });
+            data: { faviconUrl: key }});
 
         const signedUrl = await storageService.getSignedUrl(key, 7200);
         res.json({ success: true, data: { key, url: signedUrl } });
@@ -351,7 +334,7 @@ router.post('/favicon', brandingUploadLimiter, authenticate, authorize(UserRole.
  * POST /branding/login-bg
  * ADMIN only — upload login background image.
  */
-router.post('/login-bg', brandingUploadLimiter, authenticate, authorize(UserRole.ADMIN), upload.single('file'), async (req: Request, res: Response) => {
+router.post('/login-bg', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const file = req.file;
@@ -368,8 +351,7 @@ router.post('/login-bg', brandingUploadLimiter, authenticate, authorize(UserRole
 
         await prisma.company.update({
             where: { id: user.companyId },
-            data: { loginBgImage: key },
-        });
+            data: { loginBgImage: key }});
 
         const signedUrl = await storageService.getSignedUrl(key, 7200);
         res.json({ success: true, data: { key, url: signedUrl } });
@@ -383,7 +365,7 @@ router.post('/login-bg', brandingUploadLimiter, authenticate, authorize(UserRole
  * DELETE /branding/logo
  * ADMIN only — remove logo, revert to default.
  */
-router.delete('/logo', authenticate, authorize(UserRole.ADMIN), async (req: Request, res: Response) => {
+router.delete('/logo', authenticate, requireRole('ADMIN'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const existing = await prisma.company.findUnique({ where: { id: user.companyId }, select: { logoUrl: true } });
@@ -402,15 +384,14 @@ router.delete('/logo', authenticate, authorize(UserRole.ADMIN), async (req: Requ
  * PUT /branding/reset
  * ADMIN only — reset all branding to defaults.
  */
-router.put('/reset', authenticate, authorize(UserRole.ADMIN), async (req: Request, res: Response) => {
+router.put('/reset', authenticate, requireRole('ADMIN'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
 
         // Delete stored files
         const existing = await prisma.company.findUnique({
             where: { id: user.companyId },
-            select: { logoUrl: true, faviconUrl: true, loginBgImage: true, emailLogoUrl: true },
-        });
+            select: { logoUrl: true, faviconUrl: true, loginBgImage: true, emailLogoUrl: true }});
         if (existing) {
             const keys = [existing.logoUrl, existing.faviconUrl, existing.loginBgImage, existing.emailLogoUrl].filter(Boolean);
             for (const key of keys) {
@@ -430,9 +411,7 @@ router.put('/reset', authenticate, authorize(UserRole.ADMIN), async (req: Reques
                 loginBgImage: null,
                 emailLogoUrl: null,
                 supportEmail: null,
-                supportUrl: null,
-            },
-        });
+                supportUrl: null}});
 
         logger.info(`Branding reset to defaults for company ${user.companyId}`);
         res.json({ success: true, data: DEFAULT_BRANDING });

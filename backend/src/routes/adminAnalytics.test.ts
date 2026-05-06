@@ -19,40 +19,32 @@ const {
             count: vi.fn().mockResolvedValue(0),
             findUnique: vi.fn().mockResolvedValue(null),
             findMany: vi.fn().mockResolvedValue([]),
-            groupBy: vi.fn().mockResolvedValue([]),
-        },
+            groupBy: vi.fn().mockResolvedValue([])},
         company: {
             count: vi.fn().mockResolvedValue(0),
-            findUnique: vi.fn().mockResolvedValue(null),
-        },
+            findUnique: vi.fn().mockResolvedValue(null)},
         workOrder: {
             count: vi.fn().mockResolvedValue(0),
             groupBy: vi.fn().mockResolvedValue([]),
-            findMany: vi.fn().mockResolvedValue([]),
-        },
+            findMany: vi.fn().mockResolvedValue([])},
         activityLog: {
             groupBy: vi.fn().mockResolvedValue([]),
             findMany: vi.fn().mockResolvedValue([]),
             count: vi.fn().mockResolvedValue(0),
-            findFirst: vi.fn().mockResolvedValue(null),
-        },
+            findFirst: vi.fn().mockResolvedValue(null)},
         feedback: {
             findMany: vi.fn().mockResolvedValue([]),
-            count: vi.fn().mockResolvedValue(0),
-        },
+            count: vi.fn().mockResolvedValue(0)},
         adminAuditLog: {
-            create: vi.fn().mockResolvedValue({}),
-        },
+            create: vi.fn().mockResolvedValue({})},
         $queryRaw: vi.fn().mockResolvedValue([]),
-        $transaction: vi.fn(),
-    };
+        $transaction: vi.fn()};
 
     const mockLogger = {
         info: vi.fn(),
         warn: vi.fn(),
         error: vi.fn(),
-        debug: vi.fn(),
-    };
+        debug: vi.fn()};
 
     const mockAuthMiddleware = {
         authenticateAdmin: vi.fn((req, res, next) => {
@@ -60,11 +52,9 @@ const {
                 id: 'admin-123',
                 email: 'admin@test.com',
                 name: 'Test Admin',
-                role: 'PLATFORM_ADMIN',
-            };
+                role: 'PLATFORM_ADMIN'};
             next();
-        }),
-    };
+        })};
 
     return { mockPrisma, mockLogger, mockAuthMiddleware };
 });
@@ -73,16 +63,13 @@ const {
 // Module mocks
 // ============================================
 vi.mock('../config/database', () => ({
-    prisma: mockPrisma,
-}));
+    prisma: mockPrisma}));
 
 vi.mock('../config/logger', () => ({
-    default: mockLogger,
-}));
+    default: mockLogger}));
 
 vi.mock('../middleware/auth', () => ({
-    authenticateAdmin: mockAuthMiddleware.authenticateAdmin,
-}));
+    authenticateAdmin: mockAuthMiddleware.authenticateAdmin}));
 
 // Import services after mocks - use dynamic import inside tests
 let analyticsService: typeof import('../services/analyticsService');
@@ -165,9 +152,7 @@ describe('Admin Analytics Service', () => {
                 company: {
                     id: 'company-123',
                     name: 'Test Company',
-                    subdomain: 'test',
-                },
-            };
+                    subdomain: 'test'}};
 
             mockPrisma.user.findUnique.mockResolvedValueOnce(mockUser);
             mockPrisma.activityLog.findFirst.mockResolvedValueOnce(null);
@@ -195,8 +180,7 @@ describe('Admin Analytics Service', () => {
             mockPrisma.workOrder.findMany.mockResolvedValueOnce([
                 {
                     createdAt: new Date('2024-01-01'),
-                    completedDate: new Date('2024-01-02'),
-                },
+                    completedDate: new Date('2024-01-02')},
             ]);
 
             const data = await analyticsService.getWorksAnalytics('30d');
@@ -243,8 +227,7 @@ describe('Admin Analytics Routes - Handler Tests', () => {
                 id: 'admin-123',
                 email: 'admin@test.com',
                 name: 'Test Admin',
-                role: 'PLATFORM_ADMIN',
-            };
+                role: 'PLATFORM_ADMIN'};
 
             // Simulate route handler execution
             mockAuthMiddleware.authenticateAdmin(req, res, () => {});

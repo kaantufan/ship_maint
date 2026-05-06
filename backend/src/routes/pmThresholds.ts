@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { authenticate, authorize } from '../middleware';
-import { UserRole } from '@prisma/client';
+import {authenticate, requireRole} from '../middleware';
 import * as pmTriggerService from '../services/pmTriggerService';
 
 const router = Router();
@@ -24,7 +23,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 router.post(
     '/',
     authenticate,
-    authorize(UserRole.MANAGER),
+    requireRole('MANAGER'),
     async (req: Request, res: Response) => {
         try {
             const companyId = req.user!.companyId;
@@ -41,7 +40,7 @@ router.post(
 router.put(
     '/:id',
     authenticate,
-    authorize(UserRole.MANAGER),
+    requireRole('MANAGER'),
     async (req: Request, res: Response) => {
         try {
             const companyId = req.user!.companyId;
@@ -63,7 +62,7 @@ router.put(
 router.delete(
     '/:id',
     authenticate,
-    authorize(UserRole.MANAGER),
+    requireRole('MANAGER'),
     async (req: Request, res: Response) => {
         try {
             const companyId = req.user!.companyId;

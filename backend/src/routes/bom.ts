@@ -1,7 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
-import { authenticate, authorize, validateBomCreate, validateBomUpdate } from '../middleware';
-import { UserRole } from '@prisma/client';
+import {authenticate, requireRole, validateBomCreate, validateBomUpdate} from '../middleware';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import logger from '../config/logger';
 
@@ -56,7 +55,7 @@ router.get(
 router.post(
     '/:partId/bom',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     validateBomCreate,
     async (req: Request, res: Response) => {
         try {
@@ -137,7 +136,7 @@ router.post(
 router.put(
     '/:partId/bom/:bomId',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     validateBomUpdate,
     async (req: Request, res: Response) => {
         try {
@@ -192,7 +191,7 @@ router.put(
 router.delete(
     '/:partId/bom/:bomId',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const user = (req as any).user;

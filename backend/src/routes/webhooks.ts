@@ -14,7 +14,6 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, authorize } from '../middleware/auth';
 import { planService } from '../services/planService';
 import { WEBHOOK_EVENTS, sendTestWebhook } from '../services/webhookService';
-import { UserRole } from '@prisma/client';
 import { validatePublicUrl } from '../utils/urlValidator';
 import logger from '../config/logger';
 import { validationResult } from 'express-validator';
@@ -23,7 +22,7 @@ import { validateWebhookCreate } from '../middleware/validators';
 const router = Router();
 
 // All routes require authentication + ADMIN
-router.use(authenticate, authorize(UserRole.ADMIN));
+router.use(authenticate, requireRole('ADMIN'));
 
 // ─── Check apiAccess feature flag ─────────────────────────────────
 router.use(async (req: Request, res: Response, next) => {
@@ -34,8 +33,7 @@ router.use(async (req: Request, res: Response, next) => {
             res.status(403).json({
                 success: false,
                 error: 'Webhook access is not available on your current plan',
-                upgrade: 'Upgrade to Enterprise plan',
-            });
+                upgrade: 'Upgrade to Enterprise plan'});
             return;
         }
         next();
@@ -60,16 +58,13 @@ router.get('/', async (req: Request, res: Response) => {
                 failCount: true,
                 lastError: true,
                 createdAt: true,
-                updatedAt: true,
-            },
-            orderBy: { createdAt: 'desc' },
-        });
+                updatedAt: true},
+            orderBy: { createdAt: 'desc' }});
 
         res.json({
             success: true,
             data: subscriptions,
-            availableEvents: WEBHOOK_EVENTS,
-        });
+            availableEvents: WEBHOOK_EVENTS});
     } catch (error) {
         logger.error('Failed to list webhooks', { error });
         res.status(500).json({ success: false, error: 'Failed to list webhooks' });
@@ -109,8 +104,7 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
             res.status(400).json({
                 success: false,
                 error: 'No valid events found',
-                availableEvents: WEBHOOK_EVENTS,
-            });
+                availableEvents: WEBHOOK_EVENTS});
             return;
         }
 
@@ -135,15 +129,12 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
                     headers: {
                         'Content-Type': 'application/json',
                         'X-Webhook-Event': 'verification',
-                        'User-Agent': 'Neryth-Webhook/1.0',
-                    },
+                        'User-Agent': 'Neryth-Webhook/1.0'},
                     body: JSON.stringify({
                         event: 'verification',
                         timestamp: new Date().toISOString(),
-                        data: { message: 'Webhook URL verification' },
-                    }),
-                    signal: controller.signal,
-                });
+                        data: { message: 'Webhook URL verification' }}),
+                    signal: controller.signal});
 
                 clearTimeout(timeout);
 
@@ -162,23 +153,19 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
                 url,
                 events: validEvents,
                 secret,
-                companyId: req.user!.companyId,
-            },
+                companyId: req.user!.companyId},
             select: {
                 id: true,
                 url: true,
                 events: true,
                 isActive: true,
-                createdAt: true,
-            },
-        });
+                createdAt: true}});
 
         logger.info('Webhook subscription created', {
             subscriptionId: subscription.id,
             url,
             companyId: req.user!.companyId,
-            eventCount: validEvents.length,
-        });
+            eventCount: validEvents.length});
 
         res.status(201).json({
             success: true,
@@ -186,8 +173,7 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
                 ...subscription,
                 secret, // Show secret only at creation time
             },
-            warning: 'The webhook secret will not be shown again. Store it in a safe place.',
-        });
+            warning: 'The webhook secret will not be shown again. Store it in a safe place.'});
     } catch (error) {
         logger.error('Failed to create webhook', { error });
         res.status(500).json({ success: false, error: 'Failed to create webhook' });
@@ -205,8 +191,7 @@ router.put('/:id', async (req: Request, res: Response) => {
 
         // Verify subscription belongs to company (defence-in-depth)
         const existing = await db.webhookSubscription.findFirst({
-            where: { id },
-        });
+            where: { id }});
         if (!existing) {
             res.status(404).json({ success: false, error: 'Webhook not found' });
             return;
@@ -252,9 +237,7 @@ router.put('/:id', async (req: Request, res: Response) => {
                 isActive: true,
                 failCount: true,
                 lastError: true,
-                updatedAt: true,
-            },
-        });
+                updatedAt: true}});
 
         res.json({ success: true, data: updated });
     } catch (error) {
@@ -273,16 +256,14 @@ router.delete('/:id', async (req: Request, res: Response) => {
 
         // Verify subscription belongs to company (defence-in-depth)
         const existing = await db.webhookSubscription.findFirst({
-            where: { id },
-        });
+            where: { id }});
         if (!existing) {
             res.status(404).json({ success: false, error: 'Webhook not found' });
             return;
         }
 
         await db.webhookSubscription.delete({
-            where: { id },
-        });
+            where: { id }});
 
         logger.info('Webhook subscription deleted', { subscriptionId: id, companyId: req.user!.companyId });
 
@@ -303,8 +284,7 @@ router.post('/:id/test', async (req: Request, res: Response) => {
 
         // Verify subscription belongs to company (defence-in-depth)
         const existing = await db.webhookSubscription.findFirst({
-            where: { id },
-        });
+            where: { id }});
         if (!existing) {
             res.status(404).json({ success: false, error: 'Webhook not found' });
             return;
@@ -317,9 +297,7 @@ router.post('/:id/test', async (req: Request, res: Response) => {
             data: {
                 statusCode: result.statusCode,
                 duration: result.duration,
-                error: result.error,
-            },
-        });
+                error: result.error}});
     } catch (error) {
         logger.error('Failed to send test webhook', { error });
         res.status(500).json({ success: false, error: 'Failed to send test webhook' });

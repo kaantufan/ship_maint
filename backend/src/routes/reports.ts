@@ -24,8 +24,7 @@ router.get('/', authenticate, requireRole('VIEWER'), async (req: Request, res: R
         where,
         orderBy: { generatedAt: 'desc' },
         skip,
-        take,
-      }),
+        take}),
       getTenantPrisma(user.companyId).report.count({ where }),
     ]);
 
@@ -52,8 +51,7 @@ router.post('/generate', authenticate, requireRole('MANAGER'), async (req: Reque
       dateFrom: rawFilters?.dateFrom ? new Date(rawFilters.dateFrom) : undefined,
       dateTo: rawFilters?.dateTo ? new Date(rawFilters.dateTo) : undefined,
       equipmentType: rawFilters?.equipmentType,
-      technicianId: rawFilters?.technicianId,
-    };
+      technicianId: rawFilters?.technicianId};
 
     const result = await generateReport(reportType, filters);
 
@@ -65,9 +63,7 @@ router.post('/generate', authenticate, requireRole('MANAGER'), async (req: Reque
         format: 'json',
         filters: filters as any,
         generatedById: user.id,
-        companyId: user.companyId,
-      },
-    });
+        companyId: user.companyId}});
 
     res.json({
       success: true,
@@ -78,9 +74,7 @@ router.post('/generate', authenticate, requireRole('MANAGER'), async (req: Reque
         generatedAt: result.generatedAt,
         filters: result.filters,
         summary: result.summary,
-        reportData: result.data,
-      },
-    });
+        reportData: result.data}});
   } catch (error) {
     logger.error('Failed to generate report', { error });
     res.status(500).json({ success: false, error: 'Failed to generate report' });
@@ -92,8 +86,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
   try {
     const user = req.user!;
     const report = await getTenantPrisma(user.companyId).report.findFirst({
-      where: { id: req.params.id, companyId: user.companyId },
-    });
+      where: { id: req.params.id, companyId: user.companyId }});
 
     if (!report) {
       return res.status(404).json({ success: false, error: 'Report not found' });
@@ -116,9 +109,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         generatedAt: report.generatedAt,
         filters: result.filters,
         summary: result.summary,
-        reportData: result.data,
-      },
-    });
+        reportData: result.data}});
   } catch (error) {
     logger.error('Failed to get report', { error });
     res.status(500).json({ success: false, error: 'Failed to get report' });
@@ -136,8 +127,7 @@ router.get('/:id/export/:format', authenticate, async (req: Request, res: Respon
     }
 
     const report = await getTenantPrisma(user.companyId).report.findFirst({
-      where: { id: req.params.id, companyId: user.companyId },
-    });
+      where: { id: req.params.id, companyId: user.companyId }});
 
     if (!report) {
       return res.status(404).json({ success: false, error: 'Report not found' });
@@ -161,8 +151,7 @@ router.get('/:id/export/:format', authenticate, async (req: Request, res: Respon
     if (format === 'pdf') {
       const pdfBuffer = await exportToPDF(result, {
         headerText: `${result.title} - ${new Date().toLocaleDateString('tr-TR')}`,
-        format: 'A4',
-      });
+        format: 'A4'});
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.pdf"`);
       return res.send(pdfBuffer);
@@ -184,8 +173,7 @@ router.delete('/:id', authenticate, requireRole('ADMIN'), async (req: Request, r
     const user = req.user!;
 
     const report = await getTenantPrisma(user.companyId).report.findFirst({
-      where: { id: req.params.id, companyId: user.companyId },
-    });
+      where: { id: req.params.id, companyId: user.companyId }});
 
     if (!report) {
       return res.status(404).json({ success: false, error: 'Report not found' });

@@ -21,8 +21,7 @@ const ROLE_RANK: Record<string, number> = {
     MANAGER: 70,
     TECHNICIAN: 50,
     VIEWER: 30,
-    REQUESTER: 10,
-};
+    REQUESTER: 10};
 function resolveCreateRole(currentUserRole: string, requested?: string): UserRole {
     const allowed: UserRole[] = [UserRole.ADMIN, UserRole.MANAGER, UserRole.TECHNICIAN, UserRole.VIEWER, UserRole.REQUESTER];
     const fallback: UserRole = UserRole.TECHNICIAN;
@@ -179,8 +178,7 @@ router.post('/',
                 // "disposable domain", "MX missing", or "already in use" apart.
                 logger.info('Personnel create — email validation failed', {
                     companyId: req.user!.companyId,
-                    reason: emailValidation.reason,
-                });
+                    reason: emailValidation.reason});
                 res.status(400).json({ success: false, error: 'Validation failed' });
                 return;
             }
@@ -195,8 +193,7 @@ router.post('/',
             // tenant by trying to add them.
             if (existing && !existing.deletedAt && existing.isActive !== false) {
                 logger.info('Personnel create — duplicate email blocked', {
-                    companyId: req.user!.companyId,
-                });
+                    companyId: req.user!.companyId});
                 res.status(400).json({ success: false, error: 'Validation failed' });
                 return;
             }
@@ -274,8 +271,7 @@ router.post('/',
                             emailVerificationToken: verificationToken,
                             emailVerificationExpires: verificationExpires,
                             isActive: true,
-                            deletedAt: null,
-                        }
+                            deletedAt: null}
                     });
                 } else {
                     newUser = await tx.user.create({

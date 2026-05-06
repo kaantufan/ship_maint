@@ -3,11 +3,9 @@ import { Request, Response } from 'express';
 
 // ─── Mocks ────────────────────────────────────────────────────────────
 vi.mock('../config/tenantPrisma', () => ({
-    getTenantPrisma: vi.fn(),
-}));
+    getTenantPrisma: vi.fn()}));
 vi.mock('../config/logger', () => ({
-    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
-}));
+    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() }}));
 vi.mock('../middleware', () => ({
     authenticate: (_req: any, _res: any, next: any) => next(),
     authorize: () => (_req: any, _res: any, next: any) => next(),
@@ -19,8 +17,7 @@ vi.mock('../middleware', () => ({
     validateWorkOrderComplete: [],
     validateWorkOrderAssign: [],
     validateWaitingReason: [],
-    validateRepeatCheck: [],
-}));
+    validateRepeatCheck: []}));
 // Create a chainable mock that is also a valid Express middleware (callable)
 function createValidatorChain(): any {
     const fn: any = (_req: any, _res: any, next: any) => next();
@@ -62,8 +59,7 @@ vi.mock('express-validator', () => ({
     validationResult: vi.fn(),
     body: () => createValidatorChain(),
     query: () => createValidatorChain(),
-    param: () => createValidatorChain(),
-}));
+    param: () => createValidatorChain()}));
 
 vi.mock('../services/workOrderService', () => {
     const _OptimisticLockError = class extends Error {
@@ -87,8 +83,7 @@ vi.mock('../services/workOrderService', () => {
         getTechnicianSuggestions: vi.fn(),
         OptimisticLockError: _OptimisticLockError,
         InvalidStatusTransitionError: _InvalidStatusTransitionError,
-        BusinessRuleError: _BusinessRuleError,
-    };
+        BusinessRuleError: _BusinessRuleError};
 });
 
 import { getTenantPrisma } from '../config/tenantPrisma';
@@ -105,8 +100,7 @@ import {
     getTechnicianSuggestions,
     OptimisticLockError,
     InvalidStatusTransitionError,
-    BusinessRuleError,
-} from '../services/workOrderService';
+    BusinessRuleError} from '../services/workOrderService';
 import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 import { createMockPrisma } from '../__tests__/helpers/mockPrisma';
 import { buildWorkOrder, buildFacility } from '../__tests__/helpers/factories';
@@ -190,8 +184,7 @@ describe('GET / - list work orders', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            query: { status: 'OPEN', priority: 'HIGH', facilityId: 'f1' },
-        });
+            query: { status: 'OPEN', priority: 'HIGH', facilityId: 'f1' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -208,8 +201,7 @@ describe('GET / - list work orders', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            query: { search: 'engine' },
-        });
+            query: { search: 'engine' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -226,8 +218,7 @@ describe('GET / - list work orders', () => {
         const personnelUser = createMockPersonnel();
         const req = createMockReq({
             user: personnelUser,
-            query: { search: 'pump' },
-        });
+            query: { search: 'pump' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -243,8 +234,7 @@ describe('GET / - list work orders', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            query: { page: '3', limit: '10' },
-        });
+            query: { page: '3', limit: '10' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -280,8 +270,7 @@ describe('GET /:id - get work order detail', () => {
             id: 'wo-1',
             checklist: [],
             documents: [],
-            stockMovements: [],
-        });
+            stockMovements: []});
         mockPrisma.workOrder.findFirst.mockResolvedValue(wo);
 
         const req = createMockReq({ user: createMockUser(), params: { id: 'wo-1' } });
@@ -331,8 +320,7 @@ describe('POST / - create work order', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { title: 'Fix pump', facilityId: 'f1' },
-        });
+            body: { title: 'Fix pump', facilityId: 'f1' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -362,8 +350,7 @@ describe('POST / - create work order', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { title: 'Fix pump', partId: 'p1', type: 'CORRECTIVE' },
-        });
+            body: { title: 'Fix pump', partId: 'p1', type: 'CORRECTIVE' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -377,8 +364,7 @@ describe('POST / - create work order', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { title: 'Fix pump' },
-        });
+            body: { title: 'Fix pump' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -391,8 +377,7 @@ describe('POST / - create work order', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { title: 'Fix pump' },
-        });
+            body: { title: 'Fix pump' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -405,8 +390,7 @@ describe('POST / - create work order', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { title: 'Fix pump' },
-        });
+            body: { title: 'Fix pump' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -419,8 +403,7 @@ describe('POST / - create work order', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { title: 'Fix pump' },
-        });
+            body: { title: 'Fix pump' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -433,8 +416,7 @@ describe('POST / - create work order', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            body: { title: 'Fix pump' },
-        });
+            body: { title: 'Fix pump' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -457,8 +439,7 @@ describe('PUT /:id - update work order', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: { title: 'Updated', version: 0 },
-        });
+            body: { title: 'Updated', version: 0 }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -473,8 +454,7 @@ describe('PUT /:id - update work order', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: {},
-        });
+            body: {}});
         const res = createMockRes();
 
         await handler(req, res);
@@ -488,8 +468,7 @@ describe('PUT /:id - update work order', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: { title: 'Updated', version: 0 },
-        });
+            body: { title: 'Updated', version: 0 }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -511,8 +490,7 @@ describe('PATCH /:id/status - change status', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: { status: 'OPEN', version: 0 },
-        });
+            body: { status: 'OPEN', version: 0 }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -530,8 +508,7 @@ describe('PATCH /:id/status - change status', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: {},
-        });
+            body: {}});
         const res = createMockRes();
 
         await handler(req, res);
@@ -545,8 +522,7 @@ describe('PATCH /:id/status - change status', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: { status: 'COMPLETED', version: 0 },
-        });
+            body: { status: 'COMPLETED', version: 0 }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -561,8 +537,7 @@ describe('PATCH /:id/status - change status', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: { status: 'OPEN' },
-        });
+            body: { status: 'OPEN' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -586,8 +561,7 @@ describe('POST /:id/complete - complete work order', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: { workDescription: 'Replaced pump', actualHours: 3, version: 1 },
-        });
+            body: { workDescription: 'Replaced pump', actualHours: 3, version: 1 }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -607,8 +581,7 @@ describe('POST /:id/complete - complete work order', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: { version: 1 },
-        });
+            body: { version: 1 }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -630,8 +603,7 @@ describe('PATCH /:id/assign - assign work order', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: { assignedToId: 'tech-1', version: 0 },
-        });
+            body: { assignedToId: 'tech-1', version: 0 }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -649,8 +621,7 @@ describe('PATCH /:id/assign - assign work order', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: { assignedToId: 'tech-1', version: 0 },
-        });
+            body: { assignedToId: 'tech-1', version: 0 }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -674,8 +645,7 @@ describe('PATCH /:id/waiting-reason - set waiting reason', () => {
         const req = createMockReq({
             user: createMockUser({ id: 'user-1' }),
             params: { id: 'wo-1' },
-            body: { waitingReason: 'PARTS' },
-        });
+            body: { waitingReason: 'PARTS' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -692,8 +662,7 @@ describe('PATCH /:id/waiting-reason - set waiting reason', () => {
         const req = createMockReq({
             user: createMockUser({ id: 'admin-1', role: 'ADMIN' as any }),
             params: { id: 'wo-1' },
-            body: { waitingReason: 'APPROVAL' },
-        });
+            body: { waitingReason: 'APPROVAL' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -708,8 +677,7 @@ describe('PATCH /:id/waiting-reason - set waiting reason', () => {
         const req = createMockReq({
             user: createMockPersonnel({ id: 'not-assignee' }),
             params: { id: 'wo-1' },
-            body: { waitingReason: 'PARTS' },
-        });
+            body: { waitingReason: 'PARTS' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -724,8 +692,7 @@ describe('PATCH /:id/waiting-reason - set waiting reason', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'non-existent' },
-            body: { waitingReason: 'PARTS' },
-        });
+            body: { waitingReason: 'PARTS' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -740,8 +707,7 @@ describe('PATCH /:id/waiting-reason - set waiting reason', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: {},
-        });
+            body: {}});
         const res = createMockRes();
 
         await handler(req, res);
@@ -766,8 +732,7 @@ describe('POST /:id/checklist - add checklist item', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: { description: 'Check valve' },
-        });
+            body: { description: 'Check valve' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -785,8 +750,7 @@ describe('POST /:id/checklist - add checklist item', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: { description: 'First item' },
-        });
+            body: { description: 'First item' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -801,8 +765,7 @@ describe('POST /:id/checklist - add checklist item', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'non-existent' },
-            body: { description: 'Item' },
-        });
+            body: { description: 'Item' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -816,8 +779,7 @@ describe('POST /:id/checklist - add checklist item', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: {},
-        });
+            body: {}});
         const res = createMockRes();
 
         await handler(req, res);
@@ -841,8 +803,7 @@ describe('PATCH /:id/checklist/:checklistId - toggle checklist item', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            params: { id: 'wo-1', checklistId: 'cl-1' },
-        });
+            params: { id: 'wo-1', checklistId: 'cl-1' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -862,8 +823,7 @@ describe('PATCH /:id/checklist/:checklistId - toggle checklist item', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            params: { id: 'wo-1', checklistId: 'cl-1' },
-        });
+            params: { id: 'wo-1', checklistId: 'cl-1' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -879,8 +839,7 @@ describe('PATCH /:id/checklist/:checklistId - toggle checklist item', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            params: { id: 'wo-1', checklistId: 'cl-1' },
-        });
+            params: { id: 'wo-1', checklistId: 'cl-1' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -895,8 +854,7 @@ describe('PATCH /:id/checklist/:checklistId - toggle checklist item', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            params: { id: 'wo-1', checklistId: 'non-existent' },
-        });
+            params: { id: 'wo-1', checklistId: 'non-existent' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -920,8 +878,7 @@ describe('DELETE /:id - soft delete work order', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            params: { id: 'wo-1' },
-        });
+            params: { id: 'wo-1' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -935,8 +892,7 @@ describe('DELETE /:id - soft delete work order', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            params: { id: 'non-existent' },
-        });
+            params: { id: 'non-existent' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -950,8 +906,7 @@ describe('DELETE /:id - soft delete work order', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            params: { id: 'wo-1' },
-        });
+            params: { id: 'wo-1' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -968,15 +923,13 @@ describe('DELETE /:id - soft delete work order', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            params: { id: 'wo-1' },
-        });
+            params: { id: 'wo-1' }});
         const res = createMockRes();
 
         await handler(req, res);
 
         expect(mockPrisma.workOrderChecklist.deleteMany).toHaveBeenCalledWith({
-            where: { workOrderId: 'wo-1' },
-        });
+            where: { workOrderId: 'wo-1' }});
         expect(mockPrisma.workOrder.update).toHaveBeenCalled();
     });
 
@@ -987,8 +940,7 @@ describe('DELETE /:id - soft delete work order', () => {
 
         const req = createMockReq({
             user: createMockUser(),
-            params: { id: 'wo-1' },
-        });
+            params: { id: 'wo-1' }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -1045,8 +997,7 @@ describe('handleServiceError - BusinessRuleError mapping', () => {
         const req = createMockReq({
             user: createMockUser(),
             params: { id: 'wo-1' },
-            body: { title: 'Test', version: 0 },
-        });
+            body: { title: 'Test', version: 0 }});
         const res = createMockRes();
 
         await handler(req, res);
@@ -1062,8 +1013,7 @@ describe('handleServiceError - BusinessRuleError mapping', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'wo-1' },
-                body: { title: 'Test', version: 0 },
-            });
+                body: { title: 'Test', version: 0 }});
             const res = createMockRes();
 
             await handler(req, res);

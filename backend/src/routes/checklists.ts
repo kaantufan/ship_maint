@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { authenticate, authorize, checkFacilityFeature } from '../middleware';
-import { UserRole } from '@prisma/client';
+import {authenticate, requireRole, checkFacilityFeature} from '../middleware';
 import * as checklistService from '../services/checklistService';
 
 const router = Router();
@@ -41,7 +40,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 router.post(
     '/',
     authenticate,
-    authorize(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER),
+    requireRole('MANAGER'),
     async (req: Request, res: Response) => {
         try {
             const companyId = req.user!.companyId;
@@ -58,7 +57,7 @@ router.post(
 router.put(
     '/:id',
     authenticate,
-    authorize(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER),
+    requireRole('MANAGER'),
     async (req: Request, res: Response) => {
         try {
             const companyId = req.user!.companyId;
@@ -80,7 +79,7 @@ router.put(
 router.post(
     '/:id/clone',
     authenticate,
-    authorize(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER),
+    requireRole('MANAGER'),
     async (req: Request, res: Response) => {
         try {
             const companyId = req.user!.companyId;
@@ -102,7 +101,7 @@ router.post(
 router.post(
     '/:id/responses',
     authenticate,
-    authorize(UserRole.TECHNICIAN),
+    requireRole('TECHNICIAN'),
     async (req: Request, res: Response) => {
         try {
             const companyId = req.user!.companyId;

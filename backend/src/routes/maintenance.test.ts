@@ -8,38 +8,31 @@ import { buildMaintenanceRecord, buildInventoryItem, buildFacility, buildPart } 
 
 const { mockGetTenantPrisma, mockValidationResult } = vi.hoisted(() => ({
     mockGetTenantPrisma: vi.fn(),
-    mockValidationResult: vi.fn(),
-}));
+    mockValidationResult: vi.fn()}));
 
 const {
     mockCreateMaintenanceRecord,
     mockUpdateMaintenanceRecord,
     mockReviewMaintenanceRecord,
-    mockDeleteMaintenanceRecord,
-} = vi.hoisted(() => ({
+    mockDeleteMaintenanceRecord} = vi.hoisted(() => ({
     mockCreateMaintenanceRecord: vi.fn(),
     mockUpdateMaintenanceRecord: vi.fn(),
     mockReviewMaintenanceRecord: vi.fn(),
-    mockDeleteMaintenanceRecord: vi.fn(),
-}));
+    mockDeleteMaintenanceRecord: vi.fn()}));
 
 const {
     mockCreateInventoryItem,
-    mockRecordStockMovement,
-} = vi.hoisted(() => ({
+    mockRecordStockMovement} = vi.hoisted(() => ({
     mockCreateInventoryItem: vi.fn(),
-    mockRecordStockMovement: vi.fn(),
-}));
+    mockRecordStockMovement: vi.fn()}));
 
 // ─── vi.mock calls ──────────────────────────────────────────────────────────
 
 vi.mock('../config/tenantPrisma', () => ({
-    getTenantPrisma: mockGetTenantPrisma,
-}));
+    getTenantPrisma: mockGetTenantPrisma}));
 
 vi.mock('../config/logger', () => ({
-    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
-}));
+    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() }}));
 
 vi.mock('express-validator', () => {
     const makeChain = (): any => {
@@ -56,8 +49,7 @@ vi.mock('express-validator', () => {
         validationResult: mockValidationResult,
         body: () => makeChain(),
         param: () => makeChain(),
-        query: () => makeChain(),
-    };
+        query: () => makeChain()};
 });
 
 // Mock middleware to pass-through
@@ -69,20 +61,17 @@ vi.mock('../middleware', () => ({
     validateMaintenanceReview: (_req: any, _res: any, next: any) => next(),
     validateInventoryItemCreate: (_req: any, _res: any, next: any) => next(),
     validateInventoryItemUpdate: (_req: any, _res: any, next: any) => next(),
-    validateStockMovement: (_req: any, _res: any, next: any) => next(),
-}));
+    validateStockMovement: (_req: any, _res: any, next: any) => next()}));
 
 vi.mock('../services/maintenanceService', () => ({
     createMaintenanceRecord: mockCreateMaintenanceRecord,
     updateMaintenanceRecord: mockUpdateMaintenanceRecord,
     reviewMaintenanceRecord: mockReviewMaintenanceRecord,
-    deleteMaintenanceRecord: mockDeleteMaintenanceRecord,
-}));
+    deleteMaintenanceRecord: mockDeleteMaintenanceRecord}));
 
 vi.mock('../services/inventoryService', () => ({
     createInventoryItem: mockCreateInventoryItem,
-    recordStockMovement: mockRecordStockMovement,
-}));
+    recordStockMovement: mockRecordStockMovement}));
 
 vi.mock('../services/workOrderService', () => {
     class BusinessRuleError extends Error {
@@ -144,8 +133,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -156,8 +144,7 @@ describe('Maintenance Routes', () => {
                 page: 1,
                 limit: 20,
                 total: 2,
-                pages: 1,
-            });
+                pages: 1});
         });
 
         it('applies custom page and limit', async () => {
@@ -166,8 +153,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: { page: '3', limit: '10' },
-            });
+                query: { page: '3', limit: '10' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -185,16 +171,14 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: { partId: 'part-42' },
-            });
+                query: { partId: 'part-42' }});
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(mockPrisma.maintenanceRecord.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: expect.objectContaining({ partId: 'part-42' }),
-                }),
+                    where: expect.objectContaining({ partId: 'part-42' })}),
             );
         });
 
@@ -204,8 +188,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: { facilityId: 'fac-1' },
-            });
+                query: { facilityId: 'fac-1' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -214,10 +197,7 @@ describe('Maintenance Routes', () => {
                 expect.objectContaining({
                     where: expect.objectContaining({
                         part: expect.objectContaining({
-                            system: { facilityId: 'fac-1' },
-                        }),
-                    }),
-                }),
+                            system: { facilityId: 'fac-1' }})})}),
             );
         });
 
@@ -227,16 +207,14 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: { status: 'PENDING' },
-            });
+                query: { status: 'PENDING' }});
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(mockPrisma.maintenanceRecord.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: expect.objectContaining({ status: 'PENDING' }),
-                }),
+                    where: expect.objectContaining({ status: 'PENDING' })}),
             );
         });
 
@@ -246,8 +224,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: { status: 'OVERDUE' },
-            });
+                query: { status: 'OVERDUE' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -266,16 +243,14 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: { maintenanceTypeId: 'mt-5' },
-            });
+                query: { maintenanceTypeId: 'mt-5' }});
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(mockPrisma.maintenanceRecord.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: expect.objectContaining({ maintenanceTypeId: 'mt-5' }),
-                }),
+                    where: expect.objectContaining({ maintenanceTypeId: 'mt-5' })}),
             );
         });
 
@@ -285,16 +260,14 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: { performedById: 'user-99' },
-            });
+                query: { performedById: 'user-99' }});
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(mockPrisma.maintenanceRecord.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: expect.objectContaining({ performedById: 'user-99' }),
-                }),
+                    where: expect.objectContaining({ performedById: 'user-99' })}),
             );
         });
 
@@ -304,8 +277,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: { fromDate: '2025-01-01', toDate: '2025-06-30' },
-            });
+                query: { fromDate: '2025-01-01', toDate: '2025-06-30' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -324,8 +296,7 @@ describe('Maintenance Routes', () => {
         it('returns 400 for invalid fromDate', async () => {
             const req = createMockReq({
                 user: createMockUser(),
-                query: { fromDate: 'not-a-date' },
-            });
+                query: { fromDate: 'not-a-date' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -337,8 +308,7 @@ describe('Maintenance Routes', () => {
         it('returns 400 for invalid toDate', async () => {
             const req = createMockReq({
                 user: createMockUser(),
-                query: { toDate: 'garbage' },
-            });
+                query: { toDate: 'garbage' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -353,8 +323,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: { q: 'oil change' },
-            });
+                query: { q: 'oil change' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -363,8 +332,7 @@ describe('Maintenance Routes', () => {
             expect(call.where.OR).toBeDefined();
             expect(call.where.OR).toHaveLength(6);
             expect(call.where.OR[0]).toEqual({
-                workDescription: { contains: 'oil change', mode: 'insensitive' },
-            });
+                workDescription: { contains: 'oil change', mode: 'insensitive' }});
         });
 
         it('ignores blank search query', async () => {
@@ -373,8 +341,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: { q: '   ' },
-            });
+                query: { q: '   ' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -390,8 +357,7 @@ describe('Maintenance Routes', () => {
             const personnelUser = createMockPersonnel();
             const req = createMockReq({
                 user: personnelUser,
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -399,8 +365,7 @@ describe('Maintenance Routes', () => {
             const call = mockPrisma.maintenanceRecord.findMany.mock.calls[0][0];
             expect(call.where.part).toBeDefined();
             expect(call.where.part.assignments).toEqual({
-                some: { userId: personnelUser.id },
-            });
+                some: { userId: personnelUser.id }});
         });
 
         it('returns 500 on database error', async () => {
@@ -408,8 +373,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -430,8 +394,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'mr-100' },
-            });
+                params: { id: 'mr-100' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -445,8 +408,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'nonexistent' },
-            });
+                params: { id: 'nonexistent' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -460,8 +422,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'mr-1' },
-            });
+                params: { id: 'mr-1' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -485,9 +446,7 @@ describe('Maintenance Routes', () => {
                 body: {
                     partId: 'part-1',
                     performedDate: '2025-03-15',
-                    workDescription: 'Oil change performed',
-                },
-            });
+                    workDescription: 'Oil change performed'}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -505,13 +464,11 @@ describe('Maintenance Routes', () => {
         it('returns 400 when validation fails', async () => {
             mockValidationResult.mockReturnValue({
                 isEmpty: () => false,
-                array: () => [{ msg: 'partId is required', path: 'partId' }],
-            });
+                array: () => [{ msg: 'partId is required', path: 'partId' }]});
 
             const req = createMockReq({
                 user: createMockUser(),
-                body: {},
-            });
+                body: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -529,8 +486,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                body: { partId: 'nonexistent', performedDate: '2025-01-01', workDescription: 'test' },
-            });
+                body: { partId: 'nonexistent', performedDate: '2025-01-01', workDescription: 'test' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -546,8 +502,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockPersonnel(),
-                body: { partId: 'part-1', performedDate: '2025-01-01', workDescription: 'test' },
-            });
+                body: { partId: 'part-1', performedDate: '2025-01-01', workDescription: 'test' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -563,8 +518,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                body: { partId: 'part-1', performedDate: 'bad', workDescription: 'test' },
-            });
+                body: { partId: 'part-1', performedDate: 'bad', workDescription: 'test' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -578,8 +532,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                body: { partId: 'part-1', performedDate: '2025-01-01', workDescription: 'test' },
-            });
+                body: { partId: 'part-1', performedDate: '2025-01-01', workDescription: 'test' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -601,8 +554,7 @@ describe('Maintenance Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'mr-1' },
-                body: { workDescription: 'Updated description' },
-            });
+                body: { workDescription: 'Updated description' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -620,14 +572,12 @@ describe('Maintenance Routes', () => {
         it('returns 400 when validation fails', async () => {
             mockValidationResult.mockReturnValue({
                 isEmpty: () => false,
-                array: () => [{ msg: 'Invalid field' }],
-            });
+                array: () => [{ msg: 'Invalid field' }]});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'mr-1' },
-                body: {},
-            });
+                body: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -644,8 +594,7 @@ describe('Maintenance Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                body: { workDescription: 'new' },
-            });
+                body: { workDescription: 'new' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -662,8 +611,7 @@ describe('Maintenance Routes', () => {
             const req = createMockReq({
                 user: createMockPersonnel(),
                 params: { id: 'mr-1' },
-                body: { workDescription: 'new' },
-            });
+                body: { workDescription: 'new' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -680,8 +628,7 @@ describe('Maintenance Routes', () => {
             const req = createMockReq({
                 user: createMockPersonnel(),
                 params: { id: 'mr-1' },
-                body: { workDescription: 'new' },
-            });
+                body: { workDescription: 'new' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -696,8 +643,7 @@ describe('Maintenance Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'mr-1' },
-                body: { workDescription: 'new' },
-            });
+                body: { workDescription: 'new' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -719,8 +665,7 @@ describe('Maintenance Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'mr-1' },
-                body: { status: 'APPROVED', reviewComment: 'Looks good' },
-            });
+                body: { status: 'APPROVED', reviewComment: 'Looks good' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -742,8 +687,7 @@ describe('Maintenance Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'mr-1' },
-                body: { status: 'REJECTED', reviewComment: 'Incomplete work' },
-            });
+                body: { status: 'REJECTED', reviewComment: 'Incomplete work' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -755,14 +699,12 @@ describe('Maintenance Routes', () => {
         it('returns 400 when validation fails', async () => {
             mockValidationResult.mockReturnValue({
                 isEmpty: () => false,
-                array: () => [{ msg: 'status is required' }],
-            });
+                array: () => [{ msg: 'status is required' }]});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'mr-1' },
-                body: {},
-            });
+                body: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -779,8 +721,7 @@ describe('Maintenance Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                body: { status: 'APPROVED' },
-            });
+                body: { status: 'APPROVED' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -797,8 +738,7 @@ describe('Maintenance Routes', () => {
             const req = createMockReq({
                 user: createMockPersonnel(),
                 params: { id: 'mr-1' },
-                body: { status: 'APPROVED' },
-            });
+                body: { status: 'APPROVED' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -815,8 +755,7 @@ describe('Maintenance Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'mr-1' },
-                body: { status: 'APPROVED' },
-            });
+                body: { status: 'APPROVED' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -833,8 +772,7 @@ describe('Maintenance Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'mr-1' },
-                body: { status: 'APPROVED' },
-            });
+                body: { status: 'APPROVED' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -849,8 +787,7 @@ describe('Maintenance Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'mr-1' },
-                body: { status: 'APPROVED' },
-            });
+                body: { status: 'APPROVED' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -870,8 +807,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'mr-1' },
-            });
+                params: { id: 'mr-1' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -892,8 +828,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'nonexistent' },
-            });
+                params: { id: 'nonexistent' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -909,8 +844,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockPersonnel(),
-                params: { id: 'mr-1' },
-            });
+                params: { id: 'mr-1' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -926,8 +860,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockPersonnel(),
-                params: { id: 'mr-1' },
-            });
+                params: { id: 'mr-1' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -941,8 +874,7 @@ describe('Maintenance Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'mr-1' },
-            });
+                params: { id: 'mr-1' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -972,8 +904,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -983,8 +914,7 @@ describe('Inventory Routes', () => {
             expect(mockPrisma.inventoryItem.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { deletedAt: null },
-                    orderBy: { name: 'asc' },
-                }),
+                    orderBy: { name: 'asc' }}),
             );
         });
 
@@ -993,8 +923,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: { search: 'filter' },
-            });
+                query: { search: 'filter' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1006,9 +935,7 @@ describe('Inventory Routes', () => {
                         OR: [
                             { name: { contains: 'filter', mode: 'insensitive' } },
                             { partNumber: { contains: 'filter', mode: 'insensitive' } },
-                        ],
-                    }),
-                }),
+                        ]})}),
             );
         });
 
@@ -1022,8 +949,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: { lowStock: 'true' },
-            });
+                query: { lowStock: 'true' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1042,8 +968,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: { shortageOnly: 'true' },
-            });
+                query: { shortageOnly: 'true' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1062,8 +987,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: { lowStock: 'true', shortageOnly: 'true' },
-            });
+                query: { lowStock: 'true', shortageOnly: 'true' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1079,8 +1003,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                query: {},
-            });
+                query: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1105,14 +1028,12 @@ describe('Inventory Routes', () => {
                 supplier: { id: 's1', name: 'SupplierA' },
                 stockMovements: [
                     { id: 'sm-1', type: 'IN', quantity: 50, performedBy: { id: 'u1', name: 'Admin' } },
-                ],
-            };
+                ]};
             mockPrisma.inventoryItem.findFirst.mockResolvedValue(item);
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'inv-1' },
-            });
+                params: { id: 'inv-1' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1121,8 +1042,7 @@ describe('Inventory Routes', () => {
             expect(res.body.data).toEqual(item);
             expect(mockPrisma.inventoryItem.findFirst).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { id: 'inv-1', deletedAt: null },
-                }),
+                    where: { id: 'inv-1', deletedAt: null }}),
             );
         });
 
@@ -1131,8 +1051,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'nonexistent' },
-            });
+                params: { id: 'nonexistent' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1146,8 +1065,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'inv-1' },
-            });
+                params: { id: 'inv-1' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1172,9 +1090,7 @@ describe('Inventory Routes', () => {
                     name: 'New Filter',
                     partNumber: 'PN-001',
                     currentStock: 20,
-                    minimumStock: 5,
-                },
-            });
+                    minimumStock: 5}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1192,13 +1108,11 @@ describe('Inventory Routes', () => {
         it('returns 400 when validation fails', async () => {
             mockValidationResult.mockReturnValue({
                 isEmpty: () => false,
-                array: () => [{ msg: 'name is required' }],
-            });
+                array: () => [{ msg: 'name is required' }]});
 
             const req = createMockReq({
                 user: createMockUser(),
-                body: {},
-            });
+                body: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1215,8 +1129,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                body: { name: 'Filter', partNumber: 'EXISTING-PN' },
-            });
+                body: { name: 'Filter', partNumber: 'EXISTING-PN' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1230,8 +1143,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                body: { name: 'Filter' },
-            });
+                body: { name: 'Filter' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1255,8 +1167,7 @@ describe('Inventory Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'inv-1' },
-                body: { name: 'Updated Filter', partNumber: 'PN-UPD' },
-            });
+                body: { name: 'Updated Filter', partNumber: 'PN-UPD' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1266,22 +1177,19 @@ describe('Inventory Routes', () => {
             expect(mockPrisma.inventoryItem.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'inv-1' },
-                    data: expect.objectContaining({ name: 'Updated Filter', partNumber: 'PN-UPD' }),
-                }),
+                    data: expect.objectContaining({ name: 'Updated Filter', partNumber: 'PN-UPD' })}),
             );
         });
 
         it('returns 400 when validation fails', async () => {
             mockValidationResult.mockReturnValue({
                 isEmpty: () => false,
-                array: () => [{ msg: 'Invalid field' }],
-            });
+                array: () => [{ msg: 'Invalid field' }]});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'inv-1' },
-                body: {},
-            });
+                body: {}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1296,8 +1204,7 @@ describe('Inventory Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                body: { name: 'New Name' },
-            });
+                body: { name: 'New Name' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1315,8 +1222,7 @@ describe('Inventory Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'inv-1' },
-                body: { name: 'Filter', partNumber: 'EXISTING-PN' },
-            });
+                body: { name: 'Filter', partNumber: 'EXISTING-PN' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1332,8 +1238,7 @@ describe('Inventory Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'inv-1' },
-                body: { name: 'Filter' },
-            });
+                body: { name: 'Filter' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1354,8 +1259,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'inv-1' },
-            });
+                params: { id: 'inv-1' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1365,8 +1269,7 @@ describe('Inventory Routes', () => {
             expect(mockPrisma.inventoryItem.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'inv-1' },
-                    data: { deletedAt: expect.any(Date) },
-                }),
+                    data: { deletedAt: expect.any(Date) }}),
             );
         });
 
@@ -1375,8 +1278,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'nonexistent' },
-            });
+                params: { id: 'nonexistent' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1391,8 +1293,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'inv-deleted' },
-            });
+                params: { id: 'inv-deleted' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1406,8 +1307,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'inv-1' },
-            });
+                params: { id: 'inv-1' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1429,15 +1329,13 @@ describe('Inventory Routes', () => {
                 quantity: 25,
                 previousStock: 50,
                 newStock: 75,
-                performedBy: { id: 'u1', name: 'Admin' },
-            };
+                performedBy: { id: 'u1', name: 'Admin' }};
             mockRecordStockMovement.mockResolvedValue(movement);
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'inv-1' },
-                body: { type: 'IN', quantity: 25, reason: 'Restocking', expectedVersion: 0 },
-            });
+                body: { type: 'IN', quantity: 25, reason: 'Restocking', expectedVersion: 0 }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1459,15 +1357,13 @@ describe('Inventory Routes', () => {
                 type: 'OUT',
                 quantity: 10,
                 previousStock: 50,
-                newStock: 40,
-            };
+                newStock: 40};
             mockRecordStockMovement.mockResolvedValue(movement);
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'inv-1' },
-                body: { type: 'OUT', quantity: 10, reason: 'Used in repair', expectedVersion: 1 },
-            });
+                body: { type: 'OUT', quantity: 10, reason: 'Used in repair', expectedVersion: 1 }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1480,14 +1376,12 @@ describe('Inventory Routes', () => {
         it('returns 400 when validation fails', async () => {
             mockValidationResult.mockReturnValue({
                 isEmpty: () => false,
-                array: () => [{ msg: 'quantity must be positive' }],
-            });
+                array: () => [{ msg: 'quantity must be positive' }]});
 
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'inv-1' },
-                body: { type: 'OUT', quantity: -5 },
-            });
+                body: { type: 'OUT', quantity: -5 }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1505,8 +1399,7 @@ describe('Inventory Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'inv-1' },
-                body: { type: 'OUT', quantity: 1000, expectedVersion: 0 },
-            });
+                body: { type: 'OUT', quantity: 1000, expectedVersion: 0 }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1523,8 +1416,7 @@ describe('Inventory Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'nonexistent' },
-                body: { type: 'IN', quantity: 10, expectedVersion: 0 },
-            });
+                body: { type: 'IN', quantity: 10, expectedVersion: 0 }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1541,8 +1433,7 @@ describe('Inventory Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'inv-1' },
-                body: { type: 'OUT', quantity: 5, expectedVersion: 0 },
-            });
+                body: { type: 'OUT', quantity: 5, expectedVersion: 0 }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1559,8 +1450,7 @@ describe('Inventory Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'inv-1' },
-                body: { type: 'TRANSFER', quantity: 500, expectedVersion: 0 },
-            });
+                body: { type: 'TRANSFER', quantity: 500, expectedVersion: 0 }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1575,8 +1465,7 @@ describe('Inventory Routes', () => {
             const req = createMockReq({
                 user: createMockUser(),
                 params: { id: 'inv-1' },
-                body: { type: 'IN', quantity: 10, expectedVersion: 0 },
-            });
+                body: { type: 'IN', quantity: 10, expectedVersion: 0 }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1600,23 +1489,20 @@ describe('Inventory Routes', () => {
                     quantity: 50,
                     performedBy: { id: 'u1', name: 'Admin' },
                     maintenanceRecord: null,
-                    createdAt: new Date(),
-                },
+                    createdAt: new Date()},
                 {
                     id: 'sm-2',
                     type: 'OUT',
                     quantity: 10,
                     performedBy: { id: 'u1', name: 'Admin' },
                     maintenanceRecord: { id: 'mr-1', workDescription: 'Oil change' },
-                    createdAt: new Date(),
-                },
+                    createdAt: new Date()},
             ];
             mockPrisma.stockMovement.findMany.mockResolvedValue(movements);
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'inv-1' },
-            });
+                params: { id: 'inv-1' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1626,8 +1512,7 @@ describe('Inventory Routes', () => {
             expect(mockPrisma.stockMovement.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { inventoryItemId: 'inv-1' },
-                    orderBy: { createdAt: 'desc' },
-                }),
+                    orderBy: { createdAt: 'desc' }}),
             );
         });
 
@@ -1636,8 +1521,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'nonexistent' },
-            });
+                params: { id: 'nonexistent' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1652,8 +1536,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'inv-1' },
-            });
+                params: { id: 'inv-1' }});
             const res = createMockRes();
 
             await handler(req, res);
@@ -1667,8 +1550,7 @@ describe('Inventory Routes', () => {
 
             const req = createMockReq({
                 user: createMockUser(),
-                params: { id: 'inv-1' },
-            });
+                params: { id: 'inv-1' }});
             const res = createMockRes();
 
             await handler(req, res);

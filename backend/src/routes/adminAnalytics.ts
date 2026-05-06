@@ -33,8 +33,7 @@ const analyticsRateLimiter = rateLimit({
     message: { error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many analytics requests, please slow down' } },
     standardHeaders: true,
     legacyHeaders: false,
-    validate: false,
-});
+    validate: false});
 
 router.use(analyticsRateLimiter);
 
@@ -477,23 +476,18 @@ router.get('/ai-usage', async (req: Request, res: Response) => {
                     tokens: Number(t.tokens),
                     cost: Number(t.cost),
                     successRate: Number(t.success_rate),
-                    avgDurationMs: t.avg_ms ? Number(t.avg_ms) : null,
-                },
+                    avgDurationMs: t.avg_ms ? Number(t.avg_ms) : null},
                 byModel: byModel.map((m) => ({
                     model: m.model,
                     provider: m.provider,
                     calls: Number(m.calls),
                     totalTokens: Number(m.total_tokens),
-                    costUsd: Number(m.cost_usd),
-                })),
+                    costUsd: Number(m.cost_usd)})),
                 byChatbot: byChatbot.map((c) => ({
                     chatbot: c.chatbot_type || 'unknown',
                     calls: Number(c.calls),
-                    costUsd: Number(c.cost_usd),
-                })),
-                dailyTrend: denseTrend,
-            },
-        });
+                    costUsd: Number(c.cost_usd)})),
+                dailyTrend: denseTrend}});
     } catch (error) {
         logger.error('Failed to load AI usage analytics', { error });
         res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to load AI usage' } });
@@ -540,28 +534,21 @@ router.get('/system-health', async (req: Request, res: Response) => {
                 checks: {
                     database: {
                         status: dbLatencyMs < 500 ? 'ok' : 'slow',
-                        latencyMs: dbLatencyMs,
-                    },
+                        latencyMs: dbLatencyMs},
                     process: {
                         uptimeSec: Math.round(uptimeSec),
                         memoryUsedMb: Math.round(memUsage.rss / 1024 / 1024),
-                        memoryHeapMb: Math.round(memUsage.heapUsed / 1024 / 1024),
-                    },
+                        memoryHeapMb: Math.round(memUsage.heapUsed / 1024 / 1024)},
                     security: {
                         failedLogins24h: Number(security?.failed_24h ?? 0),
-                        accountsLockedNow: Number(security?.locked_now ?? 0),
-                    },
-                },
+                        accountsLockedNow: Number(security?.locked_now ?? 0)}},
                 rowCounts: {
                     companies: Number(counts.companies),
                     users: Number(counts.users),
                     workOrders: Number(counts.work_orders),
                     embeddings: Number(counts.embeddings),
-                    aiLogs24h: Number(counts.ai_logs_24h),
-                },
-                generatedAt: new Date().toISOString(),
-            },
-        });
+                    aiLogs24h: Number(counts.ai_logs_24h)},
+                generatedAt: new Date().toISOString()}});
     } catch (error) {
         logger.error('Failed to load system health', { error });
         res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to load system health' } });

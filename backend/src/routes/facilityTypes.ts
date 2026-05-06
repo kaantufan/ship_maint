@@ -1,8 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, authorize, validateFacilityTypeCreate, validateFacilityTypeUpdate } from '../middleware';
-import { UserRole } from '@prisma/client';
+import {authenticate, requireRole, validateFacilityTypeCreate, validateFacilityTypeUpdate} from '../middleware';
 
 const router = Router();
 
@@ -24,7 +23,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 });
 
 // Create facility type (admin only)
-router.post('/', authenticate, authorize(UserRole.ADMIN), validateFacilityTypeCreate,
+router.post('/', authenticate, requireRole('ADMIN'), validateFacilityTypeCreate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -49,7 +48,7 @@ router.post('/', authenticate, authorize(UserRole.ADMIN), validateFacilityTypeCr
 );
 
 // Update facility type (admin only)
-router.put('/:id', authenticate, authorize(UserRole.ADMIN), validateFacilityTypeUpdate,
+router.put('/:id', authenticate, requireRole('ADMIN'), validateFacilityTypeUpdate,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -83,7 +82,7 @@ router.put('/:id', authenticate, authorize(UserRole.ADMIN), validateFacilityType
 );
 
 // Delete facility type (admin only)
-router.delete('/:id', authenticate, authorize(UserRole.ADMIN),
+router.delete('/:id', authenticate, requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

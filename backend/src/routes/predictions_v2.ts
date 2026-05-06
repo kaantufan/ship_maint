@@ -38,8 +38,7 @@ router.get(
                 includeWeibull: req.query.includeWeibull !== 'false',
                 includeTrend: req.query.includeTrend === 'true',
                 includeAnomaly: req.query.includeAnomaly === 'true',
-                sensorTypes: req.query.sensorTypes ? (req.query.sensorTypes as string).split(',') : undefined,
-            };
+                sensorTypes: req.query.sensorTypes ? (req.query.sensorTypes as string).split(',') : undefined};
 
             const predictions = await predictionService.generatePredictions(companyId, partId, options);
 
@@ -108,8 +107,7 @@ router.get(
             return successResponse(res, {
                 partId,
                 count: history.length,
-                history,
-            });
+                history});
         } catch (error) {
             logger.error('Failed to get prediction history', { error, partId: req.params.partId });
             return errorResponse(res, 500, 'Failed to get prediction history', ErrorCode.INTERNAL_ERROR);
@@ -137,8 +135,7 @@ router.post(
                 includeMTBF: true,
                 includeWeibull: true,
                 includeTrend: false,
-                includeAnomaly: false,
-            });
+                includeAnomaly: false});
 
             // Convert Map to serializable object
             const serialized: Record<string, any> = {};
@@ -153,8 +150,7 @@ router.post(
             return successResponse(res, {
                 requested: partIds.length,
                 completed: results.size,
-                results: serialized,
-            });
+                results: serialized});
         } catch (error) {
             logger.error('Failed to generate batch predictions', { error });
             return errorResponse(res, 500, 'Failed to generate batch predictions', ErrorCode.INTERNAL_ERROR);
@@ -177,8 +173,7 @@ router.get(
             // Get high-risk parts (health score < 50)
             const parts = await db.part.findMany({
                 where: { companyId, deletedAt: null },
-                take: 100,
-            });
+                take: 100});
 
             // Calculate health scores for all parts (this could be optimized with caching)
             const healthScores: { partId: string; score: number; status: string }[] = [];
@@ -189,8 +184,7 @@ router.get(
                     healthScores.push({
                         partId: part.id,
                         score: score.score,
-                        status: score.status,
-                    });
+                        status: score.status});
                 } catch {
                     // Skip parts that fail
                 }
@@ -208,10 +202,8 @@ router.get(
                     totalMonitored: healthScores.length,
                     criticalCount,
                     warningCount,
-                    healthyCount,
-                },
-                highRiskParts: healthScores.slice(0, 5),
-            });
+                    healthyCount},
+                highRiskParts: healthScores.slice(0, 5)});
         } catch (error) {
             logger.error('Failed to get dashboard summary', { error });
             return errorResponse(res, 500, 'Failed to get dashboard summary', ErrorCode.INTERNAL_ERROR);
@@ -270,20 +262,17 @@ router.post(
                 includeMTBF: true,
                 includeWeibull: true,
                 includeTrend: true,
-                includeAnomaly: true,
-            });
+                includeAnomaly: true});
 
             logger.info('Manual prediction calculation triggered', {
                 companyId,
                 partId,
-                triggeredBy: req.user!.id,
-            });
+                triggeredBy: req.user!.id});
 
             return successResponse(res, {
                 predictions,
                 message: 'Predictions calculated successfully',
-                calculatedAt: new Date().toISOString(),
-            });
+                calculatedAt: new Date().toISOString()});
         } catch (error) {
             logger.error('Failed to calculate predictions', { error, partId: req.body?.partId });
             return errorResponse(res, 500, 'Failed to calculate predictions', ErrorCode.INTERNAL_ERROR);

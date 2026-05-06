@@ -66,9 +66,7 @@ router.get('/health', async (req, res) => {
         timestamp: new Date().toISOString(),
         memory: {
             used: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
-            total: Math.round(process.memoryUsage().heapTotal / 1024 / 1024),
-        },
-    };
+            total: Math.round(process.memoryUsage().heapTotal / 1024 / 1024)}};
 
     // Database check
     try {
@@ -111,8 +109,7 @@ const errorReportLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 30,
     standardHeaders: true,
-    legacyHeaders: false,
-});
+    legacyHeaders: false});
 router.post('/error-report', errorReportLimiter, async (req, res) => {
     try {
         const { type, severity, message, stackTrace, endpoint, metadata } = req.body;
@@ -128,9 +125,7 @@ router.post('/error-report', errorReportLimiter, async (req, res) => {
                 endpoint: endpoint ? String(endpoint).slice(0, 255) : null,
                 ipAddress: req.ip || null,
                 userAgent: req.headers['user-agent']?.slice(0, 500) || null,
-                metadata: metadata && typeof metadata === 'object' ? metadata : null,
-            },
-        });
+                metadata: metadata && typeof metadata === 'object' ? metadata : null}});
         res.json({ success: true });
     } catch (error) {
         logger.error('Failed to log frontend error', { error });

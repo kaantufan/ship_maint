@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { authenticate, authorize, requireRole } from '../middleware';
-import { UserRole } from '@prisma/client';
+import {authenticate, requireRole} from '../middleware';
 import * as slaService from '../services/slaService';
 
 const router = Router();
@@ -68,7 +67,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 router.post(
     '/',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const companyId = req.user!.companyId;
@@ -85,7 +84,7 @@ router.post(
 router.put(
     '/:id',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const companyId = req.user!.companyId;

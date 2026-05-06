@@ -1,8 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, authorize, validateFacilityCreate, validateFacilityUpdate, checkFacilityLimit } from '../middleware';
-import { UserRole, Sector } from '@prisma/client';
+import {authenticate, requireRole, validateFacilityCreate, validateFacilityUpdate, checkFacilityLimit} from '../middleware';
+import { Sector } from '@prisma/client';
 import { isAdminRole } from '../config/rbac';
 import { getSectorFeatures, sectorPresets } from '../config/sectorPresets';
 import { seedFacilityDefaults } from '../services/facilityService';
@@ -38,8 +38,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                     select: {
                         systems: true,
                         assignments: true,
-                        workOrders: true,
-                    }
+                        workOrders: true}
                 }
             },
             orderBy: { name: 'asc' }
@@ -60,8 +59,7 @@ router.get('/:id/features', authenticate, async (req: Request, res: Response) =>
 
         const facility = await db.facility.findFirst({
             where: { id: req.params.id, deletedAt: null },
-            select: { id: true, sector: true, name: true },
-        });
+            select: { id: true, sector: true, name: true }});
 
         if (!facility) {
             res.status(404).json({ success: false, error: 'Facility not found' });
@@ -79,9 +77,7 @@ router.get('/:id/features', authenticate, async (req: Request, res: Response) =>
                 sectorName: preset.name,
                 sectorIcon: preset.icon,
                 features,
-                terminology: preset.terminology,
-            },
-        });
+                terminology: preset.terminology}});
     } catch (error) {
         res.status(500).json({ success: false, error: 'Failed to fetch facility features' });
     }
@@ -95,8 +91,7 @@ router.get('/meta/sectors', authenticate, async (_req: Request, res: Response) =
             name: p.name,
             icon: p.icon,
             description: p.description,
-            featureCount: p.features.length,
-        }));
+            featureCount: p.features.length}));
         res.json({ success: true, data: sectors });
     } catch (error) {
         res.status(500).json({ success: false, error: 'Failed to fetch sectors' });
@@ -161,7 +156,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 // Create facility (admin only) — V6: includes sector + auto-seeds defaults
 router.post('/',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     checkFacilityLimit,
     validateFacilityCreate,
     async (req: Request, res: Response) => {
@@ -187,8 +182,7 @@ router.post('/',
                     flag: flag?.trim() || null,
                     facilityTypeId: facilityTypeId || null,
                     sector: sectorValue,
-                    companyId: req.user!.companyId,
-                },
+                    companyId: req.user!.companyId},
                 include: {
                     facilityType: true
                 }
@@ -199,9 +193,7 @@ router.post('/',
                 data: {
                     userId: req.user!.id,
                     facilityId: facility.id,
-                    companyId: req.user!.companyId,
-                },
-            });
+                    companyId: req.user!.companyId}});
 
             // Seed sector defaults (non-blocking)
             try {
@@ -209,8 +201,7 @@ router.post('/',
             } catch (seedError) {
                 logger.warn('Facility defaults seeding failed (non-critical)', {
                     facilityId: facility.id,
-                    error: seedError,
-                });
+                    error: seedError});
             }
 
             const preset = sectorPresets[sectorValue];
@@ -223,10 +214,7 @@ router.post('/',
                     defaults: {
                         facilityTypes: preset.defaultFacilityTypes,
                         maintenanceTypes: preset.defaultMaintenanceTypes,
-                        terminology: preset.terminology,
-                    },
-                },
-            });
+                        terminology: preset.terminology}}});
         } catch (error: any) {
             if (error.code === 'P2002') {
                 res.status(400).json({ success: false, error: 'Identifier already exists' });
@@ -241,7 +229,7 @@ router.post('/',
 // Update facility (admin only, company-scoped) — V6: sector can be changed
 router.put('/:id',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     validateFacilityUpdate,
     async (req: Request, res: Response) => {
         try {
@@ -268,8 +256,7 @@ router.put('/:id',
                 identifier: identifier !== undefined ? (identifier?.trim() || null) : undefined,
                 flag: flag !== undefined ? (flag?.trim() || null) : undefined,
                 facilityTypeId: facilityTypeId !== undefined ? (facilityTypeId || null) : undefined,
-                isActive,
-            };
+                isActive};
 
             // Allow sector update
             if (sector && Object.values(Sector).includes(sector)) {
@@ -296,7 +283,7 @@ router.put('/:id',
 // Delete facility (admin only, company-scoped) — soft delete
 router.delete('/:id',
     authenticate,
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);

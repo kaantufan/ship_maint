@@ -7,8 +7,7 @@ import logger from '../config/logger';
 import {
     validateCertificateCreate,
     validateCertificateUpdate,
-    validateUUID,
-} from '../middleware/validators';
+    validateUUID} from '../middleware/validators';
 import {
     listCertificates,
     getCertificateById,
@@ -18,8 +17,7 @@ import {
     checkExpiryStatus,
     getCertificateStats,
     CertificateNotFoundError,
-    BusinessRuleError,
-} from '../services/certificateService';
+    BusinessRuleError} from '../services/certificateService';
 
 const router = Router();
 
@@ -49,32 +47,28 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             facilityId,
             search,
             page = '1',
-            limit = '20',
-        } = req.query;
+            limit = '20'} = req.query;
 
         // Non-admin users can only see their assigned facilities
         let effectiveFacilityId = facilityId as string | undefined;
         if (user.role === UserRole.TECHNICIAN || user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
             const assignments = await prisma.facilityAssignment.findMany({
                 where: { userId: user.id },
-                select: { facilityId: true },
-            });
+                select: { facilityId: true }});
             const assignedFacilityIds = assignments.map(a => a.facilityId);
 
             if (assignedFacilityIds.length === 0) {
                 return res.json({
                     success: true,
                     data: [],
-                    pagination: { page: 1, limit: 20, total: 0, pages: 0 },
-                });
+                    pagination: { page: 1, limit: 20, total: 0, pages: 0 }});
             }
 
             // If facility filter provided, check it's in user's assignments
             if (effectiveFacilityId && !assignedFacilityIds.includes(effectiveFacilityId)) {
                 return res.status(403).json({
                     success: false,
-                    error: 'You do not have access to this facility',
-                });
+                    error: 'You do not have access to this facility'});
             }
 
             // If no facility filter, restrict to assigned facilities
@@ -91,14 +85,12 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             facilityId: effectiveFacilityId,
             search: search as string,
             page: parseInt(page as string, 10),
-            limit: parseInt(limit as string, 10),
-        });
+            limit: parseInt(limit as string, 10)});
 
         res.json({
             success: true,
             data: result.certificates,
-            pagination: result.pagination,
-        });
+            pagination: result.pagination});
     } catch (error) {
         logger.error('Error fetching certificates', { error });
         res.status(500).json({ success: false, error: 'Failed to fetch certificates' });
@@ -140,8 +132,7 @@ router.post('/check-expiry', authenticate, requireRole(UserRole.MANAGER), async 
         res.json({
             success: true,
             message: `Checked and updated ${updatedCount} certificate(s)`,
-            updatedCount,
-        });
+            updatedCount});
     } catch (error) {
         logger.error('Error checking certificate expiry', { error });
         res.status(500).json({ success: false, error: 'Failed to check certificate expiry status' });
@@ -169,9 +160,7 @@ router.get('/:id', authenticate, validateUUID('id'), async (req: Request, res: R
             const hasAccess = await prisma.facilityAssignment.findFirst({
                 where: {
                     userId: user.id,
-                    facilityId: certificate.facilityId,
-                },
-            });
+                    facilityId: certificate.facilityId}});
 
             if (!hasAccess) {
                 res.status(403).json({ success: false, error: 'You do not have access to this certificate' });
@@ -214,8 +203,7 @@ router.post('/',
                 issuedDate: new Date(req.body.issuedDate),
                 expiryDate: new Date(req.body.expiryDate),
                 lastEndorsement: req.body.lastEndorsement ? new Date(req.body.lastEndorsement) : undefined,
-                nextEndorsement: req.body.nextEndorsement ? new Date(req.body.nextEndorsement) : undefined,
-            });
+                nextEndorsement: req.body.nextEndorsement ? new Date(req.body.nextEndorsement) : undefined});
 
             res.status(201).json({ success: true, data: certificate });
         } catch (error) {

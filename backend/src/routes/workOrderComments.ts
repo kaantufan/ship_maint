@@ -51,7 +51,7 @@ router.get('/:id/comments', async (req, res, next) => {
 // VIEWER and REQUESTER cannot post comments
 router.post(
     '/:id/comments',
-    authorize(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.TECHNICIAN),
+    requireRole('TECHNICIAN'),
     async (req, res, next) => {
         try {
             const { id: workOrderId } = req.params;
@@ -110,7 +110,7 @@ router.post(
 // PUT /api/work-orders/:id/comments/:commentId — Update comment
 router.put(
     '/:id/comments/:commentId',
-    authorize(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER, UserRole.TECHNICIAN),
+    requireRole('TECHNICIAN'),
     async (req, res, next) => {
         try {
             const { id: workOrderId, commentId } = req.params;

@@ -3,7 +3,7 @@ import { body, query, validationResult } from 'express-validator';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { FeedbackType, FeedbackStatus, UserRole } from '@prisma/client';
-import { authenticate, authorize } from '../middleware';
+import {authenticate, requireRole} from '../middleware';
 import { sendMail } from '../config/email';
 import logger from '../config/logger';
 
@@ -36,12 +36,9 @@ router.post('/',
                     title,
                     description,
                     userId: req.user!.id,
-                    companyId: req.user!.companyId,
-                },
+                    companyId: req.user!.companyId},
                 include: {
-                    user: { select: { id: true, name: true, email: true } },
-                },
-            });
+                    user: { select: { id: true, name: true, email: true } }}});
 
             // Notify admin via email (non-blocking)
             notifyAdminOfFeedback(req.user!.companyId, feedback, req.user!.name).catch((err) => logger.warn('Admin feedback notification failed', { error: err?.message }));
@@ -90,12 +87,10 @@ router.get('/',
                 db.feedback.findMany({
                     where,
                     include: {
-                        user: { select: { id: true, name: true, email: true, role: true } },
-                    },
+                        user: { select: { id: true, name: true, email: true, role: true } }},
                     orderBy: { createdAt: 'desc' },
                     skip,
-                    take: limit,
-                }),
+                    take: limit}),
                 db.feedback.count({ where }),
             ]);
 
@@ -106,9 +101,7 @@ router.get('/',
                     page,
                     limit,
                     total,
-                    totalPages: Math.ceil(total / limit),
-                },
-            });
+                    totalPages: Math.ceil(total / limit)}});
         } catch (error) {
             logger.error('List feedback error', { error });
             res.status(500).json({ success: false, error: 'Failed to load feedback' });
@@ -120,7 +113,7 @@ router.get('/',
 // GET FEEDBACK STATS — Admin only
 // ============================================
 router.get('/stats',
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
@@ -128,12 +121,10 @@ router.get('/stats',
             const [byStatus, byType, total] = await Promise.all([
                 db.feedback.groupBy({
                     by: ['status'],
-                    _count: true,
-                }) as Promise<Array<{ status: string; _count: number }>>,
+                    _count: true}) as Promise<Array<{ status: string; _count: number }>>,
                 db.feedback.groupBy({
                     by: ['type'],
-                    _count: true,
-                }) as Promise<Array<{ type: string; _count: number }>>,
+                    _count: true}) as Promise<Array<{ type: string; _count: number }>>,
                 db.feedback.count(),
             ]);
 
@@ -142,9 +133,7 @@ router.get('/stats',
                 data: {
                     total,
                     byStatus: Object.fromEntries(byStatus.map(s => [s.status, s._count])),
-                    byType: Object.fromEntries(byType.map(t => [t.type, t._count])),
-                },
-            });
+                    byType: Object.fromEntries(byType.map(t => [t.type, t._count]))}});
         } catch (error) {
             logger.error('Feedback stats error', { error });
             res.status(500).json({ success: false, error: 'Failed to load stats' });
@@ -156,7 +145,7 @@ router.get('/stats',
 // UPDATE FEEDBACK STATUS — Admin only
 // ============================================
 router.patch('/:id',
-    authorize(UserRole.ADMIN),
+    requireRole('ADMIN'),
     body('status').optional().isIn(['NEW', 'REVIEWED', 'IN_PROGRESS', 'RESOLVED', 'DISMISSED']),
     body('adminNote').optional().isString().trim().isLength({ max: 2000 }),
     async (req: Request, res: Response) => {
@@ -185,9 +174,7 @@ router.patch('/:id',
                 where: { id },
                 data,
                 include: {
-                    user: { select: { id: true, name: true, email: true } },
-                },
-            });
+                    user: { select: { id: true, name: true, email: true } }}});
 
             logger.info('Feedback updated', { feedbackId: id, status, adminId: req.user!.id });
 
@@ -239,15 +226,13 @@ async function notifyAdminOfFeedback(companyId: string, feedback: any, userName:
     try {
         const admins = await prisma.user.findMany({
             where: { companyId, role: UserRole.ADMIN, isActive: true },
-            select: { email: true, name: true },
-        });
+            select: { email: true, name: true }});
 
         const typeLabels: Record<string, string> = {
             BUG: 'Bug Report',
             FEATURE_REQUEST: 'Feature Request',
             IMPROVEMENT: 'Improvement',
-            OTHER: 'Other',
-        };
+            OTHER: 'Other'};
 
         const APP_NAME = process.env.APP_NAME || 'Neryth';
         const APP_URL = process.env.APP_URL || 'http://localhost:5173';
@@ -277,8 +262,7 @@ async function notifyAdminOfFeedback(companyId: string, feedback: any, userName:
                             </p>
                         </div>
                     </div>
-                `,
-            });
+                `});
         }
     } catch (error) {
         logger.error('Failed to notify admin of feedback', { error });

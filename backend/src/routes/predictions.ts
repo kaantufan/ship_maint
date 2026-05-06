@@ -33,8 +33,7 @@ router.get('/failure/:partId', authenticate, requireRole('VIEWER'), async (req: 
   } catch (error) {
     logger.error('Failure prediction error', { error, partId: req.params.partId });
     res.status(500).json({
-      error: { code: 'PREDICTION_ERROR', message: 'Could not generate failure prediction' },
-    });
+      error: { code: 'PREDICTION_ERROR', message: 'Could not generate failure prediction' }});
   }
 });
 
@@ -57,8 +56,7 @@ router.get('/cost-forecast', authenticate, requireRole('MANAGER'), async (req: R
   } catch (error) {
     logger.error('Cost forecast error', { error });
     res.status(500).json({
-      error: { code: 'PREDICTION_ERROR', message: 'Could not generate cost forecast' },
-    });
+      error: { code: 'PREDICTION_ERROR', message: 'Could not generate cost forecast' }});
   }
 });
 
@@ -81,8 +79,7 @@ router.get('/parts-demand/:inventoryItemId', authenticate, requireRole('VIEWER')
   } catch (error) {
     logger.error('Parts demand prediction error', { error, inventoryItemId: req.params.inventoryItemId });
     res.status(500).json({
-      error: { code: 'PREDICTION_ERROR', message: 'Could not generate parts demand prediction' },
-    });
+      error: { code: 'PREDICTION_ERROR', message: 'Could not generate parts demand prediction' }});
   }
 });
 
@@ -105,8 +102,7 @@ router.get('/optimal-pm/:partId', authenticate, requireRole('MANAGER'), async (r
   } catch (error) {
     logger.error('Optimal PM prediction error', { error, partId: req.params.partId });
     res.status(500).json({
-      error: { code: 'PREDICTION_ERROR', message: 'Could not generate PM optimization' },
-    });
+      error: { code: 'PREDICTION_ERROR', message: 'Could not generate PM optimization' }});
   }
 });
 
@@ -122,8 +118,7 @@ router.get('/technician-match/:workOrderId', authenticate, requireRole('MANAGER'
   } catch (error) {
     logger.error('Technician matching error', { error, workOrderId: req.params.workOrderId });
     res.status(500).json({
-      error: { code: 'PREDICTION_ERROR', message: 'Could not generate technician matches' },
-    });
+      error: { code: 'PREDICTION_ERROR', message: 'Could not generate technician matches' }});
   }
 });
 
@@ -148,8 +143,7 @@ router.get('/dashboard-summary', authenticate, requireRole('VIEWER'), async (req
     const summary = {
       highRiskParts: failureResults.status === 'fulfilled' ? failureResults.value : null,
       costForecast: costResult.status === 'fulfilled' ? costResult.value : null,
-      pmRecommendations: pmResults.status === 'fulfilled' ? pmResults.value : null,
-    };
+      pmRecommendations: pmResults.status === 'fulfilled' ? pmResults.value : null};
 
     cache.set(cacheKey, summary, TTL_1H);
 
@@ -157,8 +151,7 @@ router.get('/dashboard-summary', authenticate, requireRole('VIEWER'), async (req
   } catch (error) {
     logger.error('Dashboard summary prediction error', { error });
     res.status(500).json({
-      error: { code: 'PREDICTION_ERROR', message: 'Could not generate dashboard summary' },
-    });
+      error: { code: 'PREDICTION_ERROR', message: 'Could not generate dashboard summary' }});
   }
 });
 
