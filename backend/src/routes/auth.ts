@@ -782,38 +782,88 @@ router.post('/verify-email',
                 return;
             }
 
-            // Generate password and approve user
-            const generatedPassword = generateSecurePassword(12);
-            const passwordHash = await bcrypt.hash(generatedPassword, 10);
-
+            // P0-3 fix: do NOT generate password and email it. Mark email verified
+            // and return a short-lived setup token; user picks own password via /set-password.
             await prisma.user.update({
                 where: { id: user.id },
                 data: {
-                    status: UserStatus.APPROVED,
                     emailVerified: true,
                     emailVerificationToken: null,
-                    emailVerificationExpires: null,
-                    passwordHash
+                    emailVerificationExpires: null
+                    // status remains PENDING until /set-password completes
                 }
             });
 
-            // Send welcome email with credentials and details
-            await sendWelcomeEmailWithDetails(
-                user.email,
-                user.username || user.email,
-                generatedPassword,
-                user.name,
-                user.company.name,
-                user.invitedBy?.name || 'System Administrator',
-                user.createdAt
+            // Setup token — JWT scope=set-password, 30 min TTL
+            const setupToken = jwt.sign(
+                { userId: user.id, scope: 'set-password' },
+                config.jwtSecret,
+                { expiresIn: '30m' }
             );
 
-            logger.info('Email verified, user approved, credentials sent', { userId: user.id });
+            logger.info('Email verified, setup token issued', { userId: user.id });
 
-            res.json({ success: true, message: 'Email verified. Your login credentials have been sent to your email.' });
+            res.json({
+                success: true,
+                message: 'Email verified. Please set your password to complete registration.',
+                setupToken,
+                expiresIn: 1800
+            });
         } catch (error) {
             logger.error('Email verification error', { error });
             res.status(500).json({ success: false, error: 'Email verification failed' });
+        }
+    }
+);
+
+// ============================================
+// SET PASSWORD — completes registration after /verify-email (P0-3)
+// ============================================
+router.post('/set-password',
+    body('setupToken').isLength({ min: 20 }),
+    body('password').isLength({ min: 8 }),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'setupToken and password (min 8 chars) required' } });
+                return;
+            }
+            const { setupToken, password } = req.body;
+
+            let payload: any;
+            try {
+                payload = jwt.verify(setupToken, config.jwtSecret);
+            } catch (e) {
+                res.status(401).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Setup token is invalid or expired' } });
+                return;
+            }
+            if (!payload || payload.scope !== 'set-password' || !payload.userId) {
+                res.status(401).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Setup token scope mismatch' } });
+                return;
+            }
+
+            const user = await prisma.user.findUnique({ where: { id: payload.userId } });
+            if (!user || !user.emailVerified) {
+                res.status(400).json({ success: false, error: { code: 'NOT_VERIFIED', message: 'User not found or email not verified' } });
+                return;
+            }
+            if (user.status === UserStatus.APPROVED && user.passwordHash) {
+                res.status(409).json({ success: false, error: { code: 'ALREADY_SET', message: 'Password already set; use /reset-password to change it' } });
+                return;
+            }
+
+            const passwordHash = await bcrypt.hash(password, 10);
+            await prisma.user.update({
+                where: { id: user.id },
+                data: { status: UserStatus.APPROVED, passwordHash }
+            });
+
+            logger.info('Password set, user approved', { userId: user.id });
+            res.json({ success: true, message: 'Password set. You can now log in.' });
+        } catch (error) {
+            logger.error('Set password error', { error });
+            res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Failed to set password' } });
         }
     }
 );
