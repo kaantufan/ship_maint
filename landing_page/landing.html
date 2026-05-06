@@ -1242,46 +1242,51 @@
    Added 7 May 2026 — fix mobile lag from 30+ infinite keyframes
    ─────────────────────────────────────────────────────────── */
 
-/* A) Mobile (≤768px) — AGGRESSIVE perf cut.
-   Mobile GPUs choke on large blur layers, infinite animations, and
-   composited backdrop-filters. We sacrifice the floating-orb glow and
-   most ambient motion to keep the page at 60fps on mid-range phones. */
+/* A) GLOBAL — Kill background decorations + infinite ambient animations.
+   Applies to BOTH desktop and mobile. The page text, hero scene, cards,
+   and one-shot reveal animations (popIn, fadeInUp) stay intact. Only
+   the always-on background motion + heavy GPU layers are removed. */
+
+/* 1. Hide decorative background orbs entirely */
+.orb-1, .orb-2 { display: none !important; }
+
+/* 2. Disable ALL infinite/long-running ambient animations on every device.
+   These are the keyframes that loop forever and contribute zero meaning:
+   floating orbs, drift, contour, dash, sweep, marquee track, all pulses,
+   eye scans, team-blip/breath, standby ring/glow, calendar bob, alert shake,
+   bar pulse, strip move, reel drift, floating cards, spin-slow, c-spin,
+   step halo, morph cycle, plotter out, iris shrink. */
+.track,
+.fc-alert, .fc-health,
+.standbyRing, .p-ico::before,
+.hero-reel .scene-svg .stage-g,
+[class*="pulse"]::before,
+[class*="drift"], [class*="contour"], [class*="dash"], [class*="eyeScan"],
+[class*="teamBlip"], [class*="teamBreath"], [class*="standbyGlow"],
+[class*="calBob"], [class*="alertShake"], [class*="barPulse"],
+[class*="stripMove"], [class*="sweep"], [class*="reelDrift"],
+[class*="spinSlow"], [class*="cSpin"], [class*="stepHalo"],
+[class*="morphCycle"], [class*="plOut"], [class*="irisShrink"],
+[class*="wrenchTwist"], [class*="tickDraw"] {
+    animation: none !important;
+}
+
+/* 3. Flatten 3D layers (translateZ creates GPU compositing layer even when static) */
+.fc-alert, .fc-health { transform: none !important; }
+
+/* 4. Strip the heaviest standalone blurs (40px+) — keep small accent blurs (≤8px) */
+[style*="blur(40px)"],
+[style*="blur(60px)"],
+[style*="blur(80px)"] {
+    filter: none !important;
+}
+
+/* 5. Mobile-only: also drop backdrop-filter (glass effects) for GPU relief */
 @media (max-width: 768px) {
-    /* Kill ALL infinite/3D animations site-wide — keep only one-shot reveals */
-    *, *::before, *::after {
-        animation-iteration-count: 1 !important;
-    }
-    /* Disable expensive blurs entirely (the biggest mobile cost) */
     *, *::before, *::after {
         backdrop-filter: none !important;
         -webkit-backdrop-filter: none !important;
     }
-    /* Big floating orbs are 320x320 and 240x240 with blur — drop them on mobile */
-    .orb-1, .orb-2 { display: none !important; }
-    /* 3D layers (translateZ heavy) flatten */
-    .fc-alert, .fc-health {
-        animation: none !important;
-        transform: none !important;
-        position: relative !important;
-    }
-    /* Static background filters: replace blur(40px+) with no blur */
-    [style*="blur(40px)"], [style*="blur(80px)"], [style*="blur(60px)"] {
-        filter: none !important;
-    }
-    /* Hero scene drift, marquee, pulses — full stop */
-    .hero-reel .scene-svg .stage-g,
-    .track,
-    .standbyRing,
-    .p-ico::before,
-    [class*="pulse"]::before,
-    [class*="drift"], [class*="contour"], [class*="dash"], [class*="eyeScan"],
-    [class*="teamBlip"], [class*="teamBreath"], [class*="standbyGlow"],
-    [class*="calBob"], [class*="alertShake"], [class*="barPulse"],
-    [class*="stripMove"], [class*="sweep"] {
-        animation: none !important;
-    }
-    /* will-change off — frees up layer memory */
-    [style*="will-change"], .glass, .card { will-change: auto !important; }
 }
 
 /* B) Accessibility / battery — respect OS-level "reduce motion".
