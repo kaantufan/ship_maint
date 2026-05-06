@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, Suspense } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { dashboardAPI } from '../services/api';
@@ -44,6 +44,7 @@ import LastActions from '../components/LastActions';
 import StatusBadge, { DaysBadge } from '../components/StatusBadge';
 import QuickActionsBar from "../components/QuickActionsBar";
 import SetupChecklist from "../components/SetupChecklist";
+import { getWidgetsForSector } from "../config/dashboardWidgetRegistry";
 
 // ============================================
 // DASHBOARD V7.1 — Sector-Aware Premium Layout
@@ -178,6 +179,7 @@ export default function Dashboard() {
     const criticalKpi = getCriticalKpi(sector, t, stats, overdue.length);
     const activeWorkKpi = getActiveWorkKpi(sector, t, stats);
     const quickActions = getQuickActions(sector, term);
+    const sectorWidgets = getWidgetsForSector(sector);
 
     const calendarUpcoming = useMemo(() => upcoming.map((item: any) => ({
         id: item.id, title: item.title || item.name, date: item.date,
@@ -473,6 +475,25 @@ export default function Dashboard() {
                     </CardContent>
                 </Card>
             </div>
+
+            {/* ==========================================
+               SECTOR-SPECIFIC WIDGETS (V7.1)
+               ========================================== */}
+            {sectorWidgets.length > 0 && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {sectorWidgets.map((W) => {
+                        const Comp = W.component;
+                        return (
+                            <Suspense
+                                key={W.id}
+                                fallback={<div className="h-64 skeleton rounded-xl" />}
+                            >
+                                <Comp />
+                            </Suspense>
+                        );
+                    })}
+                </div>
+            )}
 
             {/* ==========================================
                QUICK ACTIONS BAR — Sector-aware
