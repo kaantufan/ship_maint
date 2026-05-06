@@ -1,7 +1,10 @@
-import winston from 'winston';
+import winston, { Logform } from 'winston';
 import path from 'path';
 
-const { combine, timestamp, printf, colorize, json, errors, format } = winston.format;
+const { combine, timestamp, printf, colorize, json, errors } = winston.format;
+// `winston.format` is itself the factory that creates custom formatters; it
+// is also the namespace for built-ins (combine, timestamp, ...). Reference
+// it through `winston.format(...)` directly so we don't shadow it.
 
 /**
  * Structured logger for the application.
@@ -65,16 +68,16 @@ function redactObject(obj: Record<string, unknown>): Record<string, unknown> {
     return out;
 }
 
-const redactSensitive = format((info) => {
+const redactSensitive = winston.format((info: Logform.TransformableInfo) => {
     // The `message` field can be a string or an object — handle both.
     if (typeof info.message === 'string') {
-        info.message = info.message.replace(EMAIL_REGEX, m => maskEmail(m));
+        info.message = info.message.replace(EMAIL_REGEX, (m: string) => maskEmail(m));
     }
     // Walk meta — preserve well-known structural keys (level/timestamp/...).
     const reserved = new Set(['level', 'message', 'timestamp', 'service']);
     for (const [k, v] of Object.entries(info)) {
         if (reserved.has(k)) continue;
-        info[k] = redactValue(k, v);
+        (info as Record<string, unknown>)[k] = redactValue(k, v);
     }
     return info;
 })();
