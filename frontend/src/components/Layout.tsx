@@ -5,30 +5,19 @@ import { useTerminology } from '../hooks/useTerminology';
 import { useTranslation } from 'react-i18next';
 import { useAdminStore } from '../store/adminStore';
 import { useNetworkStore } from '../store/networkStore';
-import { useFacilityStore, type Sector } from '../store/facilityStore';
+import { useFacilityStore } from '../store/facilityStore';
 import {
-    SquaresFour as LayoutDashboard,
-    Buildings as Building2,
-    ClipboardText as ClipboardList,
-    ListChecks,
     Users,
     SignOut as LogOut,
     User,
     List as Menu,
     X,
-    Package,
-    Truck,
     GearSix as Settings,
-    BookOpenText as BookOpen,
     CaretDoubleLeft as ChevronsLeft,
     CaretDoubleRight as ChevronsRight,
     CaretDown as ChevronDown,
-    Boat as Ship,
     Monitor,
     Command,
-    FileText,
-    Notepad as ClipboardCheck,
-    Clock,
 } from '@phosphor-icons/react';
 import { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';

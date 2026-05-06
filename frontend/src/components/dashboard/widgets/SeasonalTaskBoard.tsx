@@ -1,7 +1,7 @@
 /**
  * V7.1 — Mevsimsel görev panosu (AGRICULTURE)
  */
-import { Card, CardContent, CardHeader } from '../ui';
+import { Card, CardContent, CardHeader } from '../../ui';
 import { Calendar, Sun, Snowflake, Plant } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 

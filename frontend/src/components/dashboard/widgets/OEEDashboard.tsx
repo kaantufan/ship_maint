@@ -2,8 +2,8 @@
  * V7.1 — OEE Dashboard widget (MANUFACTURING)
  * Mock data: V7.2'de gerçek backend bağlantısı
  */
-import { Card, CardContent, CardHeader } from '../ui';
-import { Activity, TrendUp, TrendDown } from '@phosphor-icons/react';
+import { Card, CardContent, CardHeader } from '../../ui';
+import { Pulse as Activity, TrendUp, TrendDown } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 
 interface Props {

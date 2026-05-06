@@ -1,8 +1,8 @@
 /**
  * V7.1 — Network/Grid Uptime widget (TELECOMMUNICATIONS, ENERGY)
  */
-import { Card, CardContent, CardHeader } from '../ui';
-import { Activity } from '@phosphor-icons/react';
+import { Card, CardContent, CardHeader } from '../../ui';
+import { Pulse as Activity } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 
 interface Props {

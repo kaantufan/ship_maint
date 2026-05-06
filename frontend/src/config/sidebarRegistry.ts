@@ -8,20 +8,20 @@
  */
 
 import {
-    LayoutDashboard,
+    SquaresFour as LayoutDashboard,
     ListChecks,
-    ClipboardList,
+    ClipboardText as ClipboardList,
     Clock,
-    ClipboardCheck,
-    BookOpen,
+    Notepad as ClipboardCheck,
+    BookOpenText as BookOpen,
     FileText,
     Buildings as Building2,
     Boat as Ship,
     Package,
     Truck,
-    ChartLine as BarChart3,
+    ChartBar as BarChart3,
     Users,
-    Gear as Settings,
+    GearSix as Settings,
 } from '@phosphor-icons/react';
 import type { Sector } from '../store/facilityStore';
 

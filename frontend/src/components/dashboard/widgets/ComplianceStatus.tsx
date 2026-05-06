@@ -1,9 +1,8 @@
 /**
  * V7.1 — Compliance status widget (MARITIME, AVIATION, ENERGY, WATER_WASTEWATER)
  */
-import { Card, CardContent, CardHeader } from '../ui';
+import { Card, CardContent, CardHeader } from '../../ui';
 import { ShieldCheck, Warning, CheckCircle } from '@phosphor-icons/react';
-import { useTranslation } from 'react-i18next';
 
 const MOCK = [
     { id: 'ism',  name: 'ISM Code',         status: 'compliant' as const,    nextReview: '2026-08-12' },
@@ -19,7 +18,6 @@ interface Props {
 }
 
 export default function ComplianceStatus({ items }: Props) {
-    const { t } = useTranslation();
     const list = items ?? MOCK;
     const isPlaceholder = items == null;
     const compliant = list.filter((i) => i.status === 'compliant').length;

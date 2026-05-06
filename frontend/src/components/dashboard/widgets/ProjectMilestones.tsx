@@ -1,9 +1,8 @@
 /**
  * V7.1 — Proje dönüm noktaları (CONSTRUCTION)
  */
-import { Card, CardContent, CardHeader } from '../ui';
+import { Card, CardContent, CardHeader } from '../../ui';
 import { ChartLine, CheckCircle, Clock } from '@phosphor-icons/react';
-import { useTranslation } from 'react-i18next';
 
 const MOCK = [
     { id: '1', name: 'Foundation', progress: 100, status: 'done' as const },
@@ -19,7 +18,6 @@ interface Props {
 }
 
 export default function ProjectMilestones({ milestones }: Props) {
-    const { t } = useTranslation();
     const list = milestones ?? MOCK;
     const isPlaceholder = milestones == null;
 

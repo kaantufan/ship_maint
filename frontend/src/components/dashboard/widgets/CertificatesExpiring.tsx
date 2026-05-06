@@ -1,7 +1,7 @@
 /**
  * V7.1 — Yaklaşan sertifika expiry'leri (MARITIME, AVIATION, ENERGY, WATER_WASTEWATER)
  */
-import { Card, CardContent, CardHeader } from '../ui';
+import { Card, CardContent, CardHeader } from '../../ui';
 import { ShieldCheck, Warning } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 
