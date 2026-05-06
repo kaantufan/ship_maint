@@ -1584,14 +1584,28 @@
       "MARITIME": {
         "facility": "Gemi",
         "facilities": "Filo",
-        "part": "Ekipman",
-        "parts": "Ekipman"
+        "part": "Donanım",
+        "parts": "Donanımlar",
+        "system": "Sistem",
+        "systems": "Sistemler",
+        "workOrder": "Görev",
+        "workOrders": "Görevler",
+        "technician": "Mürettebat üyesi",
+        "technicians": "Mürettebat",
+        "maintenance": "Bakım"
       },
       "AVIATION": {
         "facility": "Uçak",
         "facilities": "Filo",
         "part": "Komponent",
-        "parts": "Komponentler"
+        "parts": "Komponentler",
+        "system": "Sistem",
+        "systems": "Sistemler",
+        "workOrder": "Görev",
+        "workOrders": "Görevler",
+        "technician": "Teknisyen",
+        "technicians": "Teknisyenler",
+        "maintenance": "Bakım"
       },
       "MANUFACTURING": {
         "facility": "Fabrika",
@@ -1599,49 +1613,116 @@
         "system": "Üretim Hattı",
         "systems": "Üretim Hatları",
         "part": "Makine",
-        "parts": "Makineler"
+        "parts": "Makineler",
+        "workOrder": "İş Emri",
+        "workOrders": "İş Emirleri",
+        "technician": "Bakım Teknisyeni",
+        "technicians": "Bakım Ekibi",
+        "maintenance": "Bakım"
       },
       "ENERGY": {
         "facility": "Santral",
         "facilities": "Santraller",
         "system": "Ünite",
-        "systems": "Üniteler"
+        "systems": "Üniteler",
+        "part": "Donanım",
+        "parts": "Donanımlar",
+        "workOrder": "İş Emri",
+        "workOrders": "İş Emirleri",
+        "technician": "Saha Mühendisi",
+        "technicians": "Saha Mühendisleri",
+        "maintenance": "Bakım"
       },
       "AGRICULTURE": {
         "facility": "Çiftlik",
         "facilities": "Çiftlikler",
         "system": "Bölüm",
-        "systems": "Bölümler"
+        "systems": "Bölümler",
+        "part": "Ekipman",
+        "parts": "Ekipmanlar",
+        "workOrder": "İş Emri",
+        "workOrders": "İş Emirleri",
+        "technician": "Operatör",
+        "technicians": "Operatörler",
+        "maintenance": "Servis"
       },
       "TELECOMMUNICATIONS": {
         "facility": "Saha",
         "facilities": "Sahalar",
         "system": "Ağ",
-        "systems": "Ağlar"
+        "systems": "Ağlar",
+        "part": "Donanım",
+        "parts": "Donanımlar",
+        "workOrder": "Talep",
+        "workOrders": "Talepler",
+        "technician": "Saha Teknisyeni",
+        "technicians": "Saha Teknisyenleri",
+        "maintenance": "Bakım"
       },
       "TRANSPORTATION": {
         "facility": "Araç",
-        "facilities": "Filo"
+        "facilities": "Filo",
+        "system": "Sistem",
+        "systems": "Sistemler",
+        "part": "Parça",
+        "parts": "Parçalar",
+        "workOrder": "Servis Emri",
+        "workOrders": "Servis Emirleri",
+        "technician": "Tamirci",
+        "technicians": "Tamirciler",
+        "maintenance": "Servis"
       },
       "CONSTRUCTION": {
-        "facility": "Proje Sahası",
-        "facilities": "Proje Sahaları",
-        "system": "Bölge",
-        "systems": "Bölgeler"
-      },
-      "FACILITY_MANAGEMENT": {
-        "facility": "Mülk",
-        "facilities": "Mülkler",
+        "facility": "Şantiye",
+        "facilities": "Şantiyeler",
         "system": "Bölge",
         "systems": "Bölgeler",
-        "part": "Demirbaş",
-        "parts": "Demirbaşlar"
+        "part": "Ekipman",
+        "parts": "Ekipmanlar",
+        "workOrder": "İş Emri",
+        "workOrders": "İş Emirleri",
+        "technician": "Operatör",
+        "technicians": "Operatörler",
+        "maintenance": "Servis"
+      },
+      "FACILITY_MANAGEMENT": {
+        "facility": "Bina",
+        "facilities": "Binalar",
+        "system": "Bölge",
+        "systems": "Bölgeler",
+        "part": "Varlık",
+        "parts": "Varlıklar",
+        "workOrder": "İş Emri",
+        "workOrders": "İş Emirleri",
+        "technician": "Teknisyen",
+        "technicians": "Teknisyenler",
+        "maintenance": "Bakım"
       },
       "WATER_WASTEWATER": {
         "facility": "Tesis",
         "facilities": "Tesisler",
         "system": "Süreç",
-        "systems": "Süreçler"
+        "systems": "Süreçler",
+        "part": "Donanım",
+        "parts": "Donanımlar",
+        "workOrder": "İş Emri",
+        "workOrders": "İş Emirleri",
+        "technician": "Operatör",
+        "technicians": "Operatörler",
+        "maintenance": "Bakım"
+      },
+      "DEFAULT": {
+        "facility": "Tesis",
+        "facilities": "Tesisler",
+        "system": "Sistem",
+        "systems": "Sistemler",
+        "part": "Ekipman",
+        "parts": "Ekipmanlar",
+        "workOrder": "İş Emri",
+        "workOrders": "İş Emirleri",
+        "technician": "Teknisyen",
+        "technicians": "Teknisyenler",
+        "maintenance": "Bakım"
       }
     }
   },
