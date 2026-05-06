@@ -349,7 +349,7 @@ export const checkFacilityAccess = async (
             return;
         }
 
-        const facilityId = req.params.facilityId || req.body.facilityId;
+        const facilityId = req.params.facilityId || req.body.facilityId || (req.query.facilityId as string | undefined);
 
         if (!facilityId) {
             next();

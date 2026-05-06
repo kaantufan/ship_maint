@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate } from '../middleware';
+import { authenticate, checkFacilityAccess } from '../middleware';
 import { UserRole, Sector } from '@prisma/client';
 import logger from '../config/logger';
 import cache, { cacheKey } from '../config/cache';
@@ -8,7 +8,7 @@ import cache, { cacheKey } from '../config/cache';
 const router = Router();
 
 // Dashboard summary stats (company-scoped via extension, optional facility filter)
-router.get('/stats', authenticate, async (req: Request, res: Response) => {
+router.get('/stats', authenticate, checkFacilityAccess, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const isPersonnel = user.role === UserRole.TECHNICIAN;
@@ -144,7 +144,7 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
 });
 
 // Upcoming maintenance (for calendar, optional facility filter)
-router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
+router.get('/upcoming', authenticate, checkFacilityAccess, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
@@ -205,7 +205,7 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
 });
 
 // Overdue maintenance (optional facility filter)
-router.get('/overdue', authenticate, async (req: Request, res: Response) => {
+router.get('/overdue', authenticate, checkFacilityAccess, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
@@ -264,7 +264,7 @@ router.get('/overdue', authenticate, async (req: Request, res: Response) => {
 });
 
 // Recent activities (optional facility filter)
-router.get('/activity', authenticate, async (req: Request, res: Response) => {
+router.get('/activity', authenticate, checkFacilityAccess, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
@@ -321,7 +321,7 @@ router.get('/activity', authenticate, async (req: Request, res: Response) => {
 });
 
 // Recent actions — maintenance records + work orders (optional facility filter)
-router.get('/recent-actions', authenticate, async (req: Request, res: Response) => {
+router.get('/recent-actions', authenticate, checkFacilityAccess, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
