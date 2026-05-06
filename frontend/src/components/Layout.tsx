@@ -53,6 +53,7 @@ import OnboardingTour from './onboarding/OnboardingTour';
 import HelpButton from './onboarding/HelpButton';
 import BottomTabBar from "./BottomTabBar";
 import QRScanButton from "./QRScanButton";
+import { getSidebarItemsForSector, type SidebarItemDef } from "../config/sidebarRegistry";
 
 /* ── Navigation sections ── */
 const personnelNavigation = [
@@ -72,41 +73,25 @@ export default function Layout() {
     const navigate = useNavigate();
     const currentFacility = useFacilityStore((s) => s.currentFacility);
 
-    // Fleet only makes sense for sectors that operate moving/distributed assets.
-    // Stationary sectors (manufacturing, energy, facility mgmt, agriculture, etc.) hide it.
-    const FLEET_SECTORS: Sector[] = ['MARITIME', 'AVIATION', 'TRANSPORTATION'];
-    const showFleet = !!currentFacility?.sector && FLEET_SECTORS.includes(currentFacility.sector);
-
-    /* Operations */
-    const operationsNav: NavItemType[] = [
-        { name: t.dashboard, href: '/', icon: LayoutDashboard },
-        { name: t.workOrders, href: '/work-orders', icon: ListChecks },
-        { name: t.maintenance, href: '/maintenance', icon: ClipboardList },
-        { name: i18t('sla.title') || 'SLA', href: '/slas', icon: Clock },
-        { name: i18t('checklists.title') || 'Checklists', href: '/checklists', icon: ClipboardCheck },
-    ];
-    /* Reference */
-    const referenceNav: NavItemType[] = [
-        { name: t.manuals, href: '/manuals', icon: BookOpen },
-        { name: t.certificates, href: '/certificates', icon: FileText },
-        { name: i18t('nav.surveys') || 'Surveys', href: '/surveys', icon: ClipboardCheck },
-        { name: i18t('compliance.title') || 'Compliance', href: '/compliance', icon: FileText },
-    ];
-    /* Insights — B-06 */
-    const insightsNav: NavItemType[] = [
-        { name: i18t('reports.title') || 'Reports', href: '/reports', icon: FileText },
-    ];
-    /* Assets — Fleet only for sectors that operate fleets; otherwise hide /fleet entirely.
-       Facilities is shown in all sectors except Maritime where terminology overlaps. */
-    const assetsNav: NavItemType[] = [
-        ...(showFleet ? [{ name: t.fleet, href: '/fleet', icon: Ship }] : []),
-        ...((!showFleet || t.facilities !== t.fleet)
-            ? [{ name: t.facilities, href: '/facilities', icon: Building2, dataTour: 'facilities-nav' }]
-            : []),
-        { name: t.inventory, href: '/inventory', icon: Package },
-        { name: t.suppliers, href: '/suppliers', icon: Truck },
-        { name: i18t('purchaseOrders.title') || 'Purchase Orders', href: '/purchase-orders', icon: ClipboardList },
-    ];
+    // V7.1 — Sidebar registry-driven (config/sidebarRegistry.ts)
+    // Sektör görünürlüğü ve sıralaması registry'den gelir.
+    const sector = currentFacility?.sector;
+    const resolveLabel = (it: SidebarItemDef): string => {
+        if (it.labelSource.type === 'term') {
+            return (t as any)[it.labelSource.key] ?? it.labelSource.key;
+        }
+        return i18t(it.labelSource.key) || it.labelSource.fallback;
+    };
+    const itemsToNav = (items: SidebarItemDef[]): NavItemType[] => items.map((it) => ({
+        name: resolveLabel(it),
+        href: it.href,
+        icon: it.icon,
+        dataTour: it.dataTour,
+    }));
+    const operationsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'OPERATIONS'));
+    const assetsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'ASSETS'));
+    const referenceNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'REFERENCE'));
+    const insightsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'INSIGHTS'));
 
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [collapsed, setCollapsed] = useState(() => {
