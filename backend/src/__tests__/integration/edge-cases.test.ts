@@ -358,10 +358,3 @@ describe('Edge Cases — Validation Boundary', () => {
         });
     });
 });
-   const longDomain = 'b'.repeat(63) + '.com';
-            const email = `${longLocal}@${longDomain}`;
-            expect(email.length).toBeLessThanOrEqual(320);
-            expect(email).toMatch(emailRe);
-        });
-    });
-});

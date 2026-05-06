@@ -377,36 +377,3 @@ describe('Tenant Isolation — Runtime Guarantee', () => {
         });
     });
 });
-b = getTenantPrisma(TENANT_A);
-            await db.purchaseOrderItem.findMany();
-
-            const call = mockPrisma.purchaseOrderItem.findMany.mock.calls[0][0];
-            // No companyId injected — by design. Caller MUST join purchaseOrder.
-            expect(call?.where?.companyId).toBeUndefined();
-        });
-
-        it('loginAttempt is NOT auto-scoped (companyId nullable, by design)', async () => {
-            const db = getTenantPrisma(TENANT_A);
-            await db.loginAttempt.findMany();
-
-            const call = mockPrisma.loginAttempt.findMany.mock.calls[0][0];
-            expect(call?.where?.companyId).toBeUndefined();
-        });
-    });
-
-    // ─── extension functional after multiple tenants ────────────────
-    describe('TENANT-INT-10: scoped clients are independent', () => {
-        it('two scoped clients with different tenants do not share state', async () => {
-            const dbA = getTenantPrisma(TENANT_A);
-            const dbB = getTenantPrisma(TENANT_B);
-
-            await dbA.workOrder.findMany();
-            await dbB.workOrder.findMany();
-
-            const callA = mockPrisma.workOrder.findMany.mock.calls[0][0];
-            const callB = mockPrisma.workOrder.findMany.mock.calls[1][0];
-            expect(callA.where.companyId).toBe(TENANT_A);
-            expect(callB.where.companyId).toBe(TENANT_B);
-        });
-    });
-});
