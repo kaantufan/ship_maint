@@ -12,6 +12,8 @@ import { authService } from '../services/authService';
 import { parseUserAgent, isSameDevice } from '../utils/deviceParser';
 import { sendNewDeviceAlert, sendVerificationEmail, sendPasswordEmail, sendPasswordResetEmail, sendWelcomeEmailWithDetails } from '../services/emailService';
 import { generateSecurePassword } from '../utils/password';
+import { generateSecret, generateURI, verifySync } from 'otplib';
+import QRCode from 'qrcode';
 import { verifyTurnstile } from '../services/turnstileService';
 import logger from '../config/logger';
 
@@ -455,32 +457,83 @@ router.post('/admin/login',
                 return;
             }
 
-            const { email, password } = req.body;
+            const { email, password, totpCode } = req.body;
+            const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
+            const userAgent = req.headers['user-agent'] as string | undefined;
 
-            const adminUser = await prisma.adminUser.findUnique({
-                where: { email }
-            });
+            // P0-4: brute-force lockout (uses LoginAttempt table, same as user login)
+            const lockCheck = await authService.checkAccountLock(email, ipAddress);
+            if (lockCheck.locked) {
+                res.status(429).json({
+                    success: false,
+                    error: 'Account temporarily locked due to repeated failed attempts',
+                    retryAfterMs: lockCheck.retryAfterMs
+                });
+                return;
+            }
 
+            const adminUser = await prisma.adminUser.findUnique({ where: { email } });
             if (!adminUser || !adminUser.isActive) {
+                await authService.recordLoginAttempt(email, ipAddress, false, undefined, userAgent);
+                await prisma.adminAuditLog.create({
+                    data: {
+                        adminUserId: adminUser?.id || 'unknown',
+                        action: 'ADMIN_LOGIN_FAIL',
+                        description: `Failed admin login (no user / inactive): ${email}`,
+                        ipAddress
+                    }
+                }).catch(() => undefined);
                 res.status(401).json({ success: false, error: 'Invalid credentials' });
                 return;
             }
 
             const isPasswordValid = await bcrypt.compare(password, adminUser.passwordHash);
             if (!isPasswordValid) {
+                await authService.recordLoginAttempt(email, ipAddress, false, undefined, userAgent);
+                await prisma.adminAuditLog.create({
+                    data: {
+                        adminUserId: adminUser.id,
+                        action: 'ADMIN_LOGIN_FAIL',
+                        description: `Failed admin login (bad password): ${adminUser.email}`,
+                        ipAddress
+                    }
+                });
                 res.status(401).json({ success: false, error: 'Invalid credentials' });
                 return;
             }
 
+            // P0-4: TOTP 2FA (if enabled for this admin)
+            if (adminUser.totpEnabled && adminUser.totpSecret) {
+                if (!totpCode || typeof totpCode !== 'string') {
+                    res.status(401).json({ success: false, error: 'TOTP code required', requires2FA: true });
+                    return;
+                }
+                const totpValid = verifySync({ token: totpCode, secret: adminUser.totpSecret, strategy: 'totp' }).valid;
+                if (!totpValid) {
+                    await authService.recordLoginAttempt(email, ipAddress, false, undefined, userAgent);
+                    await prisma.adminAuditLog.create({
+                        data: {
+                            adminUserId: adminUser.id,
+                            action: 'ADMIN_LOGIN_FAIL_TOTP',
+                            description: `Failed admin login (bad TOTP): ${adminUser.email}`,
+                            ipAddress
+                        }
+                    });
+                    res.status(401).json({ success: false, error: 'Invalid TOTP code' });
+                    return;
+                }
+            }
+
+            await authService.recordLoginAttempt(email, ipAddress, true, undefined, userAgent);
             await prisma.adminUser.update({
                 where: { id: adminUser.id },
                 data: { lastLoginAt: new Date() }
             });
 
             const token = jwt.sign(
-                { 
-                    adminId: adminUser.id, 
-                    email: adminUser.email, 
+                {
+                    adminId: adminUser.id,
+                    email: adminUser.email,
                     role: adminUser.role,
                     type: 'admin'
                 },
@@ -493,7 +546,7 @@ router.post('/admin/login',
                     adminUserId: adminUser.id,
                     action: 'ADMIN_LOGIN',
                     description: `Platform admin logged in: ${adminUser.email}`,
-                    ipAddress: req.ip || req.socket.remoteAddress || 'unknown'
+                    ipAddress
                 }
             });
 
@@ -513,6 +566,93 @@ router.post('/admin/login',
         } catch (error) {
             logger.error('Admin login error', { error });
             res.status(500).json({ success: false, error: 'Admin login failed' });
+        }
+    }
+);
+
+// ============================================
+// ADMIN 2FA TOTP — setup, verify-and-enable, disable (P0-4)
+// ============================================
+import { authenticateAdmin } from '../middleware/auth';
+
+router.post('/admin/2fa/setup', authenticateAdmin, async (req: Request, res: Response) => {
+    try {
+        const adminId = (req as any).adminUser?.id;
+        if (!adminId) { res.status(401).json({ success: false, error: 'Not authenticated' }); return; }
+        const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
+        if (!adminUser) { res.status(404).json({ success: false, error: 'Admin not found' }); return; }
+        if (adminUser.totpEnabled) { res.status(409).json({ success: false, error: '2FA already enabled' }); return; }
+
+        const secret = generateSecret();
+        await prisma.adminUser.update({ where: { id: adminId }, data: { totpSecret: secret, totpEnabled: false } });
+        const otpauthUrl = generateURI({ label: adminUser.email, issuer: 'Neryth Admin', secret });
+        const qrDataUrl = await QRCode.toDataURL(otpauthUrl);
+
+        res.json({ success: true, data: { secret, otpauthUrl, qrDataUrl } });
+    } catch (error) {
+        logger.error('Admin 2FA setup error', { error });
+        res.status(500).json({ success: false, error: 'Failed to start 2FA setup' });
+    }
+});
+
+router.post('/admin/2fa/verify',
+    authenticateAdmin,
+    body('totpCode').isLength({ min: 6, max: 8 }),
+    async (req: Request, res: Response) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) { res.status(400).json({ success: false, error: 'Invalid totpCode' }); return; }
+            const adminId = (req as any).adminUser?.id;
+            const { totpCode } = req.body;
+            const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
+            if (!adminUser || !adminUser.totpSecret) { res.status(400).json({ success: false, error: 'No 2FA setup in progress' }); return; }
+            const valid = verifySync({ token: totpCode, secret: adminUser.totpSecret, strategy: 'totp' }).valid;
+            if (!valid) { res.status(401).json({ success: false, error: 'Invalid TOTP code' }); return; }
+
+            await prisma.adminUser.update({ where: { id: adminId }, data: { totpEnabled: true } });
+            await prisma.adminAuditLog.create({
+                data: {
+                    adminUserId: adminId,
+                    action: 'ADMIN_2FA_ENABLED',
+                    description: `Admin enabled 2FA: ${adminUser.email}`,
+                    ipAddress: req.ip || 'unknown'
+                }
+            });
+            res.json({ success: true, message: '2FA enabled' });
+        } catch (error) {
+            logger.error('Admin 2FA verify error', { error });
+            res.status(500).json({ success: false, error: 'Failed to verify 2FA' });
+        }
+    }
+);
+
+router.post('/admin/2fa/disable',
+    authenticateAdmin,
+    body('totpCode').isLength({ min: 6, max: 8 }),
+    async (req: Request, res: Response) => {
+        try {
+            const adminId = (req as any).adminUser?.id;
+            const { totpCode } = req.body;
+            const adminUser = await prisma.adminUser.findUnique({ where: { id: adminId } });
+            if (!adminUser || !adminUser.totpEnabled || !adminUser.totpSecret) {
+                res.status(400).json({ success: false, error: '2FA is not enabled' }); return;
+            }
+            const valid = verifySync({ token: totpCode, secret: adminUser.totpSecret, strategy: 'totp' }).valid;
+            if (!valid) { res.status(401).json({ success: false, error: 'Invalid TOTP code' }); return; }
+
+            await prisma.adminUser.update({ where: { id: adminId }, data: { totpEnabled: false, totpSecret: null } });
+            await prisma.adminAuditLog.create({
+                data: {
+                    adminUserId: adminId,
+                    action: 'ADMIN_2FA_DISABLED',
+                    description: `Admin disabled 2FA: ${adminUser.email}`,
+                    ipAddress: req.ip || 'unknown'
+                }
+            });
+            res.json({ success: true, message: '2FA disabled' });
+        } catch (error) {
+            logger.error('Admin 2FA disable error', { error });
+            res.status(500).json({ success: false, error: 'Failed to disable 2FA' });
         }
     }
 );

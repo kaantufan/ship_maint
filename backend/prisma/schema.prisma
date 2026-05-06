@@ -36,6 +36,9 @@ model AdminUser {
   role         AdminRole @default(PLATFORM_ADMIN)
   isActive     Boolean   @default(true)
   lastLoginAt  DateTime?
+  // 2FA — P0-4 (added 7 May 2026 v7.2 hardening sprint)
+  totpSecret   String?
+  totpEnabled  Boolean   @default(false)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
