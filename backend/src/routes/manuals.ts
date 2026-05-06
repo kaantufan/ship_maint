@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, authorize } from '../middleware';
+import { authenticate, authorize, checkFacilityAccess } from '../middleware';
 import { UserRole, DocumentCategory } from '@prisma/client';
 import multer from 'multer';
 import path from 'path';
@@ -35,10 +35,25 @@ const upload = multer({
     }
 });
 
+
+// Helper — verify user has access to a specific facility (used for routes that fetch by doc id)
+async function userCanAccessFacility(userId: string, companyId: string, role: string, facilityId: string | null): Promise<boolean> {
+    // Org-wide docs (no facility) accessible to all authenticated users in the tenant
+    if (!facilityId) return true;
+    // Admins (SUPER_ADMIN, ADMIN) — all facilities in their company
+    if (role === 'SUPER_ADMIN' || role === 'ADMIN') return true;
+    // Non-admin — must be in facility_assignments
+    const { prisma } = await import('../config/database');
+    const assignment = await prisma.facilityAssignment.findUnique({
+        where: { userId_facilityId: { userId, facilityId } }
+    });
+    return !!assignment;
+}
+
 const router = Router();
 
 // List manuals/documents with optional filters
-router.get('/', authenticate, async (req: Request, res: Response) => {
+router.get('/', authenticate, checkFacilityAccess, async (req: Request, res: Response) => {
     try {
         const { category, facilityId, systemId, partId, search } = req.query;
         const db = getTenantPrisma(req.user!.companyId);
@@ -90,6 +105,10 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             res.status(404).json({ success: false, error: 'Document not found' });
             return;
         }
+        if (!(await userCanAccessFacility(req.user!.id, req.user!.companyId, req.user!.role, doc.facilityId))) {
+            res.status(403).json({ success: false, error: 'No access to this document' });
+            return;
+        }
         res.json({ success: true, data: doc });
     } catch (error) {
         res.status(500).json({ success: false, error: 'Failed to fetch document' });
@@ -97,7 +116,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 });
 
 // Upload a manual/document
-router.post('/', authenticate, upload.single('file'),
+router.post('/', authenticate, upload.single('file'), checkFacilityAccess,
     async (req: Request, res: Response) => {
         try {
             if (!req.file) {
@@ -175,7 +194,7 @@ router.post('/', authenticate, upload.single('file'),
 );
 
 // Update document metadata
-router.put('/:id', authenticate,
+router.put('/:id', authenticate, checkFacilityAccess,
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
@@ -246,6 +265,10 @@ router.get('/:id/download', authenticate, async (req: Request, res: Response) =>
         });
         if (!doc) {
             res.status(404).json({ success: false, error: 'Document not found' });
+            return;
+        }
+        if (!(await userCanAccessFacility(req.user!.id, req.user!.companyId, req.user!.role, doc.facilityId))) {
+            res.status(403).json({ success: false, error: 'No access to this document' });
             return;
         }
         // Resolve relative path to absolute for download
