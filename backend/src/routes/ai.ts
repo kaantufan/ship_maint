@@ -13,10 +13,25 @@ const router = Router();
 
 // --- Rate limiter for AI endpoints ---
 
-const aiRateLimit = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 10,
-  message: { error: { code: 'RATE_LIMITED', message: 'Too many AI requests. Please wait.' } },
+// Per-user key — rate-limit kullanici bazli (default IP yerine)
+const aiUserKey = (req: Request) => (req as any).user?.id || req.ip || 'anon';
+
+// Anti-burst: kullanici dakikada en fazla 5 AI sorgusu
+const aiRateLimitBurst = rateLimit({
+  windowMs: 60 * 1000,
+  max: 5,
+  keyGenerator: aiUserKey,
+  message: { error: { code: 'AI_BURST_LIMIT', message: 'Cok hizli istek atiyorsunuz. Lutfen biraz bekleyin.' } },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// Daily cap: kullanici basina gunluk 100 AI sorgusu (anti-abuse + butce kontrolu)
+const aiRateLimitDaily = rateLimit({
+  windowMs: 24 * 60 * 60 * 1000,
+  max: 100,
+  keyGenerator: aiUserKey,
+  message: { error: { code: 'AI_DAILY_LIMIT', message: 'Gunluk AI sorgu limitiniz (100) doldu. Yarin tekrar deneyin.' } },
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -25,7 +40,7 @@ const aiRateLimit = rateLimit({
 
 const VALID_CHATBOT_TYPES = ['HELP', 'MANUAL', 'MAINTENANCE'] as const;
 
-router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimit, async (req: Request, res: Response) => {
+router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
   try {
     const { message, chatbotType, facilityId, conversationId } = req.body;
 
@@ -80,7 +95,7 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimit, async (re
 });
 
 // --- POST /chat/stream — SSE streaming variant of /chat (B-10) ---
-router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimit, async (req: Request, res: Response) => {
+router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
   const { message, chatbotType, facilityId, conversationId } = req.body;
 
   if (!message || typeof message !== 'string' || message.length > 4000) {
@@ -131,7 +146,7 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimit, as
 
 // --- POST /embed-document ---
 
-router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimit, async (req: Request, res: Response) => {
+router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
   try {
     const { documentId, facilityId } = req.body;
 
