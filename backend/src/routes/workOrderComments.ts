@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { authenticate, authorize } from '../middleware/auth';
+import { authenticate } from '../middleware/auth';
+import { requireRole } from '../middleware/requireRole';
 import { broadcastComment } from '../socket/socketServer';
 import {
     createComment,

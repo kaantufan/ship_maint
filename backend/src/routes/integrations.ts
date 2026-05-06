@@ -10,7 +10,8 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, authorize } from '../middleware/auth';
+import { authenticate } from '../middleware/auth';
+import { requireRole } from '../middleware/requireRole';
 import { generateWorkOrderNumber } from '../services/workOrderService';
 import { prisma } from '../config/database';
 import logger from '../config/logger';

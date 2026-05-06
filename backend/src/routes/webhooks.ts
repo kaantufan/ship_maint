@@ -11,7 +11,8 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, authorize } from '../middleware/auth';
+import { authenticate } from '../middleware/auth';
+import { requireRole } from '../middleware/requireRole';
 import { planService } from '../services/planService';
 import { WEBHOOK_EVENTS, sendTestWebhook } from '../services/webhookService';
 import { validatePublicUrl } from '../utils/urlValidator';

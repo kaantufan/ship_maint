@@ -17,7 +17,8 @@ import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, authorize } from '../middleware/auth';
+import { authenticate } from '../middleware/auth';
+import { requireRole } from '../middleware/requireRole';
 import { getStorageService } from '../services/storageService';
 import logger from '../config/logger';
 
