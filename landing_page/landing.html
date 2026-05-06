@@ -1236,6 +1236,49 @@
   .pl-mark::after{content:"N";color:#fff;font-family:"Space Grotesk";font-weight:700;font-size:26px;animation:cSpin 2s cubic-bezier(.4,0,.2,1) infinite;}
   @keyframes cSpin{0%,100%{transform:rotate(0deg);}60%{transform:rotate(-180deg);}}
   .pl-lbl{font-size:12px;letter-spacing:.3em;color:var(--ink-3);font-weight:500;}
+
+/* ───────────────────────────────────────────────────────────
+   PERFORMANCE — Mobile + reduced-motion overrides
+   Added 7 May 2026 — fix mobile lag from 30+ infinite keyframes
+   ─────────────────────────────────────────────────────────── */
+
+/* A) Mobile (≤768px) — kill heavy infinite/3D animations.
+   Keep one-shot fadeIn/popIn (page load reveal) + small pulse where it carries
+   meaning (live indicators). Big floating orbs, 3D translateZ, marquee, sweeps
+   all become static. Cuts GPU compositing drastically. */
+@media (max-width: 768px) {
+    /* Big blurred orbs in hero */
+    .orb-1, .orb-2 { animation: none !important; }
+    /* 3D floating cards (translateZ 220-240px) */
+    .fc-alert, .fc-health { animation: none !important; transform: none !important; }
+    /* Hero scene drift + sweep */
+    .hero-reel .scene-svg .stage-g { animation: none !important; }
+    /* Logo carousel marquee */
+    .track { animation-duration: 80s !important; /* slow it down rather than kill */ }
+    /* Pulsing dots/rings — flatten to static */
+    .standbyRing, .p-ico::before, [class*="pulse"]::before { animation: none !important; }
+    /* Sweep highlights */
+    [style*="animation:sweep"], .scene-svg [class*="sweep"] { animation: none !important; }
+    /* Drift, contour, dash, plotter, eye-scan — passive ambience */
+    [class*="drift"], [class*="contour"], [class*="dash"], [class*="eyeScan"],
+    [class*="teamBlip"], [class*="teamBreath"], [class*="standbyGlow"],
+    [class*="calBob"], [class*="alertShake"], [class*="barPulse"],
+    [class*="stripMove"] { animation: none !important; }
+    /* Reduce backdrop-filter blur radius (GPU heavy on mobile) */
+    [style*="backdrop-filter"], .glass, .card { backdrop-filter: blur(4px) !important; -webkit-backdrop-filter: blur(4px) !important; }
+}
+
+/* B) Accessibility / battery — respect OS-level "reduce motion".
+   Wipes out every animation + transition globally. */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
 </style>
 </head>
 <body>
@@ -1314,6 +1357,22 @@ window.addEventListener("DOMContentLoaded", function() {
     return;
   }
 });
+
+// Performance: pause logo carousel marquee when off-screen
+(function() {
+    if (!('IntersectionObserver' in window)) return;
+    var tracks = document.querySelectorAll('.track');
+    if (!tracks.length) return;
+    var io = new IntersectionObserver(function(entries) {
+        entries.forEach(function(e) {
+            e.target.style.animationPlayState = e.isIntersecting ? 'running' : 'paused';
+        });
+    }, { threshold: 0.01 });
+    tracks.forEach(function(t) {
+        t.style.animationPlayState = 'paused';
+        io.observe(t);
+    });
+})();
 </script>
 <script src="/app.compiled.js?v=4" defer></script>
 
