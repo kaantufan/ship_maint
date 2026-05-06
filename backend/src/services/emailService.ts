@@ -1,4 +1,5 @@
 import { sendMail } from '../config/email';
+import { escapeHtml as e } from '../utils/htmlEscape';
 import logger from '../config/logger';
 
 const APP_NAME = process.env.APP_NAME || 'Neryth';
@@ -54,7 +55,7 @@ export async function sendVerificationEmail(
 ): Promise<boolean> {
     const verifyUrl = `${APP_URL}/verify-email?token=${token}`;
     const html = wrapHtml('Verify Your Email', `
-        <p>Hi <strong>${name}</strong>,</p>
+        <p>Hi <strong>${e(name)}</strong>,</p>
         <p>Your account has been created. Please verify your email address to receive your login credentials.</p>
         <p style="text-align: center;">
             <a href="${verifyUrl}" class="btn">Verify Email Address</a>
@@ -67,7 +68,7 @@ export async function sendVerificationEmail(
         to,
         subject: `${APP_NAME} — Verify Your Email Address`,
         html,
-        text: `Hi ${name}, verify your email: ${verifyUrl}`,
+        text: `Hi ${e(name)}, verify your email: ${verifyUrl}`,
     });
 }
 
@@ -83,15 +84,15 @@ export async function sendWelcomeEmail(
 ): Promise<boolean> {
     const loginUrl = `${APP_URL}/login`;
     const html = wrapHtml('Welcome to ' + APP_NAME, `
-        <p>Hi <strong>${name}</strong>,</p>
+        <p>Hi <strong>${e(name)}</strong>,</p>
         <p>Your account has been created. Below are your login credentials:</p>
         <div class="info-box">
             <p class="info-label">Username</p>
-            <p class="info-value">${username}</p>
+            <p class="info-value">${e(username)}</p>
         </div>
         <div class="info-box">
             <p class="info-label">Temporary Password</p>
-            <p class="info-value">${password}</p>
+            <p class="info-value">${e(password)}</p>
         </div>
         <p class="warning"><strong>Important:</strong> Please change your password after your first login. This password will not be shown again.</p>
         <p style="text-align: center;">
@@ -103,7 +104,7 @@ export async function sendWelcomeEmail(
         to,
         subject: `${APP_NAME} — Welcome! Your account is ready`,
         html,
-        text: `Hi ${name}, welcome to ${APP_NAME}! Your username: ${username}, password: ${password}. Login at: ${loginUrl}. Please change your password after your first login.`,
+        text: `Hi ${e(name)}, welcome to ${APP_NAME}! Your username: ${e(username)}, password: ${e(password)}. Login at: ${loginUrl}. Please change your password after your first login.`,
     });
 }
 
@@ -128,21 +129,21 @@ export async function sendWelcomeEmailWithDetails(
     });
 
     const html = wrapHtml('Welcome to ' + APP_NAME, `
-        <p>Hi <strong>${name}</strong>,</p>
+        <p>Hi <strong>${e(name)}</strong>,</p>
         <p>Your email has been verified and your account is now active. Below are your login credentials:</p>
         <div class="info-box">
             <p class="info-label">Username</p>
-            <p class="info-value">${username}</p>
+            <p class="info-value">${e(username)}</p>
         </div>
         <div class="info-box">
             <p class="info-label">Temporary Password</p>
-            <p class="info-value">${password}</p>
+            <p class="info-value">${e(password)}</p>
         </div>
         <div class="info-box">
             <p class="info-label">Company</p>
-            <p class="info-value">${companyName}</p>
+            <p class="info-value">${e(companyName)}</p>
             <p class="info-label">Registered By</p>
-            <p class="info-value">${invitedByName}</p>
+            <p class="info-value">${e(invitedByName)}</p>
             <p class="info-label">Registration Date</p>
             <p class="info-value">${formattedDate}</p>
         </div>
@@ -157,7 +158,7 @@ export async function sendWelcomeEmailWithDetails(
         to,
         subject: `${APP_NAME} — Welcome! Your Account is Active`,
         html,
-        text: `Hi ${name}, welcome to ${APP_NAME}! Your username: ${username}, password: ${password}. Company: ${companyName}, Registered by: ${invitedByName}, Date: ${formattedDate}. Login at: ${loginUrl}. Please change your password after your first login.`,
+        text: `Hi ${e(name)}, welcome to ${APP_NAME}! Your username: ${e(username)}, password: ${e(password)}. Company: ${e(companyName)}, Registered by: ${e(invitedByName)}, Date: ${formattedDate}. Login at: ${loginUrl}. Please change your password after your first login.`,
     });
 }
 
@@ -169,15 +170,15 @@ export async function sendPasswordEmail(
 ): Promise<boolean> {
     const loginUrl = `${APP_URL}/login`;
     const html = wrapHtml('Your Login Credentials', `
-        <p>Hi <strong>${name}</strong>,</p>
+        <p>Hi <strong>${e(name)}</strong>,</p>
         <p>Your email has been verified. Here are your login credentials:</p>
         <div class="info-box">
             <p class="info-label">Username</p>
-            <p class="info-value">${username}</p>
+            <p class="info-value">${e(username)}</p>
         </div>
         <div class="info-box">
             <p class="info-label">Password</p>
-            <p class="info-value">${password}</p>
+            <p class="info-value">${e(password)}</p>
         </div>
         <p><strong>Important:</strong> Please change your password after your first login.</p>
         <p style="text-align: center;">
@@ -190,7 +191,7 @@ export async function sendPasswordEmail(
         to,
         subject: `${APP_NAME} — Your Login Credentials`,
         html,
-        text: `Hi ${name}, your username: ${username}, password: ${password}. Login at: ${loginUrl}`,
+        text: `Hi ${e(name)}, your username: ${e(username)}, password: ${e(password)}. Login at: ${loginUrl}`,
     });
 }
 
@@ -206,10 +207,10 @@ export async function sendNewDeviceAlert(
 ): Promise<boolean> {
     const deviceDesc = [deviceInfo.browser, deviceInfo.os].filter(Boolean).join(' on ') || 'Unknown device';
     const html = wrapHtml('New Device Login', `
-        <p>Hi <strong>${name}</strong>,</p>
+        <p>Hi <strong>${e(name)}</strong>,</p>
         <p>A new device was used to sign in to your account:</p>
         <div class="info-box">
-            <p><strong>Device:</strong> ${deviceDesc}</p>
+            <p><strong>Device:</strong> ${e(deviceDesc)}</p>
             <p><strong>Type:</strong> ${deviceInfo.deviceType || 'Unknown'}</p>
             <p><strong>IP Address:</strong> ${ipAddress}</p>
             <p><strong>Time:</strong> ${new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</p>
@@ -222,7 +223,7 @@ export async function sendNewDeviceAlert(
         to,
         subject: `${APP_NAME} — New Device Login Detected`,
         html,
-        text: `Hi ${name}, new device login: ${deviceDesc} from ${ipAddress}. If not you, change your password.`,
+        text: `Hi ${e(name)}, new device login: ${e(deviceDesc)} from ${ipAddress}. If not you, change your password.`,
     });
 }
 
@@ -239,10 +240,10 @@ export async function sendDeviceDeletionConfirmation(
     const confirmUrl = `${APP_URL}/devices/confirm-delete?token=${confirmToken}`;
     const deviceDesc = [deviceInfo.browser, deviceInfo.os].filter(Boolean).join(' on ') || 'Unknown device';
     const html = wrapHtml('Confirm Device Removal', `
-        <p>Hi <strong>${name}</strong>,</p>
+        <p>Hi <strong>${e(name)}</strong>,</p>
         <p>You requested to remove the following device from your account:</p>
         <div class="info-box">
-            <p><strong>Device:</strong> ${deviceDesc}</p>
+            <p><strong>Device:</strong> ${e(deviceDesc)}</p>
             <p><strong>Type:</strong> ${deviceInfo.deviceType || 'Unknown'}</p>
         </div>
         <p>Click below to confirm the removal. The device will be logged out immediately.</p>
@@ -256,7 +257,7 @@ export async function sendDeviceDeletionConfirmation(
         to,
         subject: `${APP_NAME} — Confirm Device Removal`,
         html,
-        text: `Hi ${name}, confirm removal of device (${deviceDesc}): ${confirmUrl}`,
+        text: `Hi ${e(name)}, confirm removal of device (${e(deviceDesc)}): ${confirmUrl}`,
     });
 }
 
@@ -271,7 +272,7 @@ export async function sendPasswordResetEmail(
 ): Promise<boolean> {
     const resetUrl = `${APP_URL}/reset-password?token=${resetToken}`;
     const html = wrapHtml('Reset Your Password', `
-        <p>Hi <strong>${name}</strong>,</p>
+        <p>Hi <strong>${e(name)}</strong>,</p>
         <p>We received a request to reset your password. Click the button below to set a new password:</p>
         <p style="text-align: center;">
             <a href="${resetUrl}" class="btn">Reset Password</a>
@@ -284,7 +285,7 @@ export async function sendPasswordResetEmail(
         to,
         subject: `${APP_NAME} — Password Reset Request`,
         html,
-        text: `Hi ${name}, reset your password: ${resetUrl}`,
+        text: `Hi ${e(name)}, reset your password: ${resetUrl}`,
     });
 }
 
@@ -304,7 +305,7 @@ export async function sendWorkOrderAssignedEmail(
     actionUrl?: string
 ): Promise<boolean> {
     const html = wrapHtml('Work Order Assigned', `
-        <p>Hi <strong>${name}</strong>,</p>
+        <p>Hi <strong>${e(name)}</strong>,</p>
         <p>A work order has been assigned to you:</p>
         <div class="info-box">
             <p class="info-label">Work Order</p>
@@ -320,7 +321,7 @@ export async function sendWorkOrderAssignedEmail(
         to,
         subject: `${APP_NAME} — Work Order #${woNumber} Assigned`,
         html,
-        text: `Hi ${name}, Work Order #${woNumber} "${woTitle}" has been assigned to you.${equipmentName ? ` Equipment: ${equipmentName}.` : ''}${dueDate ? ` Due: ${dueDate}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}`,
+        text: `Hi ${e(name)}, Work Order #${woNumber} "${woTitle}" has been assigned to you.${equipmentName ? ` Equipment: ${equipmentName}.` : ''}${dueDate ? ` Due: ${dueDate}.` : ''}${facilityName ? ` Facility: ${facilityName}.` : ''}`,
     });
 }
 

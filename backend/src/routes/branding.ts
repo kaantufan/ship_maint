@@ -21,6 +21,27 @@ import { authenticate } from '../middleware/auth';
 import { requireRole } from '../middleware/requireRole';
 import { getStorageService } from '../services/storageService';
 import logger from '../config/logger';
+import DOMPurify from 'isomorphic-dompurify';
+
+
+// P0-6: Sanitize SVG uploads — strip <script>, event handlers, javascript: URIs.
+// Returns { ok: false, reason } on rejection or { ok: true, buffer } with cleaned SVG bytes.
+async function sanitizeSvgBuffer(buf: Buffer): Promise<{ ok: true; buffer: Buffer } | { ok: false; reason: string }> {
+    const text = buf.toString('utf8');
+    // Reject if not a real SVG (avoids passing non-SVG xml as image/svg+xml)
+    if (!/^\s*<\?xml|^\s*<svg/i.test(text)) {
+        return { ok: false, reason: 'Not an SVG document' };
+    }
+    const cleaned = DOMPurify.sanitize(text, {
+        USE_PROFILES: { svg: true, svgFilters: true },
+        FORBID_TAGS: ['script', 'foreignObject', 'iframe', 'object', 'embed'],
+        FORBID_ATTR: ['onload', 'onclick', 'onerror', 'onmouseover', 'onmousedown', 'onmouseup', 'onfocus', 'onblur'],
+    });
+    if (!cleaned || cleaned.length === 0) {
+        return { ok: false, reason: 'SVG sanitization produced empty output' };
+    }
+    return { ok: true, buffer: Buffer.from(cleaned, 'utf8') };
+}
 
 const router = Router();
 const storageService = getStorageService();
@@ -273,9 +294,17 @@ router.put('/', authenticate, requireRole('ADMIN'), async (req: Request, res: Re
 router.post('/logo', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-        const file = req.file;
+        let file = req.file;
         if (!file) {
             return res.status(400).json({ success: false, error: 'File is required' });
+        }
+        // P0-6: sanitize SVG uploads
+        if (file.mimetype === 'image/svg+xml') {
+            const result = await sanitizeSvgBuffer(file.buffer);
+            if (!result.ok) {
+                return res.status(400).json({ success: false, error: { code: 'INVALID_SVG', message: result.reason } });
+            }
+            file = { ...file, buffer: result.buffer, size: result.buffer.length } as typeof file;
         }
 
         // Delete existing logo if any
@@ -307,9 +336,17 @@ router.post('/logo', brandingUploadLimiter, authenticate, requireRole('ADMIN'), 
 router.post('/favicon', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-        const file = req.file;
+        let file = req.file;
         if (!file) {
             return res.status(400).json({ success: false, error: 'File is required' });
+        }
+        // P0-6: sanitize SVG uploads
+        if (file.mimetype === 'image/svg+xml') {
+            const result = await sanitizeSvgBuffer(file.buffer);
+            if (!result.ok) {
+                return res.status(400).json({ success: false, error: { code: 'INVALID_SVG', message: result.reason } });
+            }
+            file = { ...file, buffer: result.buffer, size: result.buffer.length } as typeof file;
         }
 
         const existing = await prisma.company.findUnique({ where: { id: user.companyId }, select: { faviconUrl: true } });
@@ -338,9 +375,17 @@ router.post('/favicon', brandingUploadLimiter, authenticate, requireRole('ADMIN'
 router.post('/login-bg', brandingUploadLimiter, authenticate, requireRole('ADMIN'), upload.single('file'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-        const file = req.file;
+        let file = req.file;
         if (!file) {
             return res.status(400).json({ success: false, error: 'File is required' });
+        }
+        // P0-6: sanitize SVG uploads
+        if (file.mimetype === 'image/svg+xml') {
+            const result = await sanitizeSvgBuffer(file.buffer);
+            if (!result.ok) {
+                return res.status(400).json({ success: false, error: { code: 'INVALID_SVG', message: result.reason } });
+            }
+            file = { ...file, buffer: result.buffer, size: result.buffer.length } as typeof file;
         }
 
         const existing = await prisma.company.findUnique({ where: { id: user.companyId }, select: { loginBgImage: true } });
