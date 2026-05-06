@@ -1,7 +1,7 @@
 {
   "name": "neryth",
   "version": "1.0.0",
-  "description": "Neryth — Multi-tenant Maintenance & Inventory Management Platform",
+  "description": "Neryth \u2014 Multi-tenant Maintenance & Inventory Management Platform",
   "private": true,
   "scripts": {
     "install:all": "npm install && npm install --prefix backend && npm install --prefix frontend && npm install --prefix promotional-site",
@@ -19,7 +19,9 @@
     "db:seed": "npm run db:seed --prefix backend",
     "docker:dev": "docker compose up --build",
     "docker:prod": "docker compose -f docker-compose.prod.yml up -d --build",
-    "docker:down": "docker compose down"
+    "docker:down": "docker compose down",
+    "check:sector": "node scripts/i18n-leak-check.cjs",
+    "check:i18n-leak": "node scripts/i18n-leak-check.cjs"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"
