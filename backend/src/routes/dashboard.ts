@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
-import { UserRole } from '@prisma/client';
+import { UserRole, Sector } from '@prisma/client';
 import logger from '../config/logger';
 import cache, { cacheKey } from '../config/cache';
 
@@ -46,7 +46,18 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             }
         }
 
-        const [facilityCount, partCount, pendingCount, overdueCount, upcomingCount, lowStockCount, openWorkOrderCount] = await Promise.all([
+        // V7.1 — Sektör tespiti (KPI varyantları için)
+        let sector: Sector = Sector.DEFAULT;
+        if (facilityId) {
+            const f = await db.facility.findUnique({ where: { id: facilityId }, select: { sector: true } });
+            if (f?.sector) sector = f.sector;
+        }
+
+        // 30 gün içinde dolan sertifika penceresi
+        const certExpiryWindow = new Date();
+        certExpiryWindow.setDate(certExpiryWindow.getDate() + 30);
+
+        const [facilityCount, partCount, pendingCount, overdueCount, upcomingCount, lowStockCount, openWorkOrderCount, expiringCertsCount] = await Promise.all([
             db.facility.count({ where: facilityWhere }),
             db.part.count({ where: partWhere }),
             db.maintenanceRecord.count({ where: { ...recordWhere, status: 'PENDING' } }),
@@ -71,17 +82,55 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
                     deletedAt: null,
                     ...(facilityId ? { facilityId } : {})
                 }
-            })
+            }),
+            // V7.1 — Sertifika expiry (sektörel KPI: MARITIME/AVIATION/ENERGY/WATER)
+            db.certificate.count({
+                where: {
+                    expiryDate: { gte: now, lte: certExpiryWindow },
+                    ...(facilityId ? { facilityId } : {})
+                }
+            }).catch((err: any) => { logger.warn('certificate count failed', { err: String(err) }); return 0; })
         ]);
 
+        // V7.1 — Basit healthScore: (1 - overdueOrani) * 100
+        const healthScore = partCount > 0
+            ? Math.max(0, Math.min(100, Math.round((1 - overdueCount / partCount) * 100)))
+            : 100;
+
+        // V7.1 — Sektör-aware response (Dashboard.tsx getHealthKpi/getCriticalKpi/getActiveWorkKpi resolverleri buna bakar)
         const data = {
+            // Bagimsiz alanlar (her sektörde aynı)
             facilities: facilityCount,
             parts: partCount,
             pendingApprovals: pendingCount,
             overdueMaintenance: overdueCount,
             upcomingMaintenance: upcomingCount,
             lowStockItems: lowStockCount,
-            openWorkOrders: openWorkOrderCount
+            openWorkOrders: openWorkOrderCount,
+
+            // Frontend Dashboard.tsx alias'lari (V7.1)
+            activeWorkOrders: openWorkOrderCount,
+            criticalAlerts: overdueCount,
+            healthScore,
+
+            // Sektör-spesifik KPI alanlari
+            sector,
+            expiringCerts: expiringCertsCount,
+            criticalAlarms: overdueCount,
+            slaBreachRisk: 0,
+            regulatoryDue: 0,
+            seasonalTasks: 0,
+            siteRisks: 0,
+            pendingRequests: pendingCount,
+            overdueServices: overdueCount,
+
+            // Performans/uptime — V7.2 IoT/sensor entegrasyonunda
+            oee: null as number | null,
+            gridUptime: null as number | null,
+            networkUptime: null as number | null,
+            processUptime: null as number | null,
+            fleetReadiness: null as number | null,
+            equipmentReadiness: null as number | null
         };
 
         // Cache for 30 seconds — dashboard data is near-real-time, not live
