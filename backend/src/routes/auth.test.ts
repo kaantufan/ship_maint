@@ -324,27 +324,39 @@ describe('Auth Routes', () => {
             expect(mockAuthService.checkAccountLock).toHaveBeenCalledWith('test@example.com', '127.0.0.1');
         });
 
-        it('should return 400 when no tenant context in production mode', async () => {
-            // Override the config to production for this test
+        it('should fall back to cross-tenant findFirst when no tenant context (Sprint-C1 refactor)', async () => {
+            // Sprint-C1 fix (2 May 2026): /login now supports cross-tenant fallback
+            // even in production, so users can log in from app.neryth.com when their
+            // tenant subdomain has no DNS record yet. The old "Tenant context required"
+            // 400 check was removed.
             const configModule = await import('../config');
             const originalNodeEnv = configModule.config.nodeEnv;
             (configModule.config as any).nodeEnv = 'production';
 
-            const req = createMockReq({
-                method: 'POST',
-                body: { identifier: 'test@example.com', password: 'password123' },
-                // tenantId is not set
-                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
-            });
-            const res = buildRes();
+            try {
+                // Step 1 (tenant-scoped findUnique) skipped because no tenantId.
+                // Step 2 (cross-tenant findFirst) is invoked → mock returns null → 401.
+                mockPrisma.user.findUnique.mockResolvedValue(null);
+                mockPrisma.user.findFirst.mockResolvedValue(null);
 
-            await handler(req, res);
+                const req = createMockReq({
+                    method: 'POST',
+                    body: { identifier: 'test@example.com', password: 'password123' },
+                    // tenantId NOT set — exercises cross-tenant fallback path
+                    headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' },
+                });
+                const res = buildRes();
 
-            expect(res.statusCode).toBe(400);
-            expect(res.body.error).toContain('Tenant context required');
+                await handler(req, res);
 
-            // Restore
-            (configModule.config as any).nodeEnv = originalNodeEnv;
+                // No more 400 — fallback exercised, user not found → 401
+                expect(res.statusCode).toBe(401);
+                expect(res.body.error).toBe('Invalid credentials');
+                // findFirst MUST have been called (fallback path)
+                expect(mockPrisma.user.findFirst).toHaveBeenCalled();
+            } finally {
+                (configModule.config as any).nodeEnv = originalNodeEnv;
+            }
         });
 
         it('should return 401 for non-existent user', async () => {
@@ -499,7 +511,12 @@ describe('Auth Routes', () => {
 
             expect(res.statusCode).toBe(200);
             expect(mockPrisma.user.findFirst).toHaveBeenCalledWith(
-                expect.objectContaining({ where: { email: 'test@example.com' } })
+                expect.objectContaining({
+                    where: expect.objectContaining({
+                        email: 'test@example.com',
+                        deletedAt: null,
+                    }),
+                })
             );
         });
 
@@ -1839,7 +1856,10 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(mockPrisma.user.findFirst).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { username: 'myusername' },
+                    where: expect.objectContaining({
+                        username: 'myusername',
+                        deletedAt: null,
+                    }),
                 })
             );
         });
@@ -1993,7 +2013,6 @@ describe('Auth Routes', () => {
                 createdAt
             );
         });
-
         it('login should return emailVerified in user response', async () => {
             const user = buildMockDbUser({ emailVerified: false });
             mockPrisma.user.findUnique.mockResolvedValue(user);

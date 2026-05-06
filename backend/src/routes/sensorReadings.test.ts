@@ -162,11 +162,11 @@ describe('Sensor Readings Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            expect(res.body.readings).toHaveLength(1);
-            expect(res.body.pagination).toBeDefined();
-            expect(res.body.pagination.total).toBe(1);
-            expect(res.body.pagination.limit).toBe(10);
-            expect(res.body.pagination.offset).toBe(0);
+            expect(res.body.data.readings).toHaveLength(1);
+            expect(res.body.data.pagination).toBeDefined();
+            expect(res.body.data.pagination.total).toBe(1);
+            expect(res.body.data.pagination.limit).toBe(10);
+            expect(res.body.data.pagination.offset).toBe(0);
         });
 
         it('should filter by partId', async () => {
@@ -233,7 +233,7 @@ describe('Sensor Readings Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toContain('Failed to get sensor readings');
+            expect(res.body.error.message).toContain('Failed to get sensor readings');
         });
     });
 
@@ -272,7 +272,7 @@ describe('Sensor Readings Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            expect(res.body.reading).toBeDefined();
+            expect(res.body.data.reading).toBeDefined();
             expect(mockSensorService.createSensorReading).toHaveBeenCalledWith(
                 'company-1',
                 'facility-1',
@@ -309,8 +309,8 @@ describe('Sensor Readings Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            expect(res.body.anomalyDetected).toBe(true);
-            expect(res.body.anomalyResult.isAnomaly).toBe(true);
+            expect(res.body.data.anomalyDetected).toBe(true);
+            expect(res.body.data.anomalyResult.isAnomaly).toBe(true);
         });
 
         it('should return 500 on service error', async () => {
@@ -353,8 +353,8 @@ describe('Sensor Readings Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            expect(res.body.readings).toHaveLength(3);
-            expect(res.body.partId).toBe('part-1');
+            expect(res.body.data.readings).toHaveLength(3);
+            expect(res.body.data.partId).toBe('part-1');
         });
 
         it('should filter history by sensorType', async () => {
@@ -405,8 +405,8 @@ describe('Sensor Readings Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            expect(res.body.stats).toEqual(stats);
-            expect(res.body.period).toBe('24h');
+            expect(res.body.data.stats).toEqual(stats);
+            expect(res.body.data.period).toBe('24h');
         });
     });
 
@@ -444,7 +444,7 @@ describe('Sensor Readings Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            expect(res.body.id).toBe('threshold-1');
+            expect(res.body.data.id).toBe('threshold-1');
         });
     });
 
@@ -494,7 +494,7 @@ describe('Sensor Readings Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toContain('Threshold not found');
+            expect(res.body.error.message).toContain('Threshold not found');
         });
     });
 
@@ -518,7 +518,7 @@ describe('Sensor Readings Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            expect(res.body.thresholds).toHaveLength(2);
+            expect(res.body.data.thresholds).toHaveLength(2);
         });
     });
 
@@ -553,8 +553,8 @@ describe('Sensor Readings Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            expect(res.body.successCount).toBe(50);
-            expect(res.body.errorCount).toBe(0);
+            expect(res.body.data.successCount).toBe(50);
+            expect(res.body.data.errorCount).toBe(0);
         });
 
         it('should handle partial import failures', async () => {
@@ -582,9 +582,9 @@ describe('Sensor Readings Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(200);
-            expect(res.body.successCount).toBe(45);
-            expect(res.body.errorCount).toBe(5);
-            expect(res.body.errors).toHaveLength(5);
+            expect(res.body.data.successCount).toBe(45);
+            expect(res.body.data.errorCount).toBe(5);
+            expect(res.body.data.errors).toHaveLength(5);
         });
     });
 });

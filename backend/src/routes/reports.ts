@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { authenticate } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
-import { prisma } from '../config/database';
+import { getTenantPrisma } from '../config/tenantPrisma';
 import { generateReport, ReportType, ReportFilters } from '../services/reporting/reportEngine';
 import { exportToCSV, exportToJSON, exportToPDF } from '../services/reporting/reportExporter';
 import logger from '../config/logger';
@@ -20,13 +20,13 @@ router.get('/', authenticate, requireRole('VIEWER'), async (req: Request, res: R
     const where = { companyId: user.companyId };
 
     const [reports, total] = await Promise.all([
-      prisma.report.findMany({
+      getTenantPrisma(user.companyId).report.findMany({
         where,
         orderBy: { generatedAt: 'desc' },
         skip,
         take,
       }),
-      prisma.report.count({ where }),
+      getTenantPrisma(user.companyId).report.count({ where }),
     ]);
 
     res.json({ success: true, data: reports, pagination: { page: Number(page) || 1, limit: take, total } });
@@ -58,7 +58,7 @@ router.post('/generate', authenticate, requireRole('MANAGER'), async (req: Reque
     const result = await generateReport(reportType, filters);
 
     // Save report metadata
-    const savedReport = await prisma.report.create({
+    const savedReport = await getTenantPrisma(user.companyId).report.create({
       data: {
         reportType,
         title: result.title,
@@ -91,7 +91,7 @@ router.post('/generate', authenticate, requireRole('MANAGER'), async (req: Reque
 router.get('/:id', authenticate, async (req: Request, res: Response) => {
   try {
     const user = req.user!;
-    const report = await prisma.report.findFirst({
+    const report = await getTenantPrisma(user.companyId).report.findFirst({
       where: { id: req.params.id, companyId: user.companyId },
     });
 
@@ -135,7 +135,7 @@ router.get('/:id/export/:format', authenticate, async (req: Request, res: Respon
       return res.status(400).json({ success: false, error: 'Supported formats: csv, json, pdf' });
     }
 
-    const report = await prisma.report.findFirst({
+    const report = await getTenantPrisma(user.companyId).report.findFirst({
       where: { id: req.params.id, companyId: user.companyId },
     });
 
@@ -183,7 +183,7 @@ router.delete('/:id', authenticate, requireRole('ADMIN'), async (req: Request, r
   try {
     const user = req.user!;
 
-    const report = await prisma.report.findFirst({
+    const report = await getTenantPrisma(user.companyId).report.findFirst({
       where: { id: req.params.id, companyId: user.companyId },
     });
 
@@ -191,7 +191,7 @@ router.delete('/:id', authenticate, requireRole('ADMIN'), async (req: Request, r
       return res.status(404).json({ success: false, error: 'Report not found' });
     }
 
-    await prisma.report.delete({ where: { id: report.id } });
+    await getTenantPrisma(user.companyId).report.delete({ where: { id: report.id } });
 
     res.json({ success: true, message: 'Report deleted' });
   } catch (error) {

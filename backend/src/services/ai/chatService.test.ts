@@ -99,6 +99,12 @@ vi.mock('../../config/aiConfig', () => ({
         MANUAL: 'MANUAL',
         MAINTENANCE: 'MAINTENANCE',
     },
+    getModelInfo: vi.fn(() => ({
+        provider: 'openai',
+        chatModel: 'gpt-4o-mini',
+        embeddingModel: 'text-embedding-3-small',
+        embeddingDimensions: 1536,
+    })),
     CHATBOT_SYSTEM_PROMPTS: {
         HELP: 'You are a helpful assistant.',
         MANUAL: 'You are a technical manual assistant.',
@@ -109,6 +115,13 @@ vi.mock('../../config/aiConfig', () => ({
 vi.mock('./aiProviderService', () => mockAIProviderService);
 
 vi.mock('./ragPipeline', () => mockRAGPipeline);
+
+// Drift fix: chatService imports `logAiCost` from costTracker which calls
+// the real prisma instance — without mocking we get Prisma binary engine
+// errors in stderr. Mock it as no-op.
+vi.mock('./costTracker', () => ({
+    logAiCost: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock('../../config/logger', () => ({
     default: mockLogger,
@@ -158,6 +171,15 @@ describe('Chat Service', () => {
         vi.clearAllMocks();
         // Reset mockTenantPrisma to return mockPrisma
         mockTenantPrisma.mockReturnValue(mockPrisma);
+        // Drift fix: afterEach's vi.resetAllMocks() wipes hoisted defaults,
+        // so we re-establish the healthy provider default here.
+        mockAIProviderService.checkProviderHealth.mockResolvedValue({
+            healthy: true,
+            provider: 'openai',
+            chatModel: 'gpt-4o-mini',
+        });
+        mockAIProviderService.getSystemPrompt.mockReturnValue('System prompt here');
+        mockAIProviderService.withRateLimit.mockImplementation((fn: () => any) => fn());
     });
 
     afterEach(() => {
@@ -227,7 +249,14 @@ describe('Chat Service', () => {
                 totalTokens: 50,
             });
 
-            mockPrisma.ragConversation.findFirst.mockResolvedValue(null);
+            // After createConversation, findFirst should resolve the new conv
+            // (drift fix — saveConversationMessages calls findFirst and throws if null)
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
             mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
             mockPrisma.ragConversation.update.mockResolvedValue({ id: 'conv-1' });
 
@@ -283,7 +312,12 @@ describe('Chat Service', () => {
             };
             mockAIProviderService.createChatModel.mockReturnValue(mockModel);
 
-            mockPrisma.ragConversation.findFirst.mockResolvedValue(null);
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
             mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
             mockPrisma.ragConversation.update.mockResolvedValue({ id: 'conv-1' });
 
@@ -331,7 +365,12 @@ describe('Chat Service', () => {
                 totalTokens: 50,
             });
 
-            mockPrisma.ragConversation.findFirst.mockResolvedValue(null);
+            mockPrisma.ragConversation.findFirst.mockResolvedValue({
+                id: 'conv-1',
+                companyId: 'company-1',
+                userId: 'user-1',
+                messages: [],
+            });
             mockPrisma.ragConversation.create.mockResolvedValue({ id: 'conv-1' });
             mockPrisma.ragConversation.update.mockResolvedValue({ id: 'conv-1' });
 
@@ -504,17 +543,15 @@ describe('Chat Service', () => {
     describe('ChatServiceError', () => {
         it('should create error with correct properties', () => {
             const error = new ChatServiceError('Test error', 'ERROR_CODE');
-
             expect(error.message).toBe('Test error');
             expect(error.code).toBe('ERROR_CODE');
             expect(error.name).toBe('ChatServiceError');
         });
 
         it('should create error with default code', () => {
-            const error = new ChatServiceError('Test error');
-
-            expect(error.message).toBe('Test error');
-            expect(error.code).toBe('SERVICE_UNAVAILABLE');
+            const err = new ChatServiceError('Test error');
+            expect(err.message).toBe('Test error');
+            expect(err.code).toBe('SERVICE_UNAVAILABLE');
         });
     });
 });

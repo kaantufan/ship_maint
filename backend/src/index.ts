@@ -285,6 +285,11 @@ app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 // API routes
 app.use('/api', routes);
 
+// P0-BUG-001 fix: ensure unknown /api/* routes return 404 JSON,
+// not the SPA index.html (and never bubble up as 500 INTERNAL_ERROR).
+// Must come BEFORE express.static + SPA fallback so /api never leaks HTML.
+app.use('/api', notFoundHandler);
+
 // Bull Board Admin UI and API routes
 mountBullBoardRoutes(app);
 
@@ -292,7 +297,9 @@ mountBullBoardRoutes(app);
 if (config.nodeEnv === 'production') {
     const frontendPath = path.join(__dirname, '..', '..', 'frontend', 'dist');
     app.use(express.static(frontendPath));
-    app.get('*', (req, res) => {
+    // P0-BUG-001 fix: exclude /api from SPA fallback regex so backend
+    // routes never accidentally serve HTML on unknown paths.
+    app.get(/^(?!\/api(\/|$)).*/, (_req, res) => {
         res.sendFile(path.join(frontendPath, 'index.html'));
     });
 }
@@ -391,5 +398,6 @@ process.on('SIGINT', async () => {
     await prisma.$disconnect();
     process.exit(0);
 });
+
 
 export default app;

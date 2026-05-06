@@ -51,6 +51,11 @@ const { mockPrisma } = vi.hoisted(() => {
     });
     mockPrisma.$connect = vi.fn().mockResolvedValue(undefined);
     mockPrisma.$disconnect = vi.fn().mockResolvedValue(undefined);
+    // Drift fix: getTenantPrisma() calls prisma.$extends — simulate it.
+    // The extension wraps every model op, but for unit tests of PlanService we
+    // just need the proxy to forward calls to the underlying mocked prisma so
+    // count/findMany etc. still hit our spies.
+    mockPrisma.$extends = (_config: any) => mockPrisma;
 })();
 
 vi.mock('../config/database', () => ({
@@ -607,7 +612,6 @@ describe('PlanService', () => {
     });
 
     // ═══════════════════════════════════════════════════════════════════════
-    // Singleton export
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('singleton export', () => {

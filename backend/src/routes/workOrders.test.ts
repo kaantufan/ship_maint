@@ -42,8 +42,18 @@ function createValidatorChain(): any {
     fn.notEmpty = () => createValidatorChain();
     fn.toInt = () => createValidatorChain();
     fn.toFloat = () => createValidatorChain();
+    fn.toBoolean = () => createValidatorChain();
+    fn.toDate = () => createValidatorChain();
+    fn.toLowerCase = () => createValidatorChain();
+    fn.toUpperCase = () => createValidatorChain();
+    fn.escape = () => createValidatorChain();
+    fn.unescape = () => createValidatorChain();
+    fn.bail = () => createValidatorChain();
+    fn.exists = () => createValidatorChain();
+    fn.if = () => createValidatorChain();
     fn.withMessage = () => createValidatorChain();
     fn.custom = () => createValidatorChain();
+    fn.customSanitizer = () => createValidatorChain();
     fn.run = vi.fn();
     return fn;
 }
@@ -1044,20 +1054,20 @@ describe('handleServiceError - BusinessRuleError mapping', () => {
         expect(res.statusCode).toBe(400);
     });
 
-    it('should map generic BusinessRuleError to 422', async () => {
-        (updateWorkOrder as any).mockRejectedValue(
-            new BusinessRuleError('Something unexpected happened'),
-        );
+        it('should map generic BusinessRuleError to 422', async () => {
+            (updateWorkOrder as any).mockRejectedValue(
+                new BusinessRuleError('Something unexpected happened'),
+            );
 
-        const req = createMockReq({
-            user: createMockUser(),
-            params: { id: 'wo-1' },
-            body: { title: 'Test', version: 0 },
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'wo-1' },
+                body: { title: 'Test', version: 0 },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(422);
         });
-        const res = createMockRes();
-
-        await handler(req, res);
-
-        expect(res.statusCode).toBe(422);
     });
-});

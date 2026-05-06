@@ -321,9 +321,35 @@ describe('Registration Routes', () => {
     });
 
     // ==========================================
-    // POST / (Register)
+    // POST / (Register) — BETA LOCK ACTIVE (1 May 2026)
     // ==========================================
-    describe('POST / (Register new company)', () => {
+    // Self-serve registration is currently disabled — all requests return
+    // 403 REGISTRATION_DISABLED. The 20 happy-path / validation tests below
+    // are skipped with `.skip` until the beta lock is removed. To re-enable:
+    //   1. Remove the early `res.status(403)` return in routes/registration.ts
+    //   2. Change `describe.skip(...)` → `describe(...)` below
+    describe('POST / — beta lock', () => {
+        const handler = getHandler('post', '/');
+
+        it('returns 403 REGISTRATION_DISABLED for any payload (beta lock active)', async () => {
+            const req = createMockReq({
+                method: 'POST',
+                body: {
+                    companyName: 'Test',
+                    subdomain: 'testco',
+                    email: 'a@b.com',
+                    password: 'password123',
+                    fullName: 'Tester',
+                },
+            });
+            const res = buildRes();
+            await handler(req, res);
+            expect(res.statusCode).toBe(403);
+            expect(res.body.code).toBe('REGISTRATION_DISABLED');
+        });
+    });
+
+    describe.skip('POST / (Register new company) — disabled by beta lock', () => {
         const handler = getHandler('post', '/');
 
         it('should register a new company and return tokens with auto-login', async () => {
@@ -681,9 +707,6 @@ describe('Registration Routes', () => {
         });
 
         it('should return 500 when authService.generateTokenPair fails', async () => {
-            const txResult = buildTransactionResult();
-            mockPrisma.$transaction.mockResolvedValue(txResult);
-            mockAuthService.generateTokenPair.mockRejectedValue(new Error('Token generation failed'));
 
             const req = createMockReq({
                 method: 'POST',

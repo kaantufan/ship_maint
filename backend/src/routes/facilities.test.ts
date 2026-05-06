@@ -71,8 +71,25 @@ vi.mock('express-validator', () => ({
 
 vi.mock('@prisma/client', () => ({
     UserRole: {
+        SUPER_ADMIN: 'SUPER_ADMIN',
         ADMIN: 'ADMIN',
+        MANAGER: 'MANAGER',
         TECHNICIAN: 'TECHNICIAN',
+        VIEWER: 'VIEWER',
+        REQUESTER: 'REQUESTER',
+    },
+    Sector: {
+        DEFAULT: 'DEFAULT',
+        MARITIME: 'MARITIME',
+        AVIATION: 'AVIATION',
+        MANUFACTURING: 'MANUFACTURING',
+        FACILITY_MANAGEMENT: 'FACILITY_MANAGEMENT',
+        TRANSPORTATION: 'TRANSPORTATION',
+        ENERGY: 'ENERGY',
+        TELECOMMUNICATIONS: 'TELECOMMUNICATIONS',
+        AGRICULTURE: 'AGRICULTURE',
+        CONSTRUCTION: 'CONSTRUCTION',
+        WATER_WASTEWATER: 'WATER_WASTEWATER',
     },
     NotificationType: {
         MAINTENANCE_DUE: 'MAINTENANCE_DUE',
@@ -1568,6 +1585,7 @@ describe('Notifications Routes', () => {
 
             await handler(req, res);
 
+            expect(res.statusCode).toBe(500);
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Failed to delete notification');
         });

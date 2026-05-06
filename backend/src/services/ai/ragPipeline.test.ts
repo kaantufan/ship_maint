@@ -292,7 +292,7 @@ describe('RAG Pipeline Service', () => {
 
             // Verify facility filter was included in query
             expect(mockPrisma.$queryRawUnsafe).toHaveBeenCalledWith(
-                expect.stringContaining('facility_id'),
+                expect.stringContaining('\"facilityId\"'),
                 expect.anything(),
                 expect.anything(),
                 expect.anything(),
@@ -309,7 +309,7 @@ describe('RAG Pipeline Service', () => {
             });
 
             expect(mockPrisma.$queryRawUnsafe).toHaveBeenCalledWith(
-                expect.stringContaining('document_id'),
+                expect.stringContaining('\"documentId\"'),
                 expect.anything(),
                 expect.anything(),
                 expect.anything(),
@@ -465,7 +465,7 @@ describe('RAG Pipeline Service', () => {
             await getDocumentEmbeddingStats('company-1', 'facility-1');
 
             expect(mockPrisma.$queryRawUnsafe).toHaveBeenCalledWith(
-                expect.stringContaining('facility_id'),
+                expect.stringContaining('\"facilityId\"'),
                 'company-1',
                 'facility-1'
             );
