@@ -56,7 +56,7 @@ services:
       NODE_ENV: production
       PORT: 3001
       # POSTGRES_PASSWORD_URL must be URL-encoded form of POSTGRES_PASSWORD (=→%3D, /→%2F, +→%2B)
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD_URL:-${POSTGRES_PASSWORD}}@db:5432/${POSTGRES_DB:-neryth}?schema=public
+      DATABASE_URL: postgresql://${APP_DB_USER:-neryth_app}:${APP_DB_PASSWORD_URL:-${APP_DB_PASSWORD}}@db:5432/${POSTGRES_DB:-neryth}?schema=public
       # DIRECT_URL bypasses any connection pooler (only used for migrations); same as DATABASE_URL when no pooler
       DIRECT_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD_URL:-${POSTGRES_PASSWORD}}@db:5432/${POSTGRES_DB:-neryth}?schema=public
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
@@ -133,7 +133,7 @@ services:
     environment:
       NODE_ENV: production
       # POSTGRES_PASSWORD_URL must be URL-encoded form of POSTGRES_PASSWORD (=→%3D, /→%2F, +→%2B)
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD_URL:-${POSTGRES_PASSWORD}}@db:5432/${POSTGRES_DB:-neryth}?schema=public
+      DATABASE_URL: postgresql://${APP_DB_USER:-neryth_app}:${APP_DB_PASSWORD_URL:-${APP_DB_PASSWORD}}@db:5432/${POSTGRES_DB:-neryth}?schema=public
       # DIRECT_URL bypasses any connection pooler (only used for migrations); same as DATABASE_URL when no pooler
       DIRECT_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD_URL:-${POSTGRES_PASSWORD}}@db:5432/${POSTGRES_DB:-neryth}?schema=public
       REDIS_HOST: redis
