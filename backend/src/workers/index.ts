@@ -235,3 +235,14 @@ export {
 
 // Re-export queue names for convenience
 export { QUEUE_NAMES } from '../queues';
+
+// Bootstrap when run directly as 
+// (compose worker service uses this entry; previously script defined functions
+// then exited because nothing called initializeWorkers — restart loop)
+if (require.main === module) {
+    initializeWorkers().catch(err => {
+        // eslint-disable-next-line no-console
+        console.error('Worker bootstrap failed', err);
+        process.exit(1);
+    });
+}
