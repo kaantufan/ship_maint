@@ -109,12 +109,6 @@ function getDefaultRanksForSector(sector: Sector) {
         { name: 'A&P Mechanic', level: 2, canApprove: false, department: Department.TECHNICAL, permissions: basePerms },
         { name: 'Apprentice', level: 3, canApprove: false, department: Department.TECHNICAL, permissions: ['MAINTENANCE_VIEW', 'WORK_ORDER_VIEW'] },
       ];
-    case Sector.HEALTHCARE:
-      return [
-        { name: 'Biomedical Manager', level: 1, canApprove: true, department: Department.TECHNICAL, permissions: managerPerms, canManagePersonnel: true, maxManageableLevel: 3, canAssignPermissions: true, canCreateRanks: false },
-        { name: 'Biomedical Engineer', level: 2, canApprove: false, department: Department.TECHNICAL, permissions: basePerms },
-        { name: 'Biomedical Technician', level: 3, canApprove: false, department: Department.TECHNICAL, permissions: basePerms },
-      ];
     default:
       return [
         { name: 'Maintenance Manager', level: 1, canApprove: true, department: Department.TECHNICAL, permissions: managerPerms, canManagePersonnel: true, maxManageableLevel: 3, canAssignPermissions: true, canCreateRanks: false },
