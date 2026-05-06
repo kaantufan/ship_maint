@@ -21,16 +21,12 @@ type SectorCode =
   | 'DEFAULT'
   | 'MARITIME'
   | 'AVIATION'
-  | 'HEALTHCARE'
   | 'MANUFACTURING'
   | 'FACILITY_MANAGEMENT'
   | 'TRANSPORTATION'
   | 'ENERGY'
   | 'TELECOMMUNICATIONS'
   | 'AGRICULTURE'
-  | 'HOSPITALITY'
-  | 'EDUCATION'
-  | 'RETAIL'
   | 'CONSTRUCTION'
   | 'WATER_WASTEWATER';
 
@@ -128,25 +124,6 @@ const SECTOR_PRESETS: Record<SectorCode, SectorPreset> = {
       maintenance: 'Maintenance',
     },
     defaultFacilityTypes: ['Narrow-Body', 'Wide-Body', 'Regional', 'Helicopter', 'Cargo'],
-  },
-  HEALTHCARE: {
-    code: 'HEALTHCARE',
-    name: 'Healthcare',
-    features: [...UNIVERSAL_FEATURES, 'COMPLIANCE'],
-    terminology: {
-      facility: 'Facility',
-      facilities: 'Facilities',
-      system: 'Department',
-      systems: 'Departments',
-      part: 'Equipment',
-      parts: 'Equipment',
-      workOrder: 'Service Request',
-      workOrders: 'Service Requests',
-      technician: 'Biomedical Engineer',
-      technicians: 'Biomedical Engineers',
-      maintenance: 'Service',
-    },
-    defaultFacilityTypes: ['Hospital', 'Clinic', 'Laboratory', 'Pharmacy'],
   },
   MANUFACTURING: {
     code: 'MANUFACTURING',
@@ -261,63 +238,6 @@ const SECTOR_PRESETS: Record<SectorCode, SectorPreset> = {
       maintenance: 'Service',
     },
     defaultFacilityTypes: ['Crop Farm', 'Livestock Farm', 'Greenhouse', 'Processing Facility'],
-  },
-  HOSPITALITY: {
-    code: 'HOSPITALITY',
-    name: 'Hospitality',
-    features: [...UNIVERSAL_FEATURES],
-    terminology: {
-      facility: 'Property',
-      facilities: 'Properties',
-      system: 'Department',
-      systems: 'Departments',
-      part: 'Asset',
-      parts: 'Assets',
-      workOrder: 'Request',
-      workOrders: 'Requests',
-      technician: 'Engineer',
-      technicians: 'Engineering Team',
-      maintenance: 'Maintenance',
-    },
-    defaultFacilityTypes: ['Hotel', 'Resort', 'Restaurant', 'Convention Center'],
-  },
-  EDUCATION: {
-    code: 'EDUCATION',
-    name: 'Education',
-    features: [...UNIVERSAL_FEATURES],
-    terminology: {
-      facility: 'Campus',
-      facilities: 'Campuses',
-      system: 'Building',
-      systems: 'Buildings',
-      part: 'Asset',
-      parts: 'Assets',
-      workOrder: 'Work Request',
-      workOrders: 'Work Requests',
-      technician: 'Facilities Staff',
-      technicians: 'Facilities Team',
-      maintenance: 'Maintenance',
-    },
-    defaultFacilityTypes: ['School', 'University', 'Library', 'Stadium'],
-  },
-  RETAIL: {
-    code: 'RETAIL',
-    name: 'Retail',
-    features: [...UNIVERSAL_FEATURES],
-    terminology: {
-      facility: 'Store',
-      facilities: 'Stores',
-      system: 'Area',
-      systems: 'Areas',
-      part: 'Fixture',
-      parts: 'Fixtures',
-      workOrder: 'Service Request',
-      workOrders: 'Service Requests',
-      technician: 'Technician',
-      technicians: 'Technicians',
-      maintenance: 'Maintenance',
-    },
-    defaultFacilityTypes: ['Store', 'Warehouse', 'Distribution Center', 'Mall Unit'],
   },
   CONSTRUCTION: {
     code: 'CONSTRUCTION',
