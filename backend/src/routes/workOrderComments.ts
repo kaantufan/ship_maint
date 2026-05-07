@@ -146,21 +146,8 @@ router.put(
                 success: true,
                 data: comment
             });
-        } catch (error: any) {
-            if (error.message === 'Comment not found') {
-                res.status(404).json({
-                    success: false,
-                    error: { code: 'NOT_FOUND', message: 'Comment not found' }
-                });
-                return;
-            }
-            if (error.message === 'Not authorized to edit this comment') {
-                res.status(403).json({
-                    success: false,
-                    error: { code: 'FORBIDDEN', message: 'Not authorized to edit this comment' }
-                });
-                return;
-            }
+        } catch (error) {
+            // Service throws NotFoundError / ForbiddenError — global errorHandler maps them.
             next(error);
         }
     }
@@ -185,21 +172,8 @@ router.delete(
                 success: true,
                 message: 'Comment deleted successfully'
             });
-        } catch (error: any) {
-            if (error.message === 'Comment not found') {
-                res.status(404).json({
-                    success: false,
-                    error: { code: 'NOT_FOUND', message: 'Comment not found' }
-                });
-                return;
-            }
-            if (error.message === 'Not authorized to delete this comment') {
-                res.status(403).json({
-                    success: false,
-                    error: { code: 'FORBIDDEN', message: 'Not authorized to delete this comment' }
-                });
-                return;
-            }
+        } catch (error) {
+            // Service throws NotFoundError / ForbiddenError — global errorHandler maps them.
             next(error);
         }
     }

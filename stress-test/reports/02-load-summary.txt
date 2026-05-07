@@ -1,0 +1,20 @@
+=== LOAD TEST RESULT (6 May 2026 19:41 UTC) ===
+Config: 30 VU, 30s (kısaltılmış — tam set 50 VU x 5dk)
+Throughput: 27.26 req/s
+Total Reqs: 857
+Failed (status 4xx/5xx): 67.32%   <-- ⚠️ rate-limiter
+Checks pass: 77.55% (1994/2571)
+http_req_duration:
+  avg=129ms  med=127ms  p90=135ms  p95=141ms  max=325ms
+  Latency CDN+app içinde STABİL — backend yavaşlamadı.
+
+🔴 ÖNEMLİ BULGU: 28 req/s sonrası 429 Too Many Requests devreye giriyor.
+Sebep: Tek IP'den (sandbox) gelen tüm istekler aynı rate-limit bucket'a düşüyor.
+Backend express-rate-limit middleware veya Cloudflare WAF.
+
+Yorum: Bu PROD GÜVENLİĞİ AÇISINDAN OLUMLU — abuse koruması çalışıyor.
+Gerçek prod'da 50 kullanıcı 50 farklı IP'den gelir, bucket'lar ayrışır.
+Ancak BU TEST METODOLOJİSİ tek IP üzerinden capacity ölçemez.
+
+Sonraki adım: VU=3-5 ile kalıp gerçek per-user limit'i ölçeceğiz.
+=================================================

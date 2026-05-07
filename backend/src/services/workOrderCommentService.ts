@@ -4,6 +4,7 @@
 
 import { getTenantPrisma } from '../config/tenantPrisma';
 import logger from '../config/logger';
+import { NotFoundError, ForbiddenError } from '../utils/errors';
 
 export interface CreateCommentInput {
     companyId: string;
@@ -40,7 +41,7 @@ export const createComment = async (input: CreateCommentInput): Promise<CommentW
     });
 
     if (!workOrder) {
-        throw new Error('Work order not found');
+        throw new NotFoundError('Work order not found');
     }
 
     const comment = await db.workOrderComment.create({
@@ -73,7 +74,7 @@ export const getCommentsByWorkOrder = async (
 
     const workOrder = await db.workOrder.findFirst({ where: { id: workOrderId } });
     if (!workOrder) {
-        throw new Error('Work order not found');
+        throw new NotFoundError('Work order not found');
     }
 
     const total = await db.workOrderComment.count({ where: { workOrderId } });
@@ -126,11 +127,11 @@ export const deleteComment = async (
     });
 
     if (!comment) {
-        throw new Error('Comment not found');
+        throw new NotFoundError('Comment not found');
     }
 
     if (comment.userId !== userId && !isAdmin) {
-        throw new Error('Not authorized to delete this comment');
+        throw new ForbiddenError('Not authorized to delete this comment');
     }
 
     await db.workOrderComment.delete({ where: { id: commentId } });
@@ -155,11 +156,11 @@ export const updateComment = async (
     });
 
     if (!existingComment) {
-        throw new Error('Comment not found');
+        throw new NotFoundError('Comment not found');
     }
 
     if (existingComment.userId !== userId && !isAdmin) {
-        throw new Error('Not authorized to edit this comment');
+        throw new ForbiddenError('Not authorized to edit this comment');
     }
 
     const attachmentsData = attachments !== undefined

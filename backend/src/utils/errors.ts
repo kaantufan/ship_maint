@@ -44,6 +44,67 @@ export const ErrorCode = {
 
 export type ErrorCodeType = (typeof ErrorCode)[keyof typeof ErrorCode];
 
+// ── HttpError class hierarchy ─────────────────────────────────────────
+// Service/business code throws these; the global errorHandler maps them
+// to the right status code WITHOUT logging to Sentry. Use plain `Error`
+// only for genuinely unexpected failures (those still go to Sentry as 500).
+
+export class HttpError extends Error {
+    public readonly statusCode: number;
+    public readonly code: ErrorCodeType | string;
+    public readonly details?: unknown;
+
+    constructor(
+        statusCode: number,
+        code: ErrorCodeType | string,
+        message: string,
+        details?: unknown
+    ) {
+        super(message);
+        this.name = 'HttpError';
+        this.statusCode = statusCode;
+        this.code = code;
+        this.details = details;
+        // Preserve prototype chain for `instanceof` checks across ts-node / esbuild
+        Object.setPrototypeOf(this, new.target.prototype);
+    }
+}
+
+export class BadRequestError extends HttpError {
+    constructor(message = 'Bad request', code: ErrorCodeType | string = ErrorCode.VALIDATION_ERROR, details?: unknown) {
+        super(400, code, message, details);
+        this.name = 'BadRequestError';
+    }
+}
+
+export class UnauthorizedError extends HttpError {
+    constructor(message = 'Unauthorized', code: ErrorCodeType | string = ErrorCode.UNAUTHORIZED) {
+        super(401, code, message);
+        this.name = 'UnauthorizedError';
+    }
+}
+
+export class ForbiddenError extends HttpError {
+    constructor(message = 'Forbidden', code: ErrorCodeType | string = ErrorCode.FORBIDDEN) {
+        super(403, code, message);
+        this.name = 'ForbiddenError';
+    }
+}
+
+export class NotFoundError extends HttpError {
+    constructor(message = 'Not found', code: ErrorCodeType | string = ErrorCode.NOT_FOUND) {
+        super(404, code, message);
+        this.name = 'NotFoundError';
+    }
+}
+
+export class ConflictError extends HttpError {
+    constructor(message = 'Conflict', code: ErrorCodeType | string = ErrorCode.CONFLICT) {
+        super(409, code, message);
+        this.name = 'ConflictError';
+    }
+}
+
 // ── Response builder ──────────────────────────────────────────────────
 
 export interface ApiError {

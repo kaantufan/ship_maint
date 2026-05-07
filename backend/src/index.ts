@@ -175,10 +175,15 @@ const corsOptions: cors.CorsOptions = {
 };
 app.use(cors(corsOptions));
 
-// CORS rejection error handler — return clean 403 instead of unhandled 500
-// (cors middleware throws Error('Origin not allowed by CORS') on reject)
+// CORS rejection error handler — return clean 403 instead of unhandled 500.
+// Catches BOTH variants thrown by the corsOptions origin callback above:
+//   - Error('Origin not allowed by CORS')  → unknown origin
+//   - Error('Origin not allowed')          → null/sandboxed-iframe origin
 app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
-    if (err && err.message && err.message.includes('not allowed by CORS')) {
+    if (err && typeof err.message === 'string' && (
+        err.message.includes('not allowed by CORS') ||
+        err.message.startsWith('Origin not allowed')
+    )) {
         return res.status(403).json({
             success: false,
             error: { code: 'CORS_REJECTED', message: 'Origin not allowed' }

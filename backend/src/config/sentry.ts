@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/node';
 import { config } from './index';
 import logger from './logger';
+import { HttpError } from '../utils/errors';
 
 let initialized = false;
 
@@ -23,21 +24,59 @@ export function initSentry(): void {
         tracesSampleRate: config.nodeEnv === 'production' ? 0.2 : 1.0,
         // Don't send PII unless user consents
         sendDefaultPii: false,
-        // Filter out health check noise
-        beforeSend(event) {
-            // Strip sensitive headers
+        // Filter out non-actionable noise
+        beforeSend(event, hint) {
+            // ── Drop client-caused 4xx situations entirely ──
+            // Our `errorHandler.ts` already maps these to proper status codes
+            // and Sentry shouldn't see them. We add a defensive filter here in
+            // case @sentry/node's auto-instrumentation captures them earlier
+            // in the express middleware chain (before errorHandler runs).
+            const original = hint?.originalException as any;
+
+            // 1. HttpError instances (NotFoundError, ForbiddenError, ...)
+            if (original instanceof HttpError) {
+                if (original.statusCode < 500) return null;
+            }
+
+            // 2. Body parser SyntaxError on JSON
+            if (original instanceof SyntaxError) {
+                if (
+                    original.message.includes('JSON') ||
+                    original.message.includes('Unexpected token') ||
+                    (original as any).type === 'entity.parse.failed'
+                ) {
+                    return null;
+                }
+            }
+
+            // 3. Filesystem ENOENT — bot scans
+            if (original && (original.code === 'ENOENT' || /ENOENT/.test(original.message || ''))) {
+                return null;
+            }
+
+            // 4. Strip sensitive headers (defense-in-depth — sendDefaultPii is already false)
             if (event.request?.headers) {
                 delete event.request.headers['authorization'];
                 delete event.request.headers['cookie'];
             }
             return event;
         },
-        // Ignore common non-actionable errors
+        // Defensive string-match list for issues that bypass beforeSend
+        // (e.g. CORS errors thrown synchronously inside cors middleware
+        //  before the request gets a tagged HttpError type).
         ignoreErrors: [
             'ECONNRESET',
             'ECONNABORTED',
             'EPIPE',
             'Request aborted',
+            'Origin not allowed',          // CORS — null origin
+            'Origin not allowed by CORS',  // CORS — disallowed origin
+            'Work order not found',        // legacy plain-Error throws (pre-fix paths)
+            'Comment not found',
+            'ENOENT: no such file or directory',
+            'Expected property name',      // body parser JSON SyntaxError
+            'Unexpected token',
+            'entity.parse.failed',
         ],
     });
 

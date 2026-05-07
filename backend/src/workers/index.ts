@@ -236,13 +236,36 @@ export {
 // Re-export queue names for convenience
 export { QUEUE_NAMES } from '../queues';
 
-// Bootstrap when run directly as 
-// (compose worker service uses this entry; previously script defined functions
-// then exited because nothing called initializeWorkers — restart loop)
+// ───────────────────────────────────────────────────────────────────────────
+// Self-bootstrap when this file is the main entry point (worker container).
+//
+// docker-compose.prod.yml runs the worker service with `node dist/workers/index.js`.
+// Without this block the file only EXPORTS helpers and never actually starts a
+// BullMQ Worker, so the process completes its top-level imports and exits with
+// code 0 — Docker then restart-loops the container indefinitely (we observed
+// 17 restarts before catching this). The Express API container has its own
+// `initializeWorkers()` call from index.ts, so this block is dead code there.
+// ───────────────────────────────────────────────────────────────────────────
 if (require.main === module) {
-    initializeWorkers().catch(err => {
-        // eslint-disable-next-line no-console
-        console.error('Worker bootstrap failed', err);
-        process.exit(1);
-    });
+    (async () => {
+        try {
+            const queuesMod = await import('../queues');
+            queuesMod.initializeRedisConnection();
+            queuesMod.initializeQueues();
+
+            await initializeWorkers();
+            logger.info('🔧 Worker container bootstrapped — listening on BullMQ queues');
+
+            // Keep-alive heartbeat (every 5min) so even if BullMQ internals
+            // ever release the event-loop ref the process won't quietly exit.
+            setInterval(() => {
+                logger.debug('Worker heartbeat', { initialized: areWorkersInitialized() });
+            }, 5 * 60 * 1000);
+        } catch (err) {
+            logger.error('💥 Worker bootstrap failed', { error: err });
+            // Exit non-zero so Docker / orchestrator surfaces the failure
+            // (otherwise restart policy would silently mask it).
+            process.exit(1);
+        }
+    })();
 }
