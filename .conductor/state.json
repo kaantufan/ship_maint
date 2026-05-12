@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "schedule": {
+    "started_at": "2026-05-12T22:30:00+03:00",
+    "last_run_at": "2026-05-12T22:30:00+03:00",
+    "next_run_at": "2026-05-13T00:30:00+03:00",
+    "paused": false,
+    "pause_reason": null,
+    "total_runs": 1,
+    "failed_runs": 0
+  },
+  "tracks": {
+    "test_optimizer": {
+      "cadence_h": 6,
+      "last_run": null,
+      "last_delta_summary": "Bootstrap'ta çalıştırılmadı, sıraya alındı",
+      "last_git_head": null,
+      "status": "idle",
+      "next_eligible_at": "2026-05-13T00:30:00+03:00",
+      "consecutive_failures": 0,
+      "report_path": "reports/conductor/test/"
+    },
+    "sec_auditor_cia": {
+      "cadence_h": 8,
+      "last_run": null,
+      "last_delta_summary": "Bootstrap'ta çalıştırılmadı, sıraya alındı",
+      "last_git_head": null,
+      "status": "idle",
+      "next_eligible_at": "2026-05-13T00:30:00+03:00",
+      "consecutive_failures": 0,
+      "report_path": "reports/conductor/sec/"
+    },
+    "ux_council": {
+      "cadence_h": 12,
+      "last_run": null,
+      "last_delta_summary": "Bootstrap'ta çalıştırılmadı, sıraya alındı",
+      "last_git_head": null,
+      "status": "idle",
+      "next_eligible_at": "2026-05-13T02:30:00+03:00",
+      "consecutive_failures": 0,
+      "report_path": "reports/conductor/ux/",
+      "topic_queue": ["pano-dashboard-iterasyonu", "sidebar-information-architecture", "mobile-saha-teknisyeni-flow"]
+    },
+    "file_tree_curator": {
+      "one_shot": true,
+      "completed": true,
+      "completed_at": "2026-05-12T22:30:00+03:00",
+      "status": "idle",
+      "report_path": "reports/conductor/filetree/REPORT.md",
+      "apply_script": "reports/conductor/filetree/apply.sh"
+    },
+    "db_architect": {
+      "cadence_h": 12,
+      "last_run": "2026-05-12T22:30:00+03:00",
+      "last_delta_summary": "Bootstrap: 50+ model, pgvector aktif, 5 eksik composite index, 3 büyüyen tablo (running_hours, error_tracking, audit), pgvector tenant izolasyon riski tespit edildi",
+      "last_git_head": null,
+      "status": "idle",
+      "next_eligible_at": "2026-05-13T10:30:00+03:00",
+      "consecutive_failures": 0,
+      "report_path": "reports/conductor/db/2026-05-12_22-30.md"
+    },
+    "feature_scout": {
+      "cadence_h": 12,
+      "last_run": null,
+      "last_delta_summary": "Bootstrap'ta çalıştırılmadı, Vardiya Takibi seed sonraki run'da",
+      "last_git_head": null,
+      "status": "idle",
+      "next_eligible_at": "2026-05-13T02:30:00+03:00",
+      "consecutive_failures": 0,
+      "report_path": "reports/conductor/feature/",
+      "seed_features": ["shift-tracking-vardiya-takibi"],
+      "icebox": [],
+      "promoted": []
+    }
+  },
+  "decisions_pending": [
+    {
+      "id": "file-tree-apply",
+      "track": "file_tree_curator",
+      "severity": "P2",
+      "created_at": "2026-05-12T22:30:00+03:00",
+      "question": "Önerilen 12-dosya reorganization'ı uygulayalım mı?",
+      "memory_file": "decision_pending_file_tree_apply.md",
+      "report_link": "reports/conductor/filetree/REPORT.md"
+    },
+    {
+      "id": "db-roadmap-90day-approval",
+      "track": "db_architect",
+      "severity": "P1",
+      "created_at": "2026-05-12T22:30:00+03:00",
+      "question": "DB Now (0-30 gün) 3 quick win'i (5 index + 2 retention cron) implement edelim mi?",
+      "memory_file": "decision_pending_db_roadmap_90day.md",
+      "report_link": "reports/conductor/db/2026-05-12_22-30.md"
+    }
+  ],
+  "decisions_resolved": [],
+  "anti_pause_overrides": {
+    "max_pending_decisions": 3,
+    "max_consecutive_failures": 3
+  },
+  "run_log": [
+    {
+      "run": 1,
+      "started_at": "2026-05-12T22:30:00+03:00",
+      "ended_at": "2026-05-12T22:35:00+03:00",
+      "mode": "bootstrap",
+      "tracks_executed": ["file_tree_curator", "db_architect"],
+      "tracks_skipped": [],
+      "decisions_added": 2,
+      "status": "success"
+    }
+  ]
+}
