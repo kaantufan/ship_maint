@@ -2076,6 +2076,15 @@ body{ padding-top: 0; }
 
 /* Dashboard scenario stage ilk sahne fallback */
 .scene-block[data-s="0"]{ opacity: 1 !important; }
+
+/* Matrix grid: sol kolonda /01..08 numaralarini gizle, grid'i sade tek-kolon yap */
+.matrix-list .row{ grid-template-columns: 1fr; gap: 4px; }
+.matrix-list .row .n{ display: none; }
+
+/* Matrix grid: kolonlar daha dengeli (basliklar tasmasin) */
+.matrix-grid{ grid-template-columns: 1fr 1fr; gap: 64px; align-items: start; }
+.matrix-grid h2{ max-width: 14ch; }
+@media (max-width: 900px){ .matrix-grid{ grid-template-columns: 1fr; } }
 </style></head>
 <body><header class="nav-bar">
 <a class="nav-brand mono" href="#">N · NERYTH</a>
