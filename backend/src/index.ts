@@ -306,12 +306,23 @@ const refreshLimiter = rateLimit({
 });
 
 // Rate limiters (per-tenant scoped)
+// ⚠ P1 fix (12 May 2026, found via verification probe):
+//   routes/index.ts mounts the same auth router at BOTH /api/v1/auth/* (canonical)
+//   AND /api/auth/* (backward-compat). The rate limiters below were only attached
+//   to the legacy paths, so the canonical v1 paths bypassed brute-force protection.
+//   We now mount each limiter on both prefixes. When the legacy `/` mount in
+//   routes/index.ts:196 is removed, the corresponding entries below can also drop.
 app.use('/api', generalLimiter);
 app.use('/api/auth/login', authLimiter);
+app.use('/api/v1/auth/login', authLimiter);
 app.use('/api/auth/admin/login', authLimiter);
+app.use('/api/v1/auth/admin/login', authLimiter);
 app.use('/api/auth/forgot-password', sensitiveAuthLimiter);
+app.use('/api/v1/auth/forgot-password', sensitiveAuthLimiter);
 app.use('/api/auth/reset-password', sensitiveAuthLimiter);
+app.use('/api/v1/auth/reset-password', sensitiveAuthLimiter);
 app.use('/api/auth/refresh', refreshLimiter);
+app.use('/api/v1/auth/refresh', refreshLimiter);
 
 // CSRF token endpoint — frontend pings this to get/refresh the cookie.
 // csrfTokenSetter middleware (above) already sets the cookie on every request,

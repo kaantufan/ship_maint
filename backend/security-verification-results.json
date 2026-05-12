@@ -1,0 +1,547 @@
+{
+  "timestamp": "2026-05-12T16:47:20.898Z",
+  "target": "https://app.neryth.com",
+  "summary": {
+    "totalPass": 33,
+    "totalFail": 26,
+    "failsBySev": {
+      "P0": 23,
+      "P1": 1,
+      "P2": 0,
+      "P3": 2
+    }
+  },
+  "results": [
+    {
+      "id": "H-01",
+      "category": "Security Headers",
+      "name": "strict-transport-security",
+      "expected": "max-age≥1y + includeSubDomains",
+      "actual": "max-age=63072000; includeSubDomains; preload",
+      "pass": true,
+      "severity": "P1"
+    },
+    {
+      "id": "H-02",
+      "category": "Security Headers",
+      "name": "x-frame-options",
+      "expected": "DENY",
+      "actual": "DENY",
+      "pass": true,
+      "severity": "P2"
+    },
+    {
+      "id": "H-03",
+      "category": "Security Headers",
+      "name": "x-content-type-options",
+      "expected": "nosniff",
+      "actual": "nosniff",
+      "pass": true,
+      "severity": "P2"
+    },
+    {
+      "id": "H-04",
+      "category": "Security Headers",
+      "name": "content-security-policy",
+      "expected": "present with script-src",
+      "actual": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https: wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests",
+      "pass": true,
+      "severity": "P1"
+    },
+    {
+      "id": "H-05",
+      "category": "Security Headers",
+      "name": "referrer-policy",
+      "expected": "set",
+      "actual": "strict-origin-when-cross-origin",
+      "pass": true,
+      "severity": "P3"
+    },
+    {
+      "id": "H-06",
+      "category": "Security Headers",
+      "name": "permissions-policy",
+      "expected": "camera=() (locked-down)",
+      "actual": "camera=(), microphone=(), geolocation=()",
+      "pass": true,
+      "severity": "P3"
+    },
+    {
+      "id": "H-07",
+      "category": "Security Headers",
+      "name": "x-powered-by",
+      "expected": "absent (no fingerprint)",
+      "actual": "(absent)",
+      "pass": true,
+      "severity": "P3"
+    },
+    {
+      "id": "H-09",
+      "category": "Security Headers",
+      "name": "CSP scriptSrc nonce",
+      "expected": "'nonce-XXX' in script-src",
+      "actual": "missing",
+      "pass": false,
+      "severity": "P3"
+    },
+    {
+      "id": "H-10",
+      "category": "Security Headers",
+      "name": "CSP nonce rotates per request",
+      "expected": "two different nonces",
+      "actual": "no nonce found",
+      "pass": false,
+      "severity": "P3"
+    },
+    {
+      "id": "C-01",
+      "category": "Cookie Flags",
+      "name": "csrf-token has Secure flag (in prod)",
+      "expected": "Secure",
+      "actual": "Secure",
+      "pass": true,
+      "severity": "P2"
+    },
+    {
+      "id": "C-02",
+      "category": "Cookie Flags",
+      "name": "csrf-token has SameSite=Strict",
+      "expected": "SameSite=Strict",
+      "actual": "Strict",
+      "pass": true,
+      "severity": "P3"
+    },
+    {
+      "id": "A-01",
+      "category": "Auth Enforcement (unauthenticated)",
+      "name": "GET /api/v1/users → 401",
+      "expected": "401",
+      "actual": "404",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "A-02",
+      "category": "Auth Enforcement (unauthenticated)",
+      "name": "GET /api/v1/facilities → 401",
+      "expected": "401",
+      "actual": "401",
+      "pass": true,
+      "severity": "P0"
+    },
+    {
+      "id": "A-03",
+      "category": "Auth Enforcement (unauthenticated)",
+      "name": "GET /api/v1/work-orders → 401",
+      "expected": "401",
+      "actual": "401",
+      "pass": true,
+      "severity": "P0"
+    },
+    {
+      "id": "A-04",
+      "category": "Auth Enforcement (unauthenticated)",
+      "name": "GET /api/v1/inventory → 401",
+      "expected": "401",
+      "actual": "401",
+      "pass": true,
+      "severity": "P0"
+    },
+    {
+      "id": "A-05",
+      "category": "Auth Enforcement (unauthenticated)",
+      "name": "GET /api/v1/maintenance → 401",
+      "expected": "401",
+      "actual": "401",
+      "pass": true,
+      "severity": "P0"
+    },
+    {
+      "id": "A-06",
+      "category": "Auth Enforcement (unauthenticated)",
+      "name": "GET /api/v1/personnel → 401",
+      "expected": "401",
+      "actual": "401",
+      "pass": true,
+      "severity": "P0"
+    },
+    {
+      "id": "A-07",
+      "category": "Auth Enforcement (unauthenticated)",
+      "name": "GET /api/v1/parts → 401",
+      "expected": "401",
+      "actual": "401",
+      "pass": true,
+      "severity": "P0"
+    },
+    {
+      "id": "A-08",
+      "category": "Auth Enforcement (unauthenticated)",
+      "name": "GET /api/v1/sla → 401",
+      "expected": "401",
+      "actual": "401",
+      "pass": true,
+      "severity": "P0"
+    },
+    {
+      "id": "A-09",
+      "category": "Auth Enforcement (unauthenticated)",
+      "name": "GET /api/v1/predictions → 401",
+      "expected": "401",
+      "actual": "404",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "A-10",
+      "category": "Auth Enforcement (unauthenticated)",
+      "name": "GET /api/v1/dashboard → 401",
+      "expected": "401",
+      "actual": "404",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "AD-01",
+      "category": "Admin Enforcement",
+      "name": "GET /api/v1/admin/users → 401/404",
+      "expected": "401 or 404",
+      "actual": "401",
+      "pass": true,
+      "severity": "P0"
+    },
+    {
+      "id": "AD-02",
+      "category": "Admin Enforcement",
+      "name": "GET /api/v1/admin/companies → 401/404",
+      "expected": "401 or 404",
+      "actual": "401",
+      "pass": true,
+      "severity": "P0"
+    },
+    {
+      "id": "AD-03",
+      "category": "Admin Enforcement",
+      "name": "GET /api/v1/admin/analytics → 401/404",
+      "expected": "401 or 404",
+      "actual": "401",
+      "pass": true,
+      "severity": "P0"
+    },
+    {
+      "id": "AD-04",
+      "category": "Admin Enforcement",
+      "name": "GET /api/v1/god-dashboard → 401/404",
+      "expected": "401 or 404",
+      "actual": "404",
+      "pass": true,
+      "severity": "P0"
+    },
+    {
+      "id": "F-01",
+      "category": "Sensitive File Expose",
+      "name": "GET /.env → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-02",
+      "category": "Sensitive File Expose",
+      "name": "GET /.env.local → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-03",
+      "category": "Sensitive File Expose",
+      "name": "GET /.env.production → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-04",
+      "category": "Sensitive File Expose",
+      "name": "GET /.git/config → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-05",
+      "category": "Sensitive File Expose",
+      "name": "GET /.git/HEAD → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-06",
+      "category": "Sensitive File Expose",
+      "name": "GET /.git/index → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-07",
+      "category": "Sensitive File Expose",
+      "name": "GET /backup.zip → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-08",
+      "category": "Sensitive File Expose",
+      "name": "GET /backup.tar.gz → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-09",
+      "category": "Sensitive File Expose",
+      "name": "GET /db.sql → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-10",
+      "category": "Sensitive File Expose",
+      "name": "GET /dump.sql → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-11",
+      "category": "Sensitive File Expose",
+      "name": "GET /package.json → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-12",
+      "category": "Sensitive File Expose",
+      "name": "GET /wp-admin → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-13",
+      "category": "Sensitive File Expose",
+      "name": "GET /admin.php → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-14",
+      "category": "Sensitive File Expose",
+      "name": "GET /phpmyadmin → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-15",
+      "category": "Sensitive File Expose",
+      "name": "GET /.DS_Store → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-16",
+      "category": "Sensitive File Expose",
+      "name": "GET /config.json → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-17",
+      "category": "Sensitive File Expose",
+      "name": "GET /deploy.sh → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-18",
+      "category": "Sensitive File Expose",
+      "name": "GET /docker-compose.yml → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-19",
+      "category": "Sensitive File Expose",
+      "name": "GET /.npmrc → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "F-20",
+      "category": "Sensitive File Expose",
+      "name": "GET /.dockerignore → 404/403",
+      "expected": "404 or 403",
+      "actual": "200",
+      "pass": false,
+      "severity": "P0"
+    },
+    {
+      "id": "CSRF-01",
+      "category": "CSRF",
+      "name": "POST without CSRF token rejected",
+      "expected": "401 (auth before csrf) or 403 (csrf)",
+      "actual": "403",
+      "pass": true,
+      "severity": "P1"
+    },
+    {
+      "id": "S-01",
+      "category": "Input Sanitization",
+      "name": "SQL-shaped input rejected at middleware",
+      "expected": "400 (sanitize layer detect)",
+      "actual": "400",
+      "pass": true,
+      "severity": "P1"
+    },
+    {
+      "id": "S-02",
+      "category": "Input Sanitization",
+      "name": "NoSQL $-key input rejected",
+      "expected": "400",
+      "actual": "400",
+      "pass": true,
+      "severity": "P1"
+    },
+    {
+      "id": "S-03",
+      "category": "Input Sanitization",
+      "name": "Oversized payload rejected (413/400)",
+      "expected": "413 or 400",
+      "actual": "413",
+      "pass": true,
+      "severity": "P2"
+    },
+    {
+      "id": "S-04",
+      "category": "Input Sanitization",
+      "name": "Wrong Content-Type rejected (415)",
+      "expected": "415",
+      "actual": "400",
+      "pass": true,
+      "severity": "P3"
+    },
+    {
+      "id": "CORS-01",
+      "category": "CORS",
+      "name": "Disallowed Origin not echoed in ACA-Origin",
+      "expected": "no ACA-Origin or != evil.example.com",
+      "actual": "(absent)",
+      "pass": true,
+      "severity": "P1"
+    },
+    {
+      "id": "CORS-02",
+      "category": "CORS",
+      "name": "Preflight from disallowed origin → 403",
+      "expected": "403",
+      "actual": "403",
+      "pass": true,
+      "severity": "P1"
+    },
+    {
+      "id": "SU-01",
+      "category": "Signed URL",
+      "name": "Tampered signature rejected (403/404)",
+      "expected": "403 or 404",
+      "actual": "403",
+      "pass": true,
+      "severity": "P2"
+    },
+    {
+      "id": "SU-02",
+      "category": "Signed URL",
+      "name": "Expired sig rejected",
+      "expected": "403",
+      "actual": "403",
+      "pass": true,
+      "severity": "P2"
+    },
+    {
+      "id": "SU-03",
+      "category": "Signed URL",
+      "name": "Non-hex signature rejected",
+      "expected": "403",
+      "actual": "403",
+      "pass": true,
+      "severity": "P3"
+    },
+    {
+      "id": "SU-04",
+      "category": "Signed URL",
+      "name": "Path traversal in key rejected",
+      "expected": "403/404",
+      "actual": "403",
+      "pass": true,
+      "severity": "P0"
+    },
+    {
+      "id": "M-01",
+      "category": "Metadata",
+      "name": "robots.txt present",
+      "expected": "200 with content",
+      "actual": "200 (1764 bytes)",
+      "pass": true,
+      "severity": "P3"
+    },
+    {
+      "id": "M-02",
+      "category": "Metadata",
+      "name": "security.txt present (Mozilla policy)",
+      "expected": "200",
+      "actual": "200",
+      "pass": true,
+      "severity": "P3"
+    },
+    {
+      "id": "RL-01",
+      "category": "Rate Limit",
+      "name": "auth endpoint 429 within 25 attempts",
+      "expected": "429 by attempt ≤25",
+      "actual": "never 429",
+      "pass": false,
+      "severity": "P1"
+    }
+  ]
+}

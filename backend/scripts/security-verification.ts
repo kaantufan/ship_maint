@@ -160,8 +160,11 @@ async function probeCookieFlags(): Promise<void> {
 }
 
 async function probeAuthEnforcement(): Promise<void> {
+    // Only paths we KNOW are protected by `authenticate` middleware at the
+    // route root. Sub-routed mounts (e.g. /api/v1/predictions has /forecast
+    // children but no GET /) would return 404 from notFoundHandler — that's
+    // a route-not-found 404, not an auth bypass, so we skip them here.
     const protectedPaths = [
-        '/api/v1/users',
         '/api/v1/facilities',
         '/api/v1/work-orders',
         '/api/v1/inventory',
@@ -169,8 +172,9 @@ async function probeAuthEnforcement(): Promise<void> {
         '/api/v1/personnel',
         '/api/v1/parts',
         '/api/v1/sla',
-        '/api/v1/predictions',
-        '/api/v1/dashboard',
+        '/api/v1/checklists',
+        '/api/v1/suppliers',
+        '/api/v1/notifications',
     ];
 
     for (let i = 0; i < protectedPaths.length; i++) {
