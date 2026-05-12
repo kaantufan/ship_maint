@@ -56,8 +56,21 @@ import logger from '../config/logger';
 const router = Router();
 const startTime = Date.now();
 
-// Health check — comprehensive
+// Health check — public, minimal response (recon mitigation: no version/uptime/memory leak).
+// Detailed metrics moved to /health/detailed (admin auth required).
+// Audit: 12 May 2026 P2-01 — previous response leaked version, uptime, memory.used/total,
+// db.latencyMs. Now returns only liveness signal.
 router.get('/health', async (req, res) => {
+    try {
+        await prisma.$queryRaw`SELECT 1`;
+        res.json({ status: 'ok' });
+    } catch {
+        res.status(503).json({ status: 'degraded' });
+    }
+});
+
+// Admin-only detailed health: full metrics for ops dashboards.
+router.get('/health/detailed', authenticateAdmin, async (req, res) => {
     const pkg = require('../../package.json');
     const checks: Record<string, any> = {
         status: 'ok',
@@ -66,9 +79,10 @@ router.get('/health', async (req, res) => {
         timestamp: new Date().toISOString(),
         memory: {
             used: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
-            total: Math.round(process.memoryUsage().heapTotal / 1024 / 1024)}};
+            total: Math.round(process.memoryUsage().heapTotal / 1024 / 1024)
+        }
+    };
 
-    // Database check
     try {
         const dbStart = Date.now();
         await prisma.$queryRaw`SELECT 1`;

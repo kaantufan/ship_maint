@@ -7,6 +7,9 @@
 # Auto HTTPS via Let's Encrypt (DNS-01 challenge through Cloudflare API).
 # Cloudflare proxy can be ON (orange cloud) for app.neryth.com — DNS challenge
 # bypasses HTTP-01 and works regardless of proxy state.
+#
+# Updated 12 May 2026: bot-scan path deny + tightened CSP (Google Fonts removed,
+# self-hosted via @fontsource/inter in the SPA bundle).
 
 {
     # Global options
@@ -16,6 +19,32 @@
     # Caddy 2.10+ removed all rate-limit params — gating is done by the 'ask' endpoint.
     on_demand_tls {
         ask http://backend:3001/api/internal/check-domain
+    }
+}
+
+# ═══════════════════════════════════════════════════════════════════
+# REUSABLE SNIPPET — bot-scan path deny (P1 fix, 12 May 2026)
+# ═══════════════════════════════════════════════════════════════════
+# Returns 404 for known bot-scan paths BEFORE the SPA `try_files` fallback
+# gets to serve index.html. Without this, /.env, /.git/config, /backup.zip,
+# /wp-admin etc. were returning 200 with the SPA HTML body — no real file
+# leak (HTML only), but bot detection flags 200 and WAF rules expect 404.
+#
+# Used in each server block via `import bot_scan_deny`.
+(bot_scan_deny) {
+    @bot_scan {
+        path /.env /.env.* /.git /.git/* /.svn /.svn/* /.hg /.hg/*
+        path /.DS_Store /.npmrc /.dockerignore /.editorconfig /.htaccess
+        path /backup /backup.* /dump.sql /db.sql /database.sql
+        path /package.json /package-lock.json /yarn.lock /pnpm-lock.yaml
+        path /composer.json /composer.lock /tsconfig.json /tsconfig.*.json
+        path /docker-compose.yml /docker-compose.*.yml /Dockerfile /Caddyfile /Caddyfile.* /Procfile
+        path /wp-admin /wp-admin/* /wp-login.php /wp-config.php /xmlrpc.php
+        path /admin.php /phpmyadmin /phpmyadmin/* /pma /pma/* /myadmin /myadmin/*
+        path /cgi-bin /cgi-bin/* /config.json /deploy.sh
+    }
+    handle @bot_scan {
+        respond 404
     }
 }
 
@@ -30,6 +59,9 @@
     tls {
         dns {$DNS_PROVIDER:cloudflare} {$DNS_API_TOKEN}
     }
+
+    # P1 fix (12 May 2026): block bot-scan paths before SPA fallback
+    import bot_scan_deny
 
     # Block any /api or /app paths from leaking through root domain
     @blocked path /api/* /app/* /login* /register* /dashboard*
@@ -57,8 +89,9 @@
         Referrer-Policy "strict-origin-when-cross-origin"
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
         Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
-        # P1-BUG-002 fix: CSP on landing HTML (was missing — only API had CSP)
-        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        # P3-01 (12 May 2026): Inter font self-hosted via @fontsource — Google Fonts
+        # removed from CSP. Tightened style-src + font-src.
+        Content-Security-Policy "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
         # SECURITY fingerprint strip
         -Server
         -Via
@@ -88,6 +121,9 @@ app.{$APP_DOMAIN:localhost} {
     tls {
         dns {$DNS_PROVIDER:cloudflare} {$DNS_API_TOKEN}
     }
+
+    # P1 fix (12 May 2026): bot-scan deny before SPA fallback
+    import bot_scan_deny
 
     # robots.txt — block all crawlers from app subdomain
     handle /robots.txt {
@@ -145,8 +181,12 @@ Disallow: /
         Referrer-Policy "strict-origin-when-cross-origin"
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
         Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
-        # P1-BUG-002 fix: CSP on app SPA HTML (was missing — backend helmet only set CSP on /api/*)
-        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https: wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        # P3-01 (12 May 2026): Inter font self-hosted, Google Fonts removed from CSP.
+        # P3-02 note: scriptSrc nonce not used here because Caddy serves SPA HTML
+        # directly via try_files (would require routing / through Express). The
+        # `'self'` keyword already restricts scripts to same-origin only — no
+        # inline scripts allowed. Nonce is future-proofing only, P3 backlog.
+        Content-Security-Policy "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://*.ingest.sentry.io wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
         # SECURITY fingerprint strip:
         -Server          # Cloudflare/Caddy "server" header
         -Via             # "via: 1.1 Caddy" reverse-proxy fingerprint
@@ -161,17 +201,18 @@ Disallow: /
 *.{$APP_DOMAIN:localhost} {
     root * /srv/app
     encode gzip zstd
-
     tls {
         dns {$DNS_PROVIDER:cloudflare} {$DNS_API_TOKEN}
     }
+
+    # P1 fix (12 May 2026): bot-scan deny before SPA fallback
+    import bot_scan_deny
 
     @sw path /sw.js /workbox-*.js /registerSW.js
     handle @sw {
         header Cache-Control "no-cache, no-store, must-revalidate"
         file_server
     }
-
     handle /api/* {
         reverse_proxy backend:3001 {
             header_up Host {host}
@@ -190,7 +231,6 @@ Disallow: /
         try_files {path} /index.html
         file_server
     }
-
     header {
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"
@@ -199,8 +239,8 @@ Disallow: /
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
         # consistency with apex/app: same 2y + preload directive
         Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
-        # P1-BUG-002 fix: CSP on wildcard tenant HTML
-        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https: wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        # P3-01 (12 May 2026): Google Fonts removed
+        Content-Security-Policy "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://*.ingest.sentry.io wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
         # SECURITY fingerprint strip
         -Server
         -Via
@@ -216,16 +256,17 @@ Disallow: /
     tls {
         on_demand
     }
-
     root * /srv/app
     encode gzip zstd
+
+    # P1 fix (12 May 2026): bot-scan deny before SPA fallback
+    import bot_scan_deny
 
     @sw path /sw.js /workbox-*.js /registerSW.js
     handle @sw {
         header Cache-Control "no-cache, no-store, must-revalidate"
         file_server
     }
-
     handle /api/* {
         reverse_proxy backend:3001 {
             header_up Host {host}
@@ -244,7 +285,6 @@ Disallow: /
         try_files {path} /index.html
         file_server
     }
-
     header {
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"
@@ -252,6 +292,8 @@ Disallow: /
         Referrer-Policy "strict-origin-when-cross-origin"
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
         Strict-Transport-Security "max-age=63072000; includeSubDomains"
+        # P3-01 (12 May 2026): Google Fonts removed (consistency with apex/app/wildcard)
+        Content-Security-Policy "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://*.ingest.sentry.io wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
         # SECURITY fingerprint strip
         -Server
         -Via
