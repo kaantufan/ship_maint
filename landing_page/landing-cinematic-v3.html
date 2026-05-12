@@ -2216,13 +2216,13 @@ body{ padding-top: 0; }
 <section class="feature-reel" data-frame="04" data-label="04 · FEATURES">
 <div class="feature-pin" id="featurePin">
 <div class="feature-index" id="featureIndex">
-<span class="item" data-i="0">04 / WORK ORDERS</span>
-<span class="item" data-i="1">05 / AI ASSISTANT</span>
-<span class="item" data-i="2">06 / CHECKLISTS</span>
-<span class="item" data-i="3">07 / PARTS &amp; BOM</span>
-<span class="item" data-i="4">08 / MOBILE</span>
-<span class="item" data-i="5">09 / COMPLIANCE</span>
-<span class="item" data-i="6">10 / REPORTS</span>
+<span class="item" data-i="0">WORK ORDERS</span>
+<span class="item" data-i="1">AI ASSISTANT</span>
+<span class="item" data-i="2">CHECKLISTS</span>
+<span class="item" data-i="3">PARTS &amp; BOM</span>
+<span class="item" data-i="4">MOBILE</span>
+<span class="item" data-i="5">COMPLIANCE</span>
+<span class="item" data-i="6">REPORTS</span>
 <span class="ix-underline" id="ixUnderline"></span>
 </div>
 <div class="feature-stack" id="featureStack">
@@ -2838,8 +2838,11 @@ body{ padding-top: 0; }
   }, 1500);
 
   // ===== Cinema chrome: removed (no progress / frame counter) =====
-  // Chrome overlay V3 build'inde silindi; null-safe no-op tutuyoruz ki diger
-  // script bloklari "update" referansi varsa kirilmasin.
+  // Chrome overlay V3 build'inde silindi. Sonraki script bloklari
+  // "counter" / "progress" / "update" referanslari icin null-safe stub'lar.
+  var progress = null;
+  var counter = null;
+  var sections = Array.prototype.slice.call(document.querySelectorAll('section[data-frame]'));
   function update(){ /* no-op */ }
 
   // ===== 00 Cold open letters: stagger fade-in =====
