@@ -1,10 +1,10 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>NERYTH — A maintenance platform that adapts to the facility.</title>
-<meta name="description" content="Multi-sector CMMS for industrial operations. Eleven sectors. One database. Different shape per facility — work orders, inspections, parts, certificates, and an AI assistant that cites the manual page. Currently in private beta." />
+<title>NERYTH â€” A maintenance platform that adapts to the facility.</title>
+<meta name="description" content="Multi-sector CMMS for industrial operations. Eleven sectors. One database. Different shape per facility â€” work orders, inspections, parts, certificates, and an AI assistant that cites the manual page. Currently in private beta." />
 <meta name="keywords" content="maintenance management software, CMMS, asset management, work orders, fleet maintenance, vessel maintenance, factory maintenance, equipment management, preventive maintenance, inspection software, spare parts inventory, compliance tracking, multi-sector CMMS, maritime CMMS, industrial maintenance" />
 <meta name="author" content="Neryth" />
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
@@ -25,24 +25,24 @@
 <!-- Open Graph -->
 <meta property="og:type" content="website" />
 <meta property="og:url" content="https://neryth.com/" />
-<meta property="og:title" content="NERYTH — A maintenance platform that adapts to the facility." />
-<meta property="og:description" content="Eleven sectors. One database. Different shape per facility — work orders, inspections, parts, certificates, and an AI assistant that cites the manual page. Private beta." />
+<meta property="og:title" content="NERYTH â€” A maintenance platform that adapts to the facility." />
+<meta property="og:description" content="Eleven sectors. One database. Different shape per facility â€” work orders, inspections, parts, certificates, and an AI assistant that cites the manual page. Private beta." />
 <meta property="og:image" content="https://neryth.com/img/og-cover.png?v=5" />
 <meta property="og:image:secure_url" content="https://neryth.com/img/og-cover.png?v=5" />
 <meta property="og:image:type" content="image/png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
-<meta property="og:image:alt" content="Neryth — a maintenance platform that adapts to the facility" />
+<meta property="og:image:alt" content="Neryth â€” a maintenance platform that adapts to the facility" />
 <meta property="og:site_name" content="Neryth" />
 <meta property="og:locale" content="en_US" />
 
 <!-- Twitter Card -->
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:url" content="https://neryth.com/" />
-<meta name="twitter:title" content="NERYTH — A maintenance platform that adapts to the facility." />
+<meta name="twitter:title" content="NERYTH â€” A maintenance platform that adapts to the facility." />
 <meta name="twitter:description" content="Eleven sectors. One database. Different shape per facility. Private beta." />
 <meta name="twitter:image" content="https://neryth.com/img/og-cover.png?v=5" />
-<meta name="twitter:image:alt" content="Neryth — a maintenance platform that adapts to the facility" />
+<meta name="twitter:image:alt" content="Neryth â€” a maintenance platform that adapts to the facility" />
 
 <!-- Structured Data: SoftwareApplication -->
 <script type="application/ld+json">
@@ -134,9 +134,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:ital,wght@0,200;0,300;0,400;0,500;0,600;1,200;1,300;1,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
-<script src="https://unpkg.com/lenis@1.1.13/dist/lenis.min.js"></script>
+<script src="vendor/gsap.min.js"></script>
+<script src="vendor/ScrollTrigger.min.js"></script>
+<script src="vendor/lenis.min.js"></script>
 <style>
   :root{
     --paper:#F5F1EA;
@@ -447,7 +447,7 @@
   .mock-check .item.open .pf{color:rgba(20,24,29,.5);}
   .mock-check .photos{display:flex;gap:6px;margin-top:10px;}
   .mock-check .photos .ph{flex:1;height:42px;background:linear-gradient(135deg,#1a2230,var(--paper-2));border:1px solid var(--line);position:relative;}
-  .mock-check .photos .ph::after{content:"📷";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:14px;opacity:.4;}
+  .mock-check .photos .ph::after{content:"ğŸ“·";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:14px;opacity:.4;}
   .mock-check .export{margin-top:12px;display:flex;justify-content:flex-end;}
   .mock-check .export .b{padding:8px 14px;background:var(--amber);color:var(--paper);font-size:11px;letter-spacing:.04em;font-weight:500;}
 
@@ -746,7 +746,7 @@
   .scene-counter i{display:inline-block;width:22px;height:1.5px;background:rgba(20,24,29,.18);transition:background .4s ease;}
   .scene-counter i.is-on{background:var(--amber);}
 
-  /* PASS 14 — swap wash + vignette during whole-pane crossfade */
+  /* PASS 14 â€” swap wash + vignette during whole-pane crossfade */
   .dashboard-stage::after{
     content:"";position:absolute;inset:0;pointer-events:none;z-index:3;opacity:0;
     background:radial-gradient(60% 40% at 50% 50%, rgba(201,122,27,.06), transparent 70%);
@@ -803,7 +803,7 @@
   .wo-modal .input{height:34px;border:1px solid var(--line);background:var(--paper-3);padding:0 12px;font-size:12.5px;color:var(--ink);display:flex;align-items:center;font-family:'Inter Tight',sans-serif;position:relative;}
   .wo-modal .input .car{display:inline-block;width:1px;height:13px;background:var(--paper);margin-left:1px;animation:car 1s steps(1) infinite;}
   @keyframes car{50%{opacity:0;}}
-  .wo-modal .input.dropdown::after{content:"▾";position:absolute;right:10px;color:rgba(20,24,29,.5);font-size:10px;}
+  .wo-modal .input.dropdown::after{content:"â–¾";position:absolute;right:10px;color:rgba(20,24,29,.5);font-size:10px;}
   .wo-modal .dd-pop{position:absolute;top:calc(100% + 4px);left:0;right:0;background:var(--paper-3);border:1px solid var(--line-2);font-size:12px;color:var(--ink);display:flex;flex-direction:column;opacity:0;transform:translateY(-4px);transition:all .2s ease;pointer-events:none;z-index:2;}
   .wo-modal .dd-pop.show{opacity:1;transform:translateY(0);pointer-events:auto;}
   .wo-modal .dd-pop a{padding:9px 12px;border-bottom:1px solid var(--line);}
@@ -824,7 +824,7 @@
   .showing-banner{display:inline-flex;align-items:center;gap:8px;font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.16em;color:var(--amber);background:rgba(217,119,87,.12);border:1px solid rgba(217,119,87,.4);padding:3px 9px;margin-left:auto;opacity:0;transition:opacity .3s ease;}
   .showing-banner.show{opacity:1;}
 
-  /* tab-indicator (S4) — already shows via .tab.active */
+  /* tab-indicator (S4) â€” already shows via .tab.active */
   .device .tabs .tab{transition:all .35s ease;cursor:default;}
 
   /* mobile fallback (<900px): no pin, stacked */
@@ -847,7 +847,7 @@
 </style>
 
 <!-- ============================================================
-     PASS 12 · SITE-WIDE CONTRAST + LEGIBILITY OVERRIDES
+     PASS 12 Â· SITE-WIDE CONTRAST + LEGIBILITY OVERRIDES
      ============================================================ -->
 <style>
   :root{
@@ -857,12 +857,12 @@
     --paper-deep:#EDE6D8;
   }
 
-  /* A) COLD OPEN — paper mono tags on dark */
+  /* A) COLD OPEN â€” paper mono tags on dark */
   .cold .gps{color:rgba(245,241,234,.72)!important;text-shadow:0 1px 4px rgba(0,0,0,.6);}
   .cold .scroll-prompt{color:rgba(245,241,234,.72)!important;text-shadow:0 1px 4px rgba(0,0,0,.6);}
   .cold .scroll-prompt .line{background:linear-gradient(180deg,var(--amber-warm),transparent);}
 
-  /* B) HERO — denser overlay anchored at bottom, paper text, amber-warm em */
+  /* B) HERO â€” denser overlay anchored at bottom, paper text, amber-warm em */
   .hero .stage-bg .bg-veil{
     background:linear-gradient(180deg, rgba(0,0,0,.25) 0%, rgba(0,0,0,.40) 40%, rgba(0,0,0,.55) 65%, rgba(0,0,0,.70) 100%)!important;
   }
@@ -887,11 +887,11 @@
   .hero .btn-ghost{border:1px solid rgba(245,241,234,.55)!important;color:#F5F1EA!important;}
   .hero .btn-ghost:hover{background:rgba(245,241,234,.15)!important;}
 
-  /* D) FEATURE MOCKUPS — em in copy column on paper bg */
+  /* D) FEATURE MOCKUPS â€” em in copy column on paper bg */
   .feature-card .copy em,
   .feature-card .copy h3 em{color:var(--amber-deep)!important;}
 
-  /* G) BODY SECTIONS — em on paper everywhere uses amber-deep (not warm amber) */
+  /* G) BODY SECTIONS â€” em on paper everywhere uses amber-deep (not warm amber) */
   body em{color:var(--amber-deep);}
   .sectors-list .row .name em,
   .doctrine-copy em,
@@ -909,10 +909,10 @@
 
   /* Cinematic-frame em keeps amber-warm (readable on dark photo) */
   .hero em, .ai-stage em{color:var(--amber-warm)!important;}
-  /* End frame em — paper italic (per spec; amber-on-amber bleeds) */
+  /* End frame em â€” paper italic (per spec; amber-on-amber bleeds) */
   .end h2 em{color:#F5F1EA!important;font-style:italic;letter-spacing:-.005em;}
 
-  /* H) SCENARIO STAGE — paper bg, ink narration (was ink-on-ink → invisible) */
+  /* H) SCENARIO STAGE â€” paper bg, ink narration (was ink-on-ink â†’ invisible) */
   .dashboard-stage{background:#F5F1EA!important;}
   .dashboard-stage .scene-line{color:var(--ink)!important;}
   .dashboard-stage .scene-line em{color:var(--amber-deep)!important;}
@@ -927,7 +927,7 @@
   .dashboard-stage .scene-pill::after{background:var(--amber-deep)!important;opacity:.8;}
   .dashboard-stage .scene-counter{color:rgba(20,24,29,.42)!important;}
 
-  /* Doctrine grid cinematic image — denser bottom anchor */
+  /* Doctrine grid cinematic image â€” denser bottom anchor */
   .doctrine-grid .image .bg-veil{
     background:linear-gradient(180deg, rgba(0,0,0,.18) 0%, rgba(0,0,0,.10) 50%, rgba(0,0,0,.65) 100%)!important;
   }
@@ -936,7 +936,7 @@
     text-shadow:0 2px 12px rgba(0,0,0,.85);
   }
 
-  /* F) END FRAME — denser overlay, paper h2, ink-filled CTA */
+  /* F) END FRAME â€” denser overlay, paper h2, ink-filled CTA */
   .end .stage-bg .bg-veil{
     background:linear-gradient(180deg, rgba(0,0,0,.45) 0%, rgba(0,0,0,.22) 40%, rgba(0,0,0,.55) 100%)!important;
   }
@@ -974,10 +974,10 @@
   .email-form input{color:#F5F1EA!important;}
   .email-form input::placeholder{color:rgba(245,241,234,.65)!important;}
 
-  /* Numbers section — section header em uses deep amber */
+  /* Numbers section â€” section header em uses deep amber */
   .numbers h2 em{color:var(--amber-deep)!important;}
 
-  /* prefers-contrast: more — push to pure black/white on cinematic frames */
+  /* prefers-contrast: more â€” push to pure black/white on cinematic frames */
   @media (prefers-contrast: more){
     .hero h1, .end h2{color:#ffffff!important;text-shadow:0 3px 22px rgba(0,0,0,.95)!important;}
     .hero .stage-bg .bg-veil,
@@ -989,15 +989,15 @@
 </style>
 
 <!-- ============================================================
-     PASS 15 · MOBILE OPTIMIZATION (< 1100px)
-     Overlay only — desktop rules preserved.
+     PASS 15 Â· MOBILE OPTIMIZATION (< 1100px)
+     Overlay only â€” desktop rules preserved.
      ============================================================ -->
 <style id="pass15-mobile">
   @media (max-width: 1099px){
     body{font-size:15px;line-height:1.55;}
     .pad{padding:64px 22px;}
 
-    /* Cinema chrome — collapse to counter pip + thinner frame */
+    /* Cinema chrome â€” collapse to counter pip + thinner frame */
     .chrome-meta-l, .chrome-meta-r, .chrome-brand{display:none;}
     .chrome,.chrome-progress{display:block;}
     .chrome-counter{top:max(14px, env(safe-area-inset-top));right:max(14px, env(safe-area-inset-right));font-size:9px;letter-spacing:.18em;}
@@ -1017,13 +1017,13 @@
     /* Touch targets */
     .btn{min-height:48px;padding:14px 22px;font-size:13px;}
 
-    /* A · COLD OPEN */
+    /* A Â· COLD OPEN */
     .cold{padding:0 22px;min-height:100svh;}
     .cold .letters{font-size:clamp(4rem, 22vw, 11rem)!important;letter-spacing:.14em;}
     .cold .gps{font-size:9px;margin-top:30px;letter-spacing:.18em;text-wrap:balance;padding:0 8px;}
     .cold .scroll-prompt{bottom:max(36px, env(safe-area-inset-bottom));font-size:10px;}
 
-    /* B · HERO */
+    /* B Â· HERO */
     .hero{padding:80px 6vw calc(24px + env(safe-area-inset-bottom));min-height:100svh;justify-content:flex-end;}
     .hero .bg-veil{background:linear-gradient(180deg, rgba(0,0,0,.15) 0%, rgba(0,0,0,.55) 60%, rgba(0,0,0,.78) 100%) !important;}
     .hero-grid{grid-template-columns:1fr;gap:28px;align-items:start;}
@@ -1035,7 +1035,7 @@
     .hero .ticker .row{font-size:10px;padding-bottom:6px;}
     .hero-mini{display:none;}
 
-    /* D · DOCTRINE */
+    /* D Â· DOCTRINE */
     .doctrine-grid{grid-template-columns:1fr;gap:32px;}
     .doctrine-grid .image{aspect-ratio:4/3;max-height:62vh;}
     .doctrine-copy .lead{font-size:16px;margin-top:18px;}
@@ -1054,7 +1054,7 @@
     .sectors-list .row .pills{grid-column:1/-1;padding-left:46px;justify-content:flex-start;gap:5px;margin-top:8px;}
     .chip{padding:5px 10px;font-size:8.5px;letter-spacing:.12em;}
 
-    /* E · FEATURE MOCKUPS — fully stacked, no pin */
+    /* E Â· FEATURE MOCKUPS â€” fully stacked, no pin */
     .feature-pin{height:auto!important;overflow:visible;background:var(--paper);}
     .feature-index{display:none;}
     .feature-stack{position:relative;display:flex;flex-direction:column;}
@@ -1114,7 +1114,7 @@
     .mobile-stage{grid-template-columns:1fr;gap:36px;}
     .feat-row{grid-template-columns:1fr;gap:20px;padding-top:22px;margin-top:28px;}
 
-    /* G · SCENARIO STAGE — already stacked, polish */
+    /* G Â· SCENARIO STAGE â€” already stacked, polish */
     .dashboard-stage{height:auto!important;}
     .dashboard-stage .ds-pin{position:relative!important;height:auto!important;}
     .dashboard-stage .pin-wrap{padding:60px 22px;gap:28px;}
@@ -1141,7 +1141,7 @@
     .vtabs{gap:14px;font-size:11px;overflow-x:auto;white-space:nowrap;-webkit-overflow-scrolling:touch;}
     .vtabs::-webkit-scrollbar{display:none;}
 
-    /* H · WORKFLOW LOOP — vertical timeline */
+    /* H Â· WORKFLOW LOOP â€” vertical timeline */
     .loop-track{margin-top:40px;}
     .loop-cols{grid-template-columns:1fr;gap:0;}
     .loop-line, .loop-fill{display:none;}
@@ -1150,11 +1150,11 @@
     .loop-step .dot{position:absolute!important;top:26px!important;left:-7.5px!important;}
     .loop-step h4{font-size:18px;}
 
-    /* I · MODULES MATRIX */
+    /* I Â· MODULES MATRIX */
     .matrix-grid{grid-template-columns:1fr;gap:32px;}
     .matrix-list .row{grid-template-columns:36px 1fr;gap:12px;padding:14px 0;min-height:56px;}
 
-    /* J · STACK */
+    /* J Â· STACK */
     .stack-grid{grid-template-columns:1fr;gap:14px;}
     .stack-block{padding:20px 18px;}
     .rbac{margin-top:40px;padding-top:30px;}
@@ -1162,7 +1162,7 @@
     .rbac-ladder .role{padding:7px 10px;font-size:10px;}
     .rbac-ladder .arr{display:none;}
 
-    /* K · NUMBERS */
+    /* K Â· NUMBERS */
     .numbers .container{padding:60px 22px;}
     .numbers .grid{grid-template-columns:repeat(2,1fr);gap:28px;margin-top:36px;padding-top:28px;}
     .numbers .cell .n{font-size:clamp(2.8rem, 10vw, 5rem)!important;}
@@ -1173,7 +1173,7 @@
     .mega-num .num{font-size:clamp(5rem, 22vw, 9rem);}
     .mega-num .index{grid-template-columns:1fr;}
 
-    /* L · END FRAME */
+    /* L Â· END FRAME */
     .end{padding:80px 22px;min-height:100svh;}
     .end h2{font-size:clamp(2.2rem, 6vw + 1rem, 4.4rem)!important;max-width:none;line-height:1;}
     .end .row{margin-top:36px;flex-direction:column;align-items:stretch;gap:12px;max-width:380px;}
@@ -1182,7 +1182,7 @@
     .email-form input{width:100%;padding:14px 16px;min-height:48px;font-size:15px;}
     .email-form button{padding:14px 16px;min-height:48px;border-top:1px solid rgba(245,241,234,.30);font-size:13px;}
 
-    /* M · FOOTER */
+    /* M Â· FOOTER */
     .end-foot{flex-direction:column;align-items:flex-start;gap:12px;padding-top:48px;padding-bottom:max(0px, env(safe-area-inset-bottom));font-size:9px;letter-spacing:.16em;text-wrap:balance;}
 
     /* Cold-chapter cards */
@@ -1236,7 +1236,7 @@
     .hero h1{font-size:clamp(2rem, 9vw + .4rem, 3.6rem)!important;}
   }
 
-  /* ============== TABLET PORTRAIT (480-1023) — bring back some 2-col where it works ============== */
+  /* ============== TABLET PORTRAIT (480-1023) â€” bring back some 2-col where it works ============== */
   @media (min-width: 480px) and (max-width: 1099px){
     .doctrine-points{grid-template-columns:repeat(2,1fr)!important;}
     .stack-grid{grid-template-columns:repeat(2,1fr);}
@@ -1246,7 +1246,7 @@
     .feat-row{grid-template-columns:repeat(3,1fr);}
   }
 
-  /* ============== Touch targets — ensure 44px+ everywhere ============== */
+  /* ============== Touch targets â€” ensure 44px+ everywhere ============== */
   @media (max-width: 1099px) and (hover:none){
     .btn, button, .email-form button{min-height:48px;}
     .sectors-list .row{min-height:56px;}
@@ -1254,7 +1254,7 @@
     .sidebar a{min-height:44px;align-items:center;}
   }
 
-  /* ============== Reduced-data — drop heavy photos ============== */
+  /* ============== Reduced-data â€” drop heavy photos ============== */
   @media (prefers-reduced-data: reduce){
     .bg-img{display:none;}
     .bg-fallback{background:
@@ -1273,11 +1273,11 @@
 </style>
 
 <!-- ============================================================
-     PASS 15B · FEATURE MOCKUP MOBILE DETAIL (Frames 04–10)
+     PASS 15B Â· FEATURE MOCKUP MOBILE DETAIL (Frames 04â€“10)
      Per-mockup interior tightening under 1100px.
      ============================================================ -->
 <style id="pass15b-feature-mockup-mobile">
-  /* ───────── A · STACK ORDER & GAP ───────── */
+  /* â”€â”€â”€â”€â”€â”€â”€â”€â”€ A Â· STACK ORDER & GAP â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
   @media (max-width: 1099px){
     .feature-card{display:flex!important;flex-direction:column;}
     .feature-card .pane{display:flex!important;flex-direction:column;gap:24px;}
@@ -1288,12 +1288,12 @@
     .feature-card .pane{gap:18px;}
   }
 
-  /* ───────── B · MOCKUP CHROME SIZING ───────── */
+  /* â”€â”€â”€â”€â”€â”€â”€â”€â”€ B Â· MOCKUP CHROME SIZING â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
   @media (max-width: 1099px){
     .feature-card .mock{width:100%;max-width:92vw;margin-inline:auto;}
     .feature-card .mockup{width:100%;max-width:100%;display:flex;flex-direction:column;overflow:hidden;}
-    /* aspect-ratio variants — applied to .mockup body container.
-       dashboard-style (04/09/10) ≈ 4/5; chat (05) & phone (08) handled separately; grid-style (06/07) 1/1 */
+    /* aspect-ratio variants â€” applied to .mockup body container.
+       dashboard-style (04/09/10) â‰ˆ 4/5; chat (05) & phone (08) handled separately; grid-style (06/07) 1/1 */
     .feature-card[data-i="0"] .mockup,
     .feature-card[data-i="5"] .mockup,
     .feature-card[data-i="6"] .mockup{aspect-ratio:auto;}
@@ -1302,7 +1302,7 @@
     .feature-card[data-i="1"] .mockup{aspect-ratio:auto;}
   }
 
-  /* ───────── C · SIDEBAR-EQUIVALENT (filter chip rows) → horizontal scroll ───────── */
+  /* â”€â”€â”€â”€â”€â”€â”€â”€â”€ C Â· SIDEBAR-EQUIVALENT (filter chip rows) â†’ horizontal scroll â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
   @media (max-width: 1099px){
     /* WO + Parts header filter rows: scrollable tab bar */
     .mock-wo > div:has(> span):not(.mini-kpis):not(.wo-rows),
@@ -1320,7 +1320,7 @@
       flex:0 0 auto;
       white-space:nowrap;
     }
-    /* active-context chip surfaced at top of mockup (visual anchor — uses the filter row first child) */
+    /* active-context chip surfaced at top of mockup (visual anchor â€” uses the filter row first child) */
     .mock-wo > div:has(> span):not(.mini-kpis):not(.wo-rows) > span:first-child,
     .mock-parts > div:has(> span):not(.mini-kpis) > span:first-child{
       flex:0 0 auto!important;
@@ -1330,9 +1330,9 @@
     }
   }
 
-  /* ───────── D · TABLES (Parts) — reduce to 3 cols under 768, "+N more" hint ───────── */
+  /* â”€â”€â”€â”€â”€â”€â”€â”€â”€ D Â· TABLES (Parts) â€” reduce to 3 cols under 768, "+N more" hint â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
   @media (max-width: 767px){
-    /* Parts: Item / Part No / Stock only — hide Min., Unit, Location, Supplier */
+    /* Parts: Item / Part No / Stock only â€” hide Min., Unit, Location, Supplier */
     .mock-parts th:nth-child(4),
     .mock-parts td:nth-child(4),
     .mock-parts th:nth-child(5),
@@ -1358,7 +1358,7 @@
       vertical-align:middle;
     }
 
-    /* WO rows: drop the secondary "type" pill (Corrective/Planned) — keep status + priority */
+    /* WO rows: drop the secondary "type" pill (Corrective/Planned) â€” keep status + priority */
     .mock-wo .wo-row-head .pri:last-child:not(.crit):not(.high):not(.med){display:none;}
     /* "+N more" hint on WO row title */
     .mock-wo .wo-row-meta{position:relative;}
@@ -1376,7 +1376,7 @@
     }
   }
 
-  /* ───────── E · STATUS / PRIORITY PILLS ───────── */
+  /* â”€â”€â”€â”€â”€â”€â”€â”€â”€ E Â· STATUS / PRIORITY PILLS â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
   @media (max-width: 1099px){
     .stat, .pri,
     table.wo .pri,
@@ -1392,7 +1392,7 @@
     }
   }
 
-  /* ───────── F · FRAME 05 AI ASSISTANT chat ───────── */
+  /* â”€â”€â”€â”€â”€â”€â”€â”€â”€ F Â· FRAME 05 AI ASSISTANT chat â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
   @media (max-width: 1099px){
     .mock-chat .b{max-width:88%!important;}
     .mock-chat .b.u{
@@ -1415,7 +1415,7 @@
     .mock-chat .hd .orb{display:inline-block!important;}
   }
 
-  /* ───────── G · FRAME 08 PHONE MOCKUP ───────── */
+  /* â”€â”€â”€â”€â”€â”€â”€â”€â”€ G Â· FRAME 08 PHONE MOCKUP â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
   @media (max-width: 1099px){
     .feature-card[data-i="4"] .phone-wrap{display:flex;justify-content:center;width:100%;}
     .feature-card[data-i="4"] .phone{
@@ -1428,7 +1428,7 @@
     .feature-card[data-i="4"] .phone .pscreen{padding:38px 16px 16px;}
   }
 
-  /* ───────── H · FRAME 06 CHECKLISTS + FRAME 07 PARTS — row stacking < 480 ───────── */
+  /* â”€â”€â”€â”€â”€â”€â”€â”€â”€ H Â· FRAME 06 CHECKLISTS + FRAME 07 PARTS â€” row stacking < 480 â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
   @media (max-width: 1099px){
     .mock-check .item{padding:12px 0;min-height:48px;}
   }
@@ -1466,13 +1466,13 @@
 </style>
 
 <!-- ============================================================
-     PASS 15C · BODY SECTION MOBILE REFINEMENT
+     PASS 15C Â· BODY SECTION MOBILE REFINEMENT
      Doctrine / Workflow / Modules / Stack / Numbers / End / Footer
-     Desktop preserved — all rules in @media (max-width:1099px).
+     Desktop preserved â€” all rules in @media (max-width:1099px).
      ============================================================ -->
 <style id="pass15c-body-mobile">
   @media (max-width: 1099px){
-    /* ===== D · MANIFESTO / DOCTRINE ===== */
+    /* ===== D Â· MANIFESTO / DOCTRINE ===== */
     .doctrine-grid{grid-template-columns:1fr;gap:32px;}
     .doctrine-grid .image{order:-1;aspect-ratio:auto;max-height:240px;height:240px;width:100%;}
     .doctrine-grid .image .stage-bg,
@@ -1482,12 +1482,12 @@
     .doctrine-points .pt h4{font-size:17px;}
     .doctrine-points .pt p{font-size:14px;color:rgba(20,24,29,.65);}
 
-    /* ===== H · WORKFLOW LOOP — vertical timeline w/ amber gradient rail ===== */
+    /* ===== H Â· WORKFLOW LOOP â€” vertical timeline w/ amber gradient rail ===== */
     .loop-track{margin-top:40px;position:relative;padding-left:0;}
     .loop-cols{grid-template-columns:1fr;gap:0;position:relative;}
     /* hide the desktop horizontal rail */
     .loop-line, .loop-fill{display:none!important;}
-    /* single vertical rail anchored to dots — amber-deep → paper-warm */
+    /* single vertical rail anchored to dots â€” amber-deep â†’ paper-warm */
     .loop-cols::before{
       content:"";position:absolute;left:6px;top:28px;bottom:28px;width:2px;
       background:linear-gradient(180deg, var(--amber-deep) 0%, var(--amber) 50%, rgba(232,217,193,.55) 100%);
@@ -1502,7 +1502,7 @@
     .loop-step p{font-size:14px;color:rgba(20,24,29,.72);margin-top:10px;line-height:1.55;}
     .loop-step .meta{font-family:'JetBrains Mono',monospace;font-size:10px;color:rgba(20,24,29,.65);letter-spacing:.16em;margin-top:14px;text-transform:uppercase;display:block;}
 
-    /* ===== I · MODULES MATRIX ===== */
+    /* ===== I Â· MODULES MATRIX ===== */
     .matrix-grid{grid-template-columns:1fr!important;gap:48px;}
     .matrix-grid > div{width:100%;}
     .matrix-grid h2{font-size:clamp(1.6rem, 4vw + .6rem, 2.6rem)!important;}
@@ -1516,7 +1516,7 @@
     .matrix-list .row .chips > *,
     .matrix-list .row .pills > *{padding:4px 10px;font-size:10px;letter-spacing:.10em;}
 
-    /* ===== J · STACK ===== */
+    /* ===== J Â· STACK ===== */
     .stack-grid{grid-template-columns:1fr!important;gap:16px;}
     .stack-block{padding:24px 6vw;}
     .stack-block .lab{display:block;margin-bottom:10px;font-size:10px;letter-spacing:.18em;}
@@ -1525,14 +1525,14 @@
     .stack-block .chips-v{margin-top:14px;gap:6px;}
     .stack-block .chips-v span{font-size:12px;padding:6px 10px;}
 
-    /* ===== K · NUMBERS ===== */
+    /* ===== K Â· NUMBERS ===== */
     .numbers .grid{gap:32px;padding-top:32px;margin-top:40px;}
     .numbers .cell .n{font-size:clamp(2.5rem, 10vw, 5rem)!important;line-height:1;letter-spacing:-.03em;}
     .numbers .cell .l{font-size:clamp(.85rem, 1.5vw, 1rem);letter-spacing:.16em;color:rgba(14,20,25,.65)!important;margin-top:14px;}
     .numbers .cell .s,
     .numbers .cell .u{font-size:clamp(.7rem, 1.2vw, .85rem);color:rgba(14,20,25,.55)!important;margin-top:10px;line-height:1.5;}
 
-    /* ===== L · END FRAME ===== */
+    /* ===== L Â· END FRAME ===== */
     .end{min-height:100svh;padding-bottom:calc(40px + env(safe-area-inset-bottom))!important;}
     .end .container.frame-content{min-height:calc(100svh - 160px)!important;}
     .end h2{margin-bottom:0;text-wrap:balance;}
@@ -1542,7 +1542,7 @@
     .email-form input{width:100%;max-width:360px;min-height:48px;padding:14px 16px;border:1px solid rgba(245,241,234,.45);background:rgba(20,24,29,.30);font-size:15px;}
     .email-form button{width:100%;max-width:360px;min-height:48px;padding:14px 16px;border:none;border-top:none;font-size:13px;letter-spacing:.06em;}
 
-    /* ===== M · FOOTER (.end-foot) ===== */
+    /* ===== M Â· FOOTER (.end-foot) ===== */
     .end-foot{
       flex-direction:column;align-items:center;text-align:center;
       gap:10px;
@@ -1553,14 +1553,14 @@
     .end-foot > span{display:block;}
   }
 
-  /* Tablet portrait specifics (480–1099) */
+  /* Tablet portrait specifics (480â€“1099) */
   @media (min-width: 480px) and (max-width: 1099px){
     .doctrine-points{gap:40px!important;}
     .numbers .grid{grid-template-columns:repeat(2,1fr)!important;gap:32px!important;}
     .stack-grid{grid-template-columns:1fr!important;}
   }
 
-  /* Phone (<480) — single-col Numbers + tighter doctrine gap */
+  /* Phone (<480) â€” single-col Numbers + tighter doctrine gap */
   @media (max-width: 479px){
     .doctrine-points{gap:28px!important;}
     .numbers .grid{grid-template-columns:1fr!important;gap:24px!important;}
@@ -1569,6 +1569,8 @@
 </style>
 </head>
 <body>
+<a href="https://app.neryth.com/login" class="cta-mini-fix" style="position:fixed;top:20px;right:24px;z-index:1000;padding:8px 18px;border:1px solid #C97A1B;color:#C97A1B;background:rgba(20,24,29,.65);backdrop-filter:blur(8px);font-family:'JetBrains Mono',ui-monospace,monospace;font-size:11px;letter-spacing:.18em;text-transform:uppercase;text-decoration:none;border-radius:0;transition:.25s;" onmouseover="this.style.background='#C97A1B';this.style.color='#14181D';" onmouseout="this.style.background='rgba(20,24,29,.65)';this.style.color='#C97A1B';">Open Dashboard</a>
+
 
 <!-- ============ CINEMA CHROME ============ -->
 <div class="chrome">
@@ -1579,22 +1581,22 @@
   <div class="chrome-bracket br"></div>
 </div>
 <div class="chrome-progress" id="chromeProgress"></div>
-<div class="chrome-text chrome-brand mono"><b>N · NERYTH</b></div>
+<div class="chrome-text chrome-brand mono"><b>N Â· NERYTH</b></div>
 <div class="chrome-text chrome-counter mono" id="frameCounter">FRAME 00 / XVI</div>
-<div class="chrome-text chrome-meta-l mono">A MULTI-SECTOR INDUSTRIAL CMMS · 2024–2026</div>
-<div class="chrome-text chrome-meta-r mono">© NERYTH · PRIVATE BETA</div>
+<div class="chrome-text chrome-meta-l mono">A MULTI-SECTOR INDUSTRIAL CMMS Â· 2024â€“2026</div>
+<div class="chrome-text chrome-meta-r mono">Â© NERYTH Â· PRIVATE BETA</div>
 
 <!-- ============ 00 COLD OPEN ============ -->
-<section class="cold" data-frame="00" data-label="00 · TITLE">
+<section class="cold" data-frame="00" data-label="00 Â· TITLE">
   <div class="letters" id="coldLetters">
     <span>N</span><span>E</span><span>R</span><span>Y</span><span>T</span><span>H</span>
   </div>
-  <div class="gps mono" id="coldGps">LAT 41.0153° N · LON 28.9795° E · ISTANBUL · INT'L WATERS</div>
+  <div class="gps mono" id="coldGps">LAT 41.0153Â° N Â· LON 28.9795Â° E Â· ISTANBUL Â· INT'L WATERS</div>
   <div class="scroll-prompt mono"><span>SCROLL</span><span class="line"></span></div>
 </section>
 
 <!-- ============ 01 HERO ============ -->
-<section class="frame pad hero" data-frame="01" data-label="01 · WIDE HERO">
+<section class="frame pad hero" data-frame="01" data-label="01 Â· WIDE HERO">
   <div class="stage-bg">
     <div class="bg-fallback"></div>
     <div class="bg-img" data-bg-src="img/cinematic/01-hero.png"></div>
@@ -1612,25 +1614,25 @@
         </div>
       </div>
       <div class="ticker">
-        <div class="row mono"><span>LAT</span><span class="v">41.0153° N</span></div>
-        <div class="row mono"><span>LON</span><span class="v">28.9795° E</span></div>
-        <div class="row mono"><span>VESSEL</span><span class="v">AEGEAN STAR — IMO 9472304</span></div>
-        <div class="row mono"><span>STATUS</span><span class="v" style="color:var(--green);">UNDERWAY · SLA NOMINAL</span></div>
-        <div class="row mono"><span>UPTIME</span><span class="v">99.94 % · 90D</span></div>
+        <div class="row mono"><span>LAT</span><span class="v">41.0153Â° N</span></div>
+        <div class="row mono"><span>LON</span><span class="v">28.9795Â° E</span></div>
+        <div class="row mono"><span>VESSEL</span><span class="v">AEGEAN STAR â€” IMO 9472304</span></div>
+        <div class="row mono"><span>STATUS</span><span class="v" style="color:var(--green);">UNDERWAY Â· SLA NOMINAL</span></div>
+        <div class="row mono"><span>UPTIME</span><span class="v">99.94 % Â· 90D</span></div>
       </div>
     </div>
     <div class="hero-mini">
       <div class="mini-card">
         <div class="l mono">INSPECTION CERT</div>
-        <div class="ttl">Class survey · valid through 12·2026</div>
+        <div class="ttl">Class survey Â· valid through 12Â·2026</div>
         <div class="check" style="margin-top:14px;">
           <svg viewBox="0 0 24 24" fill="none"><path d="M20 6L9 17l-5-5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <span>Certificate verified · DNV registry</span>
+          <span>Certificate verified Â· DNV registry</span>
         </div>
       </div>
       <div class="mini-card">
         <div class="l mono">FLEET HEALTH</div>
-        <div class="ttl">12 facilities · 218 critical assets</div>
+        <div class="ttl">12 facilities Â· 218 critical assets</div>
         <div class="pct">
           <div class="num">94<span style="font-size:18px;color:rgba(20,24,29,.55);">%</span></div>
           <div class="ring"><span class="mono">94</span></div>
@@ -1641,7 +1643,7 @@
 </section>
 
 <!-- ============ 02 DOCTRINE GRID ============ -->
-<section class="frame pad" data-frame="02" data-label="02 · DOCTRINE">
+<section class="frame pad" data-frame="02" data-label="02 Â· DOCTRINE">
   <div class="container frame-content">
     <div class="doctrine-grid">
       <div class="image">
@@ -1650,26 +1652,26 @@
           <div class="bg-img" data-bg-src="img/cinematic/02-manifesto.png"></div>
           <div class="bg-veil"></div>
         </div>
-        <div class="label mono">PLATE I · BEARING SURFACE · MAN B&W 6S60ME-C</div>
+        <div class="label mono">PLATE I Â· BEARING SURFACE Â· MAN B&W 6S60ME-C</div>
       </div>
       <div class="doctrine-copy">
         <h2>One platform. <em>Eleven shapes.</em><br/>Zero compromises.</h2>
-        <p class="lead">Most CMMS tools force every team into the same forms, the same fields, the same flow. Neryth flips that — the basics stay consistent so a manager moving between facilities feels at home, while every facility wears the shape of its own sector underneath.</p>
+        <p class="lead">Most CMMS tools force every team into the same forms, the same fields, the same flow. Neryth flips that â€” the basics stay consistent so a manager moving between facilities feels at home, while every facility wears the shape of its own sector underneath.</p>
         <div class="doctrine-points">
-          <div class="pt"><span class="n mono">01 · FITS YOUR FACILITY</span><h4>Your facility's shape, <em>not someone else's spreadsheet.</em></h4><p>A shipyard runs nothing like a bottling line. With Neryth, each site keeps its own forms, its own calendar, its own compliance rhythm — and the team moving between them still feels at home.</p></div>
-          <div class="pt"><span class="n mono">02 · ALWAYS THE SAME CORE</span><h4>The day-to-day basics, <em>everywhere they're needed.</em></h4><p>Work orders, inspections, parts, running hours, schedules, the assistant — the things every team uses, working the same way on every site so nobody has to relearn them.</p></div>
-          <div class="pt"><span class="n mono">03 · SHAPED BY SECTOR</span><h4>The specifics of your trade, <em>built right in.</em></h4><p>Maritime gets class &amp; flag certificates. Aviation gets A/B/C checks. Manufacturing gets line-balance PM. Each one shows up automatically — no setup project, no consultancy invoice.</p></div>
-          <div class="pt"><span class="n mono">04 · THE RIGHT VIEW, BY ROLE</span><h4>Everyone sees <em>what they need</em>, nothing they shouldn't.</h4><p>The technician sees today's work. The manager sees costs and trends. The requester sees their own ticket. Quiet, automatic, and out of the way.</p></div>
+          <div class="pt"><span class="n mono">01 Â· FITS YOUR FACILITY</span><h4>Your facility's shape, <em>not someone else's spreadsheet.</em></h4><p>A shipyard runs nothing like a bottling line. With Neryth, each site keeps its own forms, its own calendar, its own compliance rhythm â€” and the team moving between them still feels at home.</p></div>
+          <div class="pt"><span class="n mono">02 Â· ALWAYS THE SAME CORE</span><h4>The day-to-day basics, <em>everywhere they're needed.</em></h4><p>Work orders, inspections, parts, running hours, schedules, the assistant â€” the things every team uses, working the same way on every site so nobody has to relearn them.</p></div>
+          <div class="pt"><span class="n mono">03 Â· SHAPED BY SECTOR</span><h4>The specifics of your trade, <em>built right in.</em></h4><p>Maritime gets class &amp; flag certificates. Aviation gets A/B/C checks. Manufacturing gets line-balance PM. Each one shows up automatically â€” no setup project, no consultancy invoice.</p></div>
+          <div class="pt"><span class="n mono">04 Â· THE RIGHT VIEW, BY ROLE</span><h4>Everyone sees <em>what they need</em>, nothing they shouldn't.</h4><p>The technician sees today's work. The manager sees costs and trends. The requester sees their own ticket. Quiet, automatic, and out of the way.</p></div>
         </div>
       </div>
     </div>
 
   </div>
-  <div class="edge-vrl"><span class="vrl mono">SECTION I · DOCTRINE — ELEVEN SHAPES, ONE PLATFORM</span></div>
+  <div class="edge-vrl"><span class="vrl mono">SECTION I Â· DOCTRINE â€” ELEVEN SHAPES, ONE PLATFORM</span></div>
 </section>
 
 <!-- ============ 03 SECTORS STATIC INDEX ============ -->
-<section class="sectors-static" data-frame="03" data-label="03 · SECTORS">
+<section class="sectors-static" data-frame="03" data-label="03 Â· SECTORS">
   <div class="container frame-content">
     <div class="sectors-grid">
       <div class="sectors-left">
@@ -1677,20 +1679,20 @@
         <div class="underline"></div>
         <div class="cap mono">FACILITY-LEVEL ASSIGNMENT</div>
         <h2>Eleven shapes. <em>One platform.</em></h2>
-        <p>Each facility keeps its own character. A shipyard isn't a wind farm isn't a bottling line — your platform shouldn't pretend they are.</p>
+        <p>Each facility keeps its own character. A shipyard isn't a wind farm isn't a bottling line â€” your platform shouldn't pretend they are.</p>
       </div>
       <div class="sectors-list">
-        <div class="row"><span class="code">01</span><div class="name">Default <em>· general operations</em></div><div class="pills"><span class="chip">CORE BASICS</span><span class="chip">CUSTOM CHECKLISTS</span></div></div>
-        <div class="row"><span class="code">02</span><div class="name">Maritime &amp; shipyards <em>· class &amp; flag certs, drydock prep, crew ranks, engine hours</em></div><div class="pills"><span class="chip amber">CLASS · FLAG</span><span class="chip">DRYDOCK</span><span class="chip">ENGINE HOURS</span></div></div>
-        <div class="row"><span class="code">03</span><div class="name">Aviation maintenance <em>· A/B/C checks, AD/SB tracking, tail-number history</em></div><div class="pills"><span class="chip amber">A · B · C CHECKS</span><span class="chip">AD / SB</span><span class="chip">FH · FC</span></div></div>
-        <div class="row"><span class="code">04</span><div class="name">Manufacturing <em>· OEE-aligned PM, line balancing, asset BOMs</em></div><div class="pills"><span class="chip amber">OEE</span><span class="chip">LINE BAL</span><span class="chip">SPC</span></div></div>
-        <div class="row"><span class="code">05</span><div class="name">Facility management <em>· occupant requests, HVAC PM, vendor SLAs</em></div><div class="pills"><span class="chip">CAFM</span><span class="chip">HVAC</span><span class="chip">VENDOR SLA</span></div></div>
-        <div class="row"><span class="code">06</span><div class="name">Logistics &amp; transport <em>· mileage PM, DOT forms, driver mobile</em></div><div class="pills"><span class="chip">MILEAGE PM</span><span class="chip">DOT</span><span class="chip">DRIVER APP</span></div></div>
-        <div class="row"><span class="code">07</span><div class="name">Energy &amp; utilities <em>· vibration, HSE compliance, permit-to-work</em></div><div class="pills"><span class="chip amber">VIBRATION</span><span class="chip">HSE</span><span class="chip">LOTO</span></div></div>
-        <div class="row"><span class="code">08</span><div class="name">Telecommunications <em>· tower visits, generator hours, QoS-linked PM</em></div><div class="pills"><span class="chip">TOWER VISITS</span><span class="chip">GENSET</span><span class="chip">QOS PM</span></div></div>
-        <div class="row"><span class="code">09</span><div class="name">Agriculture <em>· seasonal PM, field inspections, equipment hours</em></div><div class="pills"><span class="chip">SEASONAL</span><span class="chip">FIELD WALK</span><span class="chip">IMPLEMENT HRS</span></div></div>
-        <div class="row"><span class="code">10</span><div class="name">Construction <em>· lift certs, daily walks, op licenses</em></div><div class="pills"><span class="chip amber">LIFT CERTS</span><span class="chip">DAILY LOG</span><span class="chip">OP LICENSE</span></div></div>
-        <div class="row"><span class="code">11</span><div class="name">Water &amp; wastewater <em>· pump rotation, compliance reports, plant PM</em></div><div class="pills"><span class="chip amber">PUMP ROTATION</span><span class="chip">COMPLIANCE</span><span class="chip">SAMPLING</span></div></div>
+        <div class="row"><span class="code">01</span><div class="name">Default <em>Â· general operations</em></div><div class="pills"><span class="chip">CORE BASICS</span><span class="chip">CUSTOM CHECKLISTS</span></div></div>
+        <div class="row"><span class="code">02</span><div class="name">Maritime &amp; shipyards <em>Â· class &amp; flag certs, drydock prep, crew ranks, engine hours</em></div><div class="pills"><span class="chip amber">CLASS Â· FLAG</span><span class="chip">DRYDOCK</span><span class="chip">ENGINE HOURS</span></div></div>
+        <div class="row"><span class="code">03</span><div class="name">Aviation maintenance <em>Â· A/B/C checks, AD/SB tracking, tail-number history</em></div><div class="pills"><span class="chip amber">A Â· B Â· C CHECKS</span><span class="chip">AD / SB</span><span class="chip">FH Â· FC</span></div></div>
+        <div class="row"><span class="code">04</span><div class="name">Manufacturing <em>Â· OEE-aligned PM, line balancing, asset BOMs</em></div><div class="pills"><span class="chip amber">OEE</span><span class="chip">LINE BAL</span><span class="chip">SPC</span></div></div>
+        <div class="row"><span class="code">05</span><div class="name">Facility management <em>Â· occupant requests, HVAC PM, vendor SLAs</em></div><div class="pills"><span class="chip">CAFM</span><span class="chip">HVAC</span><span class="chip">VENDOR SLA</span></div></div>
+        <div class="row"><span class="code">06</span><div class="name">Logistics &amp; transport <em>Â· mileage PM, DOT forms, driver mobile</em></div><div class="pills"><span class="chip">MILEAGE PM</span><span class="chip">DOT</span><span class="chip">DRIVER APP</span></div></div>
+        <div class="row"><span class="code">07</span><div class="name">Energy &amp; utilities <em>Â· vibration, HSE compliance, permit-to-work</em></div><div class="pills"><span class="chip amber">VIBRATION</span><span class="chip">HSE</span><span class="chip">LOTO</span></div></div>
+        <div class="row"><span class="code">08</span><div class="name">Telecommunications <em>Â· tower visits, generator hours, QoS-linked PM</em></div><div class="pills"><span class="chip">TOWER VISITS</span><span class="chip">GENSET</span><span class="chip">QOS PM</span></div></div>
+        <div class="row"><span class="code">09</span><div class="name">Agriculture <em>Â· seasonal PM, field inspections, equipment hours</em></div><div class="pills"><span class="chip">SEASONAL</span><span class="chip">FIELD WALK</span><span class="chip">IMPLEMENT HRS</span></div></div>
+        <div class="row"><span class="code">10</span><div class="name">Construction <em>Â· lift certs, daily walks, op licenses</em></div><div class="pills"><span class="chip amber">LIFT CERTS</span><span class="chip">DAILY LOG</span><span class="chip">OP LICENSE</span></div></div>
+        <div class="row"><span class="code">11</span><div class="name">Water &amp; wastewater <em>Â· pump rotation, compliance reports, plant PM</em></div><div class="pills"><span class="chip amber">PUMP ROTATION</span><span class="chip">COMPLIANCE</span><span class="chip">SAMPLING</span></div></div>
       </div>
     </div>
   </div>
@@ -1703,13 +1705,13 @@
         <div class="pane">
           <div class="left">
             <div class="num">03</div>
-            <div class="code mono">SECTOR · MARITIME</div>
+            <div class="code mono">SECTOR Â· MARITIME</div>
           </div>
           <div class="right">
             <h3>Class &amp; flag certificates, drydock cycles, running hours per engine.</h3>
             <p>Fleet registry indexed by IMO. Engine-hour rollups quietly drive what gets scheduled next. Survey expiry dashboards keep class status visible 365/180/90 days out.</p>
             <div class="chips">
-              <span class="chip amber">CLASS · FLAG CERTS</span><span class="chip">DRYDOCK</span><span class="chip">ENGINE HOURS</span><span class="chip">SURVEY CALENDAR</span>
+              <span class="chip amber">CLASS Â· FLAG CERTS</span><span class="chip">DRYDOCK</span><span class="chip">ENGINE HOURS</span><span class="chip">SURVEY CALENDAR</span>
             </div>
           </div>
         </div>
@@ -1718,11 +1720,11 @@
       <div class="sector-card" data-i="1">
         <div class="stage-bg"><div class="bg-fallback"></div><div class="bg-img" data-bg-src="img/cinematic/04-aviation.png"></div><div class="bg-veil"></div><div class="bg-grain"></div></div>
         <div class="pane">
-          <div class="left"><div class="num">04</div><div class="code mono">SECTOR · AVIATION</div></div>
+          <div class="left"><div class="num">04</div><div class="code mono">SECTOR Â· AVIATION</div></div>
           <div class="right">
             <h3>A / B / C checks tracked per tail. Airworthiness Directives never miss the line.</h3>
             <p>Cycles &amp; hours per airframe. Service Bulletins routed to MANAGER role. Component lifecycle tied to FH/FC/CY counters with rotable swap history.</p>
-            <div class="chips"><span class="chip amber">A · B · C CHECKS</span><span class="chip">AD / SB</span><span class="chip">FH · FC · CY</span><span class="chip">ROTABLE POOL</span></div>
+            <div class="chips"><span class="chip amber">A Â· B Â· C CHECKS</span><span class="chip">AD / SB</span><span class="chip">FH Â· FC Â· CY</span><span class="chip">ROTABLE POOL</span></div>
           </div>
         </div>
       </div>
@@ -1730,7 +1732,7 @@
       <div class="sector-card" data-i="2">
         <div class="stage-bg"><div class="bg-fallback"></div><div class="bg-img" data-bg-src="img/cinematic/05-manufacturing.png"></div><div class="bg-veil"></div><div class="bg-grain"></div></div>
         <div class="pane">
-          <div class="left"><div class="num">05</div><div class="code mono">SECTOR · MANUFACTURING</div></div>
+          <div class="left"><div class="num">05</div><div class="code mono">SECTOR Â· MANUFACTURING</div></div>
           <div class="right">
             <h3>OEE-driven PM. Line balancing is the schedule, not a side artifact.</h3>
             <p>PM tasks bound to availability/performance/quality bands. Changeover playbooks. Downtime classified to Six Big Losses. SPC alerts route through SLA timers.</p>
@@ -1742,11 +1744,11 @@
       <div class="sector-card" data-i="3">
         <div class="stage-bg"><div class="bg-fallback"></div><div class="bg-img" data-bg-src="img/cinematic/06-energy.png"></div><div class="bg-veil"></div><div class="bg-grain"></div></div>
         <div class="pane">
-          <div class="left"><div class="num">06</div><div class="code mono">SECTOR · ENERGY</div></div>
+          <div class="left"><div class="num">06</div><div class="code mono">SECTOR Â· ENERGY</div></div>
           <div class="right">
             <h3>Vibration trends, tagged HSE permits, blade-pitch counters.</h3>
             <p>Condition data ingested per asset. LOTO permits embedded in WO flow. Switching schedules and crew certifications gate the assignment screen.</p>
-            <div class="chips"><span class="chip amber">VIBRATION TRENDS</span><span class="chip">HSE PERMITS · LOTO</span><span class="chip">SWITCHING SCHED</span><span class="chip">CREW CERTS</span></div>
+            <div class="chips"><span class="chip amber">VIBRATION TRENDS</span><span class="chip">HSE PERMITS Â· LOTO</span><span class="chip">SWITCHING SCHED</span><span class="chip">CREW CERTS</span></div>
           </div>
         </div>
       </div>
@@ -1754,7 +1756,7 @@
       <div class="sector-card" data-i="4">
         <div class="stage-bg"><div class="bg-fallback"></div><div class="bg-img" data-bg-src="img/cinematic/07-telecom.png"></div><div class="bg-veil"></div><div class="bg-grain"></div></div>
         <div class="pane">
-          <div class="left"><div class="num">07</div><div class="code mono">SECTOR · TELECOM</div></div>
+          <div class="left"><div class="num">07</div><div class="code mono">SECTOR Â· TELECOM</div></div>
           <div class="right">
             <h3>Tower visits scheduled around QoS dips, never around calendar drift.</h3>
             <p>Routes optimized per region. RAN incident tickets cross-referenced with PM history. Generator runtime logged per site, fuel burn projected for next visit.</p>
@@ -1766,7 +1768,7 @@
       <div class="sector-card" data-i="5">
         <div class="stage-bg"><div class="bg-fallback"></div><div class="bg-img" data-bg-src="img/cinematic/08-construction.png"></div><div class="bg-veil"></div><div class="bg-grain"></div></div>
         <div class="pane">
-          <div class="left"><div class="num">08</div><div class="code mono">SECTOR · CONSTRUCTION</div></div>
+          <div class="left"><div class="num">08</div><div class="code mono">SECTOR Â· CONSTRUCTION</div></div>
           <div class="right">
             <h3>Lift certificates, operator licenses, daily plant logs.</h3>
             <p>Crane &amp; lift inspection cadence is regulatory, not optional. Operator competency verified before WO assignment. Plant-yard transfers booked with auto-PM rollover.</p>
@@ -1778,7 +1780,7 @@
       <div class="sector-card" data-i="6">
         <div class="stage-bg"><div class="bg-fallback"></div><div class="bg-img" data-bg-src="img/cinematic/09-water.png"></div><div class="bg-veil"></div><div class="bg-grain"></div></div>
         <div class="pane">
-          <div class="left"><div class="num">09</div><div class="code mono">SECTOR · WATER &amp; WASTEWATER</div></div>
+          <div class="left"><div class="num">09</div><div class="code mono">SECTOR Â· WATER &amp; WASTEWATER</div></div>
           <div class="right">
             <h3>Pump rotation, chemistry sampling, compliance reports built into the close-out.</h3>
             <p>Lead/standby pump alternation runs on duty-hour rules. Sampling cadence bound to permit schedule. Regulator-ready PDFs export at the click of a closed work order.</p>
@@ -1791,7 +1793,7 @@
 </section>
 
 <!-- ============ FEATURE REEL ============ -->
-<section class="feature-reel" data-frame="04" data-label="04 · FEATURES">
+<section class="feature-reel" data-frame="04" data-label="04 Â· FEATURES">
   <div id="featurePin" class="feature-pin">
     <div class="feature-index" id="featureIndex">
       <span class="item" data-i="0">04 / WORK ORDERS</span>
@@ -1810,7 +1812,7 @@
         <div class="pane">
           <div class="copy">
             <h3>Work orders that detect <em>repeat failures</em>, not a ticket queue.</h3>
-            <p>Auto-assign by skill and rank. SLA timers visible on every card. When the same part fails three times in 30 days, Neryth raises a Repeat Alert with the previous WO history — not a generic “similar tickets” widget.</p>
+            <p>Auto-assign by skill and rank. SLA timers visible on every card. When the same part fails three times in 30 days, Neryth raises a Repeat Alert with the previous WO history â€” not a generic â€œsimilar ticketsâ€ widget.</p>
             <div class="chips"><span class="chip amber">REPEAT-FAULT DETECT</span><span class="chip">SLA TIMERS</span><span class="chip">SMART ASSIGNMENT</span></div>
           </div>
           <div class="mock">
@@ -1832,11 +1834,11 @@
                   <div class="mini-kpi coral"><div class="l">OVERDUE</div><div class="v">0</div></div>
                 </div>
                 <div style="display:flex;gap:8px;margin:12px 0 10px;font-size:10px;font-family:'JetBrains Mono',monospace;color:rgba(20,24,29,.55);letter-spacing:.04em;flex-wrap:wrap;">
-                  <span style="flex:1;padding:6px 10px;border:1px solid var(--line);">⌕ Search work orders…</span>
-                  <span style="padding:6px 10px;border:1px solid var(--line);">All Statuses ▾</span>
-                  <span style="padding:6px 10px;border:1px solid var(--line);">All Types ▾</span>
-                  <span style="padding:6px 10px;border:1px solid var(--line);">All Priorities ▾</span>
-                  <span style="padding:6px 10px;border:1px solid var(--line);">All Facilities ▾</span>
+                  <span style="flex:1;padding:6px 10px;border:1px solid var(--line);">âŒ• Search work ordersâ€¦</span>
+                  <span style="padding:6px 10px;border:1px solid var(--line);">All Statuses â–¾</span>
+                  <span style="padding:6px 10px;border:1px solid var(--line);">All Types â–¾</span>
+                  <span style="padding:6px 10px;border:1px solid var(--line);">All Priorities â–¾</span>
+                  <span style="padding:6px 10px;border:1px solid var(--line);">All Facilities â–¾</span>
                 </div>
                 <div class="wo-rows">
                   <div class="wo-row crit">
@@ -1849,7 +1851,7 @@
                         <span class="pri" style="background:rgba(20,24,29,.05);color:rgba(20,24,29,.55);border-color:var(--line);">Corrective</span>
                       </div>
                       <div class="wo-row-title">Fuel Pump Emergency Repair</div>
-                      <div class="wo-row-meta mono">MV Demo Star · Fuel Pump · Recording Admin · 05/09/2026 · 6h</div>
+                      <div class="wo-row-meta mono">MV Demo Star Â· Fuel Pump Â· Recording Admin Â· 05/09/2026 Â· 6h</div>
                     </div>
                     <div class="wo-row-prog"><span class="d on"></span><span class="d"></span><span class="d"></span><span class="d"></span><span class="d"></span><span class="lab mono">1/5</span></div>
                   </div>
@@ -1863,7 +1865,7 @@
                         <span class="pri" style="background:rgba(20,24,29,.05);color:rgba(20,24,29,.55);border-color:var(--line);">Planned</span>
                       </div>
                       <div class="wo-row-title">Oil Filter Periodic Maintenance</div>
-                      <div class="wo-row-meta mono">MV Demo Star · Oil Filter · Recording Admin · 05/13/2026 · 2h</div>
+                      <div class="wo-row-meta mono">MV Demo Star Â· Oil Filter Â· Recording Admin Â· 05/13/2026 Â· 2h</div>
                     </div>
                     <div class="wo-row-prog"><span class="d"></span><span class="d"></span><span class="d"></span><span class="d"></span><span class="d"></span><span class="lab mono">0/5</span></div>
                   </div>
@@ -1877,9 +1879,9 @@
                         <span class="pri" style="background:rgba(20,24,29,.05);color:rgba(20,24,29,.55);border-color:var(--line);">Planned</span>
                       </div>
                       <div class="wo-row-title">Generator Air Filter Replacement</div>
-                      <div class="wo-row-meta mono">MV Demo Star · Generator Air Filter · 05/15/2026 · 1h</div>
+                      <div class="wo-row-meta mono">MV Demo Star Â· Generator Air Filter Â· 05/15/2026 Â· 1h</div>
                     </div>
-                    <div class="wo-row-prog" style="opacity:.4;"><span class="d"></span><span class="d"></span><span class="d"></span><span class="d"></span><span class="d"></span><span class="lab mono">—</span></div>
+                    <div class="wo-row-prog" style="opacity:.4;"><span class="d"></span><span class="d"></span><span class="d"></span><span class="d"></span><span class="d"></span><span class="lab mono">â€”</span></div>
                   </div>
                 </div>
               </div>
@@ -1893,18 +1895,18 @@
         <div class="pane">
           <div class="copy">
             <h3>AI that <em>cites the manual page.</em></h3>
-            <p>Upload your equipment manuals once. Then anyone on the team can ask in their own words and get a real answer in seconds — with the manual page it came from, every time. The hours your senior tech used to spend reading PDFs to other people are back in their day.</p>
+            <p>Upload your equipment manuals once. Then anyone on the team can ask in their own words and get a real answer in seconds â€” with the manual page it came from, every time. The hours your senior tech used to spend reading PDFs to other people are back in their day.</p>
             <div class="chips"><span class="chip amber">ANSWERS FROM YOUR MANUALS</span><span class="chip">SHOWS THE SOURCE</span><span class="chip">NEVER INVENTS</span></div>
           </div>
           <div class="mock">
             <div class="mockup">
               <div class="mockup-bar"><div class="dots"><i></i><i></i><i></i></div></div>
               <div class="mock-chat">
-                <div class="hd" style="align-items:flex-start;padding-bottom:12px;"><div style="display:flex;flex-direction:column;gap:4px;letter-spacing:0;"><span style="font-family:'Inter Tight',sans-serif;font-size:12px;font-weight:500;color:var(--ink);letter-spacing:.01em;text-transform:none;">Maintenance Assistant</span><span style="font-family:'JetBrains Mono',monospace;font-size:9px;color:rgba(20,24,29,.5);letter-spacing:.14em;">connected · grounded in your manuals</span></div><div style="display:flex;align-items:center;gap:7px;"><span style="width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 6px var(--green);"></span><span style="font-family:'JetBrains Mono',monospace;font-size:8.5px;color:rgba(20,24,29,.55);letter-spacing:.14em;">LIVE</span><span class="orb"></span></div></div>
+                <div class="hd" style="align-items:flex-start;padding-bottom:12px;"><div style="display:flex;flex-direction:column;gap:4px;letter-spacing:0;"><span style="font-family:'Inter Tight',sans-serif;font-size:12px;font-weight:500;color:var(--ink);letter-spacing:.01em;text-transform:none;">Maintenance Assistant</span><span style="font-family:'JetBrains Mono',monospace;font-size:9px;color:rgba(20,24,29,.5);letter-spacing:.14em;">connected Â· grounded in your manuals</span></div><div style="display:flex;align-items:center;gap:7px;"><span style="width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 6px var(--green);"></span><span style="font-family:'JetBrains Mono',monospace;font-size:8.5px;color:rgba(20,24,29,.55);letter-spacing:.14em;">LIVE</span><span class="orb"></span></div></div>
                 <div class="b u">What torque spec should I use when replacing the valves on the fuel pump for WO-2026-D002?</div>
-                <div class="b bot">For the high-pressure fuel pump on MV Demo Star (Main Engine System, part MAN-FP-001), valve seat torque is 80 N·m, applied in two stages with the calibrated tensioner.<div class="src">SOURCE · MAN-FP-001 MANUAL · §6.3 · P.142</div></div>
+                <div class="b bot">For the high-pressure fuel pump on MV Demo Star (Main Engine System, part MAN-FP-001), valve seat torque is 80 NÂ·m, applied in two stages with the calibrated tensioner.<div class="src">SOURCE Â· MAN-FP-001 MANUAL Â· Â§6.3 Â· P.142</div></div>
                 <div class="b u">Any history on this part?</div>
-                <div class="b bot">Yes — WO-2026-D002 is in progress now (1/5 steps complete, due 09 May). One earlier maintenance: scheduled WO-2026-D001 for the oil filter on the same engine. No closed work orders yet on MAN-FP-001 — this is the first emergency repair logged.<div class="src">SOURCE · WORK_ORDERS · FACILITY=MV_DEMO_STAR · PART=MAN-FP-001</div></div>
+                <div class="b bot">Yes â€” WO-2026-D002 is in progress now (1/5 steps complete, due 09 May). One earlier maintenance: scheduled WO-2026-D001 for the oil filter on the same engine. No closed work orders yet on MAN-FP-001 â€” this is the first emergency repair logged.<div class="src">SOURCE Â· WORK_ORDERS Â· FACILITY=MV_DEMO_STAR Â· PART=MAN-FP-001</div></div>
               </div>
             </div>
           </div>
@@ -1923,14 +1925,14 @@
             <div class="mockup">
               <div class="mockup-bar"><div class="dots"><i></i><i></i><i></i></div></div>
               <div class="mock-check">
-                <div class="hd"><h5>Weekly Inspection · Main Engine #2</h5><div class="meta">CHK-204 · 5 / 5 fields</div></div>
-                <div class="item ok"><span class="ic">✓</span><span>Cooling system level</span><span class="pf">PASS</span></div>
-                <div class="item ok"><span class="ic">✓</span><span>Oil pressure</span><span class="pf">PASS</span></div>
+                <div class="hd"><h5>Weekly Inspection Â· Main Engine #2</h5><div class="meta">CHK-204 Â· 5 / 5 fields</div></div>
+                <div class="item ok"><span class="ic">âœ“</span><span>Cooling system level</span><span class="pf">PASS</span></div>
+                <div class="item ok"><span class="ic">âœ“</span><span>Oil pressure</span><span class="pf">PASS</span></div>
                 <div class="item warn"><span class="ic">!</span><span>Vibration level</span><span class="pf">WARN</span></div>
-                <div class="item ok"><span class="ic">✓</span><span>Photo evidence · inspection</span><span class="pf">PASS</span></div>
-                <div class="item open"><span class="ic">○</span><span>Technician sign-off</span><span class="pf">PEND</span></div>
+                <div class="item ok"><span class="ic">âœ“</span><span>Photo evidence Â· inspection</span><span class="pf">PASS</span></div>
+                <div class="item open"><span class="ic">â—‹</span><span>Technician sign-off</span><span class="pf">PEND</span></div>
                 <div class="photos"><div class="ph"></div><div class="ph"></div><div class="ph"></div></div>
-                <div class="export"><span class="b">Export PDF →</span></div>
+                <div class="export"><span class="b">Export PDF â†’</span></div>
               </div>
             </div>
           </div>
@@ -1942,7 +1944,7 @@
         <div class="pane">
           <div class="copy">
             <h3>Parts tied to <em>assets</em>, not spreadsheet rows.</h3>
-            <p>BOM bound to each asset hierarchy. Auto-deduct on WO close. Reorder threshold alerts. QR-tagged bins. Multi-warehouse stock with movement history. Neryth knows <em>this</em> bearing fits <em>this</em> engine — not just “a 6308”.</p>
+            <p>BOM bound to each asset hierarchy. Auto-deduct on WO close. Reorder threshold alerts. QR-tagged bins. Multi-warehouse stock with movement history. Neryth knows <em>this</em> bearing fits <em>this</em> engine â€” not just â€œa 6308â€.</p>
             <div class="chips"><span class="chip amber">ASSET-BOUND BOM</span><span class="chip">AUTO-DEDUCT</span><span class="chip">QR BINS</span></div>
           </div>
           <div class="mock">
@@ -1957,16 +1959,16 @@
                   <div style="font-size:11px;padding:6px 12px;background:rgba(31,138,91,.16);border:1px solid rgba(31,138,91,.45);color:var(--cyan);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;">+ New Item</div>
                 </div>
                 <div style="display:flex;gap:8px;margin:0 0 10px;font-size:10px;font-family:'JetBrains Mono',monospace;color:rgba(20,24,29,.55);letter-spacing:.04em;">
-                  <span style="flex:1;padding:6px 10px;border:1px solid var(--line);">⌕ Search inventory…</span>
-                  <span style="padding:6px 10px;border:1px solid rgba(217,119,87,.4);color:var(--amber);">⚠ Low Stock</span>
-                  <span style="padding:6px 10px;border:1px solid rgba(212,75,82,.4);color:var(--coral);">⚠ Shortage Only</span>
+                  <span style="flex:1;padding:6px 10px;border:1px solid var(--line);">âŒ• Search inventoryâ€¦</span>
+                  <span style="padding:6px 10px;border:1px solid rgba(217,119,87,.4);color:var(--amber);">âš  Low Stock</span>
+                  <span style="padding:6px 10px;border:1px solid rgba(212,75,82,.4);color:var(--coral);">âš  Shortage Only</span>
                 </div>
                 <table>
                   <thead><tr><th>Item</th><th>Part No</th><th class="num">Stock</th><th>Min.</th><th>Unit</th><th>Location</th><th>Supplier</th></tr></thead>
                   <tbody>
-                    <tr><td><div>Engine Oil 15W-40</div><div class="sku">Main engine oil</div></td><td class="sku">MY-15W40</td><td class="num">200</td><td><div style="display:flex;align-items:center;gap:6px;"><span style="font-size:9px;color:rgba(20,24,29,.5);">50</span><div style="flex:1;height:4px;background:rgba(20,24,29,.08);position:relative;"><div style="position:absolute;inset:0;width:100%;background:var(--green);"></div></div></div></td><td class="sku">litre</td><td class="sku">Store B – Tank 1</td><td class="sku">Marine Spare Parts Inc.</td></tr>
-                    <tr style="background:rgba(217,119,87,.08);"><td><div>Gasket Set <span style="color:var(--amber);">⚠</span></div><div class="sku">Engine general gasket set</div></td><td class="sku">CS-DEMO-001</td><td class="num" style="color:var(--coral);">1</td><td><div style="display:flex;align-items:center;gap:6px;"><span style="font-size:9px;color:rgba(20,24,29,.5);">2</span><div style="flex:1;height:4px;background:rgba(20,24,29,.08);position:relative;"><div style="position:absolute;inset:0;width:50%;background:var(--amber);"></div></div></div></td><td class="sku">piece</td><td class="sku">Store A – Shelf 3</td><td class="sku" style="color:rgba(20,24,29,.35);">—</td></tr>
-                    <tr><td><div>Oil Filter (Spare)</div><div class="sku">Main engine oil filter spare</div></td><td class="sku">OF-001-SPR</td><td class="num">5</td><td><div style="display:flex;align-items:center;gap:6px;"><span style="font-size:9px;color:rgba(20,24,29,.5);">2</span><div style="flex:1;height:4px;background:rgba(20,24,29,.08);position:relative;"><div style="position:absolute;inset:0;width:100%;background:var(--green);"></div></div></div></td><td class="sku">piece</td><td class="sku">Store A – Shelf 1</td><td class="sku">Marine Spare Parts Inc.</td></tr>
+                    <tr><td><div>Engine Oil 15W-40</div><div class="sku">Main engine oil</div></td><td class="sku">MY-15W40</td><td class="num">200</td><td><div style="display:flex;align-items:center;gap:6px;"><span style="font-size:9px;color:rgba(20,24,29,.5);">50</span><div style="flex:1;height:4px;background:rgba(20,24,29,.08);position:relative;"><div style="position:absolute;inset:0;width:100%;background:var(--green);"></div></div></div></td><td class="sku">litre</td><td class="sku">Store B â€“ Tank 1</td><td class="sku">Marine Spare Parts Inc.</td></tr>
+                    <tr style="background:rgba(217,119,87,.08);"><td><div>Gasket Set <span style="color:var(--amber);">âš </span></div><div class="sku">Engine general gasket set</div></td><td class="sku">CS-DEMO-001</td><td class="num" style="color:var(--coral);">1</td><td><div style="display:flex;align-items:center;gap:6px;"><span style="font-size:9px;color:rgba(20,24,29,.5);">2</span><div style="flex:1;height:4px;background:rgba(20,24,29,.08);position:relative;"><div style="position:absolute;inset:0;width:50%;background:var(--amber);"></div></div></div></td><td class="sku">piece</td><td class="sku">Store A â€“ Shelf 3</td><td class="sku" style="color:rgba(20,24,29,.35);">â€”</td></tr>
+                    <tr><td><div>Oil Filter (Spare)</div><div class="sku">Main engine oil filter spare</div></td><td class="sku">OF-001-SPR</td><td class="num">5</td><td><div style="display:flex;align-items:center;gap:6px;"><span style="font-size:9px;color:rgba(20,24,29,.5);">2</span><div style="flex:1;height:4px;background:rgba(20,24,29,.08);position:relative;"><div style="position:absolute;inset:0;width:100%;background:var(--green);"></div></div></div></td><td class="sku">piece</td><td class="sku">Store A â€“ Shelf 1</td><td class="sku">Marine Spare Parts Inc.</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -1987,16 +1989,16 @@
             <div class="phone">
               <div class="notch"></div>
               <div class="pscreen">
-                <div class="pstatus"><span>09:42</span><span>5G ▮▮▮▮ · 84%</span></div>
+                <div class="pstatus"><span>09:42</span><span>5G â–®â–®â–®â–® Â· 84%</span></div>
                 <div class="greet">Good morning, <em>Morgan Reyes</em></div>
-                <div class="sub mono">TECHNICIAN · MV DEMO STAR</div>
-                <div class="counter-bar"><div><div class="l">TODAY'S TASKS</div><div class="v">12 / 18 done</div></div><div style="text-align:right;"><div class="l" style="color:rgba(20,24,29,.4);">SLA</div><div class="v" style="color:var(--green);">●</div></div></div>
+                <div class="sub mono">TECHNICIAN Â· MV DEMO STAR</div>
+                <div class="counter-bar"><div><div class="l">TODAY'S TASKS</div><div class="v">12 / 18 done</div></div><div style="text-align:right;"><div class="l" style="color:rgba(20,24,29,.4);">SLA</div><div class="v" style="color:var(--green);">â—</div></div></div>
                 <div class="tasks">
-                  <div class="task done"><span class="ic">✓</span><span class="ttl">QR scan · MAN-FP-001</span></div>
-                  <div class="task prog"><span class="ic">◐</span><span class="ttl">WO-2026-D001 · oil change</span></div>
-                  <div class="task del"><span class="ic">●</span><span class="ttl">Part delivered · OF-001-SPR</span></div>
-                  <div class="task"><span class="ic">○</span><span class="ttl">Fuel pump · inspection</span></div>
-                  <div class="task"><span class="ic">📷</span><span class="ttl">Cooling system · photo</span></div>
+                  <div class="task done"><span class="ic">âœ“</span><span class="ttl">QR scan Â· MAN-FP-001</span></div>
+                  <div class="task prog"><span class="ic">â—</span><span class="ttl">WO-2026-D001 Â· oil change</span></div>
+                  <div class="task del"><span class="ic">â—</span><span class="ttl">Part delivered Â· OF-001-SPR</span></div>
+                  <div class="task"><span class="ic">â—‹</span><span class="ttl">Fuel pump Â· inspection</span></div>
+                  <div class="task"><span class="ic">ğŸ“·</span><span class="ttl">Cooling system Â· photo</span></div>
                 </div>
               </div>
               <div class="fab">+</div>
@@ -2010,19 +2012,19 @@
         <div class="pane">
           <div class="copy">
             <h3>Certificate trails that <em>hold up at survey.</em></h3>
-            <p>Survey week stops being a fire drill. Renewals nudge you 90, 60, and 30 days out — long before the auditor arrives — and every certificate, signature and photo is already where the inspector expects to find it. Maritime class &amp; flag, aviation airworthiness, energy environmental: your sector's framework, set up for you.</p>
+            <p>Survey week stops being a fire drill. Renewals nudge you 90, 60, and 30 days out â€” long before the auditor arrives â€” and every certificate, signature and photo is already where the inspector expects to find it. Maritime class &amp; flag, aviation airworthiness, energy environmental: your sector's framework, set up for you.</p>
             <div class="chips"><span class="chip amber">90 / 60 / 30 NUDGES</span><span class="chip">SECTOR FRAMEWORKS</span><span class="chip">AUDITOR-READY</span></div>
           </div>
           <div class="mock">
             <div class="mockup">
               <div class="mockup-bar"><div class="dots"><i></i><i></i><i></i></div></div>
               <div class="mock-cert">
-                <div class="hd"><h5>Certificate calendar · M/V Aegean Star</h5><div class="meta">4 ACTIVE · 1 DUE SOON</div></div>
-                <div class="row"><div><div class="name">IMO MLC 2006</div><div class="vessel">VESSEL · M/V AEGEAN STAR · IMO 9472304</div></div><div class="days">132 D</div><div><span class="stat ok">VALID</span></div></div>
-                <div class="row"><div><div class="name">DNV Class Survey</div><div class="vessel">EXP · 2026-03-14</div></div><div class="days">38 D</div><div><span class="stat warn">RENEW SOON</span></div></div>
-                <div class="row"><div><div class="name">Flag State Inspection</div><div class="vessel">EXP · 2027-01-22</div></div><div class="days">352 D</div><div><span class="stat ok">VALID</span></div></div>
-                <div class="row"><div><div class="name">SOLAS Safety Cert</div><div class="vessel">EXP · 2026-11-04</div></div><div class="days">273 D</div><div><span class="stat ok">VALID</span></div></div>
-                <div class="donut-row"><div class="donut"><span>4/4</span></div><div class="donut-info"><div class="l">COMPLIANCE STATUS</div><div class="v">4 / 4 sites compliant · 0 violations</div></div></div>
+                <div class="hd"><h5>Certificate calendar Â· M/V Aegean Star</h5><div class="meta">4 ACTIVE Â· 1 DUE SOON</div></div>
+                <div class="row"><div><div class="name">IMO MLC 2006</div><div class="vessel">VESSEL Â· M/V AEGEAN STAR Â· IMO 9472304</div></div><div class="days">132 D</div><div><span class="stat ok">VALID</span></div></div>
+                <div class="row"><div><div class="name">DNV Class Survey</div><div class="vessel">EXP Â· 2026-03-14</div></div><div class="days">38 D</div><div><span class="stat warn">RENEW SOON</span></div></div>
+                <div class="row"><div><div class="name">Flag State Inspection</div><div class="vessel">EXP Â· 2027-01-22</div></div><div class="days">352 D</div><div><span class="stat ok">VALID</span></div></div>
+                <div class="row"><div><div class="name">SOLAS Safety Cert</div><div class="vessel">EXP Â· 2026-11-04</div></div><div class="days">273 D</div><div><span class="stat ok">VALID</span></div></div>
+                <div class="donut-row"><div class="donut"><span>4/4</span></div><div class="donut-info"><div class="l">COMPLIANCE STATUS</div><div class="v">4 / 4 sites compliant Â· 0 violations</div></div></div>
               </div>
             </div>
           </div>
@@ -2034,7 +2036,7 @@
         <div class="pane">
           <div class="copy">
             <h3>Numbers that move <em>the next decision.</em></h3>
-            <p>Reliability and downtime per asset. On-time trend. Sector-level compliance summary. Export to PDF for the board, CSV for the analysts. Dashboards refresh every 15 minutes — no overnight ETL, no stale numbers in tomorrow's 09:00 review.</p>
+            <p>Reliability and downtime per asset. On-time trend. Sector-level compliance summary. Export to PDF for the board, CSV for the analysts. Dashboards refresh every 15 minutes â€” no overnight ETL, no stale numbers in tomorrow's 09:00 review.</p>
             <div class="chips"><span class="chip amber">REAL-TIME REFRESH</span><span class="chip">SECTOR ROLL-UP</span><span class="chip">BOARD-READY EXPORT</span></div>
           </div>
           <div class="mock">
@@ -2043,19 +2045,19 @@
               <div class="mock-report">
                 <div class="hd">
                   <div>
-                    <div class="ttl">Monthly Summary — Apr 2026</div>
-                    <div class="sub">All sites · 4 facilities · last 30 days · 04 APR — 04 MAY</div>
+                    <div class="ttl">Monthly Summary â€” Apr 2026</div>
+                    <div class="sub">All sites Â· 4 facilities Â· last 30 days Â· 04 APR â€” 04 MAY</div>
                   </div>
                   <div class="pill">REFRESH 15 MIN</div>
                 </div>
                 <div class="rkpis">
-                  <div class="rkpi"><div class="l">MTBF</div><div class="v">47.2<span class="u">sa</span></div><div class="d">↑ +3.1 sa</div></div>
-                  <div class="rkpi"><div class="l">MTTR</div><div class="v">3.2<span class="u">sa</span></div><div class="d">↓ −0.4 sa</div></div>
-                  <div class="rkpi"><div class="l">OEE</div><div class="v">81.4<span class="u">%</span></div><div class="d">↑ +1.8 pt</div></div>
+                  <div class="rkpi"><div class="l">MTBF</div><div class="v">47.2<span class="u">sa</span></div><div class="d">â†‘ +3.1 sa</div></div>
+                  <div class="rkpi"><div class="l">MTTR</div><div class="v">3.2<span class="u">sa</span></div><div class="d">â†“ âˆ’0.4 sa</div></div>
+                  <div class="rkpi"><div class="l">OEE</div><div class="v">81.4<span class="u">%</span></div><div class="d">â†‘ +1.8 pt</div></div>
                   <div class="rkpi flat"><div class="l">UYUMLULUK</div><div class="v">100<span class="u">%</span></div><div class="d">0 ihlal</div></div>
                 </div>
                 <div class="chart">
-                  <div class="ttl-row"><span class="lbl">SLA ZAMANINDA TAMAMLAMA % · 30G</span><span class="delta">↑ +3.2 PT</span></div>
+                  <div class="ttl-row"><span class="lbl">SLA ZAMANINDA TAMAMLAMA % Â· 30G</span><span class="delta">â†‘ +3.2 PT</span></div>
                   <div class="lc">
                     <svg viewBox="0 0 600 110" preserveAspectRatio="none" aria-hidden="true">
                       <defs><linearGradient id="slaGrad" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#FFB347" stop-opacity=".18"/><stop offset="100%" stop-color="#FFB347" stop-opacity="0"/></linearGradient></defs>
@@ -2074,7 +2076,7 @@
                   <div class="xax"><span>04 APR</span><span>11 APR</span><span>18 APR</span><span>25 APR</span><span>04 MAY</span></div>
                 </div>
                 <div class="chart">
-                  <div class="ttl-row"><span class="lbl">WO STATUS BREAKDOWN — 2 SITES</span></div>
+                  <div class="ttl-row"><span class="lbl">WO STATUS BREAKDOWN â€” 2 SITES</span></div>
                   <div class="lgnd"><span><i style="background:var(--amber);"></i>IN PROG</span><span><i style="background:var(--cyan);"></i>OPEN</span><span><i style="background:var(--coral);"></i>OVERDUE</span><span><i style="background:var(--green);"></i>DONE</span></div>
                   <div class="stk"><span class="nm">MV Demo Star</span><span class="tot">2 WO</span><div class="bar"><i class="amber" style="width:50%"></i><i class="cyan" style="width:50%"></i><i class="coral" style="width:0%"></i><i class="green" style="width:0%"></i></div></div>
                   <div class="stk"><span class="nm">Main Workshop</span><span class="tot">1 WO</span><div class="bar"><i class="amber" style="width:0%"></i><i class="cyan" style="width:100%"></i><i class="coral" style="width:0%"></i><i class="green" style="width:0%"></i></div></div>
@@ -2095,34 +2097,34 @@
 <section style="display:none;" data-label="REMOVED">
   <div>
     <div class="ttl">Forty-seven open work orders. <em>Three are late.</em></div>
-    <div class="meta mono">WORK ORDERS · CRITICAL ROW HIGHLIGHTED · REPEAT-FAULT INLINE ALERT</div>
+    <div class="meta mono">WORK ORDERS Â· CRITICAL ROW HIGHLIGHTED Â· REPEAT-FAULT INLINE ALERT</div>
   </div>
 </section>
 
-<section class="dashboard-stage" data-frame="11" data-label="11 · PRODUCT" data-scene="0" id="dashboardStage">
+<section class="dashboard-stage" data-frame="11" data-label="11 Â· PRODUCT" data-scene="0" id="dashboardStage">
   <div class="ds-pin">
     <div class="pin-wrap">
       <div class="stage-narration" id="dsNarration">
         <div class="scene-block" data-s="0">
-          <div class="scene-pill">S1 / 4 · TODAY</div>
+          <div class="scene-pill">S1 / 4 Â· TODAY</div>
           <h3 class="scene-line">Your day, <em>at a glance.</em></h3>
           <p class="scene-blurb">The work that needs you, ready to open in two clicks.</p>
           <div class="scene-counter"><i class="is-on"></i><i></i><i></i><i></i></div>
         </div>
         <div class="scene-block" data-s="1">
-          <div class="scene-pill">S2 / 4 · CALENDAR</div>
+          <div class="scene-pill">S2 / 4 Â· CALENDAR</div>
           <h3 class="scene-line">Plan the week, <em>not the panic.</em></h3>
           <p class="scene-blurb">Tap any day to see what's queued. Your team's calendar, not a guess.</p>
           <div class="scene-counter"><i></i><i class="is-on"></i><i></i><i></i></div>
         </div>
         <div class="scene-block" data-s="2">
-          <div class="scene-pill">S3 / 4 · NEW WORK ORDER</div>
+          <div class="scene-pill">S3 / 4 Â· NEW WORK ORDER</div>
           <h3 class="scene-line">Two clicks to <em>create. Add the team.</em></h3>
           <p class="scene-blurb">Multi-assign so the job has owners, not bystanders.</p>
           <div class="scene-counter"><i></i><i></i><i class="is-on"></i><i></i></div>
         </div>
         <div class="scene-block" data-s="3">
-          <div class="scene-pill">S4 / 4 · SWITCH FACILITY</div>
+          <div class="scene-pill">S4 / 4 Â· SWITCH FACILITY</div>
           <h3 class="scene-line">Each facility, <em>its own world.</em></h3>
           <p class="scene-blurb">Switch sites with one tap. Context follows you.</p>
           <div class="scene-counter"><i></i><i></i><i></i><i class="is-on"></i></div>
@@ -2160,15 +2162,15 @@
           <div style="display:flex;justify-content:space-between;align-items:flex-end;">
             <div>
               <h3>Facilities Overview</h3>
-              <div class="sub" style="display:flex;align-items:center;gap:8px;"><span style="width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green);"></span>Live Connection · 08 May 2026, 16:51</div>
+              <div class="sub" style="display:flex;align-items:center;gap:8px;"><span style="width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green);"></span>Live Connection Â· 08 May 2026, 16:51</div>
             </div>
             <button class="btn btn-primary" style="padding:10px 16px;font-size:12px;">+ New Work Order <span class="arr"></span></button>
           </div>
           <div class="kpis">
-            <div class="kpi cyan"><div class="l">TOTAL FACILITIES</div><div class="v" data-count="2">2</div><div class="d">MV Demo Star · Main Workshop</div>
+            <div class="kpi cyan"><div class="l">TOTAL FACILITIES</div><div class="v" data-count="2">2</div><div class="d">MV Demo Star Â· Main Workshop</div>
               <svg class="spark" viewBox="0 0 100 24" preserveAspectRatio="none"><polyline fill="none" stroke="currentColor" stroke-width="1.2" points="0,12 25,12 50,12 75,12 100,12"/></svg>
             </div>
-            <div class="kpi"><div class="l">ACTIVE WORK ORDERS</div><div class="v" data-count="2">2</div><div class="d">1 in progress · 1 open</div>
+            <div class="kpi"><div class="l">ACTIVE WORK ORDERS</div><div class="v" data-count="2">2</div><div class="d">1 in progress Â· 1 open</div>
               <svg class="spark" viewBox="0 0 100 24" preserveAspectRatio="none"><polyline fill="none" stroke="rgba(20,24,29,.5)" stroke-width="1.2" points="0,16 20,15 40,14 60,13 80,12 100,10"/></svg>
             </div>
             <div class="kpi amber"><div class="l">CRITICAL ALERTS</div><div class="v" data-count="1">1</div><div class="d spark-down">+1% needs attention</div>
@@ -2181,7 +2183,7 @@
           <div style="display:grid;grid-template-columns:6fr 4fr;gap:14px;margin-top:14px;">
             <div style="border:1px solid var(--line);background:var(--paper-2);padding:18px 20px;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-                <div style="display:flex;align-items:baseline;gap:14px;"><div style="font-size:14px;font-weight:500;color:var(--ink);">Schedule</div><a style="font-size:10.5px;color:var(--cyan);">Full Calendar →</a></div>
+                <div style="display:flex;align-items:baseline;gap:14px;"><div style="font-size:14px;font-weight:500;color:var(--ink);">Schedule</div><a style="font-size:10.5px;color:var(--cyan);">Full Calendar â†’</a></div>
                 <span style="font-size:10px;padding:4px 10px;border:1px solid var(--line-2);font-family:'JetBrains Mono',monospace;letter-spacing:.06em;color:rgba(20,24,29,.6);">Today</span>
               </div>
               <div style="font-size:11px;color:rgba(20,24,29,.55);font-family:'JetBrains Mono',monospace;letter-spacing:.06em;margin-bottom:8px;">MAY 2026</div>
@@ -2204,11 +2206,11 @@
             <div style="border:1px solid var(--line);background:var(--paper-2);padding:18px 20px;">
               <div style="font-size:14px;font-weight:500;color:var(--ink);margin-bottom:14px;">Recent Activity</div>
               <div style="display:flex;flex-direction:column;gap:10px;font-size:11.5px;">
-                <div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">▤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Generator Air Filter Replacement</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;margin-top:2px;">PLANNED · MV Demo Star · 1h ago</div></div><span class="stat" style="background:rgba(20,24,29,.06);color:rgba(20,24,29,.6);border:1px solid var(--line);font-size:9px;padding:2px 8px;">Draft</span></div>
-                <div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">▤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Fuel Pump Emergency Repair</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;margin-top:2px;">CORRECTIVE · MV Demo Star · 1h ago</div></div><span class="stat prog" style="font-size:9px;padding:2px 8px;">In Progress</span></div>
-                <div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">▤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Oil Filter Periodic Maintenance</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;margin-top:2px;">PLANNED · MV Demo Star · 1h ago</div></div><span class="stat open" style="font-size:9px;padding:2px 8px;">Open</span></div>
-                <div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">⚒</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Pressure loss detected in high pressure fuel pump…</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;margin-top:2px;">FUEL PUMP · MV Demo Star · 1h ago</div></div><span class="stat" style="background:rgba(201,122,27,.14);color:var(--amber);border:1px solid rgba(217,119,87,.4);font-size:9px;padding:2px 8px;">Pending</span></div>
-                <div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">⚒</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Cooling water pump periodic inspection…</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;margin-top:2px;">MV Demo Star · 1h ago</div></div><span class="stat" style="background:rgba(31,138,91,.14);color:var(--green);border:1px solid rgba(31,138,91,.4);font-size:9px;padding:2px 8px;">Approved</span></div>
+                <div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">â–¤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Generator Air Filter Replacement</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;margin-top:2px;">PLANNED Â· MV Demo Star Â· 1h ago</div></div><span class="stat" style="background:rgba(20,24,29,.06);color:rgba(20,24,29,.6);border:1px solid var(--line);font-size:9px;padding:2px 8px;">Draft</span></div>
+                <div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">â–¤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Fuel Pump Emergency Repair</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;margin-top:2px;">CORRECTIVE Â· MV Demo Star Â· 1h ago</div></div><span class="stat prog" style="font-size:9px;padding:2px 8px;">In Progress</span></div>
+                <div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">â–¤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Oil Filter Periodic Maintenance</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;margin-top:2px;">PLANNED Â· MV Demo Star Â· 1h ago</div></div><span class="stat open" style="font-size:9px;padding:2px 8px;">Open</span></div>
+                <div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">âš’</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Pressure loss detected in high pressure fuel pumpâ€¦</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;margin-top:2px;">FUEL PUMP Â· MV Demo Star Â· 1h ago</div></div><span class="stat" style="background:rgba(201,122,27,.14);color:var(--amber);border:1px solid rgba(217,119,87,.4);font-size:9px;padding:2px 8px;">Pending</span></div>
+                <div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">âš’</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Cooling water pump periodic inspectionâ€¦</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;margin-top:2px;">MV Demo Star Â· 1h ago</div></div><span class="stat" style="background:rgba(31,138,91,.14);color:var(--green);border:1px solid rgba(31,138,91,.4);font-size:9px;padding:2px 8px;">Approved</span></div>
               </div>
             </div>
           </div>
@@ -2218,38 +2220,38 @@
                 <div style="font-size:14px;font-weight:500;color:var(--ink);">Action Center</div>
                 <span style="font-size:9.5px;padding:3px 9px;border:1px solid rgba(217,119,87,.4);background:rgba(217,119,87,.12);color:var(--amber);font-family:'JetBrains Mono',monospace;letter-spacing:.08em;">1 PENDING</span>
               </div>
-              <div style="display:flex;gap:10px;align-items:flex-start;font-size:11.5px;"><span style="font-size:11px;color:rgba(20,24,29,.5);">✓</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Recording Admin – Fuel Pump maintenance</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;margin-top:2px;">MV Demo Star · 1h ago</div></div><span class="stat" style="background:rgba(201,122,27,.14);color:var(--amber);border:1px solid rgba(217,119,87,.4);font-size:9px;padding:2px 8px;">Pending</span></div>
+              <div style="display:flex;gap:10px;align-items:flex-start;font-size:11.5px;"><span style="font-size:11px;color:rgba(20,24,29,.5);">âœ“</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Recording Admin â€“ Fuel Pump maintenance</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;margin-top:2px;">MV Demo Star Â· 1h ago</div></div><span class="stat" style="background:rgba(201,122,27,.14);color:var(--amber);border:1px solid rgba(217,119,87,.4);font-size:9px;padding:2px 8px;">Pending</span></div>
             </div>
             <div style="border:1px solid var(--line);background:var(--paper-2);padding:16px 20px;">
               <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">
-                <span style="display:inline-flex;width:18px;height:18px;align-items:center;justify-content:center;color:var(--coral);font-size:13px;">▲</span>
+                <span style="display:inline-flex;width:18px;height:18px;align-items:center;justify-content:center;color:var(--coral);font-size:13px;">â–²</span>
                 <div style="font-size:14px;font-weight:500;color:var(--ink);">Critical Attention</div>
               </div>
-              <div style="display:flex;gap:10px;align-items:flex-start;font-size:11.5px;"><span style="font-size:11px;color:var(--coral);">●</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Fuel Pump</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;margin-top:2px;">MV Demo Star · Main Engine System</div></div><span class="stat" style="background:rgba(212,75,82,.18);color:var(--coral);border:1px solid rgba(212,75,82,.5);font-size:9px;padding:2px 8px;">5d overdue</span></div>
+              <div style="display:flex;gap:10px;align-items:flex-start;font-size:11.5px;"><span style="font-size:11px;color:var(--coral);">â—</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Fuel Pump</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:'JetBrains Mono',monospace;letter-spacing:.04em;margin-top:2px;">MV Demo Star Â· Main Engine System</div></div><span class="stat" style="background:rgba(212,75,82,.18);color:var(--coral);border:1px solid rgba(212,75,82,.5);font-size:9px;padding:2px 8px;">5d overdue</span></div>
             </div>
           </div>
         </main>
       </div>
       <div class="wo-detail" id="dsDetail">
-        <div class="x">×</div>
-        <div class="ttl">Fuel Pump Emergency Repair · WO-2026-D002</div>
+        <div class="x">Ã—</div>
+        <div class="ttl">Fuel Pump Emergency Repair Â· WO-2026-D002</div>
         <div class="pills"><span class="p prog">In Progress</span><span class="p crit">Critical</span></div>
         <div class="desc">Pressure drop in high pressure fuel pump. Valve and gasket inspection.</div>
-        <div style="font-family:'JetBrains Mono',monospace;font-size:9.5px;letter-spacing:.16em;color:rgba(20,24,29,.5);">CHECKLIST · 1 / 5 · 20%</div>
+        <div style="font-family:'JetBrains Mono',monospace;font-size:9.5px;letter-spacing:.16em;color:rgba(20,24,29,.5);">CHECKLIST Â· 1 / 5 Â· 20%</div>
         <div class="chk">
-          <div class="it done"><span class="b">✓</span>Isolate fuel line</div>
+          <div class="it done"><span class="b">âœ“</span>Isolate fuel line</div>
           <div class="it"><span class="b"></span>Replace high-pressure valve</div>
           <div class="it"><span class="b"></span>Inspect gasket seal</div>
           <div class="it"><span class="b"></span>Pressure test &amp; bleed</div>
           <div class="it"><span class="b"></span>Photo-evidence close-out</div>
         </div>
-        <div class="meta-block">MV DEMO STAR · MAIN ENGINE SYSTEM<br/>FUEL PUMP · MAN-FP-001<br/>DUE · 09 MAY 2026</div>
+        <div class="meta-block">MV DEMO STAR Â· MAIN ENGINE SYSTEM<br/>FUEL PUMP Â· MAN-FP-001<br/>DUE Â· 09 MAY 2026</div>
       </div>
       <div class="wo-modal" id="dsModal">
         <div class="box">
-          <div class="hd"><h5>New Work Order</h5><span class="tag">WO · DRAFT</span></div>
+          <div class="hd"><h5>New Work Order</h5><span class="tag">WO Â· DRAFT</span></div>
           <div class="field"><label>Title</label><div class="input" id="modalTitle"><span class="txt"></span><span class="car"></span></div></div>
-          <div class="field" style="position:relative;"><label>Facility</label><div class="input dropdown" id="modalFacility"><span class="txt" style="color:rgba(20,24,29,.45);">Select facility…</span></div><div class="dd-pop" id="modalDD"><a>MV Demo Star</a><a>Main Workshop</a></div></div>
+          <div class="field" style="position:relative;"><label>Facility</label><div class="input dropdown" id="modalFacility"><span class="txt" style="color:rgba(20,24,29,.45);">Select facilityâ€¦</span></div><div class="dd-pop" id="modalDD"><a>MV Demo Star</a><a>Main Workshop</a></div></div>
           <div class="field"><label>Priority</label><div class="pill-row" id="modalPriority"><span class="p">Low</span><span class="p">Medium</span><span class="p">High</span><span class="p">Critical</span></div></div>
           <div class="field"><label>Assignees</label><div class="chips-row" id="modalChips"><span class="p add">+ add</span></div></div>
           <div class="ft"><a>Cancel</a><div class="create">Create</div></div>
@@ -2262,35 +2264,35 @@
 </section>
 <section style="display:none;" data-label="REMOVED">
   <div class="container frame-content">
-    <div class="chapter-tag mono"><span class="dot"></span><span>11.5 · CHAPTER FIVE — THE FIELD</span></div>
+    <div class="chapter-tag mono"><span class="dot"></span><span>11.5 Â· CHAPTER FIVE â€” THE FIELD</span></div>
     <div class="mobile-stage" style="margin-top:60px;">
       <div class="phone">
         <div class="notch"></div>
         <div class="pscreen">
-          <div class="pstatus"><span>09:42</span><span>5G ▮▮▮▮ · 84%</span></div>
+          <div class="pstatus"><span>09:42</span><span>5G â–®â–®â–®â–® Â· 84%</span></div>
           <div class="greet">Good morning, <em>Morgan Reyes</em></div>
-          <div class="sub mono">TECHNICIAN · MV DEMO STAR · ON-SHIFT</div>
+          <div class="sub mono">TECHNICIAN Â· MV DEMO STAR Â· ON-SHIFT</div>
           <div class="counter-bar">
             <div><div class="l">TODAY'S TASKS</div><div class="v">12 / 18 done</div></div>
-            <div style="text-align:right;"><div class="l" style="color:rgba(20,24,29,.4);">SLA</div><div class="v" style="color:var(--green);">●</div></div>
+            <div style="text-align:right;"><div class="l" style="color:rgba(20,24,29,.4);">SLA</div><div class="v" style="color:var(--green);">â—</div></div>
           </div>
           <div class="tasks">
-            <div class="task done"><span class="ic">✓</span><span class="ttl">QR scan · MAN-FP-001 reading</span></div>
-            <div class="task prog"><span class="ic">◐</span><span class="ttl">WO-2026-D001 · oil change in progress</span></div>
-            <div class="task del"><span class="ic">●</span><span class="ttl">Part delivered · OF-001-SPR</span></div>
-            <div class="task"><span class="ic">○</span><span class="ttl">Fuel pump · inspection</span></div>
-            <div class="task"><span class="ic">📷</span><span class="ttl">Cooling system · photo evidence</span></div>
+            <div class="task done"><span class="ic">âœ“</span><span class="ttl">QR scan Â· MAN-FP-001 reading</span></div>
+            <div class="task prog"><span class="ic">â—</span><span class="ttl">WO-2026-D001 Â· oil change in progress</span></div>
+            <div class="task del"><span class="ic">â—</span><span class="ttl">Part delivered Â· OF-001-SPR</span></div>
+            <div class="task"><span class="ic">â—‹</span><span class="ttl">Fuel pump Â· inspection</span></div>
+            <div class="task"><span class="ic">ğŸ“·</span><span class="ttl">Cooling system Â· photo evidence</span></div>
           </div>
         </div>
         <div class="fab">+</div>
       </div>
       <div class="mobile-copy">
         <h2>The technician's app <em>is the whole product.</em></h2>
-        <p>Most CMMS shipped a phone app two years late. Neryth ships field-first — QR scans, offline tolerance, photo evidence baked into the close-out.</p>
+        <p>Most CMMS shipped a phone app two years late. Neryth ships field-first â€” QR scans, offline tolerance, photo evidence baked into the close-out.</p>
         <div class="feat-row">
-          <div class="feat"><div class="n">F · 1</div><h5>QR-scan asset open</h5><p>Open the WO without typing an asset number. Scan, log, close.</p></div>
-          <div class="feat"><div class="n">F · 2</div><h5>Offline-tolerant</h5><p>Queue work in the bilge. Sync the moment the radio reconnects.</p></div>
-          <div class="feat"><div class="n">F · 3</div><h5>Photo-evidenced</h5><p>Close-out photo is mandatory on safety-flagged WOs. Auditors love this one.</p></div>
+          <div class="feat"><div class="n">F Â· 1</div><h5>QR-scan asset open</h5><p>Open the WO without typing an asset number. Scan, log, close.</p></div>
+          <div class="feat"><div class="n">F Â· 2</div><h5>Offline-tolerant</h5><p>Queue work in the bilge. Sync the moment the radio reconnects.</p></div>
+          <div class="feat"><div class="n">F Â· 3</div><h5>Photo-evidenced</h5><p>Close-out photo is mandatory on safety-flagged WOs. Auditors love this one.</p></div>
         </div>
       </div>
     </div>
@@ -2298,16 +2300,16 @@
 </section>
 
 <!-- ============ 11 LOOP ============ -->
-<section class="frame pad loop" id="loopSection" data-frame="12" data-label="12 · LOOP">
+<section class="frame pad loop" id="loopSection" data-frame="12" data-label="12 Â· LOOP">
   <div class="container frame-content">
     <h2>Plan. Assign. Execute. Audit. <em>Learn.</em></h2>
-    <p class="lead">The same five-step loop runs in every facility. The shape of the artifact changes per sector — the cadence does not.</p>
+    <p class="lead">The same five-step loop runs in every facility. The shape of the artifact changes per sector â€” the cadence does not.</p>
     <div class="loop-track">
       <div class="loop-line"></div><div class="loop-fill" id="loopFill"></div>
       <div class="loop-cols">
         <div class="loop-step" data-i="0"><div class="dot"></div><div class="n">STEP 01</div><h4>Plan</h4><p>Maintenance gets ahead of failure, not behind it. The schedule writes itself from how the equipment is actually being used.</p><div class="meta">BEFORE IT BREAKS</div></div>
         <div class="loop-step" data-i="1"><div class="dot"></div><div class="n">STEP 02</div><h4>Assign</h4><p>The right person shows up. Qualified, on shift, ready to work. No coordination meetings, no whiteboard.</p><div class="meta">RIGHT PERSON, FAST</div></div>
-        <div class="loop-step" data-i="2"><div class="dot"></div><div class="n">STEP 03</div><h4>Execute</h4><p>Work happens where the work happens — on the floor, on the ship, in the field — with or without internet. Every step closes with proof.</p><div class="meta">WHERE THE WORK LIVES</div></div>
+        <div class="loop-step" data-i="2"><div class="dot"></div><div class="n">STEP 03</div><h4>Execute</h4><p>Work happens where the work happens â€” on the floor, on the ship, in the field â€” with or without internet. Every step closes with proof.</p><div class="meta">WHERE THE WORK LIVES</div></div>
         <div class="loop-step" data-i="3"><div class="dot"></div><div class="n">STEP 04</div><h4>Audit</h4><p>Audit prep stops being a fire drill. The paperwork is already done by the time the inspector calls.</p><div class="meta">AUDIT-READY, QUIETLY</div></div>
         <div class="loop-step" data-i="4"><div class="dot"></div><div class="n">STEP 05</div><h4>Learn</h4><p>The system gets sharper every cycle. Patterns surface before they become incidents. The team's hard-won knowledge stays inside the company.</p><div class="meta">SHARPER EVERY CYCLE</div></div>
       </div>
@@ -2316,7 +2318,7 @@
 </section>
 
 <!-- ============ 12 MODULES MATRIX ============ -->
-<section class="frame pad" data-frame="13" data-label="13 · MODULES MATRIX">
+<section class="frame pad" data-frame="13" data-label="13 Â· MODULES MATRIX">
   <div class="container frame-content">
     <div class="matrix-grid">
       <div>
@@ -2336,17 +2338,17 @@
       <div>
         <h2 style="font-size:clamp(28px,3.4vw,48px);">Loaded automatically, <em>shaped by your sector.</em></h2>
         <div class="matrix-list" style="margin-top:36px;">
-          <div class="row"><span class="n">DEFAULT</span><div><div class="ttl">Default · generic CMMS</div><div class="desc">Just the basics — fits the unclassified facility.</div></div></div>
-          <div class="row"><span class="n">MARITIME</span><div><div class="ttl">Maritime</div><div class="desc">Class &amp; flag certificates · drydock cycles · engine-hour PM</div></div></div>
-          <div class="row"><span class="n">AVIATION</span><div><div class="ttl">Aviation</div><div class="desc">A/B/C checks · AD &amp; SB tracking · FH/FC counters · rotables</div></div></div>
-          <div class="row"><span class="n">MFG</span><div><div class="ttl">Manufacturing</div><div class="desc">Line-balanced PM · changeover playbooks · uptime-driven cadence</div></div></div>
-          <div class="row"><span class="n">FACILITY</span><div><div class="ttl">Facility</div><div class="desc">CAFM-style space &amp; HVAC · room-level WO origination</div></div></div>
-          <div class="row"><span class="n">TRANSPORT</span><div><div class="ttl">Transportation</div><div class="desc">Fleet management · DOT compliance · route-bound PM</div></div></div>
-          <div class="row"><span class="n">ENERGY</span><div><div class="ttl">Energy</div><div class="desc">Vibration trends · HSE permits · LOTO embedded in WO flow</div></div></div>
-          <div class="row"><span class="n">TELECOM</span><div><div class="ttl">Telecom</div><div class="desc">Tower visit routing · QoS-driven PM · genset runtime logs</div></div></div>
-          <div class="row"><span class="n">AGRI</span><div><div class="ttl">Agriculture</div><div class="desc">Seasonal cadence · irrigation cycles · implement-hour ledger</div></div></div>
-          <div class="row"><span class="n">CONST</span><div><div class="ttl">Construction</div><div class="desc">Lift certificates · operator licenses · daily plant logs</div></div></div>
-          <div class="row"><span class="n">WATER</span><div><div class="ttl">Water &amp; Wastewater</div><div class="desc">Lead/standby pump rotation · sampling cadence · compliance PDF</div></div></div>
+          <div class="row"><span class="n">DEFAULT</span><div><div class="ttl">Default Â· generic CMMS</div><div class="desc">Just the basics â€” fits the unclassified facility.</div></div></div>
+          <div class="row"><span class="n">MARITIME</span><div><div class="ttl">Maritime</div><div class="desc">Class &amp; flag certificates Â· drydock cycles Â· engine-hour PM</div></div></div>
+          <div class="row"><span class="n">AVIATION</span><div><div class="ttl">Aviation</div><div class="desc">A/B/C checks Â· AD &amp; SB tracking Â· FH/FC counters Â· rotables</div></div></div>
+          <div class="row"><span class="n">MFG</span><div><div class="ttl">Manufacturing</div><div class="desc">Line-balanced PM Â· changeover playbooks Â· uptime-driven cadence</div></div></div>
+          <div class="row"><span class="n">FACILITY</span><div><div class="ttl">Facility</div><div class="desc">CAFM-style space &amp; HVAC Â· room-level WO origination</div></div></div>
+          <div class="row"><span class="n">TRANSPORT</span><div><div class="ttl">Transportation</div><div class="desc">Fleet management Â· DOT compliance Â· route-bound PM</div></div></div>
+          <div class="row"><span class="n">ENERGY</span><div><div class="ttl">Energy</div><div class="desc">Vibration trends Â· HSE permits Â· LOTO embedded in WO flow</div></div></div>
+          <div class="row"><span class="n">TELECOM</span><div><div class="ttl">Telecom</div><div class="desc">Tower visit routing Â· QoS-driven PM Â· genset runtime logs</div></div></div>
+          <div class="row"><span class="n">AGRI</span><div><div class="ttl">Agriculture</div><div class="desc">Seasonal cadence Â· irrigation cycles Â· implement-hour ledger</div></div></div>
+          <div class="row"><span class="n">CONST</span><div><div class="ttl">Construction</div><div class="desc">Lift certificates Â· operator licenses Â· daily plant logs</div></div></div>
+          <div class="row"><span class="n">WATER</span><div><div class="ttl">Water &amp; Wastewater</div><div class="desc">Lead/standby pump rotation Â· sampling cadence Â· compliance PDF</div></div></div>
         </div>
       </div>
     </div>
@@ -2354,19 +2356,19 @@
 </section>
 
 <!-- ============ 13 STACK ============ -->
-<section class="frame pad" data-frame="14" data-label="14 · STACK">
+<section class="frame pad" data-frame="14" data-label="14 Â· STACK">
   <div class="container frame-content">
     <h2 style="font-weight:200;font-size:clamp(34px,4.4vw,64px);letter-spacing:-.030em;line-height:1.05;">Boring infrastructure. <em>Quiet confidence.</em></h2>
     <div class="stack-grid" style="margin-top:50px;grid-template-columns:repeat(4,1fr);">
       <div class="stack-block">
         <div class="lab">PERFORMANCE</div>
         <h4>Fast everywhere</h4>
-        <p style="font-size:13px;color:rgba(20,24,29,.72);margin-top:14px;line-height:1.55;">Pages open the moment you tap. Tables of thousands of rows scroll like the data was already there — because, mostly, it was.</p>
+        <p style="font-size:13px;color:rgba(20,24,29,.72);margin-top:14px;line-height:1.55;">Pages open the moment you tap. Tables of thousands of rows scroll like the data was already there â€” because, mostly, it was.</p>
       </div>
       <div class="stack-block">
         <div class="lab">RELIABILITY</div>
         <h4>Always on</h4>
-        <p style="font-size:13px;color:rgba(20,24,29,.72);margin-top:14px;line-height:1.55;">Survey week, audit Friday, maintenance Saturday — it stays up. Backups quietly take care of themselves; you never have to think about it.</p>
+        <p style="font-size:13px;color:rgba(20,24,29,.72);margin-top:14px;line-height:1.55;">Survey week, audit Friday, maintenance Saturday â€” it stays up. Backups quietly take care of themselves; you never have to think about it.</p>
       </div>
       <div class="stack-block">
         <div class="lab">SMART HELP</div>
@@ -2376,11 +2378,11 @@
       <div class="stack-block">
         <div class="lab">SECURITY</div>
         <h4>Quietly secure</h4>
-        <p style="font-size:13px;color:rgba(20,24,29,.72);margin-top:14px;line-height:1.55;">Your data is yours. The right person sees the right thing automatically — nothing surprising leaks. Out of the way, by design.</p>
+        <p style="font-size:13px;color:rgba(20,24,29,.72);margin-top:14px;line-height:1.55;">Your data is yours. The right person sees the right thing automatically â€” nothing surprising leaks. Out of the way, by design.</p>
       </div>
     </div>
     <div class="rbac">
-      <div class="l">SIX ROLES · SET ONCE · OUT OF THE WAY</div>
+      <div class="l">SIX ROLES Â· SET ONCE Â· OUT OF THE WAY</div>
       <h3>The right person sees the right thing.<br/><em>Automatically.</em></h3>
       <p style="max-width:760px;margin-top:24px;font-size:15px;line-height:1.6;color:rgba(20,24,29,.78);">Six roles, set up so costs stay private from the people who don't need to see them, technicians can't accidentally rewrite a maintenance plan, and requesters get to ask without seeing the rest of the operation. Quiet, automatic, out of the way.</p>
     </div>
@@ -2388,19 +2390,19 @@
 </section>
 
 <!-- ============ 14 NUMBERS ============ -->
-<section class="numbers" data-frame="15" data-label="15 · NUMBERS">
+<section class="numbers" data-frame="15" data-label="15 Â· NUMBERS">
   <div class="container">
     <div class="grid">
-      <div class="cell"><div class="n" data-count-paper="11">00</div><div class="l">SECTORS</div><div class="s">Maritime, aviation, manufacturing, energy, telecom, water and five more — each tuned to the way that work actually runs.</div></div>
-      <div class="cell"><div class="n" data-count-paper="6">0</div><div class="l">ROLES</div><div class="s">Six built-in roles, set once. The right person sees the right thing — quiet, automatic, out of the way.</div></div>
-      <div class="cell"><div class="n" data-count-paper="11">00</div><div class="l">LANGUAGES</div><div class="s">Talk to your team in the language they already speak: English, Turkish, Spanish, German, Russian, Chinese — with more on the way.</div></div>
+      <div class="cell"><div class="n" data-count-paper="11">00</div><div class="l">SECTORS</div><div class="s">Maritime, aviation, manufacturing, energy, telecom, water and five more â€” each tuned to the way that work actually runs.</div></div>
+      <div class="cell"><div class="n" data-count-paper="6">0</div><div class="l">ROLES</div><div class="s">Six built-in roles, set once. The right person sees the right thing â€” quiet, automatic, out of the way.</div></div>
+      <div class="cell"><div class="n" data-count-paper="11">00</div><div class="l">LANGUAGES</div><div class="s">Talk to your team in the language they already speak: English, Turkish, Spanish, German, Russian, Chinese â€” with more on the way.</div></div>
       <div class="cell"><div class="n" data-count-paper="0">0</div><div class="l">DATA SURPRISES</div><div class="s">Your data stays your data. Always. By default.</div></div>
     </div>
   </div>
 </section>
 
 <!-- ============ XV END ============ -->
-<section class="frame pad end" id="end" data-frame="16" data-label="16 · END FRAME">
+<section class="frame pad end" id="end" data-frame="16" data-label="16 Â· END FRAME">
   <div class="stage-bg">
     <div class="bg-fallback"></div>
     <div class="bg-img" data-bg-src="img/cinematic/11-end-frame.png"></div>
@@ -2417,9 +2419,9 @@
       </form>
     </div>
     <div class="end-foot">
-      <span>N · NERYTH · 2024–2026</span>
-      <span>PRIVATE BETA · NO PUBLIC PRICING</span>
-      <span>ISTANBUL · LAT 41.0153° N · LON 28.9795° E</span>
+      <span>N Â· NERYTH Â· 2024â€“2026</span>
+      <span>PRIVATE BETA Â· NO PUBLIC PRICING</span>
+      <span>ISTANBUL Â· LAT 41.0153Â° N Â· LON 28.9795Â° E</span>
     </div>
   </div>
 </section>
@@ -2428,7 +2430,7 @@
 (function(){
   var prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // ===== Lenis smooth scroll (desktop only — disabled <1100px for native momentum) =====
+  // ===== Lenis smooth scroll (desktop only â€” disabled <1100px for native momentum) =====
   var isMobile = window.matchMedia('(max-width:1099px)').matches;
   var lenis = null;
   if (window.Lenis && !prefersReduced && !isMobile) {
@@ -2477,7 +2479,7 @@
       if (top <= midpoint) idx = i;
     });
     var label = sections[idx].getAttribute('data-label') || '';
-    var n = label.split('·')[0].trim().split(/\s+/)[0];
+    var n = label.split('Â·')[0].trim().split(/\s+/)[0];
     counter.textContent = 'FRAME '+ (n.length<=3?n:String(idx).padStart(2,'0')) +' / ' + total;
   }
   window.addEventListener('scroll', update, {passive:true});
@@ -2495,7 +2497,7 @@
     requestAnimationFrame(function(){ requestAnimationFrame(function(){ cl.classList.add('in'); }); });
   })();
 
-  // ===== Feature reel pin + scrub (desktop only — mobile falls back to vertical stack) =====
+  // ===== Feature reel pin + scrub (desktop only â€” mobile falls back to vertical stack) =====
   if (window.gsap && window.ScrollTrigger && !prefersReduced && !isMobile){
     var fpin = document.getElementById('featurePin');
     var fcards = document.querySelectorAll('.feature-card');
@@ -2606,10 +2608,10 @@
 })();
 </script>
 
-<!-- ============ MOTION PASS · cinematic entries + inner parallax ============ -->
+<!-- ============ MOTION PASS Â· cinematic entries + inner parallax ============ -->
 <style>
   /* Wrapper-level entry motion: composes on top of the feature-reel morph.
-     We animate ONLY the .mock wrapper (and the static .device) — never the
+     We animate ONLY the .mock wrapper (and the static .device) â€” never the
      .mockup / .phone children themselves, so existing morph transitions
      keep working untouched. */
   .feature-card .mock,
@@ -2641,7 +2643,7 @@
     transition:transform .14s linear, filter .25s linear, opacity .25s linear;
   }
 
-  /* Inner-layer parallax — different rates so the dashboard reads in 3 planes.
+  /* Inner-layer parallax â€” different rates so the dashboard reads in 3 planes.
      Values driven from JS via CSS custom properties; transforms only. */
   .device .sidebar{ transform:translate3d(0, var(--ip-side, 0), 0); will-change:transform; }
   .device .kpis   { transform:translate3d(0, var(--ip-kpi,  0), 0); will-change:transform; }
@@ -2773,7 +2775,7 @@
 
   if (reduce || window.innerWidth < 1100) return;
 
-  // RAF scrub: scale 0.96 → 1.04, parallax cap ±18px, color-grade ramp 0 → 1
+  // RAF scrub: scale 0.96 â†’ 1.04, parallax cap Â±18px, color-grade ramp 0 â†’ 1
   var raf = 0;
   function tick(){
     raf = 0;
@@ -2788,17 +2790,17 @@
       if (p < 0) p = 0; else if (p > 1) p = 1;
 
       // wrapper transform
-      var scale = 0.96 + p * 0.08;            // 0.96 → 1.04
-      var py    = (p - 0.5) * -36;            // -18 → +18 (slower than scroll, capped)
+      var scale = 0.96 + p * 0.08;            // 0.96 â†’ 1.04
+      var py    = (p - 0.5) * -36;            // -18 â†’ +18 (slower than scroll, capped)
       t.style.setProperty('--m-scale', scale.toFixed(4));
       t.style.setProperty('--m-py',    py.toFixed(2) + 'px');
       // color-grade ramps from 0 (off-screen) up to 1 once mostly in view
       var grade = Math.min(1, Math.max(0, (p - 0.15) / 0.45));
       t.style.setProperty('--m-grade', grade.toFixed(3));
 
-      // inner-layer parallax for the dashboard — three planes, different rates
+      // inner-layer parallax for the dashboard â€” three planes, different rates
       if (t === dev){
-        var k = (p - 0.5) * 2; // -1 → +1
+        var k = (p - 0.5) * 2; // -1 â†’ +1
         t.style.setProperty('--ip-side', (k * -10).toFixed(2) + 'px');
         t.style.setProperty('--ip-kpi',  (k *   6).toFixed(2) + 'px');
         t.style.setProperty('--ip-tbl',  (k *  -4).toFixed(2) + 'px');
@@ -2814,7 +2816,7 @@
 })();
 </script>
 
-<!-- ============ AUTO-DEMO PASS · self-running mockup loops ============ -->
+<!-- ============ AUTO-DEMO PASS Â· self-running mockup loops ============ -->
 <script>
 (function(){
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -2844,7 +2846,7 @@
   function reflow(el){ void el.offsetWidth; }
   function pingClass(el, cls){ if(!el)return; el.classList.remove(cls); reflow(el); el.classList.add(cls); }
 
-  // ===== FRAME 11 · DASHBOARD SCENARIO STAGE =====
+  // ===== FRAME 11 Â· DASHBOARD SCENARIO STAGE =====
   (function(){
     var stage = document.getElementById('dashboardStage');
     if (!stage) return;
@@ -2890,7 +2892,7 @@
     if (recentHeader && !recentHeader.querySelector('.showing-banner')){
       recentHeader.style.display='flex';
       recentHeader.style.alignItems='center';
-      recentHeader.insertAdjacentHTML('beforeend','<span class="showing-banner" id="dsBanner">SHOWING · MAY 11 · 3 ITEMS</span>');
+      recentHeader.insertAdjacentHTML('beforeend','<span class="showing-banner" id="dsBanner">SHOWING Â· MAY 11 Â· 3 ITEMS</span>');
     }
     var banner = document.getElementById('dsBanner');
 
@@ -2912,7 +2914,7 @@
       if (modal) modal.classList.remove('show');
       // clear modal state
       var mt = document.querySelector('#modalTitle .txt'); if (mt) mt.textContent='';
-      var mf = document.querySelector('#modalFacility .txt'); if (mf){ mf.textContent='Select facility…'; mf.style.color='rgba(20,24,29,.45)'; }
+      var mf = document.querySelector('#modalFacility .txt'); if (mf){ mf.textContent='Select facilityâ€¦'; mf.style.color='rgba(20,24,29,.45)'; }
       var dd = document.getElementById('modalDD'); if (dd) dd.classList.remove('show');
       document.querySelectorAll('#modalPriority .p').forEach(function(p){ p.classList.remove('is-on'); });
       var chipsRow = document.getElementById('modalChips');
@@ -2975,7 +2977,7 @@
       day11 && day11.classList.add('is-flash');
       smoothDayEnter(day11);
       await wait(500); if (!checkRun(id)) return;
-      // swap recent activity — stagger out / stagger in
+      // swap recent activity â€” stagger out / stagger in
       if (recentList){
         var G2 = window.gsap;
         var oldRows2 = Array.from(recentList.children);
@@ -2986,9 +2988,9 @@
         }
         await wait(380); if (!checkRun(id)) return;
         recentList.innerHTML = ''+
-          '<div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">▤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Oil Filter Periodic Maintenance</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:\'JetBrains Mono\',monospace;letter-spacing:.04em;margin-top:2px;">MV DEMO STAR · 09:00</div></div><span class="stat open" style="font-size:9px;padding:2px 8px;">Open</span></div>'+
-          '<div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">▤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Compressor inspection</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:\'JetBrains Mono\',monospace;letter-spacing:.04em;margin-top:2px;">MAIN WORKSHOP · 11:30</div></div><span class="stat" style="font-size:9px;padding:2px 8px;background:rgba(20,24,29,.06);color:rgba(20,24,29,.6);border:1px solid var(--line);">Planned</span></div>'+
-          '<div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">▤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Generator weekly test</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:\'JetBrains Mono\',monospace;letter-spacing:.04em;margin-top:2px;">MV DEMO STAR · 15:00</div></div><span class="stat" style="font-size:9px;padding:2px 8px;background:rgba(20,24,29,.06);color:rgba(20,24,29,.6);border:1px solid var(--line);">Planned</span></div>';
+          '<div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">â–¤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Oil Filter Periodic Maintenance</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:\'JetBrains Mono\',monospace;letter-spacing:.04em;margin-top:2px;">MV DEMO STAR Â· 09:00</div></div><span class="stat open" style="font-size:9px;padding:2px 8px;">Open</span></div>'+
+          '<div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">â–¤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Compressor inspection</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:\'JetBrains Mono\',monospace;letter-spacing:.04em;margin-top:2px;">MAIN WORKSHOP Â· 11:30</div></div><span class="stat" style="font-size:9px;padding:2px 8px;background:rgba(20,24,29,.06);color:rgba(20,24,29,.6);border:1px solid var(--line);">Planned</span></div>'+
+          '<div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">â–¤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Generator weekly test</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:\'JetBrains Mono\',monospace;letter-spacing:.04em;margin-top:2px;">MV DEMO STAR Â· 15:00</div></div><span class="stat" style="font-size:9px;padding:2px 8px;background:rgba(20,24,29,.06);color:rgba(20,24,29,.6);border:1px solid var(--line);">Planned</span></div>';
         var newRows2 = Array.from(recentList.children);
         if (G2){
           G2.fromTo(newRows2, {opacity:0, x:14}, {opacity:1, x:0, duration:.42, stagger:.06, ease:'power3.out', clearProps:'transform'});
@@ -3056,11 +3058,11 @@
       if (recentList){
         var nr = document.createElement('div');
         nr.style.cssText='display:flex;gap:10px;align-items:flex-start;border-left:2px solid var(--cyan);padding-left:8px;background:rgba(74,158,184,.08);transition:background 1.2s ease, border-color 1.2s ease;';
-        nr.innerHTML='<span style="font-size:11px;color:rgba(20,24,29,.5);">▤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Replace cooling sensor on Engine 2</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:\'JetBrains Mono\',monospace;letter-spacing:.04em;margin-top:2px;">MV DEMO STAR · 3 ASSIGNEES · just now</div></div><span class="stat open" style="font-size:9px;padding:2px 8px;">Open</span>';
+        nr.innerHTML='<span style="font-size:11px;color:rgba(20,24,29,.5);">â–¤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Replace cooling sensor on Engine 2</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:\'JetBrains Mono\',monospace;letter-spacing:.04em;margin-top:2px;">MV DEMO STAR Â· 3 ASSIGNEES Â· just now</div></div><span class="stat open" style="font-size:9px;padding:2px 8px;">Open</span>';
         recentList.insertBefore(nr, recentList.firstChild);
         setTimeout(function(){ nr.style.background='transparent'; nr.style.borderLeftColor='transparent'; }, 1200);
       }
-      // KPI count 2 → 3
+      // KPI count 2 â†’ 3
       await countTo(kpiV[1], 3, 600);
     }
 
@@ -3087,7 +3089,7 @@
           recentList.style.transition='opacity .4s ease'; recentList.style.opacity='0';
         }
         await wait(420); if (!checkRun(id)) return;
-        recentList.innerHTML = '<div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">▤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Forklift annual service</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:\'JetBrains Mono\',monospace;letter-spacing:.04em;margin-top:2px;">MAIN WORKSHOP · 5 days ago</div></div><span class="stat" style="font-size:9px;padding:2px 8px;background:rgba(31,138,91,.14);color:var(--green);border:1px solid rgba(31,138,91,.4);">Completed</span></div>';
+        recentList.innerHTML = '<div style="display:flex;gap:10px;align-items:flex-start;"><span style="font-size:11px;color:rgba(20,24,29,.5);">â–¤</span><div style="flex:1;min-width:0;"><div style="color:var(--ink);">Forklift annual service</div><div style="font-size:9.5px;color:rgba(20,24,29,.45);font-family:\'JetBrains Mono\',monospace;letter-spacing:.04em;margin-top:2px;">MAIN WORKSHOP Â· 5 days ago</div></div><span class="stat" style="font-size:9px;padding:2px 8px;background:rgba(31,138,91,.14);color:var(--green);border:1px solid rgba(31,138,91,.4);">Completed</span></div>';
         var newRows4 = Array.from(recentList.children);
         if (G4){
           G4.fromTo(newRows4, {opacity:0, x:14}, {opacity:1, x:0, duration:.42, stagger:.06, ease:'power3.out', clearProps:'transform'});
@@ -3095,11 +3097,11 @@
           recentList.style.opacity='1';
         }
       }
-      // Critical card → all clear (crossfade)
+      // Critical card â†’ all clear (crossfade)
       if (critCard){
         var G4c = window.gsap;
         if (G4c){ G4c.to(critCard, {opacity:0, duration:.28, ease:'power2.in'}); await wait(280); if (!checkRun(id)) return; }
-        critCard.innerHTML = '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;"><span style="display:inline-flex;width:18px;height:18px;align-items:center;justify-content:center;color:var(--green);font-size:13px;">✓</span><div style="font-size:14px;font-weight:500;color:var(--ink);">All Clear</div></div><div style="font-size:11.5px;color:rgba(20,24,29,.6);">Nothing critical · Main Workshop is 100% compliant.</div>';
+        critCard.innerHTML = '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;"><span style="display:inline-flex;width:18px;height:18px;align-items:center;justify-content:center;color:var(--green);font-size:13px;">âœ“</span><div style="font-size:14px;font-weight:500;color:var(--ink);">All Clear</div></div><div style="font-size:11.5px;color:rgba(20,24,29,.6);">Nothing critical Â· Main Workshop is 100% compliant.</div>';
         if (G4c) G4c.fromTo(critCard, {opacity:0, y:6}, {opacity:1, y:0, duration:.45, ease:'power3.out'});
       }
       // Day 11 dot fade-shrink out, day 14 dot rise in
@@ -3119,7 +3121,7 @@
       }
     }
 
-    /* ---- PASS 14 · SNAP + WHOLE-PANE CROSSFADE ---- */
+    /* ---- PASS 14 Â· SNAP + WHOLE-PANE CROSSFADE ---- */
     var paneEls = [recentList, critCard].filter(Boolean);
     function smoothDayEnter(el){
       if (!el || !window.gsap) return;
@@ -3183,7 +3185,7 @@
 
       var tl = G.timeline({ onComplete: finish });
 
-      // OUT — whole mockup pane + parallel narration fade
+      // OUT â€” whole mockup pane + parallel narration fade
       tl.to(paneEl, {
         opacity: 0,
         scale: 0.985,
@@ -3215,7 +3217,7 @@
 
       tl.set(paneEl, { y: 6 });
 
-      // IN — whole pane back + narration parallel
+      // IN â€” whole pane back + narration parallel
       tl.to(paneEl, {
         opacity: 1,
         scale: 1,
@@ -3235,7 +3237,7 @@
     }
 
     function activate(idx){
-      // initial activate at load — set scene without animating
+      // initial activate at load â€” set scene without animating
       if (currentScene === -1 && !isSwapping){
         currentScene = idx;
         stage.setAttribute('data-scene', idx);
@@ -3280,7 +3282,7 @@
     }
   })();
 
-  // ===== FRAME 04 · WORK ORDERS =====
+  // ===== FRAME 04 Â· WORK ORDERS =====
   (function(){
     var mock = document.querySelector('.feature-card[data-i="0"] .mock-wo');
     if (!mock) return;
@@ -3323,7 +3325,7 @@
     setTimeout(function(){ io.observe(mock); }, ENTRY_DELAY);
   })();
 
-  // ===== FRAME 05 · AI CHAT =====
+  // ===== FRAME 05 Â· AI CHAT =====
   (function(){
     var mock = document.querySelector('.feature-card[data-i="1"] .mock-chat');
     if (!mock) return;
@@ -3396,7 +3398,7 @@
     setTimeout(function(){ io.observe(mock); }, ENTRY_DELAY);
   })();
 
-  // ===== FRAME 07 · INVENTORY =====
+  // ===== FRAME 07 Â· INVENTORY =====
   (function(){
     var mock = document.querySelector('.feature-card[data-i="3"] .mock-parts');
     if (!mock) return;
