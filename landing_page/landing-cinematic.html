@@ -1,0 +1,2121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0" />
+<title>NERYTH — A maintenance platform that adapts to the facility.</title>
+<meta name="description" content="Multi-sector CMMS for industrial operations. Eleven sectors. One database. Different shape per facility — work orders, inspections, parts, certificates, and an AI assistant that cites the manual page. Currently in private beta." />
+<meta name="keywords" content="maintenance management software, CMMS, asset management, work orders, fleet maintenance, vessel maintenance, factory maintenance, equipment management, preventive maintenance, inspection software, spare parts inventory, compliance tracking, multi-sector CMMS, maritime CMMS, industrial maintenance" />
+<meta name="author" content="Neryth" />
+<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
+<meta name="googlebot" content="index, follow" />
+<link rel="canonical" href="https://neryth.com/" />
+<meta name="theme-color" content="#0E1419" media="(prefers-color-scheme: dark)" />
+<meta name="theme-color" content="#0E1419" media="(prefers-color-scheme: light)" />
+<meta name="msapplication-TileColor" content="#0E1419" />
+
+<!-- Favicons (?v=4 cache-bust on landing swap) -->
+<link rel="icon" href="/img/favicon.ico?v=4" sizes="any" />
+<link rel="icon" type="image/svg+xml" href="/img/favicon.svg?v=4" />
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png?v=4" />
+<link rel="icon" type="image/png" sizes="16x16" href="/img/favicon-16.png?v=4" />
+<link rel="apple-touch-icon" sizes="180x180" href="/img/apple-touch-icon.png?v=4" />
+<link rel="manifest" href="/site.webmanifest?v=4" />
+
+<!-- Open Graph -->
+<meta property="og:type" content="website" />
+<meta property="og:url" content="https://neryth.com/" />
+<meta property="og:title" content="NERYTH — A maintenance platform that adapts to the facility." />
+<meta property="og:description" content="Eleven sectors. One database. Different shape per facility — work orders, inspections, parts, certificates, and an AI assistant that cites the manual page. Private beta." />
+<meta property="og:image" content="https://neryth.com/img/og-cover.png?v=4" />
+<meta property="og:image:secure_url" content="https://neryth.com/img/og-cover.png?v=4" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Neryth — a maintenance platform that adapts to the facility" />
+<meta property="og:site_name" content="Neryth" />
+<meta property="og:locale" content="en_US" />
+
+<!-- Twitter Card -->
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:url" content="https://neryth.com/" />
+<meta name="twitter:title" content="NERYTH — A maintenance platform that adapts to the facility." />
+<meta name="twitter:description" content="Eleven sectors. One database. Different shape per facility. Private beta." />
+<meta name="twitter:image" content="https://neryth.com/img/og-cover.png?v=4" />
+<meta name="twitter:image:alt" content="Neryth — a maintenance platform that adapts to the facility" />
+
+<!-- Structured Data: SoftwareApplication -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Neryth",
+  "alternateName": "Neryth Asset Intelligence",
+  "description": "Multi-sector maintenance management platform for fleets, shipyards, factories, energy, automotive, and workshop operations. Work orders, inspections, spare parts inventory, and compliance tracking from a single dashboard.",
+  "applicationCategory": "BusinessApplication",
+  "operatingSystem": "Web, iOS, Android",
+  "url": "https://neryth.com",
+  "image": "https://neryth.com/img/og-cover.png",
+  "offers": {
+    "@type": "Offer",
+    "availability": "https://schema.org/PreOrder",
+    "priceSpecification": {
+      "@type": "PriceSpecification",
+      "description": "Currently in private beta. Public pricing coming soon."
+    }
+  },
+  "featureList": [
+    "Work order management",
+    "Preventive maintenance scheduling",
+    "Inspection checklists",
+    "Spare parts inventory",
+    "Running hours tracking",
+    "Compliance & certificate tracking",
+    "Multi-sector support",
+    "Mobile field operations"
+  ],
+  "publisher": {
+    "@type": "Organization",
+    "name": "Neryth",
+    "url": "https://neryth.com",
+    "logo": {
+      "@type": "ImageObject",
+      "url": "https://neryth.com/img/icon-512.png",
+      "width": 512,
+      "height": 512
+    }
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  "name": "Neryth",
+  "url": "https://neryth.com",
+  "logo": "https://neryth.com/img/icon-512.png",
+  "sameAs": [],
+  "contactPoint": {
+    "@type": "ContactPoint",
+    "email": "hello@neryth.com",
+    "contactType": "Customer Support"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "What industries does Neryth support?",
+      "acceptedAnswer": {"@type": "Answer", "text": "Neryth supports maritime fleets, shipyards, factories, energy facilities, automotive operations, and general workshop maintenance. Each facility can be configured to its specific sector with appropriate features and terminology."}
+    },
+    {
+      "@type": "Question",
+      "name": "Is Neryth available now?",
+      "acceptedAnswer": {"@type": "Answer", "text": "Neryth is currently in private beta with selected partners. Public availability and self-serve sign-up will open soon."}
+    },
+    {
+      "@type": "Question",
+      "name": "What does Neryth replace?",
+      "acceptedAnswer": {"@type": "Answer", "text": "Neryth replaces Excel sheets, paper logs, and disconnected maintenance tools with a single platform for work orders, inspections, spare parts inventory, running hours tracking, and compliance management."}
+    },
+    {
+      "@type": "Question",
+      "name": "Does Neryth work on mobile?",
+      "acceptedAnswer": {"@type": "Answer", "text": "Yes, Neryth is fully responsive and works on iOS and Android browsers. Field technicians can complete work orders, attach photos, and update running hours from any device."}
+    }
+  ]
+}
+</script>
+
+<!-- Fonts: Inter Tight (grotesk display+body) + JetBrains Mono (numbers/labels) -->
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet" />
+
+<!-- Image preloads — Gemini-generated cinematic set, all unified palette -->
+<link rel="preload" as="image" href="img/cinematic/01-hero.png" />
+<link rel="preload" as="image" href="img/cinematic/02-manifesto.png" />
+<link rel="preload" as="image" href="img/cinematic/03-maritime.png" />
+<link rel="preload" as="image" href="img/cinematic/04-aviation.png" />
+<link rel="preload" as="image" href="img/cinematic/05-manufacturing.png" />
+<link rel="preload" as="image" href="img/cinematic/06-energy.png" />
+<link rel="preload" as="image" href="img/cinematic/07-telecom.png" />
+<link rel="preload" as="image" href="img/cinematic/08-construction.png" />
+<link rel="preload" as="image" href="img/cinematic/09-water.png" />
+<link rel="preload" as="image" href="img/cinematic/10-ai-scene.png" />
+<link rel="preload" as="image" href="img/cinematic/11-end-frame.png" />
+
+<!-- Libraries -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lenis@1.0.45/dist/lenis.min.js"></script>
+
+<style>
+/* ─────────────────────────────────────────────
+   TOKENS — cinematic 3D scenic
+   ───────────────────────────────────────────── */
+:root{
+  --ink:#0E1419;          /* bluish steel base */
+  --ink-2:#161D24;
+  --ink-3:#1F2932;
+  --paper:#F5F1EA;        /* warm bone */
+  --paper-2:#E8E2D6;
+  --fog:rgba(245,241,234,.62);
+  --fog-2:rgba(245,241,234,.38);
+  --fog-3:rgba(245,241,234,.18);
+
+  /* single accent — discreet warm amber rim */
+  --amber:#FFB347;
+  --amber-deep:#E58B1A;
+  --amber-glow:rgba(255,179,71,.18);
+
+  /* line */
+  --line:rgba(245,241,234,.10);
+  --line-2:rgba(245,241,234,.22);
+
+  /* type stacks */
+  --f-display:"Inter Tight",system-ui,sans-serif;
+  --f-body:"Inter Tight",system-ui,sans-serif;
+  --f-mono:"JetBrains Mono",ui-monospace,monospace;
+
+  /* motion */
+  --ease-out:cubic-bezier(.2,.8,.2,1);
+  --ease-cinema:cubic-bezier(.85,0,.15,1);
+}
+
+/* base */
+*{margin:0;padding:0;box-sizing:border-box;}
+html,body{overflow-x:clip;background:#000;}
+body{
+  font-family:var(--f-body);
+  background:var(--ink);
+  color:var(--paper);
+  -webkit-font-smoothing:antialiased;
+  text-rendering:optimizeLegibility;
+  font-feature-settings:"ss01","cv11";
+  line-height:1.45;
+}
+img{display:block;max-width:100%;}
+a{color:inherit;text-decoration:none;}
+button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit;}
+::selection{background:var(--amber);color:var(--ink);}
+
+.display{
+  font-family:var(--f-display);
+  font-weight:300;
+  letter-spacing:-.038em;
+  line-height:.95;
+}
+.mono{
+  font-family:var(--f-mono);
+  font-feature-settings:"calt" off;
+  font-weight:400;
+}
+
+/* ─────────────────────────────────────────────
+   CHROME — scroll progress, frame, cursor
+   ───────────────────────────────────────────── */
+.frame-overlay{
+  position:fixed;inset:0;pointer-events:none;z-index:50;
+  border:1px solid var(--line);
+  margin:14px;
+  mix-blend-mode:plus-lighter;
+}
+.frame-corners::before,
+.frame-corners::after,
+.frame-corners > i,
+.frame-corners > b{
+  content:"";position:absolute;width:18px;height:18px;
+  border:1px solid var(--paper);
+  pointer-events:none;
+}
+.frame-corners::before{top:0;left:0;border-right:none;border-bottom:none;}
+.frame-corners::after{top:0;right:0;border-left:none;border-bottom:none;}
+.frame-corners > i{bottom:0;left:0;border-right:none;border-top:none;}
+.frame-corners > b{bottom:0;right:0;border-left:none;border-top:none;}
+
+.progress{
+  position:fixed;top:0;left:0;height:1px;width:0;z-index:9999;
+  background:var(--amber);
+  box-shadow:0 0 14px rgba(255,179,71,.65);
+}
+
+.progress-num{
+  position:fixed;top:30px;right:34px;z-index:80;
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.18em;
+  text-transform:uppercase;color:var(--paper);
+  display:flex;gap:18px;align-items:center;
+  mix-blend-mode:difference;
+}
+.progress-num span{opacity:.6;}
+.progress-num em{color:var(--amber);font-style:normal;}
+
+/* ─────────────────────────────────────────────
+   NAV — minimal cinematic bar
+   ───────────────────────────────────────────── */
+nav.bar{
+  position:fixed;top:30px;left:34px;right:34px;z-index:90;
+  display:flex;justify-content:space-between;align-items:center;
+  pointer-events:none;
+  mix-blend-mode:difference;
+}
+nav.bar > *{pointer-events:auto;}
+.brand{
+  display:flex;align-items:center;gap:12px;
+  font-family:var(--f-display);font-weight:500;font-size:15px;
+  letter-spacing:.32em;text-transform:uppercase;color:var(--paper);
+}
+.brand .mark{
+  width:10px;height:10px;border:1px solid var(--paper);
+  position:relative;
+}
+.brand .mark::after{
+  content:"";position:absolute;inset:2px;background:var(--amber);
+}
+nav.bar .right{
+  display:flex;align-items:center;gap:24px;
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;
+  color:var(--paper);
+}
+nav.bar .right a{padding:6px 0;border-bottom:1px solid transparent;transition:.2s;}
+nav.bar .right a:hover{border-bottom-color:var(--amber);color:var(--amber);}
+nav.bar .cta-mini{
+  border:1px solid var(--paper);padding:9px 18px;
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;
+  display:inline-flex;align-items:center;gap:8px;transition:.25s;color:var(--paper);
+}
+nav.bar .cta-mini:hover{background:var(--paper);color:var(--ink);border-bottom-color:var(--paper);}
+
+@media (max-width:760px){
+  nav.bar{top:18px;left:18px;right:18px;}
+  nav.bar .right .lnk{display:none;}
+  .frame-overlay{margin:8px;}
+  .progress-num{top:18px;right:20px;}
+}
+
+/* ─────────────────────────────────────────────
+   SCENE — common shell for full-screen chapters
+   ───────────────────────────────────────────── */
+.scene{
+  position:relative;width:100vw;height:100vh;
+  overflow:hidden;
+  background:var(--ink);
+}
+.scene .bg{
+  position:absolute;inset:0;width:100%;height:100%;
+  background-size:cover;background-position:center;
+  will-change:transform;
+  transform:scale(1.08);
+  filter:contrast(1.14) saturate(.62) brightness(.86) hue-rotate(-10deg);
+}
+.scene .bg.is-photo{
+  /* Gemini images already cinema-graded — light touch only */
+  filter:contrast(1.05) saturate(.95) brightness(.92);
+}
+.scene .bg.is-ai{
+  /* applied to AI-generated 1024×576 — light grade since already cinematic */
+  filter:contrast(1.06) saturate(.85) brightness(.92);
+  image-rendering:auto;
+}
+/* heavy regrade overlay — fixes color so all sources match the deep-blue + amber palette */
+.scene .regrade{
+  position:absolute;inset:0;pointer-events:none;
+  background:
+    linear-gradient(180deg,rgba(14,20,25,.30) 0%,rgba(14,20,25,0) 30%,rgba(14,20,25,0) 60%,rgba(14,20,25,.55) 100%),
+    radial-gradient(70% 60% at 25% 80%,rgba(255,179,71,.18),transparent 60%),
+    radial-gradient(60% 50% at 80% 20%,rgba(40,80,120,.35),transparent 60%);
+  mix-blend-mode:multiply;
+}
+.scene .grade{
+  position:absolute;inset:0;
+  background:
+    linear-gradient(180deg,rgba(14,20,25,.60) 0%,rgba(14,20,25,.0) 25%,rgba(14,20,25,0) 60%,rgba(14,20,25,.85) 100%),
+    radial-gradient(60% 50% at 30% 70%,rgba(255,179,71,.10),transparent 70%);
+  mix-blend-mode:multiply;
+}
+.scene .vignette{
+  position:absolute;inset:0;
+  box-shadow:inset 0 0 220px rgba(0,0,0,.6),inset 0 0 80px rgba(0,0,0,.4);
+  pointer-events:none;
+}
+.scene .grain{
+  position:absolute;inset:0;pointer-events:none;
+  background-image:radial-gradient(rgba(255,255,255,.04) 1px,transparent 1px);
+  background-size:3px 3px;
+  mix-blend-mode:overlay;opacity:.5;
+}
+.scene .container{
+  position:relative;z-index:2;height:100%;
+  max-width:1480px;margin:0 auto;padding:0 60px;
+  display:flex;flex-direction:column;justify-content:flex-end;
+  padding-bottom:80px;
+}
+@media (max-width:900px){.scene .container{padding:0 24px 50px;}}
+
+.chapter-tag{
+  display:inline-flex;align-items:center;gap:14px;
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.22em;
+  text-transform:uppercase;color:var(--paper);opacity:.82;
+}
+.chapter-tag::before,.chapter-tag::after{
+  content:"";width:36px;height:1px;background:var(--paper);opacity:.45;
+}
+.chapter-tag em{color:var(--amber);font-style:normal;}
+
+/* ─────────────────────────────────────────────
+   COLD OPEN — black, type only
+   ───────────────────────────────────────────── */
+.scene.cold{background:#000;}
+.scene.cold .container{justify-content:center;align-items:center;text-align:center;padding-bottom:0;}
+.scene.cold .lockup{
+  font-family:var(--f-display);font-weight:300;
+  font-size:clamp(72px,16vw,220px);letter-spacing:-.05em;
+  line-height:1;color:var(--paper);
+  display:flex;gap:.18em;align-items:flex-end;
+}
+.scene.cold .lockup span{display:inline-block;transform:translateY(20px);opacity:0;}
+.scene.cold .lockup .dot{
+  width:.18em;height:.18em;background:var(--amber);border-radius:0;
+  transform:translateY(-.05em);
+  align-self:flex-end;margin-left:-.06em;
+}
+.scene.cold .pretitle{
+  position:absolute;top:38vh;left:50%;transform:translateX(-50%);
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.42em;text-transform:uppercase;
+  color:var(--paper);opacity:.4;
+}
+.scene.cold .post{
+  position:absolute;bottom:60px;left:50%;transform:translateX(-50%);
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.32em;text-transform:uppercase;
+  color:var(--paper);opacity:.55;display:flex;align-items:center;gap:14px;
+}
+.scene.cold .post .arrow{display:inline-block;width:14px;height:1px;background:var(--paper);position:relative;}
+.scene.cold .post .arrow::after{
+  content:"";position:absolute;right:0;top:-3px;width:7px;height:7px;
+  border-right:1px solid var(--paper);border-bottom:1px solid var(--paper);
+  transform:rotate(-45deg);
+}
+
+/* ─────────────────────────────────────────────
+   WIDE OPEN HERO — first big scene
+   ───────────────────────────────────────────── */
+.hero-wide .copy{max-width:760px;}
+.hero-wide h1{
+  font-size:clamp(50px,8.5vw,134px);
+  font-weight:300;letter-spacing:-.045em;line-height:.92;
+  color:var(--paper);margin:24px 0 30px;
+  text-wrap:balance;
+}
+.hero-wide h1 em{
+  font-style:italic;font-weight:300;color:var(--amber);
+}
+.hero-wide .sub{
+  font-size:18px;color:var(--paper);opacity:.78;max-width:520px;margin-bottom:40px;
+  line-height:1.5;
+}
+.hero-wide .actions{display:flex;gap:14px;flex-wrap:wrap;align-items:center;}
+.btn{
+  display:inline-flex;align-items:center;gap:14px;
+  padding:16px 22px;font-family:var(--f-mono);font-size:11px;
+  letter-spacing:.22em;text-transform:uppercase;
+  border:1px solid var(--paper);transition:.3s var(--ease-out);
+  cursor:pointer;color:var(--paper);
+}
+.btn .arrow{display:inline-block;width:18px;height:1px;background:currentColor;position:relative;transition:width .3s var(--ease-out);}
+.btn .arrow::after{
+  content:"";position:absolute;right:0;top:-3px;width:7px;height:7px;
+  border-right:1px solid currentColor;border-bottom:1px solid currentColor;
+  transform:rotate(-45deg);
+}
+.btn:hover .arrow{width:36px;}
+.btn-primary{background:var(--paper);color:var(--ink);}
+.btn-primary:hover{background:var(--amber);border-color:var(--amber);color:var(--ink);}
+.btn-ghost{background:transparent;color:var(--paper);}
+.btn-ghost:hover{background:var(--paper);color:var(--ink);}
+
+.hero-wide .ticker{
+  position:absolute;bottom:80px;right:60px;
+  display:flex;flex-direction:column;align-items:flex-end;gap:6px;
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.18em;
+  text-transform:uppercase;color:var(--paper);opacity:.6;
+}
+.hero-wide .ticker .row{display:flex;gap:10px;}
+.hero-wide .ticker em{color:var(--amber);font-style:normal;}
+@media (max-width:900px){.hero-wide .ticker{display:none;}}
+
+/* ─────────────────────────────────────────────
+   MANIFESTO — split image / type
+   ───────────────────────────────────────────── */
+.manifesto{
+  position:relative;background:var(--ink);
+  padding:160px 0;
+}
+.manifesto .container{
+  max-width:1480px;margin:0 auto;padding:0 60px;
+  display:grid;grid-template-columns:1fr 1.2fr;gap:80px;align-items:center;
+}
+@media (max-width:1000px){.manifesto .container{grid-template-columns:1fr;gap:50px;padding:0 24px;}.manifesto{padding:100px 0;}}
+.manifesto .col-img{position:relative;aspect-ratio:3/4;overflow:hidden;}
+.manifesto .col-img img{width:100%;height:100%;object-fit:cover;filter:contrast(1.05) saturate(.95) brightness(.92);}
+.manifesto .col-img::before{
+  content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:
+    radial-gradient(70% 55% at 25% 75%,rgba(255,179,71,.22),transparent 60%),
+    radial-gradient(55% 50% at 80% 20%,rgba(40,80,120,.4),transparent 60%);
+  mix-blend-mode:multiply;
+}
+.manifesto .col-img .grade{
+  position:absolute;inset:0;
+  background:linear-gradient(180deg,rgba(14,20,25,0) 50%,rgba(14,20,25,.7) 100%);
+}
+.manifesto .col-img .num{
+  position:absolute;top:24px;left:24px;
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.22em;
+  text-transform:uppercase;color:var(--paper);opacity:.7;
+}
+.manifesto .col-img .caption{
+  position:absolute;bottom:24px;left:24px;right:24px;
+  display:flex;justify-content:space-between;
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.18em;
+  text-transform:uppercase;color:var(--paper);opacity:.85;
+}
+.manifesto h2{
+  font-family:var(--f-display);font-weight:300;letter-spacing:-.038em;
+  font-size:clamp(40px,5.4vw,72px);line-height:1;color:var(--paper);
+  margin:24px 0 36px;text-wrap:balance;
+}
+.manifesto h2 em{font-style:italic;color:var(--amber);font-weight:300;}
+.manifesto p{font-size:17px;color:var(--paper);opacity:.7;max-width:440px;margin-bottom:18px;line-height:1.55;}
+.manifesto .tags{
+  display:grid;grid-template-columns:repeat(2,1fr);gap:0;margin-top:50px;
+  border-top:1px solid var(--line);
+}
+.manifesto .tag{
+  padding:24px 0;border-bottom:1px solid var(--line);
+  display:flex;gap:16px;align-items:flex-start;
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.16em;
+  text-transform:uppercase;color:var(--paper);opacity:.78;
+}
+.manifesto .tag em{color:var(--amber);font-style:normal;}
+.manifesto .tag .n{color:var(--paper);opacity:.45;}
+
+/* ─────────────────────────────────────────────
+   CINEMATIC SECTOR REEL — pinned, 7 chapters
+   ───────────────────────────────────────────── */
+.reel{position:relative;}
+.reel .stage{
+  position:relative;width:100vw;height:100vh;overflow:hidden;background:var(--ink);
+}
+.reel .frames{position:absolute;inset:0;}
+.reel .frame{
+  position:absolute;inset:0;opacity:0;
+  transition:opacity .8s var(--ease-cinema);
+  background-size:cover;background-position:center;
+  transform:scale(1.05);
+}
+.reel .frame.is-photo{filter:contrast(1.05) saturate(.95) brightness(.92);}
+.reel .frame.is-ai{filter:contrast(1.06) saturate(.82) brightness(.88);}
+/* color regrade overlay applied OVER all reel frames for consistent palette */
+.reel .regrade{
+  position:absolute;inset:0;pointer-events:none;z-index:1;
+  background:
+    radial-gradient(75% 55% at 25% 75%,rgba(255,179,71,.20),transparent 60%),
+    radial-gradient(55% 50% at 80% 20%,rgba(40,80,120,.4),transparent 60%);
+  mix-blend-mode:multiply;
+}
+.reel .frame.is-on{opacity:1;}
+.reel .grade{
+  position:absolute;inset:0;
+  background:
+    linear-gradient(90deg,rgba(14,20,25,.85) 0%,rgba(14,20,25,.30) 50%,rgba(14,20,25,.0) 100%),
+    linear-gradient(180deg,rgba(14,20,25,.30) 0%,rgba(14,20,25,0) 30%,rgba(14,20,25,0) 60%,rgba(14,20,25,.7) 100%);
+  pointer-events:none;
+}
+.reel .vignette{
+  position:absolute;inset:0;pointer-events:none;
+  box-shadow:inset 0 0 200px rgba(0,0,0,.6);
+}
+.reel .title-pane{
+  position:absolute;left:60px;bottom:90px;right:60px;z-index:2;
+  display:flex;justify-content:space-between;align-items:flex-end;gap:60px;
+}
+@media (max-width:900px){.reel .title-pane{left:24px;right:24px;bottom:50px;flex-direction:column;align-items:flex-start;gap:24px;}}
+.reel .title-left{max-width:740px;}
+.reel .frame-tag{
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.22em;text-transform:uppercase;
+  color:var(--paper);opacity:.75;margin-bottom:18px;
+  display:flex;align-items:center;gap:14px;
+}
+.reel .frame-tag em{color:var(--amber);font-style:normal;}
+.reel .frame-tag .bar{display:inline-block;width:42px;height:1px;background:var(--paper);opacity:.5;}
+.reel .frame-name{
+  font-family:var(--f-display);font-weight:300;
+  font-size:clamp(48px,7vw,108px);letter-spacing:-.04em;line-height:.95;color:var(--paper);
+  margin-bottom:18px;
+}
+.reel .frame-name em{color:var(--amber);font-style:italic;font-weight:300;}
+.reel .frame-blurb{font-size:16px;color:var(--paper);opacity:.78;max-width:520px;line-height:1.5;}
+
+.reel .title-right{
+  display:flex;flex-direction:column;align-items:flex-end;gap:14px;text-align:right;
+}
+.reel .frame-pills{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:340px;}
+.reel .frame-pills span{
+  font-family:var(--f-mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;
+  color:var(--paper);opacity:.85;padding:6px 12px;border:1px solid var(--line-2);
+  background:rgba(14,20,25,.4);backdrop-filter:blur(6px);
+}
+
+/* reel chapter index strip on top */
+.reel .index-strip{
+  position:absolute;top:90px;left:60px;right:60px;z-index:3;
+  display:flex;gap:0;font-family:var(--f-mono);font-size:10px;letter-spacing:.16em;
+  text-transform:uppercase;
+}
+@media (max-width:900px){.reel .index-strip{left:24px;right:24px;top:80px;flex-wrap:wrap;}}
+.reel .ix{
+  flex:1;padding:14px 8px 10px;border-top:1px solid var(--line-2);
+  color:var(--paper);opacity:.5;transition:.3s;
+}
+.reel .ix.is-on{opacity:1;border-top-color:var(--amber);color:var(--amber);}
+.reel .ix b{display:block;font-weight:400;}
+
+/* ─────────────────────────────────────────────
+   PRODUCT SHOT — dashboard reveal over dark imagery
+   ───────────────────────────────────────────── */
+.product{
+  position:relative;background:var(--ink);
+  padding:160px 0;overflow:hidden;
+}
+.product::before{
+  content:"";position:absolute;inset:0;
+  background:radial-gradient(60% 50% at 50% 0%,rgba(255,179,71,.06),transparent 70%);
+  pointer-events:none;
+}
+.product .container{
+  position:relative;z-index:2;max-width:1480px;margin:0 auto;padding:0 60px;
+  text-align:center;
+}
+@media (max-width:900px){.product{padding:100px 0;}.product .container{padding:0 24px;}}
+.product h2{
+  font-family:var(--f-display);font-weight:300;letter-spacing:-.038em;
+  font-size:clamp(40px,5.4vw,72px);line-height:1;margin:18px auto 22px;
+  max-width:880px;color:var(--paper);
+}
+.product h2 em{font-style:italic;color:var(--amber);font-weight:300;}
+.product p{font-size:17px;color:var(--paper);opacity:.7;max-width:560px;margin:0 auto 60px;line-height:1.55;}
+
+.dash-shell{
+  position:relative;max-width:1280px;margin:0 auto;
+  border:1px solid var(--line);background:var(--ink-2);
+  box-shadow:0 60px 160px -40px rgba(0,0,0,.7),0 0 0 1px rgba(255,179,71,.08);
+}
+.dash-bar{
+  display:flex;align-items:center;gap:10px;padding:14px 18px;
+  border-bottom:1px solid var(--line);
+}
+.dash-bar .dots{display:flex;gap:6px;}
+.dash-bar .dots i{width:9px;height:9px;border-radius:0;background:var(--ink-3);}
+.dash-bar .dots i:nth-child(1){background:#FF6B6B;opacity:.55;}
+.dash-bar .dots i:nth-child(2){background:var(--amber);opacity:.6;}
+.dash-bar .dots i:nth-child(3){background:#79C7A4;opacity:.55;}
+.dash-bar .url{
+  flex:1;font-family:var(--f-mono);font-size:11px;color:var(--paper);opacity:.6;
+  text-align:left;letter-spacing:.12em;
+}
+.dash-body{
+  display:grid;grid-template-columns:200px 1fr;gap:0;min-height:520px;
+}
+@media (max-width:900px){.dash-body{grid-template-columns:1fr;min-height:auto;}}
+.dash-side{
+  border-right:1px solid var(--line);padding:18px 14px;
+  display:flex;flex-direction:column;gap:4px;
+}
+.dash-side .item{
+  display:flex;align-items:center;gap:10px;padding:10px 12px;
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--paper);opacity:.55;transition:.2s;
+}
+.dash-side .item .swatch{width:8px;height:8px;background:var(--paper);opacity:.4;}
+.dash-side .item.active{opacity:1;color:var(--amber);background:rgba(255,179,71,.06);}
+.dash-side .item.active .swatch{background:var(--amber);opacity:1;}
+.dash-main{padding:32px;display:flex;flex-direction:column;gap:24px;}
+.dash-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;}
+@media (max-width:900px){.dash-stats{grid-template-columns:repeat(2,1fr);}}
+.dash-stat{
+  border:1px solid var(--line);padding:18px;
+  display:flex;flex-direction:column;gap:6px;text-align:left;
+}
+.dash-stat .k{
+  font-family:var(--f-mono);font-size:10px;letter-spacing:.16em;
+  text-transform:uppercase;color:var(--paper);opacity:.5;
+}
+.dash-stat .v{
+  font-family:var(--f-display);font-weight:300;font-size:36px;letter-spacing:-.03em;
+  color:var(--paper);
+}
+.dash-stat .v sup{font-size:14px;opacity:.6;}
+.dash-stat .d{font-family:var(--f-mono);font-size:10px;color:var(--amber);letter-spacing:.1em;}
+
+.dash-grid{
+  display:grid;grid-template-columns:1.4fr 1fr;gap:16px;flex:1;
+}
+@media (max-width:900px){.dash-grid{grid-template-columns:1fr;}}
+.dash-rows{
+  border:1px solid var(--line);padding:0;display:flex;flex-direction:column;
+}
+.dash-rows .hd{
+  padding:14px 18px;display:grid;grid-template-columns:60px 1fr 80px 60px;gap:12px;
+  font-family:var(--f-mono);font-size:10px;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--paper);opacity:.5;border-bottom:1px solid var(--line);
+}
+.dash-rows .row{
+  padding:12px 18px;display:grid;grid-template-columns:60px 1fr 80px 60px;gap:12px;
+  font-size:13px;align-items:center;color:var(--paper);
+  border-bottom:1px solid var(--line);text-align:left;
+}
+.dash-rows .row:last-child{border-bottom:none;}
+.dash-rows .id{font-family:var(--f-mono);color:var(--amber);font-size:11px;letter-spacing:.08em;}
+.dash-rows .t{opacity:.85;}
+.dash-rows .meta{font-size:11px;color:var(--paper);opacity:.45;font-family:var(--f-mono);}
+.tag-st{font-family:var(--f-mono);font-size:9px;letter-spacing:.14em;text-transform:uppercase;padding:3px 8px;border:1px solid currentColor;}
+.tag-st.crit{color:#FF8E72;}
+.tag-st.prog{color:var(--amber);}
+.tag-st.open{color:#A8D8E8;}
+.tag-st.done{color:#9DD9B5;}
+
+.dash-chart{
+  border:1px solid var(--line);padding:18px;display:flex;flex-direction:column;
+  gap:10px;text-align:left;position:relative;overflow:hidden;
+}
+.dash-chart .k{font-family:var(--f-mono);font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--paper);opacity:.5;}
+.dash-chart .v{font-family:var(--f-display);font-weight:300;font-size:42px;letter-spacing:-.03em;}
+.dash-chart svg{width:100%;height:90px;margin-top:auto;}
+
+/* dashboard refinements — match real Neryth product UI */
+.dash-bar{justify-content:flex-start;}
+.dash-bar .url{flex:0 0 auto;min-width:240px;text-align:left;}
+.facility-tabs{display:flex;gap:6px;margin-left:auto;flex-wrap:wrap;}
+.facility-tabs .ft{
+  font-family:var(--f-mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--paper);opacity:.55;padding:6px 12px;border:1px solid var(--line);border-radius:0;
+}
+.facility-tabs .ft.active{
+  opacity:1;color:var(--amber);border-color:var(--amber);background:rgba(255,179,71,.06);
+  display:inline-flex;align-items:center;gap:6px;
+}
+.facility-tabs .ft.active i{width:6px;height:6px;background:var(--amber);border-radius:999px;}
+
+.dash-side{padding:14px 10px;}
+.dash-side .side-tag{
+  font-family:var(--f-mono);font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;
+  color:var(--paper);opacity:.42;padding:14px 12px 6px;
+}
+.dash-side .item{position:relative;}
+.dash-side .item .badge{
+  position:absolute;right:10px;top:50%;transform:translateY(-50%);
+  background:var(--ink-3);color:var(--paper);
+  padding:2px 7px;font-size:10px;font-family:var(--f-mono);letter-spacing:.04em;border-radius:3px;
+}
+.dash-side .item.active .badge{background:var(--amber);color:var(--ink);}
+.dash-side .item .badge.sm{font-size:10px;padding:1px 6px;}
+
+.dash-title{margin-bottom:6px;}
+.dash-title h3{
+  font-family:var(--f-display);font-weight:300;letter-spacing:-.025em;
+  font-size:32px;color:var(--paper);
+}
+.dash-sub{
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.1em;
+  color:var(--paper);opacity:.6;margin-top:6px;display:flex;align-items:center;gap:8px;
+}
+.dot-red{width:7px;height:7px;border-radius:999px;background:#FF8E72;display:inline-block;}
+
+.dash-stat .k{display:flex;align-items:center;gap:8px;}
+.dash-stat .k .d{margin-left:auto;font-size:10px;color:var(--paper);opacity:.7;}
+.dash-stat .k .d.up{color:#9DD9B5;}
+.dash-stat .k .d.down{color:#9DD9B5;}
+.dash-stat .v{font-size:38px;}
+.dash-stat .v sup{font-size:14px;opacity:.6;font-weight:300;}
+.dash-stat .spark{width:100%;height:24px;margin-top:6px;}
+.bullet{width:7px;height:7px;border-radius:999px;display:inline-block;}
+.b-cyan{background:#5fd7e0;}
+.b-red{background:#FF8E72;}
+.b-green{background:#9DD9B5;}
+.b-amber{background:var(--amber);}
+
+.dash-toolbar{
+  display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;
+  border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:6px;
+}
+.view-tabs{display:flex;gap:18px;}
+.view-tabs .vt{
+  font-size:13px;color:var(--paper);opacity:.55;padding:6px 0;
+  border-bottom:1px solid transparent;transition:.2s;
+}
+.view-tabs .vt.active{opacity:1;border-bottom-color:var(--amber);color:var(--paper);}
+.filter-chips{display:flex;gap:6px;flex-wrap:wrap;}
+.filter-chips .fc{
+  font-size:10px;letter-spacing:.12em;text-transform:uppercase;
+  color:var(--paper);opacity:.65;padding:6px 10px;border:1px solid var(--line);
+}
+.filter-chips .fc i{
+  font-style:normal;background:var(--amber);color:var(--ink);padding:1px 5px;
+  margin-left:6px;font-size:9px;
+}
+
+/* WO rows */
+.wo-rows{margin-top:6px;border:none;}
+.wo-rows .hd{
+  grid-template-columns:30px 80px 1fr 130px 70px 90px 90px;
+  font-size:9.5px;
+}
+.wo-rows .row{
+  grid-template-columns:30px 80px 1fr 130px 70px 90px 90px;
+  font-size:13px;
+  border-bottom:1px solid var(--line);
+  position:relative;align-items:center;padding:14px 18px;
+}
+.wo-rows .row.hilite{background:rgba(255,179,71,.05);}
+.wo-rows .row.hilite::before{
+  content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--amber);
+}
+.wo-rows .cb{
+  width:14px;height:14px;border:1px solid var(--line-2);background:transparent;
+  display:inline-block;
+}
+.wo-rows .cb.on{background:var(--amber);border-color:var(--amber);position:relative;}
+.wo-rows .cb.on::after{
+  content:"";position:absolute;left:3px;top:0;width:5px;height:9px;
+  border-right:2px solid var(--ink);border-bottom:2px solid var(--ink);
+  transform:rotate(45deg);
+}
+.wo-rows .id{font-family:var(--f-mono);color:var(--amber);font-size:11px;letter-spacing:.04em;}
+.wo-rows .t{color:var(--paper);font-weight:400;display:flex;align-items:center;gap:8px;}
+.wo-rows .bar-crit{display:inline-block;width:3px;height:14px;background:#FF8E72;}
+.wo-rows .meta{font-family:var(--f-mono);font-size:11px;color:var(--paper);opacity:.55;}
+.meta-late{color:#FF8E72;opacity:.95;display:flex;align-items:center;gap:6px;}
+.tag-late{
+  font-family:var(--f-mono);font-size:8.5px;letter-spacing:.14em;background:#FF8E72;color:var(--ink);
+  padding:1px 5px;
+}
+.tag-st{
+  font-family:var(--f-mono);font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;
+  padding:4px 9px;display:inline-block;border:none;
+}
+.tag-st.prog{background:rgba(255,179,71,.18);color:var(--amber);}
+.tag-st.open{background:rgba(95,215,224,.16);color:#5fd7e0;}
+.tag-st.crit{background:rgba(255,142,114,.18);color:#FF8E72;}
+.tag-st.done{background:rgba(157,217,181,.18);color:#9DD9B5;}
+.tag-st.prio-c{background:transparent;color:#FF8E72;border:1px solid rgba(255,142,114,.4);}
+.tag-st.prio-h{background:transparent;color:var(--amber);border:1px solid rgba(255,179,71,.4);}
+.tag-st.prio-m{background:transparent;color:#5fd7e0;border:1px solid rgba(95,215,224,.4);}
+
+/* repeat alert row */
+.repeat-row{padding:0 !important;border-bottom:1px solid var(--line) !important;}
+.repeat-card{
+  grid-column:1/-1;display:grid;
+  grid-template-columns:24px 1fr auto;gap:14px;align-items:center;
+  padding:12px 18px 12px 22px;background:rgba(95,215,224,.04);
+  border-left:3px solid #5fd7e0;
+}
+.repeat-card .info{color:#5fd7e0;font-size:14px;}
+.repeat-card .rt{font-size:13px;color:var(--paper);}
+.repeat-card .rs{font-size:10.5px;color:var(--paper);opacity:.55;letter-spacing:.04em;margin-top:3px;}
+.repeat-card .rb{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#5fd7e0;cursor:pointer;}
+
+@media (max-width:1100px){
+  .dash-stats{grid-template-columns:repeat(2,1fr);}
+  .wo-rows .hd{display:none;}
+  .wo-rows .row{
+    grid-template-columns:14px 70px 1fr;gap:10px;font-size:11.5px;padding:10px 14px;
+  }
+  .wo-rows .row > :nth-child(n+5){display:none;}
+  .facility-tabs{display:none;}
+  .filter-chips{display:none;}
+  .dash-side{display:none;}
+  .dash-body{grid-template-columns:1fr;}
+  .repeat-card{grid-template-columns:20px 1fr;padding:10px 14px;}
+  .repeat-card .rb{display:none;}
+}
+
+/* ─────────────────────────────────────────────
+   AI SCENE — dark imagery + chat overlay
+   ───────────────────────────────────────────── */
+.ai-scene{
+  position:relative;width:100vw;min-height:100vh;
+  display:flex;align-items:center;overflow:hidden;background:var(--ink);
+}
+.ai-scene .bg{
+  position:absolute;inset:0;background-size:cover;background-position:center;
+  filter:contrast(1.08) saturate(.92) brightness(.78);
+}
+.ai-scene .regrade{
+  position:absolute;inset:0;pointer-events:none;
+  background:
+    radial-gradient(80% 60% at 20% 80%,rgba(255,179,71,.20),transparent 60%),
+    radial-gradient(60% 50% at 80% 20%,rgba(40,80,120,.4),transparent 60%);
+  mix-blend-mode:multiply;
+}
+.ai-scene .grade{
+  position:absolute;inset:0;
+  background:
+    linear-gradient(90deg,rgba(14,20,25,.92) 0%,rgba(14,20,25,.55) 50%,rgba(14,20,25,.0) 100%);
+}
+.ai-scene .container{
+  position:relative;z-index:2;max-width:1480px;margin:0 auto;padding:120px 60px;
+  display:grid;grid-template-columns:1fr 1.05fr;gap:80px;align-items:center;width:100%;
+}
+@media (max-width:1000px){.ai-scene .container{grid-template-columns:1fr;gap:50px;padding:100px 24px;}}
+
+.ai-scene h2{
+  font-family:var(--f-display);font-weight:300;letter-spacing:-.038em;
+  font-size:clamp(40px,5.4vw,68px);line-height:1.0;margin:18px 0 26px;color:var(--paper);
+}
+.ai-scene h2 em{font-style:italic;color:var(--amber);font-weight:300;}
+.ai-scene .lead{font-size:17px;color:var(--paper);opacity:.78;max-width:440px;margin-bottom:30px;line-height:1.55;}
+.ai-scene .pts{display:grid;gap:14px;margin-top:18px;}
+.ai-pt{
+  display:flex;gap:14px;align-items:flex-start;padding:14px 0;border-top:1px solid var(--line);
+}
+.ai-pt .n{
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.18em;
+  text-transform:uppercase;color:var(--amber);opacity:.85;flex-shrink:0;width:34px;
+}
+.ai-pt h5{font-family:var(--f-display);font-weight:500;font-size:15px;margin-bottom:4px;letter-spacing:-.005em;color:var(--paper);}
+.ai-pt p{font-size:13.5px;color:var(--paper);opacity:.65;line-height:1.5;margin:0;}
+
+.chat{
+  background:rgba(14,20,25,.78);backdrop-filter:blur(20px);
+  border:1px solid var(--line-2);
+  box-shadow:0 40px 120px -30px rgba(0,0,0,.7);
+  overflow:hidden;
+}
+.chat-head{
+  padding:18px 22px;border-bottom:1px solid var(--line);
+  display:flex;align-items:center;gap:14px;
+}
+.chat-head .orb{
+  width:28px;height:28px;border-radius:0;
+  background:conic-gradient(from 90deg,var(--amber),var(--amber-deep),var(--paper),var(--amber));
+  position:relative;animation:spin 22s linear infinite;
+}
+.chat-head .orb::after{content:"";position:absolute;inset:5px;background:var(--ink);}
+@keyframes spin{to{transform:rotate(360deg);}}
+.chat-head .meta{flex:1;}
+.chat-head .meta b{display:block;font-weight:500;font-size:13px;color:var(--paper);}
+.chat-head .meta span{font-family:var(--f-mono);font-size:10px;color:var(--paper);opacity:.5;letter-spacing:.16em;text-transform:uppercase;}
+.chat-head .live{
+  font-family:var(--f-mono);font-size:10px;letter-spacing:.18em;text-transform:uppercase;
+  color:var(--amber);display:flex;align-items:center;gap:8px;
+}
+.chat-head .live::before{
+  content:"";width:6px;height:6px;background:var(--amber);
+  animation:beacon 2s ease-in-out infinite;
+}
+@keyframes beacon{50%{box-shadow:0 0 0 5px rgba(255,179,71,.18);}}
+.chat-body{padding:24px;display:flex;flex-direction:column;gap:14px;min-height:380px;}
+.bubble{max-width:80%;padding:12px 16px;font-size:14px;line-height:1.5;}
+.bubble.user{align-self:flex-end;background:var(--amber);color:var(--ink);}
+.bubble.bot{align-self:flex-start;background:var(--ink-3);color:var(--paper);border:1px solid var(--line);}
+.bubble.bot .src{
+  display:block;margin-top:8px;padding-top:8px;border-top:1px solid var(--line);
+  font-family:var(--f-mono);font-size:10px;color:var(--amber);opacity:.85;
+  letter-spacing:.12em;text-transform:uppercase;
+}
+.typing{display:inline-flex;gap:4px;align-items:center;}
+.typing i{width:5px;height:5px;background:var(--paper);opacity:.6;animation:typeBounce 1.2s infinite ease-in-out;}
+.typing i:nth-child(2){animation-delay:.15s;}
+.typing i:nth-child(3){animation-delay:.3s;}
+@keyframes typeBounce{0%,80%,100%{transform:translateY(0);opacity:.4;}40%{transform:translateY(-4px);opacity:1;}}
+
+/* ─────────────────────────────────────────────
+   MOBILE FRAME — field-ready phone mockup
+   ───────────────────────────────────────────── */
+.mobile-frame{padding:140px 0;background:var(--ink);border-top:1px solid var(--line);position:relative;overflow:hidden;}
+.mobile-frame::before{
+  content:"";position:absolute;inset:0;
+  background:radial-gradient(45% 60% at 30% 50%,rgba(255,179,71,.08),transparent 70%);
+  pointer-events:none;
+}
+.mobile-frame .container{position:relative;z-index:2;max-width:1480px;margin:0 auto;padding:0 60px;}
+@media (max-width:900px){.mobile-frame{padding:90px 0;}.mobile-frame .container{padding:0 24px;}}
+.mobile-lay{display:grid;grid-template-columns:1fr 1.1fr;gap:80px;align-items:center;}
+@media (max-width:980px){.mobile-lay{grid-template-columns:1fr;gap:60px;}}
+
+.phone-stage{display:flex;justify-content:center;}
+.phone{
+  width:300px;height:600px;border-radius:38px;
+  background:#0A0F13;border:1px solid var(--line-2);
+  padding:8px;position:relative;
+  box-shadow:0 60px 140px -40px rgba(0,0,0,.85),
+             0 0 0 1px rgba(255,179,71,.08),
+             inset 0 0 0 1px rgba(245,241,234,.04);
+}
+.phone-notch{
+  position:absolute;top:14px;left:50%;transform:translateX(-50%);
+  width:80px;height:24px;background:#000;border-radius:14px;z-index:2;
+}
+.phone-screen{
+  background:var(--ink-2);height:100%;border-radius:32px;
+  padding:46px 18px 18px;display:flex;flex-direction:column;gap:10px;
+  position:relative;overflow:hidden;
+}
+.ph-bar{
+  display:flex;justify-content:space-between;align-items:center;
+  font-size:10px;letter-spacing:.06em;color:var(--paper);opacity:.7;
+  position:absolute;top:18px;left:24px;right:24px;
+}
+.ph-greet{display:flex;flex-direction:column;gap:2px;margin-top:6px;}
+.ph-greet span{font-size:11px;color:var(--paper);opacity:.55;font-family:var(--f-mono);letter-spacing:.06em;}
+.ph-greet b{font-family:var(--f-display);font-weight:500;font-size:18px;letter-spacing:-.015em;}
+
+.ph-tasks{
+  background:rgba(255,179,71,.10);border:1px solid rgba(255,179,71,.25);
+  padding:12px 14px;display:flex;justify-content:space-between;align-items:center;
+  margin-top:6px;
+}
+.pt-tag{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--amber);opacity:.85;}
+.pt-counter{display:flex;align-items:baseline;gap:6px;}
+.pt-counter b{font-family:var(--f-display);font-weight:500;font-size:24px;color:var(--amber);}
+.pt-counter span{font-family:var(--f-mono);font-size:10px;color:var(--amber);opacity:.75;}
+
+.ph-row{
+  display:flex;gap:11px;align-items:flex-start;
+  padding:11px 12px;background:var(--ink-3);border:1px solid var(--line);
+}
+.ph-row .ph-ico{
+  width:22px;height:22px;display:grid;place-items:center;
+  font-size:13px;color:var(--paper);opacity:.7;flex-shrink:0;
+}
+.ph-row.done .ph-ico{color:#9DD9B5;}
+.ph-row.prog .ph-ico{color:var(--amber);}
+.ph-row.open .ph-ico{color:#5fd7e0;}
+.ph-row > div{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1;}
+.ph-row .t{font-size:12.5px;color:var(--paper);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ph-row .m{font-size:10px;color:var(--paper);opacity:.5;letter-spacing:.04em;}
+
+.ph-fab{
+  position:absolute;right:18px;bottom:18px;
+  width:46px;height:46px;border-radius:999px;
+  background:var(--amber);color:var(--ink);
+  display:grid;place-items:center;font-size:24px;font-weight:300;
+  box-shadow:0 14px 30px rgba(255,179,71,.4);
+}
+
+.mobile-copy h2{
+  font-family:var(--f-display);font-weight:300;letter-spacing:-.038em;
+  font-size:clamp(36px,4.6vw,60px);line-height:1.04;color:var(--paper);margin:18px 0 22px;
+}
+.mobile-copy h2 em{font-style:italic;color:var(--amber);font-weight:300;}
+.mobile-copy p{font-size:17px;color:var(--paper);opacity:.7;max-width:480px;margin-bottom:34px;line-height:1.55;}
+.mobile-pts{display:grid;gap:12px;}
+.mp{display:flex;gap:18px;align-items:flex-start;padding:16px 0;border-top:1px solid var(--line);}
+.mp .n{
+  flex-shrink:0;width:34px;font-family:var(--f-mono);font-size:11px;letter-spacing:.18em;
+  text-transform:uppercase;color:var(--amber);opacity:.85;padding-top:2px;
+}
+.mp h5{font-family:var(--f-display);font-weight:500;font-size:15px;margin-bottom:4px;letter-spacing:-.005em;color:var(--paper);}
+.mp p{font-size:13.5px;color:var(--paper);opacity:.62;margin:0;line-height:1.5;}
+
+/* ─────────────────────────────────────────────
+   WORKFLOW — connecting line over imagery
+   ───────────────────────────────────────────── */
+.workflow{
+  position:relative;background:var(--ink);
+  padding:160px 0;overflow:hidden;
+}
+.workflow::before{
+  content:"";position:absolute;inset:0;
+  background-image:url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><path d="M0 50H100M50 0V100" stroke="rgba(245,241,234,.04)" stroke-width="1"/></svg>');
+  background-size:80px 80px;
+  pointer-events:none;
+}
+.workflow .container{
+  position:relative;z-index:2;max-width:1480px;margin:0 auto;padding:0 60px;
+}
+@media (max-width:900px){.workflow{padding:100px 0;}.workflow .container{padding:0 24px;}}
+.workflow .head{text-align:center;max-width:700px;margin:0 auto 90px;}
+.workflow h2{
+  font-family:var(--f-display);font-weight:300;letter-spacing:-.038em;
+  font-size:clamp(40px,5.4vw,68px);line-height:1.0;margin:18px 0 22px;color:var(--paper);
+}
+.workflow h2 em{font-style:italic;color:var(--amber);font-weight:300;}
+.workflow .head p{font-size:17px;color:var(--paper);opacity:.7;line-height:1.55;}
+
+.flow{
+  display:grid;grid-template-columns:repeat(5,1fr);gap:0;position:relative;
+}
+@media (max-width:900px){.flow{grid-template-columns:1fr;}}
+.flow-step{
+  position:relative;padding:50px 24px;text-align:left;
+  border-left:1px solid var(--line);
+}
+.flow-step:first-child{border-left:none;}
+@media (max-width:900px){.flow-step{border-left:none;border-top:1px solid var(--line);}}
+.flow-step .frame-tag{
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.22em;
+  text-transform:uppercase;color:var(--paper);opacity:.5;
+  margin-bottom:32px;
+}
+.flow-step .frame-tag em{color:var(--amber);font-style:normal;}
+.flow-step h5{
+  font-family:var(--f-display);font-weight:300;font-size:34px;letter-spacing:-.025em;
+  color:var(--paper);margin-bottom:14px;
+}
+.flow-step.is-on h5{color:var(--amber);}
+.flow-step p{font-family:var(--f-mono);font-size:11px;letter-spacing:.06em;line-height:1.55;color:var(--paper);opacity:.62;text-transform:uppercase;}
+.flow-step .glyph{
+  width:48px;height:48px;border:1px solid var(--line-2);
+  display:grid;place-items:center;color:var(--paper);opacity:.7;
+  margin-bottom:24px;transition:.4s var(--ease-out);
+}
+.flow-step.is-on .glyph{border-color:var(--amber);color:var(--amber);background:rgba(255,179,71,.06);transform:scale(1.06);}
+
+/* ─────────────────────────────────────────────
+   MODULES MATRIX — universal core + sector specifics
+   ───────────────────────────────────────────── */
+.modules-matrix{padding:140px 0;background:var(--ink);position:relative;}
+.modules-matrix::before{
+  content:"";position:absolute;inset:0;
+  background:radial-gradient(60% 50% at 50% 0%,rgba(255,179,71,.05),transparent 70%);
+  pointer-events:none;
+}
+.modules-matrix .container{
+  position:relative;z-index:2;max-width:1480px;margin:0 auto;padding:0 60px;
+}
+@media (max-width:900px){.modules-matrix{padding:90px 0;}.modules-matrix .container{padding:0 24px;}}
+.mm-head{
+  display:grid;grid-template-columns:1fr 1fr;gap:60px;align-items:end;
+  margin-bottom:70px;
+}
+@media (max-width:900px){.mm-head{grid-template-columns:1fr;gap:24px;}}
+.mm-head h2{
+  font-family:var(--f-display);font-weight:300;letter-spacing:-.038em;
+  font-size:clamp(36px,4.6vw,60px);line-height:1.0;color:var(--paper);margin-top:14px;
+}
+.mm-head h2 em{font-style:italic;color:var(--amber);font-weight:300;}
+.mm-lead{font-size:16px;color:var(--paper);opacity:.62;line-height:1.55;max-width:440px;}
+.mm-cols{display:grid;grid-template-columns:1fr 1.2fr;gap:60px;}
+@media (max-width:900px){.mm-cols{grid-template-columns:1fr;gap:40px;}}
+.mm-col-tag{
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;
+  color:var(--amber);opacity:.85;margin-bottom:20px;
+  padding-bottom:14px;border-bottom:1px solid var(--line);
+}
+.mm-list{list-style:none;padding:0;}
+.mm-list li{
+  padding:14px 0;border-bottom:1px solid var(--line);
+  display:grid;grid-template-columns:34px 1fr;gap:16px;align-items:baseline;
+  font-size:14.5px;color:var(--paper);
+}
+.mm-list li:last-child{border-bottom:none;}
+.mm-list li span.mono{
+  font-size:11px;letter-spacing:.16em;color:var(--paper);opacity:.5;
+}
+.mm-list.mm-sector li span.mono{color:var(--amber);opacity:.85;}
+.mm-list.mm-sector li em{
+  font-style:normal;color:var(--paper);opacity:.55;font-size:13px;
+  display:block;margin-top:3px;font-family:var(--f-mono);letter-spacing:.04em;
+}
+
+/* ─────────────────────────────────────────────
+   STACK & ROLE LADDER
+   ───────────────────────────────────────────── */
+.stack{padding:140px 0;background:var(--ink-2);border-top:1px solid var(--line);}
+.stack .container{max-width:1480px;margin:0 auto;padding:0 60px;}
+@media (max-width:900px){.stack{padding:90px 0;}.stack .container{padding:0 24px;}}
+.stack-head{margin-bottom:60px;max-width:680px;}
+.stack-head h2{
+  font-family:var(--f-display);font-weight:300;letter-spacing:-.038em;
+  font-size:clamp(36px,4.6vw,58px);line-height:1.04;color:var(--paper);margin-top:14px;
+}
+.stack-head h2 em{font-style:italic;color:var(--amber);font-weight:300;}
+
+.stack-grid{
+  display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);
+  border:1px solid var(--line);
+}
+@media (max-width:900px){.stack-grid{grid-template-columns:repeat(2,1fr);}}
+@media (max-width:560px){.stack-grid{grid-template-columns:1fr;}}
+.stack-block{padding:28px 26px;background:var(--ink-2);}
+.sb-tag{
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--amber);opacity:.85;margin-bottom:16px;
+}
+.sb-list{display:flex;flex-direction:column;gap:8px;}
+.sb-list span{
+  font-size:13.5px;color:var(--paper);opacity:.78;
+  font-family:var(--f-mono);letter-spacing:.02em;
+}
+
+.role-ladder{
+  margin-top:40px;padding:32px 28px;border:1px solid var(--line);background:var(--ink);
+}
+.rl-tag{
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;
+  color:var(--amber);opacity:.85;margin-bottom:24px;
+}
+.rl-row{
+  display:flex;flex-wrap:wrap;align-items:center;gap:14px;
+  font-family:var(--f-mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;
+  color:var(--paper);
+}
+.rl-step{
+  padding:8px 14px;border:1px solid var(--line-2);
+  background:var(--ink-2);
+}
+.rl-step:first-child{border-color:var(--amber);color:var(--amber);}
+.rl-arrow{color:var(--paper);opacity:.45;}
+.rl-foot{
+  margin-top:18px;font-family:var(--f-mono);font-size:11px;letter-spacing:.06em;
+  color:var(--paper);opacity:.55;line-height:1.65;text-transform:uppercase;
+}
+
+/* ─────────────────────────────────────────────
+   COUNTERS — quiet reveal
+   ───────────────────────────────────────────── */
+.numbers{
+  background:var(--paper);color:var(--ink);
+  padding:140px 0;
+}
+.numbers .container{
+  max-width:1480px;margin:0 auto;padding:0 60px;
+}
+@media (max-width:900px){.numbers{padding:90px 0;}.numbers .container{padding:0 24px;}}
+.numbers .top{
+  display:flex;justify-content:space-between;align-items:flex-end;gap:40px;
+  border-bottom:1px solid rgba(14,20,25,.12);padding-bottom:32px;margin-bottom:50px;
+}
+.numbers h2{
+  font-family:var(--f-display);font-weight:300;letter-spacing:-.038em;
+  font-size:clamp(36px,4.6vw,60px);line-height:.98;color:var(--ink);max-width:680px;
+}
+.numbers .head-tag{
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.22em;text-transform:uppercase;
+  color:var(--ink);opacity:.55;
+}
+.numbers-grid{
+  display:grid;grid-template-columns:repeat(4,1fr);gap:0;
+}
+@media (max-width:900px){.numbers-grid{grid-template-columns:repeat(2,1fr);}}
+.kpi{
+  padding:30px 24px 30px 0;border-right:1px solid rgba(14,20,25,.1);
+}
+.kpi:last-child{border-right:none;}
+.kpi .k{
+  font-family:var(--f-mono);font-size:10px;letter-spacing:.18em;
+  text-transform:uppercase;color:var(--ink);opacity:.55;margin-bottom:12px;
+}
+.kpi .v{
+  font-family:var(--f-display);font-weight:300;letter-spacing:-.038em;
+  font-size:clamp(56px,7vw,96px);line-height:.95;color:var(--ink);
+}
+.kpi .v em{color:var(--amber-deep);font-style:normal;}
+.kpi .d{margin-top:14px;font-size:13px;color:var(--ink);opacity:.62;line-height:1.5;max-width:240px;}
+
+/* ─────────────────────────────────────────────
+   END FRAME / CTA
+   ───────────────────────────────────────────── */
+.end-frame{
+  position:relative;width:100vw;height:100vh;background:#000;
+  display:flex;align-items:center;justify-content:center;text-align:center;
+  overflow:hidden;
+}
+.end-frame .bg{
+  position:absolute;inset:0;background-size:cover;background-position:center;
+  filter:contrast(1.08) saturate(.92) brightness(.55);
+  transform:scale(1.05);
+}
+.end-frame .regrade{
+  position:absolute;inset:0;pointer-events:none;
+  background:
+    radial-gradient(80% 60% at 20% 90%,rgba(255,179,71,.25),transparent 60%),
+    radial-gradient(60% 50% at 80% 20%,rgba(40,80,120,.4),transparent 60%);
+  mix-blend-mode:multiply;
+}
+.end-frame .grade{
+  position:absolute;inset:0;
+  background:
+    radial-gradient(50% 60% at 50% 50%,rgba(255,179,71,.08),transparent 70%),
+    linear-gradient(180deg,rgba(0,0,0,.6) 0%,rgba(0,0,0,.85) 100%);
+}
+.end-frame .container{position:relative;z-index:2;max-width:880px;padding:0 24px;}
+.end-frame .pre{
+  font-family:var(--f-mono);font-size:11px;letter-spacing:.32em;text-transform:uppercase;
+  color:var(--amber);margin-bottom:34px;
+}
+.end-frame h2{
+  font-family:var(--f-display);font-weight:300;letter-spacing:-.045em;
+  font-size:clamp(48px,8vw,124px);line-height:.96;color:var(--paper);margin-bottom:38px;
+}
+.end-frame h2 em{font-style:italic;color:var(--amber);font-weight:300;}
+.end-frame .actions{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;}
+
+/* ─────────────────────────────────────────────
+   FOOTER
+   ───────────────────────────────────────────── */
+footer.foot{
+  background:#000;padding:50px 0 60px;border-top:1px solid var(--line);
+}
+.foot .container{
+  max-width:1480px;margin:0 auto;padding:0 60px;
+  display:flex;justify-content:space-between;align-items:center;gap:30px;flex-wrap:wrap;
+}
+@media (max-width:900px){.foot .container{padding:0 24px;}}
+.foot-meta{display:flex;align-items:center;gap:24px;font-family:var(--f-mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--paper);opacity:.5;}
+.foot-links{display:flex;gap:24px;font-family:var(--f-mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;}
+.foot-links a{color:var(--paper);opacity:.65;transition:.2s;}
+.foot-links a:hover{color:var(--amber);opacity:1;}
+
+/* ─────────────────────────────────────────────
+   ENTRY ANIMATIONS
+   ───────────────────────────────────────────── */
+.fade-in{opacity:0;transform:translateY(22px);}
+.is-on{opacity:1 !important;transform:none !important;}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms !important;animation-iteration-count:1 !important;transition-duration:.001ms !important;}
+  .fade-in{opacity:1;transform:none;}
+}
+</style>
+</head>
+
+<body>
+
+<!-- frame chrome -->
+<div class="frame-overlay">
+  <div class="frame-corners"><i></i><b></b></div>
+</div>
+<div class="progress" id="progress"></div>
+<div class="progress-num">
+  <span>FRAME</span>
+  <em id="frameNum">00</em>
+  <span>/ XVI</span>
+</div>
+
+<!-- nav -->
+<nav class="bar">
+  <a href="#top" class="brand">
+    <span class="mark"></span>
+    <span>Neryth</span>
+  </a>
+  <div class="right">
+    <a class="lnk" href="#manifesto">Doctrine</a>
+    <a class="lnk" href="#reel">Sectors</a>
+    <a class="lnk" href="#product">Product</a>
+    <a class="lnk" href="#ai">AI</a>
+    <a class="cta-mini" href="#cta">Open dashboard</a>
+  </div>
+</nav>
+
+<!-- ─────────────────────────────────────────
+     FRAME 00 — COLD OPEN
+     ───────────────────────────────────────── -->
+<section class="scene cold" id="top">
+  <div class="pretitle">— a cinematic CMMS —</div>
+  <div class="container">
+    <div class="lockup display">
+      <span>N</span><span>E</span><span>R</span><span>Y</span><span>T</span><span>H</span><span class="dot"></span>
+    </div>
+  </div>
+  <div class="post"><span>Scroll</span><span class="arrow"></span><span>Frame 01</span></div>
+</section>
+
+<!-- ─────────────────────────────────────────
+     FRAME 01 — WIDE OPEN HERO
+     ───────────────────────────────────────── -->
+<section class="scene hero-wide" id="hero">
+  <div class="bg is-photo" id="heroBg" style="background-image:url('img/cinematic/01-hero.png')"></div>
+  <div class="regrade"></div>
+  <div class="grade"></div>
+  <div class="vignette"></div>
+  <div class="grain"></div>
+
+  <div class="container">
+    <div class="copy">
+      <div class="chapter-tag"><em>Frame 01</em> · Wide</div>
+      <h1 class="display">A maintenance platform <em>that adapts to the facility</em>.</h1>
+      <p class="sub">Eleven sectors. One database. Different shape per facility — work orders, inspections, parts, certificates and an AI assistant that cites the manual page it pulled the answer from.</p>
+      <div class="actions">
+        <a href="#cta" class="btn btn-primary">Request beta access<span class="arrow"></span></a>
+        <a href="#reel" class="btn btn-ghost">Watch the reel<span class="arrow"></span></a>
+      </div>
+    </div>
+  </div>
+
+  <div class="ticker mono">
+    <div class="row"><span>LAT</span><em>41.0082° N</em></div>
+    <div class="row"><span>LON</span><em>28.9784° E</em></div>
+    <div class="row"><span>FACILITIES</span><em>11 sectors live</em></div>
+    <div class="row"><span>STATUS</span><em>private beta</em></div>
+  </div>
+</section>
+
+<!-- ─────────────────────────────────────────
+     FRAME 02 — MANIFESTO
+     ───────────────────────────────────────── -->
+<section class="manifesto" id="manifesto">
+  <div class="container">
+    <div class="col-img">
+      <img src="img/cinematic/02-manifesto.png" alt="" class="cinematic-photo">
+      <div class="grade"></div>
+      <div class="num mono">[ FRAME 02 / DOCTRINE ]</div>
+      <div class="caption">
+        <span>BEARING · ENGINE 02</span>
+        <span>F2.8 · 1/30s</span>
+      </div>
+    </div>
+    <div>
+      <div class="chapter-tag mono"><em>02</em> · Doctrine</div>
+      <h2 class="display">Your shipyard isn't a factory.<br/><em>Your factory isn't a wind farm.</em></h2>
+      <p>Most CMMS platforms force a maritime fleet to use spreadsheet headers built for HVAC contractors. The cost is fields you don't fill, modules you don't use, and terminology you never speak.</p>
+      <p>Neryth flips it. Each facility loads only the modules its sector needs — and speaks the language of the people who actually work there.</p>
+      <div class="tags">
+        <div class="tag mono"><span class="n">01</span><span><em>Sector-aware</em><br/>at the facility level</span></div>
+        <div class="tag mono"><span class="n">02</span><span><em>Software-only</em><br/>no hardware lock-in</span></div>
+        <div class="tag mono"><span class="n">03</span><span><em>Six roles</em><br/>deny-by-default</span></div>
+        <div class="tag mono"><span class="n">04</span><span><em>Tenant isolation</em><br/>ship-blocker enforced</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────────────────────
+     FRAME 03–09 — CINEMATIC SECTOR REEL (pinned)
+     ───────────────────────────────────────── -->
+<section class="reel" id="reel">
+  <div class="reel-track" id="reelTrack" style="height:700vh;position:relative;">
+    <div class="stage" id="reelStage" style="position:sticky;top:0;">
+      <div class="frames" id="reelFrames"><!-- frames injected --></div>
+      <div class="regrade"></div>
+      <div class="grade"></div>
+      <div class="vignette"></div>
+
+      <div class="index-strip mono" id="reelIndex"><!-- index injected --></div>
+
+      <div class="title-pane">
+        <div class="title-left">
+          <div class="frame-tag mono" id="frameTag"><em>03</em> <span class="bar"></span> Maritime</div>
+          <h2 class="frame-name display" id="frameName">Maritime &amp; <em>shipyards</em>.</h2>
+          <p class="frame-blurb" id="frameBlurb">Engine room running hours, classification surveys, flag-state certificates, drydock prep. Born here. Battle-tested for sea.</p>
+        </div>
+        <div class="title-right">
+          <div class="frame-pills" id="framePills"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────────────────────
+     FRAME 10 — PRODUCT SHOT
+     ───────────────────────────────────────── -->
+<section class="product" id="product">
+  <div class="container">
+    <div class="chapter-tag mono"><em>Frame 10</em> · Product</div>
+    <h2 class="display">The dashboard you'll <em>actually use</em>.</h2>
+    <p>A facility-aware operating console. Nothing your sector doesn't need. Everything it does.</p>
+
+    <div class="dash-shell">
+      <div class="dash-bar">
+        <div class="dots"><i></i><i></i><i></i></div>
+        <div class="url">app.neryth.com / is-emirleri</div>
+        <div class="facility-tabs">
+          <span class="ft">Test Tesisi A</span>
+          <span class="ft active"><i></i>Test Tesisi B</span>
+          <span class="ft">Üretim Hattı</span>
+          <span class="ft">Depo &amp; Lojistik</span>
+        </div>
+      </div>
+      <div class="dash-body">
+        <div class="dash-side">
+          <div class="side-tag mono">Ana menü</div>
+          <div class="item"><span class="swatch"></span>Pano</div>
+          <div class="item active"><span class="swatch"></span>İş Emirleri<span class="badge">47</span></div>
+          <div class="item"><span class="swatch"></span>Bakım</div>
+          <div class="side-tag mono">İşletme</div>
+          <div class="item"><span class="swatch"></span>Tesisler<span class="badge sm">3</span></div>
+          <div class="item"><span class="swatch"></span>Envanter<span class="badge sm">218</span></div>
+          <div class="item"><span class="swatch"></span>Tedarikçiler</div>
+          <div class="item"><span class="swatch"></span>Personel</div>
+          <div class="side-tag mono">Analiz</div>
+          <div class="item"><span class="swatch"></span>Raporlar</div>
+        </div>
+        <div class="dash-main">
+          <div class="dash-title">
+            <h3>İş Emirleri</h3>
+            <div class="dash-sub mono">47 aktif · <span class="dot-red"></span> 3 geciken</div>
+          </div>
+          <div class="dash-stats">
+            <div class="dash-stat">
+              <div class="k"><span class="bullet b-cyan"></span>Açık</div>
+              <div class="v" data-counter="47">47</div>
+              <svg class="spark" viewBox="0 0 100 24" preserveAspectRatio="none"><path d="M0,18 L14,16 28,17 42,15 56,13 70,12 84,11 100,10" stroke="#5fd7e0" stroke-width="1.2" fill="none"/></svg>
+            </div>
+            <div class="dash-stat">
+              <div class="k"><span class="bullet b-red"></span>Geciken<span class="d up">↑ +1</span></div>
+              <div class="v" data-counter="3">3</div>
+              <svg class="spark" viewBox="0 0 100 24" preserveAspectRatio="none"><path d="M0,18 L14,17 28,18 42,16 56,15 70,13 84,12 100,8" stroke="#FF8E72" stroke-width="1.2" fill="none"/></svg>
+            </div>
+            <div class="dash-stat">
+              <div class="k"><span class="bullet b-green"></span>Bu hafta tamamlanan<span class="d up">↑ +12</span></div>
+              <div class="v" data-counter="28">28</div>
+              <svg class="spark" viewBox="0 0 100 24" preserveAspectRatio="none"><path d="M0,20 L14,18 28,16 42,14 56,12 70,10 84,8 100,6" stroke="#9DD9B5" stroke-width="1.2" fill="none"/></svg>
+            </div>
+            <div class="dash-stat">
+              <div class="k"><span class="bullet b-amber"></span>Ort. çözüm<span class="d down">↓ -0.4 sa</span></div>
+              <div class="v"><span data-counter="3">3</span><sup>.2 sa</sup></div>
+              <svg class="spark" viewBox="0 0 100 24" preserveAspectRatio="none"><path d="M0,8 L14,9 28,11 42,12 56,13 70,15 84,17 100,18" stroke="#FFB347" stroke-width="1.2" fill="none"/></svg>
+            </div>
+          </div>
+
+          <div class="dash-toolbar">
+            <div class="view-tabs">
+              <span class="vt active">≡ Liste</span>
+              <span class="vt">⊞ Kanban</span>
+              <span class="vt">📅 Takvim</span>
+              <span class="vt">⚐ Bana Atanan</span>
+              <span class="vt">⊟ Tablo</span>
+            </div>
+            <div class="filter-chips mono">
+              <span class="fc">Durum <i>2</i></span>
+              <span class="fc">Tip</span>
+              <span class="fc">Öncelik <i>1</i></span>
+              <span class="fc">Tesis</span>
+            </div>
+          </div>
+
+          <div class="dash-rows wo-rows">
+            <div class="hd"><span></span><span>WO#</span><span>BAŞLIK</span><span>TESİS</span><span>VADE</span><span>DURUM</span><span>ÖNCELİK</span></div>
+            <div class="row">
+              <span class="cb"></span>
+              <span class="id">WO-2451</span>
+              <span class="t">Ana motor lubrikasyon kontrolü</span>
+              <span class="meta">Test Tesisi B</span>
+              <span class="meta">6 May</span>
+              <span><span class="tag-st prog">Devam</span></span>
+              <span><span class="tag-st prio-h">● Yüksek</span></span>
+            </div>
+            <div class="row hilite">
+              <span class="cb on"></span>
+              <span class="id">WO-2450</span>
+              <span class="t"><span class="bar-crit"></span>Pompa P-3 tekrarlayan arıza</span>
+              <span class="meta">Üretim Hattı</span>
+              <span class="meta meta-late">4 May <span class="tag-late">GEÇ</span></span>
+              <span><span class="tag-st open">Açık</span></span>
+              <span><span class="tag-st prio-c">● Kritik</span></span>
+            </div>
+            <div class="row repeat-row">
+              <div class="repeat-card">
+                <span class="info">ⓘ</span>
+                <div>
+                  <div class="rt">Bu parça (<b>Pompa P-3</b>) son 30 günde <b>3 iş emri</b> daha açıldı. Tekrarlayan arıza olabilir.</div>
+                  <div class="rs mono">Önceki: WO-2398 · WO-2371 · WO-2340 · ortalama 9 günlük tekrar aralığı</div>
+                </div>
+                <a class="rb mono">→ Geçmişe bak</a>
+              </div>
+            </div>
+            <div class="row">
+              <span class="cb on"></span>
+              <span class="id">WO-2449</span>
+              <span class="t">Kompresör fan kayışı değişimi</span>
+              <span class="meta">Test Tesisi A</span>
+              <span class="meta">8 May</span>
+              <span><span class="tag-st open">Açık</span></span>
+              <span><span class="tag-st prio-m">● Orta</span></span>
+            </div>
+            <div class="row">
+              <span class="cb on"></span>
+              <span class="id">WO-2448</span>
+              <span class="t">Trafo bakım kontrolü (yıllık)</span>
+              <span class="meta">Depo &amp; Lojistik</span>
+              <span class="meta">12 May</span>
+              <span><span class="tag-st open">Açık</span></span>
+              <span><span class="tag-st prio-m">● Orta</span></span>
+            </div>
+            <div class="row">
+              <span class="cb"></span>
+              <span class="id">WO-2447</span>
+              <span class="t">Soğutma sistemi sızıntı tespiti</span>
+              <span class="meta">Test Tesisi B</span>
+              <span class="meta">5 May</span>
+              <span><span class="tag-st prog">Devam</span></span>
+              <span><span class="tag-st prio-h">● Yüksek</span></span>
+            </div>
+            <div class="row">
+              <span class="cb"></span>
+              <span class="id">WO-2446</span>
+              <span class="t">Hidrolik filtre değişimi</span>
+              <span class="meta">Üretim Hattı</span>
+              <span class="meta">30 Nis</span>
+              <span><span class="tag-st done">Tamamlandı</span></span>
+              <span><span class="tag-st prio-m">● Orta</span></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────────────────────
+     FRAME 11 — AI SCENE
+     ───────────────────────────────────────── -->
+<section class="ai-scene" id="ai">
+  <div class="bg is-photo" style="background-image:url('img/cinematic/10-ai-scene.png')"></div>
+  <div class="regrade"></div>
+  <div class="grade"></div>
+
+  <div class="container">
+    <div>
+      <div class="chapter-tag mono"><em>Frame 11</em> · Intelligence</div>
+      <h2 class="display">An AI assistant that <em>cites the manual page</em>.</h2>
+      <p class="lead">Drop your equipment manuals once. Ask anything. Get an answer with the source paragraph. RAG runs per-tenant — your data never trains anyone else's model.</p>
+      <div class="pts">
+        <div class="ai-pt"><div class="n mono">A1</div><div><h5>Source-grounded</h5><p>Every answer ships with its citation. No source = no answer.</p></div></div>
+        <div class="ai-pt"><div class="n mono">A2</div><div><h5>Tenant-isolated embeddings</h5><p>pgvector behind tenant + facility filters. Cross-tenant leakage is a ship-blocker.</p></div></div>
+        <div class="ai-pt"><div class="n mono">A3</div><div><h5>Three modes, one engine</h5><p>Maintenance assistant + help bot + manual chat. Different citation styles.</p></div></div>
+      </div>
+    </div>
+
+    <div class="chat" id="chatPanel">
+      <div class="chat-head">
+        <div class="orb"></div>
+        <div class="meta"><b>Maintenance Assistant</b><span>connected · citations on</span></div>
+        <div class="live mono">live</div>
+      </div>
+      <div class="chat-body" id="chatBody"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────────────────────
+     FRAME 11.5 — MOBILE / FIELD-READY
+     ───────────────────────────────────────── -->
+<section class="mobile-frame">
+  <div class="container">
+    <div class="mobile-lay">
+      <div class="phone-stage">
+        <div class="phone">
+          <div class="phone-notch"></div>
+          <div class="phone-screen">
+            <div class="ph-bar mono"><span>09:42</span><span>•••</span></div>
+            <div class="ph-greet"><span>Good morning</span><b>Morgan Reyes</b></div>
+            <div class="ph-tasks">
+              <div class="pt-tag mono">Bugünün görevleri</div>
+              <div class="pt-counter"><b>12</b><span>/ 18 done</span></div>
+            </div>
+            <div class="ph-row done">
+              <span class="ph-ico">⬚</span>
+              <div><span class="t">QR scan — pump P-02</span><span class="m mono">2 dk önce</span></div>
+            </div>
+            <div class="ph-row prog">
+              <span class="ph-ico">◐</span>
+              <div><span class="t">WO-1047 in progress</span><span class="m mono">Atanan: M. Torres</span></div>
+            </div>
+            <div class="ph-row done">
+              <span class="ph-ico">●</span>
+              <div><span class="t">Part delivered</span><span class="m mono">INV-9714 · Warehouse A</span></div>
+            </div>
+            <div class="ph-row open">
+              <span class="ph-ico">○</span>
+              <div><span class="t">Pompa P-3 inceleme</span><span class="m mono">Üretim Hattı · 4 May</span></div>
+            </div>
+            <div class="ph-row open">
+              <span class="ph-ico">📷</span>
+              <div><span class="t">Soğutma sistemi · foto kanıt</span><span class="m mono">Test Tesisi B</span></div>
+            </div>
+            <div class="ph-fab">+</div>
+          </div>
+        </div>
+      </div>
+      <div class="mobile-copy">
+        <span class="chapter-tag mono"><em>Frame 11.5</em> · Field</span>
+        <h2 class="display">Your operation, <em>in your pocket</em>.</h2>
+        <p>Field technicians complete checklists, scan QR codes on equipment, log running hours, attach photo evidence. With or without internet.</p>
+        <div class="mobile-pts">
+          <div class="mp">
+            <span class="n mono">F1</span>
+            <div>
+              <h5>QR scan equipment</h5>
+              <p>Pull up work orders, manuals, and full history for any asset in a single scan.</p>
+            </div>
+          </div>
+          <div class="mp">
+            <span class="n mono">F2</span>
+            <div>
+              <h5>Offline-tolerant</h5>
+              <p>Capture data at sea or on the line, sync when you reach connectivity. No connection, no problem.</p>
+            </div>
+          </div>
+          <div class="mp">
+            <span class="n mono">F3</span>
+            <div>
+              <h5>Photo-evidenced inspections</h5>
+              <p>Attach photos to any checklist item. Audit-ready evidence without paperwork.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────────────────────
+     FRAME 12 — WORKFLOW
+     ───────────────────────────────────────── -->
+<section class="workflow" id="workflow">
+  <div class="container">
+    <div class="head">
+      <div class="chapter-tag mono"><em>Frame 12</em> · Loop</div>
+      <h2 class="display">Plan. Assign. Execute.<br/><em>Audit. Learn.</em></h2>
+      <p>The five-phase loop every facility runs — wired into one product so nothing falls between the gaps.</p>
+    </div>
+
+    <div class="flow" id="flow">
+      <div class="flow-step is-on" data-step="1">
+        <div class="frame-tag mono"><em>01</em></div>
+        <div class="glyph">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M9 2h6v4H9z"/></svg>
+        </div>
+        <h5 class="display">Plan</h5>
+        <p>Build PM schedules from running hours, calendar, condition.</p>
+      </div>
+      <div class="flow-step" data-step="2">
+        <div class="frame-tag mono"><em>02</em></div>
+        <div class="glyph">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg>
+        </div>
+        <h5 class="display">Assign</h5>
+        <p>Auto-route by skill, rank, current load.</p>
+      </div>
+      <div class="flow-step" data-step="3">
+        <div class="frame-tag mono"><em>03</em></div>
+        <div class="glyph">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        </div>
+        <h5 class="display">Execute</h5>
+        <p>Mobile-first checklists, photo evidence, parts deduction.</p>
+      </div>
+      <div class="flow-step" data-step="4">
+        <div class="frame-tag mono"><em>04</em></div>
+        <div class="glyph">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M11 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v6M14 3v5h5"/></svg>
+        </div>
+        <h5 class="display">Audit</h5>
+        <p>Auditor-ready exports. Cert trails. Sector surveys.</p>
+      </div>
+      <div class="flow-step" data-step="5">
+        <div class="frame-tag mono"><em>05</em></div>
+        <div class="glyph">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 3v18h18M7 14l4-4 4 4 5-5"/></svg>
+        </div>
+        <h5 class="display">Learn</h5>
+        <p>Drift detection, MTBF, AI insights into the next cycle.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────────────────────
+     FRAME 12.5 — MODULES MATRIX
+     ───────────────────────────────────────── -->
+<section class="modules-matrix">
+  <div class="container">
+    <div class="mm-head">
+      <div>
+        <span class="chapter-tag mono"><em>Frame 13</em> · Modules</span>
+        <h2 class="display">Universal core. <em>Sector specifics.</em></h2>
+      </div>
+      <p class="mm-lead">Every facility loads the universal core. Sector-specific modules layer on top — only when the facility's sector enables them.</p>
+    </div>
+
+    <div class="mm-cols">
+      <div class="mm-col">
+        <div class="mm-col-tag mono">[ Universal — every facility ]</div>
+        <ul class="mm-list">
+          <li><span class="mono">01</span> Work Orders &amp; PM scheduling</li>
+          <li><span class="mono">02</span> Inspection Checklist Builder</li>
+          <li><span class="mono">03</span> Parts &amp; BOM tied to assets</li>
+          <li><span class="mono">04</span> Running Hours (manual entry)</li>
+          <li><span class="mono">05</span> Fleet / Sites / Facilities registry</li>
+          <li><span class="mono">06</span> SLA timers &amp; escalations</li>
+          <li><span class="mono">07</span> Ranks &amp; role-based assignment</li>
+          <li><span class="mono">08</span> AI Assistant (RAG, citing)</li>
+        </ul>
+      </div>
+      <div class="mm-col">
+        <div class="mm-col-tag mono">[ Sector-specific — opt-in by facility sector ]</div>
+        <ul class="mm-list mm-sector">
+          <li><span class="mono">M</span> Maritime <em>· class &amp; flag certs · drydock prep · crew ranks</em></li>
+          <li><span class="mono">A</span> Aviation <em>· A/B/C checks · AD/SB tracking · tail-number history</em></li>
+          <li><span class="mono">N</span> Manufacturing <em>· OEE-aligned PM · line balancing · asset BOMs</em></li>
+          <li><span class="mono">F</span> Facility <em>· tenant requests · HVAC PM · vendor SLAs</em></li>
+          <li><span class="mono">T</span> Transportation <em>· mileage PM · DOT forms · driver mobile</em></li>
+          <li><span class="mono">E</span> Energy <em>· vibration · HSE compliance · permit-to-work</em></li>
+          <li><span class="mono">L</span> Telecom <em>· tower visits · generator hours · QoS-linked PM</em></li>
+          <li><span class="mono">G</span> Agriculture <em>· seasonal PM · field inspections · equipment hours</em></li>
+          <li><span class="mono">C</span> Construction <em>· lift certs · daily walks · op licenses</em></li>
+          <li><span class="mono">W</span> Water &amp; Wastewater <em>· pump rotation · compliance reports · plant PM</em></li>
+          <li><span class="mono">D</span> Default <em>· custom checklists · plain-language admin</em></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────────────────────
+     FRAME 12.7 — STACK & TRUST
+     ───────────────────────────────────────── -->
+<section class="stack">
+  <div class="container">
+    <div class="stack-head">
+      <span class="chapter-tag mono"><em>Frame 14</em> · Stack</span>
+      <h2 class="display">Boring infrastructure.<br/><em>Quiet confidence.</em></h2>
+    </div>
+
+    <div class="stack-grid">
+      <div class="stack-block">
+        <div class="sb-tag mono">[ Frontend ]</div>
+        <div class="sb-list">
+          <span>React 18</span>
+          <span>Vite 5</span>
+          <span>TypeScript</span>
+          <span>Zustand</span>
+          <span>TanStack Query</span>
+        </div>
+      </div>
+      <div class="stack-block">
+        <div class="sb-tag mono">[ Backend ]</div>
+        <div class="sb-list">
+          <span>Node 20</span>
+          <span>Express 4</span>
+          <span>Prisma 5</span>
+          <span>PostgreSQL 16</span>
+          <span>+pgvector</span>
+          <span>Redis 7</span>
+          <span>BullMQ 5</span>
+        </div>
+      </div>
+      <div class="stack-block">
+        <div class="sb-tag mono">[ AI / RAG ]</div>
+        <div class="sb-list">
+          <span>gpt-4o-mini</span>
+          <span>text-embedding-3-small</span>
+          <span>Per-tenant embeddings</span>
+          <span>Citation-required</span>
+        </div>
+      </div>
+      <div class="stack-block">
+        <div class="sb-tag mono">[ Security ]</div>
+        <div class="sb-list">
+          <span>JWT + refresh</span>
+          <span>bcrypt</span>
+          <span>RBAC middleware</span>
+          <span>Tenant isolation</span>
+          <span>Rate-limited AI (5/min · 100/day)</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="role-ladder">
+      <div class="rl-tag mono">[ RBAC · 6 roles · deny-by-default ]</div>
+      <div class="rl-row">
+        <span class="rl-step">SUPER_ADMIN</span>
+        <span class="rl-arrow">›</span>
+        <span class="rl-step">ADMIN</span>
+        <span class="rl-arrow">›</span>
+        <span class="rl-step">MANAGER</span>
+        <span class="rl-arrow">›</span>
+        <span class="rl-step">TECHNICIAN</span>
+        <span class="rl-arrow">›</span>
+        <span class="rl-step">VIEWER</span>
+        <span class="rl-arrow">›</span>
+        <span class="rl-step">REQUESTER</span>
+      </div>
+      <p class="rl-foot mono">Costs hidden from REQUESTER. PM edits behind MANAGER. Cross-tenant data exposure is a ship-blocker enforced in middleware.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────────────────────
+     NUMBERS strip on bone background
+     ───────────────────────────────────────── -->
+<section class="numbers">
+  <div class="container">
+    <div class="top">
+      <h2 class="display">By the <em style="font-style:italic;color:var(--amber-deep);">numbers</em>.</h2>
+      <div class="head-tag mono">Frame XV · Specs</div>
+    </div>
+    <div class="numbers-grid">
+      <div class="kpi">
+        <div class="k">Sectors live</div>
+        <div class="v"><em data-counter="11">11</em></div>
+        <div class="d">From Default through Water &amp; Wastewater — adjustable per facility.</div>
+      </div>
+      <div class="kpi">
+        <div class="k">Roles, deny-by-default</div>
+        <div class="v"><em data-counter="6">6</em></div>
+        <div class="d">Super-admin → requester. Costs hidden from the wrong eyes.</div>
+      </div>
+      <div class="kpi">
+        <div class="k">i18n languages</div>
+        <div class="v"><em data-counter="11">11</em></div>
+        <div class="d">English default. Six active in product. Five staged for translation.</div>
+      </div>
+      <div class="kpi">
+        <div class="k">Tenant isolation breaches</div>
+        <div class="v"><em data-counter="0">0</em></div>
+        <div class="d">Cross-tenant data exposure is a ship-blocker. Enforced in middleware.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────────────────────
+     END FRAME — CTA
+     ───────────────────────────────────────── -->
+<section class="end-frame" id="cta">
+  <div class="bg" style="background-image:url('img/cinematic/11-end-frame.png')"></div>
+  <div class="regrade"></div>
+  <div class="grade"></div>
+  <div class="container">
+    <div class="pre mono">— Final Frame —</div>
+    <h2 class="display">Stop forcing your facility<br/>into someone else's <em>spreadsheet shape</em>.</h2>
+    <div class="actions">
+      <a href="https://app.neryth.com" class="btn btn-primary">Request beta access<span class="arrow"></span></a>
+      <a href="mailto:hello@neryth.com" class="btn btn-ghost">hello@neryth.com<span class="arrow"></span></a>
+    </div>
+  </div>
+</section>
+
+<!-- footer -->
+<footer class="foot">
+  <div class="container">
+    <div class="foot-meta">
+      <a href="#top" class="brand">
+        <span class="mark"></span>
+        <span>NERYTH</span>
+      </a>
+      <span>© 2026 — Private beta</span>
+    </div>
+    <div class="foot-links">
+      <a href="/privacy.html">Privacy</a>
+      <a href="/terms.html">Terms</a>
+      <a href="/security.html">Security</a>
+      <a href="mailto:hello@neryth.com">Contact</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+/* ─────────────────  SECTOR DATA  ───────────────── */
+const SECTORS = [
+  {n:"03", code:"MARITIME",       name:'Maritime &amp; <em>shipyards</em>.',
+   img:"img/cinematic/03-maritime.png", kind:"photo",
+   blurb:"Engine room running hours, classification surveys, flag-state certificates, drydock prep. Born here. Battle-tested for sea.",
+   pills:["Class &amp; flag certs","Engine hours","Drydock prep","Crew ranks"]},
+  {n:"04", code:"AVIATION",       name:'Aviation <em>maintenance</em>.',
+   img:"img/cinematic/04-aviation.png", kind:"photo",
+   blurb:"Tail-number history, A/B/C check schedules, AD/SB compliance. Photo-evidenced inspections that survive an audit.",
+   pills:["A/B/C checks","AD/SB tracking","Tail-number history"]},
+  {n:"05", code:"MANUFACTURING",  name:'Manufacturing <em>floor</em>.',
+   img:"img/cinematic/05-manufacturing.png", kind:"photo",
+   blurb:"OEE-ready PM schedules, line balancing, spare-parts BOM tied to assets. Mobile-first technician flow on the shop floor.",
+   pills:["OEE-aligned PM","Asset BOMs","Line balancing"]},
+  {n:"06", code:"ENERGY",         name:'Energy &amp; <em>utilities</em>.',
+   img:"img/cinematic/06-energy.png", kind:"photo",
+   blurb:"Wind, solar, hydro, oil &amp; gas. Turbine inspections, vibration trending, environmental compliance.",
+   pills:["Vibration","HSE compliance","Permit-to-work"]},
+  {n:"07", code:"TELECOM",        name:'Telecommunications.',
+   img:"img/cinematic/07-telecom.png", kind:"photo",
+   blurb:"Tower-site visit logs, antenna alignment records, generator hour-meters, QoS-linked PMs.",
+   pills:["Tower visits","Generator hours","QoS-linked PM"]},
+  {n:"08", code:"CONSTRUCTION",   name:'Construction <em>sites</em>.',
+   img:"img/cinematic/08-construction.png", kind:"photo",
+   blurb:"Crane and lift cert tracking, daily safety walks, site-by-site asset registers. Operator licenses linked to assignments.",
+   pills:["Lift certs","Daily walks","Op licenses"]},
+  {n:"09", code:"WATER",          name:'Water &amp; <em>wastewater</em>.',
+   img:"img/cinematic/09-water.png", kind:"photo",
+   blurb:"Pump rotation logs, chlorination checks, regulatory compliance reports, plant-by-plant PM windows.",
+   pills:["Pump rotation","Compliance reports","Plant PM"]},
+];
+
+/* ─────────────────  REEL: build frames + index  ───────────────── */
+const reelFrames = document.getElementById('reelFrames');
+const reelIndex = document.getElementById('reelIndex');
+SECTORS.forEach((s,i)=>{
+  const f = document.createElement('div');
+  f.className='frame '+(s.kind==='ai'?'is-ai':'is-photo')+(i===0?' is-on':'');
+  f.style.backgroundImage = `url('${s.img}')`;
+  f.dataset.idx = i;
+  reelFrames.appendChild(f);
+
+  const ix = document.createElement('div');
+  ix.className='ix'+(i===0?' is-on':'');
+  ix.dataset.idx = i;
+  ix.innerHTML = `<span>${s.n}</span><b>${s.code}</b>`;
+  reelIndex.appendChild(ix);
+});
+
+const titleEls = {
+  tag: document.querySelector('#frameTag'),
+  name: document.querySelector('#frameName'),
+  blurb: document.querySelector('#frameBlurb'),
+  pills: document.querySelector('#framePills'),
+};
+function setSector(i){
+  i = Math.max(0,Math.min(SECTORS.length-1,i));
+  const s = SECTORS[i];
+  document.querySelectorAll('#reelFrames .frame').forEach(f=>f.classList.toggle('is-on', +f.dataset.idx===i));
+  document.querySelectorAll('#reelIndex .ix').forEach(f=>f.classList.toggle('is-on', +f.dataset.idx===i));
+  titleEls.tag.innerHTML = `<em>${s.n}</em> <span class="bar"></span> ${s.code}`;
+  titleEls.name.innerHTML = s.name;
+  titleEls.blurb.textContent = s.blurb;
+  titleEls.pills.innerHTML = s.pills.map(p=>`<span>${p}</span>`).join('');
+}
+setSector(0);
+
+/* ─────────────────  COLD OPEN ANIMATION  ───────────────── */
+gsap.registerPlugin(ScrollTrigger);
+gsap.to('.scene.cold .lockup span',{
+  y:0,opacity:1,stagger:.06,duration:1,ease:'power3.out',delay:.25,
+});
+
+/* ─────────────────  LENIS SMOOTH SCROLL  ───────────────── */
+let lenis;
+if(window.Lenis){
+  lenis = new Lenis({duration:1.25,easing:t=>Math.min(1,1.001-Math.pow(2,-10*t)),smoothWheel:true,wheelMultiplier:.9});
+  function raf(time){lenis.raf(time);requestAnimationFrame(raf);}
+  requestAnimationFrame(raf);
+  document.querySelectorAll('a[href^="#"]').forEach(a=>{
+    a.addEventListener('click',e=>{
+      const id = a.getAttribute('href');
+      if(id.length>1 && document.querySelector(id)){
+        e.preventDefault();
+        lenis.scrollTo(id,{offset:-30,duration:1.6});
+      }
+    });
+  });
+}
+
+/* ─────────────────  PROGRESS BAR + FRAME COUNTER  ───────────────── */
+gsap.to('#progress',{width:'100%',ease:'none',scrollTrigger:{trigger:document.body,start:'top top',end:'bottom bottom',scrub:.3}});
+
+const frameNumEl = document.getElementById('frameNum');
+const frameSections = [
+  {sel:'.scene.cold', n:'00'},
+  {sel:'.hero-wide', n:'01'},
+  {sel:'.manifesto', n:'02'},
+  {sel:'.reel', n:'03'},
+  {sel:'.product', n:'10'},
+  {sel:'.ai-scene', n:'11'},
+  {sel:'.mobile-frame', n:'11½'},
+  {sel:'.workflow', n:'12'},
+  {sel:'.modules-matrix', n:'13'},
+  {sel:'.stack', n:'14'},
+  {sel:'.numbers', n:'XV'},
+  {sel:'.end-frame', n:'XVI'},
+];
+frameSections.forEach((f)=>{
+  ScrollTrigger.create({
+    trigger:f.sel, start:'top 50%', end:'bottom 50%',
+    onToggle:(self)=>{ if(self.isActive) frameNumEl.textContent = f.n; },
+  });
+});
+
+/* ─────────────────  HERO BG PARALLAX  ───────────────── */
+gsap.to('#heroBg',{scale:1.18, yPercent:8, ease:'none',
+  scrollTrigger:{trigger:'.hero-wide', start:'top top', end:'bottom top', scrub:true}});
+
+/* ─────────────────  MANIFESTO IMAGE PARALLAX  ───────────────── */
+gsap.to('.manifesto .col-img img',{yPercent:-12, ease:'none',
+  scrollTrigger:{trigger:'.manifesto', start:'top bottom', end:'bottom top', scrub:true}});
+
+/* ─────────────────  REEL: pin & scrub through sectors  ───────────────── */
+const reelTrack = document.getElementById('reelTrack');
+const reelStage = document.getElementById('reelStage');
+ScrollTrigger.create({
+  trigger:reelTrack,
+  start:'top top',
+  end:'bottom bottom',
+  scrub:.4,
+  onUpdate:(self)=>{
+    const idx = Math.min(SECTORS.length-1, Math.floor(self.progress * SECTORS.length));
+    setSector(idx);
+  },
+});
+// the .stage is sticky inside .reel-track so it stays full-screen during scroll.
+
+/* ─────────────────  COUNTERS  ───────────────── */
+document.querySelectorAll('[data-counter]').forEach(el=>{
+  const target = parseFloat(el.dataset.counter);
+  ScrollTrigger.create({trigger:el,start:'top 90%',once:true,onEnter:()=>{
+    const obj = {v:0};
+    gsap.to(obj,{v:target,duration:1.6,ease:'power2.out',onUpdate:()=>{
+      el.textContent = (target%1===0?Math.floor(obj.v):obj.v.toFixed(1));
+    }});
+  }});
+});
+
+/* ─────────────────  WORKFLOW STEPS  ───────────────── */
+const flow = document.getElementById('flow');
+if(flow){
+  ScrollTrigger.create({
+    trigger:flow, start:'top 80%', end:'bottom 50%', scrub:.4,
+    onUpdate:(self)=>{
+      const steps = flow.querySelectorAll('.flow-step');
+      const idx = Math.min(steps.length-1, Math.floor(self.progress * steps.length));
+      steps.forEach((s,i)=>s.classList.toggle('is-on', i<=idx));
+    },
+  });
+}
+
+/* ─────────────────  CHAT TYPEWRITER  ───────────────── */
+const chatBody = document.getElementById('chatBody');
+const chatScript = [
+  {who:'user', text:"What's the bearing torque spec on Engine #2 main bearings?"},
+  {who:'bot',  text:"Main-bearing torque on Engine #2 (MAN B&W 6S60ME-C) is 1,200 N·m, applied in three stages with the calibrated tensioner.",
+               src:'Source · Engine_2_ME_Manual.pdf · §4.7 · p. 218'},
+  {who:'user', text:"Open WO on that engine?"},
+  {who:'bot',  text:"Yes — WO-2741 Engine cooling pump overhaul (in progress, 2 days to SLA). One closed last week: WO-2718 (cylinder head leak test, passed).",
+               src:'Source · work_orders · tenant=neryth · facility=AEGEAN_STAR'},
+];
+let chatIdx = 0, chatStarted = false;
+function appendBubble(b){
+  const div = document.createElement('div');
+  div.className = 'bubble '+b.who;
+  if(b.who==='bot'){
+    div.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
+    chatBody.appendChild(div);
+    setTimeout(()=>{
+      div.innerHTML = b.text + (b.src?'<span class="src">'+b.src+'</span>':'');
+      next();
+    }, 1100);
+  } else {
+    div.textContent = b.text;
+    chatBody.appendChild(div);
+    setTimeout(next, 700);
+  }
+}
+function next(){if(chatIdx < chatScript.length){appendBubble(chatScript[chatIdx++]);}}
+ScrollTrigger.create({trigger:'#chatPanel', start:'top 75%', once:true, onEnter:()=>{
+  if(chatStarted) return; chatStarted=true; chatBody.innerHTML=''; chatIdx=0; next();
+}});
+
+/* ─────────────────  END FRAME PARALLAX  ───────────────── */
+gsap.to('.end-frame .bg',{scale:1.15, yPercent:-8, ease:'none',
+  scrollTrigger:{trigger:'.end-frame', start:'top bottom', end:'bottom top', scrub:true}});
+
+/* ─────────────────  SECTION FADE-INS  ───────────────── */
+ScrollTrigger.batch('.fade-in',{start:'top 88%',onEnter:els=>gsap.to(els,{opacity:1,y:0,stagger:.08,duration:.9,ease:'power3.out'})});
+
+</script>
+
+</body>
+</html>

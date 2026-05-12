@@ -13,6 +13,7 @@ import crypto from 'crypto';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { enqueueJob, boss, JOBS } from './jobQueue';
+import { validatePublicUrlEx } from '../utils/urlValidator';
 import logger from '../config/logger';
 
 // B-03 audit note: Global `prisma` is kept ONLY inside internal delivery paths
@@ -153,6 +154,28 @@ async function deliverWebhook(job: {
     const bodyStr = JSON.stringify(payload);
     const signature = signPayload(bodyStr, secret);
     const startTime = Date.now();
+
+    // P2-01 hardening (12 May 2026): re-validate the URL right before delivery.
+    // Closes the DNS rebinding TOCTOU window between create-time validation and
+    // actual outbound request. If DNS now resolves to a private/internal IP, abort.
+    const revalidation = await validatePublicUrlEx(url);
+    if (revalidation.error) {
+        const errMsg = `URL revalidation failed: ${revalidation.error}`;
+        await handleFailure(subscriptionId, errMsg, attempt, maxAttempts, payload);
+        logger.warn('Webhook delivery aborted: revalidation failed', {
+            subscriptionId,
+            url,
+            reason: revalidation.error,
+            attempt,
+        });
+        return {
+            subscriptionId,
+            url,
+            success: false,
+            error: errMsg,
+            duration: Date.now() - startTime,
+        };
+    }
 
     try {
         const controller = new AbortController();

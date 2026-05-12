@@ -22,6 +22,21 @@ export function _clearUserCacheForTesting(): void {
     userCache.clear();
 }
 
+/**
+ * P3-04 hardening (12 May 2026): production-grade user cache invalidation.
+ * Call this whenever a user record is mutated (deactivate, role change, rank change)
+ * so the change takes effect immediately instead of waiting up to 60s for the TTL.
+ *
+ * Wire this into:
+ *   - /api/users/:id PUT (role/rank/isActive change)
+ *   - /api/admin/users/:id PUT
+ *   - /api/personnel deactivate
+ *   - /api/auth/logout (already covered by access-token revocation list, but also clear cache)
+ */
+export function invalidateUserCache(userId: string): void {
+    userCache.delete(userId);
+}
+
 function setCachedUser(userId: string, data: any) {
     userCache.set(userId, { data, expiresAt: Date.now() + USER_CACHE_TTL_MS });
     // Evict stale entries periodically (keep map from growing)

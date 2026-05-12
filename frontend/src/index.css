@@ -1,3 +1,12 @@
+/* P3-01 hardening (12 May 2026): self-hosted Inter font via @fontsource.
+   Vite bundles the .woff2 files at build time, so CSP can drop both
+   fonts.googleapis.com (styleSrc) and fonts.gstatic.com (fontSrc).
+   Privacy bonus: Google no longer sees every visitor's IP. */
+@import '@fontsource/inter/400.css';
+@import '@fontsource/inter/500.css';
+@import '@fontsource/inter/600.css';
+@import '@fontsource/inter/700.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

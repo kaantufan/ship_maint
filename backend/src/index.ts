@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import path from 'path';
+import fs from 'fs';
 import crypto from 'crypto';
 import { config, validateConfig } from './config';
 import { prisma } from './config/database';
@@ -15,6 +16,7 @@ import routes from './routes';
 import { errorHandler, errorTracker, notFoundHandler, resolveTenant, auditMiddleware, sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './middleware';
 import { normalizeErrorResponse } from './middleware/errorFormat';
 import { csrfTokenSetter, csrfProtection } from './middleware/csrf';
+import { cspNonce, injectNonceIntoHtml } from './middleware/cspNonce';
 import { checkMaintenanceNotifications } from './utils/notifications';
 import { generatePlannedWorkOrders } from './utils/workOrderScheduler';
 import { getStorageService, LocalStorageService } from './services/storageService';
@@ -60,16 +62,48 @@ app.use((req, _res, next) => {
 });
 
 // Security headers
+// CSP — P2-06 / P2-07 hardening (12 May 2026):
+//   connectSrc and imgSrc tightened from broad `https:` to explicit origins.
+//   This shrinks the XSS-exfiltration surface: a hypothetical injected payload
+//   can only POST to allow-listed endpoints, not any HTTPS host on the internet.
+//   Extra origins can be added through env vars (CSP_EXTRA_CONNECT_SRC,
+//   CSP_EXTRA_IMG_SRC) without a code change.
+const cspExtraConnect = (process.env.CSP_EXTRA_CONNECT_SRC || '')
+    .split(',').map(s => s.trim()).filter(Boolean);
+const cspExtraImg = (process.env.CSP_EXTRA_IMG_SRC || '')
+    .split(',').map(s => s.trim()).filter(Boolean);
+
+const cspConnectSrc = ["'self'",
+    'https://*.sentry.io',                      // Sentry ingest
+    'https://api.openai.com',                   // AI provider
+    'https://*.r2.cloudflarestorage.com',       // S3-compatible object storage
+    'https://*.your-objectstorage.com',         // Hetzner Object Storage
+    ...cspExtraConnect,
+];
+const cspImgSrc = ["'self'", 'data:',
+    'https://*.r2.cloudflarestorage.com',
+    'https://*.your-objectstorage.com',
+    'https://www.gravatar.com',
+    ...cspExtraImg,
+];
+
 app.use(helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
     contentSecurityPolicy: {
         directives: {
             defaultSrc: ["'self'"],
-            scriptSrc: ["'self'"],
-            styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
-            fontSrc: ["'self'", "https://fonts.gstatic.com"],
-            imgSrc: ["'self'", "data:", "https:"],
-            connectSrc: ["'self'", "https:"],
+            // P3-02 placeholder: scriptSrc will get a per-request nonce injected
+            //   by the cspNonce middleware below (see middleware/cspNonce.ts).
+            //   helmet uses the function form to read res.locals.cspNonce per request.
+            scriptSrc: ["'self'", (_req: express.Request, res: express.Response) =>
+                res.locals?.cspNonce ? `'nonce-${res.locals.cspNonce}'` : "'self'"] as any,
+            // P3-01: 'unsafe-inline' is still needed for Tailwind utility classes
+            //   that emit inline styles + framer-motion runtime styles. Fonts no
+            //   longer need fonts.googleapis.com (self-hosted via @fontsource/inter).
+            styleSrc: ["'self'", "'unsafe-inline'"],
+            fontSrc: ["'self'"],
+            imgSrc: cspImgSrc,
+            connectSrc: cspConnectSrc,
             frameSrc: ["'none'"],
             objectSrc: ["'none'"],
             baseUri: ["'self'"],
@@ -96,6 +130,11 @@ app.use((_req, res, next) => {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
     next();
 });
+
+// P3-02 (12 May 2026): cspNonce middleware MUST run BEFORE helmet so that
+// res.locals.cspNonce is set when helmet evaluates its scriptSrc function.
+// Without this order, helmet falls back to "'self'" and the nonce is unused.
+app.use(cspNonce);
 
 // Rate limiting — per-tenant key generator
 const tenantKeyGenerator = (req: express.Request): string => {
@@ -124,6 +163,14 @@ const authLimiter = rateLimit({
     validate: false,
 });
 
+// P3-03 hardening (12 May 2026): track origin-less requests for visibility.
+// Server-to-server, mobile apps, and curl legitimately have no Origin header,
+// but the same shape is also used by tools that omit Origin to bypass CORS.
+// We log every K-th origin-less hit so unusual spikes are visible in audit logs
+// without flooding them on normal mobile/SSR traffic.
+let noOriginCounter = 0;
+const NO_ORIGIN_LOG_EVERY = 50;
+
 // CORS — strict origin whitelist per tenant subdomain + verified custom domains
 const corsOptions: cors.CorsOptions = {
     credentials: true,
@@ -132,7 +179,13 @@ const corsOptions: cors.CorsOptions = {
         if (origin === 'null') return callback(new Error('Origin not allowed'));
 
         // Allow requests with no origin (server-to-server, mobile apps, curl)
-        if (!origin) return callback(null, true);
+        if (!origin) {
+            noOriginCounter++;
+            if (noOriginCounter % NO_ORIGIN_LOG_EVERY === 0) {
+                logger.info('CORS: origin-less request counter', { totalSinceBoot: noOriginCounter });
+            }
+            return callback(null, true);
+        }
 
         // Allow all in development (localhost origins)
         if (config.nodeEnv !== 'production') {
@@ -313,11 +366,94 @@ mountBullBoardRoutes(app);
 // Serve frontend in production (SPA fallback)
 if (config.nodeEnv === 'production') {
     const frontendPath = path.join(__dirname, '..', '..', 'frontend', 'dist');
+    const indexHtmlPath = path.join(frontendPath, 'index.html');
+
+    // ── P1 fix (12 May 2026, found via live verification probe) ──
+    // The SPA fallback regex below matches anything not under /api/*, so
+    // bot-scan requests like /.env, /.git/config, /backup.zip, /package.json,
+    // /wp-admin, /phpmyadmin, /.DS_Store etc. were returning 200 with the
+    // SPA index.html. No real file content was leaking (HTML body only),
+    // but bot scanners flag any 200 on these paths and WAF/abuse-detection
+    // rules expect 404. We return a clean 404 BEFORE express.static + the
+    // SPA fallback get a chance to handle these.
+    const SENSITIVE_PATH_DENY = [
+        /^\/\.env(\..+)?$/,                 // .env, .env.local, .env.production, ...
+        /^\/\.git(\/|$)/,                   // .git/, .git/config, .git/HEAD, ...
+        /^\/\.svn(\/|$)/,
+        /^\/\.hg(\/|$)/,
+        /^\/\.DS_Store$/,
+        /^\/\.npmrc$/,
+        /^\/\.dockerignore$/,
+        /^\/\.editorconfig$/,
+        /^\/\.htaccess$/,
+        /^\/backup(\..+)?$/,                // /backup.zip, /backup.tar.gz, /backup.sql, ...
+        /^\/dump\.sql$/,
+        /^\/db\.sql$/,
+        /^\/database\.sql$/,
+        /^\/package(-lock)?\.json$/,
+        /^\/yarn\.lock$/,
+        /^\/pnpm-lock\.yaml$/,
+        /^\/composer\.(json|lock)$/,
+        /^\/tsconfig.*\.json$/,
+        /^\/docker-compose(\..+)?\.yml$/,
+        /^\/Dockerfile$/,
+        /^\/Caddyfile$/,
+        /^\/Procfile$/,
+        // Known bot-scan attack paths that should never match an SPA route
+        /^\/wp-admin(\/|$)/,                // WordPress admin
+        /^\/wp-login\.php$/,
+        /^\/wp-config\.php$/,
+        /^\/admin\.php$/,
+        /^\/phpmyadmin(\/|$)/,
+        /^\/pma(\/|$)/,
+        /^\/myadmin(\/|$)/,
+        /^\/xmlrpc\.php$/,
+        /^\/cgi-bin(\/|$)/,
+        // Source-map leak vectors (commented unless you ship maps to prod)
+        // /^\/.*\.map$/,
+    ];
+    app.use((req, res, next) => {
+        if (SENSITIVE_PATH_DENY.some(rx => rx.test(req.path))) {
+            logger.info('Bot-scan path blocked', {
+                method: req.method,
+                path: req.originalUrl,
+                ip: req.ip,
+                ua: req.headers['user-agent'],
+            });
+            return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Not Found' } });
+        }
+        next();
+    });
+
     app.use(express.static(frontendPath));
+
+    // P3-02 (12 May 2026): SPA fallback reads index.html once (cached in memory)
+    //   and injects the per-request CSP nonce into every <script> tag.
+    //   This keeps the response cheap (no fs.readFile per request) while still
+    //   producing fresh CSP-aligned HTML on every navigation.
+    //
+    //   The cache is invalidated automatically on container restart (deploy),
+    //   so a fresh Vite build is picked up on the next container boot.
+    let indexHtmlCache: string | null = null;
+    const readIndexHtml = (): string => {
+        if (indexHtmlCache === null) {
+            try {
+                indexHtmlCache = fs.readFileSync(indexHtmlPath, 'utf-8');
+            } catch (err) {
+                logger.error('Failed to read index.html for SPA fallback', { error: err, path: indexHtmlPath });
+                return '<!DOCTYPE html><html><body>App temporarily unavailable</body></html>';
+            }
+        }
+        return indexHtmlCache;
+    };
+
     // P0-BUG-001 fix: exclude /api from SPA fallback regex so backend
     // routes never accidentally serve HTML on unknown paths.
-    app.get(/^(?!\/api(\/|$)).*/, (_req, res) => {
-        res.sendFile(path.join(frontendPath, 'index.html'));
+    app.get(/^(?!\/api(\/|$)).*/, (req, res) => {
+        const html = readIndexHtml();
+        const nonce = (req as Request).cspNonce;
+        const rendered = nonce ? injectNonceIntoHtml(html, nonce) : html;
+        res.type('html').send(rendered);
     });
 }
 
@@ -373,16 +509,19 @@ const startServer = async () => {
             }
         }, 30_000);
 
-        // Login attempts cleanup: delete rows older than 1 hour every 30 minutes.
-        // Beta-friendly: prevents account lockout from accumulating old failed attempts.
-        const oneHourMs = 60 * 60 * 1000;
+        // Login attempts cleanup: delete rows older than 48h every 30 minutes.
+        // P2-04 hardening (12 May 2026): retention extended from 1h → 48h so brute-force
+        // evidence survives long enough for Sentry correlation and forensic review.
+        // Account lockout windows are short (15min), so older rows don't affect lockout logic
+        // — they're only valuable as audit signal.
+        const retentionMs = 48 * 60 * 60 * 1000;
         setInterval(async () => {
             try {
                 const result = await prisma.loginAttempt.deleteMany({
-                    where: { createdAt: { lt: new Date(Date.now() - oneHourMs) } },
+                    where: { createdAt: { lt: new Date(Date.now() - retentionMs) } },
                 });
                 if (result.count > 0) {
-                    logger.info("Cleaned up old login attempts", { deleted: result.count });
+                    logger.info("Cleaned up old login attempts", { deleted: result.count, retentionHours: 48 });
                 }
             } catch (err) {
                 logger.warn("Login attempts cleanup failed", { error: err });

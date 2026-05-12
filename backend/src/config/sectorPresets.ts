@@ -319,6 +319,9 @@ export const sectorPresets: Record<Sector, SectorPreset> = {
     defaultFacilityTypes: ['Treatment Plant', 'Pump Station', 'Reservoir', 'Distribution Center'],
     defaultMaintenanceTypes: ['Preventive', 'Corrective', 'Regulatory Inspection', 'Chemical Service', 'Emergency'],
   },
+  // Note (12 May 2026): HEALTHCARE/HOSPITALITY/EDUCATION/RETAIL removed from
+  // Sector enum in Neryth 4.0 (3 May). 11 sectors total. Any tenant still on
+  // a removed sector should have been migrated to DEFAULT via Prisma migration.
 };
 
 // Helper: get features for a sector

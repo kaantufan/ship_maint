@@ -17,13 +17,17 @@ const router = Router();
 const aiUserKey = (req: Request) => (req as any).user?.id || req.ip || 'anon';
 
 // Anti-burst: kullanici dakikada en fazla 5 AI sorgusu
+// P3-05 hardening (12 May 2026): validate:false added for parity with other
+// limiters in index.ts — silences express-rate-limit's IP-validation warning
+// at boot when running behind a CF→Caddy proxy chain.
 const aiRateLimitBurst = rateLimit({
   windowMs: 60 * 1000,
   max: 5,
   keyGenerator: aiUserKey,
   message: { error: { code: 'AI_BURST_LIMIT', message: 'Cok hizli istek atiyorsunuz. Lutfen biraz bekleyin.' } },
   standardHeaders: true,
-  legacyHeaders: false});
+  legacyHeaders: false,
+  validate: false});
 
 // Daily cap: kullanici basina gunluk 100 AI sorgusu (anti-abuse + butce kontrolu)
 const aiRateLimitDaily = rateLimit({
@@ -32,7 +36,8 @@ const aiRateLimitDaily = rateLimit({
   keyGenerator: aiUserKey,
   message: { error: { code: 'AI_DAILY_LIMIT', message: 'Gunluk AI sorgu limitiniz (100) doldu. Yarin tekrar deneyin.' } },
   standardHeaders: true,
-  legacyHeaders: false});
+  legacyHeaders: false,
+  validate: false});
 
 // --- POST /chat ---
 

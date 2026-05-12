@@ -14,7 +14,9 @@
         "db:migrate": "prisma migrate dev",
         "db:migrate:deploy": "prisma migrate deploy",
         "db:generate": "prisma generate",
-        "db:seed": "ts-node prisma/seed.ts"
+        "db:seed": "ts-node prisma/seed.ts",
+        "verify:security": "ts-node scripts/security-verification.ts",
+        "verify:security:verbose": "VERBOSE=1 ts-node scripts/security-verification.ts"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.990.0",

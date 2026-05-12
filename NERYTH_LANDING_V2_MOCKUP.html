@@ -1,0 +1,1255 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>Neryth Landing v2 — Mockup r2</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #fafbfc;
+    --bg-alt: #f1f5f7;
+    --bg-dark: #0a1628;
+    --bg-darker: #050d18;
+    --ink: #0d1f33;
+    --ink-2: #34495e;
+    --ink-3: #6b7c8e;
+    --ink-4: #94a3b3;
+    --line: #dde5ec;
+    --line-2: #ecf0f3;
+    --accent: #0ea5b7;
+    --accent-2: #0891a3;
+    --accent-tint: #e6f7f9;
+    --accent-soft: #cdeef2;
+    --warn: #c08930;
+    --danger: #c0524c;
+    --ok: #2d8665;
+    --r-sm: 6px;
+    --r-md: 10px;
+    --r-lg: 16px;
+    --shadow-1: 0 1px 2px rgba(15, 32, 51, 0.04);
+    --shadow-2: 0 6px 24px -8px rgba(15, 32, 51, 0.10);
+    --shadow-3: 0 24px 60px -24px rgba(15, 32, 51, 0.22);
+    --font: ui-sans-serif, -apple-system, "SF Pro Text", "Inter", system-ui, sans-serif;
+    --font-display: "SF Pro Display", "Inter", system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: var(--font);
+    color: var(--ink);
+    background: var(--bg);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  .container { max-width: 1200px; margin: 0 auto; padding: 0 32px; }
+
+  /* ---------- ICON SYSTEM ---------- */
+  .ic { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  .ic-lg { width: 28px; height: 28px; stroke-width: 1.5; }
+  .ic-xl { width: 36px; height: 36px; stroke-width: 1.4; }
+  .ic-sm { width: 16px; height: 16px; }
+
+  .annotate {
+    background: #fffbf0;
+    border: 1px dashed #b88a30;
+    color: #6b4f1a;
+    padding: 12px 16px;
+    border-radius: var(--r-sm);
+    font-size: 12.5px;
+    margin: 0 auto 6px;
+    max-width: 1200px;
+    font-family: var(--font-mono);
+    line-height: 1.55;
+  }
+  .annotate b { color: #4a3812; }
+
+  /* ============ NAV ============ */
+  .nav {
+    position: sticky; top: 0; z-index: 50;
+    background: rgba(250, 251, 252, 0.82);
+    backdrop-filter: saturate(180%) blur(16px);
+    border-bottom: 1px solid var(--line-2);
+  }
+  .nav-inner {
+    max-width: 1200px; margin: 0 auto; padding: 14px 32px;
+    display: flex; align-items: center; gap: 28px;
+  }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -0.012em; font-size: 17px; }
+  .logo-mark {
+    width: 30px; height: 30px;
+    border-radius: 7px;
+    background: var(--ink);
+    color: white;
+    display: grid; place-items: center;
+    font-weight: 700; font-size: 13px;
+    letter-spacing: -0.04em;
+  }
+  .nav-links { display: flex; gap: 26px; margin-left: 18px; }
+  .nav-links a { color: var(--ink-2); text-decoration: none; font-size: 14px; font-weight: 500; }
+  .nav-links a:hover { color: var(--ink); }
+  .nav-spacer { flex: 1; }
+  .lang-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--line); border-radius: 99px;
+    padding: 6px 11px; font-size: 12.5px;
+    color: var(--ink-2); background: white;
+  }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    border-radius: 8px; padding: 10px 18px;
+    font-size: 14px; font-weight: 500;
+    text-decoration: none;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    font-family: inherit;
+  }
+  .btn-ghost { color: var(--ink); background: transparent; }
+  .btn-line { border-color: var(--line); background: white; color: var(--ink); }
+  .btn-line:hover { border-color: var(--ink-3); }
+  .btn-primary {
+    background: var(--ink);
+    color: white;
+  }
+  .btn-primary:hover { background: var(--bg-dark); transform: translateY(-1px); box-shadow: var(--shadow-2); }
+  .btn-light { background: white; color: var(--ink); }
+
+  /* ============ HERO ============ */
+  .hero {
+    position: relative;
+    padding: 90px 0 80px;
+    overflow: hidden;
+  }
+  .hero-bg {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(ellipse 800px 400px at 75% 30%, rgba(14, 165, 183, 0.08) 0%, transparent 60%),
+      radial-gradient(ellipse 600px 400px at 15% 70%, rgba(14, 165, 183, 0.05) 0%, transparent 60%);
+  }
+  .hero-bg::before {
+    content: "";
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(14, 165, 183, 0.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(14, 165, 183, 0.04) 1px, transparent 1px);
+    background-size: 56px 56px;
+    mask-image: radial-gradient(ellipse 600px 400px at 50% 50%, black 30%, transparent 75%);
+  }
+  .hero-grid {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1.05fr 1fr;
+    gap: 70px;
+    align-items: center;
+  }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: white;
+    border: 1px solid var(--line);
+    padding: 6px 14px;
+    border-radius: 99px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+    font-weight: 500;
+    box-shadow: var(--shadow-1);
+    margin-bottom: 26px;
+  }
+  .eyebrow .pulse {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-tint);
+  }
+  h1.hero-title {
+    font-family: var(--font-display);
+    font-size: 62px;
+    line-height: 1.02;
+    letter-spacing: -0.035em;
+    margin: 0 0 24px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  h1.hero-title .accent { color: var(--accent-2); }
+  .hero-sub {
+    font-size: 19px;
+    color: var(--ink-2);
+    margin: 0 0 32px;
+    max-width: 540px;
+    line-height: 1.55;
+  }
+  .hero-cta { display: flex; gap: 12px; margin-bottom: 22px; }
+  .hero-trust {
+    display: flex; align-items: center; gap: 22px;
+    font-size: 13px; color: var(--ink-3);
+  }
+  .hero-trust .check { display: inline-flex; align-items: center; gap: 6px; }
+  .hero-trust .check .ic { color: var(--ok); width: 16px; height: 16px; }
+  .hero-mock { position: relative; height: 480px; }
+  .mock-card {
+    position: absolute; background: white;
+    border-radius: 12px;
+    box-shadow: var(--shadow-3);
+    border: 1px solid var(--line-2);
+    overflow: hidden;
+  }
+  .mock-main { top: 30px; right: 0; width: 540px; transform: rotate(-1.5deg); }
+  .mock-main-header {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 14px; border-bottom: 1px solid var(--line-2);
+    background: #fafbfc;
+  }
+  .mock-dot { width: 9px; height: 9px; border-radius: 50%; }
+  .mock-url { font-size: 11px; color: var(--ink-3); margin-left: 8px; font-family: var(--font-mono); }
+  .mock-body { display: grid; grid-template-columns: 130px 1fr; min-height: 320px; }
+  .mock-side { background: #fbfcfd; padding: 12px 8px; border-right: 1px solid var(--line-2); }
+  .mock-side-item { display: flex; align-items: center; gap: 8px; padding: 7px 10px; font-size: 11.5px; color: var(--ink-2); border-radius: 5px; margin-bottom: 2px; }
+  .mock-side-item.active { background: var(--ink); color: white; }
+  .mock-content { padding: 16px; }
+  .mock-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+  .mock-stat { padding: 11px; border: 1px solid var(--line-2); border-radius: 8px; }
+  .mock-stat-label { font-size: 9.5px; color: var(--ink-3); letter-spacing: 0.08em; text-transform: uppercase; font-weight: 500; }
+  .mock-stat-value { font-size: 22px; font-weight: 600; color: var(--ink); margin-top: 2px; font-family: var(--font-display); }
+  .mock-stat-delta { font-size: 10px; color: var(--ok); }
+  .mock-rows { border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; }
+  .mock-row { display: grid; grid-template-columns: 60px 1fr 80px; padding: 8px 12px; font-size: 11px; border-bottom: 1px solid var(--line-2); align-items: center; }
+  .mock-row:last-child { border: 0; }
+  .mock-id { font-family: var(--font-mono); color: var(--ink-3); }
+  .mock-status { font-size: 9px; padding: 3px 7px; border-radius: 4px; font-weight: 600; text-align: center; letter-spacing: 0.04em; }
+  .mock-status.ip { background: #fdf6e3; color: var(--warn); }
+  .mock-status.op { background: #e6f0fa; color: #1e5b9a; }
+  .mock-status.cr { background: #fbeae6; color: var(--danger); }
+  .mock-status.dn { background: #e3f3ec; color: var(--ok); }
+
+  .mock-floating {
+    position: absolute; background: white;
+    padding: 12px 16px;
+    border-radius: 11px;
+    box-shadow: var(--shadow-3);
+    border: 1px solid var(--line-2);
+    font-size: 12.5px;
+  }
+  .mock-floating.top {
+    top: 0; left: 30px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .mock-tag {
+    width: 32px; height: 32px;
+    border-radius: 8px;
+    background: var(--accent-tint);
+    color: var(--accent-2);
+    display: grid; place-items: center;
+  }
+  .mock-floating.bottom {
+    bottom: 30px; right: 70px;
+    display: flex; align-items: center; gap: 12px;
+  }
+  .mock-gauge {
+    width: 50px; height: 50px;
+    border-radius: 50%;
+    background: conic-gradient(var(--accent) 87%, var(--accent-soft) 0);
+    display: grid; place-items: center;
+  }
+  .mock-gauge-inner { width: 40px; height: 40px; border-radius: 50%; background: white; display: grid; place-items: center; font-size: 13px; font-weight: 600; font-family: var(--font-display); }
+
+  /* ============ TRUST STRIP ============ */
+  .trust-strip {
+    padding: 22px 0;
+    border-top: 1px solid var(--line-2);
+    border-bottom: 1px solid var(--line-2);
+    background: white;
+  }
+  .trust-inner { display: flex; align-items: center; gap: 30px; overflow: hidden; }
+  .trust-label {
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.18em;
+    color: var(--ink-4); font-weight: 600; white-space: nowrap;
+    padding-right: 30px; border-right: 1px solid var(--line-2);
+  }
+  .trust-pills { display: flex; gap: 24px; flex-wrap: wrap; }
+  .trust-pill { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); font-weight: 500; }
+  .trust-pill .ic { color: var(--accent); width: 14px; height: 14px; stroke-width: 2; }
+
+  /* ============ SECTION COMMON ============ */
+  .section { position: relative; padding: 100px 0; overflow: hidden; }
+  .section > .container { position: relative; z-index: 1; }
+  /* subtle dot pattern accent for select sections */
+  .pattern-dots {
+    position: absolute; inset: 0; pointer-events: none;
+    background-image: radial-gradient(circle, rgba(13, 31, 51, 0.05) 1px, transparent 1px);
+    background-size: 24px 24px;
+    mask-image: linear-gradient(180deg, transparent 0%, black 30%, black 70%, transparent 100%);
+    z-index: 0;
+  }
+  .section-tag {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    color: var(--accent-2);
+    font-weight: 500;
+    margin-bottom: 14px;
+  }
+  h2.section-title {
+    font-family: var(--font-display);
+    font-size: 46px;
+    line-height: 1.08;
+    letter-spacing: -0.03em;
+    margin: 0 0 18px;
+    font-weight: 600;
+    max-width: 720px;
+    color: var(--ink);
+  }
+  h2.section-title .accent { color: var(--accent-2); }
+  .section-sub {
+    font-size: 18px;
+    color: var(--ink-2);
+    margin: 0 0 56px;
+    max-width: 640px;
+    line-height: 1.55;
+  }
+
+  /* ============ SECTORS ============ */
+  .sec-sectors { background: linear-gradient(180deg, var(--bg) 0%, white 100%); }
+  .sector-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .sector-card {
+    background: white;
+    border: 1px solid var(--line-2);
+    border-radius: 12px;
+    padding: 22px;
+    transition: all 0.18s ease;
+    cursor: pointer;
+  }
+  .sector-card:hover { border-color: var(--ink-3); transform: translateY(-2px); box-shadow: var(--shadow-2); }
+  .sector-icon {
+    width: 38px; height: 38px;
+    border-radius: 9px;
+    background: var(--accent-tint);
+    color: var(--accent-2);
+    display: grid; place-items: center;
+    margin-bottom: 16px;
+  }
+  .sector-name { font-weight: 600; font-size: 15px; margin-bottom: 4px; color: var(--ink); }
+  .sector-desc { font-size: 12.5px; color: var(--ink-3); line-height: 1.5; }
+  .sector-card.dim { background: var(--bg-alt); border-style: dashed; }
+  .sector-card.dim .sector-icon { background: white; color: var(--ink-4); }
+  .sector-card.dim .sector-name { color: var(--ink-3); }
+
+  /* ============ AI SECTION ============ */
+  .sec-ai {
+    background:
+      radial-gradient(ellipse 1000px 500px at 80% 20%, rgba(14, 165, 183, 0.18) 0%, transparent 60%),
+      radial-gradient(ellipse 800px 500px at 20% 80%, rgba(14, 165, 183, 0.10) 0%, transparent 60%),
+      linear-gradient(180deg, #050d18 0%, #0a1628 100%);
+    color: white;
+    overflow: hidden;
+    position: relative;
+  }
+  .sec-ai::before {
+    content: "";
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(14, 165, 183, 0.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(14, 165, 183, 0.04) 1px, transparent 1px);
+    background-size: 64px 64px;
+    mask-image: radial-gradient(ellipse 800px 500px at 50% 50%, black 30%, transparent 80%);
+    pointer-events: none;
+  }
+  .sec-ai .section-tag { color: var(--accent); }
+  .sec-ai h2.section-title { color: white; }
+  .sec-ai h2.section-title .accent { color: var(--accent); }
+  .sec-ai .section-sub { color: rgba(255, 255, 255, 0.65); }
+  .ai-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+  .ai-card {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 28px;
+    backdrop-filter: blur(8px);
+    transition: all 0.2s ease;
+  }
+  .ai-card:hover {
+    border-color: rgba(14, 165, 183, 0.5);
+    background: rgba(14, 165, 183, 0.04);
+  }
+  .ai-icon {
+    width: 44px; height: 44px;
+    border-radius: 10px;
+    background: rgba(14, 165, 183, 0.15);
+    color: var(--accent);
+    display: grid; place-items: center;
+    margin-bottom: 16px;
+    border: 1px solid rgba(14, 165, 183, 0.25);
+  }
+  .ai-name { font-family: var(--font-display); font-size: 19px; font-weight: 600; margin-bottom: 8px; letter-spacing: -0.012em; }
+  .ai-desc { font-size: 14px; color: rgba(255, 255, 255, 0.62); line-height: 1.6; }
+  .ai-tag {
+    display: inline-block;
+    margin-top: 16px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+    color: var(--accent);
+    padding: 3px 9px;
+    background: rgba(14, 165, 183, 0.08);
+    border-radius: 4px;
+    border: 1px solid rgba(14, 165, 183, 0.2);
+  }
+
+  /* ============ PROBLEM ============ */
+  .sec-problem { background: var(--bg-alt); }
+  .problem-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .problem-card {
+    background: white; border-radius: 12px; padding: 28px;
+    border: 1px solid var(--line-2);
+  }
+  .problem-icon {
+    width: 42px; height: 42px;
+    border-radius: 10px;
+    display: grid; place-items: center;
+    margin-bottom: 18px;
+  }
+  .problem-icon.danger { background: #fbeae6; color: var(--danger); }
+  .problem-icon.warn { background: #fdf6e3; color: var(--warn); }
+  .problem-icon.muted { background: var(--bg-alt); color: var(--ink-3); }
+  .problem-tag { font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-4); margin-bottom: 8px; }
+  .problem-title { font-family: var(--font-display); font-size: 20px; font-weight: 600; margin-bottom: 10px; letter-spacing: -0.015em; }
+  .problem-desc { font-size: 14px; color: var(--ink-2); line-height: 1.6; }
+
+  /* ============ MULTI-FACILITY ============ */
+  .sec-multifac { background: white; }
+  .multifac-grid {
+    display: grid; grid-template-columns: 1fr 1.15fr;
+    gap: 70px; align-items: center;
+  }
+  .multifac-bullets { list-style: none; padding: 0; margin: 30px 0 0; }
+  .multifac-bullets li {
+    padding: 18px 0; border-top: 1px solid var(--line);
+    display: flex; gap: 16px;
+  }
+  .multifac-bullets li:last-child { border-bottom: 1px solid var(--line); }
+  .multifac-bullets .num {
+    font-family: var(--font-mono); font-size: 12px;
+    color: var(--accent-2); font-weight: 600;
+    min-width: 30px;
+  }
+  .multifac-bullets .text strong { display: block; margin-bottom: 4px; font-size: 15px; font-weight: 600; color: var(--ink); }
+  .multifac-bullets .text span { font-size: 13.5px; color: var(--ink-3); line-height: 1.55; }
+  .multifac-vis { position: relative; }
+  .vis-company {
+    background: white; border: 1px solid var(--line);
+    border-radius: 11px; padding: 16px 22px;
+    text-align: center; box-shadow: var(--shadow-2);
+    position: relative; z-index: 2;
+    max-width: 240px; margin: 0 auto 60px;
+  }
+  .vis-company-label { font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-3); letter-spacing: 0.08em; margin-bottom: 4px; }
+  .vis-company-name { font-weight: 600; font-size: 16px; font-family: var(--font-display); letter-spacing: -0.012em; }
+  .vis-lines { position: absolute; top: 70px; left: 0; right: 0; height: 70px; pointer-events: none; }
+  .vis-lines svg { width: 100%; height: 100%; }
+  .vis-facilities { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .vis-fac {
+    background: white; border: 1px solid var(--line-2);
+    border-radius: 11px; padding: 18px;
+    box-shadow: var(--shadow-1);
+  }
+  .vis-fac-icon {
+    width: 32px; height: 32px; border-radius: 8px;
+    display: grid; place-items: center;
+    margin-bottom: 10px;
+  }
+  .vis-fac-name { font-weight: 600; font-size: 14px; margin-bottom: 4px; color: var(--ink); }
+  .vis-fac-sector { font-family: var(--font-mono); font-size: 10.5px; color: var(--accent-2); margin-bottom: 12px; letter-spacing: 0.04em; }
+  .vis-fac-modules { display: flex; flex-wrap: wrap; gap: 4px; }
+  .vis-fac-mod { font-size: 10px; padding: 3px 7px; background: var(--bg-alt); border-radius: 4px; color: var(--ink-2); }
+
+  /* ============ FEATURES ============ */
+  .sec-features { background: white; }
+  .feat-tabs {
+    display: flex; gap: 0;
+    border-bottom: 1px solid var(--line-2);
+    margin-bottom: 36px; overflow-x: auto;
+  }
+  .feat-tab {
+    padding: 14px 20px;
+    font-size: 14px; color: var(--ink-3);
+    font-weight: 500; cursor: pointer;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px; white-space: nowrap;
+  }
+  .feat-tab.active { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  .feat-num { font-family: var(--font-mono); font-size: 11px; color: var(--ink-4); margin-right: 8px; }
+  .feat-content { display: grid; grid-template-columns: 1fr 1.3fr; gap: 60px; align-items: center; }
+  .feat-tag { font-family: var(--font-mono); font-size: 12px; color: var(--accent-2); margin-bottom: 14px; }
+  .feat-title { font-family: var(--font-display); font-size: 32px; line-height: 1.15; margin: 0 0 16px; font-weight: 600; letter-spacing: -0.022em; }
+  .feat-desc { font-size: 15.5px; color: var(--ink-2); margin-bottom: 24px; line-height: 1.6; }
+  .feat-bullets { list-style: none; padding: 0; margin: 0; }
+  .feat-bullets li { padding: 8px 0; font-size: 14px; color: var(--ink); display: flex; gap: 10px; align-items: flex-start; }
+  .feat-bullets li .ic { color: var(--accent); width: 18px; height: 18px; margin-top: 1px; }
+
+  /* ============ HOW IT WORKS ============ */
+  .sec-how { background: white; border-top: 1px solid var(--line-2); }
+  .steps-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .step-card {
+    background: var(--bg);
+    border: 1px solid var(--line-2);
+    border-radius: 12px;
+    padding: 28px;
+  }
+  .step-num {
+    font-family: var(--font-display); font-size: 38px;
+    font-weight: 600; color: var(--accent-2);
+    line-height: 1; margin-bottom: 16px;
+    letter-spacing: -0.04em;
+  }
+  .step-title { font-family: var(--font-display); font-size: 19px; font-weight: 600; margin-bottom: 10px; letter-spacing: -0.012em; }
+  .step-desc { font-size: 13.5px; color: var(--ink-2); line-height: 1.6; }
+
+  /* ============ MOBILE ============ */
+  .sec-mobile { background: var(--bg-alt); }
+  .mobile-grid { display: grid; grid-template-columns: 0.85fr 1fr; gap: 70px; align-items: center; }
+  .phone {
+    width: 280px; height: 560px;
+    background: #1a1f2e;
+    border-radius: 36px;
+    padding: 7px;
+    margin: 0 auto;
+    box-shadow: var(--shadow-3);
+    border: 1px solid #2a3142;
+  }
+  .phone-screen {
+    width: 100%; height: 100%; background: white;
+    border-radius: 28px; padding: 24px 20px; overflow: hidden;
+  }
+  .phone-greet { font-size: 12px; color: var(--ink-3); margin-bottom: 4px; }
+  .phone-name { font-family: var(--font-display); font-size: 22px; font-weight: 600; margin-bottom: 22px; letter-spacing: -0.018em; }
+  .phone-stat {
+    background: var(--accent-tint); border: 1px solid var(--accent-soft);
+    border-radius: 10px; padding: 14px; margin-bottom: 16px;
+  }
+  .phone-stat-label { font-family: var(--font-mono); font-size: 10px; color: var(--accent-2); margin-bottom: 4px; }
+  .phone-stat-val { font-family: var(--font-display); font-size: 28px; font-weight: 600; color: var(--ink); letter-spacing: -0.025em; }
+  .phone-stat-val span { font-size: 12px; color: var(--ink-3); font-weight: 400; letter-spacing: 0; font-family: var(--font); }
+  .phone-task {
+    display: flex; gap: 10px; padding: 11px;
+    border: 1px solid var(--line-2); border-radius: 9px;
+    margin-bottom: 7px; align-items: center;
+  }
+  .phone-task-ic { width: 28px; height: 28px; border-radius: 7px; background: var(--bg-alt); color: var(--ink-2); display: grid; place-items: center; flex-shrink: 0; }
+  .phone-task-ic .ic { width: 14px; height: 14px; }
+  .phone-task-text { font-size: 11.5px; flex: 1; min-width: 0; }
+  .phone-task-text strong { display: block; margin-bottom: 1px; font-size: 12px; font-weight: 600; }
+  .phone-task-text span { color: var(--ink-3); font-size: 10.5px; }
+  .mobile-features { list-style: none; padding: 0; margin: 30px 0 0; }
+  .mobile-features li { padding: 18px 0; border-top: 1px solid var(--line); display: flex; gap: 16px; }
+  .mobile-features li:last-child { border-bottom: 1px solid var(--line); }
+  .mobile-features .ic-wrap { width: 40px; height: 40px; border-radius: 10px; background: var(--accent-tint); color: var(--accent-2); display: grid; place-items: center; flex-shrink: 0; }
+  .mobile-features strong { display: block; font-family: var(--font-display); font-size: 15px; font-weight: 600; margin-bottom: 4px; letter-spacing: -0.012em; }
+  .mobile-features span { font-size: 13.5px; color: var(--ink-3); line-height: 1.55; }
+
+  /* ============ SECURITY ============ */
+  .sec-security { background: white; }
+  .security-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  .sec-card {
+    background: white; border: 1px solid var(--line-2);
+    border-radius: 12px; padding: 22px;
+  }
+  .sec-icon { width: 36px; height: 36px; border-radius: 9px; background: var(--bg-alt); color: var(--ink); display: grid; place-items: center; margin-bottom: 14px; }
+  .sec-title { font-family: var(--font-display); font-size: 15px; font-weight: 600; margin-bottom: 6px; letter-spacing: -0.012em; }
+  .sec-desc { font-size: 12.5px; color: var(--ink-3); line-height: 1.55; }
+
+  /* ============ PRICING ============ */
+  .sec-pricing { background: var(--bg-alt); }
+  .price-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .price-card {
+    background: white; border: 1px solid var(--line-2);
+    border-radius: 14px; padding: 32px;
+    position: relative;
+  }
+  .price-card.featured {
+    border-color: var(--accent);
+    box-shadow: 0 16px 50px -16px rgba(14, 165, 183, 0.35);
+  }
+  .price-badge {
+    position: absolute; top: -11px; right: 24px;
+    background: var(--accent); color: white;
+    font-family: var(--font-mono);
+    font-size: 10.5px; font-weight: 500;
+    letter-spacing: 0.04em;
+    padding: 5px 12px; border-radius: 4px;
+  }
+  .price-tier { font-family: var(--font-mono); font-size: 12px; color: var(--accent-2); margin-bottom: 12px; }
+  .price-amount { font-family: var(--font-display); font-size: 36px; font-weight: 600; line-height: 1; margin-bottom: 6px; letter-spacing: -0.03em; }
+  .price-amount .period { font-size: 13px; color: var(--ink-3); font-weight: 400; letter-spacing: 0; font-family: var(--font); }
+  .price-desc { font-size: 13px; color: var(--ink-2); margin-bottom: 22px; }
+  .price-features { list-style: none; padding: 0; margin: 0 0 24px; }
+  .price-features li { padding: 6px 0; font-size: 13px; display: flex; gap: 8px; align-items: flex-start; }
+  .price-features li .ic { color: var(--accent); width: 16px; height: 16px; margin-top: 1px; flex-shrink: 0; }
+  .price-cta { display: block; text-align: center; }
+
+  /* ============ FINAL CTA ============ */
+  .final-cta {
+    padding: 110px 0;
+    text-align: center;
+    background:
+      radial-gradient(ellipse 800px 400px at 50% 0%, rgba(14, 165, 183, 0.18) 0%, transparent 60%),
+      linear-gradient(180deg, #050d18 0%, #0a1628 100%);
+    color: white;
+    position: relative; overflow: hidden;
+  }
+  .final-cta::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+    background-size: 56px 56px;
+    mask-image: radial-gradient(ellipse 600px 300px at 50% 50%, black 30%, transparent 80%);
+  }
+  .final-cta h2 {
+    font-family: var(--font-display);
+    font-size: 56px;
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+    max-width: 820px;
+    margin: 0 auto 22px;
+    font-weight: 600;
+  }
+  .final-cta h2 .accent { color: var(--accent); }
+  .final-cta p { font-size: 17px; color: rgba(255, 255, 255, 0.7); max-width: 540px; margin: 0 auto 36px; line-height: 1.6; }
+  .final-cta .hero-cta { justify-content: center; }
+  .final-cta .btn-line { background: transparent; color: white; border-color: rgba(255, 255, 255, 0.3); }
+
+  /* ============ FOOTER ============ */
+  .footer { background: var(--bg-darker); color: rgba(255, 255, 255, 0.6); padding: 70px 0 30px; }
+  .footer-grid { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr 1fr; gap: 40px; margin-bottom: 50px; }
+  .footer-brand { color: rgba(255, 255, 255, 0.45); font-size: 13.5px; max-width: 260px; margin-top: 14px; line-height: 1.6; }
+  .footer-col h4 { color: white; font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.06em; margin: 0 0 18px; font-weight: 500; text-transform: uppercase; }
+  .footer-col a { display: block; color: rgba(255, 255, 255, 0.55); text-decoration: none; font-size: 13.5px; padding: 5px 0; }
+  .footer-col a:hover { color: white; }
+  .footer-bottom { display: flex; justify-content: space-between; padding-top: 30px; border-top: 1px solid rgba(255, 255, 255, 0.08); font-size: 12.5px; }
+
+  @media (max-width: 1024px) {
+    .hero-grid, .multifac-grid, .feat-content, .mobile-grid { grid-template-columns: 1fr; gap: 40px; }
+    .sector-grid, .ai-grid, .price-grid, .security-grid { grid-template-columns: repeat(2, 1fr); }
+    h1.hero-title { font-size: 48px; }
+    h2.section-title, .final-cta h2 { font-size: 36px; }
+  }
+</style>
+
+<!-- Inline icon defs -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none;">
+<defs>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 5l7 7-7 7"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-11"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol>
+  <symbol id="i-anchor" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><line x1="12" y1="22" x2="12" y2="8"/><path d="M5 12H2a10 10 0 0 0 20 0h-3"/></symbol>
+  <symbol id="i-plane" viewBox="0 0 24 24"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.4-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></symbol>
+  <symbol id="i-factory" viewBox="0 0 24 24"><path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z"/><path d="M17 18h1M12 18h1M7 18h1"/></symbol>
+  <symbol id="i-building" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/></symbol>
+  <symbol id="i-truck" viewBox="0 0 24 24"><rect x="1" y="3" width="15" height="13"/><path d="M16 8h4l3 3v5h-7"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></symbol>
+  <symbol id="i-zap" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></symbol>
+  <symbol id="i-wheat" viewBox="0 0 24 24"><path d="M2 22 16 8M3.47 12.53 5 11l1.53 1.53a3.5 3.5 0 0 1 0 4.94L5 19l-1.53-1.53a3.5 3.5 0 0 1 0-4.94zM7.47 8.53 9 7l1.53 1.53a3.5 3.5 0 0 1 0 4.94L9 15l-1.53-1.53a3.5 3.5 0 0 1 0-4.94zM11.47 4.53 13 3l1.53 1.53a3.5 3.5 0 0 1 0 4.94L13 11l-1.53-1.53a3.5 3.5 0 0 1 0-4.94zM20 2h2v2a4 4 0 0 1-4 4h-2V6a4 4 0 0 1 4-4z"/></symbol>
+  <symbol id="i-hardhat" viewBox="0 0 24 24"><path d="M2 18h20v3H2zM10 4h4v6"/><path d="M4 18a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="i-droplet" viewBox="0 0 24 24"><path d="M12 2.69 5.64 9.05a9 9 0 1 0 12.72 0z"/></symbol>
+  <symbol id="i-cog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
+  <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></symbol>
+
+  <symbol id="i-message" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></symbol>
+  <symbol id="i-tools" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
+  <symbol id="i-trend" viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></symbol>
+
+  <symbol id="i-qr" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><line x1="14" y1="14" x2="14" y2="17"/><line x1="17" y1="14" x2="17" y2="14.01"/><line x1="14" y1="20" x2="14" y2="20.01"/><line x1="17" y1="17" x2="17" y2="20"/><line x1="20" y1="14" x2="20" y2="20"/></symbol>
+  <symbol id="i-wifi-off" viewBox="0 0 24 24"><line x1="1" y1="1" x2="23" y2="23"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.58 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></symbol>
+
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></symbol>
+
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l2.39 5.85L20 10l-5.61 1.15L12 17l-2.39-5.85L4 10l5.61-1.15z"/></symbol>
+  <symbol id="i-shipped" viewBox="0 0 24 24"><rect x="3" y="3" width="15" height="13"/><path d="M16 8h2.41a2 2 0 0 1 1.42.59L21 9.76a2 2 0 0 1 .59 1.42V16h-5"/><circle cx="7.5" cy="19.5" r="2"/><circle cx="17.5" cy="19.5" r="2"/></symbol>
+  <symbol id="i-clipboard" viewBox="0 0 24 24"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></symbol>
+  <symbol id="i-package" viewBox="0 0 24 24"><line x1="16.5" y1="9.4" x2="7.5" y2="4.21"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></symbol>
+</defs>
+</svg>
+</head>
+<body>
+
+<div style="background: #fdf6e3; border-bottom: 2px solid #b88a30; padding: 14px 32px; text-align: center; font-size: 13.5px; color: #4a3812;">
+  <b>NERYTH LANDING v2 · MOCKUP r3</b> &nbsp;·&nbsp; minimal SVG ikonlar &nbsp;·&nbsp; foto yok, sade gradient + grid pattern &nbsp;·&nbsp; AI 2. sırada &nbsp;·&nbsp; "Kurulum bekleme yok" &nbsp;·&nbsp; SF Pro Display + sade tipografi
+</div>
+
+<!-- ============ NAV ============ -->
+<nav class="nav">
+  <div class="nav-inner">
+    <div class="logo">
+      <div class="logo-mark">N</div>
+      <span>NERYTH</span>
+    </div>
+    <div class="nav-links">
+      <a>Ürün</a>
+      <a>Sektörler</a>
+      <a>AI Asistanlar</a>
+      <a>Fiyatlandırma</a>
+      <a>Belgeler</a>
+    </div>
+    <div class="nav-spacer"></div>
+    <span class="lang-pill"><svg class="ic ic-sm"><use href="#i-globe"/></svg> TR</span>
+    <a class="btn btn-ghost">Giriş yap</a>
+    <a class="btn btn-primary">Demo planla <svg class="ic ic-sm"><use href="#i-arrow"/></svg></a>
+  </div>
+</nav>
+
+<!-- ============ HERO ============ -->
+<section class="hero">
+  <div class="hero-bg"></div>
+  <div class="container hero-grid">
+    <div>
+      <span class="eyebrow"><span class="pulse"></span>11 sektör · Çok tesisli · Türkçe öncelikli</span>
+      <h1 class="hero-title">Bakım operasyonunuzun <span class="accent">beyni.</span><br>Tek platformda.</h1>
+      <p class="hero-sub">Filo, fabrika, enerji ve tesis ekipleri için modern bir CMMS. Her tesise kendi sektörü, tüm operasyona tek dashboard. Excel günleri sona erdi.</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary">Demo planla <svg class="ic ic-sm"><use href="#i-arrow"/></svg></a>
+        <a class="btn btn-line">Dashboard'a giriş</a>
+      </div>
+      <div class="hero-trust">
+        <span class="check"><svg class="ic"><use href="#i-check"/></svg>Kredi kartı yok</span>
+        <span class="check"><svg class="ic"><use href="#i-check"/></svg>Kurulum bekleme yok</span>
+        <span class="check"><svg class="ic"><use href="#i-check"/></svg>11 dil</span>
+      </div>
+    </div>
+    <div class="hero-mock">
+      <div class="mock-floating top">
+        <div class="mock-tag"><svg class="ic"><use href="#i-check"/></svg></div>
+        <div>
+          <div style="font-family: var(--font-mono); font-size: 10px; color: var(--ink-3); letter-spacing: 0.06em;">DENETİM</div>
+          <div style="font-weight: 600;">Sertifika geçerli</div>
+        </div>
+      </div>
+      <div class="mock-card mock-main">
+        <div class="mock-main-header">
+          <div class="mock-dot" style="background: #ff6259;"></div>
+          <div class="mock-dot" style="background: #f5bd2e;"></div>
+          <div class="mock-dot" style="background: #2cc940;"></div>
+          <div class="mock-url">app.neryth.com / iş-emirleri</div>
+        </div>
+        <div class="mock-body">
+          <div class="mock-side">
+            <div class="mock-side-item">Pano</div>
+            <div class="mock-side-item active">İş Emirleri</div>
+            <div class="mock-side-item">Bakım</div>
+            <div class="mock-side-item">Envanter</div>
+            <div class="mock-side-item">Filo</div>
+            <div class="mock-side-item">Uyumluluk</div>
+          </div>
+          <div class="mock-content">
+            <div class="mock-stats">
+              <div class="mock-stat">
+                <div class="mock-stat-label">Aktif</div>
+                <div class="mock-stat-value">24</div>
+                <div class="mock-stat-delta">+3 bugün</div>
+              </div>
+              <div class="mock-stat">
+                <div class="mock-stat-label">Geciken</div>
+                <div class="mock-stat-value" style="color: var(--warn);">3</div>
+                <div class="mock-stat-delta" style="color: var(--warn);">−1 hafta</div>
+              </div>
+              <div class="mock-stat">
+                <div class="mock-stat-label">Sağlık</div>
+                <div class="mock-stat-value" style="color: var(--accent-2);">87%</div>
+                <div class="mock-stat-delta">+4 bu hafta</div>
+              </div>
+            </div>
+            <div class="mock-rows">
+              <div class="mock-row"><span class="mock-id">WO-1047</span><span>Ana yağ filtresi</span><span class="mock-status ip">DEVAM</span></div>
+              <div class="mock-row"><span class="mock-id">WO-1046</span><span>Sintine pompası</span><span class="mock-status op">AÇIK</span></div>
+              <div class="mock-row"><span class="mock-id">WO-1045</span><span>Yangın algılama</span><span class="mock-status cr">KRİTİK</span></div>
+              <div class="mock-row"><span class="mock-id">WO-1044</span><span>Filika test</span><span class="mock-status dn">TAMAM</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="mock-floating bottom">
+        <div class="mock-gauge"><div class="mock-gauge-inner">87%</div></div>
+        <div>
+          <div style="font-size: 11px; color: var(--ink-3);">Filo sağlık skoru</div>
+          <div style="font-weight: 600; font-size: 16px; font-family: var(--font-display); letter-spacing: -0.018em;">87% <span style="color: var(--ok); font-size: 11px; font-weight: 500;">▲ +4</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="annotate"><b>HERO:</b> arka planda yumuşak cyan radial glow + ince grid pattern (foto yok). Tipografi SF Pro Display 600 -0.035em (italic em yerine düz cyan accent). 3 trust mikro-kanıt: kredi kartı yok / kurulum bekleme yok / 11 dil. Floating kartlar minimal SVG check ikonu kullanıyor (emoji yok).</div>
+
+<!-- ============ TRUST STRIP ============ -->
+<section class="trust-strip">
+  <div class="container trust-inner">
+    <div class="trust-label">Beta partnerleri için kuruldu</div>
+    <div class="trust-pills">
+      <span class="trust-pill"><svg class="ic"><use href="#i-anchor"/></svg>Maritime filolar</span>
+      <span class="trust-pill"><svg class="ic"><use href="#i-factory"/></svg>Üretim hatları</span>
+      <span class="trust-pill"><svg class="ic"><use href="#i-zap"/></svg>Enerji santralleri</span>
+      <span class="trust-pill"><svg class="ic"><use href="#i-building"/></svg>Tesis yönetimi</span>
+      <span class="trust-pill"><svg class="ic"><use href="#i-truck"/></svg>Lojistik merkezleri</span>
+      <span class="trust-pill"><svg class="ic"><use href="#i-droplet"/></svg>Su & atık tesisleri</span>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SECTORS ============ -->
+<section class="section sec-sectors">
+  <div class="container">
+    <div class="section-tag">— 01 / sektörler</div>
+    <h2 class="section-title">11 sektör. Her tesise <span class="accent">özel.</span></h2>
+    <p class="section-sub">Aynı şirket içinde maritime filonuz, üretim tesisiniz ve enerji santraliniz. Neryth her tesise sektörüne uygun terminoloji, modül ve uyumluluk kurallarını otomatik açar.</p>
+    <div class="sector-grid">
+      <div class="sector-card"><div class="sector-icon"><svg class="ic ic-lg"><use href="#i-anchor"/></svg></div><div class="sector-name">Denizcilik</div><div class="sector-desc">Filo, sertifikalar, sörveyler, çalışma saatleri</div></div>
+      <div class="sector-card"><div class="sector-icon"><svg class="ic ic-lg"><use href="#i-plane"/></svg></div><div class="sector-name">Havacılık</div><div class="sector-desc">Hangar bakımı, uçuş döngüsü, uyumluluk</div></div>
+      <div class="sector-card"><div class="sector-icon"><svg class="ic ic-lg"><use href="#i-factory"/></svg></div><div class="sector-name">Üretim</div><div class="sector-desc">Hat OEE, koruyucu bakım, envanter</div></div>
+      <div class="sector-card"><div class="sector-icon"><svg class="ic ic-lg"><use href="#i-building"/></svg></div><div class="sector-name">Tesis Yönetimi</div><div class="sector-desc">HVAC, asansör, yangın sistemleri</div></div>
+      <div class="sector-card"><div class="sector-icon"><svg class="ic ic-lg"><use href="#i-truck"/></svg></div><div class="sector-name">Lojistik & Ulaşım</div><div class="sector-desc">Filo araçları, depo ekipmanları</div></div>
+      <div class="sector-card"><div class="sector-icon"><svg class="ic ic-lg"><use href="#i-zap"/></svg></div><div class="sector-name">Enerji</div><div class="sector-desc">Türbin, trafo, jeneratör bakımı</div></div>
+      <div class="sector-card"><div class="sector-icon"><svg class="ic ic-lg"><use href="#i-radio"/></svg></div><div class="sector-name">Telekom</div><div class="sector-desc">Baz istasyonu, fiber, anten bakımı</div></div>
+      <div class="sector-card"><div class="sector-icon"><svg class="ic ic-lg"><use href="#i-wheat"/></svg></div><div class="sector-name">Tarım</div><div class="sector-desc">Sulama, traktör, hasat ekipmanları</div></div>
+      <div class="sector-card"><div class="sector-icon"><svg class="ic ic-lg"><use href="#i-hardhat"/></svg></div><div class="sector-name">İnşaat</div><div class="sector-desc">İş makinesi filosu, şantiye varlıkları</div></div>
+      <div class="sector-card"><div class="sector-icon"><svg class="ic ic-lg"><use href="#i-droplet"/></svg></div><div class="sector-name">Su & Atık</div><div class="sector-desc">Pompa, arıtma, dağıtım hatları</div></div>
+      <div class="sector-card"><div class="sector-icon"><svg class="ic ic-lg"><use href="#i-cog"/></svg></div><div class="sector-name">Genel</div><div class="sector-desc">Sektör-bağımsız taban CMMS modülleri</div></div>
+      <div class="sector-card dim"><div class="sector-icon"><svg class="ic ic-lg"><use href="#i-plus"/></svg></div><div class="sector-name">Yakında daha fazlası</div><div class="sector-desc">Roadmap'te yeni sektörler</div></div>
+    </div>
+  </div>
+</section>
+
+<div class="annotate"><b>SEKTÖR 11:</b> beyaz zemin, yumuşak gradient (foto yok). 12 kart minimal stroke ikonlarla (anchor/plane/factory/building/truck/zap/radio/wheat/hardhat/droplet/cog/plus). Hover'da hafif kalk + sınır koyu.</div>
+
+<!-- ============ AI (TAŞINDI: yukarı) ============ -->
+<section class="section sec-ai">
+  <div class="container">
+    <div class="section-tag">— 02 / yapay zeka</div>
+    <h2 class="section-title">AI'lı bakım. <span class="accent">Önce bilgi,</span> sonra arıza.</h2>
+    <p class="section-sub">Neryth'in 4 dahili AI asistanı, sahada teknisyene anında cevap; planlama masasında yöneticiye öngörülü uyarı verir.</p>
+    <div class="ai-grid">
+      <div class="ai-card">
+        <div class="ai-icon"><svg class="ic ic-lg"><use href="#i-message"/></svg></div>
+        <div class="ai-name">Yardım Asistanı</div>
+        <div class="ai-desc">"Bu iş emrini nasıl kapatırım?" "Bu modül ne işe yarıyor?" Ürün içi sorulara doğal dilde cevap. Onboarding'i hızlandırır.</div>
+        <span class="ai-tag">tüm sektörler</span>
+      </div>
+      <div class="ai-card">
+        <div class="ai-icon"><svg class="ic ic-lg"><use href="#i-book"/></svg></div>
+        <div class="ai-name">Manuel Chatbot</div>
+        <div class="ai-desc">PDF manuelleri, üretici dökümanları ve kurum içi prosedürleri RAG ile vektörleyip sohbet edilebilir hale getirir.</div>
+        <span class="ai-tag">belge tabanlı</span>
+      </div>
+      <div class="ai-card">
+        <div class="ai-icon"><svg class="ic ic-lg"><use href="#i-tools"/></svg></div>
+        <div class="ai-name">Bakım Asistanı</div>
+        <div class="ai-desc">Arıza belirtisinden teşhise, ekipman geçmişine bakarak prosedür ve parça önerileri. Saha mühendisinin yanındaki kıdemli usta.</div>
+        <span class="ai-tag">saha operasyonu</span>
+      </div>
+      <div class="ai-card">
+        <div class="ai-icon"><svg class="ic ic-lg"><use href="#i-trend"/></svg></div>
+        <div class="ai-name">Tahminleyici AI</div>
+        <div class="ai-desc">Çalışma saati, sıcaklık, titreşim ve geçmiş arıza desenlerinden yaklaşan duruşları öngörür. Reaktiften proaktife geçiş.</div>
+        <span class="ai-tag">erken uyarı</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="annotate"><b>AI ASİSTANLAR:</b> sıralamada YUKARI alındı (eski 5'ten 2'ye). Arka plan dark navy + cyan radial glow + ince grid (foto yok). Glass-morphism kartlar, accent rengiyle çevrili minimal ikonlar (message/book/tools/trend). "ai-slope" emoji yerine teknik stroke iconlar.</div>
+
+<!-- ============ PROBLEM ============ -->
+<section class="section sec-problem">
+  <div class="container">
+    <div class="section-tag">— 03 / sorun</div>
+    <h2 class="section-title">Excel ile bakım <span class="accent">yönetilmez.</span></h2>
+    <p class="section-sub">Saha ekibi telefondan WhatsApp'a yazıyor. Yönetici tabloyu açmadan durumu bilmiyor. Sertifikalar dolduğunda kimse fark etmiyor. Tanıdık geliyor mu?</p>
+    <div class="problem-grid">
+      <div class="problem-card">
+        <div class="problem-icon danger"><svg class="ic ic-lg"><use href="#i-alert"/></svg></div>
+        <div class="problem-tag">sorun · 01</div>
+        <div class="problem-title">Kayıp denetimler</div>
+        <div class="problem-desc">Kâğıt logbook'lar ve dağınık tablolar arasında denetimler kayboluyor. Süresi geçmiş işler birikiyor, ekipman uyarı bile vermeden bozuluyor.</div>
+      </div>
+      <div class="problem-card">
+        <div class="problem-icon warn"><svg class="ic ic-lg"><use href="#i-wrench"/></svg></div>
+        <div class="problem-tag">sorun · 02</div>
+        <div class="problem-title">Reaktif onarımlar</div>
+        <div class="problem-desc">Planlı bakım olmadan her gün yangın söndürüyorsunuz. Acil parça siparişleri, plansız duruşlar, gecikmiş sevkiyatlar ve uyumluluk cezaları.</div>
+      </div>
+      <div class="problem-card">
+        <div class="problem-icon muted"><svg class="ic ic-lg"><use href="#i-eye-off"/></svg></div>
+        <div class="problem-tag">sorun · 03</div>
+        <div class="problem-title">Sıfır görünürlük</div>
+        <div class="problem-desc">Varlık sağlık skoru yok, gerçek zamanlı stok yok, sertifika uyarısı yok. Yönetim operasyonel hazırlığı tahmin ederek karar veriyor.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="annotate"><b>SORUN:</b> hafif gri zemin (foto yok). Minimal ikonlar (alert-triangle, wrench, eye-off). Renk paleti danger/warn/muted (saturasyonsuz).</div>
+
+<!-- ============ MULTI-FACILITY ============ -->
+<section class="section sec-multifac">
+  <div class="section-bg-photo"></div>
+  <div class="container multifac-grid">
+    <div>
+      <div class="section-tag">— 04 / çok tesisli mimari</div>
+      <h2 class="section-title">Tek hesap. Birçok tesis. Her biri <span class="accent">kendi sektörü.</span></h2>
+      <p class="section-sub" style="margin-bottom: 0;">Şirketinizin bir maritime filosu, bir üretim hattı ve bir enerji santrali olabilir. Neryth bunların her birini sektörüne özel modüllerle, ayrı izinlerle ve doğru terminolojiyle çalıştırır.</p>
+      <ul class="multifac-bullets">
+        <li>
+          <span class="num">01</span>
+          <div class="text"><strong>Tesis bazlı sektör ataması</strong><span>Aynı şirket içinde her tesisin kendi sektör profili. Modül seti, terminoloji ve uyumluluk kuralları otomatik adapte olur.</span></div>
+        </li>
+        <li>
+          <span class="num">02</span>
+          <div class="text"><strong>Tesis seviyesinde RBAC</strong><span>Yöneticiler tüm portföyü görür. Saha ekipleri yalnızca atandıkları tesisleri. Verisi karışmayan, izin sızdırmayan multi-tenant izolasyon.</span></div>
+        </li>
+        <li>
+          <span class="num">03</span>
+          <div class="text"><strong>Tek dashboard, çok dünya</strong><span>Filo durumunu, fabrika OEE'sini ve santral uptime'ını yan yana izleyin. Her tesisten gelen veriyi birleştiren konsolide raporlar.</span></div>
+        </li>
+      </ul>
+    </div>
+    <div class="multifac-vis">
+      <div class="vis-company">
+        <div class="vis-company-label">ŞİRKET</div>
+        <div class="vis-company-name">Acme Operations</div>
+      </div>
+      <div class="vis-lines">
+        <svg viewBox="0 0 400 70" preserveAspectRatio="none">
+          <path d="M 200 0 L 60 70" stroke="#0ea5b7" stroke-width="1.2" fill="none" stroke-dasharray="4 3" opacity="0.5"/>
+          <path d="M 200 0 L 200 70" stroke="#0ea5b7" stroke-width="1.2" fill="none" stroke-dasharray="4 3" opacity="0.5"/>
+          <path d="M 200 0 L 340 70" stroke="#0ea5b7" stroke-width="1.2" fill="none" stroke-dasharray="4 3" opacity="0.5"/>
+        </svg>
+      </div>
+      <div class="vis-facilities">
+        <div class="vis-fac">
+          <div class="vis-fac-icon" style="background: #e6f7f9; color: #0891a3;"><svg class="ic"><use href="#i-anchor"/></svg></div>
+          <div class="vis-fac-name">Genoa Fleet</div>
+          <div class="vis-fac-sector">DENİZCİLİK</div>
+          <div class="vis-fac-modules">
+            <span class="vis-fac-mod">Sertifika</span>
+            <span class="vis-fac-mod">Sörvey</span>
+            <span class="vis-fac-mod">Filo</span>
+          </div>
+        </div>
+        <div class="vis-fac">
+          <div class="vis-fac-icon" style="background: #fdf6e3; color: #c08930;"><svg class="ic"><use href="#i-factory"/></svg></div>
+          <div class="vis-fac-name">Bursa Plant</div>
+          <div class="vis-fac-sector">ÜRETİM</div>
+          <div class="vis-fac-modules">
+            <span class="vis-fac-mod">OEE</span>
+            <span class="vis-fac-mod">PM</span>
+            <span class="vis-fac-mod">BOM</span>
+          </div>
+        </div>
+        <div class="vis-fac">
+          <div class="vis-fac-icon" style="background: #e3f3ec; color: #2d8665;"><svg class="ic"><use href="#i-zap"/></svg></div>
+          <div class="vis-fac-name">Adana Solar</div>
+          <div class="vis-fac-sector">ENERJİ</div>
+          <div class="vis-fac-modules">
+            <span class="vis-fac-mod">Türbin</span>
+            <span class="vis-fac-mod">Çalışma sa.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="annotate"><b>ÇOK TESİSLİ MİMARİ:</b> beyaz zemin (foto yok). Görsel: 1 şirket → 3 tesis (denizcilik turkuaz / üretim amber / enerji yeşil) — sektörün modüllerini farklı renkte vurguluyor. Şirket-tesis arasında kesik çizgili bağlantılar SVG ile. SVG ikonlar (anchor/factory/zap).</div>
+
+<!-- ============ FEATURES ============ -->
+<section class="section sec-features">
+  <div class="container">
+    <div class="section-tag">— 05 / ürün</div>
+    <h2 class="section-title">Bakım ekibinizin tüm araçları, <span class="accent">bir arada.</span></h2>
+    <p class="section-sub">İş emrinden envantere, sertifikadan kontrol listesine — sektör fark etmeksizin tek platformda.</p>
+    <div class="feat-tabs">
+      <div class="feat-tab active"><span class="feat-num">01</span>İş Emirleri</div>
+      <div class="feat-tab"><span class="feat-num">02</span>Önleyici Bakım</div>
+      <div class="feat-tab"><span class="feat-num">03</span>Varlık & Tesis</div>
+      <div class="feat-tab"><span class="feat-num">04</span>Envanter</div>
+      <div class="feat-tab"><span class="feat-num">05</span>Uyumluluk</div>
+      <div class="feat-tab"><span class="feat-num">06</span>Raporlama</div>
+    </div>
+    <div class="feat-content">
+      <div>
+        <div class="feat-tag">iş emri yönetimi</div>
+        <h3 class="feat-title">Her işi oluştur, ata, takip et.</h3>
+        <p class="feat-desc">Taslaktan tamamlanmaya tam yaşam döngüsü. Ekibe ata, süreyi izle, kontrol listesi ekle, gerçek zamanlı durum yönet.</p>
+        <ul class="feat-bullets">
+          <li><svg class="ic"><use href="#i-check"/></svg>Planlı, düzeltici ve acil iş emri tipleri</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>Yeniden kullanılabilir kontrol listeleri & şablonlar</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>Süre takibi ve fotoğraf kanıtı</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>QR ile saha ekibinin tek tıkla iş açması</li>
+        </ul>
+      </div>
+      <div class="mock-card" style="position: relative;">
+        <div class="mock-main-header">
+          <div class="mock-dot" style="background: #ff6259;"></div>
+          <div class="mock-dot" style="background: #f5bd2e;"></div>
+          <div class="mock-dot" style="background: #2cc940;"></div>
+          <div class="mock-url">İş Emirleri · 24 aktif</div>
+        </div>
+        <div style="padding: 18px;">
+          <div class="mock-rows">
+            <div class="mock-row"><span class="mock-id">WO-1047</span><span>Ana yağ filtresi · M/V Argo</span><span class="mock-status ip">DEVAM</span></div>
+            <div class="mock-row"><span class="mock-id">WO-1046</span><span>Sintine pompası kontrol</span><span class="mock-status op">AÇIK</span></div>
+            <div class="mock-row"><span class="mock-id">WO-1045</span><span>Yangın algılama kalibrasyon</span><span class="mock-status cr">KRİTİK</span></div>
+            <div class="mock-row"><span class="mock-id">WO-1044</span><span>Filika davit yük testi</span><span class="mock-status dn">TAMAM</span></div>
+            <div class="mock-row"><span class="mock-id">WO-1043</span><span>Jeneratör rulman kontrol</span><span class="mock-status op">AÇIK</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="annotate"><b>ÖZELLİKLER:</b> 6 sekme (AI ayrı bölümde olduğu için Raporlama eklendi). Beyaz zemin, sade tablo, SVG check ikonları (emoji yok). Mock dashboard TR terminoloji.</div>
+
+<!-- ============ HOW IT WORKS ============ -->
+<section class="section sec-how">
+  <div class="container">
+    <div class="section-tag">— 06 / nasıl çalışır</div>
+    <h2 class="section-title">Kurulum bekleme yok. <span class="accent">Bugün başla.</span></h2>
+    <p class="section-sub">Karmaşık entegrasyon, aylar süren onboarding yok. Tesisleri kayda alın, ekibi davet edin, takibe başlayın.</p>
+    <div class="steps-grid">
+      <div class="step-card">
+        <div class="step-num">01</div>
+        <div class="step-title">Tesisleri kayda al</div>
+        <div class="step-desc">Filo, fabrika, santral, depo — hangi sektörse o şablonla başlayın. Excel'den toplu içe aktarım, 3-katmanlı hiyerarşi (Tesis → Sistem → Ekipman), QR etiketleme.</div>
+      </div>
+      <div class="step-card">
+        <div class="step-num">02</div>
+        <div class="step-title">Bakım planlarını ayarla</div>
+        <div class="step-desc">Takvim aralığı veya çalışma saatine göre PM. Sertifika uyarıları, kontrol listesi şablonları, otomatik iş emri üretimi.</div>
+      </div>
+      <div class="step-card">
+        <div class="step-num">03</div>
+        <div class="step-title">Ekibi davet et</div>
+        <div class="step-desc">Roller ata, izinleri ayarla, raporlama hiyerarşisini kur. SUPER_ADMIN'den REQUESTER'a 6 katmanlı RBAC.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="annotate"><b>NASIL ÇALIŞIR:</b> başlık değişti — "48 saat" yerine "Kurulum bekleme yok. Bugün başla." Daha doğru ve agresif copy. 3 adım kart sistemi korundu.</div>
+
+<!-- ============ MOBILE ============ -->
+<section class="section sec-mobile">
+  <div class="container mobile-grid">
+    <div>
+      <div class="phone">
+        <div class="phone-screen">
+          <div class="phone-greet">Günaydın</div>
+          <div class="phone-name">M. Yıldız</div>
+          <div class="phone-stat">
+            <div class="phone-stat-label">BUGÜN</div>
+            <div class="phone-stat-val">12 <span>/ 18 tamam</span></div>
+          </div>
+          <div class="phone-task">
+            <div class="phone-task-ic"><svg class="ic"><use href="#i-qr"/></svg></div>
+            <div class="phone-task-text"><strong>QR tarama — Pompa P-02</strong><span>2 dakika önce</span></div>
+          </div>
+          <div class="phone-task">
+            <div class="phone-task-ic"><svg class="ic"><use href="#i-clipboard"/></svg></div>
+            <div class="phone-task-text"><strong>WO-1047 devam ediyor</strong><span>Atanan: R. Demir</span></div>
+          </div>
+          <div class="phone-task">
+            <div class="phone-task-ic"><svg class="ic"><use href="#i-package"/></svg></div>
+            <div class="phone-task-text"><strong>Parça teslim alındı</strong><span>DRP-3724 · Depo A</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="section-tag">— 07 / saha & mobil</div>
+      <h2 class="section-title">Operasyonunuz <span class="accent">cebinizde.</span></h2>
+      <p class="section-sub" style="margin-bottom: 0;">Saha ekibi kontrol listelerini tamamlar, ekipman QR'ını okutur, çalışma saatini kaydeder — internet olsa da olmasa da.</p>
+      <ul class="mobile-features">
+        <li>
+          <span class="ic-wrap"><svg class="ic ic-lg"><use href="#i-qr"/></svg></span>
+          <div><strong>QR ile ekipman tarama</strong><span>Tek taramayla iş emirleri, manueller ve geçmiş aynı anda gelir.</span></div>
+        </li>
+        <li>
+          <span class="ic-wrap"><svg class="ic ic-lg"><use href="#i-wifi-off"/></svg></span>
+          <div><strong>Çevrimdışı öncelikli</strong><span>Denizdeyken veya ücra şantiyede veriyi yakalayın, bağlantı dönünce senkron olur.</span></div>
+        </li>
+        <li>
+          <span class="ic-wrap"><svg class="ic ic-lg"><use href="#i-camera"/></svg></span>
+          <div><strong>Denetim fotoğrafları</strong><span>Her kontrol kalemine kanıt eklenir. Audit-ready, kâğıtsız.</span></div>
+        </li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<div class="annotate"><b>SAHA & MOBİL:</b> hafif gri zemin (foto yok). Telefon screen tamamen TR. Bullet ikonları minimal stroke (qr-code/wifi-off/camera) — emoji yok.</div>
+
+<!-- ============ SECURITY ============ -->
+<section class="section sec-security">
+  <div class="container">
+    <div class="section-tag">— 08 / güvenlik & güven</div>
+    <h2 class="section-title">Kurumsal seviyede <span class="accent">güvende.</span></h2>
+    <p class="section-sub">Çoklu tenant izolasyonu, rol bazlı erişim ve kapsamlı audit log — günde Excel'le çalışmaktan çıkıp gerçek bir platform standardına geçin.</p>
+    <div class="security-grid">
+      <div class="sec-card">
+        <div class="sec-icon"><svg class="ic ic-lg"><use href="#i-shield"/></svg></div>
+        <div class="sec-title">Multi-tenant izolasyon</div>
+        <div class="sec-desc">Her şirketin verisi diğerinden tamamen ayrı. Cross-tenant veri sızması mimari olarak imkansız.</div>
+      </div>
+      <div class="sec-card">
+        <div class="sec-icon"><svg class="ic ic-lg"><use href="#i-lock"/></svg></div>
+        <div class="sec-title">6 katmanlı RBAC</div>
+        <div class="sec-desc">SUPER_ADMIN → ADMIN → MANAGER → TECHNICIAN → VIEWER → REQUESTER. Deny-by-default.</div>
+      </div>
+      <div class="sec-card">
+        <div class="sec-icon"><svg class="ic ic-lg"><use href="#i-file"/></svg></div>
+        <div class="sec-title">Tam audit log</div>
+        <div class="sec-desc">Kim, ne, ne zaman, nereden — tüm önemli aksiyonlar kalıcı kayıtta. Uyumluluk ve denetim için hazır.</div>
+      </div>
+      <div class="sec-card">
+        <div class="sec-icon"><svg class="ic ic-lg"><use href="#i-globe"/></svg></div>
+        <div class="sec-title">11 dil desteği</div>
+        <div class="sec-desc">Türkçe öncelikli, EN/ES/ZH/DE/RU aktif. Saha çevirisi gerekmez, ekibiniz kendi diliyle çalışır.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="annotate"><b>GÜVENLİK & GÜVEN:</b> beyaz zemin (foto yok). Minimal ikonlar (shield/lock/file/globe) sade gri zeminde — kurumsal alıcı için ciddiyet vurgusu.</div>
+
+<!-- ============ PRICING ============ -->
+<section class="section sec-pricing">
+  <div class="container">
+    <div class="section-tag">— 09 / fiyatlandırma</div>
+    <h2 class="section-title">Beta'da. <span class="accent">Erken erişim açık.</span></h2>
+    <p class="section-sub">Şu an seçili partnerlerle özel beta'dayız. Public fiyatlandırma yakında — beta katılımcıları %50 lifetime indirim alır.</p>
+    <div class="price-grid">
+      <div class="price-card">
+        <div class="price-tier">starter</div>
+        <div class="price-amount">İletişim<span class="period"> /aylık</span></div>
+        <div class="price-desc">Tek tesis, 10'a kadar kullanıcı. Maritime, üretim veya tesis için.</div>
+        <ul class="price-features">
+          <li><svg class="ic"><use href="#i-check"/></svg>1 tesis · 10 kullanıcı</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>Çekirdek modüller (İş emri, PM, varlık)</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>QR tarama & mobil</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>1 dahili AI asistanı</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>Email destek</li>
+        </ul>
+        <a class="btn btn-line price-cta">Erken erişim talep et</a>
+      </div>
+      <div class="price-card featured">
+        <span class="price-badge">en popüler</span>
+        <div class="price-tier">growth</div>
+        <div class="price-amount">İletişim<span class="period"> /aylık</span></div>
+        <div class="price-desc">Çoklu tesis, sınırsız kullanıcı. Çoklu sektör operasyonları için.</div>
+        <ul class="price-features">
+          <li><svg class="ic"><use href="#i-check"/></svg>Sınırsız tesis · sınırsız kullanıcı</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>Tüm modüller + uyumluluk & sörveyler</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>4 AI asistanı (yardım, manuel, bakım, tahmin)</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>API & ERP entegrasyonu</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>Öncelikli destek + onboarding</li>
+        </ul>
+        <a class="btn btn-primary price-cta">Demo planla <svg class="ic ic-sm"><use href="#i-arrow"/></svg></a>
+      </div>
+      <div class="price-card">
+        <div class="price-tier">enterprise</div>
+        <div class="price-amount">Özel<span class="period"> teklif</span></div>
+        <div class="price-desc">Custom SSO, on-prem opsiyonu, SLA. Büyük operasyonlar için.</div>
+        <ul class="price-features">
+          <li><svg class="ic"><use href="#i-check"/></svg>Self-hosted / on-prem opsiyon</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>SAML / SSO / Azure AD</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>Özel SLA, hesap yöneticisi</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>Özelleştirilmiş raporlama</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>Yıllık güvenlik denetimleri</li>
+        </ul>
+        <a class="btn btn-line price-cta">Satış ile konuş</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="annotate"><b>FİYATLANDIRMA:</b> 3 plan teaser (Starter/Growth/Enterprise). Growth featured. SVG check ikonlu özellik listesi. "İletişim" placeholder, public fiyat geldiğinde yalnızca amount alanı güncellenecek.</div>
+
+<!-- ============ FINAL CTA ============ -->
+<section class="final-cta">
+  <div class="container">
+    <h2>Operasyonunuz Excel'den <span class="accent">daha iyisini</span> hak ediyor.</h2>
+    <p>11 sektör · Çok tesisli mimari · 4 AI asistanı · Kurulum bekleme yok. Beta partneri olun, erken erişim alın.</p>
+    <div class="hero-cta">
+      <a class="btn btn-light">Demo planla <svg class="ic ic-sm"><use href="#i-arrow"/></svg></a>
+      <a class="btn btn-line">Bizimle konuş</a>
+    </div>
+  </div>
+</section>
+
+<div class="annotate"><b>FINAL CTA:</b> dark navy + üstten cyan radial glow + ince grid pattern (foto yok). 4 anahtar mesaj özeti. SVG arrow ikonlu butonlar.</div>
+
+<!-- ============ FOOTER ============ -->
+<footer class="footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <div class="logo" style="color: white;">
+          <div class="logo-mark" style="background: white; color: var(--ink);">N</div>
+          <span>NERYTH</span>
+        </div>
+        <p class="footer-brand">Çok sektörlü, çok tesisli bakım operasyonları platformu. Filo, fabrika ve tesis ekipleri için tasarlandı.</p>
+      </div>
+      <div class="footer-col">
+        <h4>Ürün</h4>
+        <a>Özellikler</a>
+        <a>Sektörler</a>
+        <a>AI Asistanlar</a>
+        <a>Mobil</a>
+        <a>Fiyatlandırma</a>
+      </div>
+      <div class="footer-col">
+        <h4>Şirket</h4>
+        <a>Hakkımızda</a>
+        <a>Blog</a>
+        <a>Müşteriler</a>
+        <a>İletişim</a>
+        <a>Kariyer</a>
+      </div>
+      <div class="footer-col">
+        <h4>Kaynaklar</h4>
+        <a>Belgeler</a>
+        <a>API</a>
+        <a>Güvenlik</a>
+        <a>Durum sayfası</a>
+        <a>Changelog</a>
+      </div>
+      <div class="footer-col">
+        <h4>Yasal</h4>
+        <a>Gizlilik</a>
+        <a>KVKK</a>
+        <a>Hizmet şartları</a>
+        <a>Çerezler</a>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>© 2026 Neryth. Tüm hakları saklıdır.</span>
+      <span>Türkçe · English · Español · 中文 · Deutsch · Русский</span>
+    </div>
+  </div>
+</footer>
+
+<div style="background: #0a1628; color: white; padding: 50px 32px; text-align: center;">
+  <h3 style="margin: 0 0 14px; font-size: 20px; font-family: var(--font-display); font-weight: 600; letter-spacing: -0.018em;">Onayınızı bekliyorum</h3>
+  <p style="margin: 0 0 6px; color: rgba(255,255,255,0.7); font-size: 14px;">Bu mockup r2 onaylanırsa Claude Design'da <code style="background: rgba(255,255,255,0.08); padding: 3px 8px; border-radius: 4px; font-family: var(--font-mono); font-size: 12px;">neryth-land-2</code> projesi açılıp üretime geçilecek.</p>
+  <p style="margin: 0; color: rgba(255,255,255,0.45); font-size: 12px; font-family: var(--font-mono);">13 bölüm · minimal SVG ikonlar · sade gradient + grid pattern · AI 2. sırada · "Kurulum bekleme yok"</p>
+</div>
+
+</body>
+</html>

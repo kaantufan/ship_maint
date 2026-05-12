@@ -71,8 +71,11 @@ export function validateConfig(): void {
         throw new Error('JWT_SECRET is required. Generate one with: openssl rand -hex 32');
     }
 
-    if (config.jwtSecret.length < 16) {
-        throw new Error('JWT_SECRET must be at least 16 characters long.');
+    // P2-08 hardening (12 May 2026): HS256 expects a 256-bit secret. 16 chars
+    // is only ~64-128 bits of entropy depending on charset; tighten to 32+
+    // (e.g. `openssl rand -hex 32` produces 64 hex chars = 256 bits).
+    if (config.jwtSecret.length < 32) {
+        throw new Error('JWT_SECRET must be at least 32 characters long. Generate with: openssl rand -hex 32');
     }
 
     // B-16: In production, Sentry is strongly recommended. Warn loudly if missing.

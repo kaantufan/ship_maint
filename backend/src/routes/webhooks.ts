@@ -119,7 +119,11 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
         // Generate HMAC secret
         const secret = crypto.randomBytes(32).toString('hex');
 
-        // Optional URL verification
+        // URL verification — P2-03 hardening (12 May 2026):
+        // verification now BLOCKS creation by default if the URL is unreachable
+        // or returns a non-2xx response. Callers that knowingly want to register
+        // an offline URL (e.g. staging endpoint not yet deployed) must pass
+        // `skipVerification: true` explicitly.
         if (!skipVerification) {
             try {
                 const controller = new AbortController();
@@ -141,11 +145,19 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
 
                 if (!testResponse.ok) {
                     logger.warn('Webhook URL verification failed', { url, status: testResponse.status });
-                    // Allow creation anyway, but warn
+                    res.status(400).json({
+                        success: false,
+                        error: `Webhook URL returned HTTP ${testResponse.status} on verification. Pass skipVerification: true to register anyway.`,
+                    });
+                    return;
                 }
             } catch (verifyErr: any) {
                 logger.warn('Webhook URL unreachable during verification', { url, error: verifyErr.message });
-                // Still allow creation — user might set up URL later
+                res.status(400).json({
+                    success: false,
+                    error: `Webhook URL was unreachable during verification (${verifyErr.message}). Pass skipVerification: true to register anyway.`,
+                });
+                return;
             }
         }
 

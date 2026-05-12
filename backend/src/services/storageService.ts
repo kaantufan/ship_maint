@@ -124,7 +124,7 @@ export class LocalStorageService implements IStorageService {
         const expiry = Date.now() + expiresInSeconds * 1000;
         const payload = `${key}:${expiry}`;
         const signature = crypto
-            .createHmac('sha256', config.jwtSecret)
+            .createHmac('sha256', getSignedUrlSecret())
             .update(payload)
             .digest('hex');
 
@@ -147,24 +147,63 @@ export class LocalStorageService implements IStorageService {
 
     /**
      * Verify a signed URL token and return the file path if valid.
+     *
+     * P3-06 hardening (12 May 2026):
+     *   - HMAC compare uses crypto.timingSafeEqual (was raw `!==` — timing-oracle risk)
+     *   - Expiry parsed safely (NaN guard) + max-future-skew guard (anti replay-extension)
+     *   - Secret rotated to SIGNED_URL_SECRET (falls back to JWT_SECRET so existing
+     *     signed links keep working until env is updated)
+     *   - Path traversal guard — final resolved path must stay inside basePath
      */
     verifyAndGetPath(key: string, expires: string, signature: string): string | null {
+        // Expiry parsing — strict
         const expiry = parseInt(expires, 10);
+        if (!Number.isFinite(expiry)) return null;
         if (Date.now() > expiry) return null;
+        // Anti replay-extension: reject expiry more than 24h in the future
+        if (expiry > Date.now() + 24 * 60 * 60 * 1000) return null;
+
+        // Signature must be a hex string of the expected length (64 chars = sha256)
+        if (typeof signature !== 'string' || !/^[a-f0-9]{64}$/i.test(signature)) {
+            return null;
+        }
 
         const payload = `${key}:${expiry}`;
         const expected = crypto
-            .createHmac('sha256', config.jwtSecret)
+            .createHmac('sha256', getSignedUrlSecret())
             .update(payload)
             .digest('hex');
 
-        if (signature !== expected) return null;
+        // Constant-time compare — length already enforced by regex above, but
+        // timingSafeEqual still requires identical buffer length.
+        const sigBuf = Buffer.from(signature.toLowerCase(), 'hex');
+        const expBuf = Buffer.from(expected, 'hex');
+        if (sigBuf.length !== expBuf.length) return null;
+        if (!crypto.timingSafeEqual(sigBuf, expBuf)) return null;
 
-        const fullPath = path.join(this.basePath, key);
+        // Path traversal guard — the resolved path must stay inside basePath.
+        // Key normally looks like `<tenantId>/<category>/<uuid>.ext`; a key
+        // containing `../` could escape basePath if path.join collapses it.
+        const fullPath = path.resolve(path.join(this.basePath, key));
+        const baseResolved = path.resolve(this.basePath);
+        if (!fullPath.startsWith(baseResolved + path.sep) && fullPath !== baseResolved) {
+            return null;
+        }
+
         if (!fs.existsSync(fullPath)) return null;
 
         return fullPath;
     }
+}
+
+/**
+ * Get the secret used for signing/verifying local-storage signed URLs.
+ * Prefers a dedicated SIGNED_URL_SECRET (defense-in-depth — separate from
+ * JWT_SECRET so leaking one does not compromise the other). Falls back to
+ * JWT_SECRET so existing deployments continue working without env changes.
+ */
+function getSignedUrlSecret(): string {
+    return process.env.SIGNED_URL_SECRET || config.jwtSecret;
 }
 
 /**
