@@ -2085,10 +2085,46 @@ body{ padding-top: 0; }
 .matrix-grid{ grid-template-columns: 1fr 1fr; gap: 64px; align-items: start; }
 .matrix-grid h2{ max-width: 14ch; }
 @media (max-width: 900px){ .matrix-grid{ grid-template-columns: 1fr; } }
+
+/* Nav amblem (sol brand + sag CTA): flex hizalama, gradient renkleri korunur */
+.nav-brand{
+  display: inline-flex !important;
+  align-items: center;
+  gap: 10px;
+  mix-blend-mode: normal !important;  /* SVG gradient'in dogru render olmasi icin */
+}
+.nav-emblem{
+  display: block;
+  width: 28px;
+  height: 28px;
+  filter: drop-shadow(0 2px 6px rgba(0,0,0,0.35));
+}
+.nav-cta{
+  display: inline-flex !important;
+  align-items: center;
+  gap: 10px;
+}
+.nav-cta-emblem{
+  display: block;
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+@media (max-width: 720px){
+  .nav-emblem{ width: 24px; height: 24px; }
+  .nav-cta-emblem{ width: 18px; height: 18px; }
+}
 </style></head>
 <body><header class="nav-bar">
-<a class="nav-brand mono" href="#">N · NERYTH</a>
-<a class="nav-cta mono" href="https://app.neryth.com" target="_self">Open Dashboard <span class="arr">→</span></a>
+<a class="nav-brand mono" href="#" aria-label="Neryth">
+  <img src="img/favicon.svg" alt="" class="nav-emblem" width="28" height="28">
+  <span>NERYTH</span>
+</a>
+<a class="nav-cta mono" href="https://app.neryth.com" target="_self">
+  <img src="img/favicon.svg" alt="" class="nav-cta-emblem" width="20" height="20">
+  <span>Open Dashboard</span>
+  <span class="arr">→</span>
+</a>
 </header>
 <style>
   .nav-bar{
