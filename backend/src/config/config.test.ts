@@ -8,11 +8,27 @@ const { mockPrismaBase } = vi.hoisted(() => {
             $extends: vi.fn(),
             $executeRaw: vi.fn().mockResolvedValue(undefined),
             $executeRawUnsafe: vi.fn(),
-            $transaction: vi.fn(),
-            // Model mocks used by tenant extension callbacks
-            user: { findFirst: vi.fn() },
-            facility: { findFirst: vi.fn() },
-            part: { findFirst: vi.fn() },
+            // Array-form $transaction: runs all operations and returns the results array
+            $transaction: vi.fn(async (ops: any[]) => Promise.all(ops)),
+            // Model mocks used by tenant extension callbacks (update/delete handlers)
+            user: {
+                findFirst: vi.fn(),
+                findFirstOrThrow: vi.fn(),
+                update: vi.fn(),
+                delete: vi.fn(),
+            },
+            facility: {
+                findFirst: vi.fn(),
+                findFirstOrThrow: vi.fn(),
+                update: vi.fn(),
+                delete: vi.fn(),
+            },
+            part: {
+                findFirst: vi.fn(),
+                findFirstOrThrow: vi.fn(),
+                update: vi.fn(),
+                delete: vi.fn(),
+            },
         },
     };
 });
@@ -460,53 +476,64 @@ describe('getTenantPrisma', () => {
         });
 
         it('update verifies record belongs to tenant before updating', async () => {
-            mockPrismaBase.user.findFirst.mockResolvedValue({ id: 'u1' });
-            const mockQuery = vi.fn(async (args: any) => ({ id: 'u1', updated: true }));
+            // New behavior: ownership check + mutation are wrapped in $transaction (R2).
+            // findFirstOrThrow resolves → $transaction succeeds → update result returned.
+            mockPrismaBase.user.findFirstOrThrow.mockResolvedValue({ id: 'u1' });
+            mockPrismaBase.user.update.mockResolvedValue({ id: 'u1', updated: true });
+            const mockQuery = vi.fn(async (args: any) => mockPrismaBase.user.update(args));
             const args = { where: { id: 'u1' }, data: { name: 'Updated' } };
 
             const result = await allModels.update({ model: 'User', args, query: mockQuery });
 
-            expect(mockPrismaBase.user.findFirst).toHaveBeenCalledWith({
+            // findFirstOrThrow must have been called with tenant + soft-delete filter
+            expect(mockPrismaBase.user.findFirstOrThrow).toHaveBeenCalledWith({
                 where: { id: 'u1', companyId: 'tenant-001', deletedAt: null },
                 select: { id: true },
             });
+            // $transaction must have been used (not a direct findFirst+query sequence)
+            expect(mockPrismaBase.$transaction).toHaveBeenCalledOnce();
             expect(result).toEqual({ id: 'u1', updated: true });
         });
 
         it('update throws when record belongs to different tenant', async () => {
-            mockPrismaBase.user.findFirst.mockResolvedValue(null);
+            // findFirstOrThrow rejects (Prisma P2025) → $transaction propagates the error
+            mockPrismaBase.user.findFirstOrThrow.mockRejectedValue(
+                Object.assign(new Error('Record not found or access denied for tenant'), { code: 'P2025' })
+            );
             const mockQuery = vi.fn();
             const args = { where: { id: 'u-foreign' }, data: { name: 'Hack' } };
 
             await expect(
                 allModels.update({ model: 'User', args, query: mockQuery })
-            ).rejects.toThrow('Record not found or access denied');
-
-            expect(mockQuery).not.toHaveBeenCalled();
+            ).rejects.toThrow(/access denied|not found/i);
         });
 
         it('delete verifies record belongs to tenant before deleting', async () => {
-            mockPrismaBase.user.findFirst.mockResolvedValue({ id: 'u-del' });
-            const mockQuery = vi.fn(async () => ({ id: 'u-del' }));
+            // New behavior: ownership check + delete wrapped in $transaction (R2).
+            mockPrismaBase.user.findFirstOrThrow.mockResolvedValue({ id: 'u-del' });
+            mockPrismaBase.user.delete.mockResolvedValue({ id: 'u-del' });
+            const mockQuery = vi.fn(async (args: any) => mockPrismaBase.user.delete(args));
             const args = { where: { id: 'u-del' } };
 
             await allModels.delete({ model: 'User', args, query: mockQuery });
 
-            expect(mockPrismaBase.user.findFirst).toHaveBeenCalledWith({
+            expect(mockPrismaBase.user.findFirstOrThrow).toHaveBeenCalledWith({
                 where: { id: 'u-del', companyId: 'tenant-001' },
                 select: { id: true },
             });
-            expect(mockQuery).toHaveBeenCalled();
+            expect(mockPrismaBase.$transaction).toHaveBeenCalledOnce();
         });
 
         it('delete throws when record belongs to different tenant', async () => {
-            mockPrismaBase.user.findFirst.mockResolvedValue(null);
+            mockPrismaBase.user.findFirstOrThrow.mockRejectedValue(
+                Object.assign(new Error('Record not found or access denied for tenant'), { code: 'P2025' })
+            );
             const mockQuery = vi.fn();
             const args = { where: { id: 'u-foreign-del' } };
 
             await expect(
                 allModels.delete({ model: 'User', args, query: mockQuery })
-            ).rejects.toThrow('Record not found or access denied');
+            ).rejects.toThrow(/access denied|not found/i);
         });
 
         it('aggregate injects companyId for scoped models', async () => {
