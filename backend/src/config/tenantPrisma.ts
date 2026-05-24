@@ -164,8 +164,9 @@ export function getTenantPrisma(companyId: string) {
                 async update({ model, args, query }) {
                     const modelName = model.charAt(0).toLowerCase() + model.slice(1);
                     if (TENANT_SCOPED_MODELS.has(modelName)) {
-                        // Verify the record belongs to this tenant BEFORE updating
-                        // Also prevent updating soft-deleted records
+                        // Build the same where clause used previously, then wrap both
+                        // the verification check and the mutation in a single DB transaction
+                        // to eliminate the TOCTOU window between check and write (R2).
                         const whereClause: Record<string, unknown> = { companyId };
                         if (args.where && (args.where as any).id) {
                             whereClause.id = (args.where as any).id;
@@ -173,14 +174,13 @@ export function getTenantPrisma(companyId: string) {
                         if (SOFT_DELETE_MODELS.has(modelName)) {
                             whereClause.deletedAt = null;
                         }
-                        const existing = await (prisma as any)[modelName].findFirst({
-                            where: whereClause,
-                            select: { id: true }
-                        });
-                        if (!existing) {
-                            throw new Error(`Record not found or access denied for tenant`);
-                        }
-                        const result = await query(args);
+                        const [, result] = await prisma.$transaction([
+                            (prisma as any)[modelName].findFirstOrThrow({
+                                where: whereClause,
+                                select: { id: true },
+                            }),
+                            (prisma as any)[modelName].update(args),
+                        ]);
                         return result;
                     }
                     return query(args);
@@ -194,15 +194,17 @@ export function getTenantPrisma(companyId: string) {
                 async delete({ model, args, query }) {
                     const modelName = model.charAt(0).toLowerCase() + model.slice(1);
                     if (TENANT_SCOPED_MODELS.has(modelName)) {
-                        // Verify the record belongs to this tenant BEFORE deleting
+                        // Verify the record belongs to this tenant AND perform the delete in a
+                        // single DB transaction to eliminate the TOCTOU window (R2).
                         if (args.where && (args.where as any).id) {
-                            const existing = await (prisma as any)[modelName].findFirst({
-                                where: { id: (args.where as any).id, companyId },
-                                select: { id: true }
-                            });
-                            if (!existing) {
-                                throw new Error(`Record not found or access denied for tenant`);
-                            }
+                            const [, result] = await prisma.$transaction([
+                                (prisma as any)[modelName].findFirstOrThrow({
+                                    where: { id: (args.where as any).id, companyId },
+                                    select: { id: true },
+                                }),
+                                (prisma as any)[modelName].delete(args),
+                            ]);
+                            return result;
                         }
                     }
                     return query(args);
