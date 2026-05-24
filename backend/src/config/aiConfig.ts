@@ -117,7 +117,9 @@ export function loadAIConfig(): AIConfig {
         provider: config.provider,
         embeddingModel: config.provider === 'openai'
             ? config.openai.embeddingModel
-            : config.ollama.embeddingModel,
+            : config.provider === 'anthropic'
+                ? (config.openai.apiKey ? config.openai.embeddingModel : config.ollama.embeddingModel)
+                : config.ollama.embeddingModel,
         chatModel: config.provider === 'openai'
             ? config.openai.chatModel
             : config.provider === 'anthropic'
@@ -145,6 +147,19 @@ function validateConfig(config: AIConfig): void {
                 throw new Error(
                     'ANTHROPIC_API_KEY is required when AI_PROVIDER=anthropic'
                 );
+            }
+            // Anthropic has no native embedding API. Require either OpenAI or a
+            // reachable Ollama URL for embeddings — fail at boot, not at first call.
+            if (!config.openai.apiKey) {
+                try {
+                    new URL(config.ollama.baseUrl);
+                } catch {
+                    throw new Error(
+                        'AI_PROVIDER=anthropic requires EITHER OPENAI_API_KEY (for OpenAI embeddings) ' +
+                        'OR a valid OLLAMA_BASE_URL (for Ollama embeddings). ' +
+                        'Neither is configured — embeddings would fail at runtime.'
+                    );
+                }
             }
             break;
         case 'ollama':
@@ -214,7 +229,11 @@ export function getModelInfo(config?: AIConfig): {
             chatModel = cfg.openai.chatModel;
             break;
         case 'anthropic':
-            embeddingModel = cfg.openai.embeddingModel; // Anthropic doesn't have embeddings
+            // Anthropic has no native embeddings; user must configure OpenAI for embeddings
+            // OR run Ollama for embeddings alongside Anthropic for chat.
+            embeddingModel = cfg.openai.apiKey
+                ? cfg.openai.embeddingModel
+                : cfg.ollama.embeddingModel;
             chatModel = cfg.anthropic.chatModel;
             break;
         case 'ollama':
