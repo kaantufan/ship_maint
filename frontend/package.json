@@ -48,6 +48,7 @@
         "serialize-javascript": ">=7.0.5"
     },
     "devDependencies": {
+        "@eslint/js": "^10.0.1",
         "@testing-library/jest-dom": "^6.6.3",
         "@testing-library/react": "^16.1.0",
         "@testing-library/user-event": "^14.5.2",
@@ -56,12 +57,16 @@
         "@vitejs/plugin-react": "^4.2.1",
         "@vitest/coverage-v8": "^3.2.4",
         "autoprefixer": "^10.4.17",
+        "eslint": "^10.4.0",
+        "eslint-plugin-react": "^7.37.5",
+        "eslint-plugin-react-hooks": "^7.1.1",
         "happy-dom": "^15.11.7",
         "msw": "^2.6.6",
         "postcss": "^8.4.35",
         "sharp": "^0.34.5",
         "tailwindcss": "^3.4.1",
         "typescript": "^5.3.3",
+        "typescript-eslint": "^8.59.4",
         "vite": "^7.3.2",
         "vitest": "^3.2.4"
     }

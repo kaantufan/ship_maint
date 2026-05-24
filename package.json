@@ -1,7 +1,7 @@
 {
   "name": "neryth",
   "version": "1.0.0-v7.2-alpha",
-  "description": "Neryth \u2014 Multi-tenant Maintenance & Inventory Management Platform",
+  "description": "Neryth — Multi-tenant Maintenance & Inventory Management Platform",
   "private": true,
   "scripts": {
     "install:all": "npm install && npm install --prefix backend && npm install --prefix frontend && npm install --prefix promotional-site",
@@ -25,6 +25,7 @@
     "check:raw-sql": "node backend/scripts/check-raw-sql-scope.cjs"
   },
   "devDependencies": {
+    "@playwright/test": "^1.60.0",
     "concurrently": "^8.2.2"
   },
   "engines": {
