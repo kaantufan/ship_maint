@@ -603,7 +603,7 @@ export async function getCompanyUsersAnalytics(companyId: string): Promise<Compa
         _count: true
     });
     const createdWorkMap = new Map(
-        createdWorkCounts.map(c => [c.createdById!, c._count])
+        createdWorkCounts.filter(c => c.createdById).map(c => [c.createdById as string, c._count])
     );
 
     const completedWorkCounts = await prisma.workOrder.groupBy({
