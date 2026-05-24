@@ -33,18 +33,9 @@
 -- ActivityLog.userId orphan check:
 --   SELECT COUNT(*) FROM "activity_logs" al LEFT JOIN "users" u ON al."userId" = u.id WHERE al."userId" IS NOT NULL AND u.id IS NULL;
 --
--- CLEANUP SQL (run only if orphan check returns > 0):
---   DELETE FROM "time_entries" WHERE "workOrderId" NOT IN (SELECT id FROM "work_orders");
---   UPDATE "time_entries" SET "userId" = NULL WHERE "userId" IS NOT NULL AND "userId" NOT IN (SELECT id FROM "users");
---   UPDATE "document_embeddings" SET "documentId" = NULL WHERE "documentId" IS NOT NULL AND "documentId" NOT IN (SELECT id FROM "documents");
---   DELETE FROM "document_embeddings" WHERE "companyId" NOT IN (SELECT id FROM "companies");
---   UPDATE "work_order_comments" SET "userId" = NULL WHERE "userId" IS NOT NULL AND "userId" NOT IN (SELECT id FROM "users");
---   UPDATE "work_order_audit" SET "changedById" = NULL WHERE "changedById" IS NOT NULL AND "changedById" NOT IN (SELECT id FROM "users");
---   DELETE FROM "work_order_audit" WHERE "workOrderId" NOT IN (SELECT id FROM "work_orders");
---   UPDATE "work_orders" SET "approvedById" = NULL WHERE "approvedById" IS NOT NULL AND "approvedById" NOT IN (SELECT id FROM "users");
---   UPDATE "work_orders" SET "maintenanceRecordId" = NULL WHERE "maintenanceRecordId" IS NOT NULL AND "maintenanceRecordId" NOT IN (SELECT id FROM "maintenance_records");
---   UPDATE "maintenance_records" SET "performedById" = NULL WHERE "performedById" IS NOT NULL AND "performedById" NOT IN (SELECT id FROM "users");
---   UPDATE "activity_logs" SET "userId" = NULL WHERE "userId" IS NOT NULL AND "userId" NOT IN (SELECT id FROM "users");
+-- CLEANUP SQL listed above has been moved to the executable section below (Step 2.5).
+-- The cleanup runs automatically inside the migration; verify counts above are 0 before
+-- applying on production. If counts > 0, the cleanup will purge/null the orphans safely.
 
 -- ============================================================
 -- STEP 1: Add snapshot columns (nullable — safe on all rows)
@@ -132,6 +123,61 @@ ALTER TABLE "feedback" ALTER COLUMN "userId" DROP NOT NULL;
 ALTER TABLE "time_entries" ALTER COLUMN "userId" DROP NOT NULL;
 
 -- ============================================================
+-- STEP 2.5: Orphan cleanup — runs before constraint adds
+-- If the pre-migration checks above returned 0 this section is a no-op.
+-- Idempotent: safe to run even when no orphans exist.
+-- ============================================================
+
+DELETE FROM "time_entries"
+  WHERE "workOrderId" NOT IN (SELECT id FROM "work_orders");
+
+UPDATE "time_entries"
+  SET "userId" = NULL
+  WHERE "userId" IS NOT NULL
+    AND "userId" NOT IN (SELECT id FROM "users");
+
+UPDATE "document_embeddings"
+  SET "documentId" = NULL
+  WHERE "documentId" IS NOT NULL
+    AND "documentId" NOT IN (SELECT id FROM "documents");
+
+DELETE FROM "document_embeddings"
+  WHERE "companyId" NOT IN (SELECT id FROM "companies");
+
+UPDATE "work_order_comments"
+  SET "userId" = NULL
+  WHERE "userId" IS NOT NULL
+    AND "userId" NOT IN (SELECT id FROM "users");
+
+UPDATE "work_order_audit"
+  SET "changedById" = NULL
+  WHERE "changedById" IS NOT NULL
+    AND "changedById" NOT IN (SELECT id FROM "users");
+
+DELETE FROM "work_order_audit"
+  WHERE "workOrderId" NOT IN (SELECT id FROM "work_orders");
+
+UPDATE "work_orders"
+  SET "approvedById" = NULL
+  WHERE "approvedById" IS NOT NULL
+    AND "approvedById" NOT IN (SELECT id FROM "users");
+
+UPDATE "work_orders"
+  SET "maintenanceRecordId" = NULL
+  WHERE "maintenanceRecordId" IS NOT NULL
+    AND "maintenanceRecordId" NOT IN (SELECT id FROM "maintenance_records");
+
+UPDATE "maintenance_records"
+  SET "performedById" = NULL
+  WHERE "performedById" IS NOT NULL
+    AND "performedById" NOT IN (SELECT id FROM "users");
+
+UPDATE "activity_logs"
+  SET "userId" = NULL
+  WHERE "userId" IS NOT NULL
+    AND "userId" NOT IN (SELECT id FROM "users");
+
+-- ============================================================
 -- STEP 3: Drop old RESTRICT constraints and add new ones
 -- ============================================================
 
@@ -195,42 +241,58 @@ ALTER TABLE "maintenance_types" DROP CONSTRAINT IF EXISTS "maintenance_types_com
 ALTER TABLE "maintenance_types" ADD CONSTRAINT "maintenance_types_companyId_fkey"
   FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
 
--- WorkOrder FKs
+-- WorkOrder FKs (high-volume table — use NOT VALID + VALIDATE two-phase pattern)
+-- Phase 1: add all work_orders FKs as NOT VALID (instant, no scan)
 ALTER TABLE "work_orders" DROP CONSTRAINT IF EXISTS "work_orders_companyId_fkey";
 ALTER TABLE "work_orders" ADD CONSTRAINT "work_orders_companyId_fkey"
-  FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+  FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE NOT VALID;
 
 ALTER TABLE "work_orders" DROP CONSTRAINT IF EXISTS "work_orders_facilityId_fkey";
 ALTER TABLE "work_orders" ADD CONSTRAINT "work_orders_facilityId_fkey"
-  FOREIGN KEY ("facilityId") REFERENCES "facilities"("id") ON DELETE SET NULL;
+  FOREIGN KEY ("facilityId") REFERENCES "facilities"("id") ON DELETE SET NULL NOT VALID;
 
 ALTER TABLE "work_orders" DROP CONSTRAINT IF EXISTS "work_orders_systemId_fkey";
 ALTER TABLE "work_orders" ADD CONSTRAINT "work_orders_systemId_fkey"
-  FOREIGN KEY ("systemId") REFERENCES "systems"("id") ON DELETE SET NULL;
+  FOREIGN KEY ("systemId") REFERENCES "systems"("id") ON DELETE SET NULL NOT VALID;
 
 ALTER TABLE "work_orders" DROP CONSTRAINT IF EXISTS "work_orders_partId_fkey";
 ALTER TABLE "work_orders" ADD CONSTRAINT "work_orders_partId_fkey"
-  FOREIGN KEY ("partId") REFERENCES "parts"("id") ON DELETE SET NULL;
+  FOREIGN KEY ("partId") REFERENCES "parts"("id") ON DELETE SET NULL NOT VALID;
 
 ALTER TABLE "work_orders" DROP CONSTRAINT IF EXISTS "work_orders_assignedToId_fkey";
 ALTER TABLE "work_orders" ADD CONSTRAINT "work_orders_assignedToId_fkey"
-  FOREIGN KEY ("assignedToId") REFERENCES "users"("id") ON DELETE SET NULL;
+  FOREIGN KEY ("assignedToId") REFERENCES "users"("id") ON DELETE SET NULL NOT VALID;
 
 ALTER TABLE "work_orders" DROP CONSTRAINT IF EXISTS "work_orders_createdById_fkey";
 ALTER TABLE "work_orders" ADD CONSTRAINT "work_orders_createdById_fkey"
-  FOREIGN KEY ("createdById") REFERENCES "users"("id") ON DELETE SET NULL;
+  FOREIGN KEY ("createdById") REFERENCES "users"("id") ON DELETE SET NULL NOT VALID;
 
 ALTER TABLE "work_orders" DROP CONSTRAINT IF EXISTS "work_orders_completedById_fkey";
 ALTER TABLE "work_orders" ADD CONSTRAINT "work_orders_completedById_fkey"
-  FOREIGN KEY ("completedById") REFERENCES "users"("id") ON DELETE SET NULL;
+  FOREIGN KEY ("completedById") REFERENCES "users"("id") ON DELETE SET NULL NOT VALID;
 
 ALTER TABLE "work_orders" DROP CONSTRAINT IF EXISTS "work_orders_maintenanceRecordId_fkey";
 ALTER TABLE "work_orders" ADD CONSTRAINT "work_orders_maintenanceRecordId_fkey"
-  FOREIGN KEY ("maintenanceRecordId") REFERENCES "maintenance_records"("id") ON DELETE SET NULL;
+  FOREIGN KEY ("maintenanceRecordId") REFERENCES "maintenance_records"("id") ON DELETE SET NULL NOT VALID;
 
--- Add new WOApprovedBy FK (was plain String, no constraint)
-ALTER TABLE "work_orders" ADD CONSTRAINT "work_orders_approvedById_fkey"
-  FOREIGN KEY ("approvedById") REFERENCES "users"("id") ON DELETE SET NULL;
+-- Add new WOApprovedBy FK (was plain String, no constraint) — idempotent + NOT VALID
+DO $$ BEGIN
+    ALTER TABLE "work_orders" ADD CONSTRAINT "work_orders_approvedById_fkey"
+      FOREIGN KEY ("approvedById") REFERENCES "users"("id") ON DELETE SET NULL NOT VALID;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Phase 2: validate all work_orders FKs (full scan, SHARE lock only — allows concurrent writes)
+ALTER TABLE "work_orders" VALIDATE CONSTRAINT "work_orders_companyId_fkey";
+ALTER TABLE "work_orders" VALIDATE CONSTRAINT "work_orders_facilityId_fkey";
+ALTER TABLE "work_orders" VALIDATE CONSTRAINT "work_orders_systemId_fkey";
+ALTER TABLE "work_orders" VALIDATE CONSTRAINT "work_orders_partId_fkey";
+ALTER TABLE "work_orders" VALIDATE CONSTRAINT "work_orders_assignedToId_fkey";
+ALTER TABLE "work_orders" VALIDATE CONSTRAINT "work_orders_createdById_fkey";
+ALTER TABLE "work_orders" VALIDATE CONSTRAINT "work_orders_completedById_fkey";
+ALTER TABLE "work_orders" VALIDATE CONSTRAINT "work_orders_maintenanceRecordId_fkey";
+ALTER TABLE "work_orders" VALIDATE CONSTRAINT "work_orders_approvedById_fkey";
 
 -- WorkOrderChecklist
 ALTER TABLE "work_order_checklists" DROP CONSTRAINT IF EXISTS "work_order_checklists_companyId_fkey";
@@ -357,64 +419,113 @@ ALTER TABLE "checklist_templates" DROP CONSTRAINT IF EXISTS "checklist_templates
 ALTER TABLE "checklist_templates" ADD CONSTRAINT "checklist_templates_companyId_fkey"
   FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
 
--- ChecklistResponse: add new FK to work_orders
-ALTER TABLE "checklist_responses" ADD CONSTRAINT "checklist_responses_workOrderId_fkey"
-  FOREIGN KEY ("workOrderId") REFERENCES "work_orders"("id") ON DELETE CASCADE;
+-- ChecklistResponse: add new FK to work_orders (idempotent)
+DO $$ BEGIN
+    ALTER TABLE "checklist_responses" ADD CONSTRAINT "checklist_responses_workOrderId_fkey"
+      FOREIGN KEY ("workOrderId") REFERENCES "work_orders"("id") ON DELETE CASCADE;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
 -- SLAConfig
 ALTER TABLE "sla_configs" DROP CONSTRAINT IF EXISTS "sla_configs_companyId_fkey";
 ALTER TABLE "sla_configs" ADD CONSTRAINT "sla_configs_companyId_fkey"
   FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
 
--- WorkOrderSLA: add new FK to work_orders
-ALTER TABLE "work_order_sla" ADD CONSTRAINT "work_order_sla_workOrderId_fkey"
-  FOREIGN KEY ("workOrderId") REFERENCES "work_orders"("id") ON DELETE CASCADE;
+-- WorkOrderSLA: add new FK to work_orders (idempotent)
+DO $$ BEGIN
+    ALTER TABLE "work_order_sla" ADD CONSTRAINT "work_order_sla_workOrderId_fkey"
+      FOREIGN KEY ("workOrderId") REFERENCES "work_orders"("id") ON DELETE CASCADE;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
--- WorkOrderAudit: add new FKs
-ALTER TABLE "work_order_audit" ADD CONSTRAINT "work_order_audit_workOrderId_fkey"
-  FOREIGN KEY ("workOrderId") REFERENCES "work_orders"("id") ON DELETE CASCADE;
+-- WorkOrderAudit: add new FKs (idempotent)
+DO $$ BEGIN
+    ALTER TABLE "work_order_audit" ADD CONSTRAINT "work_order_audit_workOrderId_fkey"
+      FOREIGN KEY ("workOrderId") REFERENCES "work_orders"("id") ON DELETE CASCADE;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
-ALTER TABLE "work_order_audit" ADD CONSTRAINT "work_order_audit_changedById_fkey"
-  FOREIGN KEY ("changedById") REFERENCES "users"("id") ON DELETE SET NULL;
+DO $$ BEGIN
+    ALTER TABLE "work_order_audit" ADD CONSTRAINT "work_order_audit_changedById_fkey"
+      FOREIGN KEY ("changedById") REFERENCES "users"("id") ON DELETE SET NULL;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
-ALTER TABLE "work_order_audit" ADD CONSTRAINT "work_order_audit_companyId_fkey"
-  FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+DO $$ BEGIN
+    ALTER TABLE "work_order_audit" ADD CONSTRAINT "work_order_audit_companyId_fkey"
+      FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
--- DocumentEmbedding: add new FKs
-ALTER TABLE "document_embeddings" ADD CONSTRAINT "document_embeddings_documentId_fkey"
-  FOREIGN KEY ("documentId") REFERENCES "documents"("id") ON DELETE CASCADE;
+-- DocumentEmbedding: add new FKs (idempotent)
+DO $$ BEGIN
+    ALTER TABLE "document_embeddings" ADD CONSTRAINT "document_embeddings_documentId_fkey"
+      FOREIGN KEY ("documentId") REFERENCES "documents"("id") ON DELETE CASCADE;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
-ALTER TABLE "document_embeddings" ADD CONSTRAINT "document_embeddings_companyId_fkey"
-  FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+DO $$ BEGIN
+    ALTER TABLE "document_embeddings" ADD CONSTRAINT "document_embeddings_companyId_fkey"
+      FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
--- RagConversation: add companyId FK
-ALTER TABLE "rag_conversations" ADD CONSTRAINT "rag_conversations_companyId_fkey"
-  FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+-- RagConversation: add companyId FK (idempotent)
+DO $$ BEGIN
+    ALTER TABLE "rag_conversations" ADD CONSTRAINT "rag_conversations_companyId_fkey"
+      FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
 -- Notification
 ALTER TABLE "notifications" DROP CONSTRAINT IF EXISTS "notifications_companyId_fkey";
 ALTER TABLE "notifications" ADD CONSTRAINT "notifications_companyId_fkey"
   FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
 
--- NotificationPreference: add new FKs
-ALTER TABLE "notification_preferences" ADD CONSTRAINT "notification_preferences_userId_fkey"
-  FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE CASCADE;
+-- NotificationPreference: add new FKs (idempotent)
+DO $$ BEGIN
+    ALTER TABLE "notification_preferences" ADD CONSTRAINT "notification_preferences_userId_fkey"
+      FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE CASCADE;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
-ALTER TABLE "notification_preferences" ADD CONSTRAINT "notification_preferences_companyId_fkey"
-  FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+DO $$ BEGIN
+    ALTER TABLE "notification_preferences" ADD CONSTRAINT "notification_preferences_companyId_fkey"
+      FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
--- ExternalIntegration: add companyId FK
-ALTER TABLE "external_integrations" ADD CONSTRAINT "external_integrations_companyId_fkey"
-  FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+-- ExternalIntegration: add companyId FK (idempotent)
+DO $$ BEGIN
+    ALTER TABLE "external_integrations" ADD CONSTRAINT "external_integrations_companyId_fkey"
+      FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
--- ActivityLog
+-- ActivityLog (high-volume table — use NOT VALID + VALIDATE two-phase pattern)
+-- Phase 1: add as NOT VALID (instant, no scan)
 ALTER TABLE "activity_logs" DROP CONSTRAINT IF EXISTS "activity_logs_userId_fkey";
 ALTER TABLE "activity_logs" ADD CONSTRAINT "activity_logs_userId_fkey"
-  FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE SET NULL;
+  FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE SET NULL NOT VALID;
 
 ALTER TABLE "activity_logs" DROP CONSTRAINT IF EXISTS "activity_logs_companyId_fkey";
 ALTER TABLE "activity_logs" ADD CONSTRAINT "activity_logs_companyId_fkey"
-  FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+  FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE NOT VALID;
+
+-- Phase 2: validate activity_logs FKs (full scan, SHARE lock only — allows concurrent writes)
+ALTER TABLE "activity_logs" VALIDATE CONSTRAINT "activity_logs_userId_fkey";
+ALTER TABLE "activity_logs" VALIDATE CONSTRAINT "activity_logs_companyId_fkey";
 
 -- Report
 ALTER TABLE "reports" DROP CONSTRAINT IF EXISTS "reports_companyId_fkey";
@@ -440,16 +551,32 @@ ALTER TABLE "feedback" DROP CONSTRAINT IF EXISTS "feedback_userId_fkey";
 ALTER TABLE "feedback" ADD CONSTRAINT "feedback_userId_fkey"
   FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE SET NULL;
 
--- TimeEntry: add new FKs
-ALTER TABLE "time_entries" ADD CONSTRAINT "time_entries_companyId_fkey"
-  FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+-- TimeEntry: add new FKs (idempotent)
+DO $$ BEGIN
+    ALTER TABLE "time_entries" ADD CONSTRAINT "time_entries_companyId_fkey"
+      FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
-ALTER TABLE "time_entries" ADD CONSTRAINT "time_entries_workOrderId_fkey"
-  FOREIGN KEY ("workOrderId") REFERENCES "work_orders"("id") ON DELETE CASCADE;
+DO $$ BEGIN
+    ALTER TABLE "time_entries" ADD CONSTRAINT "time_entries_workOrderId_fkey"
+      FOREIGN KEY ("workOrderId") REFERENCES "work_orders"("id") ON DELETE CASCADE;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
-ALTER TABLE "time_entries" ADD CONSTRAINT "time_entries_userId_fkey"
-  FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE SET NULL;
+DO $$ BEGIN
+    ALTER TABLE "time_entries" ADD CONSTRAINT "time_entries_userId_fkey"
+      FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE SET NULL;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
--- PurchaseOrder: add companyId FK
-ALTER TABLE "purchase_orders" ADD CONSTRAINT "purchase_orders_companyId_fkey"
-  FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+-- PurchaseOrder: add companyId FK (idempotent)
+DO $$ BEGIN
+    ALTER TABLE "purchase_orders" ADD CONSTRAINT "purchase_orders_companyId_fkey"
+      FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE CASCADE;
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
