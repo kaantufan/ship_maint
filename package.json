@@ -22,7 +22,8 @@
     "docker:down": "docker compose down",
     "check:sector": "node scripts/i18n-leak-check.cjs",
     "check:i18n-leak": "node scripts/i18n-leak-check.cjs",
-    "check:raw-sql": "node backend/scripts/check-raw-sql-scope.cjs"
+    "check:raw-sql": "node backend/scripts/check-raw-sql-scope.cjs",
+    "check:upsert": "node backend/scripts/check-upsert-scope.cjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",
