@@ -414,6 +414,7 @@ router.get('/ai-usage', async (req: Request, res: Response) => {
         const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
         const [byModel, byChatbot, dailyTrend, totals] = await Promise.all([
+            // @neryth/raw-sql-scope -- platform-admin scope: cross-tenant aggregate by design (authenticateAdmin required at caller)
             prisma.$queryRawUnsafe<Array<{ model: string; provider: string; calls: number; total_tokens: number; cost_usd: number }>>(`
                 SELECT model, provider,
                        COUNT(*)::int AS calls,
@@ -425,6 +426,7 @@ router.get('/ai-usage', async (req: Request, res: Response) => {
                 ORDER BY cost_usd DESC
                 LIMIT 20
             `, since),
+            // @neryth/raw-sql-scope -- platform-admin scope: cross-tenant aggregate by design
             prisma.$queryRawUnsafe<Array<{ chatbot_type: string | null; calls: number; cost_usd: number }>>(`
                 SELECT "chatbotType" AS chatbot_type,
                        COUNT(*)::int AS calls,
@@ -434,6 +436,7 @@ router.get('/ai-usage', async (req: Request, res: Response) => {
                 GROUP BY "chatbotType"
                 ORDER BY calls DESC
             `, since),
+            // @neryth/raw-sql-scope -- platform-admin scope: cross-tenant aggregate by design
             prisma.$queryRawUnsafe<Array<{ day: Date; tokens: number; cost: number }>>(`
                 SELECT DATE_TRUNC('day', "createdAt") AS day,
                        COALESCE(SUM("totalTokens"), 0)::int AS tokens,
@@ -443,6 +446,7 @@ router.get('/ai-usage', async (req: Request, res: Response) => {
                 GROUP BY day
                 ORDER BY day ASC
             `, since),
+            // @neryth/raw-sql-scope -- platform-admin scope: cross-tenant aggregate by design
             prisma.$queryRawUnsafe<Array<{ calls: number; tokens: number; cost: number; success_rate: number; avg_ms: number | null }>>(`
                 SELECT COUNT(*)::int AS calls,
                        COALESCE(SUM("totalTokens"), 0)::int AS tokens,
@@ -501,6 +505,7 @@ router.get('/system-health', async (req: Request, res: Response) => {
     try {
         // DB roundtrip latency
         const tStart = Date.now();
+        // @neryth/raw-sql-scope -- platform-admin scope: health probe, no tenant data
         await prisma.$queryRawUnsafe<Array<{ ok: number }>>(`SELECT 1 AS ok`);
         const dbLatencyMs = Date.now() - tStart;
 
@@ -509,6 +514,7 @@ router.get('/system-health', async (req: Request, res: Response) => {
         const uptimeSec = process.uptime();
 
         // Row counts (sampling — fast on small tables, fine for god dash)
+        // @neryth/raw-sql-scope -- platform-admin scope: cross-tenant aggregate by design
         const [counts] = await prisma.$queryRawUnsafe<Array<{ companies: number; users: number; work_orders: number; embeddings: number; ai_logs_24h: number }>>(`
             SELECT
                 (SELECT COUNT(*)::int FROM companies) AS companies,
@@ -519,6 +525,7 @@ router.get('/system-health', async (req: Request, res: Response) => {
         `);
 
         // Recent failed login attempts (security health)
+        // @neryth/raw-sql-scope -- platform-admin scope: cross-tenant security aggregate by design
         const [security] = await prisma.$queryRawUnsafe<Array<{ failed_24h: number; locked_now: number }>>(`
             SELECT
                 (SELECT COUNT(*)::int FROM login_attempts WHERE success = false AND "createdAt" >= NOW() - INTERVAL '24 hours') AS failed_24h,

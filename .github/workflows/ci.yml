@@ -195,6 +195,9 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Raw-SQL tenant scope lint
+        run: npm run check:raw-sql
+
       - name: Backend npm audit (high+)
         working-directory: backend
         run: npm audit --audit-level=high --production

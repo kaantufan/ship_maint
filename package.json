@@ -21,7 +21,8 @@
     "docker:prod": "docker compose -f docker-compose.prod.yml up -d --build",
     "docker:down": "docker compose down",
     "check:sector": "node scripts/i18n-leak-check.cjs",
-    "check:i18n-leak": "node scripts/i18n-leak-check.cjs"
+    "check:i18n-leak": "node scripts/i18n-leak-check.cjs",
+    "check:raw-sql": "node backend/scripts/check-raw-sql-scope.cjs"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"
