@@ -49,7 +49,7 @@ vi.mock('bcryptjs', () => ({
 }));
 
 // ─── Import modules under test ──────────────────────────────────
-import { resolveTenant } from './tenant';
+import { resolveTenant } from './tenantResolver';
 import { authenticateApiKey, authenticateAny, requireApiPermission, API_PERMISSIONS } from './apiKeyAuth';
 import { logActivity, getClientIp, auditMiddleware } from './audit';
 

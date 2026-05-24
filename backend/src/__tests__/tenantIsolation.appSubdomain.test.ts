@@ -108,7 +108,7 @@ vi.mock('../config/logger', () => ({
 
 // ─── Now import the modules under test ──
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { resolveTenant } from '../middleware/tenant';
+import { resolveTenant } from '../middleware/tenantResolver';
 import { authenticate } from '../middleware/auth';
 
 const COMPANY_A = '11111111-1111-1111-1111-111111111111';
