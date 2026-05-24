@@ -152,17 +152,17 @@ export default function Facilities() {
     };
 
     const SECTOR_LABELS: Record<string, string> = {
-        DEFAULT: i18t('sectors.default', 'General'),
-        MARITIME: i18t('sectors.maritime', 'Maritime'),
-        AVIATION: i18t('sectors.aviation', 'Aviation'),
-        MANUFACTURING: i18t('sectors.manufacturing', 'Manufacturing'),
-        FACILITY_MANAGEMENT: i18t('sectors.facilityManagement', 'Facility Mgmt'),
-        TRANSPORTATION: i18t('sectors.transportation', 'Transport'),
-        ENERGY: i18t('sectors.energy', 'Energy'),
-        TELECOMMUNICATIONS: i18t('sectors.telecommunications', 'Telecom'),
-        AGRICULTURE: i18t('sectors.agriculture', 'Agriculture'),
-        CONSTRUCTION: i18t('sectors.construction', 'Construction'),
-        WATER_WASTEWATER: i18t('sectors.waterWastewater', 'Water/Waste'),
+        DEFAULT: i18t('sectors.default'),
+        MARITIME: i18t('sectors.maritime'),
+        AVIATION: i18t('sectors.aviation'),
+        MANUFACTURING: i18t('sectors.manufacturing'),
+        FACILITY_MANAGEMENT: i18t('sectors.facilityManagement'),
+        TRANSPORTATION: i18t('sectors.transportation'),
+        ENERGY: i18t('sectors.energy'),
+        TELECOMMUNICATIONS: i18t('sectors.telecommunications'),
+        AGRICULTURE: i18t('sectors.agriculture'),
+        CONSTRUCTION: i18t('sectors.construction'),
+        WATER_WASTEWATER: i18t('sectors.waterWastewater'),
     };
 
     const getCategoryName = (facility: any) => {
