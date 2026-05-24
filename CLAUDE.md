@@ -290,8 +290,7 @@ npm run build                            # Full build
 - **Conductor Plan**: `CONDUCTOR_PLAN.md` — Layer 3 orchestrator design
 - **V6 Plan (still current spec)**: `MULTI_SECTOR_PLAN_V6.html` — Facility-level transformation plan
 - **Subagents**: `.claude/agents/*.md` (15 total — 8 Layer 0-2 + 7 Layer 3)
-- **Skills (legacy)**: `.claude/skills/` — being deprecated; subagents are the source of truth for V7.1+
-- **Commands**: `.claude/commands/` — Mix of v6-* (legacy, still functional) and conductor-* (active)
+- **Commands**: `.claude/commands/` — v6-* (legacy-but-functional), v7-*/v7.2-* (active), conductor-* (active); V5-era commands archived to `.claude/commands/_archive/`
 - **MCP config**: `.mcp.json` — postgres + github + filesystem + chrome-devtools
 - **Env template**: `.env.claude.example` (copy to `.env.claude`, never commit)
 
