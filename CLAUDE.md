@@ -1,9 +1,9 @@
-# Neryth — Claude Code Project Configuration (V7.1)
+# Neryth — Claude Code Project Configuration (V7.2)
 
 ## Project Overview
 Neryth is a **multi-tenant, multi-sector CMMS SaaS platform** supporting 11 industry sectors with **facility-level sector assignment**. Each facility within a company can belong to a different sector. Software-only — no hardware/sensor dependencies. All physical measurements (running hours, mileage, temperature) are entered manually by technicians. AI-powered chatbots and predictive maintenance features provide intelligent assistance.
 
-**Tech Stack (V7.1):**
+**Tech Stack (V7.2):**
 - Backend: Node 20 / Express 4 / Prisma 5 / PostgreSQL 16 (+ pgvector) / Redis 7 / BullMQ 5
 - Frontend: React 18 / Vite 5 / TypeScript / Zustand / TanStack Query / Tailwind CSS
 - Auth: JWT + refresh tokens, bcrypt, RBAC middleware, TOTP 2FA (V7.1)
@@ -15,17 +15,18 @@ Neryth is a **multi-tenant, multi-sector CMMS SaaS platform** supporting 11 indu
 
 ---
 
-## V7.1 Key Architecture
+## V7.2 Key Architecture
 
 **V5 Model:** Company → single sector → features for entire company
 **V6 Model:** Company → multiple Facilities → each Facility has its own sector → features per facility
 **V7.1 Model:** V6 + **Conductor** continuous-improvement orchestrator (Layer 3) + multi-provider AI (OpenAI default) + Playwright e2e + k6 load + Zapier integration + hardened security (TOTP 2FA, P0/P1/P2 fixes).
+**V7.2 Model:** V7.1's foundation + hardened tenant isolation (upsert handler, TOCTOU close, Redis pub/sub cache), relational integrity migration (15 snapshot columns + 16 net-new FKs), and frontend test coverage (21 test files, 317 tests).
 
 A single company can have a maritime facility, a manufacturing plant, and an energy facility — each with sector-appropriate features, terminology, and modules. The Conductor wakes every 2 hours to audit the system across 6 tracks and produces decision-pending memos for Kaan to review.
 
 ---
 
-## Agent Hierarchy (V7.1)
+## Agent Hierarchy (V7.2)
 
 Multi-layer agent system with strict separation of concerns. **No agent crosses its authority boundary.**
 
@@ -69,7 +70,7 @@ LAYER 2 — IMPLEMENTATION & QUALITY
 │  └───────────────────┘                           │
 └──────────────────────────────────────────────────┘
 
-LAYER 3 — CONTINUOUS IMPROVEMENT (NEW IN V7.1)
+LAYER 3 — CONTINUOUS IMPROVEMENT (NEW IN V7.1, SCAFFOLDED IN V7.2)
 ┌──────────────────────────────────────────────────┐
 │  [C0] conductor — Master orchestrator             │
 │  Cadence: every 2 hours (scheduled)               │
@@ -86,7 +87,7 @@ LAYER 3 — CONTINUOUS IMPROVEMENT (NEW IN V7.1)
 └──────────────────────────────────────────────────┘
 ```
 
-### Agent Registry (V7.1)
+### Agent Registry (V7.2)
 
 | ID | Agent | Layer | Role | Definition | Access |
 |----|-------|-------|------|------------|--------|
@@ -286,9 +287,10 @@ npm run build                            # Full build
 > Hook enforcement: `.claude/hooks/pre-tool-use.sh` actively blocks Edit/Write on the files above. To override, escalate to PM (`neryth-pm`) with explicit justification.
 
 ## Key Documents
+- **V7.2 Release Notes**: `V7.2_RELEASE_NOTES.md` — All audit findings closed, contract changes, migration notes
 - **V7.1 Migration Plan**: `CLAUDE_CODE_MIGRATION.md` — Skills → subagent transition, MCP, hooks
 - **Conductor Plan**: `CONDUCTOR_PLAN.md` — Layer 3 orchestrator design
-- **V6 Plan (still current spec)**: `MULTI_SECTOR_PLAN_V6.html` — Facility-level transformation plan
+- **V6 Plan (still current spec)**: `docs/plans/MULTI_SECTOR_PLAN_V6.html` — Facility-level transformation plan
 - **Subagents**: `.claude/agents/*.md` (15 total — 8 Layer 0-2 + 7 Layer 3)
 - **Commands**: `.claude/commands/` — v6-* (legacy-but-functional), v7-*/v7.2-* (active), conductor-* (active); V5-era commands archived to `.claude/commands/_archive/`
 - **MCP config**: `.mcp.json` — postgres + github + filesystem + chrome-devtools
@@ -299,7 +301,7 @@ npm run build                            # Full build
 - **NEVER start a phase before the previous phase's gate passes.**
 - If `fixer-control` returns BLOCKING findings, fix before proceeding.
 - **PM (A0) decides WHAT and WHEN. Analyst (A1) decides HOW. Implementers (A2/A3/A6/A7) DO. Gates (A4/A5) VERIFY. Conductor (C0) monitors and proposes.**
-- AI features are **ACTIVE** in V7.1 — using **OpenAI** (gpt-4o-mini + text-embedding-3-small 1536-dim).
+- AI features are **ACTIVE** in V7.2 — using **OpenAI** (gpt-4o-mini + text-embedding-3-small 1536-dim).
 - Every implementation must be verified via Playwright e2e (`tests/e2e/`) and k6 load (`stress-test/`).
 - 0 errors tolerance — no phase passes with any build/test/lint errors.
 
