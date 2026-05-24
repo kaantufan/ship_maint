@@ -9,7 +9,7 @@
 If the standard subagents could modify code here, they could:
 - accidentally widen tenant-visibility into a tenant-scoped feature
 - introduce data flows from god-dashboard into user-facing modules (tenant boundary breach)
-- ship the wrong RBAC contract (god-dashboard requires SUPER_ADMIN only, but user dashboards require role-hierarchy)
+- ship the wrong RBAC contract (god-dashboard gates on PLATFORM_ADMIN, but user dashboards require role-hierarchy)
 
 **The cleanest rule is: god-dashboard has its own owner.** Changes here are made by Kaan directly, or by a dedicated `god-admin-fixer` subagent in the future (not yet created — V7.1 keeps it manual).
 
@@ -17,7 +17,7 @@ If the standard subagents could modify code here, they could:
 
 - Kaan edits files directly
 - `neryth-analyst` may READ this tree for cross-references when producing specs (read-only)
-- `fixer-control` and `neryth-tester` may READ this tree to verify that `/admin/god` is unreachable for non-SUPER_ADMIN users
+- `fixer-control` and `neryth-tester` may READ this tree to verify that `/admin/god` is unreachable for non-PLATFORM_ADMIN users
 
 ## What CANNOT happen here
 
@@ -28,9 +28,19 @@ If the standard subagents could modify code here, they could:
 
 ## Ship-blocker rules
 
-1. **GET /admin/god/** must return 403/404 for any role that is not `SUPER_ADMIN`. `neryth-tester` verifies this on every release.
+1. **GET /admin/god/** must return 403/404 for any role that is not `PLATFORM_ADMIN`. `neryth-tester` verifies this on every release.
 2. The god-dashboard route prefix is unique (`/admin/god/`); never overlap with tenant-scoped `/api/v1/...`.
 3. RBAC middleware on god-dashboard uses `requireSuperAdmin()`, not the standard `requireRole()`.
+
+## Role Clarification (AdminRole enum)
+
+The `AdminRole` enum has three levels: `SUPER_ADMIN > PLATFORM_ADMIN > PLATFORM_SUPPORT`.
+
+- **`PLATFORM_ADMIN`** — the canonical gate for the god-dashboard itself (`backend/src/routes/godDashboard.ts` line 24). Platform owners who operate the system use this role.
+- **`SUPER_ADMIN`** — reserved for managing other admin users (creating/demoting PLATFORM_ADMIN accounts). It is a higher authority role, not the god-dashboard gate.
+- **`PLATFORM_SUPPORT`** — read-only support access; cannot access god-dashboard.
+
+If Kaan decides `SUPER_ADMIN` should ALSO access god-dashboard (super-role bypass), tighten the route to accept both `PLATFORM_ADMIN` and `SUPER_ADMIN` — but do NOT change without explicit decision, since the current code is intentional.
 
 ## If a finding crosses the boundary
 
@@ -43,7 +53,7 @@ If `neryth-cybersec` or `fixer-control` finds an issue inside god-dashboard whil
 
 - Frontend: React 18 / Vite 5 / TS (same stack as user-facing, but separate build)
 - Backend mounting: `backend/src/routes/admin/god/*.ts` (when this subapp is mounted there)
-- Auth: SUPER_ADMIN only, dedicated JWT scope `god:read` or `god:write`
+- Auth: PLATFORM_ADMIN role, dedicated JWT scope `god:read` or `god:write`
 - Audit: every god-action is logged in a separate `god_audit_log` table (tenant-isolated by NOT having tenantId)
 
 ## Related Files
