@@ -322,7 +322,13 @@ export default function Inventory() {
                                             <td className="px-4 py-3 text-center text-sm text-n-muted"><div className="flex items-center justify-center gap-2"><span>{item.minimumStock}</span><StockLevelBar current={item.currentStock} min={item.minimumStock} /></div></td>
                                             <td className="px-4 py-3 text-sm text-n-muted">{t(`units.${item.unit}`, item.unit) as string}</td>
                                             <td className="px-4 py-3 text-sm text-n-muted">{item.location || '-'}</td>
-                                            <td className="px-4 py-3 text-sm text-n-muted">{item.supplier?.name || '-'}</td>
+                                            <td className="px-4 py-3 text-sm text-n-muted">
+                                                {item.supplierId && item.supplier?.name
+                                                    ? item.supplier.name
+                                                    : item.supplierNameSnapshot
+                                                    ? <span className="text-n-muted italic">{t('inventory.supplierPreviouslyFrom', { name: item.supplierNameSnapshot })}</span>
+                                                    : '-'}
+                                            </td>
                                             <td className="px-4 py-3">
                                                 <div className="flex justify-end gap-1">
                                                     <button
