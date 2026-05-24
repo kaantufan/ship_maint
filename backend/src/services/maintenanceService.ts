@@ -82,6 +82,10 @@ export async function createMaintenanceRecord(
         }
     }
 
+    const performer = await db.user.findFirst({ where: { id: user.id }, select: { name: true } });
+    // V7.2 snapshot columns — Prisma client regenerated after migration is applied.
+    const v72Snapshots: any = { performedByNameSnapshot: performer?.name ?? null };
+
     const record = await db.maintenanceRecord.create({
         data: {
             partId: input.partId,
@@ -93,7 +97,8 @@ export async function createMaintenanceRecord(
             runningHoursReading: input.runningHoursReading ?? null,
             performedById: user.id,
             status: MaintenanceStatus.PENDING,
-            companyId: user.companyId
+            companyId: user.companyId,
+            ...v72Snapshots
         },
         include: RECORD_INCLUDE
     });
@@ -191,12 +196,15 @@ export async function reviewMaintenanceRecord(
     // Atomic transaction: update record + update part dates
     const result = await db.$transaction(async (tx: any) => {
         // Update maintenance record
+        const approver = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
+
         const record = await tx.maintenanceRecord.update({
             where: { id },
             data: {
                 status: input.status as MaintenanceStatus,
                 reviewComment: input.reviewComment,
                 approvedById: user.id,
+                approvedByNameSnapshot: approver?.name ?? null,
                 approvedAt: new Date()
             },
             include: RECORD_INCLUDE
