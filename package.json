@@ -1,6 +1,6 @@
 {
   "name": "neryth",
-  "version": "1.0.0",
+  "version": "1.0.0-v7.2-alpha",
   "description": "Neryth \u2014 Multi-tenant Maintenance & Inventory Management Platform",
   "private": true,
   "scripts": {

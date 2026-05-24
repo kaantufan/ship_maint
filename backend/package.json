@@ -1,6 +1,6 @@
 {
     "name": "@neryth/backend",
-    "version": "1.0.0",
+    "version": "1.0.0-v7.2-alpha",
     "description": "Neryth — Backend API",
     "main": "dist/index.js",
     "scripts": {
