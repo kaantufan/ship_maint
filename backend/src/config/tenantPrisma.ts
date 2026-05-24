@@ -231,6 +231,41 @@ export function getTenantPrisma(companyId: string) {
                     }
                     return query(args);
                 },
+                async upsert({ model, args, query }) {
+                    const modelName = model.charAt(0).toLowerCase() + model.slice(1);
+                    if (TENANT_SCOPED_MODELS.has(modelName)) {
+                        // Inject companyId into create block — the record must belong to this tenant
+                        (args.create as any).companyId = companyId;
+
+                        // Inject companyId into where block.
+                        // Handle BOTH flat {id: ...} and compound unique inputs
+                        // like {name_companyId: { name: 'x', companyId: '...' }}.
+                        if (args.where && typeof args.where === 'object') {
+                            for (const k of Object.keys(args.where as object)) {
+                                const v = (args.where as any)[k];
+                                if (v && typeof v === 'object' && 'companyId' in v) {
+                                    // Compound unique key: inner companyId must match caller's tenant
+                                    if (v.companyId !== companyId) {
+                                        throw new Error(
+                                            `Cross-tenant upsert blocked: where.${k}.companyId mismatch`
+                                        );
+                                    }
+                                }
+                            }
+                            // Set top-level companyId on where (for simple unique lookups like {id})
+                            // only if not already present (compound keys already have it inside)
+                            if (!('companyId' in (args.where as object))) {
+                                (args.where as any).companyId = companyId;
+                            }
+                        }
+
+                        // Strip companyId from update block — callers must not change owning tenant
+                        if (args.update && typeof args.update === 'object') {
+                            delete (args.update as any).companyId;
+                        }
+                    }
+                    return query(args);
+                },
             },
         },
     });
