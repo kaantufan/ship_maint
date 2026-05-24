@@ -35,7 +35,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
         }
         if (e.key === 'Tab' && modalRef.current) {
             const focusable = modalRef.current.querySelectorAll<HTMLElement>(
-                'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+                'input, select, textarea, [href], button, [tabindex]:not([tabindex="-1"])'
             );
             if (focusable.length === 0) return;
             const first = focusable[0];
@@ -48,25 +48,39 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
         }
     }, [onClose]);
 
+    // Effect A — runs only when isOpen changes.
+    // Captures the trigger element, locks body scroll, auto-focuses the first
+    // interactive element (inputs before buttons so form inputs win), and
+    // restores focus when the modal closes.
+    // NOT in the same effect as the keydown listener so that changes to
+    // handleKeyDown identity (caused by inline onClose props in callers) do not
+    // re-run the focus logic on every render.
     useEffect(() => {
         if (isOpen) {
             triggerRef.current = document.activeElement as HTMLElement;
-            document.addEventListener('keydown', handleKeyDown);
             document.body.style.overflow = 'hidden';
-            // Auto-focus first focusable element
+            // Auto-focus first focusable element — inputs prioritised over buttons
             requestAnimationFrame(() => {
                 const firstFocusable = modalRef.current?.querySelector<HTMLElement>(
-                    'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+                    'input, select, textarea, [href], button, [tabindex]:not([tabindex="-1"])'
                 );
                 firstFocusable?.focus();
             });
-        }
-        return () => {
-            document.removeEventListener('keydown', handleKeyDown);
+        } else {
             document.body.style.overflow = 'unset';
             if (triggerRef.current && typeof triggerRef.current.focus === 'function') {
                 triggerRef.current.focus();
             }
+        }
+    }, [isOpen]);
+
+    // Effect B — attaches / detaches the keydown listener.
+    // Depends on handleKeyDown so Esc and Tab trap always use the latest onClose ref.
+    useEffect(() => {
+        if (!isOpen) return;
+        document.addEventListener('keydown', handleKeyDown);
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown);
         };
     }, [isOpen, handleKeyDown]);
 
