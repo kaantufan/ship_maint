@@ -447,10 +447,17 @@ export async function assignWorkOrder(
         throw new OptimisticLockError();
     }
 
+    let assignedToNameSnapshot: string | null = null;
+    if (assignedToId) {
+        const assignee = await db.user.findFirst({ where: { id: assignedToId }, select: { name: true } });
+        assignedToNameSnapshot = assignee?.name ?? null;
+    }
+
     const updated = await db.workOrder.update({
         where: { id },
         data: {
             assignedToId: assignedToId || null,
+            assignedToNameSnapshot,
             status: assignedToId && existing.status === 'DRAFT' ? 'OPEN' : existing.status,
             version: { increment: 1 }
         } as any,
