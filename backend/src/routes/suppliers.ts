@@ -36,12 +36,12 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             }
         });
         if (!supplier) {
-            res.status(404).json({ success: false, error: 'Supplier not found' });
+            res.status(404).json({ error: { code: 'SUPPLIER_NOT_FOUND', message: 'Supplier not found' } });
             return;
         }
         res.json({ success: true, data: supplier });
     } catch (error) {
-        res.status(500).json({ success: false, error: 'Failed to fetch supplier' });
+        res.status(500).json({ error: { code: 'SUPPLIER_FETCH_FAILED', message: 'Failed to fetch supplier' } });
     }
 });
 
@@ -86,7 +86,7 @@ router.put('/:id', authenticate, requireRole('ADMIN'), validateSupplierUpdate,
                 where: { id: req.params.id, deletedAt: null }
             });
             if (!existing) {
-                res.status(404).json({ success: false, error: 'Supplier not found' });
+                res.status(404).json({ error: { code: 'SUPPLIER_NOT_FOUND', message: 'Supplier not found' } });
                 return;
             }
             const { name, contactInfo: rawCI, email: rawEmail, phone: rawPhone, address: rawAddr } = req.body;
@@ -106,20 +106,17 @@ router.put('/:id', authenticate, requireRole('ADMIN'), validateSupplierUpdate,
 );
 
 // Delete supplier (admin only)
+// Linked inventory items will have their supplierId set to NULL by the DB (onDelete: SetNull).
+// The supplierNameSnapshot field preserves the name for historical display.
 router.delete('/:id', authenticate, requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
             const existing = await db.supplier.findFirst({
-                where: { id: req.params.id, deletedAt: null },
-                include: { _count: { select: { inventoryItems: true } } }
+                where: { id: req.params.id, deletedAt: null }
             });
             if (!existing) {
-                res.status(404).json({ success: false, error: 'Supplier not found' });
-                return;
-            }
-            if (existing._count.inventoryItems > 0) {
-                res.status(400).json({ success: false, error: 'Cannot delete: supplier has inventory items linked' });
+                res.status(404).json({ error: { code: 'SUPPLIER_NOT_FOUND', message: 'Supplier not found' } });
                 return;
             }
             await db.supplier.update({
@@ -128,7 +125,7 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
             });
             res.json({ success: true, message: 'Supplier deleted' });
         } catch (error) {
-            res.status(500).json({ success: false, error: 'Failed to delete supplier' });
+            res.status(500).json({ error: { code: 'SUPPLIER_DELETE_FAILED', message: 'Failed to delete supplier' } });
         }
     }
 );

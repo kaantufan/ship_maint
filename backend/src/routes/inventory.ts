@@ -115,9 +115,24 @@ router.put('/:id', authenticate, requireRole('ADMIN'), validateInventoryItemUpda
             }
 
             const { name, partNumber, description, unit, minimumStock, location, supplierId } = req.body;
+
+            // Update supplierNameSnapshot when supplierId changes
+            let supplierNameSnapshot: string | null | undefined = undefined;
+            if (supplierId !== undefined) {
+                if (supplierId) {
+                    const s = await db.supplier.findFirst({ where: { id: supplierId }, select: { name: true } });
+                    supplierNameSnapshot = s?.name ?? null;
+                } else {
+                    supplierNameSnapshot = null;
+                }
+            }
+
             const item = await db.inventoryItem.update({
                 where: { id: req.params.id },
-                data: { name, partNumber, description, unit, minimumStock, location, supplierId },
+                data: {
+                    name, partNumber, description, unit, minimumStock, location, supplierId,
+                    ...(supplierNameSnapshot !== undefined ? { supplierNameSnapshot } : {})
+                },
                 include: {
                     supplier: { select: { id: true, name: true } }
                 }

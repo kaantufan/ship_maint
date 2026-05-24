@@ -44,6 +44,13 @@ export async function createInventoryItem(
 
     // Transaction: create item + initial movement if stock > 0
     const result = await db.$transaction(async (tx: any) => {
+        // Snapshot supplier name if supplierId provided
+        const supplierName = input.supplierId
+            ? (await tx.supplier.findFirst({ where: { id: input.supplierId }, select: { name: true } }))?.name ?? null
+            : null;
+
+        const performer = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
+
         const item = await tx.inventoryItem.create({
             data: {
                 name: input.name,
@@ -54,6 +61,7 @@ export async function createInventoryItem(
                 minimumStock: input.minimumStock || 0,
                 location: input.location,
                 supplierId: input.supplierId,
+                supplierNameSnapshot: supplierName,
                 companyId: user.companyId
             },
             include: ITEM_INCLUDE
@@ -69,6 +77,7 @@ export async function createInventoryItem(
                     reason: 'Initial stock',
                     inventoryItemId: item.id,
                     performedById: user.id,
+                    performedByNameSnapshot: performer?.name ?? null,
                     companyId: user.companyId
                 }
             });
@@ -136,6 +145,8 @@ export async function recordStockMovement(
                 break;
         }
 
+        const performer = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
+
         // Create movement
         const movement = await tx.stockMovement.create({
             data: {
@@ -146,6 +157,7 @@ export async function recordStockMovement(
                 reason: input.reason,
                 inventoryItemId: item.id,
                 performedById: user.id,
+                performedByNameSnapshot: performer?.name ?? null,
                 maintenanceRecordId: input.maintenanceRecordId,
                 workOrderId: input.workOrderId,
                 companyId: user.companyId
