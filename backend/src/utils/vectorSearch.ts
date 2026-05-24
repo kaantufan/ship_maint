@@ -256,20 +256,39 @@ export async function hybridSearch(
 /**
  * Get the nearest neighbors for a specific document chunk
  * Useful for finding related content within the same knowledge base
+ *
+ * @param prisma - Prisma client
+ * @param documentEmbeddingId - ID of the reference document embedding chunk
+ * @param callerCompanyId - The authenticated caller's tenant ID. The reference
+ *   document MUST belong to this tenant. If it doesn't (or doesn't exist),
+ *   a generic "not found" error is thrown — we intentionally do NOT disclose
+ *   whether the record exists in a different tenant (CO-1 fix, R5).
+ * @param limit - Maximum number of neighbors to return
  */
 export async function getNearestNeighbors(
   prisma: PrismaClient,
   documentEmbeddingId: string,
+  callerCompanyId: string,
   limit: number = 5
 ): Promise<VectorSearchResult[]> {
-  // First get the embedding for the reference document
+  if (!callerCompanyId) {
+    throw new Error('callerCompanyId is required for tenant isolation');
+  }
+
+  // CO-1 fix: include "companyId" = $2 in the initial lookup so a caller cannot
+  // pass a cross-tenant documentEmbeddingId to obtain that document's embedding
+  // vector (which would then leak the source companyId + the raw vector data).
+  // If the id exists in another tenant the query returns 0 rows — same error as
+  // "not found" — preventing oracle-style cross-tenant enumeration.
   const reference = await prisma.$queryRawUnsafe<
     Array<{ embedding: string; companyId: string; facilityId: string | null }>
   >(
-    `SELECT embedding::text, "companyId", "facilityId" 
-     FROM "document_embeddings" 
-     WHERE id = $1`,
-    documentEmbeddingId
+    `SELECT embedding::text, "companyId", "facilityId"
+     FROM "document_embeddings"
+     WHERE id = $1
+       AND "companyId" = $2`,
+    documentEmbeddingId,
+    callerCompanyId
   );
 
   if (reference.length === 0) {
