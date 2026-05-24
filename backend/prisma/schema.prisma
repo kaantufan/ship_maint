@@ -22,9 +22,9 @@ datasource db {
 
 // Platform Admin rolü — AdminUser tablosu için
 enum AdminRole {
-  SUPER_ADMIN       // En üst seviye god — diğer god kullanıcıları yönetir
-  PLATFORM_ADMIN    // Platform sahibi — tüm tenant'ları yönetir
-  PLATFORM_SUPPORT  // Destek personeli — sınırlı yetki (gelecek için)
+  SUPER_ADMIN // En üst seviye god — diğer god kullanıcıları yönetir
+  PLATFORM_ADMIN // Platform sahibi — tüm tenant'ları yönetir
+  PLATFORM_SUPPORT // Destek personeli — sınırlı yetki (gelecek için)
 }
 
 // Platform admin kullanıcıları — Company'den bağımsız
@@ -43,7 +43,7 @@ model AdminUser {
   updatedAt    DateTime  @updatedAt
 
   auditLogs    AdminAuditLog[]
-  godAuditLogs GodAuditLog[] @relation("GodAuditLogs")
+  godAuditLogs GodAuditLog[]   @relation("GodAuditLogs")
 
   @@map("admin_users")
 }
@@ -53,18 +53,18 @@ model AdminUser {
 // ============================================
 
 model RefreshToken {
-  id          String    @id @default(uuid())
-  token       String    @unique
-  userId      String
-  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  companyId   String
-  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  expiresAt   DateTime
-  createdAt   DateTime  @default(now())
-  revokedAt   DateTime?
-  replacedBy  String?
-  userAgent   String?
-  ipAddress   String?
+  id         String    @id @default(uuid())
+  token      String    @unique
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  companyId  String
+  company    Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+  revokedAt  DateTime?
+  replacedBy String?
+  userAgent  String?
+  ipAddress  String?
 
   deviceSession DeviceSession?
 
@@ -94,7 +94,7 @@ model LoginAttempt {
 // Platform seviyesi audit log
 model AdminAuditLog {
   id              String   @id @default(uuid())
-  action          String   // TENANT_CREATE, TENANT_SUSPEND, DOMAIN_VERIFY, IMPERSONATE, etc.
+  action          String // TENANT_CREATE, TENANT_SUSPEND, DOMAIN_VERIFY, IMPERSONATE, etc.
   targetCompanyId String?
   targetUserId    String?
   description     String
@@ -113,18 +113,18 @@ model AdminAuditLog {
 
 // God-only audit log — şirketler tarafından görülemez
 model GodAuditLog {
-  id              String   @id @default(uuid())
-  action          String   // IMPERSONATE, VIEW_COMPANY, VIEW_ERRORS, VIEW_USER_SESSION, etc.
+  id              String    @id @default(uuid())
+  action          String // IMPERSONATE, VIEW_COMPANY, VIEW_ERRORS, VIEW_USER_SESSION, etc.
   adminUserId     String
   adminUser       AdminUser @relation("GodAuditLogs", fields: [adminUserId], references: [id])
   targetCompanyId String?
   targetUserId    String?
   description     String
-  metadata        Json?    // { impersonatedAs: userId, duration: "12m", pagesVisited: [...] }
+  metadata        Json? // { impersonatedAs: userId, duration: "12m", pagesVisited: [...] }
   ipAddress       String?
   userAgent       String?
-  sessionId       String?  // Impersonation session tracking
-  createdAt       DateTime @default(now())
+  sessionId       String? // Impersonation session tracking
+  createdAt       DateTime  @default(now())
 
   @@index([adminUserId])
   @@index([targetCompanyId])
@@ -134,20 +134,20 @@ model GodAuditLog {
 
 // Şirket bazlı hata izleme — sadece God görebilir
 model ErrorTrackingLog {
-  id          String   @id @default(uuid())
-  type        String   // LOGIN_FAILED, REGISTRATION_ERROR, API_ERROR, PERMISSION_DENIED, TOKEN_EXPIRED, etc.
-  severity    String   @default("info") // info, warning, error, critical
-  message     String
-  stackTrace  String?
-  endpoint    String?  // /api/auth/login
-  method      String?  // POST
-  statusCode  Int?     // 401, 403, 500
-  userId      String?  // Hangi kullanıcı hatayı aldı (varsa)
-  companyId   String?  // Hangi şirkette oldu
-  ipAddress   String?
-  userAgent   String?
-  metadata    Json?    // { attemptedEmail: "...", errorCode: "INVALID_PASSWORD", etc. }
-  createdAt   DateTime @default(now())
+  id         String   @id @default(uuid())
+  type       String // LOGIN_FAILED, REGISTRATION_ERROR, API_ERROR, PERMISSION_DENIED, TOKEN_EXPIRED, etc.
+  severity   String   @default("info") // info, warning, error, critical
+  message    String
+  stackTrace String?
+  endpoint   String? // /api/auth/login
+  method     String? // POST
+  statusCode Int? // 401, 403, 500
+  userId     String? // Hangi kullanıcı hatayı aldı (varsa)
+  companyId  String? // Hangi şirkette oldu
+  ipAddress  String?
+  userAgent  String?
+  metadata   Json? // { attemptedEmail: "...", errorCode: "INVALID_PASSWORD", etc. }
+  createdAt  DateTime @default(now())
 
   @@index([companyId])
   @@index([type])
@@ -183,12 +183,12 @@ enum Sector {
 // ============================================
 
 enum UserRole {
-  SUPER_ADMIN     // Platform-level — tüm şirketleri yönetir (V6)
-  ADMIN           // Şirket Yöneticisi (tenant admin) — kendi şirketinde tam yetki
-  MANAGER         // Departman/tesis yöneticisi
-  TECHNICIAN      // Bakım teknisyeni — iş emirlerini uygular
-  VIEWER          // Salt okunur erişim
-  REQUESTER       // Bakım talep edebilir (minimum yetki)
+  SUPER_ADMIN // Platform-level — tüm şirketleri yönetir (V6)
+  ADMIN // Şirket Yöneticisi (tenant admin) — kendi şirketinde tam yetki
+  MANAGER // Departman/tesis yöneticisi
+  TECHNICIAN // Bakım teknisyeni — iş emirlerini uygular
+  VIEWER // Salt okunur erişim
+  REQUESTER // Bakım talep edebilir (minimum yetki)
 }
 
 enum UserStatus {
@@ -199,11 +199,11 @@ enum UserStatus {
 
 // Departman enum
 enum Department {
-  TECHNICAL     // Teknik birim
-  PURCHASING    // Satın alma
-  FINANCE       // Finans
-  MANAGEMENT    // Yönetim
-  GENERAL       // Genel
+  TECHNICAL // Teknik birim
+  PURCHASING // Satın alma
+  FINANCE // Finans
+  MANAGEMENT // Yönetim
+  GENERAL // Genel
 }
 
 // Dinamik rütbe tablosu
@@ -216,16 +216,16 @@ model Rank {
   permissions String[]   @default([])
 
   // Hiyerarşik yetki delegasyonu alanları
-  canManagePersonnel   Boolean @default(false)   // Personel yönetim yetkisi
-  maxManageableLevel   Int?                       // Yönetebileceği max rank level (null = yönetemez)
-  canAssignPermissions Boolean @default(false)   // Yetki atama yetkisi
-  canCreateRanks       Boolean @default(false)   // Yeni rank oluşturabilir mi
+  canManagePersonnel   Boolean @default(false) // Personel yönetim yetkisi
+  maxManageableLevel   Int? // Yönetebileceği max rank level (null = yönetemez)
+  canAssignPermissions Boolean @default(false) // Yetki atama yetkisi
+  canCreateRanks       Boolean @default(false) // Yeni rank oluşturabilir mi
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   users User[]
 
@@ -239,15 +239,15 @@ model Rank {
 // ============================================
 
 model Company {
-  id           String   @id @default(uuid())
-  name         String
-  subdomain    String   @unique  // firma1.yourdomain.com
-  customDomain String?  @unique  // firma1.com (opsiyonel — eski uyumluluk)
-  isActive     Boolean  @default(true)
-  status       String   @default("active") // active, suspended, trial
-  plan         String   @default("basic")  // basic, pro, enterprise
-  logoUrl      String?
-  maxUsers     Int      @default(30)
+  id            String  @id @default(uuid())
+  name          String
+  subdomain     String  @unique // firma1.yourdomain.com
+  customDomain  String? @unique // firma1.com (opsiyonel — eski uyumluluk)
+  isActive      Boolean @default(true)
+  status        String  @default("active") // active, suspended, trial
+  plan          String  @default("basic") // basic, pro, enterprise
+  logoUrl       String?
+  maxUsers      Int     @default(30)
   maxFacilities Int     @default(10)
 
   // Subscription & Billing
@@ -259,15 +259,15 @@ model Company {
   suspendedReason       String?
 
   // White-Label Branding
-  primaryColor    String?  @default("#0f766e")  // Ana renk (hex) — default teal-700
-  secondaryColor  String?  @default("#09090b")  // İkincil renk — sidebar bg
-  accentColor     String?  @default("#06B6D4")  // Vurgu rengi — cyan-500 (mavi-turkuaz)
-  loginBgImage    String?  // Login sayfası arka plan görseli key
-  faviconUrl      String?  // Favicon key
-  emailLogoUrl    String?  // Email template logo key
-  appTitle        String?  @default("Neryth") // Uygulama başlığı
-  supportEmail    String?  // Destek email
-  supportUrl      String?  // Destek sayfası URL
+  primaryColor   String? @default("#0f766e") // Ana renk (hex) — default teal-700
+  secondaryColor String? @default("#09090b") // İkincil renk — sidebar bg
+  accentColor    String? @default("#06B6D4") // Vurgu rengi — cyan-500 (mavi-turkuaz)
+  loginBgImage   String? // Login sayfası arka plan görseli key
+  faviconUrl     String? // Favicon key
+  emailLogoUrl   String? // Email template logo key
+  appTitle       String? @default("Neryth") // Uygulama başlığı
+  supportEmail   String? // Destek email
+  supportUrl     String? // Destek sayfası URL
 
   // Feature flags — JSON objesi: { "customDomain": true, "apiAccess": false }
   features Json @default("{}")
@@ -279,92 +279,101 @@ model Company {
   updatedAt DateTime @updatedAt
 
   // Relations
-  users              User[]
-  facilities         Facility[]
-  facilityTypes      FacilityType[]
-  ranks              Rank[]
-  maintenanceTypes   MaintenanceType[]
-  inventoryItems     InventoryItem[]
-  suppliers          Supplier[]
-  documents          Document[]
-  workOrders         WorkOrder[]
-  tenantDomains      TenantDomain[]
-  systems            System[]
-  parts              Part[]
-  maintenanceRecords MaintenanceRecord[]
-  notifications      Notification[]
-  activityLogs       ActivityLog[]
-  stockMovements     StockMovement[]
-  photos             Photo[]
-  documentTemplates  DocumentTemplate[]
-  facilityAssignments FacilityAssignment[]
-  partAssignments     PartAssignment[]
-  workOrderChecklists WorkOrderChecklist[]
-  refreshTokens       RefreshToken[]
-  runningHoursLogs    RunningHoursLog[]
-  billOfMaterials     BillOfMaterial[]
-  certificates          Certificate[]
-  surveys               Survey[]
-  complianceFrameworks   ComplianceFramework[]
-  complianceChecks       ComplianceCheck[]
-  apiKeys                ApiKey[]
-  webhookSubscriptions   WebhookSubscription[]
-  deviceSessions         DeviceSession[]
-  feedback               Feedback[]
-  checklistTemplates     ChecklistTemplate[]
-  slaConfigs             SLAConfig[]
-  reports                Report[]
-  workOrderComments      WorkOrderComment[]
+  users                User[]
+  facilities           Facility[]
+  facilityTypes        FacilityType[]
+  ranks                Rank[]
+  maintenanceTypes     MaintenanceType[]
+  inventoryItems       InventoryItem[]
+  suppliers            Supplier[]
+  documents            Document[]
+  workOrders           WorkOrder[]
+  tenantDomains        TenantDomain[]
+  systems              System[]
+  parts                Part[]
+  maintenanceRecords   MaintenanceRecord[]
+  notifications        Notification[]
+  activityLogs         ActivityLog[]
+  stockMovements       StockMovement[]
+  photos               Photo[]
+  documentTemplates    DocumentTemplate[]
+  facilityAssignments  FacilityAssignment[]
+  partAssignments      PartAssignment[]
+  workOrderChecklists  WorkOrderChecklist[]
+  refreshTokens        RefreshToken[]
+  runningHoursLogs     RunningHoursLog[]
+  billOfMaterials      BillOfMaterial[]
+  certificates         Certificate[]
+  surveys              Survey[]
+  complianceFrameworks ComplianceFramework[]
+  complianceChecks     ComplianceCheck[]
+  apiKeys              ApiKey[]
+  webhookSubscriptions WebhookSubscription[]
+  deviceSessions       DeviceSession[]
+  feedback             Feedback[]
+  checklistTemplates   ChecklistTemplate[]
+  slaConfigs           SLAConfig[]
+  reports              Report[]
+  workOrderComments    WorkOrderComment[]
 
   // V7 Phase 2: Sensor & Prediction
-  sensorReadings     SensorReading[]
-  sensorThresholds   SensorThreshold[]
-  anomalyLogs        AnomalyLog[]
-  predictionLogs     PredictionLog[]
+  sensorReadings   SensorReading[]
+  sensorThresholds SensorThreshold[]
+  anomalyLogs      AnomalyLog[]
+  predictionLogs   PredictionLog[]
+
+  // V7.2 Phase 2.5: P1 companyId FK additions
+  ragConversations        RagConversation[]
+  purchaseOrders          PurchaseOrder[]
+  notificationPreferences NotificationPreference[]
+  workOrderAudits         WorkOrderAudit[]
+  externalIntegrations    ExternalIntegration[]
+  documentEmbeddings      DocumentEmbedding[]
+  timeEntries             TimeEntry[]
 
   @@map("companies")
 }
 
 // Tenant Domain tablosu — custom domain yönetimi
 model TenantDomain {
-  id           String   @id @default(uuid())
-  domain       String   @unique  // portal.firma1.com
-  type         String   @default("custom") // subdomain, custom
-  isPrimary    Boolean  @default(false)
-  verified     Boolean  @default(false)
+  id           String    @id @default(uuid())
+  domain       String    @unique // portal.firma1.com
+  type         String    @default("custom") // subdomain, custom
+  isPrimary    Boolean   @default(false)
+  verified     Boolean   @default(false)
   verifiedAt   DateTime?
-  dnsChallenge String?  // DNS doğrulama kodu
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  dnsChallenge String? // DNS doğrulama kodu
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
   @@map("tenant_domains")
 }
 
 model User {
-  id           String    @id @default(uuid())
+  id           String     @id @default(uuid())
   email        String
   username     String?
   passwordHash String
   name         String
-  role         UserRole  @default(TECHNICIAN)
+  role         UserRole   @default(TECHNICIAN)
   status       UserStatus @default(PENDING)
-  isActive     Boolean   @default(true)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  isActive     Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   rankId String?
   rank   Rank?   @relation(fields: [rankId], references: [id])
 
   // Self-referential relation for user invitations
   invitedById String?
-  invitedBy   User?   @relation("InvitedBy", fields: [invitedById], references: [id])
+  invitedBy   User?   @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
   invitations User[]  @relation("InvitedBy")
 
   // 2FA
@@ -372,14 +381,14 @@ model User {
   twoFactorEnabled Boolean @default(false)
 
   // Email verification
-  emailVerified          Boolean   @default(false)
-  emailVerificationToken String?
+  emailVerified            Boolean   @default(false)
+  emailVerificationToken   String?
   emailVerificationExpires DateTime?
 
   // Phone verification (WhatsApp — B-11)
-  phone                  String?
-  phoneVerified          Boolean   @default(false)
-  phoneVerificationCode  String?
+  phone                    String?
+  phoneVerified            Boolean   @default(false)
+  phoneVerificationCode    String?
   phoneVerificationExpires DateTime?
 
   // Password reset
@@ -392,23 +401,27 @@ model User {
   // Soft delete
   deletedAt DateTime?
 
-  facilityAssignments FacilityAssignment[]
-  partAssignments     PartAssignment[]
-  maintenanceRecords  MaintenanceRecord[]
-  approvedRecords     MaintenanceRecord[] @relation("ApprovedBy")
-  stockMovements      StockMovement[]
-  activityLogs        ActivityLog[]
-  notifications       Notification[]
-  uploadedDocuments   Document[] @relation("UploadedDocuments")
-  assignedWorkOrders  WorkOrder[] @relation("AssignedTo")
-  createdWorkOrders   WorkOrder[] @relation("CreatedBy")
-  completedWorkOrders WorkOrder[] @relation("CompletedBy")
-  completedChecklists WorkOrderChecklist[]
-  refreshTokens       RefreshToken[]
-  runningHoursLogs    RunningHoursLog[]
-  deviceSessions      DeviceSession[]
-  feedback            Feedback[]
-  workOrderComments   WorkOrderComment[]
+  facilityAssignments     FacilityAssignment[]
+  partAssignments         PartAssignment[]
+  maintenanceRecords      MaintenanceRecord[]
+  approvedRecords         MaintenanceRecord[]      @relation("ApprovedBy")
+  stockMovements          StockMovement[]
+  activityLogs            ActivityLog[]
+  notifications           Notification[]
+  uploadedDocuments       Document[]               @relation("UploadedDocuments")
+  assignedWorkOrders      WorkOrder[]              @relation("AssignedTo")
+  createdWorkOrders       WorkOrder[]              @relation("CreatedBy")
+  completedWorkOrders     WorkOrder[]              @relation("CompletedBy")
+  approvedWorkOrders      WorkOrder[]              @relation("WOApprovedBy")
+  completedChecklists     WorkOrderChecklist[]
+  refreshTokens           RefreshToken[]
+  runningHoursLogs        RunningHoursLog[]
+  deviceSessions          DeviceSession[]
+  feedback                Feedback[]
+  workOrderComments       WorkOrderComment[]
+  workOrderAudits         WorkOrderAudit[]
+  notificationPreferences NotificationPreference[]
+  timeEntries             TimeEntry[]
 
   @@unique([email, companyId])
   @@unique([username, companyId])
@@ -428,7 +441,7 @@ model FacilityType {
   updatedAt   DateTime @updatedAt
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   facilities Facility[]
 
@@ -448,7 +461,7 @@ model FacilityAssignment {
   createdAt  DateTime @default(now())
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
@@ -465,7 +478,7 @@ model PartAssignment {
   createdAt DateTime @default(now())
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   part Part @relation(fields: [partId], references: [id], onDelete: Cascade)
@@ -480,18 +493,18 @@ model PartAssignment {
 // ============================================
 
 model Facility {
-  id         String   @id @default(uuid())
+  id         String    @id @default(uuid())
   name       String
-  identifier String?  // IMO numarası veya tesis kodu
+  identifier String? // IMO numarası veya tesis kodu
   flag       String?
-  sector     Sector   @default(DEFAULT)  // V6: Facility-level sector assignment
-  isActive   Boolean  @default(true)
+  sector     Sector    @default(DEFAULT) // V6: Facility-level sector assignment
+  isActive   Boolean   @default(true)
   deletedAt  DateTime?
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   facilityTypeId String?
   facilityType   FacilityType? @relation(fields: [facilityTypeId], references: [id])
@@ -510,18 +523,18 @@ model Facility {
 }
 
 model System {
-  id          String   @id @default(uuid())
+  id          String    @id @default(uuid())
   name        String
   description String?
   deletedAt   DateTime?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   facilityId String
   facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   parts      Part[]
   documents  Document[]
@@ -547,17 +560,17 @@ model Part {
   system   System @relation(fields: [systemId], references: [id], onDelete: Cascade)
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
-  maintenanceIntervalDays Int      @default(90)
-  warningDaysBefore       Int      @default(7)
+  maintenanceIntervalDays Int       @default(90)
+  warningDaysBefore       Int       @default(7)
   lastMaintenanceDate     DateTime?
   nextMaintenanceDate     DateTime?
 
   // Running Hours (Çalışma Saati) tracking
   runningHoursEnabled      Boolean @default(false)
   currentRunningHours      Float   @default(0)
-  maintenanceIntervalHours Float?  // e.g. 500 hours
+  maintenanceIntervalHours Float? // e.g. 500 hours
   warningHoursBefore       Float   @default(50)
   lastMaintenanceHours     Float?
   nextMaintenanceHours     Float?
@@ -575,10 +588,10 @@ model Part {
   pmThresholds       PMThreshold[]
 
   // V7 Phase 2: Sensor & Prediction
-  sensorReadings    SensorReading[]
-  sensorThresholds  SensorThreshold[]
-  anomalyLogs       AnomalyLog[]
-  predictionLogs    PredictionLog[]
+  sensorReadings   SensorReading[]
+  sensorThresholds SensorThreshold[]
+  anomalyLogs      AnomalyLog[]
+  predictionLogs   PredictionLog[]
 
   // V7 Phase 2: Purchase Order line items (B-11 ön gereksinimi)
   purchaseOrderItems PurchaseOrderItem[]
@@ -610,7 +623,7 @@ model MaintenanceType {
   updatedAt   DateTime @updatedAt
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   maintenanceRecords MaintenanceRecord[]
 
@@ -650,73 +663,84 @@ enum WorkOrderStatus {
   DRAFT
   OPEN
   IN_PROGRESS
-  ON_HOLD      // Askıda — WhatsApp reject, parça bekleme, onay bekleme vb. (B-11)
+  ON_HOLD // Askıda — WhatsApp reject, parça bekleme, onay bekleme vb. (B-11)
   COMPLETED
   CANCELLED
 }
 
 model WorkOrder {
-  id               String            @id @default(uuid())
-  workOrderNumber  String
-  type             WorkOrderType     @default(PLANNED)
-  priority         WorkOrderPriority @default(MEDIUM)
-  status           WorkOrderStatus   @default(DRAFT)
-  title            String
-  description      String?
-  scheduledDate    DateTime?
-  dueDate          DateTime?
-  completedDate    DateTime?
-  estimatedHours   Float?
-  actualHours      Float?
-  notes            String?
-  version          Int               @default(1)
-  deletedAt        DateTime?
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
+  id              String            @id @default(uuid())
+  workOrderNumber String
+  type            WorkOrderType     @default(PLANNED)
+  priority        WorkOrderPriority @default(MEDIUM)
+  status          WorkOrderStatus   @default(DRAFT)
+  title           String
+  description     String?
+  scheduledDate   DateTime?
+  dueDate         DateTime?
+  completedDate   DateTime?
+  estimatedHours  Float?
+  actualHours     Float?
+  notes           String?
+  version         Int               @default(1)
+  deletedAt       DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
 
   // Wait Reason (Bekleme Nedeni) tracking
-  waitReasonCode   String?   // WAITING_PART, WAITING_CUSTOMER_APPROVAL, WAITING_EXTERNAL_SERVICE, WAITING_CAPACITY, WAITING_OTHER
-  waitReasonNote   String?
-  waitingSince     DateTime?
+  waitReasonCode String? // WAITING_PART, WAITING_CUSTOMER_APPROVAL, WAITING_EXTERNAL_SERVICE, WAITING_CAPACITY, WAITING_OTHER
+  waitReasonNote String?
+  waitingSince   DateTime?
 
   // V6: Cost tracking
-  laborCost       Float?    @default(0)
-  otherCost       Float?    @default(0)
-  partsSubtotal   Float?    @default(0)
-  totalCost       Float?    @default(0)
+  laborCost     Float? @default(0)
+  otherCost     Float? @default(0)
+  partsSubtotal Float? @default(0)
+  totalCost     Float? @default(0)
 
   // V6: Approval
-  approvedById    String?
-  approvedAt      DateTime?
+  approvedById           String?
+  approvedAt             DateTime?
+  approvedByNameSnapshot String?
+  approvedBy             User?     @relation("WOApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
 
-  facilityId String?
-  facility   Facility? @relation(fields: [facilityId], references: [id])
+  facilityId           String?
+  facilityNameSnapshot String?
+  facility             Facility? @relation(fields: [facilityId], references: [id], onDelete: SetNull)
 
   systemId String?
-  system   System? @relation(fields: [systemId], references: [id])
+  system   System? @relation(fields: [systemId], references: [id], onDelete: SetNull)
 
-  partId String?
-  part   Part? @relation(fields: [partId], references: [id])
+  partId           String?
+  partNameSnapshot String?
+  part             Part?   @relation(fields: [partId], references: [id], onDelete: SetNull)
 
-  assignedToId String?
-  assignedTo   User? @relation("AssignedTo", fields: [assignedToId], references: [id])
+  assignedToId           String?
+  assignedToNameSnapshot String?
+  assignedTo             User?   @relation("AssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
 
-  createdById String
-  createdBy   User @relation("CreatedBy", fields: [createdById], references: [id])
+  createdById           String?
+  createdByNameSnapshot String?
+  createdBy             User?   @relation("CreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
-  completedById String?
-  completedBy   User? @relation("CompletedBy", fields: [completedById], references: [id])
+  completedById           String?
+  completedByNameSnapshot String?
+  completedBy             User?   @relation("CompletedBy", fields: [completedById], references: [id], onDelete: SetNull)
 
-  maintenanceRecordId String?           @unique
-  maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id])
+  maintenanceRecordId String?            @unique
+  maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: SetNull)
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
-  checklist      WorkOrderChecklist[]
-  stockMovements StockMovement[]      @relation("WorkOrderMovements")
-  documents      Document[]           @relation("WorkOrderDocuments")
-  comments       WorkOrderComment[]
+  checklist          WorkOrderChecklist[]
+  checklistResponses ChecklistResponse[]
+  sla                WorkOrderSLA?
+  auditTrail         WorkOrderAudit[]
+  timeEntries        TimeEntry[]
+  stockMovements     StockMovement[]      @relation("WorkOrderMovements")
+  documents          Document[]           @relation("WorkOrderDocuments")
+  comments           WorkOrderComment[]
 
   @@unique([workOrderNumber, companyId])
   @@index([companyId, status, dueDate])
@@ -736,11 +760,12 @@ model WorkOrderChecklist {
   workOrderId String
   workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
 
-  completedById String?
-  completedBy   User? @relation(fields: [completedById], references: [id])
+  completedById           String?
+  completedByNameSnapshot String?
+  completedBy             User?   @relation(fields: [completedById], references: [id], onDelete: SetNull)
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
   @@map("work_order_checklists")
@@ -751,18 +776,19 @@ model WorkOrderChecklist {
 // ============================================
 
 model WorkOrderComment {
-  id          String   @id @default(uuid())
-  companyId   String
-  workOrderId String
-  userId      String
-  content     String
-  attachments Json?    // [{ url, type, name }]
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id               String   @id @default(uuid())
+  companyId        String
+  workOrderId      String
+  userId           String?
+  userNameSnapshot String?
+  content          String
+  attachments      Json? // [{ url, type, name }]
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
-  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
-  user        User      @relation(fields: [userId], references: [id])
-  company     Company   @relation(fields: [companyId], references: [id])
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([workOrderId])
   @@index([companyId])
@@ -770,32 +796,34 @@ model WorkOrderComment {
 }
 
 model MaintenanceRecord {
-  id              String            @id @default(uuid())
-  performedDate   DateTime
-  performedTime   String?
-  workDescription String
-  notes           String?
-  status          MaintenanceStatus @default(PENDING)
-  reviewComment   String?
-  runningHoursReading Float?        // Equipment counter reading at time of maintenance
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
+  id                  String            @id @default(uuid())
+  performedDate       DateTime
+  performedTime       String?
+  workDescription     String
+  notes               String?
+  status              MaintenanceStatus @default(PENDING)
+  reviewComment       String?
+  runningHoursReading Float? // Equipment counter reading at time of maintenance
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
 
   partId String
   part   Part   @relation(fields: [partId], references: [id], onDelete: Cascade)
 
-  performedById String
-  performedBy   User   @relation(fields: [performedById], references: [id])
+  performedById           String?
+  performedByNameSnapshot String?
+  performedBy             User?   @relation(fields: [performedById], references: [id], onDelete: SetNull)
 
-  approvedById String?
-  approvedBy   User?    @relation("ApprovedBy", fields: [approvedById], references: [id])
-  approvedAt   DateTime?
+  approvedById           String?
+  approvedByNameSnapshot String?
+  approvedBy             User?     @relation("ApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt             DateTime?
 
   maintenanceTypeId String?
   maintenanceType   MaintenanceType? @relation(fields: [maintenanceTypeId], references: [id])
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   documents      Document[]
   photos         Photo[]
@@ -814,19 +842,20 @@ model MaintenanceRecord {
 
 model RunningHoursLog {
   id         String   @id @default(uuid())
-  reading    Float    // Current counter reading
+  reading    Float // Current counter reading
   notes      String?
   recordedAt DateTime @default(now())
   createdAt  DateTime @default(now())
 
   partId String
-  part   Part @relation(fields: [partId], references: [id], onDelete: Cascade)
+  part   Part   @relation(fields: [partId], references: [id], onDelete: Cascade)
 
-  recordedById String
-  recordedBy   User @relation(fields: [recordedById], references: [id])
+  recordedById           String?
+  recordedByNameSnapshot String?
+  recordedBy             User?   @relation(fields: [recordedById], references: [id], onDelete: SetNull)
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([partId, recordedAt])
   @@index([companyId])
@@ -838,27 +867,31 @@ model RunningHoursLog {
 // ============================================
 
 model InventoryItem {
-  id           String   @id @default(uuid())
+  id           String    @id @default(uuid())
   name         String
   partNumber   String?
   description  String?
-  unit         String   @default("adet")
-  currentStock Int      @default(0)
-  minimumStock Int      @default(0)
+  unit         String    @default("adet")
+  currentStock Int       @default(0)
+  minimumStock Int       @default(0)
   location     String?
-  version      Int      @default(1)
+  version      Int       @default(1)
   deletedAt    DateTime?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
-  supplierId String?
-  supplier   Supplier? @relation(fields: [supplierId], references: [id])
+  supplierId           String?
+  supplierNameSnapshot String?
+  /// Snapshot of supplier name at time of last association.
+  /// Preserved for history when the linked supplier is deleted (FK SetNull).
+  /// Displayed as "Previously from: <name>" in the UI.
+  supplier             Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
 
-  stockMovements    StockMovement[]
-  billOfMaterials    BillOfMaterial[]
+  stockMovements  StockMovement[]
+  billOfMaterials BillOfMaterial[]
 
   @@index([companyId])
   @@map("inventory_items")
@@ -880,7 +913,7 @@ model BillOfMaterial {
   inventoryItemId String
   inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
   companyId       String
-  company         Company       @relation(fields: [companyId], references: [id])
+  company         Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@unique([partId, inventoryItemId])
   @@index([companyId])
@@ -907,16 +940,17 @@ model StockMovement {
   inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
 
   maintenanceRecordId String?
-  maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id])
+  maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: SetNull)
 
   workOrderId String?
-  workOrder   WorkOrder? @relation("WorkOrderMovements", fields: [workOrderId], references: [id])
+  workOrder   WorkOrder? @relation("WorkOrderMovements", fields: [workOrderId], references: [id], onDelete: SetNull)
 
-  performedById String
-  performedBy   User @relation(fields: [performedById], references: [id])
+  performedById           String?
+  performedByNameSnapshot String?
+  performedBy             User?   @relation(fields: [performedById], references: [id], onDelete: SetNull)
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
   @@index([companyId, createdAt])
@@ -925,18 +959,18 @@ model StockMovement {
 }
 
 model Supplier {
-  id          String   @id @default(uuid())
+  id          String    @id @default(uuid())
   name        String
   contactInfo String?
   email       String?
   phone       String?
   address     String?
   deletedAt   DateTime?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   inventoryItems InventoryItem[]
 
@@ -976,16 +1010,18 @@ model Document {
   system   System? @relation(fields: [systemId], references: [id], onDelete: Cascade)
 
   partId String?
-  part   Part? @relation(fields: [partId], references: [id], onDelete: Cascade)
+  part   Part?   @relation(fields: [partId], references: [id], onDelete: Cascade)
 
   uploadedById String?
-  uploadedBy   User? @relation("UploadedDocuments", fields: [uploadedById], references: [id])
+  uploadedBy   User?   @relation("UploadedDocuments", fields: [uploadedById], references: [id])
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   workOrderId String?
-  workOrder   WorkOrder? @relation("WorkOrderDocuments", fields: [workOrderId], references: [id])
+  workOrder   WorkOrder? @relation("WorkOrderDocuments", fields: [workOrderId], references: [id], onDelete: SetNull)
+
+  embeddings DocumentEmbedding[]
 
   @@index([companyId])
   @@map("documents")
@@ -1002,7 +1038,7 @@ model Photo {
   maintenanceRecord   MaintenanceRecord @relation(fields: [maintenanceRecordId], references: [id], onDelete: Cascade)
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
   @@map("photos")
@@ -1023,7 +1059,7 @@ model DocumentTemplate {
 
   // Nullable — null = global template, set = tenant-specific
   companyId String?
-  company   Company? @relation(fields: [companyId], references: [id])
+  company   Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
   @@map("document_templates")
@@ -1103,7 +1139,7 @@ model Certificate {
   facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1116,30 +1152,30 @@ model Certificate {
 }
 
 model Survey {
-  id             String       @id @default(uuid())
-  surveyType     SurveyType
-  description    String?
-  classSociety   ClassSociety
-  surveyorName   String?
-  surveyorEmail  String?
-  dueDate        DateTime
-  windowStart    DateTime?
-  windowEnd      DateTime?
-  completedDate  DateTime?
-  findings       String?
-  conditions     String?
-  status         SurveyStatus @default(SCHEDULED)
-  documentUrl    String?
-  estimatedCost  Decimal?     @db.Decimal(12, 2)
-  actualCost     Decimal?     @db.Decimal(12, 2)
-  notes          String?
-  metadata       Json?
+  id            String       @id @default(uuid())
+  surveyType    SurveyType
+  description   String?
+  classSociety  ClassSociety
+  surveyorName  String?
+  surveyorEmail String?
+  dueDate       DateTime
+  windowStart   DateTime?
+  windowEnd     DateTime?
+  completedDate DateTime?
+  findings      String?
+  conditions    String?
+  status        SurveyStatus @default(SCHEDULED)
+  documentUrl   String?
+  estimatedCost Decimal?     @db.Decimal(12, 2)
+  actualCost    Decimal?     @db.Decimal(12, 2)
+  notes         String?
+  metadata      Json?
 
   facilityId String
   facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1156,18 +1192,18 @@ model Survey {
 // ============================================
 
 model ComplianceFramework {
-  id          String  @id @default(uuid())
-  code        String  // "ISM", "SOLAS", "MARPOL", "MLC"
-  version     String  // "2018 Rev", "Chapter II-1"
+  id          String   @id @default(uuid())
+  code        String // "ISM", "SOLAS", "MARPOL", "MLC"
+  version     String // "2018 Rev", "Chapter II-1"
   description String
-  isActive    Boolean @default(true)
+  isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   sections ComplianceSection[]
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@unique([companyId, code, version])
   @@index([companyId])
@@ -1175,16 +1211,16 @@ model ComplianceFramework {
 }
 
 model ComplianceSection {
-  id          String  @id @default(uuid())
-  sectionNo   String  // "1.2.3", "II-1/Reg.3-1"
-  title       String  // "Safety and Environmental Protection Policy"
+  id          String              @id @default(uuid())
+  sectionNo   String // "1.2.3", "II-1/Reg.3-1"
+  title       String // "Safety and Environmental Protection Policy"
   description String?
-  sortOrder   Int     @default(0)
+  sortOrder   Int                 @default(0)
   parentId    String?
-  parent      ComplianceSection?  @relation("SectionHierarchy", fields: [parentId], references: [id])
+  parent      ComplianceSection?  @relation("SectionHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
   children    ComplianceSection[] @relation("SectionHierarchy")
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
 
   frameworkId String
   framework   ComplianceFramework @relation(fields: [frameworkId], references: [id], onDelete: Cascade)
@@ -1197,13 +1233,13 @@ model ComplianceSection {
 
 model ComplianceCheck {
   id             String    @id @default(uuid())
-  requirement    String    // "Company must establish a safety management system"
-  evidence       String?   // "SMS Manual uploaded", "Drill records for last 12 months"
+  requirement    String // "Company must establish a safety management system"
+  evidence       String? // "SMS Manual uploaded", "Drill records for last 12 months"
   status         String    @default("not_assessed") // not_assessed, compliant, non_compliant, partially_compliant, not_applicable
   assessedDate   DateTime?
   assessedBy     String?
   nextReviewDate DateTime?
-  documentUrl    String?   // Evidence document URL
+  documentUrl    String? // Evidence document URL
   notes          String?
   priority       String    @default("medium") // critical, high, medium, low
   createdAt      DateTime  @default(now())
@@ -1216,7 +1252,7 @@ model ComplianceCheck {
   facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
   @@index([facilityId])
@@ -1240,7 +1276,7 @@ model ChecklistTemplate {
 
   facilityId String?
   companyId  String
-  company    Company @relation(fields: [companyId], references: [id])
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   responses ChecklistResponse[]
 
@@ -1257,7 +1293,8 @@ model ChecklistResponse {
   templateId String
   template   ChecklistTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
 
-  workOrderId String
+  workOrderId   String
+  workOrder     WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
   submittedById String
   companyId     String
 
@@ -1273,18 +1310,18 @@ model ChecklistResponse {
 model SLAConfig {
   id                String   @id @default(uuid())
   name              String   @default("Default SLA")
-  responseTimeMin   Int      @default(120)    // Response target in minutes
-  resolutionTimeMin Int      @default(1440)   // Resolution target in minutes (24h)
-  escalation1Pct    Int      @default(75)     // % of target for level 1
-  escalation2Pct    Int      @default(100)    // % of target for level 2
-  escalation3Pct    Int      @default(150)    // % of target for level 3
+  responseTimeMin   Int      @default(120) // Response target in minutes
+  resolutionTimeMin Int      @default(1440) // Resolution target in minutes (24h)
+  escalation1Pct    Int      @default(75) // % of target for level 1
+  escalation2Pct    Int      @default(100) // % of target for level 2
+  escalation3Pct    Int      @default(150) // % of target for level 3
   isActive          Boolean  @default(true)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
   facilityId String?
   companyId  String
-  company    Company @relation(fields: [companyId], references: [id])
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   workOrderSLAs WorkOrderSLA[]
 
@@ -1294,16 +1331,17 @@ model SLAConfig {
 }
 
 model WorkOrderSLA {
-  id                  String    @id @default(uuid())
-  responseDeadline    DateTime
-  resolutionDeadline  DateTime
-  respondedAt         DateTime?
-  resolvedAt          DateTime?
-  escalationLevel     Int       @default(0) // 0=none, 1, 2, 3
-  lastEscalatedAt     DateTime?
-  createdAt           DateTime  @default(now())
+  id                 String    @id @default(uuid())
+  responseDeadline   DateTime
+  resolutionDeadline DateTime
+  respondedAt        DateTime?
+  resolvedAt         DateTime?
+  escalationLevel    Int       @default(0) // 0=none, 1, 2, 3
+  lastEscalatedAt    DateTime?
+  createdAt          DateTime  @default(now())
 
-  workOrderId String   @unique
+  workOrderId String    @unique
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
   slaConfigId String
   slaConfig   SLAConfig @relation(fields: [slaConfigId], references: [id])
 
@@ -1320,18 +1358,18 @@ model WorkOrderSLA {
 // ============================================
 
 model PMThreshold {
-  id               String   @id @default(uuid())
-  name             String   // "Engine Oil Change"
-  triggerValue     Float    // e.g., 5000 hours
-  unit             String   @default("hours") // hours, km, cycles
-  enabled          Boolean  @default(true)
+  id               String    @id @default(uuid())
+  name             String // "Engine Oil Change"
+  triggerValue     Float // e.g., 5000 hours
+  unit             String    @default("hours") // hours, km, cycles
+  enabled          Boolean   @default(true)
   lastTriggeredAt  DateTime?
   lastTriggeredVal Float?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
-  partId     String
-  part       Part @relation(fields: [partId], references: [id], onDelete: Cascade)
+  partId String
+  part   Part   @relation(fields: [partId], references: [id], onDelete: Cascade)
 
   facilityId String?
   companyId  String
@@ -1346,17 +1384,23 @@ model PMThreshold {
 // ============================================
 
 model WorkOrderAudit {
-  id          String   @id @default(uuid())
-  action      String   // STATUS_CHANGE, ASSIGNMENT, APPROVAL, COST_UPDATE, ESCALATION
-  oldValue    String?  // Previous status/value
-  newValue    String?  // New status/value
-  reason      String?  // Reason for change
-  metadata    Json?
-  createdAt   DateTime @default(now())
+  id        String   @id @default(uuid())
+  action    String // STATUS_CHANGE, ASSIGNMENT, APPROVAL, COST_UPDATE, ESCALATION
+  oldValue  String? // Previous status/value
+  newValue  String? // New status/value
+  reason    String? // Reason for change
+  metadata  Json?
+  createdAt DateTime @default(now())
 
   workOrderId String
-  changedById String
-  companyId   String
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  changedById           String?
+  changedByNameSnapshot String?
+  changedBy             User?   @relation(fields: [changedById], references: [id], onDelete: SetNull)
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([workOrderId])
   @@index([companyId])
@@ -1403,15 +1447,17 @@ enum PredictionType {
 }
 
 model DocumentEmbedding {
-  id          String   @id @default(uuid())
-  documentId  String?  // FK to documents table (nullable for manual text)
-  chunkIndex  Int
-  content     String   // The text chunk
-  embedding   Unsupported("vector(1536)")? // pgvector — 1536 dimensions for OpenAI embeddings
-  metadata    Json?    // { documentType, pageNumber, sourceUrl, ... }
-  createdAt   DateTime @default(now())
+  id         String                       @id @default(uuid())
+  documentId String? // FK to documents table (nullable for manual text)
+  document   Document?                    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  chunkIndex Int
+  content    String // The text chunk
+  embedding  Unsupported("vector(1536)")? // pgvector — 1536 dimensions for OpenAI embeddings
+  metadata   Json? // { documentType, pageNumber, sourceUrl, ... }
+  createdAt  DateTime                     @default(now())
 
   companyId  String
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
   facilityId String?
 
   @@unique([companyId, documentId, chunkIndex])
@@ -1424,12 +1470,13 @@ model RagConversation {
   id          String      @id @default(uuid())
   chatbotType ChatbotType
   messages    Json        @default("[]") // [{role, content, timestamp, sourceCitations?}]
-  metadata    Json?       // { documentId, equipmentId, workOrderId }
+  metadata    Json? // { documentId, equipmentId, workOrderId }
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
 
   userId     String
   companyId  String
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
   facilityId String?
 
   @@index([companyId])
@@ -1473,7 +1520,7 @@ model Notification {
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([userId, isRead])
   @@index([createdAt])
@@ -1487,13 +1534,15 @@ model Notification {
 // ============================================
 
 model NotificationPreference {
-  id       String  @id @default(uuid())
-  userId   String
-  channel  String  // EMAIL, IN_APP, PUSH
-  type     String  // WO_ASSIGNED, WO_COMPLETED, SLA_WARNING, SLA_BREACH, etc.
-  enabled  Boolean @default(true)
+  id      String  @id @default(uuid())
+  userId  String
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel String // EMAIL, IN_APP, PUSH
+  type    String // WO_ASSIGNED, WO_COMPLETED, SLA_WARNING, SLA_BREACH, etc.
+  enabled Boolean @default(true)
 
   companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@unique([userId, channel, type, companyId])
   @@index([userId])
@@ -1506,15 +1555,16 @@ model NotificationPreference {
 // ============================================
 
 model ExternalIntegration {
-  id          String   @id @default(uuid())
-  systemName  String
-  secretHash  String   // bcrypt hash of the secret (shown once on creation)
-  enabled     Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id         String   @id @default(uuid())
+  systemName String
+  secretHash String // bcrypt hash of the secret (shown once on creation)
+  enabled    Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
   facilityId String?
   companyId  String
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   mappings ExternalWorkOrderMapping[]
 
@@ -1569,11 +1619,12 @@ model ActivityLog {
   ipAddress   String?
   createdAt   DateTime  @default(now())
 
-  userId String
-  user   User   @relation(fields: [userId], references: [id])
+  userId           String?
+  userNameSnapshot String?
+  user             User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
   @@index([userId])
@@ -1590,8 +1641,8 @@ model DeviceSession {
   user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   companyId     String
   company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  deviceName    String   // e.g. "Chrome on Windows"
-  deviceType    String   // browser, mobile, tablet, desktop
+  deviceName    String // e.g. "Chrome on Windows"
+  deviceType    String // browser, mobile, tablet, desktop
   browser       String?
   os            String?
   ipAddress     String
@@ -1602,7 +1653,7 @@ model DeviceSession {
   isActive      Boolean  @default(true)
 
   // Optional link to current refresh token
-  refreshTokenId String?  @unique
+  refreshTokenId String?       @unique
   refreshToken   RefreshToken? @relation(fields: [refreshTokenId], references: [id], onDelete: SetNull)
 
   // Deletion confirmation
@@ -1619,19 +1670,19 @@ model DeviceSession {
 // ============================================
 
 model Report {
-  id          String   @id @default(uuid())
-  reportType  String   // WO_SUMMARY, MAINTENANCE_COST, INVENTORY_STATUS, SLA_PERFORMANCE, EQUIPMENT_HEALTH
+  id          String    @id @default(uuid())
+  reportType  String // WO_SUMMARY, MAINTENANCE_COST, INVENTORY_STATUS, SLA_PERFORMANCE, EQUIPMENT_HEALTH
   title       String
-  filePath    String?  // path to generated file (S3 or local)
-  format      String   @default("pdf") // pdf, csv, xlsx
+  filePath    String? // path to generated file (S3 or local)
+  format      String    @default("pdf") // pdf, csv, xlsx
   fileSize    Int?
-  filters     Json?    // { facilityId, dateRange, equipmentType, etc. }
-  generatedAt DateTime @default(now())
+  filters     Json? // { facilityId, dateRange, equipmentType, etc. }
+  generatedAt DateTime  @default(now())
   expiresAt   DateTime?
 
   generatedById String
   companyId     String
-  company       Company @relation(fields: [companyId], references: [id])
+  company       Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
   @@index([companyId, reportType])
@@ -1644,17 +1695,17 @@ model Report {
 // ============================================
 model ApiKey {
   id          String    @id @default(uuid())
-  name        String    // "ERP Integration", "BI Dashboard"
+  name        String // "ERP Integration", "BI Dashboard"
   keyHash     String    @unique // bcrypt hash of actual key
-  prefix      String    // First 8 chars for identification: "gemi_abc1..."
-  permissions Json      // ["read:maintenance", "write:work-orders"]
+  prefix      String // First 8 chars for identification: "gemi_abc1..."
+  permissions Json // ["read:maintenance", "write:work-orders"]
   lastUsedAt  DateTime?
   expiresAt   DateTime?
   isActive    Boolean   @default(true)
   rateLimit   Int       @default(1000) // requests per hour
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1669,15 +1720,15 @@ model ApiKey {
 // ============================================
 model WebhookSubscription {
   id        String  @id @default(uuid())
-  url       String  // https://customer-erp.com/webhook
-  events    Json    // ["maintenance.created", "work-order.completed"]
-  secret    String  // HMAC-SHA256 signing secret
+  url       String // https://customer-erp.com/webhook
+  events    Json // ["maintenance.created", "work-order.completed"]
+  secret    String // HMAC-SHA256 signing secret
   isActive  Boolean @default(true)
   failCount Int     @default(0) // Consecutive failures, auto-disable at 5
   lastError String?
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1713,10 +1764,11 @@ model Feedback {
   status      FeedbackStatus @default(NEW)
   adminNote   String?
 
-  userId    String
-  user      User    @relation(fields: [userId], references: [id])
-  companyId String
-  company   Company @relation(fields: [companyId], references: [id])
+  userId           String?
+  userNameSnapshot String?
+  user             User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  companyId        String
+  company          Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1732,23 +1784,23 @@ model Feedback {
 // ============================================
 
 model SensorReading {
-  id          String     @id @default(uuid())
-  companyId   String
-  facilityId  String?
-  partId      String
-  sensorType  SensorType
-  value       Float
-  unit        String
-  source      DataSource @default(MANUAL)
-  recordedAt  DateTime   @default(now())
+  id           String     @id @default(uuid())
+  companyId    String
+  facilityId   String?
+  partId       String
+  sensorType   SensorType
+  value        Float
+  unit         String
+  source       DataSource @default(MANUAL)
+  recordedAt   DateTime   @default(now())
   recordedById String?
-  metadata    Json?      @default("{}")
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+  metadata     Json?      @default("{}")
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
 
-  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  part          Part          @relation(fields: [partId], references: [id], onDelete: Cascade)
-  anomalyLogs   AnomalyLog[]
+  company     Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  part        Part         @relation(fields: [partId], references: [id], onDelete: Cascade)
+  anomalyLogs AnomalyLog[]
 
   @@index([companyId])
   @@index([facilityId])
@@ -1782,21 +1834,21 @@ model SensorThreshold {
 }
 
 model AnomalyLog {
-  id               String   @id @default(uuid())
+  id               String    @id @default(uuid())
   companyId        String
   facilityId       String?
   partId           String
   sensorReadingId  String
   zScore           Float
   threshold        Float
-  severity         String   // critical, warning, info
-  context          String   // spike, drop, gradual_drift, pattern_break
+  severity         String // critical, warning, info
+  context          String // spike, drop, gradual_drift, pattern_break
   windowMean       Float
   windowStdDev     Float
-  acknowledged     Boolean  @default(false)
+  acknowledged     Boolean   @default(false)
   acknowledgedById String?
   acknowledgedAt   DateTime?
-  createdAt        DateTime @default(now())
+  createdAt        DateTime  @default(now())
 
   company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
   part          Part          @relation(fields: [partId], references: [id], onDelete: Cascade)
@@ -1817,7 +1869,7 @@ model PredictionLog {
   facilityId     String?
   partId         String
   predictionType PredictionType
-  value          Float          // Primary prediction value
+  value          Float // Primary prediction value
   confidence     Float
   shadowMode     Boolean        @default(true)
   metadata       Json?          @default("{}")
@@ -1835,15 +1887,19 @@ model PredictionLog {
 }
 
 model TimeEntry {
-  id          String    @id @default(uuid())
-  companyId   String
-  workOrderId String
-  userId      String
-  startTime   DateTime
-  endTime     DateTime?
-  duration    Int?      // minutes
-  hourlyRate  Float?
-  totalCost   Float?
+  id               String    @id @default(uuid())
+  companyId        String
+  company          Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  workOrderId      String
+  workOrder        WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  userId           String?
+  userNameSnapshot String?
+  user             User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  startTime        DateTime
+  endTime          DateTime?
+  duration         Int? // minutes
+  hourlyRate       Float?
+  totalCost        Float?
 
   @@index([workOrderId])
   @@index([companyId])
@@ -1857,6 +1913,7 @@ model TimeEntry {
 model PurchaseOrder {
   id           String              @id @default(uuid())
   companyId    String
+  company      Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
   facilityId   String
   poNumber     String
   vendorName   String
@@ -1925,15 +1982,15 @@ model AiCostLog {
   companyId    String
   facilityId   String?
   userId       String?
-  provider     String   // openai | anthropic | ollama
-  model        String   // gpt-4o-mini, text-embedding-3-small, etc.
-  operation    String   // chat | embedding
-  chatbotType  String?  // HELP | MANUAL | MAINTENANCE (chat ise)
+  provider     String // openai | anthropic | ollama
+  model        String // gpt-4o-mini, text-embedding-3-small, etc.
+  operation    String // chat | embedding
+  chatbotType  String? // HELP | MANUAL | MAINTENANCE (chat ise)
   inputTokens  Int      @default(0)
   outputTokens Int      @default(0)
   totalTokens  Int      @default(0)
-  costUsd      Decimal  @db.Decimal(10, 6) @default(0)
-  durationMs   Int?     // Request latency
+  costUsd      Decimal  @default(0) @db.Decimal(10, 6)
+  durationMs   Int? // Request latency
   success      Boolean  @default(true)
   errorMessage String?
   createdAt    DateTime @default(now())
