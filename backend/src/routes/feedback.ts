@@ -30,13 +30,15 @@ router.post('/',
             const { type, title, description } = req.body;
             const db = getTenantPrisma(req.user!.companyId);
 
+            // userNameSnapshot column added in V7.2 migration — cast until Prisma client is regenerated.
             const feedback = await db.feedback.create({
                 data: {
                     type: type as FeedbackType,
                     title,
                     description,
                     userId: req.user!.id,
-                    companyId: req.user!.companyId},
+                    companyId: req.user!.companyId,
+                    ...({ userNameSnapshot: req.user!.name } as any)},
                 include: {
                     user: { select: { id: true, name: true, email: true } }}});
 

@@ -10,6 +10,7 @@ export interface CreateCommentInput {
     companyId: string;
     workOrderId: string;
     userId: string;
+    userNameSnapshot?: string;
     content: string;
     attachments?: Array<{ url: string; type: string; name: string }>;
 }
@@ -44,11 +45,15 @@ export const createComment = async (input: CreateCommentInput): Promise<CommentW
         throw new NotFoundError('Work order not found');
     }
 
+    // Snapshot user name for history survival
+    const authorUser = await db.user.findFirst({ where: { id: userId }, select: { name: true } });
+
     const comment = await db.workOrderComment.create({
         data: {
             companyId,
             workOrderId,
             userId,
+            userNameSnapshot: authorUser?.name ?? input.userNameSnapshot ?? null,
             content,
             attachments: attachments || [],
         },

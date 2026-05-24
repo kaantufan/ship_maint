@@ -15,12 +15,17 @@ export const logActivity = async (
     description: string,
     metadata?: Prisma.InputJsonValue,
     companyId?: string,
-    ipAddress?: string
+    ipAddress?: string,
+    userNameSnapshot?: string
 ): Promise<void> => {
     try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         await prisma.activityLog.create({
             data: {
                 userId,
+                // userNameSnapshot column added in V7.2 migration — Prisma client
+                // regenerated after migration is applied; cast until then.
+                ...(userNameSnapshot ? { userNameSnapshot } as any : {}),
                 action,
                 entityType,
                 entityId,
@@ -85,7 +90,8 @@ export const auditMiddleware = (
                             godAdminId: req.godAdminId || undefined
                         },
                         req.user!.companyId,
-                        clientIp
+                        clientIp,
+                        req.user!.name
                     ).catch((err) => logger.warn('Audit log write failed', { error: err?.message }));
                 });
             }

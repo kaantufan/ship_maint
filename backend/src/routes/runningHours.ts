@@ -74,6 +74,8 @@ router.post('/:partId/running-hours',
 
             // Create log and update part in a transaction
             const result = await db.$transaction(async (tx: any) => {
+                const recorder = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
+
                 // Create running hours log
                 const log = await tx.runningHoursLog.create({
                     data: {
@@ -81,6 +83,7 @@ router.post('/:partId/running-hours',
                         notes: notes || null,
                         partId,
                         recordedById: user.id,
+                        recordedByNameSnapshot: recorder?.name ?? null,
                         companyId: user.companyId
                     },
                     include: {
