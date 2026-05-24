@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { suppliersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
@@ -94,11 +94,13 @@ export default function Suppliers() {
         setIsModalOpen(true);
     };
 
-    const closeModal = () => {
+    const closeModal = useCallback(() => {
         setIsModalOpen(false);
         setEditingSupplier(null);
         reset();
-    };
+    }, [reset]);
+
+    const closeDeleteDialog = useCallback(() => setDeleteId(null), []);
 
     const onSubmit = (data: SupplierForm) => {
         const cleaned = {
@@ -243,7 +245,7 @@ export default function Suppliers() {
             {/* Delete Confirmation */}
             <ConfirmDialog
                 isOpen={!!deleteId}
-                onClose={() => setDeleteId(null)}
+                onClose={closeDeleteDialog}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
                 title={i18n('suppliers.deleteSupplier')}
                 message={i18n('suppliers.deleteConfirm')}

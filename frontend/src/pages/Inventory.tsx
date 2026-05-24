@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { inventoryAPI, suppliersAPI } from '../services/api';
@@ -150,11 +150,19 @@ export default function Inventory() {
         setIsModalOpen(true);
     };
 
-    const closeModal = () => {
+    const closeModal = useCallback(() => {
         setIsModalOpen(false);
         setEditingItem(null);
         reset();
-    };
+    }, [reset]);
+
+    const closeMovementModal = useCallback(() => {
+        setMovementModal({ isOpen: false });
+    }, []);
+
+    const closeDeleteDialog = useCallback(() => {
+        setDeleteId(null);
+    }, []);
 
     const onSubmit = (data: InventoryForm) => {
         const payload = {
@@ -413,7 +421,7 @@ export default function Inventory() {
             </Modal>
 
             {/* Stock Movement Modal */}
-            <Modal isOpen={movementModal.isOpen} onClose={() => setMovementModal({ isOpen: false })} title={`${t('inventory.movements')}: ${movementModal.itemName || ''}`} size="sm">
+            <Modal isOpen={movementModal.isOpen} onClose={closeMovementModal} title={`${t('inventory.movements')}: ${movementModal.itemName || ''}`} size="sm">
                 <form onSubmit={movementForm.handleSubmit(onMovementSubmit)} className="space-y-4">
                     <div>
                         <label className="label">{t('inventory.movementType')} *</label>
@@ -445,7 +453,7 @@ export default function Inventory() {
             {/* Delete Confirmation */}
             <ConfirmDialog
                 isOpen={!!deleteId}
-                onClose={() => setDeleteId(null)}
+                onClose={closeDeleteDialog}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
                 title={t('inventory.deleteItem')}
                 message={t('common.deleteConfirm')}

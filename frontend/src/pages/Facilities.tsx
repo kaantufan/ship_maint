@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { facilitiesAPI } from '../services/api';
@@ -129,11 +129,13 @@ export default function Facilities() {
         setIsModalOpen(true);
     };
 
-    const closeModal = () => {
+    const closeModal = useCallback(() => {
         setIsModalOpen(false);
         setEditingFacility(null);
         reset();
-    };
+    }, [reset]);
+
+    const closeDeleteDialog = useCallback(() => setDeleteId(null), []);
 
     const onSubmit = (formData: FacilityForm) => {
         const cleaned: FacilityForm = {
@@ -458,7 +460,7 @@ export default function Facilities() {
             {/* Delete Confirmation */}
             <ConfirmDialog
                 isOpen={!!deleteId}
-                onClose={() => setDeleteId(null)}
+                onClose={closeDeleteDialog}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
                 title={i18t('facilities.deleteTitle', 'Delete {{facility}}', { facility: t.facility })}
                 message={i18t('facilities.deleteMessage', 'Are you sure you want to delete this {{facility}}? All {{systems}} and {{parts}} will also be deleted.', { facility: t.facility.toLowerCase(), systems: t.systems.toLowerCase(), parts: t.parts.toLowerCase() })}

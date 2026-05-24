@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
@@ -216,12 +216,16 @@ export default function Personnel() {
         setIsModalOpen(true);
     };
 
-    const closeModal = () => {
+    const closeModal = useCallback(() => {
         setIsModalOpen(false);
         setEditing(null);
         setSelectedFacilities([]);
         reset();
-    };
+    }, [reset]);
+
+    const closeDeleteDialog = useCallback(() => setDeleteId(null), []);
+    const closeBulkDeleteDialog = useCallback(() => setBulkDeleteOpen(false), []);
+    const closeCredentialsModal = useCallback(() => setCreatedCredentials(null), []);
 
     const onSubmit = (d: PersonnelForm) => {
         const payload = {
@@ -556,7 +560,7 @@ export default function Personnel() {
 
             <ConfirmDialog
                 isOpen={!!deleteId}
-                onClose={() => setDeleteId(null)}
+                onClose={closeDeleteDialog}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
                 title={i18t('personnel.deletePersonnel')}
                 message={i18t('personnel.deletePersonnelConfirm')}
@@ -566,7 +570,7 @@ export default function Personnel() {
 
             <ConfirmDialog
                 isOpen={bulkDeleteOpen}
-                onClose={() => setBulkDeleteOpen(false)}
+                onClose={closeBulkDeleteDialog}
                 onConfirm={handleBulkDelete}
                 title={i18t('bulkActions.deleteSelected')}
                 message={i18t('bulkActions.confirmDelete', { count: selection.selectedIds.length })}
@@ -576,7 +580,7 @@ export default function Personnel() {
 
             <CredentialsModal
                 isOpen={!!createdCredentials}
-                onClose={() => setCreatedCredentials(null)}
+                onClose={closeCredentialsModal}
                 credentials={createdCredentials}
             />
 
