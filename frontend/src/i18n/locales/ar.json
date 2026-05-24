@@ -122,7 +122,8 @@
     "added": "تمت الإضافة",
     "notesPlaceholder": "ملاحظات إضافية...",
     "upload": "رفع",
-    "and": "و"
+    "and": "و",
+    "unknownUser": "—"
   },
   "nav": {
     "dashboard": "لوحة التحكم",

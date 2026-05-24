@@ -122,7 +122,8 @@
     "added": "已添加",
     "notesPlaceholder": "附加备注...",
     "upload": "上传",
-    "and": "和"
+    "and": "和",
+    "unknownUser": "—"
   },
   "nav": {
     "dashboard": "仪表盘",

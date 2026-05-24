@@ -9,7 +9,6 @@
  *  (5) disabled state applied
  *  (6) required marker shown when required=true
  */
-import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { Select, SelectItem } from './select';

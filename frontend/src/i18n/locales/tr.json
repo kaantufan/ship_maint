@@ -122,7 +122,8 @@
     "added": "Eklendi",
     "notesPlaceholder": "Ek notlar...",
     "upload": "Yükle",
-    "and": "ve"
+    "and": "ve",
+    "unknownUser": "—"
   },
   "sectors": {
     "default": "Genel",

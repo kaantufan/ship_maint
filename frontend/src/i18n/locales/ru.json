@@ -122,7 +122,8 @@
     "added": "Добавлено",
     "notesPlaceholder": "Дополнительные примечания...",
     "upload": "Загрузить",
-    "and": "и"
+    "and": "и",
+    "unknownUser": "—"
   },
   "nav": {
     "dashboard": "Панель",

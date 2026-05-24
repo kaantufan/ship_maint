@@ -122,7 +122,8 @@
     "added": "Adicionado",
     "notesPlaceholder": "Notas adicionais...",
     "upload": "Enviar",
-    "and": "e"
+    "and": "e",
+    "unknownUser": "—"
   },
   "nav": {
     "dashboard": "Painel",

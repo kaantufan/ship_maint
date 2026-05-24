@@ -59,7 +59,9 @@ interface WorkOrder {
     system?: { id: string; name: string };
     part?: { id: string; name: string; partNumber?: string };
     assignedTo?: { id: string; name: string; rank?: { name: string } };
+    assignedToNameSnapshot?: string | null;
     createdBy?: { id: string; name: string };
+    createdByNameSnapshot?: string | null;
     checklist: Array<{
         id: string;
         description: string;
@@ -442,9 +444,9 @@ export default function WorkOrders() {
                                                     <Wrench size={12} /> {wo.part.name}
                                                 </span>
                                             )}
-                                            {wo.assignedTo && (
+                                            {(wo.assignedTo || wo.assignedToNameSnapshot) && (
                                                 <span className="flex items-center gap-1">
-                                                    <User size={12} /> {wo.assignedTo.name}
+                                                    <User size={12} /> {wo.assignedTo?.name ?? wo.assignedToNameSnapshot ?? '—'}
                                                 </span>
                                             )}
                                             {wo.dueDate && (
@@ -506,9 +508,9 @@ export default function WorkOrders() {
                                                 <p className="text-sm font-medium text-n-text line-clamp-2">{wo.title}</p>
                                                 <div className="flex items-center justify-between mt-2">
                                                     <div className="flex items-center gap-2 text-[11px] text-n-muted">
-                                                        {wo.assignedTo && (
+                                                        {(wo.assignedTo || wo.assignedToNameSnapshot) && (
                                                             <span className="flex items-center gap-1">
-                                                                <User size={10} /> {wo.assignedTo.name.split(' ')[0]}
+                                                                <User size={10} /> {(wo.assignedTo?.name ?? wo.assignedToNameSnapshot ?? '—').split(' ')[0]}
                                                             </span>
                                                         )}
                                                         {wo.dueDate && (

@@ -122,7 +122,8 @@
     "added": "Ajouté",
     "notesPlaceholder": "Notes supplémentaires...",
     "upload": "Téléverser",
-    "and": "et"
+    "and": "et",
+    "unknownUser": "—"
   },
   "nav": {
     "dashboard": "Tableau de bord",

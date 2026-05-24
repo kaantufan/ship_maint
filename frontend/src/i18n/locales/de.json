@@ -122,7 +122,8 @@
     "added": "Hinzugefügt",
     "notesPlaceholder": "Zusätzliche Notizen...",
     "upload": "Hochladen",
-    "and": "und"
+    "and": "und",
+    "unknownUser": "—"
   },
   "nav": {
     "dashboard": "Dashboard",

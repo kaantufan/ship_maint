@@ -9,9 +9,8 @@
  *  (5) DropdownMenuCheckboxItem toggles checked state
  *  (6) DropdownMenuSeparator and DropdownMenuLabel render
  */
-import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import {
     DropdownMenu, DropdownMenuTrigger, DropdownMenuContent,
     DropdownMenuItem, DropdownMenuCheckboxItem, DropdownMenuSeparator,

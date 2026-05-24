@@ -122,7 +122,8 @@
     "added": "추가됨",
     "notesPlaceholder": "추가 메모...",
     "upload": "업로드",
-    "and": "및"
+    "and": "및",
+    "unknownUser": "—"
   },
   "nav": {
     "dashboard": "대시보드",

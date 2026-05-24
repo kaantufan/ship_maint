@@ -122,7 +122,8 @@
     "added": "Added",
     "notesPlaceholder": "Additional notes...",
     "upload": "Upload",
-    "and": "and"
+    "and": "and",
+    "unknownUser": "—"
   },
   "sectors": {
     "default": "General",

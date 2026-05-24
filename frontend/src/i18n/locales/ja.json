@@ -122,7 +122,8 @@
     "added": "追加済み",
     "notesPlaceholder": "追加メモ...",
     "upload": "アップロード",
-    "and": "と"
+    "and": "と",
+    "unknownUser": "—"
   },
   "nav": {
     "dashboard": "ダッシュボード",

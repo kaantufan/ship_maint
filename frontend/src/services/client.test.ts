@@ -14,7 +14,7 @@
  * nock setup. We test the pure helper functions and contract rather than
  * exercising the full refresh loop.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 
 // ─── getCookie ────────────────────────────────────────────────────────────────
 

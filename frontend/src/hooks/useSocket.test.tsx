@@ -10,7 +10,6 @@
  *  (6) Cleanup disconnects socket on unmount
  *  (7) Does not connect when not authenticated
  */
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { useSocket } from './useSocket';
@@ -43,10 +42,10 @@ function createMockSocket() {
 }
 
 let mockSocketInstance = createMockSocket();
-const mockIo = vi.fn(() => mockSocketInstance as any);
+const mockIo = vi.fn((_url?: any, _opts?: any) => mockSocketInstance as any);
 
 vi.mock('socket.io-client', () => ({
-    io: (...args: any[]) => mockIo(...args),
+    io: (url: any, opts: any) => mockIo(url, opts),
 }));
 
 // ─── Reset ────────────────────────────────────────────────────────────────────

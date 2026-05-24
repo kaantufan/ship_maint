@@ -511,12 +511,12 @@ export default function WorkOrderDetail() {
                             {workOrder.part && (
                                 <DetailRow icon={<Wrench size={14} />} label={t.part} value={`${workOrder.part.name}${workOrder.part.partNumber ? ` (${workOrder.part.partNumber})` : ''}`} />
                             )}
-                            <DetailRow icon={<User size={14} />} label={i18t('workOrders.createdBy', 'Created By')} value={workOrder.createdBy?.name || '-'} />
-                            {workOrder.assignedTo && (
-                                <DetailRow icon={<User size={14} />} label={i18t('workOrders.assignedTo', 'Assigned To')} value={`${workOrder.assignedTo.name}${workOrder.assignedTo.rank ? ` · ${workOrder.assignedTo.rank.name}` : ''}`} />
+                            <DetailRow icon={<User size={14} />} label={i18t('workOrders.createdBy', 'Created By')} value={workOrder.createdBy?.name ?? workOrder.createdByNameSnapshot ?? '—'} />
+                            {(workOrder.assignedTo || workOrder.assignedToNameSnapshot) && (
+                                <DetailRow icon={<User size={14} />} label={i18t('workOrders.assignedTo', 'Assigned To')} value={workOrder.assignedTo ? `${workOrder.assignedTo.name}${workOrder.assignedTo.rank ? ` · ${workOrder.assignedTo.rank.name}` : ''}` : (workOrder.assignedToNameSnapshot ?? '—')} />
                             )}
-                            {workOrder.completedBy && (
-                                <DetailRow icon={<CheckCircle2 size={14} />} label={i18t('workOrders.completedBy', 'Completed By')} value={workOrder.completedBy.name} />
+                            {(workOrder.completedBy || workOrder.completedByNameSnapshot) && (
+                                <DetailRow icon={<CheckCircle2 size={14} />} label={i18t('workOrders.completedBy', 'Completed By')} value={workOrder.completedBy?.name ?? workOrder.completedByNameSnapshot ?? '—'} />
                             )}
                         </div>
 
