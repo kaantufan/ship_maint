@@ -8,11 +8,15 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { DownloadSimple as Download, X, ShareNetwork as Share, Plus, DeviceMobile as Smartphone, Desktop as Monitor, ArrowUp } from '@phosphor-icons/react';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { hapticFeedback } from '../utils/pwa';
+import { useChatStore } from '../store/chatStore';
 
 export default function InstallPrompt() {
     const { canInstall, isInstalled, isIOS, platform, promptInstall } = useInstallPrompt();
     const [visible, setVisible] = useState(false);
     const [dismissed, setDismissed] = useState(false);
+    // B9 Option A: hide the install banner while the chat panel is open so they
+    // don't overlap at the same bottom-right position.
+    const isChatOpen = useChatStore((s) => s.isChatOpen);
 
     // Show prompt after 60s of usage, but only if not dismissed before
     useEffect(() => {
@@ -50,7 +54,7 @@ export default function InstallPrompt() {
         }
     };
 
-    if (!visible || isInstalled) return null;
+    if (!visible || isInstalled || isChatOpen) return null;
 
     return (
         <AnimatePresence>

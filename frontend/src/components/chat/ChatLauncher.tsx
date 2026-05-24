@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { ChatCircle as MessageCircle, X } from '@phosphor-icons/react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ChatPanel from './ChatPanel';
+import { useChatStore } from '../../store/chatStore';
 
 type ChatbotType = 'HELP' | 'MANUAL' | 'MAINTENANCE';
 
@@ -9,18 +10,26 @@ export default function ChatLauncher() {
   const [isOpen, setIsOpen] = useState(false);
   const [chatbotType, setChatbotType] = useState<ChatbotType>('HELP');
   const [hasInteracted, setHasInteracted] = useState(false);
+  const setChatOpen = useChatStore((s) => s.setChatOpen);
 
   const handleToggle = () => {
-    setIsOpen((v) => !v);
+    const next = !isOpen;
+    setIsOpen(next);
+    setChatOpen(next);
     if (!hasInteracted) setHasInteracted(true);
   };
+
+  const handleClose = useCallback(() => {
+    setIsOpen(false);
+    setChatOpen(false);
+  }, [setChatOpen]);
 
   return (
     <>
       {/* Chat Panel */}
       <ChatPanel
         isOpen={isOpen}
-        onClose={() => setIsOpen(false)}
+        onClose={handleClose}
         chatbotType={chatbotType}
         onChangeChatbotType={setChatbotType}
         showTypeSelector
