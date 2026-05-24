@@ -1,0 +1,268 @@
+/**
+ * Layout.test.tsx — Tier 3 layout component suite
+ *
+ * The Layout component imports many subsystems. We stub them all
+ * and focus on the role-based visibility contract:
+ *  (1) FacilitySwitcher renders in the sidebar
+ *  (2) Admin role shows the admin navigation link
+ *  (3) Non-admin roles do NOT see the admin link
+ *  (4) User display name appears in the sidebar
+ */
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useAuthStore } from '../store/authStore';
+import { useFacilityStore } from '../store/facilityStore';
+import Layout from './Layout';
+
+// ─── Stub every complex dependency ───────────────────────────────────────────
+
+vi.mock('react-router-dom', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('react-router-dom')>();
+    return {
+        ...actual,
+        Outlet: () => <div data-testid="outlet" />,
+        NavLink: ({ to, children, className }: any) => {
+            const cls = typeof className === 'function' ? className({ isActive: false }) : className;
+            return <a href={to} className={cls} data-testid={`navlink-${to.replace('/', '')}`}>{
+                typeof children === 'function' ? children({ isActive: false }) : children
+            }</a>;
+        },
+        useNavigate: () => vi.fn(),
+    };
+});
+
+vi.mock('framer-motion', () => ({
+    motion: new Proxy({}, {
+        get: (_t, prop) => {
+            const el = prop as string;
+            return ({ children, ...rest }: any) => {
+                const { initial, animate, exit, transition, whileTap, layoutId, style, ...domProps } = rest;
+                void initial; void animate; void exit; void transition; void whileTap; void layoutId; void style;
+                return React.createElement(el, domProps, children);
+            };
+        },
+    }),
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+
+vi.mock('../store/adminStore', () => ({
+    useAdminStore: () => ({
+        impersonation: { isImpersonating: false, originalUser: null, targetUser: null },
+        stopImpersonation: vi.fn(),
+    }),
+}));
+
+vi.mock('../store/networkStore', () => ({
+    useNetworkStore: () => ({ initialize: vi.fn() }),
+}));
+
+vi.mock('../hooks/useBranding', () => ({
+    useBranding: () => ({ branding: { appTitle: 'Neryth', logoUrl: null } }),
+}));
+
+vi.mock('../hooks/useTerminology', () => ({
+    useTerminology: () => ({
+        facility: 'Facility', facilities: 'Facilities', system: 'System',
+        dashboard: 'Dashboard', workOrders: 'Work Orders', maintenance: 'Maintenance',
+        inventory: 'Inventory', fleet: 'Fleet', personnel: 'Personnel',
+        systemAdmin: 'System Admin', settings: 'Settings', manuals: 'Manuals',
+        certificates: 'Certificates', suppliers: 'Suppliers',
+        management: 'Management', mainMenu: 'Main Menu',
+        myAccount: 'My Account', logOut: 'Log Out',
+        collapseMenu: 'Collapse Menu', expandMenu: 'Expand Menu',
+        maintenanceSystem: 'Maintenance System',
+    }),
+}));
+
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({ t: (k: string) => k }),
+}));
+
+vi.mock('../services/api', () => ({
+    authAPI: { me: vi.fn().mockResolvedValue({ data: { company: null } }), logout: vi.fn() },
+}));
+
+vi.mock('../services/queryKeys', () => ({
+    queryKeys: { auth: { me: () => ['auth-me'] as const } },
+}));
+
+vi.mock('./NotificationBell', () => ({
+    default: () => <div data-testid="notification-bell" />,
+}));
+
+vi.mock('./ThemeToggle', () => ({
+    default: () => <div data-testid="theme-toggle" />,
+}));
+
+vi.mock('./Breadcrumbs', () => ({
+    default: () => <div data-testid="breadcrumbs" />,
+}));
+
+vi.mock('./TrialBanner', () => ({
+    default: () => null,
+}));
+
+vi.mock('./BottomNav', () => ({
+    default: () => <div data-testid="bottom-nav" />,
+}));
+
+vi.mock('./OfflineBanner', () => ({
+    default: () => null,
+}));
+
+vi.mock('./UpdatePrompt', () => ({
+    default: () => null,
+}));
+
+vi.mock('./InstallPrompt', () => ({
+    default: () => null,
+}));
+
+vi.mock('./CommandPalette', () => ({
+    default: () => null,
+}));
+
+vi.mock('./FacilitySwitcher', () => ({
+    default: () => <div data-testid="facility-switcher">FacilitySwitcher</div>,
+}));
+
+vi.mock('./chat/ChatLauncher', () => ({
+    default: () => null,
+}));
+
+vi.mock('./onboarding/OnboardingTour', () => ({
+    default: () => null,
+}));
+
+vi.mock('./onboarding/HelpButton', () => ({
+    default: () => null,
+}));
+
+vi.mock('./BottomTabBar', () => ({
+    default: () => null,
+}));
+
+vi.mock('./QRScanButton', () => ({
+    default: () => null,
+}));
+
+vi.mock('./FeedbackWidget', () => ({
+    default: () => null,
+}));
+
+vi.mock('./NerythLogo', () => ({
+    default: ({ collapsed }: { collapsed?: boolean }) => (
+        <div data-testid="neryth-logo" data-collapsed={collapsed} />
+    ),
+}));
+
+vi.mock('../config/sidebarRegistry', () => ({
+    getSidebarItemsForSector: () => [],
+}));
+
+vi.mock('../utils/pwa', () => ({
+    requestPersistentStorage: vi.fn(),
+}));
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+const makeUser = (role: string) => ({
+    id: 'u-1',
+    email: 'test@neryth.com',
+    name: 'Test User',
+    role: role as any,
+    companyId: 'c-1',
+    companyName: 'Neryth Co',
+});
+
+function renderLayout(role: string) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    useAuthStore.setState({ token: 'tok', user: makeUser(role), isAuthenticated: true, refreshToken: null });
+    useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
+
+    return render(
+        <MemoryRouter>
+            <QueryClientProvider client={qc}>
+                <Layout />
+            </QueryClientProvider>
+        </MemoryRouter>
+    );
+}
+
+// ─── Reset ────────────────────────────────────────────────────────────────────
+
+beforeEach(() => {
+    useAuthStore.setState({ token: null, user: null, isAuthenticated: false, refreshToken: null });
+});
+
+// ───���─────────────────────────────────────────────────────────────────────���───
+// Facility switcher renders
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('Layout — FacilitySwitcher', () => {
+    it('renders FacilitySwitcher in the sidebar', () => {
+        renderLayout('ADMIN');
+        expect(screen.getByTestId('facility-switcher')).toBeDefined();
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// User display name — sidebar renders user's name at least once
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('Layout — user name display', () => {
+    it('shows user name somewhere in the rendered layout', () => {
+        renderLayout('TECHNICIAN');
+        // user?.name appears in multiple places: sidebar avatar row (line 422)
+        // and the top-bar profile (line 511). queryAllByText finds any occurrence.
+        const els = screen.queryAllByText('Test User');
+        expect(els.length).toBeGreaterThan(0);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Settings navigation link (admin-only sidebar item)
+// The Layout renders /settings only for isAdmin() users.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('Layout — settings nav link visibility (admin-only)', () => {
+    it('shows settings navigation link for ADMIN role', () => {
+        renderLayout('ADMIN');
+        const settingsLink = document.querySelector('[href="/settings"]') as HTMLAnchorElement | null;
+        expect(settingsLink).not.toBeNull();
+    });
+
+    it('shows settings navigation link for SUPER_ADMIN', () => {
+        renderLayout('SUPER_ADMIN');
+        const settingsLink = document.querySelector('[href="/settings"]') as HTMLAnchorElement | null;
+        expect(settingsLink).not.toBeNull();
+    });
+
+    it('does NOT show settings link for TECHNICIAN', () => {
+        renderLayout('TECHNICIAN');
+        const settingsLink = document.querySelector('[href="/settings"]') as HTMLAnchorElement | null;
+        expect(settingsLink).toBeNull();
+    });
+
+    it('does NOT show settings link for VIEWER', () => {
+        renderLayout('VIEWER');
+        const settingsLink = document.querySelector('[href="/settings"]') as HTMLAnchorElement | null;
+        expect(settingsLink).toBeNull();
+    });
+
+    it('does NOT show settings link for REQUESTER', () => {
+        renderLayout('REQUESTER');
+        const settingsLink = document.querySelector('[href="/settings"]') as HTMLAnchorElement | null;
+        expect(settingsLink).toBeNull();
+    });
+
+    it('MANAGER with no rank permission does NOT see settings', () => {
+        // MANAGER role: not isAdmin() → no settings link (but could see personnel if rank says so)
+        renderLayout('MANAGER');
+        const settingsLink = document.querySelector('[href="/settings"]') as HTMLAnchorElement | null;
+        expect(settingsLink).toBeNull();
+    });
+});
