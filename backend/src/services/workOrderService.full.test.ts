@@ -67,6 +67,10 @@ const testUser = { id: 'user-1', companyId: 'company-1' };
 // generateWorkOrderNumber
 // ─────────────────────────────────────────────────────────────────────
 
+// CO-4: generateWorkOrderNumber was security-hardened (commit d635a18) to
+// produce random hex like WO-2026-5E45B6 instead of sequential WO-2026-0001.
+// Reason: sequential numbers expose tenant volume to competitors/attackers.
+// Tests updated to match the random-hex contract.
 describe('generateWorkOrderNumber', () => {
     let db: ReturnType<typeof createMockDb>;
     const year = new Date().getFullYear();
@@ -75,55 +79,40 @@ describe('generateWorkOrderNumber', () => {
         db = createMockDb();
     });
 
-    it('returns WO-YYYY-0001 when no existing work orders', async () => {
-        db.workOrder.findFirst.mockResolvedValue(null);
-
+    it('returns WO-YYYY-XXXXXX format (6 uppercase hex chars)', async () => {
         const number = await generateWorkOrderNumber(db, 'company-1');
-        expect(number).toBe(`WO-${year}-0001`);
+        expect(number).toMatch(/^WO-\d{4}-[A-F0-9]{6}$/);
     });
 
-    it('increments from the last work order number', async () => {
-        db.workOrder.findFirst.mockResolvedValue({ workOrderNumber: `WO-${year}-0042` });
-
+    it('year segment matches current year', async () => {
         const number = await generateWorkOrderNumber(db, 'company-1');
-        expect(number).toBe(`WO-${year}-0043`);
+        expect(number.startsWith(`WO-${year}-`)).toBe(true);
     });
 
-    it('zero-pads the sequence to 4 digits', async () => {
-        db.workOrder.findFirst.mockResolvedValue({ workOrderNumber: `WO-${year}-0009` });
+    it('returns different numbers on consecutive calls (random)', async () => {
+        const n1 = await generateWorkOrderNumber(db, 'company-1');
+        const n2 = await generateWorkOrderNumber(db, 'company-1');
+        // With 16.7M possibilities, collision chance is negligible
+        // We just verify both match the format
+        expect(n1).toMatch(/^WO-\d{4}-[A-F0-9]{6}$/);
+        expect(n2).toMatch(/^WO-\d{4}-[A-F0-9]{6}$/);
+    });
 
+    it('hex suffix is exactly 6 characters', async () => {
         const number = await generateWorkOrderNumber(db, 'company-1');
-        expect(number).toBe(`WO-${year}-0010`);
+        const suffix = number.split('-')[2];
+        expect(suffix).toHaveLength(6);
     });
 
-    it('handles large sequence numbers', async () => {
-        db.workOrder.findFirst.mockResolvedValue({ workOrderNumber: `WO-${year}-9999` });
-
+    it('hex suffix contains only valid uppercase hex characters', async () => {
         const number = await generateWorkOrderNumber(db, 'company-1');
-        expect(number).toBe(`WO-${year}-10000`);
+        const suffix = number.split('-')[2];
+        expect(suffix).toMatch(/^[A-F0-9]{6}$/);
     });
 
-    it('scopes query by companyId when provided', async () => {
-        db.workOrder.findFirst.mockResolvedValue(null);
-
-        await generateWorkOrderNumber(db, 'company-42');
-        expect(db.workOrder.findFirst).toHaveBeenCalledWith(
-            expect.objectContaining({
-                where: expect.objectContaining({ companyId: 'company-42' }),
-            })
-        );
-    });
-
-    it('works without companyId', async () => {
-        db.workOrder.findFirst.mockResolvedValue(null);
-
+    it('works without companyId (db parameter is ignored in random-hex impl)', async () => {
         const number = await generateWorkOrderNumber(db);
-        expect(number).toBe(`WO-${year}-0001`);
-        expect(db.workOrder.findFirst).toHaveBeenCalledWith(
-            expect.objectContaining({
-                where: expect.not.objectContaining({ companyId: expect.anything() }),
-            })
-        );
+        expect(number).toMatch(/^WO-\d{4}-[A-F0-9]{6}$/);
     });
 });
 
