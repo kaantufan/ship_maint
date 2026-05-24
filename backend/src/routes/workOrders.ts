@@ -509,13 +509,21 @@ router.patch('/:id/checklist/:checklistId',
                 return;
             }
 
+            let completedByNameSnapshot: string | null = null;
+            if (!item.isCompleted) {
+                // Completing — look up current user's name for the snapshot
+                const completingUser = await db.user.findFirst({ where: { id: user.id }, select: { name: true } });
+                completedByNameSnapshot = completingUser?.name ?? null;
+            }
+
             const updated = await db.workOrderChecklist.update({
                 where: { id: req.params.checklistId },
                 data: {
                     isCompleted: !item.isCompleted,
                     completedById: !item.isCompleted ? user.id : null,
+                    completedByNameSnapshot,
                     completedAt: !item.isCompleted ? new Date() : null
-                },
+                } as any,
                 include: {
                     completedBy: { select: { id: true, name: true } }
                 }
