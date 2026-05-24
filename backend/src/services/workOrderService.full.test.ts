@@ -48,6 +48,13 @@ function createMockDb() {
         },
         user: {
             findMany: vi.fn().mockResolvedValue([]),
+            findFirst: vi.fn().mockResolvedValue(null),
+        },
+        part: {
+            findFirst: vi.fn().mockResolvedValue(null),
+        },
+        notification: {
+            createMany: vi.fn().mockResolvedValue({ count: 0 }),
         },
         $transaction: vi.fn().mockImplementation(async (fn: any) => fn(db)),
     };

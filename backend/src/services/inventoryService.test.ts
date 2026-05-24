@@ -23,6 +23,10 @@ function createMockDb() {
         },
         user: {
             findMany: vi.fn().mockResolvedValue([]),
+            findFirst: vi.fn().mockResolvedValue(null),
+        },
+        supplier: {
+            findFirst: vi.fn().mockResolvedValue(null),
         },
         notification: {
             createMany: vi.fn().mockResolvedValue({ count: 0 }),

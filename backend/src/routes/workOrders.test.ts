@@ -292,7 +292,8 @@ describe('GET /:id - get work order detail', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(404);
-        expect(res.body.error).toBe('Work order not found');
+        expect(res.body.error.code).toBe('WORK_ORDER_NOT_FOUND');
+        expect(res.body.error.message).toBe('Work order not found');
     });
 
     it('should return 500 when database throws', async () => {
@@ -304,7 +305,8 @@ describe('GET /:id - get work order detail', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(500);
-        expect(res.body.error).toBe('Failed to fetch work order');
+        expect(res.body.error.code).toBe('WORK_ORDER_FETCH_FAILED');
+        expect(res.body.error.message).toBe('Failed to fetch work order');
     });
 });
 
@@ -683,7 +685,8 @@ describe('PATCH /:id/waiting-reason - set waiting reason', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(403);
-        expect(res.body.error).toBe('Only assignee or admin can set waiting reason');
+        expect(res.body.error.code).toBe('WORK_ORDER_WAITING_FORBIDDEN');
+        expect(res.body.error.message).toBe('Only assignee or admin can set waiting reason');
     });
 
     it('should return 404 when work order not found', async () => {
@@ -698,7 +701,8 @@ describe('PATCH /:id/waiting-reason - set waiting reason', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(404);
-        expect(res.body.error).toBe('Work order not found');
+        expect(res.body.error.code).toBe('WORK_ORDER_NOT_FOUND');
+        expect(res.body.error.message).toBe('Work order not found');
     });
 
     it('should return 400 when validation fails', async () => {

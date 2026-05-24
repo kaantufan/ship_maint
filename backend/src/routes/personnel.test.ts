@@ -188,8 +188,8 @@ describe('GET /:id - get personnel detail', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(404);
-        expect(res.body.success).toBe(false);
-        expect(res.body.error).toBe('Personnel not found');
+        expect(res.body.error.code).toBe('PERSONNEL_NOT_FOUND');
+        expect(res.body.error.message).toBe('Personnel not found');
     });
 
     it('should return 500 when database throws', async () => {
@@ -201,7 +201,8 @@ describe('GET /:id - get personnel detail', () => {
         await handler(req, res);
 
         expect(res.statusCode).toBe(500);
-        expect(res.body.error).toBe('Failed to fetch personnel');
+        expect(res.body.error.code).toBe('PERSONNEL_FETCH_FAILED');
+        expect(res.body.error.message).toBe('Failed to fetch personnel');
     });
 
     it('should filter by TECHNICIAN role in the query', async () => {
