@@ -83,4 +83,9 @@ for (const file of walk(ROOT)) {
 }
 
 if (leaks > 0) {
-    console.error(`\n❌ ${leaks} leak found. Use useTerminology() instead of hardcoded sector terms.`)
+    console.error(`\n❌ ${leaks} leak(s) found. Use useTerminology() instead of hardcoded sector terms.`);
+    process.exit(1);
+} else {
+    console.log('✅ No i18n sector leaks found.');
+    process.exit(0);
+}
