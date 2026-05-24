@@ -114,7 +114,8 @@ vi.mock('../utils/deviceParser', () => ({
     isSameDevice: vi.fn().mockReturnValue(false)}));
 
 // Mock the middleware — authenticate just attaches req.user and calls next,
-// authorize just calls next if role matches
+// authorize/requireRole just pass through for unit tests (RBAC is tested
+// separately in middleware/requireRole.test.ts and integration tests).
 vi.mock('../middleware', () => ({
     authenticate: vi.fn((req: any, _res: any, next: any) => {
         // If req.user is already set by the test, just pass through
@@ -128,6 +129,22 @@ vi.mock('../middleware', () => ({
     authorize: vi.fn((...roles: string[]) => {
         return (req: any, _res: any, next: any) => {
             if (req.user && roles.includes(req.user.role)) {
+                next();
+            } else {
+                _res.status(403).json({ success: false, error: 'Insufficient permissions' });
+            }
+        };
+    }),
+    // Added 2026-05-23 (P1-1 fix follow-up): auth.ts now uses requireRole
+    // (hierarchy-aware, from P0-1 migration) on PUT /terminology, /me etc.
+    // Test mock just passes through — role hierarchy is covered in
+    // requireRole.test.ts. Tests that exercise role-gated endpoints should
+    // set req.user explicitly.
+    requireRole: vi.fn((_minimumRole: any) => {
+        return (req: any, _res: any, next: any) => {
+            // Pass through. If a test wants to assert role enforcement,
+            // it can spy on this factory directly.
+            if (req.user || _minimumRole === undefined) {
                 next();
             } else {
                 _res.status(403).json({ success: false, error: 'Insufficient permissions' });
@@ -324,6 +341,98 @@ describe('Auth Routes', () => {
             } finally {
                 (configModule.config as any).nodeEnv = originalNodeEnv;
             }
+        });
+
+        // ──────────────────────────────────────────────────────────────
+        // P1-1 (2026-05-23) — cross-tenant phishing prevention
+        // sec_auditor_cia track flagged unconditional fallback as a phishing
+        // vector: attacker spins up evil.neryth.com, victim is lured there,
+        // victim's real credentials silently auth against their real tenant
+        // while UI shows evil's branding. Fix: fallback ONLY when req.tenantId
+        // is undefined. When subdomain resolves to a tenant, that tenant is
+        // the ONLY one searched.
+        // ──────────────────────────────────────────────────────────────
+        it('P1-1: should NOT cross-tenant fallback when req.tenantId is set and user missing in that tenant', async () => {
+            // Subdomain says tenant-A. User does NOT exist in tenant-A.
+            // Even though the user exists in tenant-B (mocked findFirst), the
+            // server must NOT find them — fallback is forbidden in this path.
+            mockPrisma.user.findUnique.mockResolvedValue(null);
+            const otherTenantUser = buildMockDbUser({
+                companyId: 'tenant-B',
+                company: { id: 'tenant-B', name: 'Other Co', isActive: true, logoUrl: null, terminology: {} }
+            });
+            mockPrisma.user.findFirst.mockResolvedValue(otherTenantUser);
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { identifier: 'victim@example.com', password: 'password123' },
+                tenantId: 'tenant-A',  // subdomain resolved → tenant context present
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
+            const res = buildRes();
+
+            await handler(req, res);
+
+            // Uniform 401 — no leak that user exists elsewhere
+            expect(res.statusCode).toBe(401);
+            expect(res.body.error).toBe('Invalid credentials');
+            // CRITICAL: cross-tenant fallback must NOT have been invoked
+            expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
+            // Constant-time bcrypt was still burned (timing-attack guard)
+            expect(mockAuthService.recordLoginAttempt).toHaveBeenCalled();
+        });
+
+        it('P1-1: should NOT issue session for cross-tenant user even if findFirst is wired (defense-in-depth)', async () => {
+            // Belt-and-suspenders: if a future refactor accidentally re-enables
+            // the unconditional fallback, this test still catches the breach.
+            // We simulate Step 1 returning null (no user in tenant-A) and assert
+            // that the response is 401 — i.e. no JWT is issued, regardless of
+            // what findFirst would return.
+            mockPrisma.user.findUnique.mockResolvedValue(null);
+            // Wire findFirst to return a real-looking user in another tenant.
+            const crossTenantUser = buildMockDbUser({
+                id: 'user-from-other-tenant',
+                companyId: 'tenant-evil',
+                company: { id: 'tenant-evil', name: 'Evil Co', isActive: true, logoUrl: null, terminology: {} }
+            });
+            mockPrisma.user.findFirst.mockResolvedValue(crossTenantUser);
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { identifier: 'someone@victim.com', password: 'password123' },
+                tenantId: 'tenant-good',
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
+            const res = buildRes();
+
+            await handler(req, res);
+
+            // No 200, no tokens, no session — must be 401.
+            expect(res.statusCode).toBe(401);
+            expect(res.body.success).toBeFalsy();
+            // No cookies set (no refresh/access token issued)
+            expect((res as any).cookies?.refreshToken).toBeFalsy();
+        });
+
+        it('P1-1: tenantless path (app.neryth.com) must still fall back — backward-compat preserved', async () => {
+            // Documents the SAFE path: when req.tenantId is undefined,
+            // findFirst is invoked (legacy behavior). This is the
+            // app.neryth.com shared shell scenario, protected by JWT
+            // companyId + tenantPrisma extension at the data layer.
+            // See tenantIsolation.appSubdomain.test.ts.
+            mockPrisma.user.findUnique.mockResolvedValue(null);
+            mockPrisma.user.findFirst.mockResolvedValue(null); // no match → 401
+
+            const req = createMockReq({
+                method: 'POST',
+                body: { identifier: 'someone@example.com', password: 'password123' },
+                // tenantId intentionally NOT set
+                headers: { 'user-agent': 'vitest/1.0', 'content-type': 'application/json' }});
+            const res = buildRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(401);
+            // findFirst MUST be called on this path (no tenant context)
+            expect(mockPrisma.user.findFirst).toHaveBeenCalled();
         });
 
         it('should return 401 for non-existent user', async () => {

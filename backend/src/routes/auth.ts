@@ -143,11 +143,24 @@ router.post('/login',
                 }
             }
 
-            // Step 2: fallback — cross-tenant lookup so users from a tenant whose
-            // subdomain has no DNS record yet can still login from app.neryth.com.
-            // If multiple tenants share the same email, newest match wins (the user
-            // can later access their company from a tenant-aware URL).
-            if (!user) {
+            // Step 2: tenantless fallback — ONLY when req.tenantId is undefined.
+            // This covers the app.neryth.com shared shell (no subdomain → no tenant
+            // context). When the subdomain resolves to a real tenant we deliberately
+            // skip this lookup.
+            //
+            // P1-1 FIX (2026-05-23, sec_auditor_cia):
+            //   Previous unconditional fallback let an attacker stand up
+            //   evil.neryth.com, lure a victim to it, and the victim's real
+            //   credentials silently authenticated against their actual tenant
+            //   while the UI displayed evil's branding — a clean phishing vector.
+            //   We now refuse to look outside the claimed tenant. Subdomain says
+            //   X → only X's users are eligible to authenticate here.
+            //
+            // The tenantless path is still safe because:
+            //   1. The JWT issued below contains user.companyId (real tenant).
+            //   2. tenantPrisma extension auto-scopes every subsequent query.
+            //   (See backend/src/__tests__/tenantIsolation.appSubdomain.test.ts.)
+            if (!user && !req.tenantId) {
                 if (isEmail) {
                     user = await prisma.user.findFirst({
                         where: { email: identifier, deletedAt: null },
@@ -160,9 +173,6 @@ router.post('/login',
                         include: userInclude,
                         orderBy: { createdAt: 'desc' }
                     });
-                }
-                if (user && req.tenantId && user.companyId !== req.tenantId) {
-                    logger.info('[Login] cross-tenant fallback', { identifier, requestedTenant: req.tenantId, actualTenant: user.companyId });
                 }
             }
 
