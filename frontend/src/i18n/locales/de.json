@@ -412,7 +412,8 @@
     "supplier": "Supplier",
     "itemName": "Artikelname",
     "number": "Nummer",
-    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz."
+    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz.",
+    "supplierPreviouslyFrom": "Zuvor von: {{name}}"
   },
   "personnel": {
     "title": "Personalverwaltung",
@@ -623,7 +624,19 @@
     "networkError": "Netzwerkfehler. Bitte prufen Sie Ihre Verbindung.",
     "couldNotAdd": "Konnte nicht hinzugefugt werden",
     "couldNotUpdate": "Konnte nicht aktualisiert werden",
-    "couldNotDelete": "Konnte nicht geloscht werden"
+    "couldNotDelete": "Konnte nicht geloscht werden",
+    "SUPPLIER_NOT_FOUND": "Lieferant nicht gefunden",
+    "SUPPLIER_DELETE_FAILED": "Lieferant konnte nicht gelöscht werden",
+    "SUPPLIER_FETCH_FAILED": "Lieferant konnte nicht abgerufen werden",
+    "PART_NOT_FOUND": "Teil nicht gefunden",
+    "PART_FETCH_FAILED": "Teil konnte nicht abgerufen werden",
+    "SYSTEM_NOT_FOUND": "System nicht gefunden",
+    "WORK_ORDER_NOT_FOUND": "Arbeitsauftrag nicht gefunden",
+    "WORK_ORDER_FETCH_FAILED": "Arbeitsauftrag konnte nicht abgerufen werden",
+    "WORK_ORDER_WAITING_FORBIDDEN": "Nur der Zugewiesene oder ein Administrator kann den Wartegrund festlegen",
+    "PERSONNEL_NOT_FOUND": "Personal nicht gefunden",
+    "PERSONNEL_RANK_FORBIDDEN": "Sie sind nicht berechtigt, Personal mit diesem Rang zu verwalten",
+    "PERSONNEL_FETCH_FAILED": "Personal konnte nicht abgerufen werden"
   },
   "chat": {
     "helpAssistant": "Hilfe-Assistent",

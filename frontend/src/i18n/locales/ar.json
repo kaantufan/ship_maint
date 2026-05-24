@@ -390,7 +390,8 @@
     "partNo": "Part No",
     "min": "Min.",
     "itemName": "اسم العنصر",
-    "number": "رقم"
+    "number": "رقم",
+    "supplierPreviouslyFrom": "سابقاً من: {{name}}"
   },
   "personnel": {
     "title": "إدارة الموظفين",
@@ -596,7 +597,19 @@
     "networkError": "خطأ في الشبكة. يرجى التحقق من اتصالك.",
     "couldNotAdd": "تعذرت الإضافة",
     "couldNotUpdate": "تعذر التحديث",
-    "couldNotDelete": "تعذر الحذف"
+    "couldNotDelete": "تعذر الحذف",
+    "SUPPLIER_NOT_FOUND": "المورد غير موجود",
+    "SUPPLIER_DELETE_FAILED": "فشل حذف المورد",
+    "SUPPLIER_FETCH_FAILED": "فشل جلب بيانات المورد",
+    "PART_NOT_FOUND": "القطعة غير موجودة",
+    "PART_FETCH_FAILED": "فشل جلب بيانات القطعة",
+    "SYSTEM_NOT_FOUND": "النظام غير موجود",
+    "WORK_ORDER_NOT_FOUND": "أمر العمل غير موجود",
+    "WORK_ORDER_FETCH_FAILED": "فشل جلب بيانات أمر العمل",
+    "WORK_ORDER_WAITING_FORBIDDEN": "يمكن للمُكلَّف أو المشرف فقط تحديد سبب الانتظار",
+    "PERSONNEL_NOT_FOUND": "الموظف غير موجود",
+    "PERSONNEL_RANK_FORBIDDEN": "ليس لديك صلاحية لإدارة موظفين بهذا الرتبة",
+    "PERSONNEL_FETCH_FAILED": "فشل جلب بيانات الموظف"
   },
   "chat": {
     "helpAssistant": "مساعد المساعدة",

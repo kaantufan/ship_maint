@@ -412,7 +412,8 @@
     "min": "Min.",
     "itemName": "Nombre del artículo",
     "number": "Número",
-    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz."
+    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz.",
+    "supplierPreviouslyFrom": "Anteriormente de: {{name}}"
   },
   "personnel": {
     "title": "Gestion de personal",
@@ -623,7 +624,19 @@
     "networkError": "Error de red. Verifique su conexion.",
     "couldNotAdd": "No se pudo agregar",
     "couldNotUpdate": "No se pudo actualizar",
-    "couldNotDelete": "No se pudo eliminar"
+    "couldNotDelete": "No se pudo eliminar",
+    "SUPPLIER_NOT_FOUND": "Proveedor no encontrado",
+    "SUPPLIER_DELETE_FAILED": "No se pudo eliminar el proveedor",
+    "SUPPLIER_FETCH_FAILED": "No se pudo obtener el proveedor",
+    "PART_NOT_FOUND": "Pieza no encontrada",
+    "PART_FETCH_FAILED": "No se pudo obtener la pieza",
+    "SYSTEM_NOT_FOUND": "Sistema no encontrado",
+    "WORK_ORDER_NOT_FOUND": "Orden de trabajo no encontrada",
+    "WORK_ORDER_FETCH_FAILED": "No se pudo obtener la orden de trabajo",
+    "WORK_ORDER_WAITING_FORBIDDEN": "Solo el asignado o un administrador puede establecer el motivo de espera",
+    "PERSONNEL_NOT_FOUND": "Personal no encontrado",
+    "PERSONNEL_RANK_FORBIDDEN": "No tiene permiso para gestionar personal con este rango",
+    "PERSONNEL_FETCH_FAILED": "No se pudo obtener el personal"
   },
   "chat": {
     "helpAssistant": "Asistente de ayuda",

@@ -390,7 +390,8 @@
     "partNo": "Part No",
     "min": "Min.",
     "itemName": "Nom de l'article",
-    "number": "Numéro"
+    "number": "Numéro",
+    "supplierPreviouslyFrom": "Précédemment de: {{name}}"
   },
   "personnel": {
     "title": "Gestion du personnel",
@@ -596,7 +597,19 @@
     "networkError": "Erreur reseau. Verifiez votre connexion.",
     "couldNotAdd": "Impossible d'ajouter",
     "couldNotUpdate": "Impossible de mettre a jour",
-    "couldNotDelete": "Impossible de supprimer"
+    "couldNotDelete": "Impossible de supprimer",
+    "SUPPLIER_NOT_FOUND": "Fournisseur introuvable",
+    "SUPPLIER_DELETE_FAILED": "Impossible de supprimer le fournisseur",
+    "SUPPLIER_FETCH_FAILED": "Impossible de récupérer le fournisseur",
+    "PART_NOT_FOUND": "Pièce introuvable",
+    "PART_FETCH_FAILED": "Impossible de récupérer la pièce",
+    "SYSTEM_NOT_FOUND": "Système introuvable",
+    "WORK_ORDER_NOT_FOUND": "Ordre de travail introuvable",
+    "WORK_ORDER_FETCH_FAILED": "Impossible de récupérer l'ordre de travail",
+    "WORK_ORDER_WAITING_FORBIDDEN": "Seul l'assigné ou un administrateur peut définir la raison d'attente",
+    "PERSONNEL_NOT_FOUND": "Personnel introuvable",
+    "PERSONNEL_RANK_FORBIDDEN": "Vous n'avez pas la permission de gérer le personnel avec ce rang",
+    "PERSONNEL_FETCH_FAILED": "Impossible de récupérer le personnel"
   },
   "chat": {
     "helpAssistant": "Assistant d'aide",

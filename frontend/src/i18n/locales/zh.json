@@ -412,7 +412,8 @@
     "min": "Min.",
     "itemName": "物品名称",
     "number": "编号",
-    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz."
+    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz.",
+    "supplierPreviouslyFrom": "曾来自: {{name}}"
   },
   "personnel": {
     "title": "人员管理",
@@ -623,7 +624,19 @@
     "networkError": "网络错误。请检查您的连接。",
     "couldNotAdd": "无法添加",
     "couldNotUpdate": "无法更新",
-    "couldNotDelete": "无法删除"
+    "couldNotDelete": "无法删除",
+    "SUPPLIER_NOT_FOUND": "供应商未找到",
+    "SUPPLIER_DELETE_FAILED": "删除供应商失败",
+    "SUPPLIER_FETCH_FAILED": "获取供应商信息失败",
+    "PART_NOT_FOUND": "零件未找到",
+    "PART_FETCH_FAILED": "获取零件信息失败",
+    "SYSTEM_NOT_FOUND": "系统未找到",
+    "WORK_ORDER_NOT_FOUND": "工单未找到",
+    "WORK_ORDER_FETCH_FAILED": "获取工单信息失败",
+    "WORK_ORDER_WAITING_FORBIDDEN": "只有被分配人员或管理员才能设置等待原因",
+    "PERSONNEL_NOT_FOUND": "人员未找到",
+    "PERSONNEL_RANK_FORBIDDEN": "您没有权限管理此职级的人员",
+    "PERSONNEL_FETCH_FAILED": "获取人员信息失败"
   },
   "chat": {
     "helpAssistant": "帮助助手",

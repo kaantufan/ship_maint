@@ -390,7 +390,8 @@
     "partNo": "Part No",
     "min": "Min.",
     "itemName": "アイテム名",
-    "number": "番号"
+    "number": "番号",
+    "supplierPreviouslyFrom": "以前の供給元: {{name}}"
   },
   "personnel": {
     "title": "人員管理",
@@ -596,7 +597,19 @@
     "networkError": "ネットワークエラー。接続を確認してください。",
     "couldNotAdd": "追加できませんでした",
     "couldNotUpdate": "更新できませんでした",
-    "couldNotDelete": "削除できませんでした"
+    "couldNotDelete": "削除できませんでした",
+    "SUPPLIER_NOT_FOUND": "サプライヤーが見つかりません",
+    "SUPPLIER_DELETE_FAILED": "サプライヤーの削除に失敗しました",
+    "SUPPLIER_FETCH_FAILED": "サプライヤー情報の取得に失敗しました",
+    "PART_NOT_FOUND": "パーツが見つかりません",
+    "PART_FETCH_FAILED": "パーツ情報の取得に失敗しました",
+    "SYSTEM_NOT_FOUND": "システムが見つかりません",
+    "WORK_ORDER_NOT_FOUND": "作業指示書が見つかりません",
+    "WORK_ORDER_FETCH_FAILED": "作業指示書の取得に失敗しました",
+    "WORK_ORDER_WAITING_FORBIDDEN": "担当者または管理者のみが待機理由を設定できます",
+    "PERSONNEL_NOT_FOUND": "担当者が見つかりません",
+    "PERSONNEL_RANK_FORBIDDEN": "このランクの人員を管理する権限がありません",
+    "PERSONNEL_FETCH_FAILED": "担当者情報の取得に失敗しました"
   },
   "chat": {
     "helpAssistant": "ヘルプアシスタント",

@@ -390,7 +390,8 @@
     "partNo": "Part No",
     "min": "Min.",
     "itemName": "Nome do item",
-    "number": "Número"
+    "number": "Número",
+    "supplierPreviouslyFrom": "Anteriormente de: {{name}}"
   },
   "personnel": {
     "title": "Gestao de pessoal",
@@ -596,7 +597,19 @@
     "networkError": "Erro de rede. Verifique sua conexao.",
     "couldNotAdd": "Nao foi possivel adicionar",
     "couldNotUpdate": "Nao foi possivel atualizar",
-    "couldNotDelete": "Nao foi possivel excluir"
+    "couldNotDelete": "Nao foi possivel excluir",
+    "SUPPLIER_NOT_FOUND": "Fornecedor não encontrado",
+    "SUPPLIER_DELETE_FAILED": "Falha ao excluir fornecedor",
+    "SUPPLIER_FETCH_FAILED": "Falha ao obter fornecedor",
+    "PART_NOT_FOUND": "Peça não encontrada",
+    "PART_FETCH_FAILED": "Falha ao obter a peça",
+    "SYSTEM_NOT_FOUND": "Sistema não encontrado",
+    "WORK_ORDER_NOT_FOUND": "Ordem de serviço não encontrada",
+    "WORK_ORDER_FETCH_FAILED": "Falha ao obter ordem de serviço",
+    "WORK_ORDER_WAITING_FORBIDDEN": "Somente o responsável ou administrador pode definir o motivo de espera",
+    "PERSONNEL_NOT_FOUND": "Pessoal não encontrado",
+    "PERSONNEL_RANK_FORBIDDEN": "Você não tem permissão para gerenciar pessoal com esta classificação",
+    "PERSONNEL_FETCH_FAILED": "Falha ao obter pessoal"
   },
   "chat": {
     "helpAssistant": "Assistente de ajuda",

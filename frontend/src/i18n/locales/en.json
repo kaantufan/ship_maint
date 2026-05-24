@@ -422,6 +422,7 @@
     "min": "Min.",
     "location": "Location",
     "supplier": "Supplier",
+    "supplierPreviouslyFrom": "Previously from: {{name}}",
     "newItem": "New Item",
     "itemName": "Item Name",
     "number": "Number",
@@ -819,7 +820,19 @@
     "networkError": "Network error. Please check your connection.",
     "couldNotAdd": "Could not add",
     "couldNotUpdate": "Could not update",
-    "couldNotDelete": "Could not delete"
+    "couldNotDelete": "Could not delete",
+    "SUPPLIER_NOT_FOUND": "Supplier not found",
+    "SUPPLIER_DELETE_FAILED": "Failed to delete supplier",
+    "SUPPLIER_FETCH_FAILED": "Failed to fetch supplier",
+    "PART_NOT_FOUND": "Part not found",
+    "PART_FETCH_FAILED": "Failed to fetch part",
+    "SYSTEM_NOT_FOUND": "System not found",
+    "WORK_ORDER_NOT_FOUND": "Work order not found",
+    "WORK_ORDER_FETCH_FAILED": "Failed to fetch work order",
+    "WORK_ORDER_WAITING_FORBIDDEN": "Only the assignee or an admin can set the waiting reason",
+    "PERSONNEL_NOT_FOUND": "Personnel not found",
+    "PERSONNEL_RANK_FORBIDDEN": "You do not have permission to manage this personnel rank",
+    "PERSONNEL_FETCH_FAILED": "Failed to fetch personnel"
   },
   "photos": {
     "title": "Photos",

@@ -390,7 +390,8 @@
     "partNo": "Part No",
     "min": "Min.",
     "itemName": "품목명",
-    "number": "번호"
+    "number": "번호",
+    "supplierPreviouslyFrom": "이전 공급업체: {{name}}"
   },
   "personnel": {
     "title": "인원 관리",
@@ -596,7 +597,19 @@
     "networkError": "네트워크 오류. 연결을 확인하세요.",
     "couldNotAdd": "추가할 수 없습니다",
     "couldNotUpdate": "업데이트할 수 없습니다",
-    "couldNotDelete": "삭제할 수 없습니다"
+    "couldNotDelete": "삭제할 수 없습니다",
+    "SUPPLIER_NOT_FOUND": "공급업체를 찾을 수 없습니다",
+    "SUPPLIER_DELETE_FAILED": "공급업체 삭제에 실패했습니다",
+    "SUPPLIER_FETCH_FAILED": "공급업체 정보를 가져오는 데 실패했습니다",
+    "PART_NOT_FOUND": "부품을 찾을 수 없습니다",
+    "PART_FETCH_FAILED": "부품 정보를 가져오는 데 실패했습니다",
+    "SYSTEM_NOT_FOUND": "시스템을 찾을 수 없습니다",
+    "WORK_ORDER_NOT_FOUND": "작업 지시서를 찾을 수 없습니다",
+    "WORK_ORDER_FETCH_FAILED": "작업 지시서를 가져오는 데 실패했습니다",
+    "WORK_ORDER_WAITING_FORBIDDEN": "담당자 또는 관리자만 대기 이유를 설정할 수 있습니다",
+    "PERSONNEL_NOT_FOUND": "직원을 찾을 수 없습니다",
+    "PERSONNEL_RANK_FORBIDDEN": "이 직급의 직원을 관리할 권한이 없습니다",
+    "PERSONNEL_FETCH_FAILED": "직원 정보를 가져오는 데 실패했습니다"
   },
   "chat": {
     "helpAssistant": "도움말 도우미",

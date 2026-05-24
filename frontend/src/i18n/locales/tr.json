@@ -422,6 +422,7 @@
     "min": "Min.",
     "location": "Konum",
     "supplier": "Tedarikçi",
+    "supplierPreviouslyFrom": "Önceki tedarikçi: {{name}}",
     "newItem": "Yeni Malzeme",
     "itemName": "Malzeme Adı",
     "number": "Numarası",
@@ -819,7 +820,19 @@
     "networkError": "Ağ hatası. Lütfen bağlantınızı kontrol edin.",
     "couldNotAdd": "Eklenemedi",
     "couldNotUpdate": "Güncellenemedi",
-    "couldNotDelete": "Silinemedi"
+    "couldNotDelete": "Silinemedi",
+    "SUPPLIER_NOT_FOUND": "Tedarikçi bulunamadı",
+    "SUPPLIER_DELETE_FAILED": "Tedarikçi silinemedi",
+    "SUPPLIER_FETCH_FAILED": "Tedarikçi bilgileri alınamadı",
+    "PART_NOT_FOUND": "Parça bulunamadı",
+    "PART_FETCH_FAILED": "Parça bilgileri alınamadı",
+    "SYSTEM_NOT_FOUND": "Sistem bulunamadı",
+    "WORK_ORDER_NOT_FOUND": "İş emri bulunamadı",
+    "WORK_ORDER_FETCH_FAILED": "İş emri bilgileri alınamadı",
+    "WORK_ORDER_WAITING_FORBIDDEN": "Yalnızca atanan kişi veya yönetici bekleme nedeni belirleyebilir",
+    "PERSONNEL_NOT_FOUND": "Personel bulunamadı",
+    "PERSONNEL_RANK_FORBIDDEN": "Bu rütbedeki personeli yönetme yetkiniz bulunmamaktadır",
+    "PERSONNEL_FETCH_FAILED": "Personel bilgileri alınamadı"
   },
   "photos": {
     "title": "Fotoğraflar",
