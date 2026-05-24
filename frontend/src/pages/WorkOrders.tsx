@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useEffect, useCallback } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
@@ -76,13 +76,26 @@ export default function WorkOrders() {
     const t = useTerminology();
     const { t: i18t } = useTranslation();
     const navigate = useNavigate();
+    const [searchParams, setSearchParams] = useSearchParams();
     const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState('');
     const [typeFilter, setTypeFilter] = useState('');
     const [priorityFilter, setPriorityFilter] = useState('');
     const [facilityFilter, setFacilityFilter] = useState(currentFacility?.id || '');
-    const [showCreateModal, setShowCreateModal] = useState(false);
+    // Open create modal immediately when URL has ?create=true (e.g. dashboard quick-action)
+    const [showCreateModal, setShowCreateModal] = useState(() => searchParams.get('create') === 'true');
+
+    // Stable close handler — clears the ?create=true URL param so that
+    // refreshing the page does not unexpectedly re-open the modal (B8).
+    // useCallback also prevents identity churn into Modal's handleKeyDown effect.
+    const closeCreateModal = useCallback(() => {
+        setShowCreateModal(false);
+        if (searchParams.get('create')) {
+            searchParams.delete('create');
+            setSearchParams(searchParams, { replace: true });
+        }
+    }, [searchParams, setSearchParams]);
 
     // Create form state
     const [form, setForm] = useState({
@@ -224,7 +237,7 @@ export default function WorkOrders() {
             }
 
             const result = await workOrdersAPI.create(payload);
-            setShowCreateModal(false);
+            closeCreateModal();
             setForm({
                 title: '', description: '', type: 'PLANNED', priority: 'MEDIUM',
                 scheduledDate: '', dueDate: '', estimatedHours: '',
@@ -531,7 +544,7 @@ export default function WorkOrders() {
             {/* CREATE MODAL */}
             <Modal
                 isOpen={showCreateModal}
-                onClose={() => setShowCreateModal(false)}
+                onClose={closeCreateModal}
                 title={i18t('workOrders.create')}
                 size="lg"
             >
@@ -759,7 +772,7 @@ export default function WorkOrders() {
                 </div>
 
                 <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-n-border">
-                    <button onClick={() => setShowCreateModal(false)} className="btn-secondary">{i18t('common.cancel')}</button>
+                    <button onClick={closeCreateModal} className="btn-secondary">{i18t('common.cancel')}</button>
                     <button onClick={handleCreate} disabled={submitting || !form.title.trim()} className="btn-primary">
                         {submitting ? i18t('workOrders.creating') : i18t('common.create')}
                     </button>
