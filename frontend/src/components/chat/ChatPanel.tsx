@@ -116,10 +116,16 @@ export default function ChatPanel({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
 
-  // Focus input when panel opens
+  // Focus input when panel opens, and re-focus after loading completes.
+  // Defense-in-depth: handles edge cases like error responses or aborted streams
+  // where the loading flag flips but the submit handler didn't manually re-focus.
   useEffect(() => {
     if (isOpen) inputRef.current?.focus();
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isLoading && isOpen) inputRef.current?.focus();
+  }, [isLoading, isOpen]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -127,6 +133,9 @@ export default function ChatPanel({
     if (!trimmed || isLoading) return;
     sendMessage(trimmed);
     setInput('');
+    // Re-focus immediately after clearing the input. The isLoading effect
+    // handles the case where focus is lost during the async loading period.
+    inputRef.current?.focus();
   };
 
   const meta = CHATBOT_META[chatbotType];
@@ -254,10 +263,10 @@ export default function ChatPanel({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder={t('chat.inputPlaceholder')}
-                disabled={isLoading}
-                className="flex-1 min-h-[44px] bg-n-panel border border-n-border rounded-xl px-3 py-2 text-sm
+                readOnly={isLoading}
+                className={`flex-1 min-h-[44px] bg-n-panel border border-n-border rounded-xl px-3 py-2 text-sm
                   text-n-text placeholder:text-n-muted focus:outline-none focus:border-n-accent
-                  disabled:opacity-50 transition-colors"
+                  transition-colors ${isLoading ? 'opacity-50 cursor-not-allowed' : ''}`}
               />
               <button
                 type="submit"
