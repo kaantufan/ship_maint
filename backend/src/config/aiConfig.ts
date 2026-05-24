@@ -279,5 +279,7 @@ Guidelines:
 Balance thoroughness with practicality - technicians need actionable guidance.`,
 };
 
-/** Export default configuration for module-level access */
-export const aiConfig = getAIConfig();
+/** Module-level convenience accessor — calls getAIConfig() lazily.
+ * Do NOT export an eagerly-instantiated singleton; it would defeat
+ * the lazy validation pattern and break in tests / scripts where
+ * env vars are loaded after import. */

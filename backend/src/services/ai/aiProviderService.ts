@@ -12,7 +12,7 @@ import { ChatAnthropic } from '@langchain/anthropic';
 import { Ollama } from '@langchain/ollama';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { Embeddings } from '@langchain/core/embeddings';
-import { getAIConfig, AIProvider, aiConfig, ChatbotType, CHATBOT_SYSTEM_PROMPTS } from '../../config/aiConfig';
+import { getAIConfig, AIProvider, ChatbotType, CHATBOT_SYSTEM_PROMPTS } from '../../config/aiConfig';
 import { ErrorCode } from '../../utils/errors';
 import logger from '../../config/logger';
 
