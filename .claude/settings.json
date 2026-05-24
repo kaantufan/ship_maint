@@ -2,16 +2,63 @@
   "permissions": {
     "allow": [
       "Bash(npx vite build:*)",
-      "Bash(wc:*)",
-      "Bash(npx vitest run)",
       "Bash(npx vitest:*)",
-      "Bash(grep -rn 'prisma.\\\\$queryRaw\\\\|prisma.\\\\$executeRaw' backend/src/ --include=\"*.ts\")",
-      "Bash(grep -n \"router\\\\.\\\\\\(get\\\\|post\\\\|put\\\\|patch\\\\|delete\\\\\\)\" backend/src/routes/*.ts)",
+      "Bash(npx vitest run)",
+      "Bash(npx tsc:*)",
+      "Bash(npm run build)",
+      "Bash(npm run lint)",
+      "Bash(npm audit:*)",
       "Bash(npm ls:*)",
-      "Bash(git config:*)"
+      "Bash(wc:*)",
+      "Bash(grep:*)",
+      "Bash(ls:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git branch:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(git config:*)",
+      "Bash(npx prisma format)",
+      "Bash(npx prisma validate)",
+      "Bash(npx prisma generate)",
+      "Bash(npx playwright test:*)",
+      "Bash(k6 run:*)",
+      "Bash(grep -rn 'prisma.\\\\$queryRaw\\\\|prisma.\\\\$executeRaw' backend/src/ --include=\"*.ts\")",
+      "Bash(grep -n \"router\\\\.\\\\\\(get\\\\|post\\\\|put\\\\|patch\\\\|delete\\\\\\)\" backend/src/routes/*.ts)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": ".claude/hooks/pre-tool-use.sh"
+          }
+        ]
+      }
     ],
-    "additionalDirectories": [
-      "C:\\Users\\kaant\\Desktop\\Personal\\gemi_maintaince\\.git"
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": ".claude/hooks/post-tool-use.sh"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": ".claude/hooks/session-start.sh"
+          }
+        ]
+      }
     ]
   }
 }

@@ -37,3 +37,10 @@ logs/
 # All .env variants (Kaan added 2026-04-23)
 .env.*
 !.env.*.example
+
+# Claude Code — local-only settings (may contain user-specific paths/secrets)
+.claude/settings.local.json
+
+# Claude Code — agent decision queue (per-machine)
+memory/decision_pending_*.md
+reports/conductor/
