@@ -11,6 +11,7 @@ import { generateUsername } from '../utils/usernameGenerator';
 import { validateEmailComplete } from '../utils/emailValidation';
 import { sendVerificationEmail, sendPasswordEmail } from '../services/emailService';
 import { canManageTargetUser, validatePermissionCascade } from '../utils/permissionCascade';
+import { invalidateUserCache } from '../middleware/auth';
 import logger from '../config/logger';
 
 
@@ -429,6 +430,11 @@ router.put('/:id',
                 }
             });
 
+            // Invalidate the user's cache entry immediately so the role/rank/status
+            // change is visible on the next request without waiting for TTL expiry.
+            // Also publishes to Redis so other backend instances clear their copy (R3).
+            invalidateUserCache(req.params.id);
+
             const updatedUser = await db.user.findFirst({
                 where: { id: req.params.id },
                 select: {
@@ -646,6 +652,10 @@ router.delete('/:id', authenticate, canManagePersonnelMiddleware, async (req: Re
             where: { id: req.params.id },
             data: { isActive: false, deletedAt: new Date() }
         });
+
+        // Invalidate the deactivated user's cache so the change is visible
+        // immediately on all backend instances (R3 hardening, V7.2).
+        invalidateUserCache(req.params.id);
 
         res.json({ success: true, message: 'Personnel deactivated' });
     } catch (error) {

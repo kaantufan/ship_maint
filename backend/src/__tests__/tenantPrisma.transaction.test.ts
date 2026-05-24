@@ -54,7 +54,7 @@ vi.mock('../config/database', () => {
         // Tenant-scoped model — has companyId, also in SOFT_DELETE_MODELS
         workOrder: buildFakeModel(),
         // Tenant-scoped model — has companyId, NOT in SOFT_DELETE_MODELS
-        workOrderSla: buildFakeModel(),
+        notification: buildFakeModel(),
         // Non-scoped model — adminUser has no companyId
         adminUser: buildFakeModel(),
 
@@ -97,7 +97,7 @@ vi.mock('../config/database', () => {
             return {
                 user: wrap('user'),
                 workOrder: wrap('workOrder'),
-                workOrderSla: wrap('workOrderSla'),
+                notification: wrap('notification'),
                 adminUser: wrap('adminUser'),
             };
         },
@@ -154,20 +154,20 @@ describe('tenantPrisma — update handler atomic transaction (R2)', () => {
     });
 
     // ─── 2. Non-soft-delete model does not include deletedAt in whereClause ───
-    // workOrder IS in SOFT_DELETE_MODELS; use workOrderSla (tenant-scoped, not soft-delete)
-    it('omits deletedAt filter for non-soft-delete tenant models (workOrderSla)', async () => {
-        updateMock.mockResolvedValue({ id: 'sla-1', companyId: COMPANY_A });
+    // workOrder IS in SOFT_DELETE_MODELS; use notification (tenant-scoped, not soft-delete)
+    it('omits deletedAt filter for non-soft-delete tenant models (notification)', async () => {
+        updateMock.mockResolvedValue({ id: 'notif-1', companyId: COMPANY_A });
         const db = getTenantPrisma(COMPANY_A);
-        await db.workOrderSla.update({
-            where: { id: 'sla-1' },
-            data: { breachAt: new Date() },
+        await db.notification.update({
+            where: { id: 'notif-1' },
+            data: { isRead: true },
         } as any);
 
         expect(transactionMock).toHaveBeenCalledTimes(1);
         const checkArgs = findFirstOrThrowMock.mock.calls[0][0];
         expect(checkArgs.where.companyId).toBe(COMPANY_A);
-        expect(checkArgs.where.id).toBe('sla-1');
-        // workOrderSla is NOT in SOFT_DELETE_MODELS — no deletedAt filter
+        expect(checkArgs.where.id).toBe('notif-1');
+        // notification is NOT in SOFT_DELETE_MODELS — no deletedAt filter
         expect(checkArgs.where.deletedAt).toBeUndefined();
     });
 

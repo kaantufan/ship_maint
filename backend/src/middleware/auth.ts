@@ -4,11 +4,26 @@ import { config } from '../config';
 import { prisma } from '../config/database';
 import { UserRole } from '@prisma/client';
 import { authService } from '../services/authService';
+import { publishUserCacheInvalidation, onRemoteInvalidation } from '../services/cacheInvalidator';
 
 // Short-lived user cache to avoid hitting DB on every single API call
-// Cache TTL: 60 seconds — user data refreshed once per minute max
+//
+// L1 cache TTL reduced from 60s → 10s (R3 hardening, V7.2):
+// Combined with Redis pub/sub invalidation (see cacheInvalidator.ts), the
+// effective stale window on a role/status change is < 10 ms on the local
+// instance and < 10 ms on remote instances when Redis is healthy. When Redis
+// is unavailable, the stale window degrades to at most 10 seconds (down from
+// the previous 60 seconds).
 const userCache = new Map<string, { data: any; expiresAt: number }>();
-const USER_CACHE_TTL_MS = 60_000;
+const USER_CACHE_TTL_MS = 10_000; // 10 seconds (was 60s)
+
+// Register the subscriber callback so incoming Redis pub/sub messages from
+// other backend instances clear this instance's local cache entry immediately.
+// This call is side-effect-free if Redis has not been initialized yet —
+// onRemoteInvalidation just stores the callback reference.
+onRemoteInvalidation((userId: string) => {
+    userCache.delete(userId);
+});
 
 function getCachedUser(userId: string) {
     const entry = userCache.get(userId);
@@ -24,17 +39,33 @@ export function _clearUserCacheForTesting(): void {
 
 /**
  * P3-04 hardening (12 May 2026): production-grade user cache invalidation.
+ * R3 hardening (V7.2): now also publishes to Redis pub/sub so ALL backend
+ * instances clear their local cache entry within ~10 ms.
+ *
  * Call this whenever a user record is mutated (deactivate, role change, rank change)
- * so the change takes effect immediately instead of waiting up to 60s for the TTL.
+ * so the change takes effect immediately instead of waiting up to TTL.
  *
  * Wire this into:
  *   - /api/users/:id PUT (role/rank/isActive change)
  *   - /api/admin/users/:id PUT
  *   - /api/personnel deactivate
  *   - /api/auth/logout (already covered by access-token revocation list, but also clear cache)
+ *
+ * Fallback: if Redis is unavailable, the local Map entry is still deleted
+ * immediately. Other instances retain their stale entry until the 10s TTL
+ * expires — the same degraded behavior as V7.1.
  */
 export function invalidateUserCache(userId: string): void {
+    // Always clear local cache first — this instance is immediately up-to-date
+    // regardless of Redis availability.
     userCache.delete(userId);
+
+    // Best-effort publish to notify other instances.
+    // The returned promise is intentionally not awaited — a Redis failure must
+    // never block or throw in the caller's request handler.
+    publishUserCacheInvalidation(userId).catch(() => {
+        // already logged inside publishUserCacheInvalidation — nothing to do here
+    });
 }
 
 function setCachedUser(userId: string, data: any) {

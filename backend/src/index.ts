@@ -24,6 +24,7 @@ import { initSocketServer } from './socket/socketServer';
 import { initializeWorkers, gracefulShutdown as shutdownWorkers } from './workers';
 import { mountBullBoardRoutes } from './utils/bullboard';
 import { checkRedisAvailability, initializeRedisConnection, initializeQueues } from './queues';
+import { initCacheInvalidator, closeCacheInvalidator } from './services/cacheInvalidator';
 
 // Validate configuration
 validateConfig();
@@ -500,9 +501,13 @@ const startServer = async () => {
             initializeRedisConnection();
             initializeQueues();
             await initializeWorkers();
-            logger.info('Redis + BullMQ workers initialized');
+            // R3 hardening (V7.2): initialize Redis pub/sub for cross-instance
+            // user-cache invalidation. Failure is non-fatal — falls back to local
+            // invalidation with 10-second TTL.
+            await initCacheInvalidator();
+            logger.info('Redis + BullMQ workers + cache invalidator initialized');
         } else {
-            logger.warn('⚠ Redis is not running — async job processing (email, PDF, predictions, documents) is disabled. Core API will still function normally.');
+            logger.warn('Redis is not running — async job processing (email, PDF, predictions, documents) is disabled. Core API will still function normally.');
         }
 
         // Defer maintenance checks — run 30 seconds after startup so the server
@@ -552,6 +557,7 @@ process.on('SIGTERM', async () => {
     logger.info('SIGTERM received, shutting down...');
     await shutdownWorkers();
     await stopJobQueue();
+    await closeCacheInvalidator();
     await flushSentry();
     await prisma.$disconnect();
     process.exit(0);
@@ -561,6 +567,7 @@ process.on('SIGINT', async () => {
     logger.info('SIGINT received, shutting down...');
     await shutdownWorkers();
     await stopJobQueue();
+    await closeCacheInvalidator();
     await flushSentry();
     await prisma.$disconnect();
     process.exit(0);

@@ -6,6 +6,7 @@ import { body, validationResult } from 'express-validator';
 import { prisma } from '../config/database';
 import { config } from '../config';
 import {authenticate, requireRole} from '../middleware';
+import { invalidateUserCache } from '../middleware/auth';
 import { trackError } from '../middleware/errorTracker';
 import { MaintenanceStatus, UserRole, UserStatus } from '@prisma/client';
 import { authService } from '../services/authService';
@@ -424,6 +425,19 @@ router.post('/logout', async (req: Request, res: Response) => {
         // copy can no longer hit /api/auth/me or any authenticated endpoint.
         if (accessToken) {
             authService.revokeAccessToken(accessToken);
+
+            // Also clear the in-memory user cache and publish to other instances (R3).
+            // Decode without verifying — we only need the userId for cache key, and
+            // the token is about to be revoked anyway. Errors are silently ignored
+            // (corrupt token → no cache entry to clear, which is fine).
+            try {
+                const decoded = jwt.decode(accessToken) as { userId?: string } | null;
+                if (decoded?.userId) {
+                    invalidateUserCache(decoded.userId);
+                }
+            } catch {
+                // Ignore — cache invalidation is best-effort on logout
+            }
         }
 
         clearAuthCookies(res);
@@ -440,6 +454,8 @@ router.post('/logout', async (req: Request, res: Response) => {
 router.post('/logout-all', authenticate, async (req: Request, res: Response) => {
     try {
         await authService.revokeAllUserTokens(req.user!.id);
+        // Clear cache on all instances (R3 hardening, V7.2)
+        invalidateUserCache(req.user!.id);
         clearAuthCookies(res);
         logger.info('User logged out from all devices', { userId: req.user!.id });
         res.json({ success: true, message: 'Logged out from all devices' });

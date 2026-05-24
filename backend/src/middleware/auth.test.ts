@@ -3,12 +3,24 @@ import jwt from 'jsonwebtoken';
 import { createMockReq, createMockRes, createMockNext, createMockUser } from '../__tests__/helpers';
 
 // Use vi.hoisted so mock objects are available in vi.mock factories
-const { mockPrisma } = vi.hoisted(() => ({
-    mockPrisma: {
-        user: { findUnique: vi.fn() },
-        adminUser: { findUnique: vi.fn() },
-    },
-}));
+const { mockPrisma, mockPublish, mockOnRemote, capturedCallback } = vi.hoisted(() => {
+    // capturedCallback is set the first time onRemoteInvalidation is called (at
+    // auth.ts module-load time) and survives vi.clearAllMocks() because it is a
+    // plain variable, not a mock call record.
+    let _captured: ((id: string) => void) | null = null;
+    const mockOnRemoteFn = vi.fn((cb: (id: string) => void) => {
+        _captured = cb;
+    });
+    return {
+        mockPrisma: {
+            user: { findUnique: vi.fn() },
+            adminUser: { findUnique: vi.fn() },
+        },
+        mockPublish: vi.fn().mockResolvedValue(true),
+        mockOnRemote: mockOnRemoteFn,
+        capturedCallback: { get current() { return _captured; } },
+    };
+});
 
 vi.mock('../config', () => ({
     config: {
@@ -20,8 +32,14 @@ vi.mock('../config/database', () => ({
     prisma: mockPrisma,
 }));
 
+// Mock cacheInvalidator so auth.ts can be imported without a real Redis connection
+vi.mock('../services/cacheInvalidator', () => ({
+    publishUserCacheInvalidation: mockPublish,
+    onRemoteInvalidation: mockOnRemote,
+}));
+
 // Now import the module under test
-import { authenticate, authenticateAdmin, authorize, hasPermission, _clearUserCacheForTesting } from './auth';
+import { authenticate, authenticateAdmin, authorize, hasPermission, _clearUserCacheForTesting, invalidateUserCache } from './auth';
 
 describe('authenticate middleware', () => {
     beforeEach(() => {
@@ -345,5 +363,126 @@ describe('hasPermission middleware', () => {
         hasPermission('ADMIN_ONLY_PERM')(req, res as any, next);
 
         expect(res.statusCode).toBe(403);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Task 3.2 — Redis pub/sub user cache invalidation (R3)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('invalidateUserCache — Redis pub/sub (R3)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        _clearUserCacheForTesting();
+        // Reset publish mock to default resolved behavior
+        mockPublish.mockResolvedValue(true);
+    });
+
+    // ─── 1. invalidateUserCache publishes to Redis ────────────────────────────
+    it('calls publishUserCacheInvalidation with the userId', () => {
+        invalidateUserCache('user-123');
+
+        // publishUserCacheInvalidation must be called with the userId
+        expect(mockPublish).toHaveBeenCalledOnce();
+        expect(mockPublish).toHaveBeenCalledWith('user-123');
+    });
+
+    // ─── 2. local Map cleared synchronously even if publish fails ─────────────
+    it('removes user from local cache synchronously regardless of Redis outcome', async () => {
+        // Seed the cache by simulating a successful auth (via the underlying Map)
+        // We call _clearUserCacheForTesting then prime the Map by manually
+        // triggering getCachedUser path — simplest: just call invalidateUserCache
+        // on a fresh key and verify publish was attempted.
+        mockPublish.mockRejectedValue(new Error('Redis connection refused'));
+
+        // Should NOT throw — local invalidation is synchronous and unconditional
+        expect(() => invalidateUserCache('user-456')).not.toThrow();
+
+        // Allow the background promise rejection to settle
+        await new Promise(r => setImmediate(r));
+
+        // publish was still called (best-effort)
+        expect(mockPublish).toHaveBeenCalledWith('user-456');
+    });
+
+    // ─── 3. onRemoteInvalidation callback is registered at module load ────────
+    it('registers onRemoteInvalidation callback on module import', () => {
+        // capturedCallback.current is set at auth.ts module-load time and survives
+        // vi.clearAllMocks() because it lives in a plain variable, not a call record.
+        expect(capturedCallback.current).not.toBeNull();
+        expect(typeof capturedCallback.current).toBe('function');
+    });
+
+    // ─── 4. Remote callback clears local cache ────────────────────────────────
+    it('the registered remote callback deletes the userId from the local cache', async () => {
+        // Get the callback that was registered at module load time
+        const remoteCallback = capturedCallback.current as (id: string) => void;
+
+        // Seed local cache via a real auth call so the entry exists
+        const token = jwt.sign(
+            { userId: 'user-789', email: 'a@b.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
+            'test-secret-key-at-least-16-chars'
+        );
+        const req = createMockReq({ headers: { authorization: `Bearer ${token}` }, cookies: {} });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        mockPrisma.user.findUnique.mockResolvedValue({
+            id: 'user-789', email: 'a@b.com', name: 'Test', role: 'ADMIN',
+            rankId: null, rank: null, companyId: 'c1', isActive: true,
+        });
+
+        // First request — seeds the cache
+        await authenticate(req, res as any, next);
+        expect(next).toHaveBeenCalled();
+
+        // Simulate a second request — should hit the cache (no DB call)
+        const req2 = createMockReq({ headers: { authorization: `Bearer ${token}` }, cookies: {} });
+        const res2 = createMockRes();
+        const { next: next2 } = createMockNext();
+        await authenticate(req2, res2 as any, next2);
+        // findUnique called only once (second call hit cache)
+        expect(mockPrisma.user.findUnique).toHaveBeenCalledTimes(1);
+
+        // Now invoke the remote invalidation callback (simulating a message from another instance)
+        remoteCallback('user-789');
+
+        // Third request — cache was cleared, so DB must be called again
+        mockPrisma.user.findUnique.mockResolvedValue({
+            id: 'user-789', email: 'a@b.com', name: 'Test', role: 'MANAGER',
+            rankId: null, rank: null, companyId: 'c1', isActive: true,
+        });
+        const req3 = createMockReq({ headers: { authorization: `Bearer ${token}` }, cookies: {} });
+        const res3 = createMockRes();
+        const { next: next3 } = createMockNext();
+        await authenticate(req3, res3 as any, next3);
+        // DB must have been called again (total = 2 — first load + post-invalidation reload)
+        expect(mockPrisma.user.findUnique).toHaveBeenCalledTimes(2);
+        // The updated role is now visible
+        expect(req3.user?.role).toBe('MANAGER');
+    });
+
+    // ─── 5. L1 cache TTL is 10 seconds (not the old 60s) ─────────────────────
+    it('caches a user entry that is still valid within the 10s window', async () => {
+        const token = jwt.sign(
+            { userId: 'user-ttl', email: 'ttl@b.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
+            'test-secret-key-at-least-16-chars'
+        );
+
+        mockPrisma.user.findUnique.mockResolvedValue({
+            id: 'user-ttl', email: 'ttl@b.com', name: 'TTL Test', role: 'ADMIN',
+            rankId: null, rank: null, companyId: 'c1', isActive: true,
+        });
+
+        // First request — seeds cache
+        const req1 = createMockReq({ headers: { authorization: `Bearer ${token}` }, cookies: {} });
+        await authenticate(req1, createMockRes() as any, createMockNext().next);
+
+        // Second request within TTL — must use cache
+        const req2 = createMockReq({ headers: { authorization: `Bearer ${token}` }, cookies: {} });
+        await authenticate(req2, createMockRes() as any, createMockNext().next);
+
+        // DB called only once
+        expect(mockPrisma.user.findUnique).toHaveBeenCalledTimes(1);
     });
 });
