@@ -134,6 +134,22 @@ export async function createWorkOrder(
 
     const workOrderNumber = await generateWorkOrderNumber(db, user.companyId);
 
+    // Snapshot lookups (fire before create)
+    const [creatorUser, assignedUser, facilityRecord, partRecord] = await Promise.all([
+        db.user.findFirst({ where: { id: user.id }, select: { name: true } }),
+        input.assignedToId ? db.user.findFirst({ where: { id: input.assignedToId }, select: { name: true } }) : null,
+        input.facilityId ? db.facility.findFirst({ where: { id: input.facilityId }, select: { name: true } }) : null,
+        input.partId ? db.part.findFirst({ where: { id: input.partId }, select: { name: true } }) : null,
+    ]);
+
+    // V7.2 snapshot columns — Prisma client regenerated after migration is applied.
+    const v72Snapshots: any = {
+        facilityNameSnapshot: facilityRecord?.name ?? null,
+        partNameSnapshot: partRecord?.name ?? null,
+        assignedToNameSnapshot: assignedUser?.name ?? null,
+        createdByNameSnapshot: creatorUser?.name ?? null,
+    };
+
     const workOrder = await db.workOrder.create({
         data: {
             workOrderNumber,
@@ -158,7 +174,8 @@ export async function createWorkOrder(
                     sortOrder: idx + 1,
                     companyId: user.companyId
                 }))
-            } : undefined
+            } : undefined,
+            ...v72Snapshots
         },
         include: WO_INCLUDE
     });
@@ -222,15 +239,21 @@ export async function updateWorkOrder(
     // Handle assignee change with notification
     if (input.assignedToId !== undefined && input.assignedToId !== existing.assignedToId) {
         updateData.assignedToId = input.assignedToId || null;
-        if (input.assignedToId && input.assignedToId !== user.id) {
-            sendNotificationSafe(
-                input.assignedToId,
-                'WORK_ORDER_ASSIGNED',
-                'Work Order Assigned to You',
-                `${existing.workOrderNumber} - ${input.title || existing.title}`,
-                { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
-                user.companyId
-            );
+        if (input.assignedToId) {
+            const assignee = await db.user.findFirst({ where: { id: input.assignedToId }, select: { name: true } });
+            updateData.assignedToNameSnapshot = assignee?.name ?? null;
+            if (input.assignedToId !== user.id) {
+                sendNotificationSafe(
+                    input.assignedToId,
+                    'WORK_ORDER_ASSIGNED',
+                    'Work Order Assigned to You',
+                    `${existing.workOrderNumber} - ${input.title || existing.title}`,
+                    { workOrderId: existing.id, workOrderNumber: existing.workOrderNumber },
+                    user.companyId
+                );
+            }
+        } else {
+            updateData.assignedToNameSnapshot = null;
         }
     }
 
@@ -280,8 +303,10 @@ export async function changeWorkOrderStatus(
     };
 
     if (newStatus === 'COMPLETED') {
+        const completor = await db.user.findFirst({ where: { id: user.id }, select: { name: true } });
         updateData.completedDate = new Date();
         updateData.completedById = user.id;
+        updateData.completedByNameSnapshot = completor?.name ?? null;
     }
 
     const updated = await db.workOrder.update({
@@ -291,7 +316,7 @@ export async function changeWorkOrderStatus(
     });
 
     // Notify creator when completed by someone else
-    if (newStatus === 'COMPLETED' && existing.createdById !== user.id) {
+    if (newStatus === 'COMPLETED' && existing.createdById && existing.createdById !== user.id) {
         sendNotificationSafe(
             existing.createdById,
             'WORK_ORDER_COMPLETED',
@@ -342,6 +367,7 @@ export async function completeWorkOrder(
 
         // Create maintenance record if part is linked
         if (existing.partId) {
+            const performer = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
             const record = await tx.maintenanceRecord.create({
                 data: {
                     partId: existing.partId,
@@ -349,12 +375,16 @@ export async function completeWorkOrder(
                     workDescription: input.workDescription || existing.title,
                     notes: input.notes || existing.description,
                     performedById: user.id,
+                    performedByNameSnapshot: performer?.name ?? null,
                     status: 'PENDING',
                     companyId: user.companyId
                 }
             });
             maintenanceRecordId = record.id;
         }
+
+        // Snapshot of completor
+        const completor = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
 
         // Update work order with version increment
         const updated = await tx.workOrder.update({
@@ -363,6 +393,7 @@ export async function completeWorkOrder(
                 status: 'COMPLETED',
                 completedDate: new Date(),
                 completedById: user.id,
+                completedByNameSnapshot: completor?.name ?? null,
                 actualHours: input.actualHours ? parseFloat(String(input.actualHours)) : null,
                 notes: input.notes || existing.notes,
                 maintenanceRecordId,
@@ -375,7 +406,7 @@ export async function completeWorkOrder(
     });
 
     // Notify creator (fire-and-forget, outside transaction)
-    if (existing.createdById !== user.id) {
+    if (existing.createdById && existing.createdById !== user.id) {
         sendNotificationSafe(
             existing.createdById,
             'WORK_ORDER_COMPLETED',
