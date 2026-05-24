@@ -1,0 +1,217 @@
+/**
+ * useOnboarding.test.tsx — Tier 2 onboarding hook suite
+ *
+ * Verifies:
+ *  (1) Initial state from empty localStorage: isComplete=false, stepIndex=0
+ *  (2) completeOnboarding() sets isComplete=true, persists to localStorage
+ *  (3) restartTour() resets isComplete to false
+ *  (4) setStepIndex() advances stepIndex, persists
+ *  (5) Hydrates from existing localStorage on mount
+ *  (6) isOnboardingSkipped() utility function
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { renderHook, act, waitFor } from '@testing-library/react';
+import { useOnboarding, isOnboardingSkipped } from './useOnboarding';
+import { ONBOARDING_STORAGE_KEY } from '../components/onboarding/tourSteps';
+
+// ─── Cleanup localStorage between tests ────────────��──────────────────────────
+
+beforeEach(() => {
+    localStorage.removeItem(ONBOARDING_STORAGE_KEY);
+});
+
+afterEach(() => {
+    localStorage.removeItem(ONBOARDING_STORAGE_KEY);
+});
+
+// ────────��───────────────────────────────────────────────────��────────────────
+// Initial state
+// ─────────────────��───────────────────────��─────────────────────────────────���─
+
+describe('useOnboarding — initial state', () => {
+    it('starts with isOnboardingComplete=false and stepIndex=0', async () => {
+        const { result } = renderHook(() => useOnboarding());
+
+        await waitFor(() => {
+            expect(result.current.isReady).toBe(true);
+        });
+
+        expect(result.current.isOnboardingComplete).toBe(false);
+        expect(result.current.currentStepIndex).toBe(0);
+    });
+
+    it('isReady becomes true after hydration', async () => {
+        const { result } = renderHook(() => useOnboarding());
+
+        await waitFor(() => {
+            expect(result.current.isReady).toBe(true);
+        });
+    });
+
+    it('exposes all required functions', () => {
+        const { result } = renderHook(() => useOnboarding());
+
+        expect(typeof result.current.completeOnboarding).toBe('function');
+        expect(typeof result.current.restartTour).toBe('function');
+        expect(typeof result.current.setStepIndex).toBe('function');
+    });
+});
+
+// ──────────────────────────���──────────────────────────────────────────────────
+// completeOnboarding()
+// ────────────────────────────────────���───────────────────────────────��────────
+
+describe('useOnboarding — completeOnboarding()', () => {
+    it('sets isOnboardingComplete to true', async () => {
+        const { result } = renderHook(() => useOnboarding());
+
+        await waitFor(() => { expect(result.current.isReady).toBe(true); });
+
+        act(() => { result.current.completeOnboarding(); });
+
+        expect(result.current.isOnboardingComplete).toBe(true);
+    });
+
+    it('persists to localStorage', async () => {
+        const { result } = renderHook(() => useOnboarding());
+
+        await waitFor(() => { expect(result.current.isReady).toBe(true); });
+
+        act(() => { result.current.completeOnboarding(); });
+
+        const stored = JSON.parse(localStorage.getItem(ONBOARDING_STORAGE_KEY) || '{}');
+        expect(stored.isComplete).toBe(true);
+    });
+
+    it('resets stepIndex to 0 on completion', async () => {
+        const { result } = renderHook(() => useOnboarding());
+
+        await waitFor(() => { expect(result.current.isReady).toBe(true); });
+
+        act(() => { result.current.setStepIndex(3); });
+        act(() => { result.current.completeOnboarding(); });
+
+        expect(result.current.currentStepIndex).toBe(0);
+    });
+});
+
+// ────────────────────────────────��────────────────────────────────���───────────
+// restartTour()
+// ────────────────────────────────────────��────────────────────────────────────
+
+describe('useOnboarding — restartTour()', () => {
+    it('sets isOnboardingComplete back to false', async () => {
+        const { result } = renderHook(() => useOnboarding());
+
+        await waitFor(() => { expect(result.current.isReady).toBe(true); });
+
+        act(() => { result.current.completeOnboarding(); });
+        expect(result.current.isOnboardingComplete).toBe(true);
+
+        act(() => { result.current.restartTour(); });
+        expect(result.current.isOnboardingComplete).toBe(false);
+    });
+
+    it('resets stepIndex to 0', async () => {
+        const { result } = renderHook(() => useOnboarding());
+
+        await waitFor(() => { expect(result.current.isReady).toBe(true); });
+
+        act(() => { result.current.setStepIndex(5); });
+        act(() => { result.current.restartTour(); });
+
+        expect(result.current.currentStepIndex).toBe(0);
+    });
+});
+
+// ───────────────────────────────��─────────────────────────────────────────────
+// setStepIndex()
+// ──────────────────��──────────────────────────��───────────────────────────────
+
+describe('useOnboarding — setStepIndex()', () => {
+    it('advances to the given step index', async () => {
+        const { result } = renderHook(() => useOnboarding());
+
+        await waitFor(() => { expect(result.current.isReady).toBe(true); });
+
+        act(() => { result.current.setStepIndex(2); });
+
+        expect(result.current.currentStepIndex).toBe(2);
+    });
+
+    it('persists stepIndex to localStorage', async () => {
+        const { result } = renderHook(() => useOnboarding());
+
+        await waitFor(() => { expect(result.current.isReady).toBe(true); });
+
+        act(() => { result.current.setStepIndex(4); });
+
+        const stored = JSON.parse(localStorage.getItem(ONBOARDING_STORAGE_KEY) || '{}');
+        expect(stored.stepIndex).toBe(4);
+    });
+});
+
+// ──────────────────────────────────��──────────────────────────────��───────────
+// Hydration from existing localStorage
+// ─────────────────────────────────────────────────────────────────────���───────
+
+describe('useOnboarding — localStorage hydration', () => {
+    it('restores isComplete=true from localStorage on mount', async () => {
+        localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify({ isComplete: true, stepIndex: 0 }));
+
+        const { result } = renderHook(() => useOnboarding());
+
+        await waitFor(() => { expect(result.current.isReady).toBe(true); });
+
+        expect(result.current.isOnboardingComplete).toBe(true);
+    });
+
+    it('restores stepIndex from localStorage on mount', async () => {
+        localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify({ isComplete: false, stepIndex: 3 }));
+
+        const { result } = renderHook(() => useOnboarding());
+
+        await waitFor(() => { expect(result.current.isReady).toBe(true); });
+
+        expect(result.current.currentStepIndex).toBe(3);
+    });
+
+    it('handles corrupted localStorage gracefully (removes it)', async () => {
+        localStorage.setItem(ONBOARDING_STORAGE_KEY, 'NOT_VALID_JSON{{{');
+
+        const { result } = renderHook(() => useOnboarding());
+
+        await waitFor(() => { expect(result.current.isReady).toBe(true); });
+
+        // Should not throw; falls back to defaults
+        expect(result.current.isOnboardingComplete).toBe(false);
+        expect(result.current.currentStepIndex).toBe(0);
+        // localStorage should be cleaned up
+        expect(localStorage.getItem(ONBOARDING_STORAGE_KEY)).toBeNull();
+    });
+});
+
+// ────────────────────────────────────��────────────────────────────────��───────
+// isOnboardingSkipped() utility
+// ───────────────────────────────────────���─────────────────────────────────────
+
+describe('isOnboardingSkipped()', () => {
+    it('returns false when localStorage is empty', () => {
+        expect(isOnboardingSkipped()).toBe(false);
+    });
+
+    it('returns true when isComplete=true in localStorage', () => {
+        localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify({ isComplete: true }));
+        expect(isOnboardingSkipped()).toBe(true);
+    });
+
+    it('returns false when isComplete=false', () => {
+        localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify({ isComplete: false }));
+        expect(isOnboardingSkipped()).toBe(false);
+    });
+
+    it('returns false on parse error', () => {
+        localStorage.setItem(ONBOARDING_STORAGE_KEY, 'GARBAGE');
+        expect(isOnboardingSkipped()).toBe(false);
+    });
+});
