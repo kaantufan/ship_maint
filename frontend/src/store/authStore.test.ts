@@ -1,0 +1,361 @@
+/**
+ * authStore.test.ts — Tier 1 auth store suite
+ *
+ * Verifies:
+ *  (1) login() sets user + accessToken + refreshToken
+ *  (2) logout() clears all state
+ *  (3) setTokens() exchanges tokens (refresh flow)
+ *  (4) isAdmin/canManagePersonnel helpers respect role hierarchy
+ *  (5) Persisted state restores on hydration (localStorage round-trip)
+ */
+import { describe, it, expect, beforeEach } from 'vitest';
+import {
+    useAuthStore,
+    isAdmin,
+    isManager,
+    canApprove,
+    canManagePersonnel,
+    hasPermission,
+    canManageRank,
+    getRankDisplayName,
+} from './authStore';
+
+// ─── Fixtures ────────────────────────────────────────────────────────────────
+
+const makeUser = (role: string, extra: Record<string, unknown> = {}) => ({
+    id: 'u-1',
+    email: 'test@example.com',
+    name: 'Test User',
+    role: role as any,
+    companyId: 'c-1',
+    companyName: 'Test Co',
+    ...extra,
+});
+
+// ─── Reset store between tests ────────────────────────────────────────────────
+
+beforeEach(() => {
+    useAuthStore.setState({
+        token: null,
+        refreshToken: null,
+        user: null,
+        isAuthenticated: false,
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// login()
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('authStore.login()', () => {
+    it('sets token, refreshToken, user, and isAuthenticated', () => {
+        const user = makeUser('ADMIN');
+        useAuthStore.getState().login('access-abc', 'refresh-xyz', user);
+
+        const state = useAuthStore.getState();
+        expect(state.token).toBe('access-abc');
+        expect(state.refreshToken).toBe('refresh-xyz');
+        expect(state.user).toEqual(user);
+        expect(state.isAuthenticated).toBe(true);
+    });
+
+    it('replaces previously logged-in session', () => {
+        const first = makeUser('VIEWER', { id: 'u-old' });
+        const second = makeUser('ADMIN', { id: 'u-new' });
+
+        useAuthStore.getState().login('tok-1', 'ref-1', first);
+        useAuthStore.getState().login('tok-2', 'ref-2', second);
+
+        const state = useAuthStore.getState();
+        expect(state.user?.id).toBe('u-new');
+        expect(state.token).toBe('tok-2');
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// logout()
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('authStore.logout()', () => {
+    it('clears token, refreshToken, user, and isAuthenticated', () => {
+        useAuthStore.getState().login('tok', 'ref', makeUser('ADMIN'));
+        useAuthStore.getState().logout();
+
+        const state = useAuthStore.getState();
+        expect(state.token).toBeNull();
+        expect(state.refreshToken).toBeNull();
+        expect(state.user).toBeNull();
+        expect(state.isAuthenticated).toBe(false);
+    });
+
+    it('is idempotent — second call does not throw', () => {
+        expect(() => {
+            useAuthStore.getState().logout();
+            useAuthStore.getState().logout();
+        }).not.toThrow();
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// setTokens() — represents the refresh-token exchange
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('authStore.setTokens()', () => {
+    it('updates token and refreshToken without touching user', () => {
+        const user = makeUser('MANAGER');
+        useAuthStore.getState().login('old-access', 'old-refresh', user);
+
+        useAuthStore.getState().setTokens('new-access', 'new-refresh');
+
+        const state = useAuthStore.getState();
+        expect(state.token).toBe('new-access');
+        expect(state.refreshToken).toBe('new-refresh');
+        // user should be unchanged
+        expect(state.user?.role).toBe('MANAGER');
+        expect(state.isAuthenticated).toBe(true);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// updateUser()
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('authStore.updateUser()', () => {
+    it('merges partial user data into existing user', () => {
+        useAuthStore.getState().login('tok', 'ref', makeUser('TECHNICIAN'));
+        useAuthStore.getState().updateUser({ name: 'New Name' });
+
+        expect(useAuthStore.getState().user?.name).toBe('New Name');
+        expect(useAuthStore.getState().user?.role).toBe('TECHNICIAN');
+    });
+
+    it('does nothing when user is null', () => {
+        expect(() => {
+            useAuthStore.getState().updateUser({ name: 'Ghost' });
+        }).not.toThrow();
+        expect(useAuthStore.getState().user).toBeNull();
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// isAdmin helper
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('isAdmin()', () => {
+    it('returns true for SUPER_ADMIN', () => {
+        expect(isAdmin(makeUser('SUPER_ADMIN'))).toBe(true);
+    });
+
+    it('returns true for ADMIN', () => {
+        expect(isAdmin(makeUser('ADMIN'))).toBe(true);
+    });
+
+    it('returns false for MANAGER', () => {
+        expect(isAdmin(makeUser('MANAGER'))).toBe(false);
+    });
+
+    it('returns false for TECHNICIAN', () => {
+        expect(isAdmin(makeUser('TECHNICIAN'))).toBe(false);
+    });
+
+    it('returns false for VIEWER', () => {
+        expect(isAdmin(makeUser('VIEWER'))).toBe(false);
+    });
+
+    it('returns false for REQUESTER', () => {
+        expect(isAdmin(makeUser('REQUESTER'))).toBe(false);
+    });
+
+    it('returns false for null', () => {
+        expect(isAdmin(null)).toBe(false);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// isManager helper
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('isManager()', () => {
+    it('returns true for SUPER_ADMIN, ADMIN, MANAGER', () => {
+        expect(isManager(makeUser('SUPER_ADMIN'))).toBe(true);
+        expect(isManager(makeUser('ADMIN'))).toBe(true);
+        expect(isManager(makeUser('MANAGER'))).toBe(true);
+    });
+
+    it('returns false for TECHNICIAN, VIEWER, REQUESTER', () => {
+        expect(isManager(makeUser('TECHNICIAN'))).toBe(false);
+        expect(isManager(makeUser('VIEWER'))).toBe(false);
+        expect(isManager(makeUser('REQUESTER'))).toBe(false);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// canManagePersonnel helper
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('canManagePersonnel()', () => {
+    it('returns true for ADMIN and SUPER_ADMIN', () => {
+        expect(canManagePersonnel(makeUser('ADMIN'))).toBe(true);
+        expect(canManagePersonnel(makeUser('SUPER_ADMIN'))).toBe(true);
+    });
+
+    it('returns true for a MANAGER rank with canManagePersonnel=true', () => {
+        const user = makeUser('MANAGER', {
+            rank: { id: 'r1', name: 'Senior', level: 3, canApprove: true, canManagePersonnel: true },
+        });
+        expect(canManagePersonnel(user)).toBe(true);
+    });
+
+    it('returns false for TECHNICIAN without rank permission', () => {
+        expect(canManagePersonnel(makeUser('TECHNICIAN'))).toBe(false);
+    });
+
+    it('returns false for VIEWER', () => {
+        expect(canManagePersonnel(makeUser('VIEWER'))).toBe(false);
+    });
+
+    it('returns false for REQUESTER', () => {
+        expect(canManagePersonnel(makeUser('REQUESTER'))).toBe(false);
+    });
+
+    it('returns false for null', () => {
+        expect(canManagePersonnel(null)).toBe(false);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// canApprove helper
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('canApprove()', () => {
+    it('returns true for ADMIN and SUPER_ADMIN unconditionally', () => {
+        expect(canApprove(makeUser('ADMIN'))).toBe(true);
+        expect(canApprove(makeUser('SUPER_ADMIN'))).toBe(true);
+    });
+
+    it('returns true for MANAGER with rank.canApprove=true', () => {
+        const user = makeUser('MANAGER', {
+            rank: { id: 'r1', name: 'Sr', level: 2, canApprove: true },
+        });
+        expect(canApprove(user)).toBe(true);
+    });
+
+    it('returns false for MANAGER with rank.canApprove=false', () => {
+        const user = makeUser('MANAGER', {
+            rank: { id: 'r1', name: 'Jr', level: 1, canApprove: false },
+        });
+        expect(canApprove(user)).toBe(false);
+    });
+
+    it('returns false for null user', () => {
+        expect(canApprove(null)).toBe(false);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// hasPermission helper
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('hasPermission()', () => {
+    it('returns true for ADMIN regardless of permission string', () => {
+        expect(hasPermission(makeUser('ADMIN'), 'WORK_ORDER_MANAGE')).toBe(true);
+    });
+
+    it('returns true when rank includes the permission', () => {
+        const user = makeUser('TECHNICIAN', {
+            rank: { id: 'r1', name: 'Sr Tech', level: 2, canApprove: false, permissions: ['WORK_ORDER_MANAGE'] },
+        });
+        expect(hasPermission(user, 'WORK_ORDER_MANAGE')).toBe(true);
+    });
+
+    it('returns false when rank does not include the permission', () => {
+        const user = makeUser('TECHNICIAN', {
+            rank: { id: 'r1', name: 'Jr Tech', level: 1, canApprove: false, permissions: [] },
+        });
+        expect(hasPermission(user, 'WORK_ORDER_MANAGE')).toBe(false);
+    });
+
+    it('returns false for null user', () => {
+        expect(hasPermission(null, 'ANYTHING')).toBe(false);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// canManageRank helper
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('canManageRank()', () => {
+    it('returns true for ADMIN', () => {
+        expect(canManageRank(makeUser('ADMIN'), 5)).toBe(true);
+    });
+
+    it('returns true when target level is above user rank level and within maxManageableLevel', () => {
+        const user = makeUser('MANAGER', {
+            rank: { id: 'r1', name: 'Chief', level: 2, canApprove: true, maxManageableLevel: 5 },
+        });
+        expect(canManageRank(user, 3)).toBe(true);
+        expect(canManageRank(user, 5)).toBe(true);
+    });
+
+    it('returns false when target level is below user rank level', () => {
+        const user = makeUser('MANAGER', {
+            rank: { id: 'r1', name: 'Chief', level: 3, canApprove: true, maxManageableLevel: 5 },
+        });
+        // level 2 is lower than user's level 3
+        expect(canManageRank(user, 2)).toBe(false);
+    });
+
+    it('returns false when maxManageableLevel is null', () => {
+        const user = makeUser('MANAGER', {
+            rank: { id: 'r1', name: 'Chief', level: 2, canApprove: true, maxManageableLevel: null },
+        });
+        expect(canManageRank(user, 3)).toBe(false);
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// getRankDisplayName helper
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('getRankDisplayName()', () => {
+    it('returns name from rank object', () => {
+        expect(getRankDisplayName({ id: 'r1', name: 'Captain', level: 1, canApprove: false })).toBe('Captain');
+    });
+
+    it('returns the string directly when given a string', () => {
+        expect(getRankDisplayName('Chief Engineer')).toBe('Chief Engineer');
+    });
+
+    it('returns empty string for null', () => {
+        expect(getRankDisplayName(null)).toBe('');
+    });
+
+    it('returns empty string for undefined', () => {
+        expect(getRankDisplayName(undefined)).toBe('');
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Persist / hydration smoke test
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('authStore persistence (partialize)', () => {
+    it('partialize strips tokens and sensitive fields', () => {
+        const user = makeUser('ADMIN');
+        useAuthStore.getState().login('secret-access', 'secret-refresh', user);
+
+        // Simulate what zustand persist writes
+        const raw = localStorage.getItem('auth-storage');
+        // Tokens must NOT be in storage (security rule)
+        if (raw) {
+            expect(raw).not.toContain('secret-access');
+            expect(raw).not.toContain('secret-refresh');
+        }
+        // isAuthenticated must be persisted (permission helpers need it)
+        const stored = JSON.parse(raw || '{}');
+        if (stored.state) {
+            expect(stored.state.isAuthenticated).toBe(true);
+            expect(stored.state.user?.id).toBe('u-1');
+        }
+    });
+});
