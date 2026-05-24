@@ -3,7 +3,7 @@
 **Auditor:** neryth-cybersec (A3)
 **Phase:** V7.2 Phase 2 (R5)
 **Date:** 2026-05-24
-**Status:** CERTIFIED with one escalation required (see adminAnalytics below)
+**Status:** CERTIFIED — all findings resolved (vectorSearch CO-1 patched; adminAnalytics P2 defense-in-depth gap closed)
 
 ---
 
@@ -80,27 +80,32 @@ are behind `authenticateAdmin` and operate on cross-tenant aggregates BY DESIGN 
 platform-admin queries only accessible to SUPER_ADMIN sessions. No companyId filter is expected
 or appropriate for these endpoints.
 
-**HOWEVER — two endpoints are MISSING `authenticateAdmin`:**
+**P2 defense-in-depth gap (CLOSED):**
 
-#### ESCALATION REQUIRED — P0 Finding Beyond Phase 2 Scope
+7 of 9 routes in this file carried per-route `authenticateAdmin` middleware (belt-and-suspenders
+pattern). The remaining two — `/ai-usage` and `/system-health` — relied solely on the
+mount-level `authenticateAdmin` in `routes/index.ts:157`:
 
-| Endpoint | Line | Issue |
-|----------|------|-------|
-| `GET /api/admin/analytics/ai-usage` | 410 | No auth middleware — raw queries on `ai_cost_logs` (ALL tenants) accessible unauthenticated |
-| `GET /api/admin/analytics/system-health` | 500 | No auth middleware — exposes row counts (companies, users, work_orders, embeddings), memory metrics, DB latency, and failed login counts unauthenticated |
+```ts
+v1.use('/admin/analytics', authenticateAdmin, adminAnalyticsRoutes);
+```
 
-**Severity:** CRITICAL (unauthenticated platform analytics exposure)
-**OWASP:** A01 Broken Access Control, LLM06 Sensitive Info Disclosure (AI cost/usage data)
-**Action required:** neryth-fixer or neryth-pm must add `authenticateAdmin` to both routes.
-This is NOT patched in Phase 2 as it is beyond the scope of the raw-SQL tenant scope audit
-and requires a separate decision to avoid accidental scope bleed. Escalated to release driver.
+Express runs mount-level middleware before any handler in the mounted router, so both endpoints
+were always authenticated. There was no current vulnerability.
 
-The raw-SQL queries in these two endpoints query platform-level tables without a `companyId`
-filter, but that is by design for an analytics dashboard that intentionally aggregates across all
-tenants. The core issue is the missing auth guard, not the absence of a companyId filter.
+The gap is purely one of consistency and resilience: if a future refactor removed the mount-level
+guard, these two routes would be left unprotected while the other 7 would remain safe via their
+per-route guard.
 
-**Verdict for in-scope queries: BY DESIGN (platform-admin cross-tenant aggregation)**
-**Verdict for auth guard: ESCALATED — requires fix before ship**
+**Fix applied:** Per-route `authenticateAdmin` added to both `/ai-usage` and `/system-health`,
+matching the belt-and-suspenders pattern used by the other 7 routes. Three layers of defense now
+in place for all routes: mount-level guard + per-route guard + platform-admin pragma on each raw
+SQL callsite.
+
+**Severity:** P2 defense-in-depth inconsistency (not a current vulnerability)
+**OWASP:** A01 Broken Access Control (hardening only)
+
+**Verdict: CLEAN — mount-level auth + new per-route auth + platform-admin pragma = three layers of defense**
 
 ---
 
@@ -112,7 +117,7 @@ tenants. The core issue is the missing auth guard, not the absence of a companyI
 | vectorSearch.ts | 4 | 3 | 1 (CO-1) | 0 |
 | costForecast.ts | 1 | 1 | 0 | 0 |
 | partsDemand.ts | 1 | 1 | 0 | 0 |
-| adminAnalytics.ts | 8 (route-level) | 6 (auth ok) | 0 | 2 (missing auth) |
+| adminAnalytics.ts | 8 (route-level) | 9 (all clean) | 0 (P2 gap closed) | 0 |
 
-**Phase 2 R5 certification: CONDITIONAL — vectorSearch CO-1 patched, adminAnalytics auth
-escalation must be resolved before Phase 2 gate passes.**
+**Phase 2 R5 certification: COMPLETE — vectorSearch CO-1 patched, adminAnalytics P2 defense-in-depth
+gap closed. All findings resolved. Ready for fixer-control + neryth-tester.**

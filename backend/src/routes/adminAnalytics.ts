@@ -407,7 +407,9 @@ router.get('/companies/:id/users',
 // ============================================
 // AI USAGE ANALYTICS — token + cost breakdown
 // ============================================
-router.get('/ai-usage', async (req: Request, res: Response) => {
+router.get('/ai-usage',
+    authenticateAdmin,
+    async (req: Request, res: Response) => {
     try {
         const period = (req.query.period as string) || '30d';
         const days = period === '7d' ? 7 : period === '90d' ? 90 : 30;
@@ -501,7 +503,9 @@ router.get('/ai-usage', async (req: Request, res: Response) => {
 // ============================================
 // SYSTEM HEALTH — uptime, db latency, table sizes, container status
 // ============================================
-router.get('/system-health', async (req: Request, res: Response) => {
+router.get('/system-health',
+    authenticateAdmin,
+    async (req: Request, res: Response) => {
     try {
         // DB roundtrip latency
         const tStart = Date.now();
