@@ -1,27 +1,31 @@
-# Neryth — Claude Code Project Configuration (V6)
+# Neryth — Claude Code Project Configuration (V7.1)
 
 ## Project Overview
-Neryth is a **multi-tenant, multi-sector CMMS SaaS platform** supporting 15 industry sectors with **facility-level sector assignment**. Each facility within a company can belong to a different sector. Software-only — no hardware/sensor dependencies. All physical measurements (running hours, mileage, temperature) are entered manually by technicians. AI-powered chatbots and predictive maintenance features provide intelligent assistance.
+Neryth is a **multi-tenant, multi-sector CMMS SaaS platform** supporting 11 industry sectors with **facility-level sector assignment**. Each facility within a company can belong to a different sector. Software-only — no hardware/sensor dependencies. All physical measurements (running hours, mileage, temperature) are entered manually by technicians. AI-powered chatbots and predictive maintenance features provide intelligent assistance.
 
-**Tech Stack:**
+**Tech Stack (V7.1):**
 - Backend: Node 20 / Express 4 / Prisma 5 / PostgreSQL 16 (+ pgvector) / Redis 7 / BullMQ 5
 - Frontend: React 18 / Vite 5 / TypeScript / Zustand / TanStack Query / Tailwind CSS
-- Auth: JWT + refresh tokens, bcrypt, RBAC middleware
+- Auth: JWT + refresh tokens, bcrypt, RBAC middleware, TOTP 2FA (V7.1)
 - i18n: react-i18next (11 languages)
-- AI/RAG: Ollama (Qwen3-Embedding-8B + Llama 3.3 8B) / pgvector / Semantic Chunking
+- AI/RAG: **OpenAI** (`gpt-4o-mini` + `text-embedding-3-small`, **1536 dim**) / pgvector / LangChain
+  - Multi-provider config in `backend/src/config/aiConfig.ts` supports `openai | anthropic | ollama`. **Default: openai.**
+- Testing: Vitest (unit) + Playwright (e2e, `tests/e2e/`) + k6 (load, `stress-test/`)
+- DB access: Self-hosted Postgres on rented server, via **SSH tunnel** to `localhost:5433` (`scripts/db-tunnel.sh`)
 
 ---
 
-## V6 Key Architecture Change
+## V7.1 Key Architecture
 
 **V5 Model:** Company → single sector → features for entire company
 **V6 Model:** Company → multiple Facilities → each Facility has its own sector → features per facility
+**V7.1 Model:** V6 + **Conductor** continuous-improvement orchestrator (Layer 3) + multi-provider AI (OpenAI default) + Playwright e2e + k6 load + Zapier integration + hardened security (TOTP 2FA, P0/P1/P2 fixes).
 
-This means a single company can have a maritime facility, a manufacturing plant, and an energy facility — each with sector-appropriate features, terminology, and modules.
+A single company can have a maritime facility, a manufacturing plant, and an energy facility — each with sector-appropriate features, terminology, and modules. The Conductor wakes every 2 hours to audit the system across 6 tracks and produces decision-pending memos for Kaan to review.
 
 ---
 
-## Agent Hierarchy (V6)
+## Agent Hierarchy (V7.1)
 
 Multi-layer agent system with strict separation of concerns. **No agent crosses its authority boundary.**
 
@@ -51,34 +55,56 @@ LAYER 2 — IMPLEMENTATION & QUALITY
 ┌──────────────────────────────────────────────────┐
 │  Implementers              Quality Gates          │
 │  ┌───────────────────┐    ┌───────────────────┐  │
-│  │ [A2] neryth_fixer │    │ [A4] fixer_control│  │
+│  │ [A2] neryth-fixer │    │ [A4] fixer-control│  │
 │  │ Features, modules │    │ 14-step review    │  │
 │  ├───────────────────┤    ├───────────────────┤  │
-│  │ [A3] neryth_cyber │    │ [A5] neryht_tester│  │
+│  │ [A3] neryth-cyber │    │ [A5] neryth-tester│  │
 │  │ Security harden   │    │ Production gate   │  │
 │  ├───────────────────┤    └───────────────────┘  │
-│  │ [A6] neryth_ux    │                           │
+│  │ [A6] neryth-ux    │                           │
 │  │ UI/UX design      │                           │
 │  ├───────────────────┤                           │
-│  │ [A7] neryth_ai    │                           │
-│  │ AI/RAG engineer   │                           │
+│  │ [A7] neryth-ai    │                           │
+│  │ OpenAI/RAG eng    │                           │
 │  └───────────────────┘                           │
+└──────────────────────────────────────────────────┘
+
+LAYER 3 — CONTINUOUS IMPROVEMENT (NEW IN V7.1)
+┌──────────────────────────────────────────────────┐
+│  [C0] conductor — Master orchestrator             │
+│  Cadence: every 2 hours (scheduled)               │
+│  State: .conductor/state.json                     │
+│  Rule: READ-ONLY (state + reports only)           │
+│  ┌────────────────────────────────────────────┐  │
+│  │ [C1] conductor-test-optimizer    (6h)      │  │
+│  │ [C2] conductor-sec-auditor       (8h)      │  │
+│  │ [C3] conductor-ux-council        (12h)     │  │
+│  │ [C4] conductor-filetree-curator  (one-shot)│  │
+│  │ [C5] conductor-db-architect      (12h)     │  │
+│  │ [C6] conductor-feature-scout     (12h)     │  │
+│  └────────────────────────────────────────────┘  │
 └──────────────────────────────────────────────────┘
 ```
 
-### Agent Registry
+### Agent Registry (V7.1)
 
-| ID | Agent | Layer | Role | Skill Path | Access |
+| ID | Agent | Layer | Role | Definition | Access |
 |----|-------|-------|------|------------|--------|
-| A0 | `neryth_pm` | 0 | PM Orchestrator — decomposes tasks, delegates, enforces gates | `.claude/skills/neryth_pm/SKILL.md` | **READ-ONLY** |
-| A1 | `neryth_analyst` | 1 | System Analyst — codebase analysis, specs, research | `.claude/skills/neryth_analyst/SKILL.md` | **READ-ONLY** |
-| A1a/b | Web Researchers | 1 | Ephemeral — best practices, packages, patterns | Spawned by A1 | **WEB-ONLY** |
-| A2 | `neryth_fixer` | 2 | Implementation Lead — features, RBAC, modules, i18n | `.claude/skills/neryth_fixer/SKILL.md` | **READ-WRITE** |
-| A3 | `neryth_cybersec` | 2 | Security Engineer — OWASP, CORS, CSRF, tenant audit, RAG security | `.claude/skills/neryth_cybersec/SKILL.md` | **READ-WRITE** |
-| A4 | `fixer_control` | 2 | Quality Gate — 14-step review, blocks regressions | `.claude/skills/fixer_control/SKILL.md` | **READ-ONLY** |
-| A5 | `neryht_tester` | 2 | Production Gate — zero-tolerance, performance, load, AI/RAG testing | `.claude/skills/neryht_tester/SKILL.md` | **READ-ONLY** |
-| A6 | `neryth_ux` | 2 | UI/UX Designer — mobile-first design, responsive, accessibility | `.claude/skills/neryth_ux/SKILL.md` | **READ-WRITE** |
-| A7 | `neryth_ai` | 2 | AI/RAG Engineer — embeddings, chatbots, predictive AI | `.claude/skills/neryth_ai/SKILL.md` | **READ-WRITE** |
+| A0 | `neryth-pm` | 0 | PM Orchestrator — decomposes tasks, delegates, enforces gates | `.claude/agents/neryth-pm.md` | **READ-ONLY** |
+| A1 | `neryth-analyst` | 1 | System Analyst — codebase analysis, specs, research | `.claude/agents/neryth-analyst.md` | **READ-ONLY** |
+| A2 | `neryth-fixer` | 2 | Implementation Lead — features, RBAC, modules, i18n | `.claude/agents/neryth-fixer.md` | **READ-WRITE** |
+| A3 | `neryth-cybersec` | 2 | Security Engineer — OWASP, OWASP LLM, tenant audit, RAG security | `.claude/agents/neryth-cybersec.md` | **READ-WRITE** |
+| A4 | `fixer-control` | 2 | Quality Gate — 14-step review, blocks regressions | `.claude/agents/fixer-control.md` | **READ-ONLY** |
+| A5 | `neryth-tester` | 2 | Production Gate — zero-tolerance, performance, load, AI/RAG testing | `.claude/agents/neryth-tester.md` | **READ-ONLY** |
+| A6 | `neryth-ux` | 2 | UI/UX Designer — mobile-first design, responsive, accessibility | `.claude/agents/neryth-ux.md` | **READ-WRITE** |
+| A7 | `neryth-ai` | 2 | AI/RAG Engineer — OpenAI embeddings, chatbots, predictive AI | `.claude/agents/neryth-ai.md` | **READ-WRITE** |
+| C0 | `conductor` | 3 | Continuous-Improvement Orchestrator — 2h scheduler | `.claude/agents/conductor.md` | **READ-ONLY** (state+reports) |
+| C1 | `conductor-test-optimizer` | 3 | Test plan + coverage gap + flaky detect (every 6h) | `.claude/agents/conductor-test-optimizer.md` | **READ-ONLY** |
+| C2 | `conductor-sec-auditor` | 3 | CIA-level security audit (every 8h) | `.claude/agents/conductor-sec-auditor.md` | **READ-ONLY** |
+| C3 | `conductor-ux-council` | 3 | 4-perspective UX council + moderator (every 12h) | `.claude/agents/conductor-ux-council.md` | **READ-ONLY** |
+| C4 | `conductor-filetree-curator` | 3 | ONE-SHOT — root cleanup proposal | `.claude/agents/conductor-filetree-curator.md` | **READ-ONLY** |
+| C5 | `conductor-db-architect` | 3 | DB schema, indexes, migration plans (every 12h) | `.claude/agents/conductor-db-architect.md` | **READ-ONLY** |
+| C6 | `conductor-feature-scout` | 3 | 5 scouts + 1 curator, feature ideas (every 12h) | `.claude/agents/conductor-feature-scout.md` | **READ-ONLY** |
 
 ### Delegation Rules
 
@@ -252,25 +278,30 @@ npm run build                            # Full build
 ---
 
 ## Things to NOT Touch
-- `docker-compose.yml` / `Dockerfile` / `Caddyfile` — Infrastructure stable.
+- `docker-compose.yml` / `docker-compose.prod.yml` / `Dockerfile.*` / `Caddyfile*` — Infrastructure stable.
 - `backend/src/middleware/tenantResolver.ts` — Core tenant isolation.
-- Test infrastructure (`vitest.config.ts`, test helpers).
-- God Dashboard (admin platform) — ALL changes are user-side only.
+- Test infrastructure (`backend/vitest.config.ts`, `frontend/vitest.config.ts`, test helpers).
+- **`god-dashboard/`** — Fully isolated admin tenant. See `god-dashboard/CLAUDE.md`. Layer 0-2 subagents are blocked from editing this tree by the `pre-tool-use.sh` hook.
+
+> Hook enforcement: `.claude/hooks/pre-tool-use.sh` actively blocks Edit/Write on the files above. To override, escalate to PM (`neryth-pm`) with explicit justification.
 
 ## Key Documents
-- **V6 Plan**: `MULTI_SECTOR_PLAN_V6.html` — Full facility-level transformation plan
-- **V5 Plan**: `MULTI_SECTOR_PLAN_V5.html` — Previous company-level plan (reference)
-- **Agent Skills**: `.claude/skills/{agent_name}/SKILL.md`
-- **Phase Commands**: `.claude/commands/v6-phase{1-10}.md`
-- **Gate Commands**: `.claude/commands/v6-quality-gate.md`, `v6-final-gate.md`, `v6-ship-decision.md`
+- **V7.1 Migration Plan**: `CLAUDE_CODE_MIGRATION.md` — Skills → subagent transition, MCP, hooks
+- **Conductor Plan**: `CONDUCTOR_PLAN.md` — Layer 3 orchestrator design
+- **V6 Plan (still current spec)**: `MULTI_SECTOR_PLAN_V6.html` — Facility-level transformation plan
+- **Subagents**: `.claude/agents/*.md` (15 total — 8 Layer 0-2 + 7 Layer 3)
+- **Skills (legacy)**: `.claude/skills/` — being deprecated; subagents are the source of truth for V7.1+
+- **Commands**: `.claude/commands/` — Mix of v6-* (legacy, still functional) and conductor-* (active)
+- **MCP config**: `.mcp.json` — postgres + github + filesystem + chrome-devtools
+- **Env template**: `.env.claude.example` (copy to `.env.claude`, never commit)
 
 ## Rules
-- **NEVER skip a quality gate.** Run `/v6-quality-gate` after every phase.
+- **NEVER skip a quality gate.** Run `fixer-control` after every phase.
 - **NEVER start a phase before the previous phase's gate passes.**
-- If `/v6-quality-gate` returns BLOCKING findings, fix before proceeding.
-- **PM (A0) decides WHAT and WHEN. Analyst (A1) decides HOW. Implementers (A2/A3/A6/A7) DO. Gates (A4/A5) VERIFY.**
-- AI features are **ACTIVE** in V6 — implemented in Phases 6-8.
-- Every implementation must be verified via Chrome browser testing.
+- If `fixer-control` returns BLOCKING findings, fix before proceeding.
+- **PM (A0) decides WHAT and WHEN. Analyst (A1) decides HOW. Implementers (A2/A3/A6/A7) DO. Gates (A4/A5) VERIFY. Conductor (C0) monitors and proposes.**
+- AI features are **ACTIVE** in V7.1 — using **OpenAI** (gpt-4o-mini + text-embedding-3-small 1536-dim).
+- Every implementation must be verified via Playwright e2e (`tests/e2e/`) and k6 load (`stress-test/`).
 - 0 errors tolerance — no phase passes with any build/test/lint errors.
 
 ## Language
