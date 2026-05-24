@@ -133,13 +133,13 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         });
 
         if (!part) {
-            res.status(404).json({ success: false, error: 'Part not found' });
+            res.status(404).json({ error: { code: 'PART_NOT_FOUND', message: 'Part not found' } });
             return;
         }
 
         res.json({ success: true, data: part });
     } catch (error) {
-        res.status(500).json({ success: false, error: 'Failed to fetch part' });
+        res.status(500).json({ error: { code: 'PART_FETCH_FAILED', message: 'Failed to fetch part' } });
     }
 });
 
@@ -170,7 +170,7 @@ router.post('/',
                 where: { id: systemId, deletedAt: null }
             });
             if (!system) {
-                res.status(404).json({ success: false, error: 'System not found' });
+                res.status(404).json({ error: { code: 'SYSTEM_NOT_FOUND', message: 'System not found' } });
                 return;
             }
 

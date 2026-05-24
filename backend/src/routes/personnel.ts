@@ -132,21 +132,21 @@ router.get('/:id', authenticate, canManagePersonnelMiddleware, async (req: Reque
         });
 
         if (!user) {
-            res.status(404).json({ success: false, error: 'Personnel not found' });
+            res.status(404).json({ error: { code: 'PERSONNEL_NOT_FOUND', message: 'Personnel not found' } });
             return;
         }
 
         // Hierarchical check: non-admin managers can only view manageable ranks
         if (req.user!.role !== UserRole.ADMIN && user.rank) {
             if (!canManageTargetUser(req.user!, user.rank.level)) {
-                res.status(403).json({ success: false, error: 'Cannot manage this personnel rank' });
+                res.status(403).json({ error: { code: 'PERSONNEL_RANK_FORBIDDEN', message: 'Cannot manage this personnel rank' } });
                 return;
             }
         }
 
         res.json({ success: true, data: user });
     } catch (error) {
-        res.status(500).json({ success: false, error: 'Failed to fetch personnel' });
+        res.status(500).json({ error: { code: 'PERSONNEL_FETCH_FAILED', message: 'Failed to fetch personnel' } });
     }
 });
 

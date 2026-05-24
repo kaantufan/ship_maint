@@ -256,13 +256,13 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         });
 
         if (!workOrder) {
-            res.status(404).json({ success: false, error: 'Work order not found' });
+            res.status(404).json({ error: { code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found' } });
             return;
         }
 
         res.json({ success: true, data: workOrder });
     } catch (error) {
-        res.status(500).json({ success: false, error: 'Failed to fetch work order' });
+        res.status(500).json({ error: { code: 'WORK_ORDER_FETCH_FAILED', message: 'Failed to fetch work order' } });
     }
 });
 
@@ -412,14 +412,14 @@ router.patch('/:id/waiting-reason',
                 where: { id: req.params.id, deletedAt: null }
             });
             if (!workOrder) {
-                res.status(404).json({ success: false, error: 'Work order not found' });
+                res.status(404).json({ error: { code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found' } });
                 return;
             }
 
             const isAssignee = workOrder.assignedToId === user.id;
             const isAdmin = user.role === UserRole.ADMIN;
             if (!isAssignee && !isAdmin) {
-                res.status(403).json({ success: false, error: 'Only assignee or admin can set waiting reason' });
+                res.status(403).json({ error: { code: 'WORK_ORDER_WAITING_FORBIDDEN', message: 'Only assignee or admin can set waiting reason' } });
                 return;
             }
 
