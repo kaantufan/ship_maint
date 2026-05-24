@@ -1,6 +1,6 @@
 {
     "name": "@neryth/frontend",
-    "version": "1.0.0-v7.2-alpha",
+    "version": "1.0.0-v7.2",
     "description": "Neryth — Web Frontend",
     "private": true,
     "scripts": {
