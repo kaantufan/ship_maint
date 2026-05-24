@@ -8,8 +8,15 @@ const { mockPrismaBase } = vi.hoisted(() => {
             $extends: vi.fn(),
             $executeRaw: vi.fn().mockResolvedValue(undefined),
             $executeRawUnsafe: vi.fn(),
-            // Array-form $transaction: runs all operations and returns the results array
-            $transaction: vi.fn(async (ops: any[]) => Promise.all(ops)),
+            // $transaction is used in two ways:
+            //  - Array form: getTenantPrisma update/delete handlers (R2 fix)
+            //  - Callback form: tenantTransaction helper
+            // We use a plain vi.fn() and let each test configure its behavior via
+            // mockImplementation / mockResolvedValue as needed.
+            // Default (for array-form tests): resolve all operations.
+            $transaction: vi.fn(async (ops: any) =>
+                Array.isArray(ops) ? Promise.all(ops) : ops({})
+            ) as any,
             // Model mocks used by tenant extension callbacks (update/delete handlers)
             user: {
                 findFirst: vi.fn(),
