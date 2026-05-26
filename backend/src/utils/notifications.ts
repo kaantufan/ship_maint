@@ -443,6 +443,10 @@ export async function notifyMaintenanceReview(
         ? `${record.part.name} maintenance record approved by ${reviewerName}`
         : `${record.part.name} maintenance record rejected by ${reviewerName}`;
 
+    // V7.2 (R8): MaintenanceRecord.performedById became nullable (SetNull on user delete).
+    // Can't notify a deleted user — silently skip.
+    if (!record.performedById) return;
+
     await createNotification(
         record.performedById,
         type,

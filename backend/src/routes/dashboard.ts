@@ -307,7 +307,7 @@ router.get('/activity', authenticate, checkFacilityAccess, async (req: Request, 
         const activities = recentRecords.map(record => ({
             id: record.id,
             type: 'maintenance',
-            description: `${record.performedBy.name} - ${record.part.name} maintenance`,
+            description: `${record.performedBy?.name ?? record.performedByNameSnapshot ?? 'Unknown'} - ${record.part.name} maintenance`,
             facility: record.part.system.facility.name,
             status: record.status,
             date: record.createdAt
@@ -395,7 +395,7 @@ router.get('/recent-actions', authenticate, checkFacilityAccess, async (req: Req
                     : m.workDescription,
                 subtitle: m.part.name,
                 facilityName: m.part.system.facility.name,
-                performedBy: m.performedBy.name,
+                performedBy: m.performedBy?.name ?? m.performedByNameSnapshot ?? 'Unknown',
                 performedAt: m.createdAt,
                 status: m.status})),
             ...recentWorkOrders.map(wo => ({
@@ -404,7 +404,7 @@ router.get('/recent-actions', authenticate, checkFacilityAccess, async (req: Req
                 title: wo.title,
                 subtitle: wo.type,
                 facilityName: wo.facility?.name || '',
-                performedBy: wo.createdBy.name,
+                performedBy: wo.createdBy?.name ?? wo.createdByNameSnapshot ?? 'Unknown',
                 performedAt: wo.createdAt,
                 status: wo.status})),
         ]

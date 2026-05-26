@@ -575,7 +575,9 @@ export async function getCompanyUsersAnalytics(companyId: string): Promise<Compa
             }
         });
         lastActivities.forEach(la => {
-            if (la._max.createdAt) {
+            // V7.2 (R8): ActivityLog.userId became nullable (SetNull on user delete).
+            // Skip orphaned activity logs from deleted users.
+            if (la.userId && la._max.createdAt) {
                 lastActivityMap.set(la.userId, la._max.createdAt);
             }
         });

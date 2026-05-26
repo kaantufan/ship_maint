@@ -158,11 +158,13 @@ export interface FeedbackBasicInfo {
     adminNote: string | null;
     createdAt: Date;
     updatedAt: Date;
+    /** Nullable since V7.2 (R8): Feedback.userId became SetNull on user soft-delete.
+     *  Consumers should display `user?.name ?? 'Deleted user'` */
     user: {
         id: string;
         name: string;
         email: string;
-    };
+    } | null;
     company: {
         id: string;
         name: string;

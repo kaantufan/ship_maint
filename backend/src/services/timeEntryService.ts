@@ -287,7 +287,9 @@ export async function updateTimeEntry(
             ? input.endTime
             : existingEntry.endTime;
 
-        if (newEndTime) {
+        // V7.2 (R8): TimeEntry.userId became nullable (SetNull on user delete).
+        // Overlap check is per-user; skip if the original owner was deleted.
+        if (newEndTime && existingEntry.userId) {
             const overlap = await checkTimeOverlap(
                 prisma,
                 existingEntry.userId,

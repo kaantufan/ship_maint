@@ -30,7 +30,30 @@ vi.mock('../config/cache', () => {
 vi.mock('../middleware', () => ({
     authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
     authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    // V7.2 Phase 2.5b: supplier routes now require ADMIN role explicitly
+    requireRole: vi.fn(() => (_req: any, _res: any, next: any) => next()),
     checkFacilityLimit: vi.fn((_req: any, _res: any, next: any) => next()),
+    // V7.2 hotfix: cover the rest of middleware/index.ts exports so transitive
+    // route imports (dashboard, etc.) don't fail at module-load time
+    checkFacilityAccess: vi.fn((_req: any, _res: any, next: any) => next()),
+    checkPartAccess: vi.fn((_req: any, _res: any, next: any) => next()),
+    checkFeature: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    checkUserLimit: vi.fn((_req: any, _res: any, next: any) => next()),
+    checkFacilityFeature: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    facilityResolver: vi.fn((_req: any, _res: any, next: any) => next()),
+    hasPermission: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    canManagePersonnelMiddleware: vi.fn((_req: any, _res: any, next: any) => next()),
+    authenticateAdmin: vi.fn((_req: any, _res: any, next: any) => next()),
+    sanitizeInput: vi.fn((_req: any, _res: any, next: any) => next()),
+    enforceJsonContentType: vi.fn((_req: any, _res: any, next: any) => next()),
+    validatePayloadStructure: vi.fn((_req: any, _res: any, next: any) => next()),
+    auditMiddleware: vi.fn((_req: any, _res: any, next: any) => next()),
+    logActivity: vi.fn((_req: any, _res: any, next: any) => next()),
+    errorHandler: vi.fn(),
+    notFoundHandler: vi.fn(),
+    errorTracker: vi.fn(),
+    trackError: vi.fn(),
+    resolveTenant: vi.fn((_req: any, _res: any, next: any) => next()),
     validateFacilityCreate: [] as any[],
     validateFacilityUpdate: [] as any[],
     validateSupplierCreate: [] as any[],
@@ -526,6 +549,9 @@ describe('Dashboard Routes', () => {
             mockPrisma.part.count.mockResolvedValueOnce(4);   // upcomingCount
             mockPrisma.$queryRaw.mockResolvedValue([{ count: BigInt(1) }]);
             mockPrisma.workOrder.count.mockResolvedValue(7);
+            // V7.1+ /stats also queries certificate.count and facility.findUnique for sector detection
+            mockPrisma.certificate.count.mockResolvedValue(0);
+            mockPrisma.facility.findUnique.mockResolvedValue(null);
 
             const req = createMockReq({ user: createMockUser(), params: {}, query: {} });
             const res = createMockRes();
@@ -574,6 +600,9 @@ describe('Dashboard Routes', () => {
             mockPrisma.part.count.mockResolvedValueOnce(1);
             mockPrisma.$queryRaw.mockResolvedValue([{ count: BigInt(0) }]);
             mockPrisma.workOrder.count.mockResolvedValue(2);
+            // V7.1+ /stats also queries certificate.count and facility.findUnique for sector detection
+            mockPrisma.certificate.count.mockResolvedValue(0);
+            mockPrisma.facility.findUnique.mockResolvedValue(null);
 
             const personnel = createMockPersonnel();
             const req = createMockReq({ user: personnel, params: {}, query: {} });
@@ -872,7 +901,8 @@ describe('Suppliers Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Supplier not found');
+            // V7.2 (B12): error envelope { code, message } shape
+            expect(res.body.error).toEqual({ code: 'SUPPLIER_NOT_FOUND', message: 'Supplier not found' });
         });
 
         it('returns 500 on error', async () => {
@@ -887,7 +917,8 @@ describe('Suppliers Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch supplier');
+            // V7.2 (B12): error envelope { code, message } shape
+            expect(res.body.error).toEqual({ code: 'SUPPLIER_FETCH_FAILED', message: 'Failed to fetch supplier' });
         });
     });
 
@@ -1021,7 +1052,8 @@ describe('Suppliers Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Supplier not found');
+            // V7.2 (B12): error envelope { code, message } shape
+            expect(res.body.error).toEqual({ code: 'SUPPLIER_NOT_FOUND', message: 'Supplier not found' });
         });
 
         it('returns 400 when validation fails on update', async () => {
@@ -1088,11 +1120,16 @@ describe('Suppliers Routes', () => {
             );
         });
 
-        it('returns 400 when supplier has linked inventory items', async () => {
+        // V7.2 (R7/B11): suppliers with linked inventory items CAN now be soft-deleted.
+        // Schema migration set InventoryItem.supplierId FK to ON DELETE SET NULL and
+        // added supplierNameSnapshot to preserve "Material X was sourced from Supplier Y"
+        // history. So the old "Cannot delete: has inventory items linked" block is gone.
+        it('soft-deletes a supplier even when it has linked inventory items (V7.2 R7)', async () => {
             mockPrisma.supplier.findFirst.mockResolvedValue({
                 id: 's1',
                 deletedAt: null,
                 _count: { inventoryItems: 3 }});
+            mockPrisma.supplier.update.mockResolvedValue({});
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -1102,10 +1139,13 @@ describe('Suppliers Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Cannot delete: supplier has inventory items linked');
-            // update should NOT have been called
-            expect(mockPrisma.supplier.update).not.toHaveBeenCalled();
+            expect(res.body.success).toBe(true);
+            expect(res.body.message).toBe('Supplier deleted');
+            expect(mockPrisma.supplier.update).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    where: { id: 's1' },
+                    data: { deletedAt: expect.any(Date) }})
+            );
         });
 
         it('returns 404 when supplier to delete is not found', async () => {
@@ -1120,7 +1160,8 @@ describe('Suppliers Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Supplier not found');
+            // V7.2 (B12): error envelope is now { code, message } shape
+            expect(res.body.error).toEqual({ code: 'SUPPLIER_NOT_FOUND', message: 'Supplier not found' });
         });
 
         it('returns 500 on unexpected delete error', async () => {
@@ -1139,7 +1180,8 @@ describe('Suppliers Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to delete supplier');
+            // V7.2 (B12): error envelope is now { code, message } shape
+            expect(res.body.error).toEqual({ code: 'SUPPLIER_DELETE_FAILED', message: 'Failed to delete supplier' });
         });
     });
 });
