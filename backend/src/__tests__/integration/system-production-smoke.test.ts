@@ -85,10 +85,8 @@ describe.skipIf(SKIP)('System Smoke — Production (neryth.com)', () => {
             expect(hsts).toContain('includeSubDomains');
         });
 
-        // P1-BUG-002: Caddyfile fix landed in repo (CSP added to apex/app/wildcard
-        // headers) but is NOT yet deployed to production. Once deployed, this test
-        // should PASS — at which point .fails() will report and we should remove it.
-        it.fails('SYS-06: Content-Security-Policy header present (PENDING DEPLOY)', async () => {
+        // P1-BUG-002: Caddyfile CSP fix verified live in production (2026-06-09, v7.2 deploy).
+        it('SYS-06: Content-Security-Policy header present', async () => {
             const r = await smokeFetch(APP);
             const csp = r.headers.get('content-security-policy');
             expect(csp).toBeTruthy();
@@ -212,8 +210,8 @@ describe.skipIf(SKIP)('System Smoke — Production (neryth.com)', () => {
             expect(r.headers.get('x-powered-by')).toBeNull();
         });
 
-        // P0-BUG-001: index.ts fix landed (notFoundHandler mounted on /api,
-        it.fails('SYS-16: 404 on unknown API route (PENDING DEPLOY of P0-BUG-001 fix)', async () => {
+        // P0-BUG-001: notFoundHandler on /api verified live in production (2026-06-09, v7.2 deploy).
+        it('SYS-16: 404 on unknown API route', async () => {
             const r = await smokeFetch(`${APP}/api/v1/this-route-does-not-exist`);
             expect([404, 401, 403]).toContain(r.status);
             expect(r.status).not.toBe(200);
