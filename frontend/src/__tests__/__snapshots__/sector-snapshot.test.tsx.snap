@@ -1,0 +1,377 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Dashboard widgets — sector-aware composition > sector AGRICULTURE: widget ids in order 1`] = `
+[
+  "seasonal-tasks",
+]
+`;
+
+exports[`Dashboard widgets — sector-aware composition > sector AVIATION: widget ids in order 1`] = `
+[
+  "certs-expiring",
+  "compliance-status",
+]
+`;
+
+exports[`Dashboard widgets — sector-aware composition > sector CONSTRUCTION: widget ids in order 1`] = `
+[
+  "project-milestones",
+]
+`;
+
+exports[`Dashboard widgets — sector-aware composition > sector DEFAULT: widget ids in order 1`] = `[]`;
+
+exports[`Dashboard widgets — sector-aware composition > sector ENERGY: widget ids in order 1`] = `
+[
+  "certs-expiring",
+  "network-uptime",
+  "compliance-status",
+]
+`;
+
+exports[`Dashboard widgets — sector-aware composition > sector FACILITY_MANAGEMENT: widget ids in order 1`] = `[]`;
+
+exports[`Dashboard widgets — sector-aware composition > sector MANUFACTURING: widget ids in order 1`] = `
+[
+  "oee",
+]
+`;
+
+exports[`Dashboard widgets — sector-aware composition > sector MARITIME: widget ids in order 1`] = `
+[
+  "certs-expiring",
+  "compliance-status",
+]
+`;
+
+exports[`Dashboard widgets — sector-aware composition > sector TELECOMMUNICATIONS: widget ids in order 1`] = `
+[
+  "network-uptime",
+]
+`;
+
+exports[`Dashboard widgets — sector-aware composition > sector TRANSPORTATION: widget ids in order 1`] = `[]`;
+
+exports[`Dashboard widgets — sector-aware composition > sector WATER_WASTEWATER: widget ids in order 1`] = `
+[
+  "certs-expiring",
+  "compliance-status",
+]
+`;
+
+exports[`Sidebar registry — sector-aware items > sector AGRICULTURE: sidebar item ids snapshot 1`] = `
+{
+  "ASSETS": [
+    "facilities",
+    "inventory",
+    "suppliers",
+    "purchase-orders",
+  ],
+  "INSIGHTS": [
+    "reports",
+  ],
+  "MANAGEMENT": [
+    "personnel",
+    "settings",
+  ],
+  "OPERATIONS": [
+    "dashboard",
+    "work-orders",
+    "maintenance",
+    "sla",
+    "checklists",
+  ],
+  "REFERENCE": [
+    "manuals",
+  ],
+}
+`;
+
+exports[`Sidebar registry — sector-aware items > sector AVIATION: sidebar item ids snapshot 1`] = `
+{
+  "ASSETS": [
+    "fleet",
+    "inventory",
+    "suppliers",
+    "purchase-orders",
+  ],
+  "INSIGHTS": [
+    "reports",
+  ],
+  "MANAGEMENT": [
+    "personnel",
+    "settings",
+  ],
+  "OPERATIONS": [
+    "dashboard",
+    "work-orders",
+    "maintenance",
+    "sla",
+    "checklists",
+  ],
+  "REFERENCE": [
+    "certificates",
+    "manuals",
+    "compliance",
+  ],
+}
+`;
+
+exports[`Sidebar registry — sector-aware items > sector CONSTRUCTION: sidebar item ids snapshot 1`] = `
+{
+  "ASSETS": [
+    "facilities",
+    "inventory",
+    "suppliers",
+    "purchase-orders",
+  ],
+  "INSIGHTS": [
+    "reports",
+  ],
+  "MANAGEMENT": [
+    "personnel",
+    "settings",
+  ],
+  "OPERATIONS": [
+    "dashboard",
+    "work-orders",
+    "maintenance",
+    "sla",
+    "checklists",
+  ],
+  "REFERENCE": [
+    "manuals",
+  ],
+}
+`;
+
+exports[`Sidebar registry — sector-aware items > sector DEFAULT: sidebar item ids snapshot 1`] = `
+{
+  "ASSETS": [
+    "facilities",
+    "inventory",
+    "suppliers",
+    "purchase-orders",
+  ],
+  "INSIGHTS": [
+    "reports",
+  ],
+  "MANAGEMENT": [
+    "personnel",
+    "settings",
+  ],
+  "OPERATIONS": [
+    "dashboard",
+    "work-orders",
+    "maintenance",
+    "sla",
+    "checklists",
+  ],
+  "REFERENCE": [
+    "manuals",
+  ],
+}
+`;
+
+exports[`Sidebar registry — sector-aware items > sector ENERGY: sidebar item ids snapshot 1`] = `
+{
+  "ASSETS": [
+    "facilities",
+    "inventory",
+    "suppliers",
+    "purchase-orders",
+  ],
+  "INSIGHTS": [
+    "reports",
+  ],
+  "MANAGEMENT": [
+    "personnel",
+    "settings",
+  ],
+  "OPERATIONS": [
+    "dashboard",
+    "work-orders",
+    "maintenance",
+    "sla",
+    "checklists",
+  ],
+  "REFERENCE": [
+    "compliance",
+    "manuals",
+    "certificates",
+  ],
+}
+`;
+
+exports[`Sidebar registry — sector-aware items > sector FACILITY_MANAGEMENT: sidebar item ids snapshot 1`] = `
+{
+  "ASSETS": [
+    "facilities",
+    "inventory",
+    "suppliers",
+    "purchase-orders",
+  ],
+  "INSIGHTS": [
+    "reports",
+  ],
+  "MANAGEMENT": [
+    "personnel",
+    "settings",
+  ],
+  "OPERATIONS": [
+    "dashboard",
+    "work-orders",
+    "maintenance",
+    "sla",
+    "checklists",
+  ],
+  "REFERENCE": [
+    "manuals",
+  ],
+}
+`;
+
+exports[`Sidebar registry — sector-aware items > sector MANUFACTURING: sidebar item ids snapshot 1`] = `
+{
+  "ASSETS": [
+    "facilities",
+    "inventory",
+    "suppliers",
+    "purchase-orders",
+  ],
+  "INSIGHTS": [
+    "reports",
+  ],
+  "MANAGEMENT": [
+    "personnel",
+    "settings",
+  ],
+  "OPERATIONS": [
+    "dashboard",
+    "work-orders",
+    "maintenance",
+    "sla",
+    "checklists",
+  ],
+  "REFERENCE": [
+    "manuals",
+  ],
+}
+`;
+
+exports[`Sidebar registry — sector-aware items > sector MARITIME: sidebar item ids snapshot 1`] = `
+{
+  "ASSETS": [
+    "fleet",
+    "inventory",
+    "suppliers",
+    "purchase-orders",
+  ],
+  "INSIGHTS": [
+    "reports",
+  ],
+  "MANAGEMENT": [
+    "personnel",
+    "settings",
+  ],
+  "OPERATIONS": [
+    "dashboard",
+    "work-orders",
+    "maintenance",
+    "sla",
+    "checklists",
+  ],
+  "REFERENCE": [
+    "certificates",
+    "surveys",
+    "manuals",
+    "compliance",
+  ],
+}
+`;
+
+exports[`Sidebar registry — sector-aware items > sector TELECOMMUNICATIONS: sidebar item ids snapshot 1`] = `
+{
+  "ASSETS": [
+    "facilities",
+    "inventory",
+    "suppliers",
+    "purchase-orders",
+  ],
+  "INSIGHTS": [
+    "reports",
+  ],
+  "MANAGEMENT": [
+    "personnel",
+    "settings",
+  ],
+  "OPERATIONS": [
+    "sla",
+    "dashboard",
+    "work-orders",
+    "maintenance",
+    "checklists",
+  ],
+  "REFERENCE": [
+    "manuals",
+  ],
+}
+`;
+
+exports[`Sidebar registry — sector-aware items > sector TRANSPORTATION: sidebar item ids snapshot 1`] = `
+{
+  "ASSETS": [
+    "fleet",
+    "inventory",
+    "suppliers",
+    "purchase-orders",
+  ],
+  "INSIGHTS": [
+    "reports",
+  ],
+  "MANAGEMENT": [
+    "personnel",
+    "settings",
+  ],
+  "OPERATIONS": [
+    "dashboard",
+    "work-orders",
+    "maintenance",
+    "sla",
+    "checklists",
+  ],
+  "REFERENCE": [
+    "manuals",
+  ],
+}
+`;
+
+exports[`Sidebar registry — sector-aware items > sector WATER_WASTEWATER: sidebar item ids snapshot 1`] = `
+{
+  "ASSETS": [
+    "facilities",
+    "inventory",
+    "suppliers",
+    "purchase-orders",
+  ],
+  "INSIGHTS": [
+    "reports",
+  ],
+  "MANAGEMENT": [
+    "personnel",
+    "settings",
+  ],
+  "OPERATIONS": [
+    "dashboard",
+    "work-orders",
+    "maintenance",
+    "sla",
+    "checklists",
+  ],
+  "REFERENCE": [
+    "compliance",
+    "manuals",
+    "certificates",
+  ],
+}
+`;

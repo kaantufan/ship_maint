@@ -52,7 +52,9 @@ export interface SidebarItemDef {
 
 const ALL: 'ALL' = 'ALL';
 
-const FLEET: Sector[] = ['MARITIME', 'AVIATION', 'TRANSPORTATION'];
+// v7.3 B10: exported so CommandPalette can mirror the same sector gating
+export const FLEET_SECTORS: Sector[] = ['MARITIME', 'AVIATION', 'TRANSPORTATION'];
+const FLEET: Sector[] = FLEET_SECTORS;
 const NON_FLEET: Sector[] = [
     'DEFAULT', 'MANUFACTURING', 'FACILITY_MANAGEMENT',
     'ENERGY', 'TELECOMMUNICATIONS', 'AGRICULTURE',

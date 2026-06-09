@@ -335,7 +335,9 @@
       "planned": "Planlı Bakım",
       "corrective": "Düzeltici Bakım",
       "emergency": "Acil Müdahale"
-    }
+    },
+    "facilityRequired": "Tesis seçimi zorunludur",
+    "created": "İş emri oluşturuldu"
   },
   "maintenance": {
     "title": "Bakım Kayıtları",
@@ -378,7 +380,8 @@
     "workDescriptionRequired": "İş açıklaması gereklidir",
     "workDone": "Yapılan İşlem",
     "workDonePlaceholder": "Yapılan işin detayları...",
-    "counterReadingLabel": "Sayaç Okuması (saat)"
+    "counterReadingLabel": "Sayaç Okuması (saat)",
+    "missingRequiredFields": "Lütfen tüm zorunlu alanları doldurun"
   },
   "facilities": {
     "title": "Tesisler",
@@ -427,7 +430,9 @@
     "newItem": "Yeni Malzeme",
     "itemName": "Malzeme Adı",
     "number": "Numarası",
-    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz."
+    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz.",
+    "itemAdded": "Kayıt eklendi",
+    "stockMin": "Stok negatif olamaz"
   },
   "personnel": {
     "title": "Personel Yönetimi",
@@ -927,7 +932,8 @@
     "exportJSON": "JSON İndir",
     "generating": "Rapor oluşturuluyor...",
     "noReports": "Henüz kayıtlı rapor yok",
-    "scheduledSoon": "Zamanlanmış raporlar yakında"
+    "scheduledSoon": "Zamanlanmış raporlar yakında",
+    "facility": "Tesis"
   },
   "notifications": {
     "title": "Bildirimler",
@@ -1434,7 +1440,8 @@
       "confirm": "Teslim Almayı Onayla",
       "ordered": "Sipariş Edilen",
       "alreadyReceived": "Zaten Alındı"
-    }
+    },
+    "notFound": "Satınalma emri yüklenemedi"
   },
   "sla": {
     "title": "SLA Yapılandırmaları",
@@ -1457,7 +1464,8 @@
     "responseTimeMin": "Yanıt Süresi (dakika)",
     "resolutionTimeMin": "Çözüm Süresi (dakika)",
     "escalationSettings": "Eskalasyon eşikleri (gelişmiş)",
-    "namePlaceholder": "ör. Standart SLA"
+    "namePlaceholder": "ör. Standart SLA",
+    "invalidTimes": "Yanıt ve çözüm süreleri en az 1 dakika olmalıdır"
   },
   "checklists": {
     "title": "Kontrol Listeleri",

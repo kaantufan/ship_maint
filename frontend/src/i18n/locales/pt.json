@@ -301,7 +301,9 @@
     "setWaitingReason": "Set Waiting Reason",
     "checklistEmpty": "Checklist is empty",
     "scheduled": "Scheduled",
-    "actual": "Actual"
+    "actual": "Actual",
+    "facilityRequired": "Facility is required",
+    "created": "Work order created"
   },
   "maintenance": {
     "title": "Registros de manutencao",
@@ -344,7 +346,8 @@
     "workDescriptionRequired": "A descricao do trabalho e obrigatoria",
     "workDone": "Trabalho realizado",
     "workDonePlaceholder": "Detalhes do trabalho realizado...",
-    "counterReadingLabel": "Leitura do contador (horas)"
+    "counterReadingLabel": "Leitura do contador (horas)",
+    "missingRequiredFields": "Please fill all required fields"
   },
   "facilities": {
     "title": "Instalacoes",
@@ -392,7 +395,9 @@
     "min": "Min.",
     "itemName": "Nome do item",
     "number": "Número",
-    "supplierPreviouslyFrom": "Anteriormente de: {{name}}"
+    "supplierPreviouslyFrom": "Anteriormente de: {{name}}",
+    "itemAdded": "Item added",
+    "stockMin": "Stock cannot be negative"
   },
   "personnel": {
     "title": "Gestao de pessoal",
@@ -660,7 +665,8 @@
     "exportJSON": "Exportar JSON",
     "generating": "Gerando relatório...",
     "noReports": "Nenhum relatório salvo ainda",
-    "scheduledSoon": "Relatórios agendados em breve"
+    "scheduledSoon": "Relatórios agendados em breve",
+    "facility": "Facility"
   },
   "sector": {
     "DEFAULT": "Padrão",
@@ -1010,7 +1016,8 @@
     "createNew": "New Purchase Order",
     "confirmCancel": "Are you sure you want to cancel this purchase order?",
     "searchPart": "Search Part",
-    "searchPartPlaceholder": "Part name or code..."
+    "searchPartPlaceholder": "Part name or code...",
+    "notFound": "Purchase order could not be loaded"
   },
   "undo": {
     "itemsDeleted": "{{count}} items deleted",
@@ -1445,7 +1452,8 @@
     "name": "Nome",
     "responseTimeMin": "Tempo de resposta (min)",
     "resolutionTimeMin": "Tempo de resolução (min)",
-    "escalationSettings": "Limites de escalonamento (avançado)"
+    "escalationSettings": "Limites de escalonamento (avançado)",
+    "invalidTimes": "Response and resolution times must be at least 1 minute"
   },
   "checklists": {
     "title": "Listas de Verificação",

@@ -56,7 +56,7 @@ export default function PurchaseOrderDetail() {
   const [isReceiveOpen, setIsReceiveOpen] = useState(false);
   const [receivedItems, setReceivedItems] = useState<Record<string, number>>({});
 
-  const { data: poData, isLoading } = useQuery({
+  const { data: poData, isLoading, isError } = useQuery({
     queryKey: queryKeys.purchaseOrders.detail(id!),
     queryFn: () => purchaseOrdersAPI.getById(id!),
     enabled: !!id
@@ -91,6 +91,21 @@ export default function PurchaseOrderDetail() {
     mutationFn: purchaseOrdersAPI.cancel,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() })
   });
+
+  // v7.3 B4: failed lookups used to fall through to the spinner branch forever
+  // (isLoading=false, poData=undefined). Show a proper error state instead.
+  if (isError || (!isLoading && !poData)) {
+    return (
+      <div className="flex flex-col items-center justify-center h-64 gap-4">
+        <p className="text-sm text-[rgb(var(--n-muted))]">
+          {t('purchaseOrders.notFound')}
+        </p>
+        <Button variant="secondary" onClick={() => navigate('/purchase-orders')}>
+          {t('common.back')}
+        </Button>
+      </div>
+    );
+  }
 
   if (isLoading || !poData) {
     return (

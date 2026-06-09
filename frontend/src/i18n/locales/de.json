@@ -322,7 +322,9 @@
       "part": "Waiting for Part"
     },
     "waitingReason": "Waiting Reason",
-    "waitingSince": "Waiting since"
+    "waitingSince": "Waiting since",
+    "facilityRequired": "Anlage ist erforderlich",
+    "created": "Arbeitsauftrag erstellt"
   },
   "maintenance": {
     "title": "Wartungsaufzeichnungen",
@@ -365,7 +367,8 @@
     "workDescriptionRequired": "Arbeitsbeschreibung ist erforderlich",
     "workDone": "Durchgeführte Arbeiten",
     "workDonePlaceholder": "Details der durchgeführten Arbeiten...",
-    "counterReadingLabel": "Zählerstand (Stunden)"
+    "counterReadingLabel": "Zählerstand (Stunden)",
+    "missingRequiredFields": "Bitte füllen Sie alle Pflichtfelder aus"
   },
   "facilities": {
     "title": "Anlagen",
@@ -414,7 +417,9 @@
     "itemName": "Artikelname",
     "number": "Nummer",
     "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz.",
-    "supplierPreviouslyFrom": "Zuvor von: {{name}}"
+    "supplierPreviouslyFrom": "Zuvor von: {{name}}",
+    "itemAdded": "Artikel hinzugefügt",
+    "stockMin": "Bestand darf nicht negativ sein"
   },
   "personnel": {
     "title": "Personalverwaltung",
@@ -687,7 +692,8 @@
     "exportJSON": "JSON exportieren",
     "generating": "Bericht wird erstellt...",
     "noReports": "Noch keine gespeicherten Berichte",
-    "scheduledSoon": "Geplante Berichte demnächst verfügbar"
+    "scheduledSoon": "Geplante Berichte demnächst verfügbar",
+    "facility": "Anlage"
   },
   "sector": {
     "DEFAULT": "Standard",
@@ -1142,7 +1148,8 @@
     "supplier": "Supplier",
     "timeline": "Timeline",
     "title": "Bestellungen",
-    "total": "Total"
+    "total": "Total",
+    "notFound": "Bestellung konnte nicht geladen werden"
   },
   "register": {
     "alreadyHaveAccount": "Already have an account?",
@@ -1477,7 +1484,8 @@
     "responseTimeMin": "Reaktionszeit (Min.)",
     "resolutionTimeMin": "Lösungszeit (Min.)",
     "escalationSettings": "Eskalations­schwellen (erweitert)",
-    "namePlaceholder": "ör. Standart SLA"
+    "namePlaceholder": "ör. Standart SLA",
+    "invalidTimes": "Reaktions- und Lösungszeiten müssen mindestens 1 Minute betragen"
   },
   "checklists": {
     "title": "Checklisten",

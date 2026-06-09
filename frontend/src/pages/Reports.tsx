@@ -29,7 +29,9 @@ const REPORT_TYPES = [
 type ReportType = typeof REPORT_TYPES[number];
 
 const REPORT_TYPE_API_MAP: Record<ReportType, string> = {
-    woSummary: 'WORK_ORDER_SUMMARY',
+    // v7.3 B5: backend expects WO_SUMMARY — 'WORK_ORDER_SUMMARY' was rejected
+    // with 400 "Invalid reportType", so this report could never be generated.
+    woSummary: 'WO_SUMMARY',
     maintenanceCost: 'MAINTENANCE_COST',
     inventoryStatus: 'INVENTORY_STATUS',
     slaPerformance: 'SLA_PERFORMANCE',
@@ -303,7 +305,7 @@ export default function Reports() {
                         {/* Facility Filter */}
                         <div>
                             <label className="block text-sm font-medium text-n-text mb-1.5">
-                                Facility
+                                {t('report.facility')}
                             </label>
                             <select
                                 value={form.facilityId}

@@ -48,8 +48,10 @@ export const workOrdersAPI = {
         const { data } = await api.delete(`/work-orders/${workOrderId}/checklist/${checklistId}`);
         return data;
     },
-    getStats: async () => {
-        const { data } = await api.get('/work-orders/stats/summary');
+    getStats: async (facilityId?: string) => {
+        const { data } = await api.get('/work-orders/stats/summary', {
+            params: facilityId ? { facilityId } : undefined,
+        });
         return data;
     },
     setWaitingReason: async (id: string, reasonData: { waitReasonCode?: string | null; waitReasonNote?: string | null }) => {

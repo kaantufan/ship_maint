@@ -20,6 +20,8 @@ import {
 } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { useTerminology } from '../hooks/useTerminology';
+import { useFacilityStore } from '../store/facilityStore';
+import { FLEET_SECTORS } from '../config/sidebarRegistry';
 
 interface CommandItem {
     id: string;
@@ -39,6 +41,10 @@ export default function CommandPalette() {
     const navigate = useNavigate();
     const { t } = useTranslation();
     const terminology = useTerminology();
+    // v7.3 B10: the palette used to offer Fleet navigation in every sector,
+    // bypassing the sidebar's sector gating (visibleFor: FLEET). Mirror it here.
+    const currentSector = useFacilityStore((s) => s.currentFacility?.sector);
+    const fleetEnabled = !!currentSector && (FLEET_SECTORS as readonly string[]).includes(currentSector);
 
     // Generate commands based on terminology
     const commands = useMemo<CommandItem[]>(() => {
@@ -73,15 +79,16 @@ export default function CommandPalette() {
                 section: 'navigation',
                 keywords: ['maintenance', 'bakım', 'records', 'kayıtlar'],
             },
-            {
+            // Fleet entry only for fleet sectors (MARITIME/AVIATION/TRANSPORTATION) — see B10 note above
+            ...(fleetEnabled ? [{
                 id: 'fleet',
                 label: term.fleet,
                 icon: Ship,
                 path: '/fleet',
                 shortcut: 'G F',
-                section: 'navigation',
+                section: 'navigation' as const,
                 keywords: ['fleet', 'filo', 'vessels', 'ships', 'gemiler'],
-            },
+            }] : []),
             {
                 id: 'facilities',
                 label: term.facilities,
@@ -183,7 +190,7 @@ export default function CommandPalette() {
                 ],
             },
         ];
-    }, [terminology]);
+    }, [terminology, fleetEnabled, t]);
 
     // Listen for Ctrl+K or Cmd+K
     useEffect(() => {

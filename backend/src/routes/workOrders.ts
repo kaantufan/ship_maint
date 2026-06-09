@@ -614,7 +614,12 @@ router.get('/stats/summary', authenticate, async (req: Request, res: Response) =
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
-        const stats = await getWorkOrderStats(db);
+        // v7.3 B3: optional facility scope so stats match the facility-filtered list
+        const rawFacilityId = req.query.facilityId;
+        const facilityId = typeof rawFacilityId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawFacilityId)
+            ? rawFacilityId
+            : undefined;
+        const stats = await getWorkOrderStats(db, facilityId);
         res.json({ success: true, data: stats });
     } catch (error) {
         res.status(500).json({ success: false, error: 'Failed to fetch work order stats' });

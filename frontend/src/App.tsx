@@ -180,6 +180,8 @@ function TenantRoutes() {
                 {/* <Route path="pricing" element={<AnimatedPage><Pricing /></AnimatedPage>} /> */}
                 <Route path="purchase-orders" element={<AnimatedPage><PurchaseOrders /></AnimatedPage>} />
                 <Route path="purchase-orders/new" element={<AnimatedPage><PurchaseOrderCreate /></AnimatedPage>} />
+                {/* v7.3 B4: '/create' used to fall through to ':id' → GET /api/purchase-orders/create → 500 + infinite spinner */}
+                <Route path="purchase-orders/create" element={<Navigate to="/purchase-orders/new" replace />} />
                 <Route path="purchase-orders/:id" element={<AnimatedPage><PurchaseOrderDetail /></AnimatedPage>} />
                 {/* Faz 3 — A-07 SLAs, A-08 Checklists (admin-only write, read for all) */}
                 <Route path="sla" element={<Navigate to="/slas" replace />} />
@@ -268,6 +270,8 @@ function FullRoutes() {
                 <Route path="compliance/:id" element={<AnimatedPage><ComplianceDetail /></AnimatedPage>} />
                 <Route path="purchase-orders" element={<AnimatedPage><PurchaseOrders /></AnimatedPage>} />
                 <Route path="purchase-orders/new" element={<AnimatedPage><PurchaseOrderCreate /></AnimatedPage>} />
+                {/* v7.3 B4: '/create' used to fall through to ':id' → GET /api/purchase-orders/create → 500 + infinite spinner */}
+                <Route path="purchase-orders/create" element={<Navigate to="/purchase-orders/new" replace />} />
                 <Route path="purchase-orders/:id" element={<AnimatedPage><PurchaseOrderDetail /></AnimatedPage>} />
                 <Route path="sla" element={<Navigate to="/slas" replace />} />
                 <Route path="slas" element={<PersonnelManagerRoute><AnimatedPage><SLAs /></AnimatedPage></PersonnelManagerRoute>} />

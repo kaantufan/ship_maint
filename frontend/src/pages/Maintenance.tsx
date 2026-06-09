@@ -208,6 +208,12 @@ export default function Maintenance() {
         resetReject();
     };
 
+    // v7.3 B8: invalid create submits used to fail silently (RHF blocks onSubmit
+    // but no error UI existed for the create form). Surface a toast instead.
+    const onInvalidCreate = () => {
+        toast.error(i18t('maintenance.missingRequiredFields', 'Please fill all required fields'));
+    };
+
     const onSubmit = (d: MaintenanceForm) => {
         const payload: any = {
             partId: d.partId,
@@ -465,7 +471,7 @@ export default function Maintenance() {
 
             {/* Create Modal */}
             <Modal isOpen={isCreateOpen} onClose={closeCreate} title={i18t('maintenance.newMaintenanceRecord')} size="lg">
-                <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+                <form onSubmit={handleSubmit(onSubmit, onInvalidCreate)} className="space-y-5">
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
                             <label className="label">{t.facility} *</label>

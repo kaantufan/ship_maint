@@ -1,0 +1,451 @@
+import { memo, useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { Plus, Warning as AlertTriangle, XCircle } from '@phosphor-icons/react';
+import toast from 'react-hot-toast';
+import Modal from './Modal';
+import { workOrdersAPI } from '../services/api';
+import { useTerminology } from '../hooks/useTerminology';
+
+/**
+ * v7.3 — B1/B3/B7 fix: isolated Work Order create form.
+ *
+ * Why a separate component (B1 — focus loss while typing Title):
+ * the form state used to live inside the 785-line WorkOrders page, so every
+ * keystroke re-rendered the entire page (stats grid, framer-motion list,
+ * filters). Combined with background TanStack refetches this caused the
+ * Title input to lose focus on every letter. Keeping the form state HERE
+ * means a keystroke re-renders only this small subtree.
+ *
+ * B3: facility now defaults to the active facility context and is REQUIRED,
+ * so work orders can no longer be created with facilityId=null (ghost
+ * records invisible in the facility-filtered list).
+ *
+ * B7: the form resets every time the modal opens, so values no longer leak
+ * across Cancel/reopen cycles.
+ */
+
+const PRIORITY_KEYS: Record<string, string> = {
+    LOW: 'workOrders.low',
+    MEDIUM: 'workOrders.medium',
+    HIGH: 'workOrders.high',
+    CRITICAL: 'workOrders.critical',
+};
+const TYPE_KEYS: Record<string, { key: string }> = {
+    PLANNED: { key: 'workOrders.planned' },
+    CORRECTIVE: { key: 'workOrders.corrective' },
+    EMERGENCY: { key: 'workOrders.emergency' },
+};
+
+interface WorkOrderCreateModalProps {
+    isOpen: boolean;
+    onClose: () => void;
+    facilities: Array<{ id: string; name: string }>;
+    personnel: Array<{ id: string; name: string; rank?: { name: string } }>;
+    canAssign: boolean;
+    currentFacilityId: string | null;
+    defaultFacilityId?: string;
+}
+
+interface CreateForm {
+    title: string;
+    description: string;
+    type: string;
+    priority: string;
+    scheduledDate: string;
+    dueDate: string;
+    estimatedHours: string;
+    facilityId: string;
+    systemId: string;
+    partId: string;
+    assignedToId: string;
+    notes: string;
+    checklist: string[];
+}
+
+function WorkOrderCreateModal({
+    isOpen,
+    onClose,
+    facilities,
+    personnel,
+    canAssign,
+    currentFacilityId,
+    defaultFacilityId,
+}: WorkOrderCreateModalProps) {
+    const { t: i18t } = useTranslation();
+    const t = useTerminology();
+    const queryClient = useQueryClient();
+
+    const buildInitialForm = (): CreateForm => ({
+        title: '', description: '', type: 'PLANNED', priority: 'MEDIUM',
+        scheduledDate: '', dueDate: '', estimatedHours: '',
+        // B3: prefer the active facility context, then user defaults
+        facilityId: currentFacilityId || defaultFacilityId || localStorage.getItem('preferredFacility') || '',
+        systemId: '', partId: '', assignedToId: '',
+        notes: '', checklist: [],
+    });
+
+    const [form, setForm] = useState<CreateForm>(buildInitialForm);
+    const [systems, setSystems] = useState<any[]>([]);
+    const [parts, setParts] = useState<any[]>([]);
+    const [newChecklistItem, setNewChecklistItem] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+    const [repeatAlert, setRepeatAlert] = useState<{ hasRepeat: boolean; count: number; lastSeenAt: string | null } | null>(null);
+    const [techSuggestions, setTechSuggestions] = useState<Array<{ id: string; name: string; score: number; reasons: string[] }>>([]);
+
+    // B7: reset the form each time the modal opens (fresh state, current facility default)
+    useEffect(() => {
+        if (isOpen) {
+            setForm(buildInitialForm());
+            setNewChecklistItem('');
+            setRepeatAlert(null);
+            setTechSuggestions([]);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, currentFacilityId, defaultFacilityId]);
+
+    // Load systems when facility changes in form
+    useEffect(() => {
+        if (!form.facilityId) { setSystems([]); setParts([]); return; }
+        const loadSystems = async () => {
+            try {
+                const api = (await import('../services/client')).default;
+                const { data } = await api.get('/systems', { params: { facilityId: form.facilityId } });
+                setSystems(data.data || []);
+            } catch (e) { console.error(e); }
+        };
+        loadSystems();
+    }, [form.facilityId]);
+
+    // Load parts when system changes in form
+    useEffect(() => {
+        if (!form.systemId) { setParts([]); return; }
+        const loadParts = async () => {
+            try {
+                const api = (await import('../services/client')).default;
+                const { data } = await api.get('/parts', { params: { systemId: form.systemId } });
+                setParts(data.data || []);
+            } catch (e) { console.error(e); }
+        };
+        loadParts();
+    }, [form.systemId]);
+
+    // Repeat issue check (debounced)
+    useEffect(() => {
+        setRepeatAlert(null);
+        if (!['CORRECTIVE', 'EMERGENCY'].includes(form.type) || !form.partId || !form.title.trim()) return;
+        const timer = setTimeout(async () => {
+            try {
+                const res = await workOrdersAPI.checkRepeatIssue(form.partId, form.title.trim());
+                if (res.data?.hasRepeat) setRepeatAlert(res.data);
+            } catch (_e) { /* ignore */ }
+        }, 500);
+        return () => clearTimeout(timer);
+    }, [form.type, form.partId, form.title]);
+
+    // Technician suggestions
+    useEffect(() => {
+        setTechSuggestions([]);
+        if (!canAssign) return;
+        if (!form.facilityId && !form.systemId && !form.partId) return;
+        const timer = setTimeout(async () => {
+            try {
+                const res = await workOrdersAPI.getTechnicianSuggestions({
+                    facilityId: form.facilityId || undefined,
+                    systemId: form.systemId || undefined,
+                    partId: form.partId || undefined,
+                    limit: 3
+                });
+                setTechSuggestions(res.data || []);
+            } catch (_e) { /* ignore */ }
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [canAssign, form.facilityId, form.systemId, form.partId]);
+
+    const handleCreate = async () => {
+        if (!form.title.trim()) return;
+        // B3: facility is mandatory — otherwise the WO is invisible in facility-filtered lists
+        if (!form.facilityId) {
+            toast.error(i18t('workOrders.facilityRequired'));
+            return;
+        }
+        try {
+            setSubmitting(true);
+            const payload: Record<string, any> = {
+                title: form.title,
+                type: form.type,
+                priority: form.priority,
+                facilityId: form.facilityId,
+            };
+            if (form.description) payload.description = form.description;
+            if (form.scheduledDate) payload.scheduledDate = form.scheduledDate;
+            if (form.dueDate) payload.dueDate = form.dueDate;
+            if (form.estimatedHours) payload.estimatedHours = Number(form.estimatedHours);
+            if (form.systemId) payload.systemId = form.systemId;
+            if (form.partId) payload.partId = form.partId;
+            if (form.assignedToId) payload.assignedToId = form.assignedToId;
+            if (form.notes) payload.notes = form.notes;
+            if (form.checklist.length > 0) {
+                payload.checklist = form.checklist.map((desc: string) => ({ description: desc }));
+            }
+
+            const result = await workOrdersAPI.create(payload);
+            onClose();
+            toast.success(i18t('workOrders.created') || 'Work order created');
+            if (result.repeatIssueAlert?.hasRepeat) {
+                toast(`Repeat issue: this part had ${result.repeatIssueAlert.count} similar issue(s) in the last 90 days`, { icon: '⚠️', duration: 6000 });
+            }
+            queryClient.invalidateQueries({ queryKey: ['workOrders'] });
+        } catch (error: any) {
+            console.error('Failed to create work order:', error);
+            toast.error(error.response?.data?.error || 'Could not create work order');
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    return (
+        <Modal
+            isOpen={isOpen}
+            onClose={onClose}
+            title={i18t('workOrders.create')}
+            size="lg"
+        >
+            <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
+                {/* Title */}
+                <div>
+                    <label className="label">{i18t('workOrders.workOrderTitle')} *</label>
+                    <input
+                        type="text"
+                        value={form.title}
+                        onChange={(e) => setForm({ ...form, title: e.target.value })}
+                        className="input w-full"
+                        placeholder={i18t('workOrders.workOrderTitle')}
+                    />
+                </div>
+
+                {/* Type + Priority */}
+                <div className="grid grid-cols-2 gap-3">
+                    <div>
+                        <label className="label">{i18t('workOrders.type')}</label>
+                        <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} className="input w-full">
+                            {Object.entries(TYPE_KEYS).map(([k, v]) => (
+                                <option key={k} value={k}>{i18t(v.key)}</option>
+                            ))}
+                        </select>
+                    </div>
+                    <div>
+                        <label className="label">{i18t('workOrders.priority')}</label>
+                        <select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} className="input w-full">
+                            {Object.entries(PRIORITY_KEYS).map(([k, key]) => (
+                                <option key={k} value={k}>{i18t(key)}</option>
+                            ))}
+                        </select>
+                    </div>
+                </div>
+
+                {/* Description */}
+                <div>
+                    <label className="label">{i18t('common.description')}</label>
+                    <textarea
+                        value={form.description}
+                        onChange={(e) => setForm({ ...form, description: e.target.value })}
+                        className="input w-full"
+                        rows={3}
+                        placeholder={i18t('common.description')}
+                    />
+                </div>
+
+                {/* Repeat Issue Alert */}
+                {repeatAlert?.hasRepeat && (
+                    <div className="flex items-start gap-2 p-3 rounded-lg bg-n-warn/10 border border-n-warn/20">
+                        <AlertTriangle size={16} className="text-n-warn flex-shrink-0 mt-0.5" />
+                        <div>
+                            <p className="text-sm font-medium text-n-warn">{i18t('workOrders.repeatIssueDetected')}</p>
+                            <p className="text-xs text-n-warn/80 mt-0.5">
+                                This part had {repeatAlert.count} similar corrective/emergency issue(s) in the last 90 days.
+                                {repeatAlert.lastSeenAt && ` Last seen: ${new Date(repeatAlert.lastSeenAt).toLocaleDateString()}`}
+                            </p>
+                        </div>
+                    </div>
+                )}
+
+                {/* Facility -> System -> Part cascade */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label className="label">{t.facility} *</label>
+                        <select
+                            value={form.facilityId}
+                            onChange={(e) => setForm({ ...form, facilityId: e.target.value, systemId: '', partId: '' })}
+                            className="input w-full"
+                        >
+                            <option value="">{i18t('common.select')}</option>
+                            {facilities.map((f: any) => (
+                                <option key={f.id} value={f.id}>{f.name}</option>
+                            ))}
+                        </select>
+                    </div>
+                    <div>
+                        <label className="label">{t.system}</label>
+                        <select
+                            value={form.systemId}
+                            onChange={(e) => setForm({ ...form, systemId: e.target.value, partId: '' })}
+                            className="input w-full"
+                            disabled={!form.facilityId}
+                        >
+                            <option value="">{i18t('common.select')}</option>
+                            {systems.map((s: any) => (
+                                <option key={s.id} value={s.id}>{s.name}</option>
+                            ))}
+                        </select>
+                    </div>
+                    <div>
+                        <label className="label">{t.part}</label>
+                        <select
+                            value={form.partId}
+                            onChange={(e) => setForm({ ...form, partId: e.target.value })}
+                            className="input w-full"
+                            disabled={!form.systemId}
+                        >
+                            <option value="">{i18t('common.select')}</option>
+                            {parts.map((p: any) => (
+                                <option key={p.id} value={p.id}>{p.name}</option>
+                            ))}
+                        </select>
+                    </div>
+                </div>
+
+                {/* Dates + Hours */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label className="label">{i18t('workOrders.scheduledDate')}</label>
+                        <input type="date" value={form.scheduledDate} onChange={(e) => setForm({ ...form, scheduledDate: e.target.value })} className="input w-full" />
+                    </div>
+                    <div>
+                        <label className="label">{i18t('workOrders.dueDate')}</label>
+                        <input type="date" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} className="input w-full" />
+                    </div>
+                    <div>
+                        <label className="label">{i18t('workOrders.estimatedDuration')}</label>
+                        <input type="number" step="0.5" min="0" value={form.estimatedHours} onChange={(e) => setForm({ ...form, estimatedHours: e.target.value })} className="input w-full" />
+                    </div>
+                </div>
+
+                {/* Assigned To */}
+                {canAssign && (
+                    <div>
+                        <label className="label">{i18t('workOrders.assignedPerson')}</label>
+                        <select value={form.assignedToId} onChange={(e) => setForm({ ...form, assignedToId: e.target.value })} className="input w-full">
+                            <option value="">{i18t('common.unassigned')}</option>
+                            {personnel.map((p: any) => (
+                                <option key={p.id} value={p.id}>{p.name} {p.rank ? `(${p.rank.name})` : ''}</option>
+                            ))}
+                        </select>
+                    </div>
+                )}
+
+                {/* Technician Suggestions */}
+                {canAssign && techSuggestions.length > 0 && (
+                    <div className="p-3 rounded-lg bg-n-accent/5 border border-n-accent/10">
+                        <p className="text-xs font-semibold text-n-text-sub mb-2">{i18t('workOrders.suggestedTechnicians')}</p>
+                        <div className="space-y-1.5">
+                            {techSuggestions.map((tech) => (
+                                <div key={tech.id} className="flex items-center justify-between py-1.5 px-2 rounded-lg bg-n-panel-alt">
+                                    <div className="min-w-0">
+                                        <p className="text-sm font-medium text-n-text">{tech.name}</p>
+                                        <p className="text-[11px] text-n-muted truncate">{tech.reasons.join(' · ')}</p>
+                                    </div>
+                                    <div className="flex items-center gap-2 flex-shrink-0 ml-2">
+                                        <span className="text-xs font-bold text-n-accent">Score: {tech.score}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setForm({ ...form, assignedToId: tech.id })}
+                                            className={`text-xs px-2 py-1 rounded-lg transition-colors duration-200 ease-maritime ${form.assignedToId === tech.id
+                                                    ? 'bg-n-ok/10 text-n-ok'
+                                                    : 'bg-n-panel-alt text-n-text-sub hover:bg-n-border/30'
+                                                }`}
+                                        >
+                                            {form.assignedToId === tech.id ? i18t('workOrders.selected') : i18t('common.select')}
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {/* Checklist */}
+                <div>
+                    <label className="label">{i18t('workOrders.checklist')}</label>
+                    <div className="space-y-2">
+                        {form.checklist.map((item, idx) => (
+                            <div key={idx} className="flex items-center gap-2">
+                                <span className="text-xs text-n-muted w-5">{idx + 1}.</span>
+                                <span className="text-sm text-n-text-sub flex-1">{item}</span>
+                                <button
+                                    onClick={() => setForm({ ...form, checklist: form.checklist.filter((_, i) => i !== idx) })}
+                                    className="text-n-crit/60 hover:text-n-crit text-xs transition-colors duration-200 ease-maritime"
+                                    aria-label={i18t('common.delete')}
+                                >
+                                    <XCircle size={14} />
+                                </button>
+                            </div>
+                        ))}
+                        <div className="flex gap-2">
+                            <input
+                                type="text"
+                                value={newChecklistItem}
+                                onChange={(e) => setNewChecklistItem(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && newChecklistItem.trim()) {
+                                        setForm({ ...form, checklist: [...form.checklist, newChecklistItem.trim()] });
+                                        setNewChecklistItem('');
+                                    }
+                                }}
+                                className="input flex-1"
+                                placeholder={i18t('workOrders.addNewStep')}
+                            />
+                            <button
+                                onClick={() => {
+                                    if (newChecklistItem.trim()) {
+                                        setForm({ ...form, checklist: [...form.checklist, newChecklistItem.trim()] });
+                                        setNewChecklistItem('');
+                                    }
+                                }}
+                                className="btn-secondary px-3"
+                                aria-label={i18t('common.add')}
+                            >
+                                <Plus size={16} />
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                {/* Notes */}
+                <div>
+                    <label className="label">{i18t('common.notes')}</label>
+                    <textarea
+                        value={form.notes}
+                        onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                        className="input w-full"
+                        rows={2}
+                        placeholder={i18t('workOrders.notesPlaceholder') || 'Additional notes...'}
+                    />
+                </div>
+            </div>
+
+            <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-n-border">
+                <button onClick={onClose} className="btn-secondary">{i18t('common.cancel')}</button>
+                <button
+                    onClick={handleCreate}
+                    disabled={submitting || !form.title.trim() || !form.facilityId}
+                    className="btn-primary"
+                >
+                    {submitting ? i18t('workOrders.creating') : i18t('common.create')}
+                </button>
+            </div>
+        </Modal>
+    );
+}
+
+export default memo(WorkOrderCreateModal);

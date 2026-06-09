@@ -322,7 +322,9 @@
     "setWaitingReason": "Set Waiting Reason",
     "checklistEmpty": "Checklist is empty",
     "scheduled": "Scheduled",
-    "actual": "Actual"
+    "actual": "Actual",
+    "facilityRequired": "必须选择设施",
+    "created": "工单已创建"
   },
   "maintenance": {
     "title": "维护记录",
@@ -365,7 +367,8 @@
     "workDescriptionRequired": "工作描述为必填项",
     "workDone": "完成的工作",
     "workDonePlaceholder": "已完成工作的详细信息...",
-    "counterReadingLabel": "计数器读数（小时）"
+    "counterReadingLabel": "计数器读数（小时）",
+    "missingRequiredFields": "请填写所有必填字段"
   },
   "facilities": {
     "title": "设施",
@@ -414,7 +417,9 @@
     "itemName": "物品名称",
     "number": "编号",
     "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz.",
-    "supplierPreviouslyFrom": "曾来自: {{name}}"
+    "supplierPreviouslyFrom": "曾来自: {{name}}",
+    "itemAdded": "已添加项目",
+    "stockMin": "库存不能为负数"
   },
   "personnel": {
     "title": "人员管理",
@@ -687,7 +692,8 @@
     "exportJSON": "导出JSON",
     "generating": "正在生成报告...",
     "noReports": "暂无已保存的报告",
-    "scheduledSoon": "计划报告即将推出"
+    "scheduledSoon": "计划报告即将推出",
+    "facility": "设施"
   },
   "sector": {
     "DEFAULT": "默认",
@@ -1037,7 +1043,8 @@
     "createNew": "New Purchase Order",
     "confirmCancel": "Are you sure you want to cancel this purchase order?",
     "searchPart": "Search Part",
-    "searchPartPlaceholder": "Part name or code..."
+    "searchPartPlaceholder": "Part name or code...",
+    "notFound": "无法加载采购订单"
   },
   "undo": {
     "itemsDeleted": "{{count}} items deleted",
@@ -1477,7 +1484,8 @@
     "responseTimeMin": "响应时间(分钟)",
     "resolutionTimeMin": "解决时间(分钟)",
     "escalationSettings": "升级阈值(高级)",
-    "namePlaceholder": "ör. Standart SLA"
+    "namePlaceholder": "ör. Standart SLA",
+    "invalidTimes": "响应和解决时间必须至少为1分钟"
   },
   "checklists": {
     "title": "检查清单",

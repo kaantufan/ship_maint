@@ -93,6 +93,13 @@ export default function SLAs() {
       toast.error(t('sla.nameRequired') || 'Name is required');
       return;
     }
+    // v7.3 B9: explicit guard — negative/zero minutes could slip past native
+    // HTML validation (e.g. programmatic input) and previously failed silently.
+    if (!Number.isFinite(form.responseTimeMin) || form.responseTimeMin < 1 ||
+        !Number.isFinite(form.resolutionTimeMin) || form.resolutionTimeMin < 1) {
+      toast.error(t('sla.invalidTimes'));
+      return;
+    }
     if (editingId) {
       updateMut.mutate({ id: editingId, input: form });
     } else {

@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { body, param, query } from 'express-validator';
+import { body, param, query, validationResult } from 'express-validator';
 import { purchaseOrderService } from '../services/purchaseOrderService';
 import { authenticate } from '../middleware/auth';
 import { requireRole } from '../middleware/requireRole';
@@ -8,6 +8,21 @@ import { UserRole, PurchaseOrderStatus } from '@prisma/client';
 import logger from '../config/logger';
 
 const router = Router();
+
+// v7.3 B4: express-validator chains were declared but their results were never
+// checked, so e.g. GET /purchase-orders/create reached the service with the
+// literal string "create" as an id and blew up with a 500. This middleware
+// turns validator failures into a proper 400.
+const checkValidation = (req: Request, res: Response, next: NextFunction) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Invalid request parameters' }
+    });
+  }
+  next();
+};
 
 // Validation helpers
 const validatePOStatusChange = (allowedStatuses: PurchaseOrderStatus[]) => {
@@ -80,6 +95,7 @@ router.get(
   '/:id',
   authenticate,
   [param('id').isUUID()],
+  checkValidation,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const db = getTenantPrisma(req.user!.companyId);
@@ -132,6 +148,7 @@ router.put(
   authenticate,
   requireRole(UserRole.TECHNICIAN),
   [param('id').isUUID()],
+  checkValidation,
   validatePOStatusChange([PurchaseOrderStatus.DRAFT]),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -156,6 +173,7 @@ router.delete(
   authenticate,
   requireRole(UserRole.MANAGER),
   [param('id').isUUID()],
+  checkValidation,
   validatePOStatusChange([PurchaseOrderStatus.DRAFT]),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -179,6 +197,7 @@ router.post(
   authenticate,
   requireRole(UserRole.TECHNICIAN),
   [param('id').isUUID()],
+  checkValidation,
   validatePOStatusChange([PurchaseOrderStatus.DRAFT]),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -202,6 +221,7 @@ router.post(
   authenticate,
   requireRole(UserRole.MANAGER),
   [param('id').isUUID()],
+  checkValidation,
   validatePOStatusChange([PurchaseOrderStatus.PENDING_APPROVAL]),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -226,6 +246,7 @@ router.post(
   authenticate,
   requireRole(UserRole.MANAGER),
   [param('id').isUUID()],
+  checkValidation,
   validatePOStatusChange([PurchaseOrderStatus.APPROVED]),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -279,6 +300,7 @@ router.post(
   authenticate,
   requireRole(UserRole.MANAGER),
   [param('id').isUUID()],
+  checkValidation,
   validatePOStatusChange([PurchaseOrderStatus.DRAFT, PurchaseOrderStatus.PENDING_APPROVAL, PurchaseOrderStatus.APPROVED]),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -301,6 +323,7 @@ router.get(
   '/:id/pdf',
   authenticate,
   [param('id').isUUID()],
+  checkValidation,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const db = getTenantPrisma(req.user!.companyId);

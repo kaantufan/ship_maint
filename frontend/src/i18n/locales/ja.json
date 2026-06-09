@@ -301,7 +301,9 @@
     "setWaitingReason": "Set Waiting Reason",
     "checklistEmpty": "Checklist is empty",
     "scheduled": "Scheduled",
-    "actual": "Actual"
+    "actual": "Actual",
+    "facilityRequired": "Facility is required",
+    "created": "Work order created"
   },
   "maintenance": {
     "title": "メンテナンス記録",
@@ -344,7 +346,8 @@
     "workDescriptionRequired": "作業内容の説明が必要です",
     "workDone": "実施作業",
     "workDonePlaceholder": "実施した作業の詳細...",
-    "counterReadingLabel": "カウンター値（時間）"
+    "counterReadingLabel": "カウンター値（時間）",
+    "missingRequiredFields": "Please fill all required fields"
   },
   "facilities": {
     "title": "施設",
@@ -392,7 +395,9 @@
     "min": "Min.",
     "itemName": "アイテム名",
     "number": "番号",
-    "supplierPreviouslyFrom": "以前の供給元: {{name}}"
+    "supplierPreviouslyFrom": "以前の供給元: {{name}}",
+    "itemAdded": "Item added",
+    "stockMin": "Stock cannot be negative"
   },
   "personnel": {
     "title": "人員管理",
@@ -660,7 +665,8 @@
     "exportJSON": "JSON出力",
     "generating": "レポート生成中...",
     "noReports": "保存済みレポートはありません",
-    "scheduledSoon": "スケジュールレポートは近日公開"
+    "scheduledSoon": "スケジュールレポートは近日公開",
+    "facility": "Facility"
   },
   "sector": {
     "DEFAULT": "デフォルト",
@@ -1010,7 +1016,8 @@
     "createNew": "New Purchase Order",
     "confirmCancel": "Are you sure you want to cancel this purchase order?",
     "searchPart": "Search Part",
-    "searchPartPlaceholder": "Part name or code..."
+    "searchPartPlaceholder": "Part name or code...",
+    "notFound": "Purchase order could not be loaded"
   },
   "undo": {
     "itemsDeleted": "{{count}} items deleted",
@@ -1445,7 +1452,8 @@
     "name": "名前",
     "responseTimeMin": "応答時間(分)",
     "resolutionTimeMin": "解決時間(分)",
-    "escalationSettings": "エスカレーション闾値(詳細)"
+    "escalationSettings": "エスカレーション闾値(詳細)",
+    "invalidTimes": "Response and resolution times must be at least 1 minute"
   },
   "checklists": {
     "title": "チェックリスト",

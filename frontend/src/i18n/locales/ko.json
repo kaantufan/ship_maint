@@ -301,7 +301,9 @@
     "setWaitingReason": "Set Waiting Reason",
     "checklistEmpty": "Checklist is empty",
     "scheduled": "Scheduled",
-    "actual": "Actual"
+    "actual": "Actual",
+    "facilityRequired": "Facility is required",
+    "created": "Work order created"
   },
   "maintenance": {
     "title": "유지보수 기록",
@@ -344,7 +346,8 @@
     "workDescriptionRequired": "작업 설명은 필수입니다",
     "workDone": "수행된 작업",
     "workDonePlaceholder": "수행된 작업의 세부 정보...",
-    "counterReadingLabel": "카운터 판독값(시간)"
+    "counterReadingLabel": "카운터 판독값(시간)",
+    "missingRequiredFields": "Please fill all required fields"
   },
   "facilities": {
     "title": "시설",
@@ -392,7 +395,9 @@
     "min": "Min.",
     "itemName": "품목명",
     "number": "번호",
-    "supplierPreviouslyFrom": "이전 공급업체: {{name}}"
+    "supplierPreviouslyFrom": "이전 공급업체: {{name}}",
+    "itemAdded": "Item added",
+    "stockMin": "Stock cannot be negative"
   },
   "personnel": {
     "title": "인원 관리",
@@ -660,7 +665,8 @@
     "exportJSON": "JSON 내보내기",
     "generating": "보고서 생성 중...",
     "noReports": "저장된 보고서가 없습니다",
-    "scheduledSoon": "예약 보고서가 곧 제공됩니다"
+    "scheduledSoon": "예약 보고서가 곧 제공됩니다",
+    "facility": "Facility"
   },
   "sector": {
     "DEFAULT": "기본",
@@ -1010,7 +1016,8 @@
     "createNew": "New Purchase Order",
     "confirmCancel": "Are you sure you want to cancel this purchase order?",
     "searchPart": "Search Part",
-    "searchPartPlaceholder": "Part name or code..."
+    "searchPartPlaceholder": "Part name or code...",
+    "notFound": "Purchase order could not be loaded"
   },
   "undo": {
     "itemsDeleted": "{{count}} items deleted",
@@ -1445,7 +1452,8 @@
     "name": "이름",
     "responseTimeMin": "응답 시간 (분)",
     "resolutionTimeMin": "해결 시간 (분)",
-    "escalationSettings": "에스컬레이션 임계값 (고급)"
+    "escalationSettings": "에스컬레이션 임계값 (고급)",
+    "invalidTimes": "Response and resolution times must be at least 1 minute"
   },
   "checklists": {
     "title": "체크리스트",

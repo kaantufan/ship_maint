@@ -481,15 +481,19 @@ export async function assignWorkOrder(
 /**
  * Get work order stats for dashboard.
  */
-export async function getWorkOrderStats(db: TenantPrismaClient) {
+export async function getWorkOrderStats(db: TenantPrismaClient, facilityId?: string) {
+    // v7.3 B3: optional facility scope — keeps the stat cards consistent with
+    // the facility-filtered work order list on the frontend.
+    const facilityScope = facilityId ? { facilityId } : {};
     const [draft, open, inProgress, completed, overdue] = await Promise.all([
-        db.workOrder.count({ where: { status: 'DRAFT', deletedAt: null } }),
-        db.workOrder.count({ where: { status: 'OPEN', deletedAt: null } }),
-        db.workOrder.count({ where: { status: 'IN_PROGRESS', deletedAt: null } }),
+        db.workOrder.count({ where: { status: 'DRAFT', deletedAt: null, ...facilityScope } }),
+        db.workOrder.count({ where: { status: 'OPEN', deletedAt: null, ...facilityScope } }),
+        db.workOrder.count({ where: { status: 'IN_PROGRESS', deletedAt: null, ...facilityScope } }),
         db.workOrder.count({
             where: {
                 status: 'COMPLETED',
                 deletedAt: null,
+                ...facilityScope,
                 completedDate: { gte: new Date(new Date().setDate(new Date().getDate() - 30)) }
             }
         }),
@@ -497,6 +501,7 @@ export async function getWorkOrderStats(db: TenantPrismaClient) {
             where: {
                 status: { in: ['OPEN', 'IN_PROGRESS'] },
                 deletedAt: null,
+                ...facilityScope,
                 dueDate: { lt: new Date() }
             }
         })

@@ -390,11 +390,14 @@ export default function Inventory() {
                         </div>
                         <div>
                             <label className="label">{t('inventory.currentStock')} *</label>
-                            <input type="number" {...register('currentStock', { required: true, valueAsNumber: true })} className="input" min={0} />
+                            {/* v7.3 B8: negative values used to be rejected silently — now validated with a visible message */}
+                            <input type="number" {...register('currentStock', { required: true, valueAsNumber: true, min: { value: 0, message: t('inventory.stockMin') } })} className="input" min={0} />
+                            {errors.currentStock && <p className="text-sm text-n-crit mt-1">{errors.currentStock.message || t('inventory.stockMin')}</p>}
                         </div>
                         <div>
                             <label className="label">{t('inventory.minimumStock')} *</label>
-                            <input type="number" {...register('minimumStock', { required: true, valueAsNumber: true })} className="input" min={0} />
+                            <input type="number" {...register('minimumStock', { required: true, valueAsNumber: true, min: { value: 0, message: t('inventory.stockMin') } })} className="input" min={0} />
+                            {errors.minimumStock && <p className="text-sm text-n-crit mt-1">{errors.minimumStock.message || t('inventory.stockMin')}</p>}
                         </div>
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

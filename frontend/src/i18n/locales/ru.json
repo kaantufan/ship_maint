@@ -322,7 +322,9 @@
     "setWaitingReason": "Set Waiting Reason",
     "checklistEmpty": "Checklist is empty",
     "scheduled": "Scheduled",
-    "actual": "Actual"
+    "actual": "Actual",
+    "facilityRequired": "Необходимо выбрать объект",
+    "created": "Наряд создан"
   },
   "maintenance": {
     "title": "Записи ТО",
@@ -365,7 +367,8 @@
     "workDescriptionRequired": "Описание работ обязательно",
     "workDone": "Выполненная работа",
     "workDonePlaceholder": "Детали выполненной работы...",
-    "counterReadingLabel": "Показания счётчика (часы)"
+    "counterReadingLabel": "Показания счётчика (часы)",
+    "missingRequiredFields": "Заполните все обязательные поля"
   },
   "facilities": {
     "title": "Объекты",
@@ -414,7 +417,9 @@
     "itemName": "Название товара",
     "number": "Номер",
     "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz.",
-    "supplierPreviouslyFrom": "Ранее от: {{name}}"
+    "supplierPreviouslyFrom": "Ранее от: {{name}}",
+    "itemAdded": "Позиция добавлена",
+    "stockMin": "Запас не может быть отрицательным"
   },
   "personnel": {
     "title": "Управление персоналом",
@@ -687,7 +692,8 @@
     "exportJSON": "Экспорт JSON",
     "generating": "Создание отчёта...",
     "noReports": "Сохранённых отчётов пока нет",
-    "scheduledSoon": "Запланированные отчёты скоро появятся"
+    "scheduledSoon": "Запланированные отчёты скоро появятся",
+    "facility": "Объект"
   },
   "sector": {
     "DEFAULT": "По умолчанию",
@@ -1037,7 +1043,8 @@
     "createNew": "New Purchase Order",
     "confirmCancel": "Are you sure you want to cancel this purchase order?",
     "searchPart": "Search Part",
-    "searchPartPlaceholder": "Part name or code..."
+    "searchPartPlaceholder": "Part name or code...",
+    "notFound": "Не удалось загрузить заказ"
   },
   "undo": {
     "itemsDeleted": "{{count}} items deleted",
@@ -1477,7 +1484,8 @@
     "responseTimeMin": "Время реакции (мин)",
     "resolutionTimeMin": "Время разрешения (мин)",
     "escalationSettings": "Пороги эскалации (расширенные)",
-    "namePlaceholder": "ör. Standart SLA"
+    "namePlaceholder": "ör. Standart SLA",
+    "invalidTimes": "Время реакции и решения должно быть не менее 1 минуты"
   },
   "checklists": {
     "title": "Контрольные Списки",

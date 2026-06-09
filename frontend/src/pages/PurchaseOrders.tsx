@@ -120,7 +120,7 @@ export default function PurchaseOrders() {
         <Button
           variant="premium"
           leftIcon={<Plus className="w-4 h-4" />}
-          onClick={() => navigate('/purchase-orders/create')}
+          onClick={() => navigate('/purchase-orders/new')}
         >
           {t('purchaseOrders.createNew')}
         </Button>
@@ -187,7 +187,7 @@ export default function PurchaseOrders() {
               variant="secondary"
               className="mt-4"
               leftIcon={<Plus className="w-4 h-4" />}
-              onClick={() => navigate('/purchase-orders/create')}
+              onClick={() => navigate('/purchase-orders/new')}
             >
               {t('purchaseOrders.createFirst')}
             </Button>

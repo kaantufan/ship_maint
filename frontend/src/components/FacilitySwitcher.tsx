@@ -67,6 +67,31 @@ export default function FacilitySwitcher() {
     return () => document.removeEventListener('mousedown', handler);
   }, []);
 
+  // v7.3 B2: reconcile persisted facility context against the live facility list.
+  // localStorage can hold a facility that was deleted (or renamed/resectored) —
+  // previously every list query kept filtering by the dead ID, so Work Orders /
+  // Inventory looked empty while stat cards showed data. When the list loads:
+  //   - unknown current facility  → fall back to the first available facility
+  //   - stale name/sector         → refresh stored copy
+  useEffect(() => {
+    if (!data || facilities.length === 0) return;
+    const { currentFacility: cur, setCurrentFacility: setCur, clearCurrentFacility } =
+      useFacilityStore.getState();
+    if (!cur) return;
+    const match = facilities.find((f) => f.id === cur.id);
+    if (!match) {
+      const first = facilities[0];
+      if (first) {
+        setCur({ id: first.id, name: first.name, sector: first.sector });
+      } else {
+        clearCurrentFacility();
+      }
+    } else if (match.name !== cur.name || match.sector !== cur.sector) {
+      setCur({ id: match.id, name: match.name, sector: match.sector });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
+
   const handleSelect = (facility: { id: string; name: string; sector: Sector }) => {
     setCurrentFacility({ id: facility.id, name: facility.name, sector: facility.sector });
     setOpen(false);

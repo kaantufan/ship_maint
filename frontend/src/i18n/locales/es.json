@@ -322,7 +322,9 @@
     "setWaitingReason": "Set Waiting Reason",
     "checklistEmpty": "Checklist is empty",
     "scheduled": "Scheduled",
-    "actual": "Actual"
+    "actual": "Actual",
+    "facilityRequired": "La instalación es obligatoria",
+    "created": "Orden de trabajo creada"
   },
   "maintenance": {
     "title": "Registros de mantenimiento",
@@ -365,7 +367,8 @@
     "workDescriptionRequired": "La descripcion del trabajo es obligatoria",
     "workDone": "Trabajo realizado",
     "workDonePlaceholder": "Detalles del trabajo realizado...",
-    "counterReadingLabel": "Lectura del contador (horas)"
+    "counterReadingLabel": "Lectura del contador (horas)",
+    "missingRequiredFields": "Complete todos los campos obligatorios"
   },
   "facilities": {
     "title": "Instalaciones",
@@ -414,7 +417,9 @@
     "itemName": "Nombre del artículo",
     "number": "Número",
     "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz.",
-    "supplierPreviouslyFrom": "Anteriormente de: {{name}}"
+    "supplierPreviouslyFrom": "Anteriormente de: {{name}}",
+    "itemAdded": "Artículo añadido",
+    "stockMin": "El stock no puede ser negativo"
   },
   "personnel": {
     "title": "Gestion de personal",
@@ -687,7 +692,8 @@
     "exportJSON": "Exportar JSON",
     "generating": "Generando informe...",
     "noReports": "Aún no hay informes guardados",
-    "scheduledSoon": "Informes programados próximamente"
+    "scheduledSoon": "Informes programados próximamente",
+    "facility": "Instalación"
   },
   "sector": {
     "DEFAULT": "Predeterminado",
@@ -1037,7 +1043,8 @@
     "createNew": "New Purchase Order",
     "confirmCancel": "Are you sure you want to cancel this purchase order?",
     "searchPart": "Search Part",
-    "searchPartPlaceholder": "Part name or code..."
+    "searchPartPlaceholder": "Part name or code...",
+    "notFound": "No se pudo cargar la orden de compra"
   },
   "undo": {
     "itemsDeleted": "{{count}} items deleted",
@@ -1477,7 +1484,8 @@
     "responseTimeMin": "Tiempo de respuesta (min)",
     "resolutionTimeMin": "Tiempo de resolución (min)",
     "escalationSettings": "Umbrales de escalación (avanzado)",
-    "namePlaceholder": "ör. Standart SLA"
+    "namePlaceholder": "ör. Standart SLA",
+    "invalidTimes": "Los tiempos de respuesta y resolución deben ser de al menos 1 minuto"
   },
   "checklists": {
     "title": "Listas de Verificación",

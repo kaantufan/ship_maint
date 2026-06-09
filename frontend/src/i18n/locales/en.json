@@ -335,7 +335,9 @@
       "planned": "Planned Maintenance",
       "corrective": "Corrective Maintenance",
       "emergency": "Emergency Response"
-    }
+    },
+    "facilityRequired": "Facility is required",
+    "created": "Work order created"
   },
   "maintenance": {
     "title": "Maintenance Records",
@@ -378,7 +380,8 @@
     "workDescriptionRequired": "Work description is required",
     "workDone": "Work Done",
     "workDonePlaceholder": "Details of work performed...",
-    "counterReadingLabel": "Counter Reading (hours)"
+    "counterReadingLabel": "Counter Reading (hours)",
+    "missingRequiredFields": "Please fill all required fields"
   },
   "facilities": {
     "title": "Facilities",
@@ -427,7 +430,9 @@
     "newItem": "New Item",
     "itemName": "Item Name",
     "number": "Number",
-    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz."
+    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz.",
+    "itemAdded": "Item added",
+    "stockMin": "Stock cannot be negative"
   },
   "personnel": {
     "title": "Personnel Management",
@@ -927,7 +932,8 @@
     "exportJSON": "Export JSON",
     "generating": "Generating report...",
     "noReports": "No saved reports yet",
-    "scheduledSoon": "Scheduled reports coming soon"
+    "scheduledSoon": "Scheduled reports coming soon",
+    "facility": "Facility"
   },
   "sector": {
     "DEFAULT": "Default",
@@ -1367,7 +1373,8 @@
       "confirm": "Confirm Receipt",
       "ordered": "Ordered",
       "alreadyReceived": "Already Received"
-    }
+    },
+    "notFound": "Purchase order could not be loaded"
   },
   "surveys": {
     "addFirst": "Add First",
@@ -1457,7 +1464,8 @@
     "responseTimeMin": "Response Time (min)",
     "resolutionTimeMin": "Resolution Time (min)",
     "escalationSettings": "Escalation thresholds (advanced)",
-    "namePlaceholder": "ör. Standart SLA"
+    "namePlaceholder": "e.g. Standard SLA",
+    "invalidTimes": "Response and resolution times must be at least 1 minute"
   },
   "checklists": {
     "title": "Checklists",
