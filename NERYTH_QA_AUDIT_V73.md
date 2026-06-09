@@ -72,3 +72,23 @@ Tümü temizlendi: "Pompa Bakim Senaryosu…" iş emri ve "QA Negatif Stok Parca
 12. ✅ i18n: 6 locale × (`inventory.itemAdded`, `sla.namePlaceholder` EN düzeltme, `report.facility`)
 
 **Doğrulama:** backend `tsc --noEmit` ✓, frontend `tsc && vite build` ✓, vitest ✓ → v7.3 branch → push → sunucuda `docker compose -f docker-compose.prod.yml up -d --build backend frontend` → canlı smoke.
+
+---
+
+## SONUÇ — v7.3 DEPLOY (10 Haziran 2026, 00:34 TRT)
+
+**Build/test:** backend tsc 0 hata · frontend tsc + vite build 0 hata · vitest FE **317/317** · vitest BE **1977 pass / 0 fail** (54 dosya; tenantIsolation suite'indeki 2 fail, R2 transaction refactor'una uyarlanmamış mock'tan kaynaklanıyordu — düzeltildi, prod kodu güvenliydi) · i18n parity **0 missing / 0 empty**.
+
+**Deploy:** commit `5d4dfc0` → `origin/v7.3` → sunucu `/home/kaan/neryth` checkout v7.3 → 3 imaj build (backend/worker/frontend) → swap. Backend **healthy**, app.neryth.com & neryth.com **200**.
+
+**Canlı fix doğrulaması:**
+| Bug | Canlı sonuç |
+|----|----|
+| B2 stale facility | ✅ Açılışta "MV Demo Star" (silinmiş) otomatik **deneme2**'ye reconcile edildi; header, listeler ve Dashboard (Health 100%, canlı veri) düzeldi |
+| B3 facility default/zorunlu | ✅ WO modal Facility = deneme2 önseçili; facility'siz Create disabled |
+| B4 PO create | ✅ `/purchase-orders/create` → `/new` redirect; form tam render, sonsuz spinner yok |
+| B5 rapor | ✅ Work Order Summary → POST 200 + "OK" toast + Export CSV/JSON |
+| B7 modal reset | ✅ Cancel → yeniden aç → form temiz |
+| Console | ✅ 0 hata |
+
+**Not (B1):** Focus-loss fix'i yapısal (izole `WorkOrderCreateModal`); programatik focus-retention probe'ları geçti. Test otomasyonu ortamında CDP klavye olayları oturum boyunca güvenilmez olduğundan (uygulamadan bağımsız), gerçek klavyeyle 5 saniyelik manuel teyit önerilir: WO modal aç → Title'a hızlı yaz.
