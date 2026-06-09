@@ -1521,7 +1521,7 @@ describe('Auth Routes', () => {
             expect(res.body.error).toContain('Invalid or expired verification token');
         });
 
-        it('should verify email, generate password, and send credentials', async () => {
+        it('should verify email and issue a setup token (P0-3: no password generated, no credential email)', async () => {
             const createdAt = new Date('2025-01-15T10:00:00Z');
             const unverifiedUser = {
                 id: 'user-new',
@@ -1535,8 +1535,7 @@ describe('Auth Routes', () => {
                 company: { name: 'Maritime Corp' },
                 invitedBy: { name: 'Admin User' }};
             mockPrisma.user.findFirst.mockResolvedValue(unverifiedUser);
-            mockBcrypt.hash.mockResolvedValue('hashed-generated-password');
-            mockPasswordUtil.generateSecurePassword.mockReturnValue('GenP@ss99');
+            mockJwt.sign.mockReturnValue('setup-token-xyz');
 
             const req = createMockReq({
                 method: 'POST',
@@ -1548,28 +1547,23 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
             expect(res.body.message).toContain('Email verified');
-            // Password generated
-            expect(mockPasswordUtil.generateSecurePassword).toHaveBeenCalledWith(12);
-            // User updated with verified = true and new password hash
+            // P0-3: short-lived setup token returned; user sets own password via /set-password
+            expect(res.body.setupToken).toBeTruthy();
+            expect(res.body.expiresIn).toBe(1800);
+            // No password generated and no credential email sent anymore
+            expect(mockPasswordUtil.generateSecurePassword).not.toHaveBeenCalled();
+            expect(mockEmailService.sendWelcomeEmailWithDetails).not.toHaveBeenCalled();
+            // User updated: emailVerified true, verification token cleared, NO passwordHash
             expect(mockPrisma.user.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'user-new' },
                     data: expect.objectContaining({
                         emailVerified: true,
                         emailVerificationToken: null,
-                        emailVerificationExpires: null,
-                        passwordHash: 'hashed-generated-password'})})
+                        emailVerificationExpires: null})})
             );
-            // Welcome email sent with full details
-            expect(mockEmailService.sendWelcomeEmailWithDetails).toHaveBeenCalledWith(
-                'newuser@example.com',
-                'newuser',
-                'GenP@ss99',
-                'New User',
-                'Maritime Corp',
-                'Admin User',
-                createdAt
-            );
+            const updateArg = mockPrisma.user.update.mock.calls[0][0];
+            expect(updateArg.data.passwordHash).toBeUndefined();
         });
 
         it('should handle internal error in verify-email', async () => {
@@ -1935,7 +1929,7 @@ describe('Auth Routes', () => {
             expect(res.body.success).toBe(true);
         });
 
-        it('verify-email should use username fallback to email if username is null', async () => {
+        it('verify-email succeeds when username is null (P0-3 setup-token flow)', async () => {
             const createdAt = new Date('2025-01-15T10:00:00Z');
             const unverifiedUser = {
                 id: 'user-nousername',
@@ -1949,8 +1943,7 @@ describe('Auth Routes', () => {
                 company: { name: 'Maritime Corp' },
                 invitedBy: null};
             mockPrisma.user.findFirst.mockResolvedValue(unverifiedUser);
-            mockBcrypt.hash.mockResolvedValue('hashed-pw');
-            mockPasswordUtil.generateSecurePassword.mockReturnValue('GenP@ss99');
+            mockJwt.sign.mockReturnValue('setup-token-xyz');
 
             const verifyHandler = getHandler('post', '/verify-email');
 
@@ -1962,16 +1955,10 @@ describe('Auth Routes', () => {
             await verifyHandler(req, res);
 
             expect(res.statusCode).toBe(200);
-            // sendWelcomeEmailWithDetails should have been called with email as username fallback
-            expect(mockEmailService.sendWelcomeEmailWithDetails).toHaveBeenCalledWith(
-                'nousername@example.com',
-                'nousername@example.com', // fallback to email since username is null
-                'GenP@ss99',
-                'No Username',
-                'Maritime Corp',
-                'System Administrator', // fallback when invitedBy is null
-                createdAt
-            );
+            expect(res.body.success).toBe(true);
+            expect(res.body.setupToken).toBeTruthy();
+            // No credential email sent regardless of username being null
+            expect(mockEmailService.sendWelcomeEmailWithDetails).not.toHaveBeenCalled();
         });
         it('login should return emailVerified in user response', async () => {
             const user = buildMockDbUser({ emailVerified: false });

@@ -1,4 +1,4 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { query, param, body, validationResult } from 'express-validator';
 import rateLimit from 'express-rate-limit';
 import { prisma } from '../config/database';
@@ -20,7 +20,7 @@ const godRateLimiter = rateLimit({
 router.use(godRateLimiter);
 
 // PLATFORM_ADMIN role enforcement — only PLATFORM_ADMIN can access god endpoints
-const requirePlatformAdmin = (req: Request, res: Response, next: Function): void => {
+const requirePlatformAdmin = (req: Request, res: Response, next: NextFunction): void => {
     if (!req.adminUser || req.adminUser.role !== 'PLATFORM_ADMIN') {
         res.status(403).json({ success: false, error: 'God mode requires PLATFORM_ADMIN role' });
         return;

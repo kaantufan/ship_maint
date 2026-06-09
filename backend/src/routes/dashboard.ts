@@ -25,9 +25,9 @@ router.get('/stats', authenticate, checkFacilityAccess, async (req: Request, res
         const db = getTenantPrisma(user.companyId);
         const now = new Date();
 
-        let facilityWhere: any = { deletedAt: null };
-        let partWhere: any = { deletedAt: null };
-        let recordWhere: any = {};
+        const facilityWhere: any = { deletedAt: null };
+        const partWhere: any = { deletedAt: null };
+        const recordWhere: any = {};
 
         if (isPersonnel) {
             facilityWhere.assignments = { some: { userId: user.id } };
@@ -153,7 +153,7 @@ router.get('/upcoming', authenticate, checkFacilityAccess, async (req: Request, 
         const futureDate = new Date();
         futureDate.setDate(futureDate.getDate() + Number(days));
 
-        let partWhere: any = {
+        const partWhere: any = {
             deletedAt: null,
             nextMaintenanceDate: { gte: now, lte: futureDate }
         };
@@ -212,7 +212,7 @@ router.get('/overdue', authenticate, checkFacilityAccess, async (req: Request, r
         const { facilityId } = req.query;
         const now = new Date();
 
-        let partWhere: any = {
+        const partWhere: any = {
             deletedAt: null,
             nextMaintenanceDate: { lt: now }
         };
@@ -270,7 +270,7 @@ router.get('/activity', authenticate, checkFacilityAccess, async (req: Request, 
         const db = getTenantPrisma(user.companyId);
         const { limit = 10, facilityId } = req.query;
 
-        let recordWhere: any = {};
+        const recordWhere: any = {};
 
         if (user.role === UserRole.TECHNICIAN) {
             recordWhere.part = {
@@ -336,8 +336,8 @@ router.get('/recent-actions', authenticate, checkFacilityAccess, async (req: Req
         }
 
         // Build facility filter for personnel (only see assigned facilities)
-        let maintenanceWhere: any = {};
-        let workOrderWhere: any = { deletedAt: null };
+        const maintenanceWhere: any = {};
+        const workOrderWhere: any = { deletedAt: null };
 
         if (isPersonnel) {
             maintenanceWhere.part = {

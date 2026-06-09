@@ -19,7 +19,7 @@ export const logActivity = async (
     userNameSnapshot?: string
 ): Promise<void> => {
     try {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+         
         await prisma.activityLog.create({
             data: {
                 userId,

@@ -115,7 +115,7 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
 
   const cleanup = () => {
     clearInterval(heartbeat);
-    try { res.end(); } catch {}
+    try { res.end(); } catch { /* connection already closed */ }
   };
 
   req.on('close', cleanup);

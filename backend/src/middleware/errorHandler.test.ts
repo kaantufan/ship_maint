@@ -94,7 +94,7 @@ describe('errorHandler middleware', () => {
 });
 
 describe('notFoundHandler', () => {
-    it('returns 404 with route info', () => {
+    it('returns 404 with a generic message (no route/method disclosure)', () => {
         const req = createMockReq({ method: 'GET', path: '/api/nonexistent' });
         const res = createMockRes();
 
@@ -102,7 +102,6 @@ describe('notFoundHandler', () => {
 
         expect(res.statusCode).toBe(404);
         expect(res.body.error.code).toBe('NOT_FOUND');
-        expect(res.body.error.message).toContain('GET');
-        expect(res.body.error.message).toContain('/api/nonexistent');
+        expect(res.body.error.message).toBe('Not Found');
     });
 });

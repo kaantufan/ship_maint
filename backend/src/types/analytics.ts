@@ -9,9 +9,7 @@
 
 export type PeriodType = '7d' | '30d' | '90d';
 
-export interface OverviewQueryParams {
-    // No params needed
-}
+export type OverviewQueryParams = Record<string, never>;
 
 export interface UsersAnalyticsQueryParams {
     period?: PeriodType;

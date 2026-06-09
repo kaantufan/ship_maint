@@ -224,20 +224,29 @@ describe('tenantPrisma — update handler atomic transaction (R2)', () => {
     });
 
     // ─── 6. Update with no id in where (compound key path) ───────────────────
-    it('still checks companyId even when args.where has no plain id field', async () => {
-        updateMock.mockResolvedValue({ companyId: COMPANY_A });
+    it('refuses a non-id update keyed by a global-unique field (R3 cross-tenant guard)', async () => {
+        // `email` is globally unique; without companyId this update could hit
+        // another tenant's row. R3 defense-in-depth refuses it outright.
+        const db = getTenantPrisma(COMPANY_A);
+        await expect(
+            db.user.update({
+                where: { email: 'user@example.com' } as any,
+                data: { name: 'Updated' },
+            } as any)
+        ).rejects.toThrow(/Cross-tenant guard/);
+        expect(transactionMock).not.toHaveBeenCalled();
+        expect(updateMock).not.toHaveBeenCalled();
+    });
+
+    it('allows a non-id update whose selector carries companyId (compound unique)', async () => {
+        updateMock.mockResolvedValue({ id: 'rec-1' });
         const db = getTenantPrisma(COMPANY_A);
         await db.user.update({
-            // No plain id — compound or email unique key scenario
-            where: { email: 'user@example.com' } as any,
+            where: { email_companyId: { email: 'user@example.com', companyId: COMPANY_A } } as any,
             data: { name: 'Updated' },
         } as any);
-
+        // companyId is present in the selector -> tenant-scoped, allowed
         expect(transactionMock).toHaveBeenCalledTimes(1);
-        const checkArgs = findFirstOrThrowMock.mock.calls[0][0];
-        // whereClause still has companyId but no id field
-        expect(checkArgs.where.companyId).toBe(COMPANY_A);
-        expect(checkArgs.where.id).toBeUndefined();
     });
 });
 
@@ -286,14 +295,23 @@ describe('tenantPrisma — delete handler atomic transaction (R2)', () => {
     });
 
     // ─── 3. Delete with no id in where passes through without check ───────────
-    it('skips transaction wrapper when no id in where (falls through to query)', async () => {
+    it('refuses a non-id delete keyed by a global-unique field (R3 cross-tenant guard)', async () => {
+        // Without an id or companyId-scoped selector, a delete could remove
+        // another tenant's row. R3 defense-in-depth refuses it.
+        const db = getTenantPrisma(COMPANY_A);
+        await expect(
+            db.user.delete({ where: { email: 'user@example.com' } as any } as any)
+        ).rejects.toThrow(/Cross-tenant guard/);
+        expect(transactionMock).not.toHaveBeenCalled();
+        expect(deleteMock).not.toHaveBeenCalled();
+    });
+
+    it('allows a non-id delete whose selector carries companyId (compound unique)', async () => {
         deleteMock.mockResolvedValue({ id: 'rec-x' });
         const db = getTenantPrisma(COMPANY_A);
-        // No plain id in where — this path falls through to the raw query call
-        await db.user.delete({ where: { email: 'user@example.com' } as any } as any);
-
-        // $transaction should NOT be called when there is no id field
-        expect(transactionMock).not.toHaveBeenCalled();
+        await db.user.delete({
+            where: { email_companyId: { email: 'user@example.com', companyId: COMPANY_A } } as any,
+        } as any);
         expect(deleteMock).toHaveBeenCalledTimes(1);
     });
 

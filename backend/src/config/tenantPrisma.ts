@@ -91,6 +91,21 @@ const SOFT_DELETE_MODELS = new Set([
  *   const tenantDb = getTenantPrisma(req.user!.companyId);
  *   const facilities = await tenantDb.facility.findMany(); // auto-scoped to tenant
  */
+/**
+ * R3 defense-in-depth helper: does this `where` selector already carry companyId?
+ * True for a top-level `companyId` or a compound-unique wrapper like
+ * `{ name_companyId: { name, companyId } }`. Used to refuse non-id tenant
+ * mutations that aren't provably scoped to the caller's tenant.
+ */
+function whereCarriesCompanyId(where: unknown): boolean {
+    if (!where || typeof where !== 'object') return false;
+    const w = where as Record<string, unknown>;
+    if ('companyId' in w) return true;
+    return Object.values(w).some(
+        (v) => v !== null && typeof v === 'object' && 'companyId' in (v as Record<string, unknown>)
+    );
+}
+
 export function getTenantPrisma(companyId: string) {
     return prisma.$extends({
         query: {
@@ -164,6 +179,12 @@ export function getTenantPrisma(companyId: string) {
                 async update({ model, args, query }) {
                     const modelName = model.charAt(0).toLowerCase() + model.slice(1);
                     if (TENANT_SCOPED_MODELS.has(modelName)) {
+                        // R3 defense-in-depth: a non-id update must carry companyId in its
+                        // unique selector; otherwise refuse rather than risk a cross-tenant
+                        // write through a globally-unique field.
+                        if (!(args.where as any)?.id && !whereCarriesCompanyId(args.where)) {
+                            throw new Error(`Cross-tenant guard: ${modelName}.update requires 'id' or a companyId-scoped unique selector`);
+                        }
                         // Build the same where clause used previously, then wrap both
                         // the verification check and the mutation in a single DB transaction
                         // to eliminate the TOCTOU window between check and write (R2).
@@ -194,6 +215,12 @@ export function getTenantPrisma(companyId: string) {
                 async delete({ model, args, query }) {
                     const modelName = model.charAt(0).toLowerCase() + model.slice(1);
                     if (TENANT_SCOPED_MODELS.has(modelName)) {
+                        // R3 defense-in-depth: a non-id delete must carry companyId in its
+                        // unique selector; otherwise refuse rather than fall through to an
+                        // unscoped delete.
+                        if (!(args.where as any)?.id && !whereCarriesCompanyId(args.where)) {
+                            throw new Error(`Cross-tenant guard: ${modelName}.delete requires 'id' or a companyId-scoped unique selector`);
+                        }
                         // Verify the record belongs to this tenant AND perform the delete in a
                         // single DB transaction to eliminate the TOCTOU window (R2).
                         if (args.where && (args.where as any).id) {

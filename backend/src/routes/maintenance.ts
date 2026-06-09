@@ -48,7 +48,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             limit = 20
         } = req.query;
 
-        let whereClause: any = {};
+        const whereClause: any = {};
 
         if (partId) whereClause.partId = partId as string;
         if (performedById) whereClause.performedById = performedById as string;

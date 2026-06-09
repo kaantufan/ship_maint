@@ -122,6 +122,17 @@ vi.mock('./jobQueue', () => ({
     stopJobQueue: vi.fn().mockResolvedValue(undefined),
 }));
 
+// Stub DNS-dependent SSRF revalidation (validatePublicUrlEx does a real dns.lookup;
+// test hostnames are unresolvable, which aborts delivery before fetch). Keep all
+// other urlValidator exports real.
+vi.mock('../utils/urlValidator', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../utils/urlValidator')>();
+    return {
+        ...actual,
+        validatePublicUrlEx: vi.fn(async () => ({ error: null, resolvedIps: ['203.0.113.10'] })),
+    };
+});
+
 // Mock global fetch
 vi.stubGlobal('fetch', mockFetch);
 

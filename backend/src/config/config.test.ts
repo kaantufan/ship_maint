@@ -89,7 +89,7 @@ describe('validateConfig', () => {
         process.env.JWT_SECRET = 'short';
 
         const { validateConfig } = await import('./index');
-        expect(() => validateConfig()).toThrow('at least 16 characters');
+        expect(() => validateConfig()).toThrow('at least 32 characters');
     });
 
     it('does not throw when all required config is present', async () => {
@@ -237,9 +237,9 @@ describe('validateConfig', () => {
         expect(config.appUrl).toBe('http://localhost:5173');
     });
 
-    it('accepts JWT_SECRET exactly 16 characters long', async () => {
+    it('accepts a JWT_SECRET of at least 32 characters', async () => {
         process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
-        process.env.JWT_SECRET = '1234567890123456'; // exactly 16
+        process.env.JWT_SECRET = 'a-sufficiently-long-secret-key-32chars'; // >= 32
 
         const { validateConfig } = await import('./index');
         expect(() => validateConfig()).not.toThrow();
@@ -250,7 +250,7 @@ describe('validateConfig', () => {
         process.env.JWT_SECRET = '123456789012345'; // 15
 
         const { validateConfig } = await import('./index');
-        expect(() => validateConfig()).toThrow('at least 16 characters');
+        expect(() => validateConfig()).toThrow('at least 32 characters');
     });
 });
 

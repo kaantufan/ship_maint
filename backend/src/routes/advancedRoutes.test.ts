@@ -104,6 +104,9 @@ vi.mock('../config', () => ({
 vi.mock('../middleware', () => ({
     authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
     authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    requireRole: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    checkFacilityFeature: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    facilityResolver: vi.fn((_req: any, _res: any, next: any) => next()),
     hasPermission: vi.fn(() => (_req: any, _res: any, next: any) => next()),
     checkFacilityAccess: vi.fn((_req: any, _res: any, next: any) => next()),
     checkPartAccess: vi.fn((_req: any, _res: any, next: any) => next()),

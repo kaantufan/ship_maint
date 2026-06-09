@@ -97,8 +97,8 @@ export function calculateMTBF(
     // Calculate failure probabilities using normal distribution approximation
     // P(failure) = 1 - CDF(time_since_last)
     // where CDF is the cumulative distribution function of normal distribution
-    let failureProbability30Days = 0;
-    let failureProbability7Days = 0;
+    let failureProbability30Days: number;
+    let failureProbability7Days: number;
 
     if (stdDev > 0) {
         // Z-score for 30 days (720 hours) from now

@@ -197,7 +197,8 @@ router.post('/tenants',
                 return;
             }
 
-            let { name, subdomain, plan, adminEmail, adminName, adminPassword, maxUsers, maxFacilities } = req.body;
+            const { name, plan, adminEmail, adminName, adminPassword, maxUsers, maxFacilities } = req.body;
+            let { subdomain } = req.body;
 
             const RESERVED_SUBDOMAINS = ['admin', 'api', 'www', 'app', 'mail', 'smtp', 'ftp', 'ns1', 'ns2', 'cdn', 'static', 'assets'];
 

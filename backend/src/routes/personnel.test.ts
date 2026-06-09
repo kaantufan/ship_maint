@@ -261,7 +261,7 @@ describe('POST / - create personnel', () => {
         expect(res.body.error).toBe('Validation failed');
     });
 
-    it('should return 409 when email already in use', async () => {
+    it('should return 400 (generic, anti-enumeration) when email already in use', async () => {
         mockPrisma.user.findFirst.mockResolvedValue(buildUser({ email: 'existing@test.com' }));
 
         const req = createMockReq({
@@ -271,8 +271,11 @@ describe('POST / - create personnel', () => {
 
         await handler(req, res);
 
-        expect(res.statusCode).toBe(409);
-        expect(res.body.error).toBe('Email already in use in this company');
+        // V7.2: duplicate email returns the SAME generic 400 'Validation failed'
+        // as a syntactically-invalid email, so a tenant member cannot enumerate
+        // which emails already belong to the company.
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error).toBe('Validation failed');
     });
 
     it('should return 400 when invalid rank is provided', async () => {

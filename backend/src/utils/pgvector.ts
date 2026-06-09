@@ -75,7 +75,7 @@ export function fromSqlVector(vectorString: string): number[] {
   }
   
   // Remove brackets and whitespace
-  const cleaned = vectorString.replace(/[\[\]\s]/g, '');
+  const cleaned = vectorString.replace(/[[\]\s]/g, '');
   
   if (cleaned === '') {
     return [];

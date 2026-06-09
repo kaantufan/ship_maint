@@ -317,7 +317,7 @@ export class SensorSimulator {
             case 'normal':
                 return this.addNoise(base, range * 0.05);
 
-            case 'degradation':
+            case 'degradation': {
                 // Gradual increase/decrease simulating wear
                 // Linear degradation + exponential acceleration after 80% of steps
                 const degradationFactor = step < 100
@@ -325,8 +325,9 @@ export class SensorSimulator {
                     : 1.0 + (step - 100) * 0.02;
                 const degradedValue = base + (degradationFactor * range * 0.3);
                 return this.addNoise(degradedValue, range * 0.03);
+            }
 
-            case 'failure':
+            case 'failure': {
                 // Sudden spike after specific threshold
                 const failureThreshold = this.config.maxSteps
                     ? Math.floor(this.config.maxSteps * 0.6)
@@ -339,6 +340,7 @@ export class SensorSimulator {
                     return this.addNoise(base * spikeMultiplier, range * 0.1);
                 }
                 return this.addNoise(base, range * 0.05);
+            }
 
             default:
                 return base;

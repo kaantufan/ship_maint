@@ -11,7 +11,24 @@ vi.mock('../config/logger', () => ({
 
 vi.mock('../middleware', () => ({
     authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
-    authorize: vi.fn(() => (_req: any, _res: any, next: any) => next())}));
+    authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    requireRole: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    checkFacilityAccess: vi.fn((_req: any, _res: any, next: any) => next()),
+    checkPartAccess: vi.fn((_req: any, _res: any, next: any) => next()),
+    checkFacilityFeature: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    checkFacilityLimit: vi.fn((_req: any, _res: any, next: any) => next()),
+    checkUserLimit: vi.fn((_req: any, _res: any, next: any) => next()),
+    checkFeature: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    facilityResolver: vi.fn((_req: any, _res: any, next: any) => next()),
+    hasPermission: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    canManagePersonnelMiddleware: vi.fn((_req: any, _res: any, next: any) => next()),
+    authenticateAdmin: vi.fn((_req: any, _res: any, next: any) => next()),
+    sanitizeInput: vi.fn((_req: any, _res: any, next: any) => next()),
+    enforceJsonContentType: vi.fn((_req: any, _res: any, next: any) => next()),
+    validatePayloadStructure: vi.fn((_req: any, _res: any, next: any) => next()),
+    auditMiddleware: vi.fn((_req: any, _res: any, next: any) => next()),
+    logActivity: vi.fn((_req: any, _res: any, next: any) => next()),
+    resolveTenant: vi.fn((_req: any, _res: any, next: any) => next())}));
 
 vi.mock('../middleware/auth', () => ({
     authenticate: vi.fn((_req: any, _res: any, next: any) => next())}));

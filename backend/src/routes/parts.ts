@@ -14,7 +14,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
 
-        let whereClause: any = { deletedAt: null };
+        const whereClause: any = { deletedAt: null };
 
         if (systemId) {
             whereClause.systemId = systemId as string;

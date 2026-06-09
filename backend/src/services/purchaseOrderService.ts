@@ -154,7 +154,7 @@ export const purchaseOrderService = {
       throw new Error('Only draft purchase orders can be edited');
     }
 
-    let updateData: any = {};
+    const updateData: any = {};
     
     if (data.notes !== undefined) updateData.notes = data.notes;
     if (data.vendorName !== undefined) updateData.vendorName = data.vendorName;

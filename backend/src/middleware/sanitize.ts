@@ -34,7 +34,7 @@ const SQL_INJECTION_PATTERNS: RegExp[] = [
 /**
  * Path traversal patterns — prevent directory traversal in string inputs.
  */
-const PATH_TRAVERSAL_PATTERN = /(\.\.[\/\\])+/g;
+const PATH_TRAVERSAL_PATTERN = /(\.\.[/\\])+/g;
 
 /**
  * NoSQL injection markers — prevent object injection via $-prefixed keys.
@@ -118,7 +118,7 @@ function sanitizeDeep(input: unknown, depth = 0): unknown {
         const result: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(input)) {
             // Sanitize keys too — prevent prototype pollution
-            const cleanKey = key.replace(/[^\w.@\-\/]/g, '');
+            const cleanKey = key.replace(/[^\w.@\-/]/g, '');
             if (cleanKey === '__proto__' || cleanKey === 'constructor' || cleanKey === 'prototype') {
                 continue; // Skip prototype pollution vectors
             }

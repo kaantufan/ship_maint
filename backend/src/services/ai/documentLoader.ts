@@ -226,6 +226,7 @@ export function normalizeContent(text: string): string {
 
     return text
         // Remove null bytes
+        // eslint-disable-next-line no-control-regex -- intentionally strip NUL bytes during sanitization
         .replace(/\x00/g, '')
         // Normalize line endings
         .replace(/\r\n/g, '\n')

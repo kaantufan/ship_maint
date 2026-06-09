@@ -292,7 +292,7 @@ async function generateInventoryReport(
     const rows = inventoryItems.map(item => {
         const isLowStock = item.currentStock <= item.minimumStock;
         const isOutOfStock = item.currentStock === 0;
-        let stockClass = '';
+        let stockClass: string;
         if (isOutOfStock) stockClass = 'badge-danger';
         else if (isLowStock) stockClass = 'badge-warning';
         else stockClass = 'badge-success';

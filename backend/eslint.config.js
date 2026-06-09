@@ -26,6 +26,9 @@ module.exports = [
             'no-undef': 'off',
             // Suppress require() warnings in CJS context
             '@typescript-eslint/no-require-imports': 'off',
+            '@typescript-eslint/no-namespace': ['error', { allowDeclarations: true }],
+            // ES2020 target: Error(msg,{cause}) constructor unavailable; original errors are logged at catch sites
+            'preserve-caught-error': 'off',
         },
     },
 ];

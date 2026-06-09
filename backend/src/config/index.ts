@@ -81,7 +81,7 @@ export function validateConfig(): void {
     // B-16: In production, Sentry is strongly recommended. Warn loudly if missing.
     // Not a throw so self-hosted tenants can opt out, but visibility is critical.
     if (process.env.NODE_ENV === 'production' && !config.sentryDsn) {
-        // eslint-disable-next-line no-console
+         
         console.warn(
             '⚠️  [PROD WARNING] SENTRY_DSN not set — errors will only be written to local logs. ' +
             'Strongly recommended to configure Sentry for production visibility.'

@@ -6,7 +6,7 @@ export async function extractText(content: Buffer, mimeType: string): Promise<st
   try {
     if (mimeType === 'application/pdf') {
       try {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+         
         const pdfParse = (await import(/* webpackIgnore: true */ 'pdf-parse' as string)).default;
         const result = await pdfParse(content);
         return result.text;
@@ -92,7 +92,7 @@ export function chunkText(text: string, options?: ChunkOptions): string[] {
   const paragraphs = text.split(/\n\s*\n/).map(p => p.trim()).filter(p => p.length > 0);
 
   // Step 2: Break large paragraphs into sentences, then words if needed
-  let rawChunks: string[] = [];
+  const rawChunks: string[] = [];
 
   for (const paragraph of paragraphs) {
     if (paragraph.length <= targetSize) {

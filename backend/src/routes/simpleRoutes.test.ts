@@ -14,6 +14,9 @@ vi.mock('../config/logger', () => ({
 vi.mock('../middleware', () => ({
     authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
     authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    requireRole: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    checkFacilityFeature: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    facilityResolver: vi.fn((_req: any, _res: any, next: any) => next()),
     validatePartCreate: [] as any[],
     validatePartUpdate: [] as any[],
     validateSystemCreate: [] as any[],
@@ -271,7 +274,7 @@ describe('Parts Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Part not found');
+            expect(res.body.error.code).toBe('PART_NOT_FOUND');
         });
 
         it('returns 500 on internal error', async () => {
@@ -286,7 +289,7 @@ describe('Parts Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch part');
+            expect(res.body.error.code).toBe('PART_FETCH_FAILED');
         });
     });
 
@@ -363,7 +366,7 @@ describe('Parts Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('System not found');
+            expect(res.body.error.code).toBe('SYSTEM_NOT_FOUND');
         });
 
         it('applies default values when optional fields are omitted', async () => {

@@ -486,7 +486,7 @@ export function assembleContext(
     }));
 
     // Build context string with source markers
-    let contextParts: string[] = [];
+    const contextParts: string[] = [];
     let currentLength = 0;
 
     for (let i = 0; i < results.length; i++) {
