@@ -11,8 +11,11 @@ COPY frontend/package*.json ./frontend/
 COPY shared/package*.json ./shared/
 
 # Install dependencies
+# --legacy-peer-deps: package-lock.json was generated with legacy peer resolution
+# (eslint@10 vs eslint-plugin-react@7.37.5 peer range ^9.7 — dev-only conflict,
+# build runs tsc+vite, lint is not part of the Docker build). See V7.2 deploy notes.
 WORKDIR /app/frontend
-RUN npm ci
+RUN npm ci --legacy-peer-deps
 
 # Copy source
 WORKDIR /app
