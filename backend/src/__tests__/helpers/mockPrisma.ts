@@ -27,6 +27,7 @@ const MODELS = [
     'refreshToken', 'adminUser', 'rank', 'supplier',
     'facilityAssignment', 'partAssignment', 'tenantDomain',
     'auditLog', 'document', 'facilityType', 'maintenanceType',
+    'certificate',
 ] as const;
 
 export type MockPrismaClient = {
