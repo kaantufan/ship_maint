@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neryth — Tasarım Alternatifleri Galerisi (Anti-Slope)</title>
+<style>
+/* ============================================================
+   NERYTH TASARIM ALTERNATİFLERİ — v7.4 keşif panosu
+   6 tasarım dili × 7 bileşen ailesi. Her kutucuk canlı CSS.
+   ============================================================ */
+:root{
+  --bg:#0B1220; --bg-1:#0E1628; --panel:#111B2E; --panel-alt:#16213A;
+  --border:#243349; --text:#F1F5F9; --sub:#B6C2D2; --muted:#8A99AC;
+  --accent:#22D3EE; --accent-d:#0E7490; --ok:#34D399; --warn:#FACC15; --crit:#FB7185;
+  --mono:"JetBrains Mono","Cascadia Code",Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,"Segoe UI",system-ui,sans-serif;background:
+  radial-gradient(1100px 600px at 85% -5%, rgba(34,211,238,.08), transparent 60%),
+  linear-gradient(180deg,var(--bg),var(--bg-1) 60%,var(--bg));
+  color:var(--text);min-height:100vh;padding-bottom:120px}
+.wrap{max-width:1280px;margin:0 auto;padding:0 28px}
+
+/* ── Üst bar ── */
+header{position:sticky;top:0;z-index:50;background:rgba(11,18,32,.88);backdrop-filter:blur(8px);border-bottom:1px solid var(--border)}
+.topbar{display:flex;align-items:center;gap:18px;padding:14px 28px;max-width:1280px;margin:0 auto;flex-wrap:wrap}
+.logo{font-weight:800;letter-spacing:.02em}
+.logo b{color:var(--accent)}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav a{color:var(--sub);text-decoration:none;font-size:12.5px;padding:6px 10px;border-radius:8px;border:1px solid transparent}
+nav a:hover{color:var(--text);border-color:var(--border);background:var(--panel)}
+
+/* ── Bölüm başlıkları ── */
+.section{margin-top:56px}
+.section>h2{font-size:22px;letter-spacing:-.01em;display:flex;align-items:center;gap:10px}
+.section>h2 .no{font:600 11px/1 var(--mono);color:var(--accent);border:1px solid rgba(34,211,238,.35);padding:5px 8px;border-radius:6px}
+.section>p.lead{color:var(--muted);font-size:13.5px;margin-top:6px;max-width:860px}
+
+/* ── Varyant ızgarası ── */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:18px;margin-top:22px}
+.tile{background:var(--panel);border:1px solid var(--border);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.tile-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border)}
+.tile-head h4{font-size:13px;font-weight:700}
+.tile-head .tag{font:500 10px/1 var(--mono);color:var(--muted);letter-spacing:.04em}
+.stage{flex:1;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:12px;padding:26px 22px;min-height:150px}
+.stage.center{align-items:center}
+.stage.light{background:#F4F7FA;color:#13243A}
+.tile-foot{padding:10px 16px;border-top:1px solid var(--border);color:var(--muted);font-size:11.5px;line-height:1.55}
+.tile-foot code{font-family:var(--mono);font-size:10.5px;color:var(--sub);background:var(--panel-alt);padding:1px 5px;border-radius:4px}
+
+/* ── Yön kartları (intro) ── */
+.dirs{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px;margin-top:24px}
+.dir{border:1px solid var(--border);border-radius:14px;padding:18px;background:var(--panel)}
+.dir h3{font-size:15px;display:flex;align-items:center;gap:8px}
+.dir h3 .chip{font:700 10px/1 var(--mono);padding:4px 7px;border-radius:5px}
+.dir p{color:var(--muted);font-size:12.5px;margin-top:8px;line-height:1.6}
+.dir .keys{margin-top:10px;font:500 10.5px/1.8 var(--mono);color:var(--sub)}
+
+.callout{margin-top:22px;border:1px dashed rgba(251,113,133,.4);background:rgba(251,113,133,.05);border-radius:12px;padding:16px 18px;font-size:13px;color:var(--sub);line-height:1.7}
+.callout b{color:var(--crit)}
+
+/* ════════════════════════════════════════════════════════════
+   YÖN A — ENDÜSTRİYEL KESKİN (Linear/araç-paneli netliği)
+   ════════════════════════════════════════════════════════════ */
+.A .btn{font:600 13px/1 Inter;padding:9px 16px;border-radius:6px;border:1px solid transparent;cursor:pointer;display:inline-flex;align-items:center;gap:7px;transition:border-color .12s,background .12s}
+.A .btn.primary{background:var(--accent);color:#04222B}
+.A .btn.primary:hover{background:#41dcf4}
+.A .btn.ghost{background:transparent;color:var(--sub);border-color:var(--border)}
+.A .btn.ghost:hover{border-color:var(--accent);color:var(--text)}
+.A .btn.danger{background:transparent;color:var(--crit);border-color:rgba(251,113,133,.4)}
+.A .btn .k{font:600 10px/1 var(--mono);background:rgba(0,0,0,.18);padding:3px 5px;border-radius:4px;margin-left:2px}
+.A .kpi{width:100%;border:1px solid var(--border);border-radius:8px;background:var(--bg-1);padding:14px 16px}
+.A .kpi .lab{display:flex;justify-content:space-between;font:600 10px/1 var(--mono);letter-spacing:.1em;color:var(--muted)}
+.A .kpi .val{font:700 30px/1.1 Inter;margin-top:8px;font-variant-numeric:tabular-nums}
+.A .kpi .sub{font:500 11px/1 var(--mono);color:var(--ok);margin-top:6px}
+.A .field{width:100%}
+.A label{font:600 10px/1 var(--mono);letter-spacing:.08em;color:var(--muted);display:block;margin-bottom:6px}
+.A input,.A .select{width:100%;background:var(--bg-1);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:9px 12px;font-size:13px}
+.A input:focus{outline:none;border-color:var(--accent)}
+.A .select{display:flex;justify-content:space-between;align-items:center;color:var(--sub)}
+.A .badge{font:600 10px/1 var(--mono);letter-spacing:.06em;padding:4px 8px;border-radius:5px;border:1px solid}
+.A .badge.open{color:var(--accent);border-color:rgba(34,211,238,.45);background:rgba(34,211,238,.08)}
+.A .badge.pend{color:var(--warn);border-color:rgba(250,204,21,.4);background:rgba(250,204,21,.07)}
+.A .badge.over{color:var(--crit);border-color:rgba(251,113,133,.45);background:rgba(251,113,133,.08)}
+.A .modal{width:100%;background:var(--bg-1);border:1px solid var(--border);border-radius:8px}
+.A .modal .mh{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-bottom:1px solid var(--border);font-weight:700;font-size:13px}
+.A .modal .mh span{font:500 10px/1 var(--mono);color:var(--muted)}
+.A .modal .mb{padding:14px;color:var(--muted);font-size:12px}
+.A .modal .mf{display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--border)}
+.A .empty{width:100%;border:1px dashed var(--border);border-radius:8px;padding:22px;text-align:center}
+.A .empty .ic{font:700 16px/1 var(--mono);color:var(--accent)}
+.A .empty h5{font-size:13px;margin-top:8px}
+.A .empty p{font-size:11.5px;color:var(--muted);margin-top:4px}
+.A .nav-item{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border-radius:6px;font-size:13px;color:var(--sub);border-left:2px solid transparent}
+.A .nav-item.active{background:rgba(34,211,238,.08);color:var(--text);border-left-color:var(--accent);border-radius:0 6px 6px 0}
+.A .nav-item .ico{width:16px;text-align:center;color:var(--muted)}
+.A .nav-item.active .ico{color:var(--accent)}
+
+/* ════════════════════════════════════════════════════════════
+   YÖN B — SERT KENAR / NEO-BRUTALIST (kalın kontur + ofset gölge)
+   ════════════════════════════════════════════════════════════ */
+.B{--ink:#0E1A2B}
+.B .btn{font:800 12px/1 Inter;text-transform:uppercase;letter-spacing:.07em;padding:11px 18px;border:2px solid var(--ink);border-radius:2px;cursor:pointer;background:#fff;color:var(--ink);box-shadow:4px 4px 0 var(--ink);transition:transform .1s,box-shadow .1s}
+.B .btn:hover{transform:translate(-2px,-2px);box-shadow:6px 6px 0 var(--ink)}
+.B .btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
+.B .btn.primary{background:var(--accent);}
+.B .btn.danger{background:#FFD7DD}
+.B .kpi{width:100%;border:2px solid var(--ink);border-radius:2px;background:#fff;color:var(--ink);box-shadow:6px 6px 0 rgba(34,211,238,.9);padding:14px 16px}
+.B .kpi .lab{font:800 10px/1 Inter;text-transform:uppercase;letter-spacing:.1em}
+.B .kpi .val{font:900 34px/1.05 Inter;margin-top:6px}
+.B .kpi .sub{display:inline-block;font:800 10px/1 Inter;margin-top:8px;background:var(--ink);color:#fff;padding:4px 7px}
+.B .field{width:100%}
+.B label{font:800 10px/1 Inter;text-transform:uppercase;letter-spacing:.08em;color:var(--ink);display:block;margin-bottom:6px}
+.B input,.B .select{width:100%;background:#fff;border:2px solid var(--ink);border-radius:2px;color:var(--ink);padding:10px 12px;font:600 13px Inter}
+.B input:focus{outline:none;box-shadow:3px 3px 0 var(--accent)}
+.B .select{display:flex;justify-content:space-between}
+.B .badge{font:800 10px/1 Inter;text-transform:uppercase;letter-spacing:.05em;padding:5px 8px;border:2px solid var(--ink);border-radius:2px;background:#fff;color:var(--ink)}
+.B .badge.open{background:#CFFAFE}
+.B .badge.pend{background:#FEF3C7}
+.B .badge.over{background:#FFD7DD}
+.B .modal{width:100%;background:#fff;color:var(--ink);border:2px solid var(--ink);border-radius:2px;box-shadow:8px 8px 0 rgba(14,26,43,.85)}
+.B .modal .mh{display:flex;justify-content:space-between;padding:12px 14px;border-bottom:2px solid var(--ink);font:800 13px Inter;text-transform:uppercase}
+.B .modal .mb{padding:14px;font-size:12px;color:#41526B}
+.B .modal .mf{display:flex;justify-content:flex-end;gap:10px;padding:12px 14px;border-top:2px solid var(--ink)}
+.B .empty{width:100%;border:2px solid var(--ink);background:#fff;color:var(--ink);border-radius:2px;padding:20px;text-align:center;box-shadow:5px 5px 0 rgba(34,211,238,.8)}
+.B .empty .ic{font:900 18px/1 Inter}
+.B .empty h5{font:800 13px Inter;text-transform:uppercase;margin-top:6px}
+.B .empty p{font-size:11.5px;color:#41526B;margin-top:4px}
+.B .nav-item{display:flex;align-items:center;gap:10px;width:100%;padding:9px 12px;border:2px solid transparent;font:700 12px Inter;text-transform:uppercase;letter-spacing:.04em;color:#41526B;background:#fff;border-radius:2px;margin-bottom:2px}
+.B .nav-item.active{border-color:var(--ink);color:var(--ink);box-shadow:3px 3px 0 var(--accent)}
+
+/* ════════════════════════════════════════════════════════════
+   YÖN C — YUMUŞAK DERİNLİK (dokunsal katman, parlamasız)
+   ════════════════════════════════════════════════════════════ */
+.C .btn{font:600 13.5px/1 Inter;padding:11px 20px;border-radius:12px;border:none;cursor:pointer;transition:transform .15s,box-shadow .15s}
+.C .btn.primary{background:linear-gradient(180deg,#2CD9F2,#17B5D8);color:#04222B;box-shadow:0 1px 2px rgba(0,0,0,.35),0 10px 22px -10px rgba(34,211,238,.45),inset 0 1px 0 rgba(255,255,255,.35)}
+.C .btn.primary:hover{transform:translateY(-1px)}
+.C .btn.primary:active{transform:translateY(1px);box-shadow:inset 0 2px 6px rgba(0,0,0,.3)}
+.C .btn.ghost{background:var(--panel-alt);color:var(--sub);box-shadow:0 1px 2px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.04)}
+.C .btn.danger{background:linear-gradient(180deg,#FB8FA4,#F06A85);color:#3B0A18;box-shadow:0 8px 18px -10px rgba(251,113,133,.5)}
+.C .kpi{width:100%;background:linear-gradient(180deg,#15203A,#101A30);border-radius:16px;padding:16px 18px;box-shadow:0 1px 0 rgba(255,255,255,.05) inset,0 14px 30px -18px rgba(0,0,0,.8)}
+.C .kpi .lab{font-size:11px;color:var(--muted);letter-spacing:.04em}
+.C .kpi .val{font:700 32px/1.1 Inter;margin-top:8px}
+.C .kpi .sub{font-size:11px;color:var(--ok);margin-top:6px;display:flex;align-items:center;gap:5px}
+.C .field{width:100%}
+.C label{font-size:11.5px;color:var(--sub);display:block;margin-bottom:7px;font-weight:600}
+.C input,.C .select{width:100%;background:#0D1626;border:1px solid transparent;border-radius:12px;color:var(--text);padding:11px 14px;font-size:13.5px;box-shadow:inset 0 2px 6px rgba(0,0,0,.45)}
+.C input:focus{outline:none;border-color:rgba(34,211,238,.5);box-shadow:inset 0 2px 6px rgba(0,0,0,.45),0 0 0 3px rgba(34,211,238,.12)}
+.C .select{display:flex;justify-content:space-between;color:var(--sub)}
+.C .badge{font:600 11px/1 Inter;padding:5px 11px;border-radius:999px}
+.C .badge.open{color:#67E8F9;background:rgba(34,211,238,.13);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
+.C .badge.pend{color:#FDE68A;background:rgba(250,204,21,.12)}
+.C .badge.over{color:#FDA4AF;background:rgba(251,113,133,.14)}
+.C .modal{width:100%;background:linear-gradient(180deg,#16213A,#111B2E);border-radius:16px;box-shadow:0 24px 50px -20px rgba(0,0,0,.9),0 1px 0 rgba(255,255,255,.05) inset}
+.C .modal .mh{padding:14px 16px;font-weight:700;font-size:14px;display:flex;justify-content:space-between}
+.C .modal .mb{padding:0 16px 14px;color:var(--muted);font-size:12px}
+.C .modal .mf{display:flex;justify-content:flex-end;gap:10px;padding:12px 16px;background:rgba(0,0,0,.18);border-radius:0 0 16px 16px}
+.C .empty{width:100%;border-radius:16px;background:radial-gradient(220px 120px at 50% 0%,rgba(34,211,238,.1),transparent),#101A30;padding:24px;text-align:center;box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
+.C .empty .ic{width:42px;height:42px;border-radius:50%;background:rgba(34,211,238,.14);color:#67E8F9;display:inline-flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 6px 14px -6px rgba(34,211,238,.4)}
+.C .empty h5{font-size:13.5px;margin-top:10px}
+.C .empty p{font-size:11.5px;color:var(--muted);margin-top:4px}
+.C .nav-item{display:flex;align-items:center;gap:11px;width:100%;padding:10px 13px;border-radius:12px;font-size:13.5px;color:var(--sub)}
+.C .nav-item.active{background:linear-gradient(180deg,#1B2A47,#16223C);color:#fff;box-shadow:0 6px 14px -8px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.06)}
+.C .nav-item.active .ico{color:var(--accent)}
+
+/* ════════════════════════════════════════════════════════════
+   YÖN D — KONTUR / HUD (köşe braketleri, radar estetiği)
+   ════════════════════════════════════════════════════════════ */
+.D .btn{position:relative;font:600 12px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;padding:11px 20px;background:transparent;color:var(--accent);border:1px solid rgba(34,211,238,.55);border-radius:0;cursor:pointer;transition:background .15s}
+.D .btn::before,.D .btn::after{content:"";position:absolute;width:7px;height:7px;border-color:var(--accent);border-style:solid}
+.D .btn::before{top:-1px;left:-1px;border-width:2px 0 0 2px}
+.D .btn::after{bottom:-1px;right:-1px;border-width:0 2px 2px 0}
+.D .btn:hover{background:rgba(34,211,238,.1)}
+.D .btn.primary{background:rgba(34,211,238,.14)}
+.D .btn.danger{color:var(--crit);border-color:rgba(251,113,133,.55)}
+.D .btn.danger::before,.D .btn.danger::after{border-color:var(--crit)}
+.D .kpi{position:relative;width:100%;border:1px solid rgba(34,211,238,.3);padding:14px 16px;background:rgba(34,211,238,.03)}
+.D .kpi::before{content:"";position:absolute;top:-1px;left:-1px;width:10px;height:10px;border-top:2px solid var(--accent);border-left:2px solid var(--accent)}
+.D .kpi::after{content:"";position:absolute;bottom:-1px;right:-1px;width:10px;height:10px;border-bottom:2px solid var(--accent);border-right:2px solid var(--accent)}
+.D .kpi .lab{font:600 10px/1 var(--mono);letter-spacing:.18em;color:var(--accent);opacity:.8}
+.D .kpi .val{font:700 32px/1.1 var(--mono);margin-top:8px}
+.D .kpi .sub{font:500 10px/1 var(--mono);color:var(--muted);margin-top:7px;letter-spacing:.08em}
+.D .field{width:100%}
+.D label{font:600 10px/1 var(--mono);letter-spacing:.15em;color:var(--accent);opacity:.85;display:block;margin-bottom:7px}
+.D input,.D .select{width:100%;background:transparent;border:1px solid rgba(34,211,238,.3);border-radius:0;color:var(--text);padding:10px 12px;font:500 13px var(--mono)}
+.D input:focus{outline:none;border-color:var(--accent);background:rgba(34,211,238,.05)}
+.D .select{display:flex;justify-content:space-between;color:var(--sub)}
+.D .badge{font:600 10px/1 var(--mono);letter-spacing:.1em;padding:5px 9px;border:1px solid;background:transparent}
+.D .badge.open{color:var(--accent);border-color:rgba(34,211,238,.5)}
+.D .badge.pend{color:var(--warn);border-color:rgba(250,204,21,.5)}
+.D .badge.over{color:var(--crit);border-color:rgba(251,113,133,.5);background:rgba(251,113,133,.08)}
+.D .modal{position:relative;width:100%;background:rgba(11,18,32,.97);border:1px solid rgba(34,211,238,.35)}
+.D .modal::before{content:"";position:absolute;top:-1px;left:-1px;width:14px;height:14px;border-top:2px solid var(--accent);border-left:2px solid var(--accent)}
+.D .modal::after{content:"";position:absolute;top:-1px;right:-1px;width:14px;height:14px;border-top:2px solid var(--accent);border-right:2px solid var(--accent)}
+.D .modal .mh{display:flex;justify-content:space-between;padding:12px 14px;border-bottom:1px solid rgba(34,211,238,.25);font:700 12px var(--mono);letter-spacing:.12em;text-transform:uppercase}
+.D .modal .mh span{color:var(--accent)}
+.D .modal .mb{padding:14px;color:var(--muted);font:400 12px Inter}
+.D .modal .mf{display:flex;justify-content:flex-end;gap:10px;padding:12px 14px;border-top:1px solid rgba(34,211,238,.25)}
+.D .empty{width:100%;border:1px dashed rgba(34,211,238,.4);padding:22px;text-align:center;background:repeating-linear-gradient(45deg,transparent 0 10px,rgba(34,211,238,.025) 10px 20px)}
+.D .empty .ic{font:700 15px var(--mono);color:var(--accent);letter-spacing:.2em}
+.D .empty h5{font:600 12px var(--mono);letter-spacing:.1em;text-transform:uppercase;margin-top:9px}
+.D .empty p{font-size:11.5px;color:var(--muted);margin-top:5px}
+.D .nav-item{display:flex;align-items:center;gap:10px;width:100%;padding:9px 12px;font:600 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);border:1px solid transparent}
+.D .nav-item.active{color:var(--accent);border-color:rgba(34,211,238,.4);background:rgba(34,211,238,.06)}
+
+/* ════════════════════════════════════════════════════════════
+   YÖN E — YOĞUN VERİ / TERMİNAL (operatör konsolu)
+   ════════════════════════════════════════════════════════════ */
+.E{font-family:var(--mono)}
+.E .btn{font:600 12px/1 var(--mono);padding:8px 12px;background:var(--panel-alt);border:1px solid var(--border);border-radius:4px;color:var(--sub);cursor:pointer}
+.E .btn:hover{color:var(--text);border-color:#3A4D68}
+.E .btn.primary{background:#0B2730;border-color:rgba(34,211,238,.5);color:var(--accent)}
+.E .btn.primary::before{content:"▸ ";opacity:.8}
+.E .btn.danger{color:var(--crit);border-color:rgba(251,113,133,.4)}
+.E .btn .k{opacity:.55;margin-left:6px;font-size:10px}
+.E .kpi{width:100%;border-left:3px solid var(--accent);background:var(--bg-1);padding:10px 14px;border-radius:0 6px 6px 0}
+.E .kpi .lab{font-size:10px;letter-spacing:.08em;color:var(--muted)}
+.E .kpi .val{font:700 26px/1.15 var(--mono);margin-top:4px;font-variant-numeric:tabular-nums}
+.E .kpi .sub{font-size:10px;color:var(--ok);margin-top:3px}
+.E .field{width:100%}
+.E label{font-size:10px;letter-spacing:.08em;color:var(--muted);display:block;margin-bottom:5px}
+.E label::before{content:"// "}
+.E input,.E .select{width:100%;background:#0A1422;border:1px solid var(--border);border-bottom:2px solid #3A4D68;border-radius:4px;color:var(--text);padding:8px 11px;font:500 12.5px var(--mono)}
+.E input:focus{outline:none;border-bottom-color:var(--accent)}
+.E .select{display:flex;justify-content:space-between;color:var(--sub)}
+.E .badge{font:700 10.5px/1 var(--mono);padding:3px 7px;border-radius:3px}
+.E .badge.open{color:#04222B;background:var(--accent)}
+.E .badge.pend{color:#231B02;background:var(--warn)}
+.E .badge.over{color:#2B040D;background:var(--crit)}
+.E .modal{width:100%;background:#0A1422;border:1px solid var(--border);border-radius:6px}
+.E .modal .mh{display:flex;justify-content:space-between;padding:10px 13px;border-bottom:1px solid var(--border);font:700 12px var(--mono)}
+.E .modal .mh::before{content:"$ "; color:var(--accent)}
+.E .modal .mb{padding:13px;color:var(--muted);font-size:11.5px;line-height:1.7}
+.E .modal .mf{display:flex;justify-content:flex-end;gap:8px;padding:10px 13px;border-top:1px dashed var(--border)}
+.E .empty{width:100%;background:#0A1422;border:1px solid var(--border);border-radius:6px;padding:18px;text-align:left}
+.E .empty .ic{color:var(--muted);font-size:11px}
+.E .empty h5{font:600 12px var(--mono);color:var(--sub);margin-top:6px}
+.E .empty h5::before{content:"> ";color:var(--accent)}
+.E .empty p{font-size:11px;color:var(--muted);margin-top:4px}
+.E .nav-item{display:flex;align-items:center;gap:9px;width:100%;padding:7px 10px;font:600 12px var(--mono);color:var(--muted);border-radius:4px}
+.E .nav-item.active{color:var(--accent);background:#0B2730}
+.E .nav-item.active::after{content:"●";margin-left:auto;font-size:8px}
+
+/* ════════════════════════════════════════════════════════════
+   YÖN F — RAFİNE PARILTI (mevcut dilin disiplinli hali)
+   ════════════════════════════════════════════════════════════ */
+.F .btn{font:600 13.5px/1 Inter;padding:10px 18px;border-radius:10px;border:1px solid transparent;cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:all .15s}
+.F .btn.primary{background:var(--accent);color:#04222B;box-shadow:0 0 18px rgba(34,211,238,.28)}
+.F .btn.primary:hover{box-shadow:0 0 26px rgba(34,211,238,.4)}
+.F .btn.ghost{background:transparent;color:var(--sub);border-color:var(--border)}
+.F .btn.ghost:hover{color:var(--accent);border-color:rgba(34,211,238,.4)}
+.F .btn.danger{background:rgba(251,113,133,.12);color:var(--crit);border-color:rgba(251,113,133,.25)}
+.F .kpi{width:100%;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:15px 17px;position:relative;overflow:hidden}
+.F .kpi::after{content:"";position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,var(--accent),transparent 70%)}
+.F .kpi .lab{font-size:11px;color:var(--muted);letter-spacing:.05em;text-transform:uppercase}
+.F .kpi .val{font:700 30px/1.1 Inter;margin-top:8px;font-variant-numeric:tabular-nums}
+.F .kpi .sub{font-size:11px;color:var(--ok);margin-top:6px}
+.F .field{width:100%}
+.F label{font-size:12px;color:var(--sub);font-weight:600;display:block;margin-bottom:6px}
+.F input,.F .select{width:100%;background:var(--panel-alt);border:1px solid var(--border);border-radius:10px;color:var(--text);padding:10px 13px;font-size:13.5px}
+.F input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(34,211,238,.12)}
+.F .select{display:flex;justify-content:space-between;color:var(--sub)}
+.F .badge{font:600 11px/1 Inter;padding:4px 10px;border-radius:7px;display:inline-flex;align-items:center;gap:6px}
+.F .badge i{width:6px;height:6px;border-radius:50%;display:inline-block}
+.F .badge.open{color:#67E8F9;background:rgba(34,211,238,.1)} .F .badge.open i{background:var(--accent)}
+.F .badge.pend{color:#FDE68A;background:rgba(250,204,21,.1)} .F .badge.pend i{background:var(--warn)}
+.F .badge.over{color:#FDA4AF;background:rgba(251,113,133,.12)} .F .badge.over i{background:var(--crit)}
+.F .modal{width:100%;background:var(--panel);border:1px solid var(--border);border-radius:14px;box-shadow:0 20px 50px -16px rgba(0,0,0,.8)}
+.F .modal .mh{display:flex;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--border);font-weight:700;font-size:14px}
+.F .modal .mb{padding:14px 16px;color:var(--muted);font-size:12px}
+.F .modal .mf{display:flex;justify-content:flex-end;gap:10px;padding:12px 16px;border-top:1px solid var(--border)}
+.F .empty{width:100%;border:1px solid var(--border);border-radius:14px;padding:24px;text-align:center;background:var(--panel)}
+.F .empty .ic{width:40px;height:40px;border-radius:12px;background:rgba(34,211,238,.1);color:var(--accent);display:inline-flex;align-items:center;justify-content:center;font-size:17px}
+.F .empty h5{font-size:13.5px;margin-top:10px}
+.F .empty p{font-size:11.5px;color:var(--muted);margin-top:4px}
+.F .nav-item{display:flex;align-items:center;gap:10px;width:100%;padding:9px 12px;border-radius:10px;font-size:13.5px;color:var(--sub)}
+.F .nav-item.active{background:rgba(34,211,238,.1);color:var(--accent)}
+.F .nav-item.active .ico{color:var(--accent)}
+
+footer{margin-top:70px;border-top:1px solid var(--border);padding:26px 0;color:var(--muted);font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <div class="topbar">
+    <div class="logo"><b>NERYTH</b> · Tasarım Alternatifleri</div>
+    <nav>
+      <a href="#yonler">Yönler</a><a href="#butonlar">Butonlar</a><a href="#kpi">KPI Kartları</a>
+      <a href="#form">Form</a><a href="#rozet">Rozetler</a><a href="#modal">Modal</a>
+      <a href="#empty">Empty State</a><a href="#nav">Sidebar Nav</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <section class="section" id="yonler">
+    <h2><span class="no">00</span> Altı Tasarım Dili</h2>
+    <p class="lead">Her bileşen ailesi için aynı 6 dil uygulandı — böylece bir dili seçtiğinde tüm ürünün nasıl görüneceğini görebilirsin. Diller karıştırılabilir de (örn. gövde A, primary buton F).</p>
+    <div class="callout"><b>Kaçındığımız "AI slope" imzaları:</b> default Tailwind mavisi/moru · jenerik <code>rounded-lg shadow-md</code> kart · mor-pembe gradyan CTA · her yüzeyde cam/blur · emoji'li jenerik empty state · ayırt edici tipografi hiyerarşisi olmayan "şablon" görünümü.</div>
+    <div class="dirs">
+      <div class="dir"><h3><span class="chip" style="background:rgba(34,211,238,.15);color:var(--accent)">A</span> Endüstriyel Keskin</h3><p>Linear/araç-paneli netliği. İnce 1px konturlar, 6px radius, mono mikro-etiketler, klavye kısayolu görünür. CMMS'in "operasyon aracı" kimliğine en doğal oturan dil.</p><div class="keys">radius:6 · border:1px · shadow:yok · mono detay</div></div>
+      <div class="dir"><h3><span class="chip" style="background:#0E1A2B;color:#fff">B</span> Sert Kenar / Neo-Brutalist</h3><p>2px kalın kontur + ofset blok gölge. Cesur, akılda kalıcı, %100 anti-slope. Light zeminde yaşar; saha tabletlerinde yüksek okunabilirlik.</p><div class="keys">radius:2 · border:2px · shadow:4px 4px 0 · UPPERCASE</div></div>
+      <div class="dir"><h3><span class="chip" style="background:rgba(34,211,238,.15);color:var(--accent)">C</span> Yumuşak Derinlik</h3><p>Dokunsal katmanlar: içe gömük inputlar, basılınca çöken butonlar. Parıltı yok, gradyan minimal. Premium ama gösterişsiz.</p><div class="keys">radius:12-16 · layered shadow · pressed state</div></div>
+      <div class="dir"><h3><span class="chip" style="background:rgba(34,211,238,.15);color:var(--accent)">D</span> Kontur / HUD</h3><p>Köşe braketleri + radar estetiği. Denizcilik köprü ekranlarını çağrıştırır; markaya en özgün kimliği veren yön. Dozunda kullanılmazsa yorucu olabilir.</p><div class="keys">radius:0 · bracket köşe · mono · transparan dolgu</div></div>
+      <div class="dir"><h3><span class="chip" style="background:rgba(34,211,238,.15);color:var(--accent)">E</span> Yoğun Veri / Terminal</h3><p>Operatör konsolu: kompakt yükseklikler, tabular rakamlar, sol-çizgili KPI'lar, <code>// etiket</code> esprisi. Teknisyenin günde 200 kez baktığı ekranlar için verimli.</p><div class="keys">radius:4 · 32px kontroller · mono ağırlıklı</div></div>
+      <div class="dir"><h3><span class="chip" style="background:rgba(34,211,238,.15);color:var(--accent)">F</span> Rafine Parıltı</h3><p>Bugünkü dilin disiplinli hali: glow YALNIZ primary aksiyonda, kartlarda tek üst-çizgi vurgusu, geri kalan her şey flat. En düşük geçiş maliyeti.</p><div class="keys">radius:10-14 · glow sadece CTA · üst aksan çizgisi</div></div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 1. BUTONLAR ═══════════ -->
+  <section class="section" id="butonlar">
+    <h2><span class="no">01</span> Butonlar <span style="font-size:12px;color:var(--muted);font-weight:500">— primary / ikincil / tehlike</span></h2>
+    <div class="grid">
+      <div class="tile A"><div class="tile-head"><h4>A · Endüstriyel Keskin</h4><span class="tag">radius 6 / 1px</span></div>
+        <div class="stage"><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary">+ Yeni İş Emri <span class="k">C W</span></button><button class="btn ghost">Dışa Aktar</button><button class="btn danger">Sil</button></div></div>
+        <div class="tile-foot">Kısayol rozeti butonun içinde — power-user sinyali. Hover yalnız kontur/zemin değişimi. <code>transition .12s</code></div></div>
+      <div class="tile B"><div class="tile-head"><h4>B · Sert Kenar</h4><span class="tag">2px + ofset gölge</span></div>
+        <div class="stage light"><div style="display:flex;gap:14px;flex-wrap:wrap"><button class="btn primary">+ Yeni İş Emri</button><button class="btn">Dışa Aktar</button><button class="btn danger">Sil</button></div></div>
+        <div class="tile-foot">Basınca gölge kapanır → fiziksel "tık" hissi. <code>active: translate(2,2)</code>. Light tema ile en güçlü.</div></div>
+      <div class="tile C"><div class="tile-head"><h4>C · Yumuşak Derinlik</h4><span class="tag">tactile</span></div>
+        <div class="stage"><div style="display:flex;gap:12px;flex-wrap:wrap"><button class="btn primary">+ Yeni İş Emri</button><button class="btn ghost">Dışa Aktar</button><button class="btn danger">Sil</button></div></div>
+        <div class="tile-foot">Dikey mikro-gradyan + iç ışık çizgisi; basılınca içe çöker (<code>inset shadow</code>). Parıltı yok.</div></div>
+      <div class="tile D"><div class="tile-head"><h4>D · Kontur / HUD</h4><span class="tag">bracket köşe</span></div>
+        <div class="stage"><div style="display:flex;gap:14px;flex-wrap:wrap"><button class="btn primary">Yeni İş Emri</button><button class="btn">Dışa Aktar</button><button class="btn danger">Sil</button></div></div>
+        <div class="tile-foot">Köşe braketleri pseudo-element — ekstra DOM yok. Yalnız 2 köşe: dört köşe "çerçeve" hissini ağırlaştırır.</div></div>
+      <div class="tile E"><div class="tile-head"><h4>E · Terminal</h4><span class="tag">kompakt 32px</span></div>
+        <div class="stage"><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary">YENİ İŞ EMRİ<span class="k">C+W</span></button><button class="btn">export --csv</button><button class="btn danger">rm</button></div></div>
+        <div class="tile-foot"><code>▸</code> öneki primary'yi metinle ayırt eder; renk dolgusu minimum. Liste/tablo sayfalarının yoğun araç çubuklarında ideal.</div></div>
+      <div class="tile F"><div class="tile-head"><h4>F · Rafine Parıltı</h4><span class="tag">glow sadece CTA</span></div>
+        <div class="stage"><div style="display:flex;gap:12px;flex-wrap:wrap"><button class="btn primary">+ Yeni İş Emri</button><button class="btn ghost">Dışa Aktar</button><button class="btn danger">Sil</button></div></div>
+        <div class="tile-foot">Bugünkü dile en yakın; fark: ikincil ve tehlike tamamen flat, glow yalnız tek CTA'da. Sayfa başına 1 parıltı kuralı.</div></div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 2. KPI KARTLARI ═══════════ -->
+  <section class="section" id="kpi">
+    <h2><span class="no">02</span> KPI / Stat Kartları</h2>
+    <div class="grid">
+      <div class="tile A"><div class="tile-head"><h4>A · Endüstriyel Keskin</h4><span class="tag">mono etiket</span></div>
+        <div class="stage"><div class="kpi"><div class="lab"><span>AKTİF İŞ EMİRLERİ</span><span>WO</span></div><div class="val">12</div><div class="sub">▲ 3 · geçen haftaya göre</div></div></div>
+        <div class="tile-foot">Sağ üstte kısa kod (WO/PM/SLA) — taranabilirlik. İkon yok: rakam kahraman.</div></div>
+      <div class="tile B"><div class="tile-head"><h4>B · Sert Kenar</h4><span class="tag">blok gölge</span></div>
+        <div class="stage light"><div class="kpi"><div class="lab">Aktif İş Emirleri</div><div class="val">12</div><span class="sub">▲ 3 BU HAFTA</span></div></div>
+        <div class="tile-foot">Gölge rengi durumla değişebilir: cyan=normal, sarı=uyarı, kırmızı=kritik. Kart kendisi alarm olur.</div></div>
+      <div class="tile C"><div class="tile-head"><h4>C · Yumuşak Derinlik</h4><span class="tag">katmanlı</span></div>
+        <div class="stage"><div class="kpi"><div class="lab">Aktif İş Emirleri</div><div class="val">12</div><div class="sub">● ▲ 3 geçen haftaya göre</div></div></div>
+        <div class="tile-foot">Üstten içe ışık + alttan derin gölge: kart "yüzer" ama parlamaz.</div></div>
+      <div class="tile D"><div class="tile-head"><h4>D · Kontur / HUD</h4><span class="tag">çapraz köşe</span></div>
+        <div class="stage"><div class="kpi"><div class="lab">AKTİF İŞ EMİRLERİ</div><div class="val">012</div><div class="sub">+03 / HFT · NOMINAL</div></div></div>
+        <div class="tile-foot">Sıfır dolgulu mono rakam (012) köprü-ekranı estetiği. "NOMINAL/UYARI/KRİTİK" durum kelimesi.</div></div>
+      <div class="tile E"><div class="tile-head"><h4>E · Terminal</h4><span class="tag">sol durum çizgisi</span></div>
+        <div class="stage"><div class="kpi"><div class="lab">active_work_orders</div><div class="val">12</div><div class="sub">+3 (7g)</div></div></div>
+        <div class="tile-foot">Sol 3px çizgi = durum rengi. Dört KPI alt alta dizildiğinde kokpit sütunu gibi okunur; dikey alan tasarrufu.</div></div>
+      <div class="tile F"><div class="tile-head"><h4>F · Rafine Parıltı</h4><span class="tag">üst aksan çizgisi</span></div>
+        <div class="stage"><div class="kpi"><div class="lab">Aktif İş Emirleri</div><div class="val">12</div><div class="sub">▲ 3 geçen haftaya göre</div></div></div>
+        <div class="tile-foot">Tek 2px gradyan üst çizgi — bugünkü "her karta gölge+ikon balonu" yerine sessiz tek vurgu.</div></div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 3. FORM ═══════════ -->
+  <section class="section" id="form">
+    <h2><span class="no">03</span> Form Elemanları <span style="font-size:12px;color:var(--muted);font-weight:500">— input + select (A8 için aday diller)</span></h2>
+    <div class="grid">
+      <div class="tile A"><div class="tile-head"><h4>A · Endüstriyel Keskin</h4></div>
+        <div class="stage"><div class="field"><label>BAŞLIK *</label><input placeholder="Ana makine yağ değişimi" /></div><div class="field"><label>ÖNCELİK</label><div class="select"><span>Orta</span><span>▾</span></div></div></div>
+        <div class="tile-foot">Mono büyük-harf etiket + sade kutu. Focus: yalnız kontur rengi — halka yok.</div></div>
+      <div class="tile B"><div class="tile-head"><h4>B · Sert Kenar</h4></div>
+        <div class="stage light"><div class="field"><label>Başlık *</label><input placeholder="Ana makine yağ değişimi" /></div><div class="field"><label>Öncelik</label><div class="select"><span>Orta</span><span>▼</span></div></div></div>
+        <div class="tile-foot">Focus'ta ofset cyan gölge — "alan seçili" hissi çok net. Hata durumunda gölge kırmızı.</div></div>
+      <div class="tile C"><div class="tile-head"><h4>C · Yumuşak Derinlik</h4></div>
+        <div class="stage"><div class="field"><label>Başlık *</label><input placeholder="Ana makine yağ değişimi" /></div><div class="field"><label>Öncelik</label><div class="select"><span>Orta</span><span>▾</span></div></div></div>
+        <div class="tile-foot">İçe gömük (inset) alanlar "doldurulacak boşluk" metaforu. Focus: yumuşak dış halka.</div></div>
+      <div class="tile D"><div class="tile-head"><h4>D · Kontur / HUD</h4></div>
+        <div class="stage"><div class="field"><label>BAŞLIK *</label><input placeholder="ANA MAKINE YAĞ DEĞİŞİMİ" /></div><div class="field"><label>ÖNCELİK</label><div class="select"><span>ORTA</span><span>▾</span></div></div></div>
+        <div class="tile-foot">Transparan zemin + ince kontur; form "cam panele kazınmış" gibi. Uzun formlarda yorabilir — kısa modallar için.</div></div>
+      <div class="tile E"><div class="tile-head"><h4>E · Terminal</h4></div>
+        <div class="stage"><div class="field"><label>baslik (zorunlu)</label><input placeholder="ana_makine_yag_degisimi" /></div><div class="field"><label>oncelik</label><div class="select"><span>orta</span><span>▾</span></div></div></div>
+        <div class="tile-foot">Alt-çizgi vurgulu kutu: doldurulunca çizgi cyan. <code>// etiket</code> oyunu teknik kullanıcıya göz kırpar.</div></div>
+      <div class="tile F"><div class="tile-head"><h4>F · Rafine Parıltı</h4></div>
+        <div class="stage"><div class="field"><label>Başlık *</label><input placeholder="Ana makine yağ değişimi" /></div><div class="field"><label>Öncelik</label><div class="select"><span>Orta</span><span>▾</span></div></div></div>
+        <div class="tile-foot">Bugünkü inputun temizlenmiş hali: focus halkası 3px yumuşak cyan, radius 10'a sabit.</div></div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 4. ROZETLER ═══════════ -->
+  <section class="section" id="rozet">
+    <h2><span class="no">04</span> Durum Rozetleri</h2>
+    <div class="grid">
+      <div class="tile A"><div class="tile-head"><h4>A · Endüstriyel Keskin</h4></div>
+        <div class="stage"><div style="display:flex;gap:10px;flex-wrap:wrap"><span class="badge open">AÇIK</span><span class="badge pend">BEKLEMEDE</span><span class="badge over">GECİKMİŞ</span></div></div>
+        <div class="tile-foot">Kontur + hafif dolgu; mono harf aralığı tabloda hizalı tarama sağlar.</div></div>
+      <div class="tile B"><div class="tile-head"><h4>B · Sert Kenar</h4></div>
+        <div class="stage light"><div style="display:flex;gap:12px;flex-wrap:wrap"><span class="badge open">Açık</span><span class="badge pend">Beklemede</span><span class="badge over">Gecikmiş</span></div></div>
+        <div class="tile-foot">Pastel dolgu + siyah kontur: baskı/etiket makinesi estetiği — depo kültürüne uyumlu.</div></div>
+      <div class="tile C"><div class="tile-head"><h4>C · Yumuşak Derinlik</h4></div>
+        <div class="stage"><div style="display:flex;gap:12px;flex-wrap:wrap"><span class="badge open">Açık</span><span class="badge pend">Beklemede</span><span class="badge over">Gecikmiş</span></div></div>
+        <div class="tile-foot">Tam yuvarlak hap + iç ışık. Yumuşak ama düşük kontrastlı olmamasına dikkat (AA test edildi).</div></div>
+      <div class="tile D"><div class="tile-head"><h4>D · Kontur / HUD</h4></div>
+        <div class="stage"><div style="display:flex;gap:12px;flex-wrap:wrap"><span class="badge open">AÇIK</span><span class="badge pend">BEKLEMEDE</span><span class="badge over">GECİKMİŞ</span></div></div>
+        <div class="tile-foot">Salt kontur; yalnız kritik durum dolgu alır — göz önce ona gider (alarm hiyerarşisi).</div></div>
+      <div class="tile E"><div class="tile-head"><h4>E · Terminal</h4></div>
+        <div class="stage"><div style="display:flex;gap:10px;flex-wrap:wrap"><span class="badge open">ACIK</span><span class="badge pend">BEKLM</span><span class="badge over">GECIK</span></div></div>
+        <div class="tile-foot">Ters kontrast (dolu zemin + koyu metin) + 5 harf kısaltma: dar tablo kolonlarında taşmaz.</div></div>
+      <div class="tile F"><div class="tile-head"><h4>F · Rafine Parıltı</h4></div>
+        <div class="stage"><div style="display:flex;gap:12px;flex-wrap:wrap"><span class="badge open"><i></i>Açık</span><span class="badge pend"><i></i>Beklemede</span><span class="badge over"><i></i>Gecikmiş</span></div></div>
+        <div class="tile-foot">Nokta + metin, 7px radius. Bugünkü rozetin sadeleşmişi; pulse animasyonu yalnız KRİTİK'te.</div></div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 5. MODAL ═══════════ -->
+  <section class="section" id="modal">
+    <h2><span class="no">05</span> Modal / Dialog</h2>
+    <div class="grid">
+      <div class="tile A"><div class="tile-head"><h4>A · Endüstriyel Keskin</h4></div>
+        <div class="stage"><div class="modal"><div class="mh">Yeni İş Emri <span>ESC kapat</span></div><div class="mb">Form alanları burada… Bölüm başlıkları mono mikro-etiketlerle.</div><div class="mf"><button class="btn ghost">Vazgeç</button><button class="btn primary">Oluştur</button></div></div></div>
+        <div class="tile-foot">Başlıkta kısayol ipucu; footer ayraçlı. Genişlik 640px, bölümler 1px çizgiyle.</div></div>
+      <div class="tile B"><div class="tile-head"><h4>B · Sert Kenar</h4></div>
+        <div class="stage light"><div class="modal"><div class="mh">Yeni İş Emri <span>✕</span></div><div class="mb">Form alanları burada… Her bölüm 2px çizgiyle ayrılır.</div><div class="mf"><button class="btn">Vazgeç</button><button class="btn primary">Oluştur</button></div></div></div>
+        <div class="tile-foot">Dev ofset gölge modalı sayfadan koparır — backdrop blur'a gerek kalmaz.</div></div>
+      <div class="tile C"><div class="tile-head"><h4>C · Yumuşak Derinlik</h4></div>
+        <div class="stage"><div class="modal"><div class="mh">Yeni İş Emri <span style="color:var(--muted)">✕</span></div><div class="mb">Form alanları burada… İçe gömük inputlarla doğal uyum.</div><div class="mf"><button class="btn ghost">Vazgeç</button><button class="btn primary">Oluştur</button></div></div></div>
+        <div class="tile-foot">Footer koyulaştırılmış şerit — aksiyon bölgesi ayrışır. Üst köşe ışığı derinlik verir.</div></div>
+      <div class="tile D"><div class="tile-head"><h4>D · Kontur / HUD</h4></div>
+        <div class="stage"><div class="modal"><div class="mh">YENİ İŞ EMRİ <span>[ESC]</span></div><div class="mb">Form alanları burada… Bölüm başlıkları braket etiketli: <span style="font-family:var(--mono);color:var(--accent)">[ ZAMANLAMA ]</span></div><div class="mf"><button class="btn">VAZGEÇ</button><button class="btn primary">OLUŞTUR</button></div></div></div>
+        <div class="tile-foot">Üst iki köşe braketli; "görev penceresi" hissi. Uzun formda yorucu — onay diyaloglarında parlar.</div></div>
+      <div class="tile E"><div class="tile-head"><h4>E · Terminal</h4></div>
+        <div class="stage"><div class="modal"><div class="mh">new work-order</div><div class="mb">--title "..." --priority orta --facility deneme2<br>Alanlar satır satır, kompakt 32px yükseklikte.</div><div class="mf"><button class="btn">iptal</button><button class="btn primary">çalıştır</button></div></div></div>
+        <div class="tile-foot">Başlık <code>$</code> önekli; kesikli footer çizgisi. Hızlı-oluştur (quick create) senaryosuna çok uygun.</div></div>
+      <div class="tile F"><div class="tile-head"><h4>F · Rafine Parıltı</h4></div>
+        <div class="stage"><div class="modal"><div class="mh">Yeni İş Emri <span style="color:var(--muted)">✕</span></div><div class="mb">Form alanları burada… 4 bölüm: Temel · Konum · Zamanlama · Atama.</div><div class="mf"><button class="btn ghost">Vazgeç</button><button class="btn primary">Oluştur</button></div></div></div>
+        <div class="tile-foot">Bugünkü modalın disiplinlisi: tek derin gölge, parıltı yalnız Oluştur'da, radius 14.</div></div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 6. EMPTY STATE ═══════════ -->
+  <section class="section" id="empty">
+    <h2><span class="no">06</span> Empty State <span style="font-size:12px;color:var(--muted);font-weight:500">— A13 için aday diller</span></h2>
+    <div class="grid">
+      <div class="tile A"><div class="tile-head"><h4>A · Endüstriyel Keskin</h4></div>
+        <div class="stage center"><div class="empty"><div class="ic">[ 0 ]</div><h5>Henüz iş emri yok</h5><p>İlk kaydı oluşturduğunda burada listelenecek.</p><div style="margin-top:12px"><button class="btn primary">+ İlk İş Emrini Oluştur</button></div></div></div>
+        <div class="tile-foot">Kesikli kontur "boş yuva" metaforu; ikon yerine mono <code>[ 0 ]</code> — illüstrasyon bağımlılığı yok.</div></div>
+      <div class="tile B"><div class="tile-head"><h4>B · Sert Kenar</h4></div>
+        <div class="stage light center"><div class="empty"><div class="ic">∅</div><h5>Kayıt Yok</h5><p>İlk iş emrini oluşturarak başla.</p><div style="margin-top:12px"><button class="btn primary">+ Oluştur</button></div></div></div>
+        <div class="tile-foot">Boş durum bile poster gibi — ürün kişiliği en boş ekranda dahi konuşur.</div></div>
+      <div class="tile C"><div class="tile-head"><h4>C · Yumuşak Derinlik</h4></div>
+        <div class="stage center"><div class="empty"><span class="ic">＋</span><h5>Henüz iş emri yok</h5><p>İlk kaydı oluşturduğunda burada listelenecek.</p><div style="margin-top:12px"><button class="btn primary">İlk İş Emrini Oluştur</button></div></div></div>
+        <div class="tile-foot">Üstten yumuşak ışık huzmesi dikkati CTA'ya akıtır; ikon balonu gölgeli.</div></div>
+      <div class="tile D"><div class="tile-head"><h4>D · Kontur / HUD</h4></div>
+        <div class="stage center"><div class="empty"><div class="ic">— BOŞ —</div><h5>Veri Akışı Yok</h5><p>İlk iş emri oluşturulduğunda izleme başlar.</p><div style="margin-top:12px"><button class="btn primary">Kayıt Başlat</button></div></div></div>
+        <div class="tile-foot">Çapraz tarama deseni "henüz sinyal yok" radar hissi — markaya özgün espri.</div></div>
+      <div class="tile E"><div class="tile-head"><h4>E · Terminal</h4></div>
+        <div class="stage"><div class="empty"><div class="ic">$ work-orders list</div><h5>0 kayıt bulundu</h5><p>'create' ile ilk iş emrini oluştur.</p><div style="margin-top:10px"><button class="btn primary">CREATE</button></div></div></div>
+        <div class="tile-foot">Sol hizalı "komut çıktısı" — merkezli şablon kalıbını tamamen kırar.</div></div>
+      <div class="tile F"><div class="tile-head"><h4>F · Rafine Parıltı</h4></div>
+        <div class="stage center"><div class="empty"><span class="ic">＋</span><h5>Henüz iş emri yok</h5><p>İlk kaydı oluşturduğunda burada listelenecek.</p><div style="margin-top:12px"><button class="btn primary">İlk İş Emrini Oluştur</button></div></div></div>
+        <div class="tile-foot">Bugünkü EmptyState bileşeninin dolu hali: ikon kutusu + tek cümle + tek CTA, hepsi token'lı.</div></div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 7. SIDEBAR NAV ═══════════ -->
+  <section class="section" id="nav">
+    <h2><span class="no">07</span> Sidebar Nav Öğesi <span style="font-size:12px;color:var(--muted);font-weight:500">— aktif + pasif durum</span></h2>
+    <div class="grid">
+      <div class="tile A"><div class="tile-head"><h4>A · Endüstriyel Keskin</h4></div>
+        <div class="stage"><div style="width:230px"><div class="nav-item active"><span class="ico">▣</span> İş Emirleri <span style="margin-left:auto;font:600 10px var(--mono);color:var(--muted)">12</span></div><div class="nav-item"><span class="ico">◧</span> Bakım</div><div class="nav-item"><span class="ico">▤</span> Envanter</div></div></div>
+        <div class="tile-foot">Sol 2px aktif çizgisi + satır sonunda canlı sayaç. Sidebar V2'ye (8 öğe) hazır dil.</div></div>
+      <div class="tile B"><div class="tile-head"><h4>B · Sert Kenar</h4></div>
+        <div class="stage light"><div style="width:230px"><div class="nav-item active">▣ İş Emirleri</div><div class="nav-item">◧ Bakım</div><div class="nav-item">▤ Envanter</div></div></div>
+        <div class="tile-foot">Aktif öğe kontur + mini ofset gölge alır — "basılı tuş" metaforu.</div></div>
+      <div class="tile C"><div class="tile-head"><h4>C · Yumuşak Derinlik</h4></div>
+        <div class="stage"><div style="width:230px"><div class="nav-item active"><span class="ico">▣</span> İş Emirleri</div><div class="nav-item"><span class="ico">◧</span> Bakım</div><div class="nav-item"><span class="ico">▤</span> Envanter</div></div></div>
+        <div class="tile-foot">Aktif öğe hafif kabarık yüzey; geçişler 150ms ease. Sakin, premium his.</div></div>
+      <div class="tile D"><div class="tile-head"><h4>D · Kontur / HUD</h4></div>
+        <div class="stage"><div style="width:230px"><div class="nav-item active">▣ İŞ EMİRLERİ</div><div class="nav-item">◧ BAKIM</div><div class="nav-item">▤ ENVANTER</div></div></div>
+        <div class="tile-foot">İnce kontur kutulu aktif durum; mono uppercase. Collapsed modda yalnız braketli ikon kalır.</div></div>
+      <div class="tile E"><div class="tile-head"><h4>E · Terminal</h4></div>
+        <div class="stage"><div style="width:230px"><div class="nav-item active">/work-orders</div><div class="nav-item">/maintenance</div><div class="nav-item">/inventory</div></div></div>
+        <div class="tile-foot">Path-görünümlü etiketler + aktifte sağda nokta. Geek ama hedef kitleye (teknik ekip) samimi.</div></div>
+      <div class="tile F"><div class="tile-head"><h4>F · Rafine Parıltı</h4></div>
+        <div class="stage"><div style="width:230px"><div class="nav-item active"><span class="ico">▣</span> İş Emirleri</div><div class="nav-item"><span class="ico">◧</span> Bakım</div><div class="nav-item"><span class="ico">▤</span> Envanter</div></div></div>
+        <div class="tile-foot">Bugünkü cyan-tonlu aktif zemin korunur; glow ve border kalkar — tek sinyal yeter.</div></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2><span class="no">→</span> Nasıl seçilir &amp; uygulanır</h2>
+    <p class="lead" style="max-width:1000px">
+      <b style="color:var(--text)">Önerim:</b> Gövde dili olarak <b style="color:var(--accent)">A (Endüstriyel Keskin)</b> — CMMS'in "ciddi operasyon aracı" kimliğine en net oturan, uygulaması en ucuz dil. Üzerine iki baharat: primary CTA'larda <b style="color:var(--accent)">F'nin tek-glow kuralı</b>, KPI/boş-durum gibi marka anlarında <b style="color:var(--accent)">D'nin braket/HUD dokunuşu</b> (dozunda). B cesur bir rebrand istersen masada; C bugünden en yumuşak geçiş; E teknisyen-yoğun liste ekranlarına bölgesel uygulanabilir.<br><br>
+      Uygulama yolu: seçilen dilin token'ları <code style="font-family:var(--mono);background:var(--panel);padding:2px 6px;border-radius:5px">index.css</code>'teki mevcut değişkenlere (radius/border/shadow/font) eşlenir → önce pilot sayfa (Work Orders) → Playwright görsel diff → kademeli yayılım. İstersen seçtiğin yönü Claude Design'da tam sayfa mockup'a da çevirebilirim.
+    </p>
+  </section>
+</div>
+
+<footer>Neryth Tasarım Alternatifleri · 10 Haziran 2026 · 6 dil × 7 bileşen = 42 canlı örnek — hepsi bu dosyadaki saf CSS</footer>
+</body>
+</html>

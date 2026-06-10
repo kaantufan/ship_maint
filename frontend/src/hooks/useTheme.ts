@@ -37,14 +37,15 @@ function applyTheme(theme: Theme) {
 }
 
 export function useTheme() {
+    // v7.5 Nordic: yeni kullanıcıya LIGHT varsayılan; kayıtlı tercih korunur.
     const [theme, setThemeState] = useState<Theme>(() => {
         const stored = localStorage.getItem(STORAGE_KEY) as Theme | null;
-        return stored || 'dark';
+        return stored || 'light';
     });
 
     const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>(() => {
         const stored = localStorage.getItem(STORAGE_KEY) as Theme | null;
-        const t = stored || 'dark';
+        const t = stored || 'light';
         return t === 'system' ? getSystemTheme() : t;
     });
 

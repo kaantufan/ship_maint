@@ -23,29 +23,34 @@
     LIGHT default + DARK toggle · Cyan Brand (#06B6D4)
     ============================================ */
 
-/* ── Light Mode — Cool Slate + Cyan (Ocean Tech) ── */
+/* ── Light Mode — P6 NORDIC AYDINLIK (v7.5 A+C hibrit) ──
+   Kaynak sözleşme: NERYTH_NORDIC_PILOT.html :root bloğu */
 :root {
-    --n-bg-0: 241 244 250;
-    /* #F1F4FA */
-    --n-bg-1: 232 237 247;
-    /* #E8EDF7 */
+    --n-bg-0: 243 246 249;
+    /* #F3F6F9 */
+    --n-bg-1: 237 241 246;
+    /* #EDF1F6 */
     --n-panel: 255 255 255;
-    --n-panel-alt: 246 248 253;
-    --n-border: 209 216 232;
-    /* #D1D8E8 */
-    --n-text-0: 25 32 50;
-    /* #192032 */
-    --n-text-1: 57 67 92;
-    /* #39435C */
-    --n-muted: 75 85 110;
-    /* #4B556E — darker muted for better light-mode contrast */
-    --n-accent: 6 182 212;
-    /* #06B6D4 — Cyan 500 (Pano S11 brand primary) */
-    --n-accent-light: 34 211 238;
-    /* #22D3EE — Cyan 400 */
-    --n-warn: 191 132 53;
-    --n-crit: 205 79 97;
-    --n-ok: 42 148 112;
+    --n-panel-alt: 235 240 245;
+    /* #EBF0F5 — C-input gömük zemini */
+    --n-border: 213 222 232;
+    /* #D5DEE8 */
+    --n-text-0: 20 36 56;
+    /* #142438 */
+    --n-text-1: 61 81 104;
+    /* #3D5168 */
+    --n-muted: 103 121 142;
+    /* #67798E — panel üstünde 5.0:1 AA */
+    --n-accent: 14 116 144;
+    /* #0E7490 — derin teal (Nordic birincil) */
+    --n-accent-strong: 10 90 112;
+    /* #0A5A70 — primary hover */
+    --n-accent-light: 8 145 178;
+    /* #0891B2 — ikincil vurgu/hover metin */
+    --n-warn: 180 83 9;
+    /* #B45309 — light'ta AA için koyu amber */
+    --n-crit: 220 38 38;
+    --n-ok: 15 157 110;
 
     --color-brand-50: 236 254 255;
     --color-brand-100: 207 250 254;
@@ -59,14 +64,21 @@
     --color-brand-900: 22 78 99;
     --color-brand-950: 8 51 68;
 
-    --n-stroke-soft: rgba(0, 0, 0, 0.10);
-    --n-glow-accent: rgba(6, 182, 212, 0.18);
+    --n-stroke-soft: rgba(20, 36, 56, 0.12);
+    --n-glow-accent: rgba(14, 116, 144, 0.15);
 
-    --n-shadow-subtle: 0 1px 3px rgba(0, 0, 0, 0.08);
-    --n-shadow-panel: 0 1px 4px rgba(0, 0, 0, 0.10), 0 1px 2px rgba(0, 0, 0, 0.06);
-    --n-shadow-panel-hover: 0 8px 24px rgba(6, 182, 212, 0.14), 0 2px 8px rgba(12, 18, 31, 0.08);
-    --n-shadow-elevated: 0 12px 40px -4px rgba(0, 0, 0, 0.14);
-    --n-shadow-dropdown: 0 12px 36px -8px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.04);
+    --n-shadow-subtle: 0 1px 3px rgba(20, 36, 56, 0.07);
+    --n-shadow-panel: none;
+    /* A dili: panel yüksekliği gölgeyle değil 1px konturla */
+    --n-shadow-panel-hover: 0 6px 18px -8px rgba(14, 116, 144, 0.18);
+    --n-shadow-elevated: 0 12px 36px -8px rgba(20, 36, 56, 0.16);
+    --n-shadow-dropdown: 0 10px 28px -10px rgba(20, 36, 56, 0.18), 0 0 0 1px rgba(20, 36, 56, 0.04);
+
+    /* ── v7.5 A+C hibrit ölçü token'ları ── */
+    --n-radius-card: 8px;
+    --n-radius-btn: 6px;
+    --n-radius-input: 11px;
+    --n-inset: inset 0 2px 5px rgba(20, 36, 56, 0.10);
 
     --sidebar-width: 256px;
     --sidebar-collapsed-width: 72px;
@@ -81,8 +93,13 @@
     -moz-osx-font-smoothing: grayscale;
 }
 
-/* ── Dark Mode — Deep Navy + Cyan/Turquoise ── */
+/* ── Dark Mode — Deep Navy + Cyan/Turquoise (P1 eşleniği) ── */
 .dark {
+    /* v7.5 A+C hibrit: dark eşlenik token'lar */
+    --n-accent-strong: 69 219 242;
+    /* dark'ta hover AÇILIR (#45DBF2) */
+    --n-inset: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+
     /* Deep Navy Backgrounds */
     --n-bg-0: 8 12 24;
     /* #080C18 - Deep navy */
@@ -326,15 +343,14 @@ select option {
         --tw-ring-offset-color: #07131F;
     }
 
-    /* ── Surface Panel (Primary) ── */
+    /* ── Surface Panel (Primary) — v7.5 A dili: 8px + 1px kontur ── */
     .card {
         background-color: rgb(var(--n-panel));
-        border: 1px solid var(--n-stroke-soft);
-        border-radius: 20px;
+        border: 1px solid rgb(var(--n-border));
+        border-radius: var(--n-radius-card);
         box-shadow: var(--n-shadow-panel);
         padding: 1.25rem;
-        /* Light mode: full white panel for crisp contrast */
-        transition: background-color 220ms ease, border-color 220ms ease;
+        transition: background-color 120ms ease, border-color 120ms ease;
     }
 
     .dark .card {
@@ -422,16 +438,16 @@ select option {
         box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.4);
     }
 
-    /* ── Buttons — Steel-blue primary ── */
+    /* ── Buttons — v7.5 A dili: keskin, parlamasız, fiziksel ── */
     .btn {
         @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 font-medium text-sm select-none disabled:opacity-50 disabled:cursor-not-allowed;
-        border-radius: 10px;
+        border-radius: var(--n-radius-btn);
         border: 1px solid transparent;
-        transition: background-color 180ms ease, border-color 180ms ease, box-shadow 220ms ease, color 180ms ease, transform 180ms ease;
+        transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 80ms ease;
     }
 
-    .btn:hover:not(:disabled) {
-        transform: translateY(-1px);
+    .btn:active:not(:disabled) {
+        transform: translateY(1px);
     }
 
     .btn-primary {
@@ -442,12 +458,12 @@ select option {
     }
 
     .btn-primary:hover:not(:disabled) {
-        box-shadow: 0 8px 24px rgb(var(--n-accent) / 0.34), 0 3px 12px rgba(0, 0, 0, 0.28);
+        background: rgb(var(--n-accent-strong, var(--n-accent)));
     }
 
-    .btn-primary:active:not(:disabled) {
-        transform: translateY(0);
-        box-shadow: none;
+    .dark .btn-primary {
+        color: #04222B;
+        /* dark'ta cyan dolgu üstüne koyu mürekkep (AA) */
     }
 
     .btn-accent {
@@ -497,16 +513,17 @@ select option {
         box-shadow: 0 0 16px rgba(var(--n-ok) / 0.3);
     }
 
-    /* ── Form Elements ── */
+    /* ── Form Elements — v7.5 C dili: içe gömük dokunsal alanlar ── */
     .input {
         width: 100%;
         padding: 0.75rem 1rem;
-        border-radius: 10px;
+        border-radius: var(--n-radius-input);
         font-size: 1rem; /* 16px prevents iOS zoom on focus */
         min-height: 44px; /* WCAG touch target */
-        transition: all 180ms ease-out;
+        transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
         background-color: rgb(var(--n-panel-alt));
-        border: 1px solid var(--n-stroke-soft);
+        border: 1px solid transparent;
+        box-shadow: var(--n-inset);
         color: rgb(var(--n-text-0));
     }
 
@@ -521,7 +538,7 @@ select option {
     .input:focus {
         outline: none;
         border-color: rgb(var(--n-accent) / 0.5);
-        box-shadow: 0 0 0 3px rgb(var(--n-accent) / 0.18);
+        box-shadow: var(--n-inset), 0 0 0 3px rgb(var(--n-accent) / 0.13);
     }
 
     .select {

@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neryth — Nordic Aydınlık Pilot · Work Orders (P6 + A/C Hibrit)</title>
+<style>
+/* ============================================================
+   NERYTH NORDIC PILOT — P6 paleti, A (Endüstriyel Keskin) gövde
+   + C (Yumuşak Derinlik) form. Tam sayfa Work Orders mockup'ı.
+   Bu dosyadaki :root bloğu, migrasyonda index.css'e taşınacak
+   token setinin birebir kendisidir.
+   ============================================================ */
+:root{
+  /* ── P6 · NORDIC AYDINLIK (light varsayılan) ── */
+  --n-bg-0:#F3F6F9;        /* sayfa zemini */
+  --n-bg-1:#EDF1F6;        /* ikincil zemin / hover satır */
+  --n-panel:#FFFFFF;       /* kart-panel */
+  --n-input:#EBF0F5;       /* C-input gömük zemin */
+  --n-border:#D5DEE8;      /* 1px konturlar */
+  --n-border-strong:#B9C7D6;
+  --n-text:#142438;        /* ana metin */
+  --n-sub:#3D5168;         /* ikincil metin */
+  --n-muted:#67798E;       /* sönük metin (AA: 5.0:1 panel üstünde) */
+  --n-accent:#0E7490;      /* derin teal */
+  --n-accent-strong:#0A5A70;
+  --n-accent-ink:#F0FDFF;  /* accent dolgu üstü metin */
+  --n-accent-soft:rgba(14,116,144,.09);
+  --n-ok:#0F9D6E; --n-ok-soft:rgba(15,157,110,.10);
+  --n-warn:#B45309; --n-warn-soft:rgba(180,83,9,.10);
+  --n-crit:#DC2626; --n-crit-soft:rgba(220,38,38,.09);
+  --n-radius-card:8px; --n-radius-btn:6px; --n-radius-input:11px;
+  --n-shadow-drop:0 10px 28px -10px rgba(20,36,56,.18),0 0 0 1px rgba(20,36,56,.04);
+  --n-inset:inset 0 2px 5px rgba(20,36,56,.10);
+  --mono:"JetBrains Mono","Cascadia Code",Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,"Segoe UI",system-ui,sans-serif;background:var(--n-bg-0);color:var(--n-text);font-size:14px}
+
+/* ════════ APP İSKELETİ ════════ */
+.app{display:grid;grid-template-columns:228px 1fr;min-height:100vh}
+
+/* ── Sidebar (A dili) ── */
+aside{background:var(--n-panel);border-right:1px solid var(--n-border);padding:18px 12px;display:flex;flex-direction:column;gap:2px}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 10px 16px}
+.brand .mark{width:30px;height:30px;border-radius:7px;background:var(--n-accent);color:var(--n-accent-ink);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px}
+.brand div b{display:block;font-size:14px;letter-spacing:.01em}
+.brand div span{font:500 9px/1 var(--mono);letter-spacing:.08em;color:var(--n-muted)}
+.ngroup{font:600 9px/1 var(--mono);letter-spacing:.14em;color:var(--n-muted);padding:14px 10px 6px}
+.nitem{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:0 6px 6px 0;font-size:13px;color:var(--n-sub);border-left:2px solid transparent;cursor:pointer}
+.nitem:hover{background:var(--n-bg-1);color:var(--n-text)}
+.nitem.active{background:var(--n-accent-soft);color:var(--n-text);border-left-color:var(--n-accent);font-weight:600}
+.nitem .ico{width:16px;text-align:center;color:var(--n-muted);font-size:13px}
+.nitem.active .ico{color:var(--n-accent)}
+.nitem .cnt{margin-left:auto;font:600 10px/1 var(--mono);color:var(--n-muted);background:var(--n-bg-1);padding:3px 6px;border-radius:4px}
+.nitem.active .cnt{color:var(--n-accent);background:rgba(14,116,144,.12)}
+.user{margin-top:auto;border-top:1px solid var(--n-border);padding:12px 10px 4px;display:flex;gap:10px;align-items:center}
+.user .av{width:28px;height:28px;border-radius:7px;background:var(--n-accent);color:var(--n-accent-ink);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px}
+.user div b{display:block;font-size:12.5px}
+.user div span{font-size:10.5px;color:var(--n-muted)}
+
+/* ── Üst bar ── */
+.main{display:flex;flex-direction:column}
+.topbar{display:flex;align-items:center;gap:14px;background:var(--n-panel);border-bottom:1px solid var(--n-border);padding:10px 22px}
+.crumb{font-size:12.5px;color:var(--n-muted)}
+.crumb b{color:var(--n-text);font-weight:600}
+.fac{display:flex;align-items:center;gap:8px;border:1px solid var(--n-border);border-radius:6px;padding:5px 10px;font-size:12.5px;color:var(--n-sub);cursor:pointer}
+.fac:hover{border-color:var(--n-accent)}
+.fac .sec{font:600 9px/1 var(--mono);letter-spacing:.06em;color:var(--n-accent);background:var(--n-accent-soft);padding:3px 6px;border-radius:4px}
+.tspacer{flex:1}
+.tbtn{display:flex;align-items:center;gap:6px;border:1px solid transparent;border-radius:6px;padding:6px 9px;font-size:12.5px;color:var(--n-muted);cursor:pointer;background:transparent}
+.tbtn:hover{border-color:var(--n-border);color:var(--n-text)}
+.tbtn .k{font:600 9.5px/1 var(--mono);border:1px solid var(--n-border);padding:2.5px 5px;border-radius:4px}
+.bell{position:relative}
+.bell .dot{position:absolute;top:2px;right:2px;width:7px;height:7px;border-radius:50%;background:var(--n-crit);border:1.5px solid var(--n-panel)}
+
+/* ── İçerik ── */
+.content{padding:24px 26px;max-width:1240px;width:100%}
+.phead{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.phead h1{font-size:24px;letter-spacing:-.01em}
+.phead p{color:var(--n-muted);font-size:12.5px;margin-top:4px}
+.btn{font:600 13px/1 Inter;padding:9px 16px;border-radius:var(--n-radius-btn);border:1px solid transparent;cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:background .12s,border-color .12s,transform .08s}
+.btn:active{transform:translateY(1px)}
+.btn.primary{background:var(--n-accent);color:var(--n-accent-ink)}
+.btn.primary:hover{background:var(--n-accent-strong)}
+.btn.ghost{background:var(--n-panel);color:var(--n-sub);border-color:var(--n-border)}
+.btn.ghost:hover{border-color:var(--n-accent);color:var(--n-text)}
+.btn .k{font:600 9.5px/1 var(--mono);background:rgba(255,255,255,.2);padding:3px 5px;border-radius:4px}
+.btn.ghost .k{background:var(--n-bg-1)}
+
+/* ── KPI satırı (A) ── */
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:20px}
+@media (max-width:1100px){.kpis{grid-template-columns:repeat(2,1fr)}}
+.kpi{background:var(--n-panel);border:1px solid var(--n-border);border-radius:var(--n-radius-card);padding:13px 15px}
+.kpi .lab{display:flex;justify-content:space-between;align-items:center;font:600 9.5px/1 var(--mono);letter-spacing:.1em;color:var(--n-muted)}
+.kpi .val{font:700 26px/1.1 Inter;margin-top:7px;font-variant-numeric:tabular-nums}
+.kpi .sub{font:500 10px/1 var(--mono);margin-top:6px;color:var(--n-muted)}
+.kpi.warn .val{color:var(--n-warn)} .kpi.crit .val{color:var(--n-crit)} .kpi.ok-v .val{color:var(--n-ok)}
+
+/* ── Filtre barı (C inputlar + A select görünümü) ── */
+.filters{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap;align-items:center}
+.search{flex:1;min-width:240px;position:relative}
+.search .mag{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--n-muted);font-size:13px}
+.search input{width:100%;background:var(--n-input);border:1px solid transparent;border-radius:var(--n-radius-input);color:var(--n-text);padding:10px 13px 10px 34px;font-size:13px;box-shadow:var(--n-inset)}
+.search input::placeholder{color:var(--n-muted)}
+.search input:focus{outline:none;border-color:rgba(14,116,144,.5);box-shadow:var(--n-inset),0 0 0 3px rgba(14,116,144,.13)}
+.fsel{display:flex;align-items:center;gap:8px;background:var(--n-input);border:1px solid transparent;border-radius:var(--n-radius-input);padding:10px 13px;font-size:12.5px;color:var(--n-sub);cursor:pointer;box-shadow:var(--n-inset)}
+.fsel:hover{border-color:rgba(14,116,144,.35)}
+.fsel b{color:var(--n-text);font-weight:600}
+.fsel .car{color:var(--n-muted);font-size:10px}
+.view{display:flex;border:1px solid var(--n-border);border-radius:6px;overflow:hidden}
+.view button{border:none;background:var(--n-panel);color:var(--n-muted);padding:8px 11px;cursor:pointer;font-size:13px}
+.view button.on{background:var(--n-accent-soft);color:var(--n-accent)}
+
+/* ── Tablo (A) ── */
+.tablecard{margin-top:14px;background:var(--n-panel);border:1px solid var(--n-border);border-radius:var(--n-radius-card);overflow:hidden}
+table{width:100%;border-collapse:collapse}
+thead th{font:600 9.5px/1 var(--mono);letter-spacing:.1em;color:var(--n-muted);text-align:left;padding:11px 14px;border-bottom:1px solid var(--n-border);background:var(--n-bg-0)}
+thead th.sort{color:var(--n-accent)}
+tbody td{padding:12px 14px;border-bottom:1px solid var(--n-border);font-size:13px;color:var(--n-sub);vertical-align:middle}
+tbody tr:last-child td{border-bottom:none}
+tbody tr{cursor:pointer}
+tbody tr:hover td{background:var(--n-accent-soft)}
+td .t{font-weight:600;color:var(--n-text);display:block}
+td .m{font-size:11px;color:var(--n-muted);margin-top:2px;display:block}
+td.num{font-family:var(--mono);font-size:12px;font-variant-numeric:tabular-nums}
+.badge{font:600 9.5px/1 var(--mono);letter-spacing:.06em;padding:4px 8px;border-radius:5px;border:1px solid;white-space:nowrap}
+.badge.open{color:var(--n-accent);border-color:rgba(14,116,144,.4);background:var(--n-accent-soft)}
+.badge.prog{color:#0B5E76;border-color:rgba(14,116,144,.5);background:rgba(14,116,144,.14)}
+.badge.pend{color:var(--n-warn);border-color:rgba(180,83,9,.35);background:var(--n-warn-soft)}
+.badge.done{color:var(--n-ok);border-color:rgba(15,157,110,.35);background:var(--n-ok-soft)}
+.badge.over{color:var(--n-crit);border-color:rgba(220,38,38,.4);background:var(--n-crit-soft)}
+.pri{display:inline-flex;align-items:center;gap:5px;font:600 11px Inter}
+.pri i{width:7px;height:7px;border-radius:2px;display:inline-block}
+.pri.kr{color:var(--n-crit)} .pri.kr i{background:var(--n-crit)}
+.pri.yu{color:var(--n-warn)} .pri.yu i{background:var(--n-warn)}
+.pri.or{color:var(--n-sub)} .pri.or i{background:var(--n-border-strong)}
+.tfoot{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:var(--n-bg-0);border-top:1px solid var(--n-border);font:500 11px var(--mono);color:var(--n-muted)}
+.tfoot .pg{display:flex;gap:6px}
+.tfoot .pg button{border:1px solid var(--n-border);background:var(--n-panel);border-radius:5px;padding:5px 9px;font:600 11px var(--mono);color:var(--n-sub);cursor:pointer}
+.tfoot .pg button.on{border-color:var(--n-accent);color:var(--n-accent)}
+
+/* ── Modal önizleme (A kasa + C form) ── */
+.modal-stage{margin-top:34px;background:linear-gradient(180deg,rgba(20,36,56,.32),rgba(20,36,56,.38));border-radius:12px;padding:34px;display:flex;justify-content:center}
+.modal{width:600px;max-width:100%;background:var(--n-panel);border:1px solid var(--n-border);border-radius:var(--n-radius-card);box-shadow:var(--n-shadow-drop)}
+.modal .mh{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--n-border)}
+.modal .mh b{font-size:14.5px}
+.modal .mh span{font:500 10px/1 var(--mono);color:var(--n-muted)}
+.modal .sec-t{font:600 9.5px/1 var(--mono);letter-spacing:.12em;color:var(--n-accent);padding:16px 18px 0}
+.modal .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:10px 18px 4px}
+.modal .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;padding:10px 18px 4px}
+.modal .full{padding:10px 18px 4px}
+.modal label{font:600 9.5px/1 var(--mono);letter-spacing:.08em;color:var(--n-muted);display:block;margin-bottom:6px}
+.modal label em{color:var(--n-accent);font-style:normal}
+.modal input,.modal .msel{width:100%;background:var(--n-input);border:1px solid transparent;border-radius:var(--n-radius-input);color:var(--n-text);padding:10px 13px;font-size:13px;box-shadow:var(--n-inset)}
+.modal input:focus{outline:none;border-color:rgba(14,116,144,.5);box-shadow:var(--n-inset),0 0 0 3px rgba(14,116,144,.13)}
+.modal .msel{display:flex;justify-content:space-between;color:var(--n-sub);cursor:pointer}
+.modal .mf{display:flex;justify-content:flex-end;gap:10px;padding:14px 18px;border-top:1px solid var(--n-border);margin-top:14px}
+
+/* ── Alt notlar ── */
+.notes{max-width:1240px;margin:30px auto 60px;padding:0 26px}
+.notes .box{border:1px dashed var(--n-border-strong);border-radius:10px;padding:16px 18px;font-size:12.5px;color:var(--n-sub);line-height:1.75;background:var(--n-panel)}
+.notes .box b{color:var(--n-text)}
+.notes .box code{font-family:var(--mono);font-size:11px;background:var(--n-bg-1);padding:1px 6px;border-radius:4px}
+.tagline{font:600 9.5px/1 var(--mono);letter-spacing:.12em;color:var(--n-muted);margin:26px 0 8px}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <!-- ════════ SIDEBAR ════════ -->
+  <aside>
+    <div class="brand"><div class="mark">N</div><div><b>Neryth</b><span>MAINTENANCE OS</span></div></div>
+    <div class="ngroup">OPERASYON</div>
+    <div class="nitem"><span class="ico">▦</span> Pano</div>
+    <div class="nitem active"><span class="ico">▣</span> İş Emirleri <span class="cnt">12</span></div>
+    <div class="nitem"><span class="ico">◧</span> Bakım <span class="cnt">3</span></div>
+    <div class="ngroup">VARLIKLAR</div>
+    <div class="nitem"><span class="ico">⌂</span> Tesisler</div>
+    <div class="nitem"><span class="ico">▤</span> Envanter</div>
+    <div class="nitem"><span class="ico">⇄</span> Tedarik</div>
+    <div class="ngroup">DİĞER</div>
+    <div class="nitem"><span class="ico">▥</span> Raporlar</div>
+    <div class="nitem"><span class="ico">◉</span> Personel</div>
+    <div class="user"><div class="av">S</div><div><b>Semih Karakaya</b><span>System Admin</span></div></div>
+  </aside>
+
+  <!-- ════════ ANA ════════ -->
+  <div class="main">
+    <div class="topbar">
+      <span class="crumb">Pano / <b>İş Emirleri</b></span>
+      <div class="fac">⌂ Aegean Star <span class="sec">DENİZCİLİK</span> <span style="color:var(--n-muted);font-size:10px">▾</span></div>
+      <div class="tspacer"></div>
+      <button class="tbtn">Ara <span class="k">Ctrl K</span></button>
+      <button class="tbtn">☾</button>
+      <button class="tbtn bell">🔔<span class="dot"></span></button>
+    </div>
+
+    <div class="content">
+      <!-- Sayfa başlığı -->
+      <div class="phead">
+        <div>
+          <h1>İş Emirleri</h1>
+          <p>Planlı ve arızi bakım iş emirleri · Kapsam: bu tesis</p>
+        </div>
+        <div style="display:flex;gap:10px">
+          <button class="btn ghost">Dışa Aktar</button>
+          <button class="btn primary">+ Yeni İş Emri <span class="k">C W</span></button>
+        </div>
+      </div>
+
+      <!-- KPI satırı -->
+      <div class="kpis">
+        <div class="kpi"><div class="lab"><span>TASLAK</span><span>DR</span></div><div class="val">2</div><div class="sub">—</div></div>
+        <div class="kpi"><div class="lab"><span>AÇIK</span><span>OP</span></div><div class="val">5</div><div class="sub">▲ 2 · 7g</div></div>
+        <div class="kpi"><div class="lab"><span>DEVAM EDEN</span><span>IP</span></div><div class="val">4</div><div class="sub">2 teknisyen</div></div>
+        <div class="kpi ok-v"><div class="lab"><span>TAMAMLANAN · 30G</span><span>OK</span></div><div class="val">23</div><div class="sub">▲ %12</div></div>
+        <div class="kpi crit"><div class="lab"><span>GECİKMİŞ</span><span>!!</span></div><div class="val">1</div><div class="sub">SLA riski</div></div>
+      </div>
+
+      <!-- Filtre barı -->
+      <div class="filters">
+        <div class="search"><span class="mag">⌕</span><input placeholder="İş emri ara — başlık, sistem, parça…"></div>
+        <div class="fsel">Durum: <b>Tümü</b> <span class="car">▾</span></div>
+        <div class="fsel">Öncelik: <b>Tümü</b> <span class="car">▾</span></div>
+        <div class="fsel">Atanan: <b>Herkes</b> <span class="car">▾</span></div>
+        <div class="view"><button class="on">☰</button><button>▦</button></div>
+      </div>
+
+      <!-- Tablo -->
+      <div class="tablecard">
+        <table>
+          <thead><tr>
+            <th>NO</th><th class="sort">İŞ EMRİ ▾</th><th>DURUM</th><th>ÖNCELİK</th><th>SİSTEM / PARÇA</th><th>ATANAN</th><th>TERMİN</th>
+          </tr></thead>
+          <tbody>
+            <tr>
+              <td class="num">WO-0142</td>
+              <td><span class="t">Ana makine yağ değişimi</span><span class="m">10.000 saat periyodik bakım</span></td>
+              <td><span class="badge over">GECİKMİŞ</span></td>
+              <td><span class="pri kr"><i></i>Kritik</span></td>
+              <td>Ana Makine · <span style="color:var(--n-muted)">Yağ filtresi</span></td>
+              <td>Ali Veli</td>
+              <td class="num" style="color:var(--n-crit)">−2g</td>
+            </tr>
+            <tr>
+              <td class="num">WO-0141</td>
+              <td><span class="t">Jeneratör #2 enjektör kontrolü</span><span class="m">Arıza bildirimi sonrası</span></td>
+              <td><span class="badge prog">DEVAM</span></td>
+              <td><span class="pri yu"><i></i>Yüksek</span></td>
+              <td>Jeneratör 2 · <span style="color:var(--n-muted)">Enjektör seti</span></td>
+              <td>Ali Veli</td>
+              <td class="num">bugün</td>
+            </tr>
+            <tr>
+              <td class="num">WO-0139</td>
+              <td><span class="t">Yangın pompası haftalık testi</span><span class="m">SOLAS rutin kontrol</span></td>
+              <td><span class="badge open">AÇIK</span></td>
+              <td><span class="pri or"><i></i>Orta</span></td>
+              <td>Yangın Sistemi · <span style="color:var(--n-muted)">Pompa P-01</span></td>
+              <td>—</td>
+              <td class="num">+2g</td>
+            </tr>
+            <tr>
+              <td class="num">WO-0138</td>
+              <td><span class="t">Seperatör disk temizliği</span><span class="m">Aylık periyodik</span></td>
+              <td><span class="badge pend">BEKLEMEDE</span></td>
+              <td><span class="pri or"><i></i>Orta</span></td>
+              <td>Yakıt Sistemi · <span style="color:var(--n-muted)">Seperatör S-1</span></td>
+              <td>Semih K.</td>
+              <td class="num">+5g</td>
+            </tr>
+            <tr>
+              <td class="num">WO-0136</td>
+              <td><span class="t">Köprüüstü radar bakımı</span><span class="m">Yıllık servis — dış firma</span></td>
+              <td><span class="badge done">TAMAM</span></td>
+              <td><span class="pri or"><i></i>Orta</span></td>
+              <td>Seyir · <span style="color:var(--n-muted)">Radar X-Band</span></td>
+              <td>Servis</td>
+              <td class="num" style="color:var(--n-ok)">✓ 08 Haz</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="tfoot">
+          <span>5 / 12 kayıt · sayfa 1/3</span>
+          <div class="pg"><button class="on">1</button><button>2</button><button>3</button><button>→</button></div>
+        </div>
+      </div>
+
+      <!-- ════════ MODAL ÖNİZLEME ════════ -->
+      <div class="tagline">MODAL ÖNİZLEME — A KASA + C FORM (A11 BÖLÜMLEMESİYLE)</div>
+      <div class="modal-stage">
+        <div class="modal">
+          <div class="mh"><b>Yeni İş Emri</b><span>ESC kapat</span></div>
+          <div class="sec-t">[ TEMEL ]</div>
+          <div class="full"><label>BAŞLIK <em>*</em></label><input value="Ana makine yağ değişimi"></div>
+          <div class="grid2">
+            <div><label>TÜR</label><div class="msel">Planlı <span>▾</span></div></div>
+            <div><label>ÖNCELİK</label><div class="msel">Yüksek <span>▾</span></div></div>
+          </div>
+          <div class="sec-t">[ KONUM ]</div>
+          <div class="grid3">
+            <div><label>TESİS <em>*</em></label><div class="msel">Aegean Star <span>▾</span></div></div>
+            <div><label>SİSTEM</label><div class="msel">Ana Makine <span>▾</span></div></div>
+            <div><label>PARÇA</label><div class="msel">Yağ filtresi <span>▾</span></div></div>
+          </div>
+          <div class="sec-t">[ ZAMANLAMA ]</div>
+          <div class="grid3">
+            <div><label>PLANLANAN</label><input value="12.06.2026"></div>
+            <div><label>TERMİN</label><input value="14.06.2026"></div>
+            <div><label>SÜRE (SAAT)</label><input placeholder="örn. 4"></div>
+          </div>
+          <div class="mf">
+            <button class="btn ghost">Vazgeç</button>
+            <button class="btn primary">Oluştur</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ════════ UYGULAMA NOTLARI ════════ -->
+<div class="notes">
+  <div class="box">
+    <b>Bu mockup = token sözleşmesi.</b> Üstteki <code>:root</code> bloğu migrasyonda <code>index.css</code>'e birebir taşınacak P6 seti. Dark eşleniği P1 token'larıyla mevcut <code>.dark</code> bloğuna oturur (tema toggle korunur) — <b>tek karar:</b> varsayılan tema light mı olsun, yoksa kullanıcı tercihi dark'ta mı kalsın? Önerim: yeni kullanıcıya light varsayılan, mevcut kullanıcının kayıtlı tercihi korunur.<br><br>
+    <b>Dikkat noktaları:</b> ① Accent (#0E7490) beyaz üstünde 5.6:1 — buton metni için <code>--n-accent-ink</code> kullan, saf beyaz değil. ② Sarı semantik light temada metin olarak <code>#B45309</code>'a koyulaştı (AA), dolgu rozetlerinde açık zemin + koyu metin. ③ C-input'ların inset gölgesi light'ta %10 opaklıkta — koyulaştırma cazibesine direnin, "kirli" görünür. ④ Tablo başlıkları mono 9.5px — daha küçüğü erişilebilirlik sınırını zorlar.<br><br>
+    <b>Onaylarsan sıradaki adım:</b> <code>v7.5-design</code> branch → Faz 1 (token + Button + StatusBadge + .input) → Work Orders pilotu → Playwright görsel diff → canlı tur → Faz 2-3.
+  </div>
+</div>
+</body>
+</html>
