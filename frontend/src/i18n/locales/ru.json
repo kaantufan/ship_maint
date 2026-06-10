@@ -213,7 +213,7 @@
     "noPendingApprovals": "Нет ожидающих согласований или запросов.",
     "criticalAttention": "Критическое внимание",
     "upcomingTasks": "Предстоящие задачи",
-    "allClear": "Всё в порядке.",
+    "allClear": "Всё в порядке",
     "noUpcomingOrOverdue": "Нет предстоящих или просроченных задач.",
     "newWorkOrder": "Новый наряд",
     "vsLastWeek": "vs last week",
@@ -223,7 +223,12 @@
     "vsLastMonth": "vs last month",
     "totalVessels": "Total Vessels",
     "liveConnection": "Live Connection",
-    "quickActions": "Quick Actions",
+    "quickActions": {
+      "newWO": "Новый наряд",
+      "newMaintenance": "Новое ТО",
+      "newFacility": "Новый {{facility}}",
+      "newPersonnel": "Новый сотрудник"
+    },
     "needsAttention": "needs attention",
     "overdue": "Overdue",
     "activeWorkOrders": "Active Work Orders",
@@ -248,7 +253,11 @@
     "criticalAlarms": "Критические сигналы",
     "overdueServices": "Просроченные сервисы",
     "activeServiceOrders": "Активные сервисные наряды",
-    "activeJobs": "Активные задачи"
+    "activeJobs": "Активные задачи",
+    "upcomingIn30d": "Предстоящие (30 дней)",
+    "thisWeek": "Эта неделя",
+    "noEventsThisWeek": "На этой неделе работ не запланировано",
+    "scopeThisFacility": "Область: этот объект"
   },
   "workOrders": {
     "title": "Наряды",
@@ -395,7 +404,10 @@
     "loadError": "Could not load {{facilities}}",
     "hint": "Manage all your company's {{facility}}/vessel records here. {{systems}} and {{parts}} are defined under each {{facility}}.",
     "nameRequired": "{{facility}} name is required",
-    "selectCountry": "Select country..."
+    "selectCountry": "Select country...",
+    "searchPlaceholder": "Поиск {{entity}}...",
+    "countRegistered": "{{count}} зарегистрировано",
+    "allSectors": "Все секторы"
   },
   "inventory": {
     "title": "Инвентарь",
@@ -952,7 +964,22 @@
       "title": "Welcome to Neryth CMMS"
     },
     "subtitle": "Let's set up your workspace",
-    "step": "Step"
+    "step": "Step",
+    "setup": {
+      "title": "Завершите настройку",
+      "progress": "{{done}}/{{total}} шагов выполнено",
+      "firstFacility": "Добавьте первый {{facility}}",
+      "firstPersonnel": "Пригласите первого сотрудника",
+      "firstPart": "Добавьте первую {{part}}",
+      "firstWO": "Создайте первый наряд",
+      "firstSLA": "Настройте первое SLA",
+      "duration1m": "1 мин",
+      "duration30s": "30 сек",
+      "expand": "Развернуть руководство",
+      "collapse": "Свернуть руководство",
+      "dismiss": "Скрыть руководство",
+      "dismissConfirm": "Скрыть"
+    }
   },
   "photos": {
     "supportedFormats": "JPEG, PNG, WebP up to 10MB",
@@ -1355,7 +1382,19 @@
     "maritime": "Maritime",
     "manufacturing": "Manufacturing",
     "transportation": "Transport",
-    "energy": "Energy"
+    "energy": "Energy",
+    "DEFAULT": "Общий",
+    "GENERAL": "Общий",
+    "MARITIME": "Морской",
+    "AVIATION": "Авиация",
+    "MANUFACTURING": "Производство",
+    "FACILITY_MANAGEMENT": "Управление объектами",
+    "TRANSPORTATION": "Транспорт",
+    "ENERGY": "Энергетика",
+    "TELECOMMUNICATIONS": "Телеком",
+    "AGRICULTURE": "Сельское хоз-во",
+    "CONSTRUCTION": "Строительство",
+    "WATER_WASTEWATER": "Вода/Стоки"
   },
   "commandPalette": {
     "quickActions": "Quick Actions",
@@ -1805,5 +1844,41 @@
     "set": "set",
     "roll": "rulo",
     "pair": "çift"
+  },
+  "shortcuts": {
+    "title": "Горячие клавиши",
+    "navigation": "Навигация",
+    "creation": "Создание",
+    "general": "Общие",
+    "openPalette": "Открыть палитру команд",
+    "closeDialogs": "Закрыть окна",
+    "showHelp": "Показать эту справку"
+  },
+  "assistant": {
+    "aiAssistant": "ИИ-ассистент",
+    "feedback": "Отправить отзыв",
+    "dockLabel": "Ассистент"
+  },
+  "status": {
+    "OVERDUE": "Просрочено",
+    "DUE_SOON": "Скоро срок",
+    "UPCOMING": "Предстоит",
+    "PENDING": "Ожидает",
+    "APPROVED": "Одобрено",
+    "REJECTED": "Отклонено",
+    "DRAFT": "Черновик",
+    "OPEN": "Открыт",
+    "IN_PROGRESS": "В работе",
+    "COMPLETED": "Завершён",
+    "CANCELLED": "Отменён",
+    "CRITICAL": "Критический",
+    "HIGH": "Высокий",
+    "MEDIUM": "Средний",
+    "LOW": "Низкий",
+    "WAITING_PART": "Ожидает деталь",
+    "WAITING_CUSTOMER_APPROVAL": "Ожидает одобрения",
+    "WAITING_EXTERNAL_SERVICE": "Внешний сервис",
+    "WAITING_CAPACITY": "Ожидает мощности",
+    "WAITING_OTHER": "Ожидание"
   }
 }

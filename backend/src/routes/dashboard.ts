@@ -57,7 +57,7 @@ router.get('/stats', authenticate, checkFacilityAccess, async (req: Request, res
         const certExpiryWindow = new Date();
         certExpiryWindow.setDate(certExpiryWindow.getDate() + 30);
 
-        const [facilityCount, partCount, pendingCount, overdueCount, upcomingCount, lowStockCount, openWorkOrderCount, expiringCertsCount] = await Promise.all([
+        const [facilityCount, partCount, pendingCount, overdueCount, upcomingCount, lowStockCount, openWorkOrderCount, expiringCertsCount, personnelCount, slaCount] = await Promise.all([
             db.facility.count({ where: facilityWhere }),
             db.part.count({ where: partWhere }),
             db.maintenanceRecord.count({ where: { ...recordWhere, status: 'PENDING' } }),
@@ -89,7 +89,17 @@ router.get('/stats', authenticate, checkFacilityAccess, async (req: Request, res
                     expiryDate: { gte: now, lte: certExpiryWindow },
                     ...(facilityId ? { facilityId } : {})
                 }
-            }).catch((err: any) => { logger.warn('certificate count failed', { err: String(err) }); return 0; })
+            }).catch((err: any) => { logger.warn('certificate count failed', { err: String(err) }); return 0; }),
+            // v7.4 A10 — SetupChecklist real counts (company-wide; tenant extension scopes companyId).
+            // Promise.resolve wrapper: tolerates partial prisma mocks in tests.
+            Promise.resolve()
+                .then(() => db.user.count({ where: { deletedAt: null } }))
+                .then((n: any) => Number(n) || 0)
+                .catch((err: any) => { logger.warn('user count failed', { err: String(err) }); return 0; }),
+            Promise.resolve()
+                .then(() => db.sLAConfig.count({ where: { isActive: true } }))
+                .then((n: any) => Number(n) || 0)
+                .catch((err: any) => { logger.warn('sla count failed', { err: String(err) }); return 0; })
         ]);
 
         // V7.1 — Basit healthScore: (1 - overdueOrani) * 100
@@ -107,6 +117,8 @@ router.get('/stats', authenticate, checkFacilityAccess, async (req: Request, res
             upcomingMaintenance: upcomingCount,
             lowStockItems: lowStockCount,
             openWorkOrders: openWorkOrderCount,
+            personnel: personnelCount,
+            slas: slaCount,
 
             // Frontend Dashboard.tsx alias'lari (V7.1)
             activeWorkOrders: openWorkOrderCount,

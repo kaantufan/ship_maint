@@ -1,10 +1,12 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { notificationsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { Bell, Check, Checks as CheckCheck, Trash, Warning as AlertTriangle, Clock, CheckCircle, XCircle, Info } from '@phosphor-icons/react';
 import { formatDistanceToNow } from 'date-fns';
+import { getDateLocale } from '../lib/dateLocale';
 
 type NotificationFilter = 'ALL' | 'UNREAD' | 'CRITICAL';
 
@@ -49,7 +51,28 @@ export default function NotificationBell() {
     const [isOpen, setIsOpen] = useState(false);
     const [filter, setFilter] = useState<NotificationFilter>('ALL');
     const dropdownRef = useRef<HTMLDivElement>(null);
+    const buttonRef = useRef<HTMLButtonElement>(null);
+    const panelRef = useRef<HTMLDivElement>(null);
+    // A3 (v7.4): panel is portaled to <body> with fixed positioning so it can
+    // never be clipped by header overflow / stacking contexts.
+    const [panelPos, setPanelPos] = useState<{ top: number; right: number }>({ top: 64, right: 16 });
     const queryClient = useQueryClient();
+
+    const updatePanelPos = useCallback(() => {
+        const rect = buttonRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        setPanelPos({
+            top: rect.bottom + 8,
+            right: Math.max(8, window.innerWidth - rect.right),
+        });
+    }, []);
+
+    const togglePanel = useCallback(() => {
+        setIsOpen(prev => {
+            if (!prev) updatePanelPos();
+            return !prev;
+        });
+    }, [updatePanelPos]);
 
     const { data: unreadData } = useQuery({
         queryKey: queryKeys.notifications.unreadCount(),
@@ -92,14 +115,25 @@ export default function NotificationBell() {
     });
 
     useEffect(() => {
+        if (!isOpen) return;
         const handleClickOutside = (e: MouseEvent) => {
-            if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-                setIsOpen(false);
-            }
+            const target = e.target as Node;
+            if (panelRef.current?.contains(target)) return;
+            if (buttonRef.current?.contains(target)) return;
+            setIsOpen(false);
         };
-        if (isOpen) document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
-    }, [isOpen]);
+        const handleKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setIsOpen(false);
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        document.addEventListener('keydown', handleKey);
+        window.addEventListener('resize', updatePanelPos);
+        return () => {
+            document.removeEventListener('mousedown', handleClickOutside);
+            document.removeEventListener('keydown', handleKey);
+            window.removeEventListener('resize', updatePanelPos);
+        };
+    }, [isOpen, updatePanelPos]);
 
     const unreadCount = unreadData?.data?.count || 0;
     const rawNotifications = notificationsData?.data || [];
@@ -111,8 +145,11 @@ export default function NotificationBell() {
         <div className="relative" ref={dropdownRef}>
             {/* Bell button */}
             <button
-                onClick={() => setIsOpen(!isOpen)}
+                ref={buttonRef}
+                onClick={togglePanel}
                 aria-label={unreadCount > 0 ? `${unreadCount} unread notifications` : 'Open notifications'}
+                aria-expanded={isOpen}
+                aria-haspopup="dialog"
                 className="relative p-2 text-n-muted hover:text-n-text-sub hover:bg-n-panel-alt rounded-lg transition-colors duration-200"
             >
                 <Bell className="w-5 h-5" />
@@ -123,10 +160,15 @@ export default function NotificationBell() {
                 )}
             </button>
 
-            {isOpen && (
+            {isOpen && createPortal(
                 <div
-                    className="absolute right-0 mt-2 w-[400px] max-h-[500px] rounded-xl overflow-hidden z-50 animate-slide-up flex flex-col"
+                    ref={panelRef}
+                    role="dialog"
+                    aria-label={t('notifications.title')}
+                    className="fixed w-[400px] max-w-[calc(100vw-16px)] max-h-[500px] rounded-xl overflow-hidden z-[120] animate-slide-up flex flex-col"
                     style={{
+                        top: panelPos.top,
+                        right: panelPos.right,
                         background: 'rgb(var(--n-panel))',
                         boxShadow: 'var(--n-shadow-dropdown)',
                         border: '1px solid rgba(230,238,245,0.08)',
@@ -211,7 +253,7 @@ export default function NotificationBell() {
                                                 {notif.message}
                                             </p>
                                             <p className="text-[11px] mt-1.5 text-n-muted">
-                                                {formatDistanceToNow(new Date(notif.createdAt))} {t('notifications.ago')}
+                                                {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true, locale: getDateLocale() })}
                                             </p>
                                         </div>
 
@@ -246,7 +288,8 @@ export default function NotificationBell() {
                             })
                         )}
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
         </div>
     );

@@ -136,7 +136,19 @@
     "telecommunications": "Telekomünikasyon",
     "agriculture": "Tarım",
     "construction": "İnşaat",
-    "waterWastewater": "Su/Atıksu"
+    "waterWastewater": "Su/Atıksu",
+    "DEFAULT": "Genel",
+    "GENERAL": "Genel",
+    "MARITIME": "Denizcilik",
+    "AVIATION": "Havacılık",
+    "MANUFACTURING": "Üretim",
+    "FACILITY_MANAGEMENT": "Tesis Yönetimi",
+    "TRANSPORTATION": "Lojistik",
+    "ENERGY": "Enerji",
+    "TELECOMMUNICATIONS": "Telekom",
+    "AGRICULTURE": "Tarım",
+    "CONSTRUCTION": "İnşaat",
+    "WATER_WASTEWATER": "Su/Atık Su"
   },
   "nav": {
     "dashboard": "Kontrol Paneli",
@@ -227,14 +239,19 @@
     "noPendingApprovals": "Bekleyen onay veya talep bulunmamaktadır.",
     "criticalAttention": "Kritik Dikkat",
     "upcomingTasks": "Yaklaşan Görevler",
-    "allClear": "Her şey yolunda!",
+    "allClear": "Her şey yolunda",
     "noUpcomingOrOverdue": "Yaklaşan veya gecikmiş görev bulunmamaktadır.",
     "newWorkOrder": "Yeni İş Emri",
     "totalVessels": "Toplam Gemi",
     "activeWorkOrders": "Aktif İş Emirleri",
     "criticalAlerts": "Kritik Uyarılar",
     "fleetHealth": "Filo Sağlığı",
-    "quickActions": "Hızlı İşlemler",
+    "quickActions": {
+      "newWO": "Yeni İş Emri",
+      "newMaintenance": "Yeni Bakım",
+      "newFacility": "Yeni {{facility}}",
+      "newPersonnel": "Yeni Personel"
+    },
     "vsLastMonth": "geçen aya göre",
     "vsLastWeek": "geçen haftaya göre",
     "needsAttention": "dikkat gerektiriyor",
@@ -261,7 +278,11 @@
     "criticalAlarms": "Kritik Alarm",
     "overdueServices": "Servis Vadesi Geçen",
     "activeServiceOrders": "Aktif Servis Emirleri",
-    "activeJobs": "Aktif Görevler"
+    "activeJobs": "Aktif Görevler",
+    "upcomingIn30d": "Yaklaşan (30 gün)",
+    "thisWeek": "Bu Hafta",
+    "noEventsThisWeek": "Bu hafta planlı iş yok",
+    "scopeThisFacility": "Kapsam: bu tesis"
   },
   "workOrders": {
     "title": "İş Emirleri",
@@ -408,7 +429,10 @@
     "idImo": "ID / IMO No",
     "idPlaceholder": "Örn: 1234567",
     "flagLocation": "Bayrak / Konum",
-    "selectCountry": "Ülke seçin..."
+    "selectCountry": "Ülke seçin...",
+    "searchPlaceholder": "{{entity}} ara...",
+    "countRegistered": "{{count}} kayıtlı",
+    "allSectors": "Tüm sektörler"
   },
   "inventory": {
     "title": "Envanter",
@@ -747,6 +771,21 @@
       "skip": "Tur Atla",
       "finish": "Bitir",
       "nextProgress": "Sonraki ({step} / {steps})"
+    },
+    "setup": {
+      "title": "Kurulumu Tamamla",
+      "progress": "{{done}}/{{total}} adım tamamlandı",
+      "firstFacility": "İlk {{facility}} kaydını ekle",
+      "firstPersonnel": "İlk personeli davet et",
+      "firstPart": "İlk {{part}} kaydını ekle",
+      "firstWO": "İlk iş emrini oluştur",
+      "firstSLA": "İlk SLA'yı yapılandır",
+      "duration1m": "1 dk",
+      "duration30s": "30 sn",
+      "expand": "Kurulum rehberini genişlet",
+      "collapse": "Kurulum rehberini daralt",
+      "dismiss": "Kurulum rehberini gizle",
+      "dismissConfirm": "Gizle"
     }
   },
   "register": {
@@ -1785,5 +1824,41 @@
     "set": "set",
     "roll": "rulo",
     "pair": "çift"
+  },
+  "shortcuts": {
+    "title": "Klavye Kısayolları",
+    "navigation": "Gezinme",
+    "creation": "Oluşturma",
+    "general": "Genel",
+    "openPalette": "Komut paletini aç",
+    "closeDialogs": "Pencereleri kapat",
+    "showHelp": "Bu yardımı göster"
+  },
+  "assistant": {
+    "aiAssistant": "AI Asistan",
+    "feedback": "Geri Bildirim Gönder",
+    "dockLabel": "Asistan"
+  },
+  "status": {
+    "OVERDUE": "Gecikmiş",
+    "DUE_SOON": "Yaklaşıyor",
+    "UPCOMING": "Yaklaşan",
+    "PENDING": "Beklemede",
+    "APPROVED": "Onaylandı",
+    "REJECTED": "Reddedildi",
+    "DRAFT": "Taslak",
+    "OPEN": "Açık",
+    "IN_PROGRESS": "Devam Ediyor",
+    "COMPLETED": "Tamamlandı",
+    "CANCELLED": "İptal",
+    "CRITICAL": "Kritik",
+    "HIGH": "Yüksek",
+    "MEDIUM": "Orta",
+    "LOW": "Düşük",
+    "WAITING_PART": "Parça Bekliyor",
+    "WAITING_CUSTOMER_APPROVAL": "Onay Bekliyor",
+    "WAITING_EXTERNAL_SERVICE": "Dış Servis",
+    "WAITING_CAPACITY": "Kapasite Bekliyor",
+    "WAITING_OTHER": "Bekliyor"
   }
 }

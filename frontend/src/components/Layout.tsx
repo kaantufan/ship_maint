@@ -38,6 +38,8 @@ import NerythLogo from './NerythLogo';
 import FeedbackWidget from './FeedbackWidget';
 import FacilitySwitcher from './FacilitySwitcher';
 import ChatLauncher from './chat/ChatLauncher';
+import AssistantDock from './AssistantDock';
+import ShortcutHelpModal from './ShortcutHelpModal';
 import OnboardingTour from './onboarding/OnboardingTour';
 import HelpButton from './onboarding/HelpButton';
 import BottomTabBar from "./BottomTabBar";
@@ -573,11 +575,10 @@ export default function Layout() {
             <UpdatePrompt />
             <InstallPrompt />
 
-            {/* ===== AI Chat Launcher ===== */}
-            <ChatLauncher />
-
-            {/* ===== Feedback Widget ===== */}
-            <FeedbackWidget />
+            {/* ===== Assistant Dock (v7.4 A9: single FAB → AI chat / feedback) ===== */}
+            <ChatLauncher hideTrigger />
+            <FeedbackWidget hideTrigger />
+            <AssistantDock />
 
             {/* ===== Onboarding Tour (first-time users only) ===== */}
             <OnboardingTour />
@@ -585,6 +586,7 @@ export default function Layout() {
 
             {/* ===== Command Palette ===== */}
             <CommandPalette />
+            <ShortcutHelpModal />
         </div>
     );
 }

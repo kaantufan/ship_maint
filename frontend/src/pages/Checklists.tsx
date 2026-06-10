@@ -161,11 +161,12 @@ export default function Checklists() {
   }
 
   return (
-    <div className="p-6 max-w-7xl mx-auto">
-      <div className="flex items-center justify-between mb-6">
+    /* v7.4 A7: standard page template — full-width, left-aligned header like every other list page */
+    <div className="p-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-2xl font-semibold flex items-center gap-2">
-            <ClipboardCheck className="text-cyan-400" size={28} />
+          <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
+            <ClipboardCheck className="text-n-accent" size={28} />
             {t('checklists.title') || 'Checklist Templates'}
           </h1>
           <p className="text-n-muted mt-1">

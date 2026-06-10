@@ -213,7 +213,7 @@
     "noPendingApprovals": "Keine ausstehenden Genehmigungen oder Anfragen.",
     "criticalAttention": "Kritische Aufmerksamkeit",
     "upcomingTasks": "Bevorstehende Aufgaben",
-    "allClear": "Alles in Ordnung.",
+    "allClear": "Alles in Ordnung",
     "noUpcomingOrOverdue": "Keine bevorstehenden oder uberschrittenen Aufgaben.",
     "newWorkOrder": "Neuer Arbeitsauftrag",
     "activeWorkOrders": "Active Work Orders",
@@ -222,7 +222,12 @@
     "liveConnection": "Live Connection",
     "needsAttention": "needs attention",
     "overdue": "Overdue",
-    "quickActions": "Quick Actions",
+    "quickActions": {
+      "newWO": "Neuer Arbeitsauftrag",
+      "newMaintenance": "Neue Wartung",
+      "newFacility": "Neue {{facility}}",
+      "newPersonnel": "Neues Personal"
+    },
     "today": "Today",
     "totalVessels": "Total Vessels",
     "upcoming": "Upcoming",
@@ -248,7 +253,11 @@
     "criticalAlarms": "Kritische Alarme",
     "overdueServices": "Überfällige Wartungen",
     "activeServiceOrders": "Aktive Serviceaufträge",
-    "activeJobs": "Aktive Aufgaben"
+    "activeJobs": "Aktive Aufgaben",
+    "upcomingIn30d": "Anstehend (30 Tage)",
+    "thisWeek": "Diese Woche",
+    "noEventsThisWeek": "Keine geplanten Arbeiten diese Woche",
+    "scopeThisFacility": "Bereich: diese Anlage"
   },
   "workOrders": {
     "title": "Arbeitsauftrage",
@@ -395,7 +404,10 @@
     "registeredCount": "{{count}} {{facility}} registered",
     "selectCountry": "Select country...",
     "selectFacility": "Select Facility",
-    "startAdding": "Start by adding a new {{facility}}"
+    "startAdding": "Start by adding a new {{facility}}",
+    "searchPlaceholder": "{{entity}} suchen...",
+    "countRegistered": "{{count}} registriert",
+    "allSectors": "Alle Sektoren"
   },
   "inventory": {
     "title": "Inventar",
@@ -1021,6 +1033,21 @@
     "workOrder": {
       "content": "Quickly create work orders from your dashboard. Work orders track maintenance tasks from creation to completion. Click this button to get started.",
       "title": "Create Work Orders"
+    },
+    "setup": {
+      "title": "Einrichtung abschließen",
+      "progress": "{{done}}/{{total}} Schritte abgeschlossen",
+      "firstFacility": "Erste {{facility}} hinzufügen",
+      "firstPersonnel": "Erstes Teammitglied einladen",
+      "firstPart": "Erstes {{part}} hinzufügen",
+      "firstWO": "Ersten Arbeitsauftrag erstellen",
+      "firstSLA": "Erstes SLA konfigurieren",
+      "duration1m": "1 Min",
+      "duration30s": "30 Sek",
+      "expand": "Anleitung ausklappen",
+      "collapse": "Anleitung einklappen",
+      "dismiss": "Anleitung ausblenden",
+      "dismissConfirm": "Ausblenden"
     }
   },
   "photos": {
@@ -1223,7 +1250,19 @@
     "maritime": "Maritime",
     "telecommunications": "Telecom",
     "transportation": "Transport",
-    "waterWastewater": "Water/Waste"
+    "waterWastewater": "Water/Waste",
+    "DEFAULT": "Allgemein",
+    "GENERAL": "Allgemein",
+    "MARITIME": "Maritim",
+    "AVIATION": "Luftfahrt",
+    "MANUFACTURING": "Fertigung",
+    "FACILITY_MANAGEMENT": "Gebäudemanagement",
+    "TRANSPORTATION": "Transport",
+    "ENERGY": "Energie",
+    "TELECOMMUNICATIONS": "Telekom",
+    "AGRICULTURE": "Landwirtschaft",
+    "CONSTRUCTION": "Bau",
+    "WATER_WASTEWATER": "Wasser/Abwasser"
   },
   "sensors": {
     "activeAlerts": "Active Alerts",
@@ -1805,5 +1844,41 @@
     "set": "set",
     "roll": "rulo",
     "pair": "çift"
+  },
+  "shortcuts": {
+    "title": "Tastenkürzel",
+    "navigation": "Navigation",
+    "creation": "Erstellen",
+    "general": "Allgemein",
+    "openPalette": "Befehlspalette öffnen",
+    "closeDialogs": "Dialoge schließen",
+    "showHelp": "Diese Hilfe anzeigen"
+  },
+  "assistant": {
+    "aiAssistant": "KI-Assistent",
+    "feedback": "Feedback senden",
+    "dockLabel": "Assistent"
+  },
+  "status": {
+    "OVERDUE": "Überfällig",
+    "DUE_SOON": "Bald fällig",
+    "UPCOMING": "Anstehend",
+    "PENDING": "Ausstehend",
+    "APPROVED": "Genehmigt",
+    "REJECTED": "Abgelehnt",
+    "DRAFT": "Entwurf",
+    "OPEN": "Offen",
+    "IN_PROGRESS": "In Arbeit",
+    "COMPLETED": "Abgeschlossen",
+    "CANCELLED": "Storniert",
+    "CRITICAL": "Kritisch",
+    "HIGH": "Hoch",
+    "MEDIUM": "Mittel",
+    "LOW": "Niedrig",
+    "WAITING_PART": "Wartet auf Teil",
+    "WAITING_CUSTOMER_APPROVAL": "Wartet auf Freigabe",
+    "WAITING_EXTERNAL_SERVICE": "Externer Dienst",
+    "WAITING_CAPACITY": "Wartet auf Kapazität",
+    "WAITING_OTHER": "Wartend"
   }
 }

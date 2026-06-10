@@ -136,7 +136,19 @@
     "telecommunications": "Telecom",
     "agriculture": "Agriculture",
     "construction": "Construction",
-    "waterWastewater": "Water/Waste"
+    "waterWastewater": "Water/Waste",
+    "DEFAULT": "General",
+    "GENERAL": "General",
+    "MARITIME": "Maritime",
+    "AVIATION": "Aviation",
+    "MANUFACTURING": "Manufacturing",
+    "FACILITY_MANAGEMENT": "Facility Mgmt",
+    "TRANSPORTATION": "Transport",
+    "ENERGY": "Energy",
+    "TELECOMMUNICATIONS": "Telecom",
+    "AGRICULTURE": "Agriculture",
+    "CONSTRUCTION": "Construction",
+    "WATER_WASTEWATER": "Water/Waste"
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -227,14 +239,19 @@
     "noPendingApprovals": "No pending approvals or requests.",
     "criticalAttention": "Critical Attention",
     "upcomingTasks": "Upcoming Tasks",
-    "allClear": "All clear.",
+    "allClear": "All clear",
     "noUpcomingOrOverdue": "No upcoming or overdue tasks.",
     "newWorkOrder": "New Work Order",
     "totalVessels": "Total Vessels",
     "activeWorkOrders": "Active Work Orders",
     "criticalAlerts": "Critical Alerts",
     "fleetHealth": "Fleet Health",
-    "quickActions": "Quick Actions",
+    "quickActions": {
+      "newWO": "New Work Order",
+      "newMaintenance": "New Maintenance",
+      "newFacility": "New {{facility}}",
+      "newPersonnel": "New Personnel"
+    },
     "vsLastMonth": "vs last month",
     "vsLastWeek": "vs last week",
     "needsAttention": "needs attention",
@@ -261,7 +278,11 @@
     "criticalAlarms": "Critical Alarms",
     "overdueServices": "Overdue Services",
     "activeServiceOrders": "Active Service Orders",
-    "activeJobs": "Active Jobs"
+    "activeJobs": "Active Jobs",
+    "upcomingIn30d": "Upcoming (30 days)",
+    "thisWeek": "This Week",
+    "noEventsThisWeek": "No scheduled work this week",
+    "scopeThisFacility": "Scope: this facility"
   },
   "workOrders": {
     "title": "Work Orders",
@@ -408,7 +429,10 @@
     "flagLocation": "Flag / Location",
     "selectCountry": "Select country...",
     "manageFacilities": "Manage Facilities",
-    "selectFacility": "Select Facility"
+    "selectFacility": "Select Facility",
+    "searchPlaceholder": "Search {{entity}}...",
+    "countRegistered": "{{count}} registered",
+    "allSectors": "All sectors"
   },
   "inventory": {
     "title": "Inventory",
@@ -747,6 +771,21 @@
       "skip": "Skip Tour",
       "finish": "Finish",
       "nextProgress": "Next (Step {step} of {steps})"
+    },
+    "setup": {
+      "title": "Complete your setup",
+      "progress": "{{done}}/{{total}} steps completed",
+      "firstFacility": "Add your first {{facility}}",
+      "firstPersonnel": "Invite your first team member",
+      "firstPart": "Add your first {{part}}",
+      "firstWO": "Create your first work order",
+      "firstSLA": "Configure your first SLA",
+      "duration1m": "1 min",
+      "duration30s": "30 sec",
+      "expand": "Expand setup guide",
+      "collapse": "Collapse setup guide",
+      "dismiss": "Hide setup guide",
+      "dismissConfirm": "Hide"
     }
   },
   "register": {
@@ -1785,5 +1824,41 @@
     "set": "set",
     "roll": "rulo",
     "pair": "çift"
+  },
+  "shortcuts": {
+    "title": "Keyboard Shortcuts",
+    "navigation": "Navigation",
+    "creation": "Create",
+    "general": "General",
+    "openPalette": "Open command palette",
+    "closeDialogs": "Close dialogs",
+    "showHelp": "Show this help"
+  },
+  "assistant": {
+    "aiAssistant": "AI Assistant",
+    "feedback": "Send Feedback",
+    "dockLabel": "Assistant"
+  },
+  "status": {
+    "OVERDUE": "Overdue",
+    "DUE_SOON": "Due Soon",
+    "UPCOMING": "Upcoming",
+    "PENDING": "Pending",
+    "APPROVED": "Approved",
+    "REJECTED": "Rejected",
+    "DRAFT": "Draft",
+    "OPEN": "Open",
+    "IN_PROGRESS": "In Progress",
+    "COMPLETED": "Completed",
+    "CANCELLED": "Cancelled",
+    "CRITICAL": "Critical",
+    "HIGH": "High",
+    "MEDIUM": "Medium",
+    "LOW": "Low",
+    "WAITING_PART": "Waiting Part",
+    "WAITING_CUSTOMER_APPROVAL": "Awaiting Approval",
+    "WAITING_EXTERNAL_SERVICE": "External Service",
+    "WAITING_CAPACITY": "Waiting Capacity",
+    "WAITING_OTHER": "Waiting"
   }
 }

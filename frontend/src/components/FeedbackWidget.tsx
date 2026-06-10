@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useForm } from 'react-hook-form';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -8,7 +8,10 @@ import toast from 'react-hot-toast';
 
 // feedbackTypes resolved inside component for i18n
 
-export default function FeedbackWidget() {
+/** v7.4 A9: AssistantDock opens this panel via this event; own FAB can be hidden. */
+export const OPEN_FEEDBACK_EVENT = 'neryth:open-feedback';
+
+export default function FeedbackWidget({ hideTrigger = false }: { hideTrigger?: boolean }) {
     const { t } = useTranslation();
     const feedbackTypes = [
         { value: 'BUG' as const, label: t('feedback.type.BUG'), icon: Bug, color: 'var(--n-crit)' },
@@ -49,9 +52,17 @@ export default function FeedbackWidget() {
         reset();
     };
 
+    // v7.4 A9: allow AssistantDock to open this panel without its own FAB
+    useEffect(() => {
+        const open = () => setIsOpen(true);
+        window.addEventListener(OPEN_FEEDBACK_EVENT, open);
+        return () => window.removeEventListener(OPEN_FEEDBACK_EVENT, open);
+    }, []);
+
     return (
         <>
             {/* Floating trigger button */}
+            {!hideTrigger && (
             <motion.button
                 onClick={() => setIsOpen(true)}
                 className="fixed bottom-36 right-4 md:bottom-28 md:right-6 z-40 w-12 h-12 rounded-full flex items-center justify-center shadow-lg transition-shadow hover:shadow-xl"
@@ -65,6 +76,7 @@ export default function FeedbackWidget() {
             >
                 <MessageSquarePlus size={20} className="text-white" />
             </motion.button>
+            )}
 
             {/* Feedback modal */}
             <AnimatePresence>

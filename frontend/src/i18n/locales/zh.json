@@ -213,7 +213,7 @@
     "noPendingApprovals": "没有待审批或待处理的请求。",
     "criticalAttention": "紧急关注",
     "upcomingTasks": "即将到来的任务",
-    "allClear": "一切正常。",
+    "allClear": "一切正常",
     "noUpcomingOrOverdue": "没有即将到来或逾期的任务。",
     "newWorkOrder": "新建工单",
     "vsLastWeek": "vs last week",
@@ -223,7 +223,12 @@
     "vsLastMonth": "vs last month",
     "totalVessels": "Total Vessels",
     "liveConnection": "Live Connection",
-    "quickActions": "Quick Actions",
+    "quickActions": {
+      "newWO": "新建工单",
+      "newMaintenance": "新建维护",
+      "newFacility": "新建{{facility}}",
+      "newPersonnel": "新建人员"
+    },
     "needsAttention": "needs attention",
     "overdue": "Overdue",
     "activeWorkOrders": "Active Work Orders",
@@ -248,7 +253,11 @@
     "criticalAlarms": "关键告警",
     "overdueServices": "逾期维修",
     "activeServiceOrders": "活跃服务工单",
-    "activeJobs": "活跃任务"
+    "activeJobs": "活跃任务",
+    "upcomingIn30d": "即将到来（30天）",
+    "thisWeek": "本周",
+    "noEventsThisWeek": "本周没有计划的工作",
+    "scopeThisFacility": "范围：当前设施"
   },
   "workOrders": {
     "title": "工单",
@@ -395,7 +404,10 @@
     "loadError": "Could not load {{facilities}}",
     "hint": "Manage all your company's {{facility}}/vessel records here. {{systems}} and {{parts}} are defined under each {{facility}}.",
     "nameRequired": "{{facility}} name is required",
-    "selectCountry": "Select country..."
+    "selectCountry": "Select country...",
+    "searchPlaceholder": "搜索{{entity}}...",
+    "countRegistered": "已注册 {{count}} 个",
+    "allSectors": "所有行业"
   },
   "inventory": {
     "title": "库存",
@@ -952,7 +964,22 @@
       "title": "Welcome to Neryth CMMS"
     },
     "subtitle": "Let's set up your workspace",
-    "step": "Step"
+    "step": "Step",
+    "setup": {
+      "title": "完成设置",
+      "progress": "已完成 {{done}}/{{total}} 步",
+      "firstFacility": "添加第一个{{facility}}",
+      "firstPersonnel": "邀请第一位团队成员",
+      "firstPart": "添加第一个{{part}}",
+      "firstWO": "创建第一个工单",
+      "firstSLA": "配置第一个SLA",
+      "duration1m": "1分钟",
+      "duration30s": "30秒",
+      "expand": "展开设置指南",
+      "collapse": "收起设置指南",
+      "dismiss": "隐藏设置指南",
+      "dismissConfirm": "隐藏"
+    }
   },
   "photos": {
     "supportedFormats": "JPEG, PNG, WebP up to 10MB",
@@ -1355,7 +1382,19 @@
     "maritime": "Maritime",
     "manufacturing": "Manufacturing",
     "transportation": "Transport",
-    "energy": "Energy"
+    "energy": "Energy",
+    "DEFAULT": "通用",
+    "GENERAL": "通用",
+    "MARITIME": "海事",
+    "AVIATION": "航空",
+    "MANUFACTURING": "制造",
+    "FACILITY_MANAGEMENT": "设施管理",
+    "TRANSPORTATION": "运输",
+    "ENERGY": "能源",
+    "TELECOMMUNICATIONS": "电信",
+    "AGRICULTURE": "农业",
+    "CONSTRUCTION": "建筑",
+    "WATER_WASTEWATER": "水务"
   },
   "commandPalette": {
     "quickActions": "Quick Actions",
@@ -1805,5 +1844,41 @@
     "set": "set",
     "roll": "rulo",
     "pair": "çift"
+  },
+  "shortcuts": {
+    "title": "键盘快捷键",
+    "navigation": "导航",
+    "creation": "创建",
+    "general": "通用",
+    "openPalette": "打开命令面板",
+    "closeDialogs": "关闭对话框",
+    "showHelp": "显示此帮助"
+  },
+  "assistant": {
+    "aiAssistant": "AI 助手",
+    "feedback": "发送反馈",
+    "dockLabel": "助手"
+  },
+  "status": {
+    "OVERDUE": "已逾期",
+    "DUE_SOON": "即将到期",
+    "UPCOMING": "即将进行",
+    "PENDING": "待处理",
+    "APPROVED": "已批准",
+    "REJECTED": "已拒绝",
+    "DRAFT": "草稿",
+    "OPEN": "开放",
+    "IN_PROGRESS": "进行中",
+    "COMPLETED": "已完成",
+    "CANCELLED": "已取消",
+    "CRITICAL": "紧急",
+    "HIGH": "高",
+    "MEDIUM": "中",
+    "LOW": "低",
+    "WAITING_PART": "等待零件",
+    "WAITING_CUSTOMER_APPROVAL": "等待批准",
+    "WAITING_EXTERNAL_SERVICE": "外部服务",
+    "WAITING_CAPACITY": "等待产能",
+    "WAITING_OTHER": "等待中"
   }
 }

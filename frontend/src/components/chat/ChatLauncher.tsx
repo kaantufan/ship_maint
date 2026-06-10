@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { ChatCircle as MessageCircle, X } from '@phosphor-icons/react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ChatPanel from './ChatPanel';
@@ -6,7 +6,10 @@ import { useChatStore } from '../../store/chatStore';
 
 type ChatbotType = 'HELP' | 'MANUAL' | 'MAINTENANCE';
 
-export default function ChatLauncher() {
+/** v7.4 A9: AssistantDock opens the chat via this event; own FAB can be hidden. */
+export const OPEN_CHAT_EVENT = 'neryth:open-chat';
+
+export default function ChatLauncher({ hideTrigger = false }: { hideTrigger?: boolean }) {
   const [isOpen, setIsOpen] = useState(false);
   const [chatbotType, setChatbotType] = useState<ChatbotType>('HELP');
   const [hasInteracted, setHasInteracted] = useState(false);
@@ -18,6 +21,16 @@ export default function ChatLauncher() {
     setChatOpen(next);
     if (!hasInteracted) setHasInteracted(true);
   };
+
+  useEffect(() => {
+    const open = () => {
+      setIsOpen(true);
+      setChatOpen(true);
+      setHasInteracted(true);
+    };
+    window.addEventListener(OPEN_CHAT_EVENT, open);
+    return () => window.removeEventListener(OPEN_CHAT_EVENT, open);
+  }, [setChatOpen]);
 
   const handleClose = useCallback(() => {
     setIsOpen(false);
@@ -36,6 +49,7 @@ export default function ChatLauncher() {
       />
 
       {/* Floating Action Button */}
+      {!hideTrigger && (
       <AnimatePresence mode="wait">
         <motion.button
           key={isOpen ? 'close' : 'open'}
@@ -64,6 +78,7 @@ export default function ChatLauncher() {
           )}
         </motion.button>
       </AnimatePresence>
+      )}
     </>
   );
 }

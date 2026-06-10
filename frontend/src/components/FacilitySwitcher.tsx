@@ -8,36 +8,36 @@ import { useFacilityStore, type Sector } from '../store/facilityStore';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 
-const SECTOR_LABELS: Record<Sector, string> = {
-  DEFAULT: 'General',
-  MARITIME: 'Maritime',
-  AVIATION: 'Aviation',
-  MANUFACTURING: 'Manufacturing',
-  FACILITY_MANAGEMENT: 'Facility Mgmt',
-  TRANSPORTATION: 'Transport',
-  ENERGY: 'Energy',
-  TELECOMMUNICATIONS: 'Telecom',
-  AGRICULTURE: 'Agriculture',
-  CONSTRUCTION: 'Construction',
-  WATER_WASTEWATER: 'Water/Waste',
-};
-
 function SectorBadge({ sector }: { sector: Sector }) {
+  const { t } = useTranslation();
   return (
     <span
       className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium tracking-wide uppercase bg-n-panel-alt text-n-accent"
     >
-      {SECTOR_LABELS[sector] || sector}
+      {t(`sectors.${sector}`, sector)}
     </span>
   );
 }
 
+/** v7.4 A23: show the inline search once the list gets long */
+const SEARCH_THRESHOLD = 8;
+
 export default function FacilitySwitcher() {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const ref = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const { t: i18t } = useTranslation();
   const { currentFacility, setCurrentFacility } = useFacilityStore();
+
+  // v7.4 A23: reset + focus search whenever the dropdown opens
+  useEffect(() => {
+    if (open) {
+      setQuery('');
+      setTimeout(() => searchRef.current?.focus(), 50);
+    }
+  }, [open]);
 
   const { data } = useQuery({
     queryKey: queryKeys.facilities.all(),
@@ -97,6 +97,11 @@ export default function FacilitySwitcher() {
     setOpen(false);
   };
 
+  // v7.4 A23: client-side filter (list already in memory)
+  const visibleFacilities = query.trim()
+    ? facilities.filter((f) => f.name.toLowerCase().includes(query.trim().toLowerCase()))
+    : facilities;
+
   return (
     <div className="relative" ref={ref}>
       {/* Trigger button */}
@@ -114,7 +119,7 @@ export default function FacilitySwitcher() {
             <SectorBadge sector={currentFacility.sector} />
           </div>
         ) : (
-          <span className="text-n-muted font-medium">{i18t('facilities.selectFacility') || 'Tesis Seçin'}</span>
+          <span className="text-n-muted font-medium">{i18t('facilities.selectFacility', 'Select facility')}</span>
         )}
         <ChevronDown
           size={14}
@@ -132,14 +137,28 @@ export default function FacilitySwitcher() {
             transition={{ duration: 0.16, ease: [0.4, 0, 0.2, 1] }}
             className="absolute left-0 top-full mt-2 w-72 rounded-xl overflow-hidden shadow-dropdown dropdown-glass z-50"
           >
+            {/* Search (v7.4 A23 — only for longer lists) */}
+            {facilities.length >= SEARCH_THRESHOLD && (
+              <div className="p-1.5" style={{ borderBottom: '1px solid rgb(var(--n-border) / 0.24)' }}>
+                <input
+                  ref={searchRef}
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={i18t('facilities.searchPlaceholder', { defaultValue: 'Search...', entity: '' }).trim()}
+                  className="w-full px-3 py-2 rounded-lg bg-n-panel-alt text-sm text-n-text placeholder:text-n-muted outline-none focus:ring-2 focus:ring-n-accent/30"
+                />
+              </div>
+            )}
+
             {/* Facility list */}
-            <div className="max-h-64 overflow-y-auto p-1.5">
-              {facilities.length === 0 && (
+            <div className="max-h-80 overflow-y-auto p-1.5">
+              {visibleFacilities.length === 0 && (
                 <p className="px-3 py-4 text-sm text-n-muted text-center">
-                  No facilities found
+                  {i18t('facilities.noResults', 'No facilities found')}
                 </p>
               )}
-              {facilities.map((facility) => {
+              {visibleFacilities.map((facility) => {
                 const isSelected = currentFacility?.id === facility.id;
                 return (
                   <button
@@ -175,7 +194,7 @@ export default function FacilitySwitcher() {
                 className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-accent hover:bg-n-panel-alt/50 transition-colors duration-150"
               >
                 <Plus className="w-4 h-4" />
-                {i18t('facilities.manageFacilities') || 'Tesisleri Yönet'}
+                {i18t('facilities.manageFacilities', 'Manage Facilities')}
               </button>
             </div>
           </motion.div>

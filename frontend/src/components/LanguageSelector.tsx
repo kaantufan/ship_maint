@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, startTransition } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CaretDown as ChevronDown, Globe } from '@phosphor-icons/react';
 
@@ -46,8 +46,12 @@ export default function LanguageSelector({ variant = 'default', className = '' }
     }, []);
 
     const handleSelect = (code: string) => {
-        i18n.changeLanguage(code);
         setIsOpen(false);
+        // v7.4 A2: language change re-renders the whole tree at once; mark it as
+        // a transition so the click stays responsive instead of freezing the UI.
+        startTransition(() => {
+            i18n.changeLanguage(code);
+        });
     };
 
     if (variant === 'compact') {

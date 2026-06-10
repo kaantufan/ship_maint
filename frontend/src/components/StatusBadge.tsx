@@ -2,6 +2,7 @@
  * StatusBadge — Neryth 3.1 Cinematic Status System
  * Icon + label badges with strong semantic color identity.
  */
+import { useTranslation } from 'react-i18next';
 import type { Icon as IconType } from '@phosphor-icons/react';
 import {
     Warning as AlertTriangle, Clock, CheckCircle as CheckCircle2, XCircle,
@@ -172,6 +173,7 @@ export default function StatusBadge({
     label,
     className = '',
 }: StatusBadgeProps) {
+    const { t } = useTranslation();
     const spec = STATUS_MAP[status] ?? {
         label: status,
         icon: Circle,
@@ -180,7 +182,8 @@ export default function StatusBadge({
     };
 
     const Icon = spec.icon;
-    const displayLabel = label ?? spec.label;
+    // v7.4 A4: badge labels go through i18n (status.OPEN, status.PENDING, ...)
+    const displayLabel = label ?? t(`status.${status}`, spec.label);
 
     const isSmall = size === 'sm';
 

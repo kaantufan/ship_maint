@@ -10,6 +10,7 @@ import partRoutes from './parts';
 import maintenanceRoutes from './maintenance';
 import maintenanceTypeRoutes from './maintenanceTypes';
 import dashboardRoutes from './dashboard';
+import searchRoutes from './search';
 import documentRoutes from './documents';
 import manualRoutes from './manuals';
 import personnelRoutes from './personnel';
@@ -163,6 +164,7 @@ v1.use('/parts', partRoutes);
 v1.use('/maintenance', maintenanceRoutes);
 v1.use('/maintenance-types', maintenanceTypeRoutes);
 v1.use('/dashboard', dashboardRoutes);
+v1.use('/search', searchRoutes); // v7.4 A12 — global record search (command palette)
 v1.use('/documents', documentRoutes);
 v1.use('/manuals', manualRoutes);
 v1.use('/personnel', personnelRoutes);

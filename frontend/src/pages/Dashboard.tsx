@@ -14,17 +14,14 @@ import {
     Tray as Inbox,
     ClipboardText as ClipboardList,
     CheckCircle as CheckCircle2,
-    Boat as Ship,
-    Buildings as Building2,
     Wrench,
     Pulse as Activity,
     Lightning as Zap,
     Calendar,
-    Package,
     ShieldCheck,
 } from '@phosphor-icons/react';
 import { formatDistanceToNow, format } from 'date-fns';
-import { enUS } from 'date-fns/locale';
+import { getDateLocale } from '../lib/dateLocale';
 import { Link, useNavigate } from 'react-router-dom';
 
 // Neryth 4.0 UI Components
@@ -39,7 +36,7 @@ import {
 } from '../components/ui';
 
 // Legacy Components
-import MaintenanceCalendar from '../components/MaintenanceCalendar';
+import WeekAgenda from '../components/WeekAgenda';
 import LastActions from '../components/LastActions';
 import StatusBadge, { DaysBadge } from '../components/StatusBadge';
 import QuickActionsBar from "../components/QuickActionsBar";
@@ -47,11 +44,8 @@ import SetupChecklist from "../components/SetupChecklist";
 import { getWidgetsForSector } from "../config/dashboardWidgetRegistry";
 
 // ============================================
-// DASHBOARD V7.1 — Sector-Aware Premium Layout
+// DASHBOARD V7.4 — Sector-Aware Premium Layout
 // ============================================
-
-// Fleet sektörleri (memory: feedback_widgets_ok_sidebar_redesign)
-const FLEET_SECTORS: Sector[] = ['MARITIME', 'AVIATION', 'TRANSPORTATION'];
 
 // Sektörel KPI #4 (sağ üst KPI kartı) etiketi/değer kaynağı
 function getHealthKpi(sector: Sector | undefined, t: (k: string) => string, stats: any) {
@@ -117,23 +111,6 @@ function getActiveWorkKpi(sector: Sector | undefined, t: (k: string) => string, 
     }
 }
 
-// Quick actions sektör matrisi (NERYTH_V71_SECTOR_TERMINOLOGY_MATRIX.md §7)
-function getQuickActions(sector: Sector | undefined, term: ReturnType<typeof useTerminology>) {
-    const isFleet = sector ? FLEET_SECTORS.includes(sector) : false;
-    if (isFleet) {
-        return [
-            { label: term.fleet, href: '/fleet', icon: <Ship size={14} /> },
-            { label: term.maintenance, href: '/maintenance', icon: <Wrench size={14} /> },
-            { label: term.inventory, href: '/inventory', icon: <Package size={14} /> },
-        ];
-    }
-    return [
-        { label: term.facilities, href: '/facilities', icon: <Building2 size={14} /> },
-        { label: term.maintenance, href: '/maintenance', icon: <Wrench size={14} /> },
-        { label: term.inventory, href: '/inventory', icon: <Package size={14} /> },
-    ];
-}
-
 export default function Dashboard() {
     const navigate = useNavigate();
     const { t } = useTranslation();
@@ -170,15 +147,10 @@ export default function Dashboard() {
     const activities = activityData?.data || [];
     const stats = statsData?.data || {};
 
-    // V7.1: Toplam tesis sayısı — backend `stats.facilities` (her sektörde aynı)
-    // Eski `stats.totalVessels` field'ı V6 stub'tu, kaldırıldı.
-    const totalFacilities = stats.facilities ?? stats.totalFacilities ?? 0;
-
-    // V7.1: Sektörel KPI çözümleyiciler
+    // V7.4: Sektörel KPI çözümleyiciler
     const healthKpi = getHealthKpi(sector, t, stats);
     const criticalKpi = getCriticalKpi(sector, t, stats, overdue.length);
     const activeWorkKpi = getActiveWorkKpi(sector, t, stats);
-    const quickActions = getQuickActions(sector, term);
     const sectorWidgets = getWidgetsForSector(sector);
 
     const calendarUpcoming = useMemo(() => upcoming.map((item: any) => ({
@@ -223,7 +195,14 @@ export default function Dashboard() {
             {/* V6: Personal Assistant Greeting (first visit of session) */}
             <PersonalAssistant />
             <QuickActionsBar />
-            <SetupChecklist facilityCount={1} personnelCount={0} partsCount={0} workOrderCount={0} slaCount={0} />
+            {/* v7.4 A10: real counts from stats (was hard-coded) */}
+            <SetupChecklist
+                facilityCount={stats.facilities ?? 0}
+                personnelCount={stats.personnel ?? 0}
+                partsCount={stats.parts ?? 0}
+                workOrderCount={stats.openWorkOrders ?? 0}
+                slaCount={stats.slas ?? 0}
+            />
 
             {/* ==========================================
                PAGE HEADER — Sector-aware
@@ -234,9 +213,6 @@ export default function Dashboard() {
                         <h1 className="text-4xl font-bold tracking-tight text-[rgb(var(--n-text-0))]">
                             {t('dashboard.overviewTitle', { entity: term.facilities })}
                         </h1>
-                        <Badge variant="outline" dot dotPosition="left" className="hidden sm:flex">
-                            {t('dashboard.liveTracking')}
-                        </Badge>
                     </div>
                     <p className="text-sm text-[rgb(var(--n-muted))] flex items-center gap-3 flex-wrap">
                         {currentFacility && (
@@ -248,15 +224,12 @@ export default function Dashboard() {
                                     </span>
                                 </span>
                                 <span className="text-[rgb(var(--n-border))]">|</span>
+                                <span className="text-xs">{t('dashboard.scopeThisFacility')}</span>
+                                <span className="text-[rgb(var(--n-border))]">|</span>
                             </>
                         )}
-                        <span className="flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-[rgb(var(--n-ok))] animate-pulse" />
-                            {t('dashboard.liveConnection')}
-                        </span>
-                        <span className="text-[rgb(var(--n-border))]">|</span>
                         <span className="tabular-nums">
-                            {format(new Date(), 'dd MMMM yyyy, HH:mm', { locale: enUS })}
+                            {format(new Date(), 'dd MMMM yyyy, HH:mm', { locale: getDateLocale() })}
                         </span>
                     </p>
                 </div>
@@ -267,7 +240,7 @@ export default function Dashboard() {
                         size="lg"
                         glow
                         leftIcon={<Plus size={18} />}
-                        onClick={() => navigate('/work-orders')}
+                        onClick={() => navigate('/work-orders?create=true')}
                         className="shadow-[0_0_20px_rgba(34,211,238,0.2)]"
                     >
                         {t('dashboard.newWorkOrder')}
@@ -276,14 +249,13 @@ export default function Dashboard() {
             </div>
 
             {/* ==========================================
-               KPI STATS ROW — Sector-aware
+               KPI STATS ROW — Sector-aware, facility-scoped (v7.4 A6)
                ========================================== */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <StatCard
-                    title={t('dashboard.totalEntity', { entity: term.facilities })}
-                    value={totalFacilities}
-                    trend={stats.facilitiesTrend ? { value: stats.facilitiesTrend, label: t('dashboard.vsLastMonth') } : undefined}
-                    icon={(sector && FLEET_SECTORS.includes(sector)) ? <Ship size={18} /> : <Building2 size={18} />}
+                    title={t('dashboard.upcomingIn30d')}
+                    value={upcoming.length}
+                    icon={<Calendar size={18} />}
                     iconColor="default"
                 />
                 <StatCard
@@ -296,7 +268,7 @@ export default function Dashboard() {
                 <StatCard
                     title={criticalKpi.label}
                     value={criticalKpi.value}
-                    trend={{ value: Number(criticalKpi.value) > 0 ? 1 : 0, label: t('dashboard.needsAttention') }}
+                    trend={Number(criticalKpi.value) > 0 ? { value: 1, label: t('dashboard.needsAttention') } : undefined}
                     icon={criticalKpi.icon}
                     iconColor={Number(criticalKpi.value) > 0 ? 'danger' : 'success'}
                 />
@@ -315,7 +287,7 @@ export default function Dashboard() {
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 auto-rows-fr">
                 <SpotlightCard className="lg:col-span-2 flex flex-col">
                     <CardHeader
-                        title={t('dashboard.schedule')}
+                        title={t('dashboard.thisWeek')}
                         icon={<Calendar size={18} className="text-[rgb(var(--n-accent))]" />}
                         action={
                             <Link to="/maintenance">
@@ -330,8 +302,8 @@ export default function Dashboard() {
                             </Link>
                         }
                     />
-                    <CardContent className="flex-1 min-h-[320px]">
-                        <MaintenanceCalendar upcoming={calendarUpcoming} overdue={calendarOverdue} />
+                    <CardContent className="flex-1 min-h-[280px]">
+                        <WeekAgenda upcoming={calendarUpcoming} overdue={calendarOverdue} />
                     </CardContent>
                 </SpotlightCard>
 
@@ -392,7 +364,7 @@ export default function Dashboard() {
                                                 {activity.date && (
                                                     <>
                                                         <span className="mx-1">·</span>
-                                                        {formatDistanceToNow(new Date(activity.date), { addSuffix: true, locale: enUS })}
+                                                        {formatDistanceToNow(new Date(activity.date), { addSuffix: true, locale: getDateLocale() })}
                                                     </>
                                                 )}
                                             </p>
@@ -494,27 +466,6 @@ export default function Dashboard() {
                     })}
                 </div>
             )}
-
-            {/* ==========================================
-               QUICK ACTIONS BAR — Sector-aware
-               ========================================== */}
-            <div className="flex flex-wrap items-center gap-2 pt-4 border-t border-[rgb(var(--n-border))]/30">
-                <span className="text-xs font-semibold text-[rgb(var(--n-muted))] uppercase tracking-wider mr-2">
-                    {t('dashboard.quickActions')}
-                </span>
-                {quickActions.map((qa) => (
-                    <Button
-                        key={qa.href}
-                        variant="secondary"
-                        size="sm"
-                        leftIcon={qa.icon}
-                        onClick={() => navigate(qa.href)}
-                        className="rounded-full"
-                    >
-                        {qa.label}
-                    </Button>
-                ))}
-            </div>
         </div>
     );
 }

@@ -9,15 +9,31 @@ function getSystemTheme(): 'light' | 'dark' {
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+let themeSwitchTimer: ReturnType<typeof setTimeout> | null = null;
+
 function applyTheme(theme: Theme) {
     const root = document.documentElement;
     const resolved = theme === 'system' ? getSystemTheme() : theme;
-    
-    if (resolved === 'dark') {
-        root.classList.add('dark');
-    } else {
-        root.classList.remove('dark');
-    }
+    const isAlready = root.classList.contains('dark') === (resolved === 'dark');
+    if (isAlready) return;
+
+    // A1 (v7.4): a theme flip invalidates every CSS transition/animation at once
+    // on a large DOM, which can lock the main thread for seconds. Suspend all
+    // transitions/animations during the flip, re-enable right after.
+    root.classList.add('theme-switching');
+    if (themeSwitchTimer) clearTimeout(themeSwitchTimer);
+
+    requestAnimationFrame(() => {
+        if (resolved === 'dark') {
+            root.classList.add('dark');
+        } else {
+            root.classList.remove('dark');
+        }
+        themeSwitchTimer = setTimeout(() => {
+            root.classList.remove('theme-switching');
+            themeSwitchTimer = null;
+        }, 150);
+    });
 }
 
 export function useTheme() {

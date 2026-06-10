@@ -100,8 +100,8 @@
     /* #F8FAFC - Off white */
     --n-text-1: 203 213 225;
     /* #CBD5E1 - Light slate */
-    --n-muted: 100 116 139;
-    /* #64748B - Muted slate */
+    --n-muted: 148 163 184;
+    /* #94A3B8 - Muted slate (v7.4 A19: was #64748B — failed WCAG AA on dark panels) */
     
     /* Accent - Cyan/Turquoise (Ocean Tech) */
     --n-accent: 34 211 238;
@@ -137,6 +137,20 @@
     --n-shadow-panel-hover: 0 10px 36px rgba(34, 211, 238, 0.20), 0 4px 12px rgba(0, 0, 0, 0.62);
     --n-shadow-elevated: 0 16px 48px -4px rgba(0, 0, 0, 0.80), 0 0 0 1px rgba(255, 255, 255, 0.05);
     --n-shadow-dropdown: 0 12px 36px rgba(0, 0, 0, 0.70), 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+/* ============================================
+   THEME SWITCH GUARD (v7.4 A1)
+   While the `dark` class flips, every CSS transition/animation on the page
+   gets invalidated at once — on large DOMs this can freeze the main thread.
+   useTheme adds .theme-switching for ~150ms around the flip.
+   ============================================ */
+.theme-switching,
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+    transition: none !important;
+    animation: none !important;
 }
 
 /* ============================================

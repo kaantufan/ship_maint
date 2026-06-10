@@ -23,3 +23,5 @@ export { complianceAPI } from './compliance';
 export { purchaseOrdersAPI } from './purchaseOrders';
 export { sensorsAPI as sensorAPI, timeEntriesAPI } from './sensors';
 export { workOrderCommentsAPI } from './workOrderComments';
+export { searchAPI } from './search';
+export type { GlobalSearchResults } from './search';

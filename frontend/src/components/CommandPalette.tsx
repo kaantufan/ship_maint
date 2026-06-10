@@ -1,38 +1,25 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
+import { searchAPI } from '../services/api';
 import {
     MagnifyingGlass as Search,
-    House as Home,
     Users,
     Buildings as Building2,
-    ClipboardText as ClipboardList,
-    Plus,
     ListChecks,
     Package,
-    Truck,
-    BookOpenText as BookOpen,
-    GearSix as Settings,
     FileText,
-    Wrench,
-    Boat as Ship,
     X,
 } from '@phosphor-icons/react';
 import { useTranslation } from 'react-i18next';
 import { useTerminology } from '../hooks/useTerminology';
 import { useFacilityStore } from '../store/facilityStore';
 import { FLEET_SECTORS } from '../config/sidebarRegistry';
+import { buildPaletteCommands, type CommandItem } from '../lib/paletteCommands';
 
-interface CommandItem {
-    id: string;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    path?: string;
-    action?: () => void;
-    shortcut?: string;
-    section: 'navigation' | 'quickActions';
-    keywords: string[];
-}
+// v7.4 A24: CommandItem + buildPaletteCommands moved to lib/paletteCommands
+// (own module so test mocks of CommandPalette don't break ShortcutHelpModal).
 
 export default function CommandPalette() {
     const [isOpen, setIsOpen] = useState(false);
@@ -46,151 +33,64 @@ export default function CommandPalette() {
     const currentSector = useFacilityStore((s) => s.currentFacility?.sector);
     const fleetEnabled = !!currentSector && (FLEET_SECTORS as readonly string[]).includes(currentSector);
 
-    // Generate commands based on terminology
-    const commands = useMemo<CommandItem[]>(() => {
-        const term = terminology;
+    // Generate commands based on terminology (single source: buildPaletteCommands)
+    const commands = useMemo<CommandItem[]>(
+        () => buildPaletteCommands(terminology, t as any, fleetEnabled),
+        [terminology, fleetEnabled, t]
+    );
 
+    // v7.4 A12 — global record search (debounced via React state + staleTime)
+    const trimmed = search.trim();
+    const { data: recordData, isFetching: recordsLoading } = useQuery({
+        queryKey: ['global-search', trimmed],
+        queryFn: ({ signal }) => searchAPI.global(trimmed, signal),
+        enabled: isOpen && trimmed.length >= 2,
+        staleTime: 15_000,
+        placeholderData: (prev) => prev,
+    });
+
+    const recordItems = useMemo<CommandItem[]>(() => {
+        if (trimmed.length < 2 || !recordData?.data) return [];
+        const r = recordData.data;
         return [
-            // Navigation
-            {
-                id: 'home',
-                label: term.dashboard,
-                icon: Home,
-                path: '/',
-                shortcut: 'G D',
-                section: 'navigation',
-                keywords: ['dashboard', 'home', 'main', 'ana sayfa', 'kontrol paneli'],
-            },
-            {
-                id: 'workorders',
-                label: term.workOrders,
+            ...r.workOrders.map((wo) => ({
+                id: `wo-${wo.id}`,
+                label: wo.title,
+                sublabel: [wo.status, wo.facility].filter(Boolean).join(' · '),
                 icon: ListChecks,
-                path: '/work-orders',
-                shortcut: 'G W',
-                section: 'navigation',
-                keywords: ['work orders', 'iş emirleri', 'orders', 'emirler', 'tasks'],
-            },
-            {
-                id: 'maintenance',
-                label: term.maintenance,
-                icon: ClipboardList,
-                path: '/maintenance',
-                shortcut: 'G M',
-                section: 'navigation',
-                keywords: ['maintenance', 'bakım', 'records', 'kayıtlar'],
-            },
-            // Fleet entry only for fleet sectors (MARITIME/AVIATION/TRANSPORTATION) — see B10 note above
-            ...(fleetEnabled ? [{
-                id: 'fleet',
-                label: term.fleet,
-                icon: Ship,
-                path: '/fleet',
-                shortcut: 'G F',
-                section: 'navigation' as const,
-                keywords: ['fleet', 'filo', 'vessels', 'ships', 'gemiler'],
-            }] : []),
-            {
-                id: 'facilities',
-                label: term.facilities,
+                path: `/work-orders/${wo.id}`,
+                section: 'records' as const,
+                keywords: [],
+            })),
+            ...r.facilities.map((f) => ({
+                id: `fac-${f.id}`,
+                label: f.name,
+                sublabel: f.sector?.replace(/_/g, ' '),
                 icon: Building2,
-                path: '/facilities',
-                shortcut: 'G T',
-                section: 'navigation',
-                keywords: ['facilities', 'tesisler', 'locations', 'places'],
-            },
-            {
-                id: 'inventory',
-                label: term.inventory,
+                path: `/facilities/${f.id}`,
+                section: 'records' as const,
+                keywords: [],
+            })),
+            ...r.parts.map((p) => ({
+                id: `part-${p.id}`,
+                label: p.name,
+                sublabel: [p.system, p.facility].filter(Boolean).join(' · '),
                 icon: Package,
-                path: '/inventory',
-                shortcut: 'G I',
-                section: 'navigation',
-                keywords: ['inventory', 'envanter', 'stock', 'parts', 'parçalar'],
-            },
-            {
-                id: 'suppliers',
-                label: term.suppliers,
-                icon: Truck,
-                path: '/suppliers',
-                shortcut: 'G S',
-                section: 'navigation',
-                keywords: ['suppliers', 'tedarikçiler', 'vendors', 'providers'],
-            },
-            {
-                id: 'manuals',
-                label: term.manuals,
-                icon: BookOpen,
-                path: '/manuals',
-                shortcut: 'G B',
-                section: 'navigation',
-                keywords: ['manuals', 'el kitapları', 'books', 'guides', 'documents'],
-            },
-            {
-                id: 'personnel',
-                label: term.personnel,
+                path: p.facilityId ? `/facilities/${p.facilityId}` : '/facilities',
+                section: 'records' as const,
+                keywords: [],
+            })),
+            ...r.personnel.map((u) => ({
+                id: `person-${u.id}`,
+                label: u.name,
+                sublabel: u.email,
                 icon: Users,
                 path: '/personnel',
-                shortcut: 'G P',
-                section: 'navigation',
-                keywords: ['personnel', 'personel', 'staff', 'users', 'employees'],
-            },
-            {
-                id: 'settings',
-                label: term.settings,
-                icon: Settings,
-                path: '/settings',
-                shortcut: 'G E',
-                section: 'navigation',
-                keywords: ['settings', 'ayarlar', 'configuration', 'preferences'],
-            },
-            // Quick Actions
-            {
-                id: 'create-workorder',
-                label: t('workOrders.create', 'Create Work Order'),
-                icon: Plus,
-                path: '/work-orders?create=true',
-                shortcut: 'C W',
-                section: 'quickActions',
-                keywords: [
-                    'create work order',
-                    'new work order',
-                    'iş emri oluştur',
-                    'yeni iş emri',
-                    'add work order',
-                ],
-            },
-            {
-                id: 'create-facility',
-                label: t("commandPalette.createFacility", "Create {{facility}}", { facility: term.facility }),
-                icon: Building2,
-                path: '/facilities?create=true',
-                shortcut: 'C F',
-                section: 'quickActions',
-                keywords: [
-                    'create facility',
-                    'new facility',
-                    'tesis ekle',
-                    'yeni tesis',
-                    'add facility',
-                ],
-            },
-            {
-                id: 'create-maintenance',
-                label: t("commandPalette.createMaintenance", "Create {{maintenance}} Record", { maintenance: term.maintenance }),
-                icon: Wrench,
-                path: '/maintenance?create=true',
-                shortcut: 'C M',
-                section: 'quickActions',
-                keywords: [
-                    'create maintenance',
-                    'new maintenance',
-                    'bakım kaydı oluştur',
-                    'yeni bakım',
-                    'add maintenance',
-                ],
-            },
+                section: 'records' as const,
+                keywords: [],
+            })),
         ];
-    }, [terminology, fleetEnabled, t]);
+    }, [recordData, trimmed]);
 
     // Listen for Ctrl+K or Cmd+K
     useEffect(() => {
@@ -230,7 +130,7 @@ export default function CommandPalette() {
     // Group by section
     const navigationItems = filtered.filter((cmd) => cmd.section === 'navigation');
     const quickActionItems = filtered.filter((cmd) => cmd.section === 'quickActions');
-    const allFiltered = [...navigationItems, ...quickActionItems];
+    const allFiltered = [...navigationItems, ...quickActionItems, ...recordItems];
 
     // Handle selection
     const handleSelect = useCallback(
@@ -292,7 +192,12 @@ export default function CommandPalette() {
                 <cmd.icon
                     className={`w-4 h-4 flex-shrink-0 ${isSelected ? 'text-n-accent' : 'text-n-muted'}`}
                 />
-                <span className="flex-1 text-sm font-medium truncate">{cmd.label}</span>
+                <span className="flex-1 min-w-0">
+                    <span className="block text-sm font-medium truncate">{cmd.label}</span>
+                    {cmd.sublabel && (
+                        <span className="block text-[11px] text-n-muted truncate">{cmd.sublabel}</span>
+                    )}
+                </span>
                 {cmd.shortcut && (
                     <span className={`text-xs px-1.5 py-0.5 rounded ${isSelected ? 'bg-n-accent/20' : 'bg-n-panel-alt'}`}>
                         {cmd.shortcut}
@@ -382,6 +287,28 @@ export default function CommandPalette() {
                                                 )}
                                             </div>
                                         )}
+
+                                        {/* Records Section (v7.4 A12) */}
+                                        {trimmed.length >= 2 && (
+                                            <div className="space-y-0.5 pt-2 border-t border-n-border/30">
+                                                <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-n-muted/60">
+                                                    {t('commandPalette.records', 'Records')}
+                                                    {recordsLoading && <span className="ml-2 normal-case font-normal">{t('commandPalette.searching', 'searching…')}</span>}
+                                                </p>
+                                                {recordItems.length === 0 && !recordsLoading ? (
+                                                    <p className="px-3 py-2 text-xs text-n-muted">
+                                                        {t('commandPalette.noRecords', 'No matching records')}
+                                                    </p>
+                                                ) : (
+                                                    recordItems.map((cmd) =>
+                                                        renderCommandItem(
+                                                            cmd,
+                                                            allFiltered.findIndex((c) => c.id === cmd.id)
+                                                        )
+                                                    )
+                                                )}
+                                            </div>
+                                        )}
                                     </>
                                 )}
                             </div>
@@ -391,16 +318,16 @@ export default function CommandPalette() {
                                 <div className="flex items-center gap-4">
                                     <span className="flex items-center gap-1">
                                         <kbd className="px-1.5 py-0.5 bg-n-panel rounded text-[10px] font-sans border border-n-border">↑↓</kbd>
-                                        <span>navigate</span>
+                                        <span>{t('commandPalette.navigate', 'navigate')}</span>
                                     </span>
                                     <span className="flex items-center gap-1">
                                         <kbd className="px-1.5 py-0.5 bg-n-panel rounded text-[10px] font-sans border border-n-border">↵</kbd>
-                                        <span>select</span>
+                                        <span>{t('commandPalette.select', 'select')}</span>
                                     </span>
                                 </div>
                                 <span className="flex items-center gap-1">
                                     <kbd className="px-1.5 py-0.5 bg-n-panel rounded text-[10px] font-sans border border-n-border">esc</kbd>
-                                    <span>close</span>
+                                    <span>{t('commandPalette.close', 'close')}</span>
                                 </span>
                             </div>
                         </div>

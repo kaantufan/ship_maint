@@ -213,7 +213,7 @@
     "noPendingApprovals": "No hay aprobaciones ni solicitudes pendientes.",
     "criticalAttention": "Atencion critica",
     "upcomingTasks": "Tareas proximas",
-    "allClear": "Todo en orden.",
+    "allClear": "Todo en orden",
     "noUpcomingOrOverdue": "No hay tareas proximas ni vencidas.",
     "newWorkOrder": "Nueva orden de trabajo",
     "vsLastWeek": "vs last week",
@@ -223,7 +223,12 @@
     "vsLastMonth": "vs last month",
     "totalVessels": "Total Vessels",
     "liveConnection": "Live Connection",
-    "quickActions": "Quick Actions",
+    "quickActions": {
+      "newWO": "Nueva orden de trabajo",
+      "newMaintenance": "Nuevo mantenimiento",
+      "newFacility": "Nueva {{facility}}",
+      "newPersonnel": "Nuevo personal"
+    },
     "needsAttention": "needs attention",
     "overdue": "Overdue",
     "activeWorkOrders": "Active Work Orders",
@@ -248,7 +253,11 @@
     "criticalAlarms": "Alarmas críticas",
     "overdueServices": "Servicios vencidos",
     "activeServiceOrders": "Órdenes de servicio activas",
-    "activeJobs": "Tareas activas"
+    "activeJobs": "Tareas activas",
+    "upcomingIn30d": "Próximos (30 días)",
+    "thisWeek": "Esta semana",
+    "noEventsThisWeek": "No hay trabajos programados esta semana",
+    "scopeThisFacility": "Ámbito: esta instalación"
   },
   "workOrders": {
     "title": "Ordenes de trabajo",
@@ -395,7 +404,10 @@
     "loadError": "Could not load {{facilities}}",
     "hint": "Manage all your company's {{facility}}/vessel records here. {{systems}} and {{parts}} are defined under each {{facility}}.",
     "nameRequired": "{{facility}} name is required",
-    "selectCountry": "Select country..."
+    "selectCountry": "Select country...",
+    "searchPlaceholder": "Buscar {{entity}}...",
+    "countRegistered": "{{count}} registrados",
+    "allSectors": "Todos los sectores"
   },
   "inventory": {
     "title": "Inventario",
@@ -952,7 +964,22 @@
       "title": "Welcome to Neryth CMMS"
     },
     "subtitle": "Let's set up your workspace",
-    "step": "Step"
+    "step": "Step",
+    "setup": {
+      "title": "Completa tu configuración",
+      "progress": "{{done}}/{{total}} pasos completados",
+      "firstFacility": "Añade tu primera {{facility}}",
+      "firstPersonnel": "Invita a tu primer miembro",
+      "firstPart": "Añade tu primera {{part}}",
+      "firstWO": "Crea tu primera orden de trabajo",
+      "firstSLA": "Configura tu primer SLA",
+      "duration1m": "1 min",
+      "duration30s": "30 seg",
+      "expand": "Expandir guía",
+      "collapse": "Contraer guía",
+      "dismiss": "Ocultar guía",
+      "dismissConfirm": "Ocultar"
+    }
   },
   "photos": {
     "supportedFormats": "JPEG, PNG, WebP up to 10MB",
@@ -1355,7 +1382,19 @@
     "maritime": "Maritime",
     "manufacturing": "Manufacturing",
     "transportation": "Transport",
-    "energy": "Energy"
+    "energy": "Energy",
+    "DEFAULT": "General",
+    "GENERAL": "General",
+    "MARITIME": "Marítimo",
+    "AVIATION": "Aviación",
+    "MANUFACTURING": "Manufactura",
+    "FACILITY_MANAGEMENT": "Gestión de Instalaciones",
+    "TRANSPORTATION": "Transporte",
+    "ENERGY": "Energía",
+    "TELECOMMUNICATIONS": "Telecom",
+    "AGRICULTURE": "Agricultura",
+    "CONSTRUCTION": "Construcción",
+    "WATER_WASTEWATER": "Agua/Residuales"
   },
   "commandPalette": {
     "quickActions": "Quick Actions",
@@ -1805,5 +1844,41 @@
     "set": "set",
     "roll": "rulo",
     "pair": "çift"
+  },
+  "shortcuts": {
+    "title": "Atajos de teclado",
+    "navigation": "Navegación",
+    "creation": "Crear",
+    "general": "General",
+    "openPalette": "Abrir paleta de comandos",
+    "closeDialogs": "Cerrar diálogos",
+    "showHelp": "Mostrar esta ayuda"
+  },
+  "assistant": {
+    "aiAssistant": "Asistente IA",
+    "feedback": "Enviar comentarios",
+    "dockLabel": "Asistente"
+  },
+  "status": {
+    "OVERDUE": "Vencido",
+    "DUE_SOON": "Vence pronto",
+    "UPCOMING": "Próximo",
+    "PENDING": "Pendiente",
+    "APPROVED": "Aprobado",
+    "REJECTED": "Rechazado",
+    "DRAFT": "Borrador",
+    "OPEN": "Abierto",
+    "IN_PROGRESS": "En curso",
+    "COMPLETED": "Completado",
+    "CANCELLED": "Cancelado",
+    "CRITICAL": "Crítico",
+    "HIGH": "Alto",
+    "MEDIUM": "Medio",
+    "LOW": "Bajo",
+    "WAITING_PART": "Esperando pieza",
+    "WAITING_CUSTOMER_APPROVAL": "Esperando aprobación",
+    "WAITING_EXTERNAL_SERVICE": "Servicio externo",
+    "WAITING_CAPACITY": "Esperando capacidad",
+    "WAITING_OTHER": "En espera"
   }
 }
