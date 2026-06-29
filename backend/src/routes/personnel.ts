@@ -498,7 +498,7 @@ router.patch('/:id/approve', authenticate, canManagePersonnelMiddleware, async (
 
         // Generate a password for the approved user
         const generatedPassword = generateSecurePassword(12);
-        const passwordHash = await bcrypt.hash(generatedPassword, 10);
+        const passwordHash = await bcrypt.hash(generatedPassword, 12);
 
         await db.user.update({
             where: { id: req.params.id },
@@ -570,7 +570,7 @@ router.post('/bulk-approve', authenticate, canManagePersonnelMiddleware,
 
             for (const user of pendingUsers) {
                 const generatedPassword = generateSecurePassword(12);
-                const passwordHash = await bcrypt.hash(generatedPassword, 10);
+                const passwordHash = await bcrypt.hash(generatedPassword, 12);
 
                 await db.user.update({
                     where: { id: user.id },
@@ -688,7 +688,7 @@ router.post('/:id/reset-password', authenticate, canManagePersonnelMiddleware, a
         }
 
         const generatedPassword = generateSecurePassword(12);
-        const passwordHash = await bcrypt.hash(generatedPassword, 10);
+        const passwordHash = await bcrypt.hash(generatedPassword, 12);
 
         await db.user.update({
             where: { id: req.params.id },

@@ -224,7 +224,7 @@ router.post('/', async (req: Request, res: Response) => {
         }
 
         // --- Create company + admin user in a transaction ---
-        const passwordHash = await bcrypt.hash(password, 10);
+        const passwordHash = await bcrypt.hash(password, 12);
         const trialDays = 14;
         const trialEndsAt = new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000);
 

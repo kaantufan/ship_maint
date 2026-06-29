@@ -290,7 +290,7 @@ router.post('/tenants',
                 // 5. Create tenant admin user if email provided
                 let tenantAdmin = null;
                 if (adminEmail) {
-                    const passwordHash = await bcrypt.hash(adminPassword || 'changeme123', 10);
+                    const passwordHash = await bcrypt.hash(adminPassword || 'changeme123', 12);
                     tenantAdmin = await tx.user.create({
                         data: {
                             email: adminEmail,
@@ -952,7 +952,7 @@ router.post('/users',
                 res.status(409).json({ success: false, error: { code: 'EMAIL_EXISTS', message: 'An admin user with this email already exists' } });
                 return;
             }
-            const passwordHash = await bcrypt.hash(password, 10);
+            const passwordHash = await bcrypt.hash(password, 12);
             const created = await prisma.adminUser.create({
                 data: { email, name, passwordHash, role },
                 select: { id: true, email: true, name: true, role: true, isActive: true, createdAt: true }});
@@ -1047,7 +1047,7 @@ router.post('/users/:id/reset-password',
                 res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Admin user not found' } });
                 return;
             }
-            const passwordHash = await bcrypt.hash(newPassword, 10);
+            const passwordHash = await bcrypt.hash(newPassword, 12);
             await prisma.adminUser.update({ where: { id }, data: { passwordHash } });
             await prisma.adminAuditLog.create({
                 data: {

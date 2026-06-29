@@ -28,11 +28,11 @@ const router = Router();
  * branches so an attacker cannot tell "user exists, wrong password" from
  * "user does not exist" by measuring response time.
  *
- * Generated once with: bcrypt.hashSync(crypto.randomBytes(32).toString('hex'), 10)
- * Cost factor MUST match the production bcrypt cost (currently 10).
+ * Generated once with: bcrypt.hashSync(crypto.randomBytes(32).toString('hex'), 12)
+ * Cost factor MUST match the production bcrypt cost (currently 12, #16).
  */
 const DUMMY_BCRYPT_HASH =
-    '$2a$10$wH8yY7lP4zUq.S.6k.DAKuXhCDqZRkQ8xXYOR7dZvN6.h8Xh1RGIu';
+    '$2a$12$hiTnEPRq8F9zp0gIwMLFR.VtWRIIbd.MZ/6U0A4CPs4y3plPC7hi6';
 
 /**
  * Helper: set auth cookies on response.
@@ -895,7 +895,7 @@ router.post('/change-password',
                 return;
             }
 
-            const newPasswordHash = await bcrypt.hash(newPassword, 10);
+            const newPasswordHash = await bcrypt.hash(newPassword, 12);
 
             await prisma.user.update({
                 where: { id: user.id },
@@ -1031,7 +1031,7 @@ router.post('/set-password',
                 return;
             }
 
-            const passwordHash = await bcrypt.hash(password, 10);
+            const passwordHash = await bcrypt.hash(password, 12);
             await prisma.user.update({
                 where: { id: user.id },
                 data: { status: UserStatus.APPROVED, passwordHash }
@@ -1158,7 +1158,7 @@ router.post('/reset-password',
                 return;
             }
 
-            const passwordHash = await bcrypt.hash(newPassword, 10);
+            const passwordHash = await bcrypt.hash(newPassword, 12);
 
             await prisma.user.update({
                 where: { id: user.id },

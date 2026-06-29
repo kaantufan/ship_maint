@@ -1459,7 +1459,7 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(200);
             expect(res.body.success).toBe(true);
             expect(res.body.message).toContain('Password changed');
-            expect(mockBcrypt.hash).toHaveBeenCalledWith('newpass123', 10);
+            expect(mockBcrypt.hash).toHaveBeenCalledWith('newpass123', 12);
             expect(mockPrisma.user.update).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: { id: 'user-1' },
