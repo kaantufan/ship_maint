@@ -105,7 +105,7 @@ router.get('/dashboard', async (req: Request, res: Response) => {
                     description: `Accessed god dashboard`,
                     ipAddress: req.ip || 'unknown'
                 }
-            }).catch((err) => logger.warn('God audit log write failed', { error: err?.message }));
+            }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
         });
 
         res.json({
@@ -188,7 +188,7 @@ router.get('/errors',
                         description: `Queried error logs (page ${page}, filters: ${JSON.stringify({ companyId: req.query.companyId, type: req.query.type, severity: req.query.severity })})`,
                         ipAddress: req.ip || 'unknown'
                     }
-                }).catch((err) => logger.warn('God audit log write failed', { error: err?.message }));
+                }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
             });
 
             res.json({
@@ -308,7 +308,7 @@ router.get('/company/:id/users', async (req: Request, res: Response) => {
                     description: `Viewed user list for company ${companyId}`,
                     ipAddress: req.ip || 'unknown'
                 }
-            }).catch((err) => logger.warn('God audit log write failed', { error: err?.message }));
+            }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
         });
 
         res.json({
@@ -358,7 +358,7 @@ router.get('/sessions', async (req: Request, res: Response) => {
                     description: `Viewed all active sessions (${activeSessions.length} returned)`,
                     ipAddress: req.ip || 'unknown'
                 }
-            }).catch((err) => logger.warn('God audit log write failed', { error: err?.message }));
+            }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
         });
 
         res.json({ success: true, data: activeSessions });
@@ -409,7 +409,7 @@ router.post('/users/:id/approve',
                     targetCompanyId: updated.companyId,
                     ipAddress: req.ip || 'unknown'
                 }
-            }).catch((err) => logger.warn('God audit log write failed', { error: err?.message }));
+            }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
 
             logger.info('God approved user', { userId: updated.id, adminId: req.adminUser!.id });
             res.json({ success: true, data: updated });
@@ -567,7 +567,7 @@ router.get('/personnel',
                         description: `Viewed personnel list (page ${page})`,
                         ipAddress: req.ip || 'unknown'
                     }
-                }).catch((err) => logger.warn('God audit log write failed', { error: err?.message }));
+                }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
             });
 
             res.json({
@@ -807,7 +807,7 @@ router.put('/users/:id',
                         targetCompanyId: updated.companyId,
                         ipAddress: req.ip || 'unknown'
                     }
-                }).catch((err) => logger.warn('God audit log write failed', { error: err?.message }));
+                }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
             });
 
             logger.info('God updated user', { userId: updated.id, adminId: req.adminUser!.id, changes: updateData });
@@ -881,7 +881,7 @@ router.put('/users/:id/deactivate',
                         targetCompanyId: updated.companyId,
                         ipAddress: req.ip || 'unknown'
                     }
-                }).catch((err) => logger.warn('God audit log write failed', { error: err?.message }));
+                }).catch((err) => logger.error('God audit log write failed', { error: err?.message }));
             });
 
             logger.info('God deactivated user', { userId: updated.id, adminId: req.adminUser!.id });
