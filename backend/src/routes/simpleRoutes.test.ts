@@ -48,8 +48,20 @@ vi.mock('express-validator', () => ({
 
 vi.mock('@prisma/client', () => ({
     UserRole: {
+        SUPER_ADMIN: 'SUPER_ADMIN',
         ADMIN: 'ADMIN',
-        TECHNICIAN: 'TECHNICIAN'}}));
+        MANAGER: 'MANAGER',
+        TECHNICIAN: 'TECHNICIAN',
+        VIEWER: 'VIEWER',
+        REQUESTER: 'REQUESTER'}}));
+
+// facilityAccess.ts (pulled in by systems/parts/maintenance routes for facility
+// isolation) imports the real prisma client — stub it so this test never instantiates
+// a real PrismaClient. Admin-role test cases short-circuit before these are called.
+vi.mock('../config/database', () => ({
+    prisma: {
+        facility: { findFirst: vi.fn() },
+        facilityAssignment: { findUnique: vi.fn(), findMany: vi.fn() }}}));
 
 // ─── Now import modules under test ──────────────────────────────────────────
 

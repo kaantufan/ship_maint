@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {authenticate, requireRole, validateSystemCreate, validateSystemUpdate} from '../middleware';
+import { assertFacilityAccess } from '../middleware/facilityAccess';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
 
@@ -20,8 +21,8 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             whereClause.facilityId = facilityId as string;
         }
 
-        // Personnel only see systems on assigned facilities
-        if (user.role === UserRole.TECHNICIAN) {
+        // Personnel only see systems on assigned facilities (VIEWER/REQUESTER too, run-2)
+        if (user.role === UserRole.TECHNICIAN || user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
             whereClause.facility = {
                 assignments: {
                     some: { userId: user.id }
@@ -65,6 +66,13 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 
         if (!system) {
             res.status(404).json({ success: false, error: 'System not found' });
+            return;
+        }
+
+        // run-2 #5 — facility isolation on single-system fetch
+        const isAdmin = req.user!.role === UserRole.SUPER_ADMIN || req.user!.role === UserRole.ADMIN;
+        if (!isAdmin && system.facilityId && !(await assertFacilityAccess(req.user!, system.facilityId))) {
+            res.status(403).json({ success: false, error: 'No access to this system' });
             return;
         }
 

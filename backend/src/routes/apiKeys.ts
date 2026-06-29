@@ -187,12 +187,19 @@ router.put('/:id', async (req: Request, res: Response) => {
         const updateData: any = {};
         if (name && typeof name === 'string') updateData.name = name.trim();
         if (permissions && Array.isArray(permissions)) {
-            updateData.permissions = permissions.filter(
+            const validPerms = permissions.filter(
                 (p: string) => (API_PERMISSIONS as readonly string[]).includes(p)
             );
+            // run-2 #30 — reject if filtering removed everything (would silently lock the key out)
+            if (validPerms.length === 0) {
+                res.status(400).json({ success: false, error: 'At least one valid permission is required' });
+                return;
+            }
+            updateData.permissions = validPerms;
         }
         if (rateLimit !== undefined && Number(rateLimit) > 0) {
-            updateData.rateLimit = Number(rateLimit);
+            // run-2 #15 — clamp to the same 10,000/hour cap enforced at creation
+            updateData.rateLimit = Math.min(10000, Number(rateLimit));
         }
         if (expiresAt !== undefined) {
             updateData.expiresAt = expiresAt ? new Date(expiresAt) : null;

@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma, TenantPrismaClient } from '../config/tenantPrisma';
 import { authenticate, hasPermission } from '../middleware';
+import { requireRole } from '../middleware/requireRole';
 import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { UserRole, WorkOrderStatus } from '@prisma/client';
 import logger from '../config/logger';
@@ -89,8 +90,10 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             ];
         }
 
-        // Personnel only see work orders assigned to them or in their facilities
-        if (user.role === UserRole.TECHNICIAN) {
+        // Personnel only see work orders assigned to them or in their facilities.
+        // SB (V7.5 run-2): VIEWER and REQUESTER must be scoped too — previously only
+        // TECHNICIAN was, so a VIEWER/REQUESTER saw every facility's work orders.
+        if (user.role === UserRole.TECHNICIAN || user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
             const personnelFilter = [
                 { assignedToId: user.id },
                 { facility: { assignments: { some: { userId: user.id } } } }
@@ -347,6 +350,7 @@ router.put('/:id',
 // ============================================
 router.patch('/:id/status',
     authenticate,
+    requireRole('TECHNICIAN'),
     validateWorkOrderStatusChange,
     async (req: Request, res: Response) => {
         try {
@@ -372,6 +376,7 @@ router.patch('/:id/status',
 // ============================================
 router.post('/:id/complete',
     authenticate,
+    requireRole('TECHNICIAN'),
     validateWorkOrderComplete,
     async (req: Request, res: Response) => {
         try {
@@ -451,6 +456,7 @@ router.patch('/:id/waiting-reason',
 // ============================================
 router.post('/:id/checklist',
     authenticate,
+    requireRole('TECHNICIAN'),
     validateChecklistItem,
     async (req: Request, res: Response) => {
         try {
@@ -501,6 +507,7 @@ router.post('/:id/checklist',
 // ============================================
 router.patch('/:id/checklist/:checklistId',
     authenticate,
+    requireRole('TECHNICIAN'),
     async (req: Request, res: Response) => {
         try {
             const user = req.user!;
@@ -556,6 +563,7 @@ router.patch('/:id/checklist/:checklistId',
 // ============================================
 router.delete('/:id/checklist/:checklistId',
     authenticate,
+    requireRole('TECHNICIAN'),
     async (req: Request, res: Response) => {
         try {
             const user = req.user!;

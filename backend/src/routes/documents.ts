@@ -88,11 +88,21 @@ router.post(
 
             // Verify maintenance record exists (extension scopes to company)
             const record = await db.maintenanceRecord.findFirst({
-                where: { id: maintenanceRecordId }
+                where: { id: maintenanceRecordId },
+                include: { part: { select: { system: { select: { facilityId: true } } } } }
             });
 
             if (!record) {
                 res.status(404).json({ success: false, error: 'Maintenance record not found' });
+                return;
+            }
+
+            // run-2 #8/#12 — facility isolation: only upload to a maintenance record in a
+            // facility the user can access (record → part → system → facility).
+            const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN;
+            const recordFacilityId = record.part?.system?.facilityId ?? null;
+            if (!isAdmin && recordFacilityId && !(await assertFacilityAccess(user, recordFacilityId))) {
+                res.status(403).json({ success: false, error: 'No access to this facility' });
                 return;
             }
 
@@ -201,10 +211,18 @@ router.delete('/:id', authenticate, async (req: Request, res: Response) => {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
 
-        const document = await db.document.findFirst({ where: { id } });
+        const document = await db.document.findFirst({ where: { id }, include: DOC_FACILITY_INCLUDE });
 
         if (!document) {
             res.status(404).json({ success: false, error: 'Document not found' });
+            return;
+        }
+
+        // run-2 #7 — facility isolation on delete, in addition to the ownership check
+        const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN;
+        const docFacilityId = resolveDocumentFacilityId(document);
+        if (!isAdmin && docFacilityId && !(await assertFacilityAccess(user, docFacilityId))) {
+            res.status(403).json({ success: false, error: 'No access to this document' });
             return;
         }
 

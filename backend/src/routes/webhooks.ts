@@ -216,11 +216,18 @@ router.put('/:id', async (req: Request, res: Response) => {
         if (url && typeof url === 'string') {
             try {
                 new URL(url);
-                updateData.url = url;
             } catch {
                 res.status(400).json({ success: false, error: 'Invalid URL format' });
                 return;
             }
+            // run-2 #13/#25 — SSRF: validate the updated URL exactly as POST does so a
+            // subscription cannot be repointed at an internal/private address.
+            const urlError = await validatePublicUrl(url);
+            if (urlError) {
+                res.status(400).json({ success: false, error: urlError });
+                return;
+            }
+            updateData.url = url;
         }
 
         if (events && Array.isArray(events)) {

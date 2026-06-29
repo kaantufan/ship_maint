@@ -3,6 +3,7 @@ import { body, validationResult } from 'express-validator';
 import multer from 'multer';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, validateMaintenanceCreate, validateMaintenanceReview, validateMaintenanceUpdate } from '../middleware';
+import { assertFacilityAccess } from '../middleware/facilityAccess';
 import { UserRole, MaintenanceStatus } from '@prisma/client';
 import logger from '../config/logger';
 import {
@@ -189,6 +190,16 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 
         if (!record) {
             res.status(404).json({ success: false, error: 'Maintenance record not found' });
+            return;
+        }
+
+        // SB (V7.5 run-2) — facility isolation: a maintenance record belongs to a
+        // facility via part → system → facility. Non-admins may only read records in
+        // a facility they are assigned to.
+        const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN;
+        const recordFacilityId = record.part?.system?.facilityId ?? null;
+        if (!isAdmin && recordFacilityId && !(await assertFacilityAccess(user, recordFacilityId))) {
+            res.status(403).json({ success: false, error: 'No access to this maintenance record' });
             return;
         }
 

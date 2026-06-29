@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {authenticate, requireRole, validatePartCreate, validatePartUpdate} from '../middleware';
+import { assertFacilityAccess } from '../middleware/facilityAccess';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
 
@@ -134,6 +135,14 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 
         if (!part) {
             res.status(404).json({ error: { code: 'PART_NOT_FOUND', message: 'Part not found' } });
+            return;
+        }
+
+        // run-2 #6 — facility isolation on single-part fetch (part → system → facility)
+        const isAdmin = req.user!.role === UserRole.SUPER_ADMIN || req.user!.role === UserRole.ADMIN;
+        const partFacilityId = part.system?.facilityId ?? null;
+        if (!isAdmin && partFacilityId && !(await assertFacilityAccess(req.user!, partFacilityId))) {
+            res.status(403).json({ error: { code: 'PART_FORBIDDEN', message: 'No access to this part' } });
             return;
         }
 

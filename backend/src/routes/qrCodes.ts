@@ -181,6 +181,12 @@ router.post('/batch', qrBatchLimiter, authenticate, async (req: Request, res: Re
             'Content-Disposition': 'attachment; filename="qr-codes.zip"'});
 
         const archive = archiver('zip', { zlib: { level: 6 } });
+        // run-2 #16 — an unhandled archive 'error' event crashes the whole process.
+        // Headers are already streaming here, so destroy the response instead.
+        archive.on('error', (err) => {
+            logger.error('QR ZIP archive stream error', { error: err?.message });
+            res.destroy(err);
+        });
         archive.pipe(res);
 
         for (const qr of qrResults) {
@@ -190,7 +196,11 @@ router.post('/batch', qrBatchLimiter, authenticate, async (req: Request, res: Re
         await archive.finalize();
     } catch (error) {
         logger.error('Failed to generate batch QR', { error });
-        res.status(500).json({ error: 'Failed to generate batch QR codes' });
+        if (!res.headersSent) {
+            res.status(500).json({ error: 'Failed to generate batch QR codes' });
+        } else {
+            res.destroy();
+        }
     }
 });
 

@@ -142,6 +142,7 @@ router.post(
 router.get(
     '/facilities/:facilityId/integrations',
     authenticate,
+    requireRole('ADMIN'),
     async (req: Request, res: Response) => {
         try {
             const db = getTenantPrisma(req.user!.companyId);
@@ -282,6 +283,14 @@ router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res:
         const signature = req.headers['x-neryth-signature'] as string;
         if (!signature) {
             res.status(401).json({ success: false, error: 'Missing X-Neryth-Signature header' });
+            return;
+        }
+
+        // Run-2 #26 — reject malformed signatures up front. A non-64-hex value would make
+        // Buffer.from(signature,'hex') a different length than the expected digest and
+        // crypto.timingSafeEqual would THROW (RangeError) → 500 DoS on this public route.
+        if (!/^[0-9a-f]{64}$/i.test(signature)) {
+            res.status(401).json({ success: false, error: 'Invalid signature format' });
             return;
         }
 

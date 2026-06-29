@@ -129,7 +129,7 @@ router.post('/work-orders', requireApiPermission('write:work-orders'), async (re
 
 // ─── GET /work-orders — List Work Orders (paginated) ────────────────────
 
-router.get('/work-orders', async (req: Request, res: Response) => {
+router.get('/work-orders', requireApiPermission('read:work-orders'), async (req: Request, res: Response) => {
   try {
     const ctx = getApiCtx(res);
     const db = getTenantPrisma(ctx.companyId);
@@ -173,7 +173,7 @@ router.get('/work-orders', async (req: Request, res: Response) => {
 
 // ─── GET /work-orders/:id — Get Single Work Order ───────────────────────
 
-router.get('/work-orders/:id', async (req: Request, res: Response) => {
+router.get('/work-orders/:id', requireApiPermission('read:work-orders'), async (req: Request, res: Response) => {
   try {
     const ctx = getApiCtx(res);
     const db = getTenantPrisma(ctx.companyId);
@@ -198,7 +198,7 @@ router.get('/work-orders/:id', async (req: Request, res: Response) => {
 
 // ─── GET /facilities — List Facilities ──────────────────────────────────
 
-router.get('/facilities', async (req: Request, res: Response) => {
+router.get('/facilities', requireApiPermission('read:facilities'), async (req: Request, res: Response) => {
   try {
     const ctx = getApiCtx(res);
     const db = getTenantPrisma(ctx.companyId);
