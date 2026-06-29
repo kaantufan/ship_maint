@@ -275,11 +275,11 @@ export default function WidgetGrid({ className, readOnly = false }: WidgetGridPr
                     <Settings className="w-4 h-4 text-[rgb(var(--n-muted))] hover:text-[rgb(var(--n-accent))]" />
                   </button>
                   <button
-                    className="p-1.5 rounded bg-[rgb(var(--n-panel))] shadow-md hover:bg-red-500/10"
+                    className="p-1.5 rounded bg-[rgb(var(--n-panel))] shadow-md hover:bg-[rgb(var(--n-crit))]/10"
                     title={t('common.remove')}
                     onClick={() => handleRemoveWidget(item.i)}
                   >
-                    <X className="w-4 h-4 text-[rgb(var(--n-muted))] hover:text-red-500" />
+                    <X className="w-4 h-4 text-[rgb(var(--n-muted))] hover:text-[rgb(var(--n-crit))]" />
                   </button>
                 </div>
               )}

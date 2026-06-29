@@ -120,7 +120,7 @@ export default function MyFacilities() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: i * 0.05 }}
             className={cn(
-              'group relative rounded-xl overflow-hidden transition-all duration-220',
+              'group relative rounded-[var(--n-radius-card)] overflow-hidden transition-shadow duration-220',
               'bg-n-panel border border-n-border hover:shadow-dropdown'
             )}
           >
@@ -128,10 +128,10 @@ export default function MyFacilities() {
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <div
-                    className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0"
+                    className="w-11 h-11 rounded-[var(--n-radius-card)] flex items-center justify-center flex-shrink-0"
                     style={{
-                      background: 'rgba(6, 182, 212, 0.12)',
-                      border: '1px solid rgba(6, 182, 212, 0.18)',
+                      background: 'rgb(var(--n-accent) / 0.12)',
+                      border: '1px solid rgb(var(--n-accent) / 0.18)',
                     }}
                   >
                     <Building2 size={20} className="text-n-accent" />

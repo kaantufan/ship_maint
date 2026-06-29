@@ -143,7 +143,7 @@ export default function FacilitySetup() {
                 i < step
                   ? 'bg-n-ok text-white'
                   : i === step
-                    ? 'bg-[rgb(var(--n-accent))] text-white'
+                    ? 'bg-n-accent text-white'
                     : 'bg-n-panel-alt text-n-muted border border-n-border'
               )}
             >
@@ -170,7 +170,7 @@ export default function FacilitySetup() {
       </div>
 
       {/* Step Content */}
-      <div className="bg-n-panel border border-n-border rounded-xl p-6 min-h-[360px] relative overflow-hidden">
+      <div className="bg-n-panel border border-n-border rounded-card p-6 min-h-[360px] relative overflow-hidden">
         <AnimatePresence mode="wait" custom={direction}>
           {step === 0 && (
             <motion.div
@@ -291,11 +291,7 @@ export default function FacilitySetup() {
                 <div className="bg-n-panel-alt rounded-lg p-4 space-y-3 border border-n-border">
                   <div className="flex items-center gap-3">
                     <div
-                      className="w-12 h-12 rounded-xl flex items-center justify-center"
-                      style={{
-                        background: 'rgba(6, 182, 212, 0.12)',
-                        border: '1px solid rgba(6, 182, 212, 0.18)',
-                      }}
+                      className="w-12 h-12 rounded-card flex items-center justify-center bg-n-accent/10 border border-n-accent/20"
                     >
                       <Building2 size={22} className="text-n-accent" />
                     </div>
@@ -303,7 +299,7 @@ export default function FacilitySetup() {
                       <p className="text-base font-semibold text-n-text">
                         {getValues('name') || t('common.untitled')}
                       </p>
-                      <span className="inline-block text-xs font-medium px-2 py-0.5 rounded-full bg-[rgb(var(--n-accent))]/10 text-[rgb(var(--n-accent))] mt-0.5">
+                      <span className="inline-block text-xs font-medium px-2 py-0.5 rounded-full bg-n-accent/10 text-n-accent mt-0.5">
                         {formatSectorName(selectedSector ?? 'DEFAULT')}
                       </span>
                     </div>

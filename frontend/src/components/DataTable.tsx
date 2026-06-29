@@ -83,7 +83,8 @@ export default function DataTable<T extends Record<string, any>>({
 
     const tableStyle = {
         background: 'rgb(var(--n-panel))',
-        borderRadius: '12px',
+        border: '1px solid rgb(var(--n-border))',
+        borderRadius: 'var(--n-radius-card)',
         overflow: 'hidden' as const,
         boxShadow: 'var(--n-shadow-panel)',
     };
@@ -110,11 +111,11 @@ export default function DataTable<T extends Record<string, any>>({
             <div className="overflow-x-auto">
                 <table className="w-full">
                     <thead>
-                        <tr style={{ background: 'rgb(var(--n-panel-alt))', borderBottom: '1px solid var(--n-stroke-soft)' }}>
+                        <tr style={{ background: 'rgb(var(--n-bg-0))', borderBottom: '1px solid rgb(var(--n-border))' }}>
                             {columns.map((col) => (
                                 <th
                                     key={col.key}
-                                    className={`${headerPadding} text-left text-xs font-semibold text-n-muted uppercase tracking-wider ${
+                                    className={`${headerPadding} text-left font-mono text-[10px] font-semibold text-n-muted uppercase tracking-[0.1em] ${
                                         col.sortable ? 'cursor-pointer select-none hover:text-n-text-sub transition-colors duration-180' : ''
                                     } ${col.headerClassName || ''}`}
                                     onClick={col.sortable ? () => handleSort(col.key) : undefined}
@@ -156,9 +157,9 @@ export default function DataTable<T extends Record<string, any>>({
                                     key={item[keyField] || index}
                                     onClick={onRowClick ? () => onRowClick(item) : undefined}
                                     className={`transition-colors duration-180 ${onRowClick ? 'cursor-pointer' : ''}`}
-                                    style={{ borderTop: index === 0 ? 'none' : '1px solid var(--n-stroke-soft)' }}
+                                    style={{ borderTop: index === 0 ? 'none' : '1px solid rgb(var(--n-border))' }}
                                     onMouseEnter={e => {
-                                        (e.currentTarget as HTMLTableRowElement).style.background = 'rgb(var(--n-panel-alt))';
+                                        (e.currentTarget as HTMLTableRowElement).style.background = 'rgb(var(--n-accent) / 0.09)';
                                     }}
                                     onMouseLeave={e => {
                                         (e.currentTarget as HTMLTableRowElement).style.background = 'transparent';
@@ -179,7 +180,7 @@ export default function DataTable<T extends Record<string, any>>({
             {/* Pagination */}
             {totalPages > 1 && (
                 <div className="flex items-center justify-between px-5 py-3"
-                     style={{ borderTop: '1px solid var(--n-stroke-soft)', background: 'rgb(var(--n-panel-alt))' }}>
+                     style={{ borderTop: '1px solid rgb(var(--n-border))', background: 'rgb(var(--n-bg-0))' }}>
                     <p className="text-xs text-n-muted">
                         Showing <span className="font-semibold text-n-text-sub">{Math.min((page - 1) * pageSize + 1, totalItems)}-{Math.min(page * pageSize, totalItems)}</span> of <span className="font-semibold text-n-text-sub">{totalItems}</span> records
                         {' · '}Page <span className="font-semibold text-n-text-sub">{page}</span> of {totalPages}
@@ -209,8 +210,7 @@ export default function DataTable<T extends Record<string, any>>({
                                             : 'text-n-muted hover:text-n-text'
                                     }`}
                                     style={page === p ? {
-                                        background: 'linear-gradient(135deg, #0891B2, #06B6D4)',
-                                        boxShadow: '0 0 12px rgba(6, 182, 212, 0.40)',
+                                        background: 'rgb(var(--n-accent))',
                                     } : {}}
                                     onMouseEnter={e => { if (page !== p) (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'; }}
                                     onMouseLeave={e => { if (page !== p) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}

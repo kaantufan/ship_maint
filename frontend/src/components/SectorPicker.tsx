@@ -70,7 +70,7 @@ function SectorCard({ sector, isSelected, onSelect, apiDescription }: SectorCard
       onFocus={() => setShowTooltip(true)}
       onBlur={() => setShowTooltip(false)}
       className={cn(
-        'relative flex items-start gap-3 p-4 rounded-xl text-left transition-all border',
+        'relative flex items-start gap-3 p-4 rounded-card text-left transition-all border',
         isSelected
           ? 'bg-[rgb(var(--n-accent))]/10 border-[rgb(var(--n-accent))]/50 ring-1 ring-[rgb(var(--n-accent))]/30'
           : 'bg-n-panel border-n-border hover:border-[rgb(var(--n-accent))]/30'

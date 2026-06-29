@@ -145,8 +145,8 @@ export default function Login() {
                 {/* Logo */}
                 <div className="relative z-10">
                     <div className="flex items-center gap-3">
-                        <div className="w-11 h-11 rounded-xl flex items-center justify-center"
-                             style={{ background: 'linear-gradient(135deg, #0891B2, #06B6D4)', boxShadow: '0 0 16px rgba(6,182,212,0.45)' }}>
+                        <div className="w-11 h-11 rounded-card flex items-center justify-center bg-n-accent"
+                             style={{ boxShadow: 'none' }}>
                             {logoUrl ? (
                                 <img src={logoUrl} alt={appTitle} className="w-6 h-6 object-contain" />
                             ) : (
@@ -206,8 +206,8 @@ export default function Login() {
             >
                 {/* Mobile logo */}
                 <div className="absolute top-6 left-6 lg:hidden flex items-center gap-2 z-10">
-                    <div className="w-8 h-8 rounded-xl flex items-center justify-center"
-                         style={{ background: 'linear-gradient(135deg, #0891B2, #06B6D4)', boxShadow: '0 0 10px rgba(6,182,212,0.40)' }}>
+                    <div className="w-8 h-8 rounded-card flex items-center justify-center bg-n-accent"
+                         style={{ boxShadow: 'none' }}>
                         {logoUrl ? (
                             <img src={logoUrl} alt={appTitle} className="w-5 h-5 object-contain" />
                         ) : (

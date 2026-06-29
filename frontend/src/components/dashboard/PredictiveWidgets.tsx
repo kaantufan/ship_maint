@@ -52,7 +52,7 @@ function CardShell({ icon: Icon, title, children, badge }: {
   badge?: React.ReactNode;
 }) {
   return (
-    <div className="bg-n-panel border border-n-border rounded-xl p-5 shadow-panel">
+    <div className="bg-n-panel border border-n-border rounded-card p-5 shadow-panel">
       <div className="flex items-center gap-2 mb-4">
         <Icon className="w-5 h-5 text-n-accent" />
         <h3 className="text-sm font-semibold text-n-text">{title}</h3>
@@ -65,10 +65,10 @@ function CardShell({ icon: Icon, title, children, badge }: {
 
 function RiskBadge({ percent }: { percent: number }) {
   const color = percent > 70
-    ? 'bg-red-500/10 text-n-crit'
+    ? 'bg-[rgb(var(--n-crit))]/10 text-n-crit'
     : percent >= 50
-      ? 'bg-yellow-500/10 text-n-warn'
-      : 'bg-green-500/10 text-n-ok';
+      ? 'bg-[rgb(var(--n-warn))]/10 text-n-warn'
+      : 'bg-[rgb(var(--n-ok))]/10 text-n-ok';
 
   return (
     <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${color}`}>
@@ -219,7 +219,7 @@ export default function PredictiveWidgets() {
     return (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {[Activity, TrendingUp, Settings, Users].map((Icon, i) => (
-          <div key={i} className="bg-n-panel border border-n-border rounded-xl p-5 shadow-panel">
+          <div key={i} className="bg-n-panel border border-n-border rounded-card p-5 shadow-panel">
             <div className="flex items-center gap-2 mb-4">
               <Icon className="w-5 h-5 text-n-accent" />
             </div>

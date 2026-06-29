@@ -76,28 +76,28 @@ export default function OfflineBanner() {
           animate={{ y: 0, opacity: 1 }}
           exit={{ y: 100, opacity: 0 }}
         >
-          <Card 
-            variant="elevated" 
+          <Card
+            variant="elevated"
             className={`border-l-4 ${
-              isOnline 
-                ? pendingCount > 0 
-                  ? 'border-l-[rgb(var(--n-warn))]' 
-                  : 'border-l-[rgb(var(--n-ok))]' 
-                : 'border-l-[rgb(var(--n-crit))]'
+              isOnline
+                ? pendingCount > 0
+                  ? 'border-l-n-warn'
+                  : 'border-l-n-ok'
+                : 'border-l-n-crit'
             }`}
           >
             <div className="p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   {isOnline ? (
-                    <Wifi className={`w-5 h-5 ${pendingCount > 0 ? 'text-[rgb(var(--n-warn))]' : 'text-[rgb(var(--n-ok))]'}`} />
+                    <Wifi className={`w-5 h-5 ${pendingCount > 0 ? 'text-n-warn' : 'text-n-ok'}`} />
                   ) : (
-                    <WifiOff className="w-5 h-5 text-[rgb(var(--n-crit))]" />
+                    <WifiOff className="w-5 h-5 text-n-crit" />
                   )}
                   <span className={`font-medium ${
-                    isOnline 
-                      ? pendingCount > 0 ? 'text-[rgb(var(--n-warn))]' : 'text-[rgb(var(--n-ok))]' 
-                      : 'text-[rgb(var(--n-crit))]'
+                    isOnline
+                      ? pendingCount > 0 ? 'text-n-warn' : 'text-n-ok'
+                      : 'text-n-crit'
                   }`}>
                     {isOnline 
                       ? pendingCount > 0 ? t('offline.syncPending') : t('offline.online') 
@@ -120,7 +120,7 @@ export default function OfflineBanner() {
       )}
       {showReconnected && (
         <motion.div
-          className="fixed top-0 left-0 right-0 z-[60] flex items-center justify-center gap-2 py-2 bg-[rgb(var(--n-ok))] text-white text-sm font-medium"
+          className="fixed top-0 left-0 right-0 z-[60] flex items-center justify-center gap-2 py-2 bg-n-ok text-white text-sm font-medium"
           initial={{ y: -50, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           exit={{ y: -50, opacity: 0 }}

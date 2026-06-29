@@ -46,11 +46,11 @@ interface Certificate {
 }
 
 const STATUS_KEYS: Record<string, { key: string; color: string }> = {
-  ACTIVE: { key: 'certificates.active', color: 'text-emerald-500' },
-  EXPIRING_SOON: { key: 'certificates.expiringSoon', color: 'text-amber-500' },
-  EXPIRED: { key: 'certificates.expired', color: 'text-red-500' },
-  RENEWED: { key: 'certificates.renewed', color: 'text-blue-500' },
-  SUSPENDED: { key: 'certificates.suspended', color: 'text-gray-500' },
+  ACTIVE: { key: 'certificates.active', color: 'text-n-ok' },
+  EXPIRING_SOON: { key: 'certificates.expiringSoon', color: 'text-n-warn' },
+  EXPIRED: { key: 'certificates.expired', color: 'text-n-crit' },
+  RENEWED: { key: 'certificates.renewed', color: 'text-n-accent' },
+  SUSPENDED: { key: 'certificates.suspended', color: 'text-n-muted' },
 };
 
 export default function Certificates() {
@@ -207,9 +207,9 @@ export default function Certificates() {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
             { label: i18t('certificates.total'), value: stats.total, color: 'text-n-text' },
-            { label: i18t('certificates.active'), value: stats.active, color: 'text-emerald-500' },
-            { label: i18t('certificates.expiringSoon'), value: stats.expiringSoon, color: 'text-amber-500' },
-            { label: i18t('certificates.expired'), value: stats.expired, color: 'text-red-500' },
+            { label: i18t('certificates.active'), value: stats.active, color: 'text-n-ok' },
+            { label: i18t('certificates.expiringSoon'), value: stats.expiringSoon, color: 'text-n-warn' },
+            { label: i18t('certificates.expired'), value: stats.expired, color: 'text-n-crit' },
           ].map((s) => (
             <div key={s.label} className="card p-3 text-center">
               <p className={`text-2xl font-bold ${s.color}`}>{s.value}</p>

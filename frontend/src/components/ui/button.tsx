@@ -34,112 +34,92 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         },
         ref
     ) => {
+        // v7.5 Nordic A-language: flat, sharp, no glow/gradient/scale.
+        // `glow` prop kept for API compat but is intentionally a no-op.
+        void glow;
         const baseStyles = cn(
             // Base
             'inline-flex items-center justify-center gap-2 whitespace-nowrap',
-            'rounded-xl text-sm font-semibold',
-            'transition-all duration-300 ease-cinematic',
-            'focus-visible:outline-none focus-visible:ring-2',
+            'rounded-btn text-sm font-semibold',
+            'transition-[background-color,border-color,color,transform] duration-150 ease-cinematic',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--n-accent))]/25',
             'disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed',
-            
-            // Hover effects
-            'hover:scale-[1.02] hover:-translate-y-0.5',
-            'active:scale-[0.98] active:translate-y-0',
-            
+
+            // Physical press (no lift, no scale)
+            'active:translate-y-px',
+
             // Full width
             fullWidth && 'w-full',
         );
 
         const variants = {
-            // Primary - Cyan gradient (Ocean Tech theme)
+            // Primary - solid teal accent
             default: cn(
-                'relative overflow-hidden',
-                'bg-gradient-to-r from-[rgb(var(--n-accent))] to-[rgb(var(--n-accent-light))]',
-                'text-[rgb(var(--n-bg-0))] font-bold',
-                'shadow-lg shadow-[rgb(var(--n-accent))]/25',
-                'hover:shadow-xl hover:shadow-[rgb(var(--n-accent))]/40',
-                'hover:from-[rgb(var(--n-accent-light))] hover:to-[rgb(var(--n-accent))]',
-                'before:absolute before:inset-0 before:bg-white/20 before:opacity-0 before:hover:opacity-100 before:transition-opacity',
-                glow && 'hover:shadow-[0_0_30px_rgba(34,211,238,0.5)]',
+                'bg-[rgb(var(--n-accent))] text-white dark:text-[#04222B] font-semibold',
+                'border border-transparent',
+                'hover:bg-[rgb(var(--n-accent-strong))]',
             ),
-            
-            // Gradient - Premium gradient effect
+
+            // Gradient - flattened to solid accent (same language as primary)
             gradient: cn(
-                'relative overflow-hidden',
-                'bg-gradient-to-r from-[rgb(var(--n-accent))] via-[rgb(var(--n-accent-light))] to-[rgb(var(--n-accent))]',
-                'bg-[length:200%_auto]',
-                'text-[rgb(var(--n-bg-0))] font-bold',
-                'shadow-lg shadow-[rgb(var(--n-accent))]/30',
-                'hover:shadow-xl hover:shadow-[rgb(var(--n-accent))]/50',
-                'hover:bg-[position:100%_center]',
-                'transition-all duration-500',
-                'animate-gradient-shift',
+                'bg-[rgb(var(--n-accent))] text-white dark:text-[#04222B] font-semibold',
+                'border border-transparent',
+                'hover:bg-[rgb(var(--n-accent-strong))]',
             ),
-            
-            // Premium - Glassmorphism + Glow
+
+            // Premium - accent-outline ghost (flat, no glow)
             premium: cn(
-                'relative overflow-hidden',
-                'bg-[rgb(var(--n-panel))]/80 backdrop-blur-xl',
+                'bg-[rgb(var(--n-panel))]',
                 'border border-[rgb(var(--n-accent))]/50',
                 'text-[rgb(var(--n-accent))]',
-                'shadow-[0_0_20px_rgba(34,211,238,0.15)]',
-                'hover:shadow-[0_0_30px_rgba(34,211,238,0.3)]',
+                'hover:bg-[rgb(var(--n-accent))]/[0.08]',
                 'hover:border-[rgb(var(--n-accent))]',
-                'hover:bg-[rgb(var(--n-panel))]',
             ),
-            
-            // Secondary - Glass effect
+
+            // Secondary - panel-alt surface
             secondary: cn(
-                'bg-[rgb(var(--n-panel-alt))]/80 backdrop-blur-sm',
+                'bg-[rgb(var(--n-panel-alt))]',
                 'text-[rgb(var(--n-text-0))]',
-                'border border-[rgb(var(--n-border))]/60',
-                'shadow-sm',
-                'hover:bg-[rgb(var(--n-panel))]',
+                'border border-[rgb(var(--n-border))]',
                 'hover:border-[rgb(var(--n-accent))]/40',
-                'hover:shadow-md hover:shadow-[rgb(var(--n-accent))]/10',
             ),
-            
-            // Outline - Clean bordered
+
+            // Outline - clean bordered
             outline: cn(
                 'bg-transparent',
                 'text-[rgb(var(--n-text-1))]',
-                'border-2 border-[rgb(var(--n-border))]/70',
-                'hover:bg-[rgb(var(--n-panel-alt))]/50',
+                'border border-[rgb(var(--n-border))]',
+                'hover:bg-[rgb(var(--n-panel-alt))]',
                 'hover:text-[rgb(var(--n-text-0))]',
-                'hover:border-[rgb(var(--n-accent))]/60',
+                'hover:border-[rgb(var(--n-accent))]/50',
             ),
-            
-            // Ghost - Minimal
+
+            // Ghost - minimal
             ghost: cn(
                 'bg-transparent',
                 'text-[rgb(var(--n-text-1))]',
+                'border border-transparent',
                 'hover:bg-[rgb(var(--n-panel-alt))]',
                 'hover:text-[rgb(var(--n-text-0))]',
             ),
-            
-            // Destructive - Rose gradient
+
+            // Destructive - solid crit
             destructive: cn(
-                'relative overflow-hidden',
-                'bg-gradient-to-r from-[rgb(var(--n-crit))] to-[rgb(251,146,154)]',
-                'text-white font-bold',
-                'shadow-lg shadow-[rgb(var(--n-crit))]/25',
-                'hover:shadow-xl hover:shadow-[rgb(var(--n-crit))]/40',
-                glow && 'hover:shadow-[0_0_30px_rgba(251,113,133,0.5)]',
+                'bg-[rgb(var(--n-crit))] text-white font-semibold',
+                'border border-transparent',
+                'hover:bg-[rgb(var(--n-crit))]/90',
             ),
-            
-            // Success - Emerald gradient
+
+            // Success - solid ok
             success: cn(
-                'relative overflow-hidden',
-                'bg-gradient-to-r from-[rgb(var(--n-ok))] to-[rgb(110,231,183)]',
-                'text-[rgb(var(--n-bg-0))] font-bold',
-                'shadow-lg shadow-[rgb(var(--n-ok))]/25',
-                'hover:shadow-xl hover:shadow-[rgb(var(--n-ok))]/40',
-                glow && 'hover:shadow-[0_0_30px_rgba(52,211,153,0.5)]',
+                'bg-[rgb(var(--n-ok))] text-white dark:text-[#04222B] font-semibold',
+                'border border-transparent',
+                'hover:bg-[rgb(var(--n-ok))]/90',
             ),
         };
 
         const sizes = {
-            sm: 'h-8 px-3 py-1.5 text-xs rounded-lg',
+            sm: 'h-8 px-3 py-1.5 text-xs rounded-btn',
             default: 'h-11 px-5 py-2.5 text-sm',
             lg: 'h-13 px-6 py-3 text-base',
             xl: 'h-14 px-8 py-4 text-lg',

@@ -41,8 +41,8 @@ export default function EmailVerification() {
             >
                 {/* Logo */}
                 <div className="flex items-center justify-center gap-2 mb-8">
-                    <div className="w-10 h-10 rounded-xl flex items-center justify-center"
-                         style={{ background: 'linear-gradient(135deg, #0891B2, #06B6D4)', boxShadow: '0 0 14px rgba(6, 182, 212, 0.40)' }}>
+                    <div className="w-10 h-10 rounded-card flex items-center justify-center bg-n-accent"
+                         style={{ boxShadow: 'none' }}>
                         <NerythLogo size={22} />
                     </div>
                     <span className="text-xl font-semibold text-n-text">Neryth</span>

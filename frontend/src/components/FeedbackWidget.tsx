@@ -65,12 +65,11 @@ export default function FeedbackWidget({ hideTrigger = false }: { hideTrigger?: 
             {!hideTrigger && (
             <motion.button
                 onClick={() => setIsOpen(true)}
-                className="fixed bottom-36 right-4 md:bottom-28 md:right-6 z-40 w-12 h-12 rounded-full flex items-center justify-center shadow-lg transition-shadow hover:shadow-xl"
+                className="fixed bottom-36 right-4 md:bottom-28 md:right-6 z-40 w-12 h-12 rounded-full flex items-center justify-center shadow-lg transition-colors"
                 style={{
                     background: 'rgb(var(--n-accent))',
-                    boxShadow: '0 4px 20px rgb(var(--n-accent) / 0.35)',
+                    boxShadow: 'var(--n-shadow-panel)',
                 }}
-                whileHover={{ scale: 1.08 }}
                 whileTap={{ scale: 0.95 }}
                 title={t('feedback.title')}
             >

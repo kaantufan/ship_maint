@@ -31,11 +31,11 @@ const FRAMEWORK_ICONS: Record<string, typeof Shield> = {
 };
 
 const FRAMEWORK_COLORS: Record<string, string> = {
-  ISM: 'from-blue-500/20 to-cyan-500/20 border-blue-500/30',
-  SOLAS: 'from-emerald-500/20 to-teal-500/20 border-emerald-500/30',
-  MARPOL: 'from-amber-500/20 to-orange-500/20 border-amber-500/30',
-  MLC: 'from-rose-500/20 to-pink-500/20 border-rose-500/30',
-  DEFAULT: 'from-slate-500/20 to-gray-500/20 border-slate-500/30'
+  ISM: 'border-n-accent/30',
+  SOLAS: 'border-n-ok/30',
+  MARPOL: 'border-n-warn/30',
+  MLC: 'border-n-crit/30',
+  DEFAULT: 'border-n-border'
 };
 
 interface Framework {
@@ -214,8 +214,7 @@ export default function Compliance() {
                 <Link
                   to={`/compliance/${framework.id}?facilityId=${currentFacility.id}`}
                   className={cn(
-                    'block rounded-xl overflow-hidden border bg-gradient-to-br transition-all duration-220',
-                    'hover:shadow-lg hover:-translate-y-0.5',
+                    'block rounded-card overflow-hidden border bg-n-panel transition-colors duration-150',
                     colorClass
                   )}
                 >

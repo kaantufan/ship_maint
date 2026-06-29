@@ -55,7 +55,7 @@ export const TabsList = React.forwardRef<HTMLDivElement, TabsListProps>(
             ref={ref}
             className={cn(
                 'inline-flex items-center gap-1',
-                'p-1 rounded-xl',
+                'p-1 rounded-[var(--n-radius-card)]',
                 'bg-[rgb(var(--n-panel-alt))]',
                 'border border-[rgb(var(--n-border))]/30',
                 className

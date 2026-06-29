@@ -18,7 +18,7 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 const Card = React.forwardRef<HTMLDivElement, CardProps>(
     ({ className, variant = 'default', accent = 'default', ...props }, ref) => {
         const baseStyles = cn(
-            'rounded-xl',
+            'rounded-card',
             'transition-all duration-200 ease-cinematic',
         );
 
@@ -41,7 +41,7 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
                 'bg-[rgb(var(--n-panel))]',
                 'border border-[rgb(var(--n-border))]/50',
                 'shadow-panel',
-                'hover:shadow-panel-hover hover:-translate-y-[2px]',
+                'hover:shadow-panel-hover',
                 'cursor-pointer',
             ),
             spotlight: cn(
@@ -195,7 +195,7 @@ const StatCard = React.forwardRef<HTMLDivElement, StatCardProps>(
                 variant="stat"
                 className={cn(
                     'group cursor-pointer',
-                    'hover:shadow-panel-hover hover:-translate-y-[2px]',
+                    'hover:shadow-panel-hover',
                     className
                 )}
                 {...props}

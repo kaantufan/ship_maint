@@ -21,7 +21,7 @@ export interface BrandingData {
 export const DEFAULT_BRANDING: BrandingData = {
     primaryColor: '#1B2A4A',
     secondaryColor: '#111113',
-    accentColor: '#06B6D4',
+    accentColor: '#0E7490',
     appTitle: 'Neryth',
     logoUrl: null,
     faviconUrl: null,

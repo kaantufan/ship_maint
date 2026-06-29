@@ -84,7 +84,7 @@ export default function AssistantDock() {
                 onClick={() => setDialOpen((p) => !p)}
                 aria-label={t('assistant.dockLabel', 'Assistant')}
                 aria-expanded={dialOpen}
-                className="w-12 h-12 sm:w-14 sm:h-14 rounded-full btn-accent shadow-lg shadow-n-accent/25 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform"
+                className="w-12 h-12 sm:w-14 sm:h-14 rounded-full btn-accent shadow-lg flex items-center justify-center active:translate-y-px transition-transform"
             >
                 {dialOpen ? <X className="w-5 h-5 sm:w-6 sm:h-6" /> : <MessageCircle className="w-5 h-5 sm:w-6 sm:h-6" />}
             </button>

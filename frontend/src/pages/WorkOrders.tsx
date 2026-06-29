@@ -173,14 +173,14 @@ export default function WorkOrders() {
                 </div>
                 <div className="flex items-center gap-2">
                     {/* View toggle — pill style */}
-                    <div className="flex rounded-xl overflow-hidden p-0.5"
-                        style={{ background: 'rgb(var(--n-panel-alt))', border: '1px solid var(--n-stroke-soft)' }}>
+                    <div className="flex rounded-md overflow-hidden p-0.5"
+                        style={{ background: 'rgb(var(--n-panel-alt))', border: '1px solid rgb(var(--n-border))' }}>
                         <button
                             onClick={() => setViewMode('list')}
                             className="p-2 rounded-lg transition-all duration-180"
                             style={viewMode === 'list' ? {
-                                background: 'rgba(6, 182, 212, 0.18)',
-                                color: '#5BADF7',
+                                background: 'rgb(var(--n-accent) / 0.14)',
+                                color: 'rgb(var(--n-accent))',
                             } : { color: 'rgb(var(--n-muted))' }}
                             title="List view"
                             aria-label={i18t('workOrders.listView')}
@@ -191,8 +191,8 @@ export default function WorkOrders() {
                             onClick={() => setViewMode('kanban')}
                             className="p-2 rounded-lg transition-all duration-180"
                             style={viewMode === 'kanban' ? {
-                                background: 'rgba(6, 182, 212, 0.18)',
-                                color: '#5BADF7',
+                                background: 'rgb(var(--n-accent) / 0.14)',
+                                color: 'rgb(var(--n-accent))',
                             } : { color: 'rgb(var(--n-muted))' }}
                             title="Kanban view"
                             aria-label={i18t('workOrders.kanbanView')}
@@ -222,9 +222,9 @@ export default function WorkOrders() {
                         { label: i18t('workOrders.completedLast30'), value: stats.completed, color: 'text-n-ok' },
                         { label: i18t('workOrders.overdue'), value: stats.overdue, color: 'text-n-crit' },
                     ].map((s) => (
-                        <div key={s.label} className="card p-3 text-center">
-                            <p className={`text-2xl font-bold ${s.color}`}>{s.value}</p>
-                            <p className="text-xs text-n-muted mt-0.5">{s.label}</p>
+                        <div key={s.label} className="card !p-3 text-center">
+                            <p className={`text-2xl font-bold tabular-nums ${s.color}`}>{s.value}</p>
+                            <p className="font-mono text-[9px] uppercase tracking-[0.08em] text-n-muted mt-1">{s.label}</p>
                         </div>
                     ))}
                 </div>
@@ -284,16 +284,16 @@ export default function WorkOrders() {
                                 className="card p-4 cursor-pointer border-l-[3px]"
                                 style={{
                                     borderLeftColor: overdue
-                                        ? '#EF4444'
-                                        : wo.status === 'OPEN' ? '#3B82F6'
-                                        : wo.status === 'IN_PROGRESS' ? '#06B6D4'
-                                        : wo.status === 'COMPLETED' ? '#10B981'
-                                        : wo.status === 'DRAFT' ? '#6B7280'
-                                        : '#9CA3AF',
+                                        ? 'rgb(var(--n-crit))'
+                                        : wo.status === 'OPEN' ? 'rgb(var(--n-accent))'
+                                        : wo.status === 'IN_PROGRESS' ? 'rgb(var(--n-accent))'
+                                        : wo.status === 'COMPLETED' ? 'rgb(var(--n-ok))'
+                                        : wo.status === 'DRAFT' ? 'rgb(var(--n-muted))'
+                                        : 'rgb(var(--n-muted))',
                                     ...(overdue ? {
-                                        borderColor: 'rgba(195,138,44,0.25)',
-                                        borderLeftColor: '#EF4444',
-                                        background: 'rgba(195,138,44,0.03)',
+                                        borderColor: 'rgb(var(--n-crit) / 0.25)',
+                                        borderLeftColor: 'rgb(var(--n-crit))',
+                                        background: 'rgb(var(--n-crit) / 0.03)',
                                     } : {}),
                                 }}
                                 onClick={() => navigate(`/work-orders/${wo.id}`)}
@@ -363,7 +363,7 @@ export default function WorkOrders() {
                         const colWOs = workOrders.filter(wo => wo.status === colStatus);
                         return (
                             <div key={colStatus} className="space-y-3">
-                                <div className="flex items-center justify-between px-3 py-2 rounded-lg" style={{ background: 'rgba(127,147,166,0.06)' }}>
+                                <div className="flex items-center justify-between px-3 py-2 rounded-md" style={{ background: 'rgb(var(--n-bg-deep))' }}>
                                     <StatusBadge status={colStatus} size="sm" />
                                     <span className="text-xs font-medium text-n-muted">{colWOs.length}</span>
                                 </div>

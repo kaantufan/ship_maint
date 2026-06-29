@@ -37,10 +37,10 @@ export default function KPICard({
         <div className="card p-4 sm:p-5 flex flex-col gap-2 min-h-[112px]">
             <div className="flex items-start justify-between">
                 <div className="flex-1 min-w-0">
-                    <p className="text-xs uppercase tracking-wide text-n-muted truncate">{label}</p>
-                    <p className="text-3xl font-bold text-n-text mt-1 leading-tight">{value}</p>
+                    <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.1em] text-n-muted truncate">{label}</p>
+                    <p className="text-3xl font-bold text-n-text mt-1.5 leading-tight tabular-nums">{value}</p>
                     {delta && (
-                        <p className={`text-xs font-medium ${deltaColor} mt-1`}>
+                        <p className={`font-mono text-[10px] font-semibold ${deltaColor} mt-1.5`}>
                             {deltaPrefix}{delta.value}{delta.suffix || "%"}
                         </p>
                     )}
@@ -49,7 +49,7 @@ export default function KPICard({
                     )}
                 </div>
                 {Icon && (
-                    <div className={`p-2 rounded-lg bg-n-panel-alt ${accentColor}`}>
+                    <div className={`p-2 rounded-md bg-n-panel-alt ${accentColor}`}>
                         <Icon className="w-5 h-5" />
                     </div>
                 )}

@@ -81,7 +81,7 @@ export function Swipeable({
                         'text-white font-medium',
                         'transition-colors'
                     )}
-                    style={{ backgroundColor: leftAction.color || '#22c55e' }}
+                    style={{ backgroundColor: leftAction.color || 'rgb(var(--n-ok))' }}
                 >
                     <button
                         onClick={() => handleActionClick('left')}
@@ -101,7 +101,7 @@ export function Swipeable({
                         'text-white font-medium',
                         'transition-colors'
                     )}
-                    style={{ backgroundColor: rightAction.color || '#ef4444' }}
+                    style={{ backgroundColor: rightAction.color || 'rgb(var(--n-crit))' }}
                 >
                     <button
                         onClick={() => handleActionClick('right')}

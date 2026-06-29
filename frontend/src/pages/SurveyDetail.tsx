@@ -77,12 +77,12 @@ const classSocietyLabels: Record<string, string> = {
 };
 
 const statusOptions = [
-    { value: 'SCHEDULED', label: 'Scheduled', color: 'bg-blue-500' },
-    { value: 'DUE_SOON', label: 'Due Soon', color: 'bg-yellow-500' },
-    { value: 'OVERDUE', label: 'Overdue', color: 'bg-red-500' },
-    { value: 'IN_PROGRESS', label: 'In Progress', color: 'bg-cyan-500' },
-    { value: 'COMPLETED', label: 'Completed', color: 'bg-green-500' },
-    { value: 'POSTPONED', label: 'Postponed', color: 'bg-gray-500' },
+    { value: 'SCHEDULED', label: 'Scheduled', color: 'bg-n-accent' },
+    { value: 'DUE_SOON', label: 'Due Soon', color: 'bg-n-warn' },
+    { value: 'OVERDUE', label: 'Overdue', color: 'bg-n-crit' },
+    { value: 'IN_PROGRESS', label: 'In Progress', color: 'bg-n-accent' },
+    { value: 'COMPLETED', label: 'Completed', color: 'bg-n-ok' },
+    { value: 'POSTPONED', label: 'Postponed', color: 'bg-n-muted' },
 ];
 
 export default function SurveyDetail() {
@@ -194,18 +194,18 @@ export default function SurveyDetail() {
 
     const getDueDateBadge = (days: number, status: SurveyStatus) => {
         if (status === 'COMPLETED') {
-            return { text: 'Completed', color: 'bg-green-500/10 text-green-500', icon: CheckCircle };
+            return { text: 'Completed', color: 'bg-n-ok/10 text-n-ok', icon: CheckCircle };
         }
         if (days < 0) {
-            return { text: `${Math.abs(days)} days overdue`, color: 'bg-red-500/10 text-red-500', icon: AlertTriangle };
+            return { text: `${Math.abs(days)} days overdue`, color: 'bg-n-crit/10 text-n-crit', icon: AlertTriangle };
         }
         if (days === 0) {
-            return { text: 'Due today', color: 'bg-orange-500/10 text-orange-500', icon: Clock };
+            return { text: 'Due today', color: 'bg-n-warn/10 text-n-warn', icon: Clock };
         }
         if (days <= 7) {
-            return { text: `${days} days remaining`, color: 'bg-orange-500/10 text-orange-500', icon: Clock };
+            return { text: `${days} days remaining`, color: 'bg-n-warn/10 text-n-warn', icon: Clock };
         }
-        return { text: `${days} days remaining`, color: 'bg-blue-500/10 text-blue-500', icon: Calendar };
+        return { text: `${days} days remaining`, color: 'bg-n-accent/10 text-n-accent', icon: Calendar };
     };
 
     if (isLoading) {
@@ -220,11 +220,11 @@ export default function SurveyDetail() {
     if (isError || !survey) {
         return (
             <div className="flex flex-col items-center justify-center h-64 text-center">
-                <div className="w-16 h-16 rounded-lg bg-destructive/10 flex items-center justify-center mb-4">
-                    <AlertTriangle className="w-8 h-8 text-destructive" />
+                <div className="w-16 h-16 rounded-lg bg-n-crit/10 flex items-center justify-center mb-4">
+                    <AlertTriangle className="w-8 h-8 text-n-crit" />
                 </div>
-                <p className="text-lg font-semibold">Survey not found</p>
-                <p className="text-muted-foreground mt-1 text-sm">The survey may have been deleted or you don't have access.</p>
+                <p className="text-lg font-semibold text-n-text">Survey not found</p>
+                <p className="text-n-muted mt-1 text-sm">The survey may have been deleted or you don't have access.</p>
                 <Link to="/surveys" className="btn-secondary mt-4">
                     <ArrowLeft className="w-4 h-4 mr-2" />
                     Back to Surveys
@@ -243,7 +243,7 @@ export default function SurveyDetail() {
             <div className="flex items-center gap-2">
                 <Link
                     to="/surveys"
-                    className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors"
+                    className="flex items-center gap-1 text-sm text-n-muted hover:text-n-text transition-colors"
                 >
                     <ArrowLeft className="w-4 h-4" />
                     Back to Surveys
@@ -259,11 +259,11 @@ export default function SurveyDetail() {
                         </h1>
                         <SurveyStatusBadge status={survey.status} />
                     </div>
-                    <div className="flex items-center gap-2 mt-2 text-sm text-muted-foreground">
+                    <div className="flex items-center gap-2 mt-2 text-sm text-n-muted">
                         <Building2 className="w-4 h-4" />
                         <Link
                             to={`/facilities/${survey.facilityId}`}
-                            className="hover:text-accent transition-colors"
+                            className="hover:text-n-accent transition-colors"
                         >
                             {survey.facility.name}
                         </Link>
@@ -285,7 +285,7 @@ export default function SurveyDetail() {
                             </button>
                             <button
                                 onClick={() => setShowDeleteConfirm(true)}
-                                className="btn-secondary text-destructive hover:bg-destructive/10"
+                                className="btn-secondary text-n-crit hover:bg-n-crit/10"
                             >
                                 <Trash2 className="w-4 h-4 mr-2" />
                                 Delete
@@ -309,7 +309,7 @@ export default function SurveyDetail() {
                                     'flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-all',
                                     survey.status === option.value
                                         ? `${option.color} text-white`
-                                        : 'bg-muted hover:bg-muted/80 text-muted-foreground',
+                                        : 'bg-n-panel-alt hover:bg-n-border/40 text-n-muted',
                                     statusMutation.isPending && 'opacity-50 cursor-not-allowed'
                                 )}
                             >
@@ -332,7 +332,7 @@ export default function SurveyDetail() {
                     >
                         <div className="p-4 border-b">
                             <h2 className="font-semibold flex items-center gap-2">
-                                <FileText className="w-5 h-5 text-accent" />
+                                <FileText className="w-5 h-5 text-n-accent" />
                                 Overview
                             </h2>
                         </div>
@@ -345,10 +345,10 @@ export default function SurveyDetail() {
                             )}
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                <div className="flex items-center gap-3 p-3 rounded-lg bg-muted/50">
-                                    <Calendar className="w-5 h-5 text-muted-foreground" />
+                                <div className="flex items-center gap-3 p-3 rounded-lg bg-n-panel-alt">
+                                    <Calendar className="w-5 h-5 text-n-muted" />
                                     <div>
-                                        <p className="text-xs text-muted-foreground">Due Date</p>
+                                        <p className="text-xs text-n-muted">Due Date</p>
                                         <p className="font-medium">
                                             {new Date(survey.dueDate).toLocaleDateString()}
                                         </p>
@@ -368,10 +368,10 @@ export default function SurveyDetail() {
                             </div>
 
                             {(survey.windowStart || survey.windowEnd) && (
-                                <div className="flex items-center gap-3 p-3 rounded-lg bg-muted/50">
-                                    <Clock className="w-5 h-5 text-muted-foreground" />
+                                <div className="flex items-center gap-3 p-3 rounded-lg bg-n-panel-alt">
+                                    <Clock className="w-5 h-5 text-n-muted" />
                                     <div>
-                                        <p className="text-xs text-muted-foreground">Survey Window</p>
+                                        <p className="text-xs text-n-muted">Survey Window</p>
                                         <p className="font-medium">
                                             {survey.windowStart && new Date(survey.windowStart).toLocaleDateString()}
                                             {survey.windowStart && survey.windowEnd && ' — '}
@@ -405,23 +405,23 @@ export default function SurveyDetail() {
                         >
                             <div className="p-4 border-b">
                                 <h2 className="font-semibold flex items-center gap-2">
-                                    <User className="w-5 h-5 text-accent" />
+                                    <User className="w-5 h-5 text-n-accent" />
                                     Surveyor Information
                                 </h2>
                             </div>
                             <div className="p-4 space-y-3">
                                 {survey.surveyorName && (
                                     <div className="flex items-center gap-3">
-                                        <User className="w-4 h-4 text-muted-foreground" />
-                                        <span className="text-sm">{survey.surveyorName}</span>
+                                        <User className="w-4 h-4 text-n-muted" />
+                                        <span className="text-sm text-n-text">{survey.surveyorName}</span>
                                     </div>
                                 )}
                                 {survey.surveyorEmail && (
                                     <div className="flex items-center gap-3">
-                                        <Mail className="w-4 h-4 text-muted-foreground" />
+                                        <Mail className="w-4 h-4 text-n-muted" />
                                         <a
                                             href={`mailto:${survey.surveyorEmail}`}
-                                            className="text-sm text-accent hover:underline"
+                                            className="text-sm text-n-accent hover:underline"
                                         >
                                             {survey.surveyorEmail}
                                         </a>
@@ -440,10 +440,10 @@ export default function SurveyDetail() {
                     >
                         <div className="p-4 border-b flex items-center justify-between">
                             <h2 className="font-semibold flex items-center gap-2">
-                                <AlertTriangle className="w-5 h-5 text-accent" />
+                                <AlertTriangle className="w-5 h-5 text-n-accent" />
                                 Findings
                                 {survey.findings && survey.findings.length > 0 && (
-                                    <span className="text-xs bg-muted px-2 py-0.5 rounded-full">
+                                    <span className="text-xs bg-n-panel-alt text-n-muted px-2 py-0.5 rounded-full">
                                         {survey.findings.length}
                                     </span>
                                 )}
@@ -468,7 +468,7 @@ export default function SurveyDetail() {
                         >
                             <div className="p-4 border-b">
                                 <h2 className="font-semibold flex items-center gap-2">
-                                    <FileText className="w-5 h-5 text-accent" />
+                                    <FileText className="w-5 h-5 text-n-accent" />
                                     Conditions
                                 </h2>
                             </div>
@@ -509,12 +509,12 @@ export default function SurveyDetail() {
                         </div>
                         <div className="p-4 space-y-4">
                             <div>
-                                <p className="text-xs text-muted-foreground uppercase">Class Society</p>
-                                <p className="font-medium">{classSocietyLabels[survey.classSociety] || survey.classSociety}</p>
+                                <p className="text-xs text-n-muted uppercase">Class Society</p>
+                                <p className="font-medium text-n-text">{classSocietyLabels[survey.classSociety] || survey.classSociety}</p>
                             </div>
                             <div>
-                                <p className="text-xs text-muted-foreground uppercase">Survey Type</p>
-                                <p className="font-medium">{surveyTypeLabels[survey.surveyType] || survey.surveyType}</p>
+                                <p className="text-xs text-n-muted uppercase">Survey Type</p>
+                                <p className="font-medium text-n-text">{surveyTypeLabels[survey.surveyType] || survey.surveyType}</p>
                             </div>
                         </div>
                     </motion.div>
@@ -534,8 +534,8 @@ export default function SurveyDetail() {
                         </div>
                         <div className="p-4 space-y-4">
                             <div>
-                                <p className="text-xs text-muted-foreground uppercase">Estimated Cost</p>
-                                <p className="font-medium text-lg">
+                                <p className="text-xs text-n-muted uppercase">Estimated Cost</p>
+                                <p className="font-medium text-lg text-n-text">
                                     {survey.estimatedCost
                                         ? `$${parseFloat(survey.estimatedCost.toString()).toLocaleString()}`
                                         : '—'}
@@ -543,20 +543,20 @@ export default function SurveyDetail() {
                             </div>
                             {survey.actualCost && (
                                 <div>
-                                    <p className="text-xs text-muted-foreground uppercase">Actual Cost</p>
-                                    <p className="font-medium text-lg">
+                                    <p className="text-xs text-n-muted uppercase">Actual Cost</p>
+                                    <p className="font-medium text-lg text-n-text">
                                         ${parseFloat(survey.actualCost.toString()).toLocaleString()}
                                     </p>
                                 </div>
                             )}
                             {survey.estimatedCost && survey.actualCost && (
-                                <div className="pt-2 border-t">
-                                    <p className="text-xs text-muted-foreground uppercase">Variance</p>
+                                <div className="pt-2 border-t border-n-border">
+                                    <p className="text-xs text-n-muted uppercase">Variance</p>
                                     <p className={cn(
                                         'font-medium',
                                         parseFloat(survey.actualCost.toString()) > parseFloat(survey.estimatedCost.toString())
-                                            ? 'text-red-500'
-                                            : 'text-green-500'
+                                            ? 'text-n-crit'
+                                            : 'text-n-ok'
                                     )}>
                                         ${(parseFloat(survey.actualCost.toString()) - parseFloat(survey.estimatedCost.toString())).toLocaleString()}
                                     </p>
@@ -581,7 +581,7 @@ export default function SurveyDetail() {
                                     href={survey.documentUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="flex items-center gap-2 text-sm text-accent hover:underline"
+                                    className="flex items-center gap-2 text-sm text-n-accent hover:underline"
                                 >
                                     <Download className="w-4 h-4" />
                                     Download Report
@@ -602,12 +602,12 @@ export default function SurveyDetail() {
                         </div>
                         <div className="p-4 space-y-2 text-sm">
                             <div className="flex justify-between">
-                                <span className="text-muted-foreground">Created</span>
-                                <span>{new Date(survey.createdAt).toLocaleDateString()}</span>
+                                <span className="text-n-muted">Created</span>
+                                <span className="text-n-text-sub">{new Date(survey.createdAt).toLocaleDateString()}</span>
                             </div>
                             <div className="flex justify-between">
-                                <span className="text-muted-foreground">Updated</span>
-                                <span>{new Date(survey.updatedAt).toLocaleDateString()}</span>
+                                <span className="text-n-muted">Updated</span>
+                                <span className="text-n-text-sub">{new Date(survey.updatedAt).toLocaleDateString()}</span>
                             </div>
                         </div>
                     </motion.div>

@@ -172,7 +172,7 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
 
                         /* Text color: overdue days get a warm tint on the number */
                         const numberColor = selected
-                            ? '#EDF3F9'
+                            ? 'rgb(var(--n-bg-0))'
                             : !inMonth
                                 ? undefined          /* handled by opacity */
                                 : hasOverdue
@@ -186,7 +186,7 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                                 key={day.toISOString()}
                                 onClick={() => setSelectedDate(prev => prev && isSameDay(prev, day) ? null : day)}
                                 className={`
-                                    relative h-10 rounded-xl text-sm transition-all duration-300 flex flex-col items-center justify-center
+                                    relative h-10 rounded-lg text-sm transition-all duration-300 flex flex-col items-center justify-center
                                     ${!inMonth ? 'opacity-20 hover:opacity-100' : ''}
                                     ${(today || hasEvents) && !selected ? 'font-medium' : ''}
                                     hover:bg-n-panel-alt/50

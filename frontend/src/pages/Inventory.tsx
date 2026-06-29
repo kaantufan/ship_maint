@@ -219,24 +219,14 @@ export default function Inventory() {
                 <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={t('inventory.searchPlaceholder')} className="flex-1 min-w-[200px]" />
                 <button
                     onClick={() => setShowLowStock(!showLowStock)}
-                    className="px-3.5 py-2 rounded-xl text-sm font-medium transition-all duration-180 flex items-center gap-1.5"
-                    style={{
-                        background: showLowStock ? 'rgba(195,138,44,0.12)' : 'rgb(var(--n-panel-alt))',
-                        border: showLowStock ? '1px solid rgba(195,138,44,0.3)' : '1px solid var(--n-stroke-soft)',
-                        color: showLowStock ? 'rgb(195,138,44)' : 'rgb(var(--n-text-1))',
-                    }}
+                    className={`px-3.5 py-2 rounded-btn text-sm font-medium transition-all duration-180 flex items-center gap-1.5 border ${showLowStock ? 'bg-n-warn/10 border-n-warn/30 text-n-warn' : 'bg-n-panel-alt border-n-border text-n-text-sub'}`}
                 >
                     <AlertTriangle className="w-4 h-4" />
                     {t('inventory.lowStock')}
                 </button>
                 <button
                     onClick={() => setShowShortageOnly(!showShortageOnly)}
-                    className="px-3.5 py-2 rounded-xl text-sm font-medium transition-all duration-180 flex items-center gap-1.5"
-                    style={{
-                        background: showShortageOnly ? 'rgba(195,138,44,0.15)' : 'rgb(var(--n-panel-alt))',
-                        border: showShortageOnly ? '1px solid rgba(195,138,44,0.4)' : '1px solid var(--n-stroke-soft)',
-                        color: showShortageOnly ? 'rgb(195,138,44)' : 'rgb(var(--n-text-1))',
-                    }}
+                    className={`px-3.5 py-2 rounded-btn text-sm font-medium transition-all duration-180 flex items-center gap-1.5 border ${showShortageOnly ? 'bg-n-warn/10 border-n-warn/40 text-n-warn' : 'bg-n-panel-alt border-n-border text-n-text-sub'}`}
                 >
                     <AlertTriangle className="w-4 h-4" />
                     {t('inventory.shortageOnly')}
@@ -288,12 +278,11 @@ export default function Inventory() {
                                     const isLow = item.currentStock <= item.minimumStock;
                                     const isShortage = item.currentStock < 0;
                                     return (
-                                        <tr key={item.id} className={`group hover:bg-n-panel-alt transition-colors duration-180 ${isShortage ? 'bg-n-warn/[0.05]' : isLow ? 'bg-n-warn/[0.03]' : ''}`}>
+                                        <tr key={item.id} className={`group hover:bg-n-accent/[0.09] transition-colors duration-180 ${isShortage ? 'bg-n-warn/[0.05]' : isLow ? 'bg-n-warn/[0.03]' : ''}`}>
                                             <td className="px-5 py-3.5">
                                                 <div className="flex items-center gap-2">
                                                     {isShortage && (
-                                                        <div className="w-[3px] h-8 rounded-full flex-shrink-0"
-                                                             style={{ background: 'linear-gradient(180deg, #E9B04A, rgb(195,138,44))', boxShadow: '0 0 6px rgba(195,138,44,0.4)' }} />
+                                                        <div className="w-[3px] h-8 rounded-full flex-shrink-0 bg-n-warn" />
                                                     )}
                                                     <div>
                                                         <span className="font-medium text-sm text-n-text">{item.name}</span>
@@ -306,7 +295,7 @@ export default function Inventory() {
                                             <td className="px-4 py-3 text-sm text-n-muted">{item.partNumber || '-'}</td>
                                             <td className="px-4 py-3 text-center">
                                                 {isShortage ? (
-                                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold" style={{ background: 'rgba(195,138,44,0.12)', color: 'rgb(195,138,44)' }}>
+                                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-n-warn/10 text-n-warn">
                                                         <AlertTriangle className="w-3 h-3" />
                                                         {item.currentStock}
                                                     </span>

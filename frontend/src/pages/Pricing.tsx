@@ -95,7 +95,7 @@ export default function Pricing() {
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: i * 0.1, duration: 0.2, ease: [0.4, 0, 0.2, 1] }}
                         className={`
-                            relative rounded-lg border p-6 flex flex-col
+                            relative rounded-card border p-6 flex flex-col
                             ${plan.highlight
                                 ? 'border-n-accent bg-n-panel shadow-elevated ring-2 ring-n-accent/20'
                                 : 'border-n-border bg-n-panel'
@@ -167,7 +167,7 @@ export default function Pricing() {
                             aKey: 'pricing.faqChangePlanAnswer',
                         },
                     ].map((faq) => (
-                        <div key={faq.qKey} className="bg-n-panel-alt rounded-lg p-4 border border-n-border">
+                        <div key={faq.qKey} className="bg-n-panel-alt rounded-card p-4 border border-n-border">
                             <p className="text-sm font-medium text-n-text">{t(faq.qKey)}</p>
                             <p className="text-xs text-n-muted mt-1.5">{t(faq.aKey)}</p>
                         </div>

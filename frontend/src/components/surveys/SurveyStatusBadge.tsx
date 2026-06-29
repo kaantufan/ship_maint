@@ -18,27 +18,27 @@ interface SurveyStatusBadgeProps {
 const statusConfig: Record<SurveyStatus, { label: string; color: string }> = {
     SCHEDULED: {
         label: 'Scheduled',
-        color: 'bg-blue-500/10 text-blue-500 border-blue-500/20',
+        color: 'bg-n-accent/10 text-n-accent border-n-accent/20',
     },
     DUE_SOON: {
         label: 'Due Soon',
-        color: 'bg-yellow-500/10 text-yellow-500 border-yellow-500/20',
+        color: 'bg-n-warn/10 text-n-warn border-n-warn/20',
     },
     OVERDUE: {
         label: 'Overdue',
-        color: 'bg-red-500/10 text-red-500 border-red-500/20',
+        color: 'bg-n-crit/10 text-n-crit border-n-crit/20',
     },
     IN_PROGRESS: {
         label: 'In Progress',
-        color: 'bg-cyan-500/10 text-cyan-500 border-cyan-500/20',
+        color: 'bg-n-accent/10 text-n-accent border-n-accent/20',
     },
     COMPLETED: {
         label: 'Completed',
-        color: 'bg-green-500/10 text-green-500 border-green-500/20',
+        color: 'bg-n-ok/10 text-n-ok border-n-ok/20',
     },
     POSTPONED: {
         label: 'Postponed',
-        color: 'bg-gray-500/10 text-gray-500 border-gray-500/20',
+        color: 'bg-n-muted/10 text-n-muted border-n-muted/20',
     },
 };
 

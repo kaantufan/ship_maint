@@ -97,7 +97,7 @@ export default function PurchaseOrderDetail() {
   if (isError || (!isLoading && !poData)) {
     return (
       <div className="flex flex-col items-center justify-center h-64 gap-4">
-        <p className="text-sm text-[rgb(var(--n-muted))]">
+        <p className="text-sm text-n-muted">
           {t('purchaseOrders.notFound')}
         </p>
         <Button variant="secondary" onClick={() => navigate('/purchase-orders')}>
@@ -110,7 +110,7 @@ export default function PurchaseOrderDetail() {
   if (isLoading || !poData) {
     return (
       <div className="flex items-center justify-center h-64">
-        <Loader2 className="w-8 h-8 animate-spin text-[rgb(var(--n-accent))]" />
+        <Loader2 className="w-8 h-8 animate-spin text-n-accent" />
       </div>
     );
   }
@@ -181,10 +181,10 @@ export default function PurchaseOrderDetail() {
           <ArrowLeft className="w-4 h-4" />
         </Button>
         <div className="flex-1">
-          <h1 className="text-2xl font-bold text-[rgb(var(--n-text-0))]">
+          <h1 className="text-2xl font-bold text-n-text">
             {po.orderNumber}
           </h1>
-          <p className="text-sm text-[rgb(var(--n-muted))]">
+          <p className="text-sm text-n-muted">
             {t('purchaseOrders.createdAt')}: {format(new Date(po.createdAt), 'dd MMM yyyy HH:mm', { locale: enUS })}
           </p>
         </div>
@@ -207,13 +207,13 @@ export default function PurchaseOrderDetail() {
               
               return (
                 <div key={step.key} className="flex items-center">
-                  <div className={`flex flex-col items-center ${isActive ? 'text-[rgb(var(--n-accent))]' : 'text-[rgb(var(--n-muted))]'}`}>
+                  <div className={`flex flex-col items-center ${isActive ? 'text-n-accent' : 'text-n-muted'}`}>
                     <div className={`w-10 h-10 rounded-full flex items-center justify-center ${
                       isCurrent 
-                        ? 'bg-[rgb(var(--n-accent))] text-white' 
+                        ? 'bg-n-accent text-white' 
                         : isActive 
-                          ? 'bg-[rgb(var(--n-accent))]/20' 
-                          : 'bg-[rgb(var(--n-panel-alt))]'
+                          ? 'bg-n-accent/20' 
+                          : 'bg-n-panel-alt'
                     }`}>
                       <Icon className="w-5 h-5" />
                     </div>
@@ -221,7 +221,7 @@ export default function PurchaseOrderDetail() {
                   </div>
                   {index < STATUS_FLOW.length - 1 && (
                     <ChevronRight className={`w-5 h-5 mx-2 ${
-                      index < currentStatusIndex ? 'text-[rgb(var(--n-accent))]' : 'text-[rgb(var(--n-border))]'
+                      index < currentStatusIndex ? 'text-n-accent' : 'text-n-muted'
                     }`} />
                   )}
                 </div>
@@ -240,21 +240,21 @@ export default function PurchaseOrderDetail() {
             <CardContent className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <p className="text-sm text-[rgb(var(--n-muted))]">{t('purchaseOrders.supplier')}</p>
-                  <p className="font-medium text-[rgb(var(--n-text-0))]">{po.supplier?.name}</p>
+                  <p className="text-sm text-n-muted">{t('purchaseOrders.supplier')}</p>
+                  <p className="font-medium text-n-text">{po.supplier?.name}</p>
                   {po.supplier?.email && (
-                    <p className="text-sm text-[rgb(var(--n-muted))]">{po.supplier.email}</p>
+                    <p className="text-sm text-n-muted">{po.supplier.email}</p>
                   )}
                 </div>
                 <div>
-                  <p className="text-sm text-[rgb(var(--n-muted))]">{t('purchaseOrders.facility')}</p>
-                  <p className="font-medium text-[rgb(var(--n-text-0))]">{po.facility?.name}</p>
+                  <p className="text-sm text-n-muted">{t('purchaseOrders.facility')}</p>
+                  <p className="font-medium text-n-text">{po.facility?.name}</p>
                 </div>
               </div>
               {po.notes && (
                 <div>
-                  <p className="text-sm text-[rgb(var(--n-muted))]">{t('purchaseOrders.notes')}</p>
-                  <p className="text-sm text-[rgb(var(--n-text-0))] mt-1">{po.notes}</p>
+                  <p className="text-sm text-n-muted">{t('purchaseOrders.notes')}</p>
+                  <p className="text-sm text-n-text mt-1">{po.notes}</p>
                 </div>
               )}
             </CardContent>
@@ -267,46 +267,46 @@ export default function PurchaseOrderDetail() {
               <div className="overflow-x-auto">
                 <table className="w-full">
                   <thead>
-                    <tr className="border-b border-[rgb(var(--n-border))]">
-                      <th className="text-left py-2 px-3 text-sm font-medium text-[rgb(var(--n-muted))]">
+                    <tr className="border-b border-n-border">
+                      <th className="text-left py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
                         {t('purchaseOrders.item.description')}
                       </th>
-                      <th className="text-right py-2 px-3 text-sm font-medium text-[rgb(var(--n-muted))]">
+                      <th className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
                         {t('purchaseOrders.item.quantity')}
                       </th>
-                      <th className="text-right py-2 px-3 text-sm font-medium text-[rgb(var(--n-muted))]">
+                      <th className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
                         {t('purchaseOrders.item.unitPrice')}
                       </th>
-                      <th className="text-right py-2 px-3 text-sm font-medium text-[rgb(var(--n-muted))]">
+                      <th className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
                         {t('purchaseOrders.item.total')}
                       </th>
-                      <th className="text-right py-2 px-3 text-sm font-medium text-[rgb(var(--n-muted))]">
+                      <th className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
                         {t('purchaseOrders.item.received')}
                       </th>
                     </tr>
                   </thead>
                   <tbody>
                     {po.items?.map((item: any) => (
-                      <tr key={item.id} className="border-b border-[rgb(var(--n-border))]/50">
+                      <tr key={item.id} className="border-b border-n-border/50">
                         <td className="py-3 px-3">
-                          <p className="font-medium text-[rgb(var(--n-text-0))]">{item.description}</p>
+                          <p className="font-medium text-n-text">{item.description}</p>
                           {item.part && (
-                            <p className="text-xs text-[rgb(var(--n-muted))]">
+                            <p className="text-xs text-n-muted">
                               {item.part.partNumber} - {item.part.name}
                             </p>
                           )}
                         </td>
-                        <td className="text-right py-3 px-3 text-[rgb(var(--n-text-0))]">
+                        <td className="text-right py-3 px-3 text-n-text">
                           {item.quantity}
                         </td>
-                        <td className="text-right py-3 px-3 text-[rgb(var(--n-text-0))]">
+                        <td className="text-right py-3 px-3 text-n-text">
                           ${item.unitPrice?.toLocaleString()}
                         </td>
-                        <td className="text-right py-3 px-3 font-medium text-[rgb(var(--n-text-0))]">
+                        <td className="text-right py-3 px-3 font-medium text-n-text">
                           ${item.totalPrice?.toLocaleString()}
                         </td>
                         <td className="text-right py-3 px-3">
-                          <span className={`${item.receivedQty >= item.quantity ? 'text-[rgb(var(--n-ok))]' : 'text-[rgb(var(--n-warn))]'}`}>
+                          <span className={`${item.receivedQty >= item.quantity ? 'text-n-ok' : 'text-n-warn'}`}>
                             {item.receivedQty} / {item.quantity}
                           </span>
                         </td>
@@ -314,11 +314,11 @@ export default function PurchaseOrderDetail() {
                     ))}
                   </tbody>
                   <tfoot>
-                    <tr className="border-t border-[rgb(var(--n-border))]">
-                      <td colSpan={3} className="text-right py-3 px-3 font-medium text-[rgb(var(--n-text-0))]">
+                    <tr className="border-t border-n-border">
+                      <td colSpan={3} className="text-right py-3 px-3 font-medium text-n-text">
                         {t('purchaseOrders.total')}
                       </td>
-                      <td className="text-right py-3 px-3 font-bold text-[rgb(var(--n-accent))]">
+                      <td className="text-right py-3 px-3 font-bold text-n-accent">
                         ${po.totalCost?.toLocaleString()}
                       </td>
                       <td></td>
@@ -370,12 +370,12 @@ export default function PurchaseOrderDetail() {
             <CardContent className="space-y-3">
               {po.createdAt && (
                 <div className="flex items-start gap-3">
-                  <div className="w-2 h-2 rounded-full bg-[rgb(var(--n-accent))] mt-2" />
+                  <div className="w-2 h-2 rounded-full bg-n-accent mt-2" />
                   <div>
-                    <p className="text-sm font-medium text-[rgb(var(--n-text-0))]">
+                    <p className="text-sm font-medium text-n-text">
                       {t('purchaseOrders.events.created')}
                     </p>
-                    <p className="text-xs text-[rgb(var(--n-muted))]">
+                    <p className="text-xs text-n-muted">
                       {format(new Date(po.createdAt), 'dd MMM yyyy HH:mm', { locale: enUS })}
                     </p>
                   </div>
@@ -383,16 +383,16 @@ export default function PurchaseOrderDetail() {
               )}
               {po.approvedAt && (
                 <div className="flex items-start gap-3">
-                  <div className="w-2 h-2 rounded-full bg-[rgb(var(--n-ok))] mt-2" />
+                  <div className="w-2 h-2 rounded-full bg-n-ok mt-2" />
                   <div>
-                    <p className="text-sm font-medium text-[rgb(var(--n-text-0))]">
+                    <p className="text-sm font-medium text-n-text">
                       {t('purchaseOrders.events.approved')}
                     </p>
-                    <p className="text-xs text-[rgb(var(--n-muted))]">
+                    <p className="text-xs text-n-muted">
                       {format(new Date(po.approvedAt), 'dd MMM yyyy HH:mm', { locale: enUS })}
                     </p>
                     {po.approvedBy && (
-                      <p className="text-xs text-[rgb(var(--n-muted))]">
+                      <p className="text-xs text-n-muted">
                         {po.approvedBy.name}
                       </p>
                     )}
@@ -401,12 +401,12 @@ export default function PurchaseOrderDetail() {
               )}
               {po.orderedAt && (
                 <div className="flex items-start gap-3">
-                  <div className="w-2 h-2 rounded-full bg-[rgb(var(--n-info))] mt-2" />
+                  <div className="w-2 h-2 rounded-full bg-n-accent mt-2" />
                   <div>
-                    <p className="text-sm font-medium text-[rgb(var(--n-text-0))]">
+                    <p className="text-sm font-medium text-n-text">
                       {t('purchaseOrders.events.ordered')}
                     </p>
-                    <p className="text-xs text-[rgb(var(--n-muted))]">
+                    <p className="text-xs text-n-muted">
                       {format(new Date(po.orderedAt), 'dd MMM yyyy HH:mm', { locale: enUS })}
                     </p>
                   </div>
@@ -414,12 +414,12 @@ export default function PurchaseOrderDetail() {
               )}
               {po.receivedAt && (
                 <div className="flex items-start gap-3">
-                  <div className="w-2 h-2 rounded-full bg-[rgb(var(--n-ok))] mt-2" />
+                  <div className="w-2 h-2 rounded-full bg-n-ok mt-2" />
                   <div>
-                    <p className="text-sm font-medium text-[rgb(var(--n-text-0))]">
+                    <p className="text-sm font-medium text-n-text">
                       {t('purchaseOrders.events.received')}
                     </p>
-                    <p className="text-xs text-[rgb(var(--n-muted))]">
+                    <p className="text-xs text-n-muted">
                       {format(new Date(po.receivedAt), 'dd MMM yyyy HH:mm', { locale: enUS })}
                     </p>
                   </div>
@@ -437,14 +437,14 @@ export default function PurchaseOrderDetail() {
             <DialogTitle>{t('purchaseOrders.receive.title')}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 mt-4">
-            <p className="text-sm text-[rgb(var(--n-muted))]">
+            <p className="text-sm text-n-muted">
               {t('purchaseOrders.receive.description')}
             </p>
             {po.items?.map((item: any) => (
-              <div key={item.id} className="flex items-center justify-between p-3 bg-[rgb(var(--n-panel-alt))]/30 rounded-lg">
+              <div key={item.id} className="flex items-center justify-between p-3 bg-n-panel-alt/30 rounded-card">
                 <div>
-                  <p className="font-medium text-[rgb(var(--n-text-0))]">{item.description}</p>
-                  <p className="text-xs text-[rgb(var(--n-muted))]">
+                  <p className="font-medium text-n-text">{item.description}</p>
+                  <p className="text-xs text-n-muted">
                     {t('purchaseOrders.receive.ordered')}: {item.quantity} | 
                     {t('purchaseOrders.receive.alreadyReceived')}: {item.receivedQty}
                   </p>
@@ -459,7 +459,7 @@ export default function PurchaseOrderDetail() {
                       ...prev,
                       [item.id]: parseInt(e.target.value) || 0
                     }))}
-                    className="w-20 px-2 py-1 text-right rounded border border-[rgb(var(--n-border))] bg-[rgb(var(--n-panel))] text-[rgb(var(--n-text-0))]"
+                    className="input w-20 text-right"
                     placeholder="0"
                   />
                 </div>

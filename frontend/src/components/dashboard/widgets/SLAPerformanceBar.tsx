@@ -31,7 +31,7 @@ export default function SLAPerformanceBar({ config, className }: WidgetProps) {
     name: p.metric,
     value: p.complianceRate,
     target: p.target,
-    color: p.complianceRate >= p.target ? '#10b981' : p.complianceRate >= p.target * 0.8 ? '#f59e0b' : '#ef4444'
+    color: p.complianceRate >= p.target ? 'rgb(var(--n-ok))' : p.complianceRate >= p.target * 0.8 ? 'rgb(var(--n-warn))' : 'rgb(var(--n-crit))'
   }));
 
   return (
@@ -71,7 +71,7 @@ export default function SLAPerformanceBar({ config, className }: WidgetProps) {
               ))}
             </Bar>
             {config?.showTargets && (
-              <Bar dataKey="target" fill="transparent" stroke="#6b7280" strokeDasharray="4 4" radius={[0, 4, 4, 0]} />
+              <Bar dataKey="target" fill="transparent" stroke="rgb(var(--n-muted))" strokeDasharray="4 4" radius={[0, 4, 4, 0]} />
             )}
           </BarChart>
         </ResponsiveContainer>

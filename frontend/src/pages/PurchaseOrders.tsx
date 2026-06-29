@@ -100,7 +100,7 @@ export default function PurchaseOrders() {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-64">
-        <Loader2 className="w-8 h-8 animate-spin text-[rgb(var(--n-accent))]" />
+        <Loader2 className="w-8 h-8 animate-spin text-n-accent" />
       </div>
     );
   }
@@ -110,10 +110,10 @@ export default function PurchaseOrders() {
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-[rgb(var(--n-text-0))]">
+          <h1 className="text-2xl font-bold text-n-text">
             {t('purchaseOrders.title')}
           </h1>
-          <p className="text-sm text-[rgb(var(--n-muted))]">
+          <p className="text-sm text-n-muted">
             {t('purchaseOrders.subtitle', { count: total })}
           </p>
         </div>
@@ -131,7 +131,7 @@ export default function PurchaseOrders() {
         <CardContent className="p-4">
           <div className="flex flex-col md:flex-row gap-4">
             <div className="flex-1 relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--n-muted))]" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-n-muted" />
               <Input
                 placeholder={t('purchaseOrders.searchPlaceholder')}
                 value={searchQuery}
@@ -176,11 +176,11 @@ export default function PurchaseOrders() {
       <div className="space-y-4">
         {pos.length === 0 ? (
           <Card variant="elevated" className="p-12 text-center">
-            <FileText className="w-12 h-12 text-[rgb(var(--n-muted))] mx-auto mb-4" />
-            <p className="text-lg font-medium text-[rgb(var(--n-text-0))]">
+            <FileText className="w-12 h-12 text-n-muted mx-auto mb-4" />
+            <p className="text-lg font-medium text-n-text">
               {t('purchaseOrders.emptyTitle')}
             </p>
-            <p className="text-sm text-[rgb(var(--n-muted))] mt-2">
+            <p className="text-sm text-n-muted mt-2">
               {t('purchaseOrders.emptyDescription')}
             </p>
             <Button
@@ -197,14 +197,14 @@ export default function PurchaseOrders() {
             <Card
               key={po.id}
               variant="elevated"
-              className="hover:border-[rgb(var(--n-accent))] transition-colors cursor-pointer"
+              className="hover:border-n-accent transition-colors cursor-pointer"
               onClick={() => navigate(`/purchase-orders/${po.id}`)}
             >
               <CardContent className="p-4">
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-3 mb-2">
-                      <h3 className="font-semibold text-[rgb(var(--n-text-0))]">
+                      <h3 className="font-semibold text-n-text">
                         {po.orderNumber}
                       </h3>
                       <div className="flex items-center gap-2">
@@ -216,39 +216,39 @@ export default function PurchaseOrders() {
                     </div>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                       <div>
-                        <p className="text-[rgb(var(--n-muted))]">
+                        <p className="text-n-muted">
                           {t('purchaseOrders.supplier')}
                         </p>
-                        <p className="font-medium text-[rgb(var(--n-text-0))]">
+                        <p className="font-medium text-n-text">
                           {po.supplier?.name}
                         </p>
                       </div>
                       <div>
-                        <p className="text-[rgb(var(--n-muted))]">
+                        <p className="text-n-muted">
                           {t('purchaseOrders.facility')}
                         </p>
-                        <p className="font-medium text-[rgb(var(--n-text-0))]">
+                        <p className="font-medium text-n-text">
                           {po.facility?.name}
                         </p>
                       </div>
                       <div>
-                        <p className="text-[rgb(var(--n-muted))]">
+                        <p className="text-n-muted">
                           {t('purchaseOrders.items')}
                         </p>
-                        <p className="font-medium text-[rgb(var(--n-text-0))]">
+                        <p className="font-medium text-n-text">
                           {po._count?.items || po.items?.length || 0}
                         </p>
                       </div>
                       <div>
-                        <p className="text-[rgb(var(--n-muted))]">
+                        <p className="text-n-muted">
                           {t('purchaseOrders.total')}
                         </p>
-                        <p className="font-medium text-[rgb(var(--n-text-0))]">
+                        <p className="font-medium text-n-text">
                           ${po.totalCost?.toLocaleString()}
                         </p>
                       </div>
                     </div>
-                    <p className="text-xs text-[rgb(var(--n-muted))] mt-3">
+                    <p className="text-xs text-n-muted mt-3">
                       {t('purchaseOrders.createdAt')}: {format(new Date(po.createdAt), 'dd MMM yyyy', { locale: enUS })}
                     </p>
                   </div>
@@ -257,7 +257,7 @@ export default function PurchaseOrders() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="text-[rgb(var(--n-crit))]"
+                        className="text-n-crit"
                         onClick={(e) => {
                           e.stopPropagation();
                           handleCancel(po.id);
@@ -280,7 +280,7 @@ export default function PurchaseOrders() {
       {/* Pagination */}
       {total > limit && (
         <div className="flex items-center justify-between">
-          <p className="text-sm text-[rgb(var(--n-muted))]">
+          <p className="text-sm text-n-muted">
             {t('common.showing')} {(page - 1) * limit + 1} - {Math.min(page * limit, total)} {t('common.of')} {total}
           </p>
           <div className="flex gap-2">

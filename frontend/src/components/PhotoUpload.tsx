@@ -141,7 +141,7 @@ export default function PhotoUpload({
         <>
           <div
             {...getRootProps()}
-            className={`border-2 border-dashed rounded-xl p-6 text-center transition-colors cursor-pointer
+            className={`border-2 border-dashed rounded-card p-6 text-center transition-colors cursor-pointer
               ${isDragActive 
                 ? 'border-n-accent bg-n-accent/5' 
                 : 'border-n-border hover:border-n-accent/50 hover:bg-n-panel-alt/50'

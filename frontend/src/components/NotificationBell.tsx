@@ -227,11 +227,11 @@ export default function NotificationBell() {
                                         key={notif.id}
                                         className={`group relative flex gap-0 transition-colors duration-180 ${!notif.isRead ? '' : ''}`}
                                         style={{
-                                            background: !notif.isRead ? 'rgba(6, 182, 212, 0.05)' : 'transparent',
+                                            background: !notif.isRead ? 'rgb(var(--n-accent) / 0.05)' : 'transparent',
                                             borderBottom: isLast ? 'none' : '1px solid rgba(230,238,245,0.05)',
                                         }}
                                         onMouseEnter={e => (e.currentTarget.style.background = 'rgb(var(--n-panel-alt))')}
-                                        onMouseLeave={e => (e.currentTarget.style.background = !notif.isRead ? 'rgba(6, 182, 212, 0.05)' : 'transparent')}
+                                        onMouseLeave={e => (e.currentTarget.style.background = !notif.isRead ? 'rgb(var(--n-accent) / 0.05)' : 'transparent')}
                                     >
                                         {/* Severity left bar */}
                                         <div className={`w-[3px] flex-shrink-0 rounded-r-full my-2.5 ml-1 ${sev.bar} opacity-70`} />
@@ -311,8 +311,8 @@ function PillTab({
             onClick={onClick}
             className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all duration-180"
             style={active ? {
-                background: 'rgba(6, 182, 212, 0.18)',
-                color: 'var(--n-accent)',
+                background: 'rgb(var(--n-accent) / 0.18)',
+                color: 'rgb(var(--n-accent))',
             } : {
                 background: 'rgba(127,147,166,0.08)',
                 color: 'rgb(var(--n-muted))',

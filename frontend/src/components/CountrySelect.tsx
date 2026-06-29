@@ -119,8 +119,8 @@ export default function CountrySelect({
                         className="absolute z-50 mt-1 w-full rounded-lg overflow-hidden"
                         style={{
                             background: 'rgb(var(--n-panel))',
-                            border: '1px solid var(--n-stroke-soft)',
-                            boxShadow: '0 12px 40px rgba(0,0,0,0.5)',
+                            border: '1px solid rgb(var(--n-border))',
+                            boxShadow: 'var(--n-shadow-panel)',
                         }}
                     >
                         {/* Search input */}
@@ -150,7 +150,7 @@ export default function CountrySelect({
                                     {maritimeCountries.length > 0 && (
                                         <>
                                             <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider font-semibold text-n-accent-light flex items-center gap-1.5"
-                                                 style={{ background: 'rgba(6, 182, 212, 0.06)' }}>
+                                                 style={{ background: 'rgb(var(--n-accent) / 0.06)' }}>
                                                 <Anchor className="w-3 h-3" />
                                                 Maritime Nations
                                             </div>

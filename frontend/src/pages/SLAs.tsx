@@ -146,13 +146,13 @@ export default function SLAs() {
 
       {/* Breaches warning */}
       {breaches.length > 0 && (
-        <div className="mb-6 rounded-lg border border-red-500/40 bg-red-500/10 p-4 flex items-center gap-3">
-          <Warning size={22} className="text-red-400" />
+        <div className="mb-6 rounded-[var(--n-radius-card)] border border-n-crit/40 bg-n-crit/10 p-4 flex items-center gap-3">
+          <Warning size={22} className="text-n-crit" />
           <div>
-            <div className="font-semibold text-red-300">
+            <div className="font-semibold text-n-crit">
               {breaches.length} {t('sla.activeBreaches') || 'active SLA breaches'}
             </div>
-            <div className="text-sm text-red-400/80">
+            <div className="text-sm text-n-crit/80">
               {t('sla.breachesHint') || 'Work orders exceeding their response or resolution targets.'}
             </div>
           </div>
@@ -162,12 +162,12 @@ export default function SLAs() {
       {/* Content */}
       {isLoading && <div className="text-center p-8 text-n-muted">{t('common.loading')}</div>}
       {isError && (
-        <div className="text-center p-8 text-red-400">
+        <div className="text-center p-8 text-n-crit">
           {t('common.loadingError') || 'Failed to load SLAs'}
         </div>
       )}
       {!isLoading && !isError && slas.length === 0 && (
-        <div className="rounded-xl border border-n-border bg-n-panel p-8 text-center">
+        <div className="rounded-[var(--n-radius-card)] border border-n-border bg-n-panel p-8 text-center">
           <Clock className="mx-auto mb-4 text-n-muted" size={48} />
           <h3 className="text-lg font-semibold mb-2">{t('sla.empty') || 'No SLAs defined yet'}</h3>
           <p className="text-n-muted mb-4">
@@ -186,7 +186,7 @@ export default function SLAs() {
           {slas.map((sla) => (
             <div
               key={sla.id}
-              className={`rounded-xl border bg-n-panel p-5 ${
+              className={`rounded-[var(--n-radius-card)] border bg-n-panel p-5 ${
                 sla.isActive ? 'border-n-border' : 'border-n-border opacity-60'
               }`}
             >
@@ -195,8 +195,8 @@ export default function SLAs() {
                 <span
                   className={`text-xs px-2 py-1 rounded-full ${
                     sla.isActive
-                      ? 'bg-emerald-500/20 text-emerald-300'
-                      : 'bg-gray-500/20 text-gray-400'
+                      ? 'bg-n-ok/20 text-n-ok'
+                      : 'bg-n-muted/20 text-n-muted'
                   }`}
                 >
                   {sla.isActive ? t('common.active') || 'Active' : t('common.inactive') || 'Inactive'}

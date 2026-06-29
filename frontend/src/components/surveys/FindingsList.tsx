@@ -103,7 +103,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
 
     if (readOnly && findings.length === 0) {
         return (
-            <div className="text-sm text-muted-foreground italic">
+            <div className="text-sm text-n-muted italic">
                 No findings recorded
             </div>
         );
@@ -122,7 +122,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                     <div
                         key={finding.id}
                         className={cn(
-                            'p-3 rounded-lg border bg-card',
+                            'p-3 rounded-lg border bg-n-panel',
                             finding.severity === 'critical' && 'border-red-500/30',
                             finding.severity === 'major' && 'border-orange-500/30',
                             finding.severity === 'minor' && 'border-yellow-500/30'
@@ -131,7 +131,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                         {isEditing ? (
                             <div className="space-y-3">
                                 <textarea
-                                    className="w-full p-2 text-sm bg-background border rounded-md"
+                                    className="input w-full text-sm"
                                     value={finding.description}
                                     onChange={(e) =>
                                         handleUpdate(finding.id, { description: e.target.value })
@@ -140,7 +140,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                 />
                                 <div className="flex gap-2">
                                     <select
-                                        className="text-sm p-1 border rounded"
+                                        className="input text-sm"
                                         value={finding.severity}
                                         onChange={(e) =>
                                             handleUpdate(finding.id, {
@@ -153,7 +153,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                         <option value="critical">Critical</option>
                                     </select>
                                     <select
-                                        className="text-sm p-1 border rounded"
+                                        className="input text-sm"
                                         value={finding.status}
                                         onChange={(e) =>
                                             handleUpdate(finding.id, {
@@ -167,7 +167,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                     </select>
                                     <button
                                         onClick={() => setEditingId(null)}
-                                        className="ml-auto px-2 py-1 text-xs bg-primary text-primary-foreground rounded"
+                                        className="ml-auto btn-primary text-xs px-2 py-1"
                                     >
                                         Done
                                     </button>
@@ -189,13 +189,13 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                             {status.label}
                                         </span>
                                         {finding.resolvedDate && (
-                                            <span className="text-xs text-muted-foreground">
+                                            <span className="text-xs text-n-muted">
                                                 Resolved {new Date(finding.resolvedDate).toLocaleDateString()}
                                             </span>
                                         )}
                                     </div>
                                     {finding.notes && (
-                                        <p className="text-xs text-muted-foreground mt-1.5">
+                                        <p className="text-xs text-n-muted mt-1.5">
                                             {finding.notes}
                                         </p>
                                     )}
@@ -205,7 +205,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                         {finding.status !== 'resolved' && (
                                             <button
                                                 onClick={() => handleResolve(finding.id)}
-                                                className="p-1.5 text-muted-foreground hover:text-green-500 transition-colors"
+                                                className="p-1.5 text-n-muted hover:text-n-ok transition-colors"
                                                 title="Mark as resolved"
                                             >
                                                 <CheckCircle className="w-4 h-4" />
@@ -213,14 +213,14 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                         )}
                                         <button
                                             onClick={() => setEditingId(finding.id)}
-                                            className="p-1.5 text-muted-foreground hover:text-foreground transition-colors"
+                                            className="p-1.5 text-n-muted hover:text-n-text transition-colors"
                                             title="Edit"
                                         >
                                             <Edit2 className="w-4 h-4" />
                                         </button>
                                         <button
                                             onClick={() => handleDelete(finding.id)}
-                                            className="p-1.5 text-muted-foreground hover:text-destructive transition-colors"
+                                            className="p-1.5 text-n-muted hover:text-n-crit transition-colors"
                                             title="Delete"
                                         >
                                             <Trash2 className="w-4 h-4" />
@@ -236,9 +236,9 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
             {!readOnly && (
                 <div>
                     {isAdding ? (
-                        <div className="p-3 rounded-lg border bg-card space-y-3">
+                        <div className="p-3 rounded-lg border border-n-border bg-n-panel space-y-3">
                             <textarea
-                                className="w-full p-2 text-sm bg-background border rounded-md"
+                                className="input w-full text-sm"
                                 placeholder="Finding description..."
                                 value={newFinding.description || ''}
                                 onChange={(e) =>
@@ -248,7 +248,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                             />
                             <div className="flex gap-2">
                                 <select
-                                    className="text-sm p-1 border rounded"
+                                    className="input text-sm"
                                     value={newFinding.severity}
                                     onChange={(e) =>
                                         setNewFinding({
@@ -262,7 +262,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                     <option value="critical">Critical</option>
                                 </select>
                                 <select
-                                    className="text-sm p-1 border rounded"
+                                    className="input text-sm"
                                     value={newFinding.status}
                                     onChange={(e) =>
                                         setNewFinding({
@@ -278,7 +278,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                             </div>
                             <input
                                 type="text"
-                                className="w-full p-2 text-sm bg-background border rounded-md"
+                                className="input w-full text-sm"
                                 placeholder="Additional notes (optional)..."
                                 value={newFinding.notes || ''}
                                 onChange={(e) =>
@@ -289,7 +289,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                 <button
                                     onClick={handleAdd}
                                     disabled={!newFinding.description?.trim()}
-                                    className="px-3 py-1.5 text-xs bg-primary text-primary-foreground rounded disabled:opacity-50"
+                                    className="btn-primary text-xs px-3 py-1.5 disabled:opacity-50"
                                 >
                                     Add Finding
                                 </button>
@@ -298,7 +298,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                                         setIsAdding(false);
                                         setNewFinding({ severity: 'minor', status: 'open' });
                                     }}
-                                    className="px-3 py-1.5 text-xs bg-secondary text-secondary-foreground rounded"
+                                    className="btn-secondary text-xs px-3 py-1.5"
                                 >
                                     Cancel
                                 </button>
@@ -307,7 +307,7 @@ export function FindingsList({ findings, onChange, readOnly = false }: FindingsL
                     ) : (
                         <button
                             onClick={() => setIsAdding(true)}
-                            className="flex items-center gap-2 w-full p-3 text-sm text-muted-foreground hover:text-foreground border border-dashed rounded-lg hover:border-solid transition-colors"
+                            className="flex items-center gap-2 w-full p-3 text-sm text-n-muted hover:text-n-text border border-dashed border-n-border rounded-lg hover:border-solid transition-colors"
                         >
                             <Plus className="w-4 h-4" />
                             Add Finding

@@ -56,7 +56,7 @@ const SpotlightCard = React.forwardRef<HTMLDivElement, SpotlightCardProps>(
             <div
                 ref={cardRef}
                 className={cn(
-                    'relative overflow-hidden rounded-xl',
+                    'relative overflow-hidden rounded-card',
                     'bg-[rgb(var(--n-panel))]',
                     'border border-[rgb(var(--n-border))]/50',
                     'transition-all duration-300 ease-cinematic',
@@ -80,16 +80,7 @@ const SpotlightCard = React.forwardRef<HTMLDivElement, SpotlightCardProps>(
                     }}
                 />
 
-                {/* Border glow on hover */}
-                <div
-                    className={cn(
-                        'pointer-events-none absolute inset-0 rounded-xl opacity-0 transition-opacity duration-500',
-                        'group-hover:opacity-100'
-                    )}
-                    style={{
-                        boxShadow: `inset 0 0 1px 1px rgba(var(--n-accent), 0.1)`,
-                    }}
-                />
+                {/* Border glow on hover — removed inline glow per Nordic token contract */}
 
                 {/* Content */}
                 <div className="relative z-10">{children}</div>
@@ -116,10 +107,6 @@ const SpotlightContainer = React.forwardRef<HTMLDivElement, SpotlightContainerPr
                 ref={ref}
                 className={cn(
                     'relative',
-                    'before:absolute before:inset-0 before:rounded-xl',
-                    'before:bg-gradient-to-r before:from-transparent before:via-[rgb(var(--n-accent))]/5 before:to-transparent',
-                    'before:opacity-0 hover:before:opacity-100',
-                    'before:transition-opacity before:duration-700',
                     className
                 )}
                 {...props}

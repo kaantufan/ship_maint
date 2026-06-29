@@ -288,7 +288,6 @@ export default function Maintenance() {
                     <p className="page-subtitle">{i18t('maintenance.subtitle')}</p>
                 </div>
                 <motion.button
-                    whileHover={{ scale: 1.02 }}
                     whileTap={{ scale: 0.98 }}
                     className="btn-primary"
                     onClick={() => setIsCreateOpen(true)}
@@ -377,7 +376,7 @@ export default function Maintenance() {
                                         initial={{ opacity: 0 }}
                                         animate={{ opacity: 1 }}
                                         transition={{ delay: i * 0.02 }}
-                                        className="group hover:bg-n-panel-alt transition-colors duration-200 ease-maritime"
+                                        className="group hover:bg-[rgb(var(--n-accent)/0.09)] transition-colors duration-200 ease-maritime"
                                     >
                                         <td className="px-5 py-3.5 text-sm whitespace-nowrap">
                                             <div className="flex items-center gap-2 text-n-text">

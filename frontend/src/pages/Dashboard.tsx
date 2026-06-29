@@ -179,12 +179,12 @@ export default function Dashboard() {
                 <div className="h-8 w-48 skeleton rounded-lg" />
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     {[...Array(4)].map((_, i) => (
-                        <div key={i} className="h-28 skeleton rounded-xl" />
+                        <div key={i} className="h-28 skeleton rounded-card" />
                     ))}
                 </div>
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                    <div className="h-96 skeleton rounded-xl lg:col-span-2" />
-                    <div className="h-96 skeleton rounded-xl" />
+                    <div className="h-96 skeleton rounded-card lg:col-span-2" />
+                    <div className="h-96 skeleton rounded-card" />
                 </div>
             </div>
         );
@@ -210,7 +210,7 @@ export default function Dashboard() {
             <div data-tour="dashboard-header" className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
                 <div className="space-y-1">
                     <div className="flex items-center gap-3">
-                        <h1 className="text-4xl font-bold tracking-tight text-[rgb(var(--n-text-0))]">
+                        <h1 className="text-2xl lg:text-3xl font-bold tracking-tight text-[rgb(var(--n-text-0))]">
                             {t('dashboard.overviewTitle', { entity: term.facilities })}
                         </h1>
                     </div>
@@ -236,12 +236,10 @@ export default function Dashboard() {
                 <div className="flex items-center gap-3">
                     <Button
                         data-tour="new-workorder"
-                        variant="premium"
+                        variant="default"
                         size="lg"
-                        glow
                         leftIcon={<Plus size={18} />}
                         onClick={() => navigate('/work-orders?create=true')}
-                        className="shadow-[0_0_20px_rgba(34,211,238,0.2)]"
                     >
                         {t('dashboard.newWorkOrder')}
                     </Button>
@@ -458,7 +456,7 @@ export default function Dashboard() {
                         return (
                             <Suspense
                                 key={W.id}
-                                fallback={<div className="h-64 skeleton rounded-xl" />}
+                                fallback={<div className="h-64 skeleton rounded-card" />}
                             >
                                 <Comp />
                             </Suspense>

@@ -229,11 +229,11 @@ export default function Surveys() {
     };
 
     const getDueDateColor = (days: number, status: SurveyStatus) => {
-        if (status === 'COMPLETED') return 'text-green-500';
-        if (days < 0) return 'text-red-500';
-        if (days <= 7) return 'text-orange-500';
-        if (days <= 30) return 'text-yellow-500';
-        return 'text-muted-foreground';
+        if (status === 'COMPLETED') return 'text-n-ok';
+        if (days < 0) return 'text-n-crit';
+        if (days <= 7) return 'text-n-crit';
+        if (days <= 30) return 'text-n-warn';
+        return 'text-n-muted';
     };
 
     const surveys: Survey[] = surveysData?.data || [];
@@ -255,11 +255,11 @@ export default function Surveys() {
     if (isError) {
         return (
             <div className="flex flex-col items-center justify-center h-64 text-center">
-                <div className="w-16 h-16 rounded-lg bg-destructive/10 flex items-center justify-center mb-4">
-                    <ClipboardList className="w-8 h-8 text-destructive" />
+                <div className="w-16 h-16 rounded-lg bg-n-crit/10 flex items-center justify-center mb-4">
+                    <ClipboardList className="w-8 h-8 text-n-crit" />
                 </div>
                 <p className="text-lg font-semibold">{i18t('surveys.loadError')}</p>
-                <p className="text-muted-foreground mt-1 text-sm">{i18t('surveys.loadErrorDesc')}</p>
+                <p className="text-n-muted mt-1 text-sm">{i18t('surveys.loadErrorDesc')}</p>
             </div>
         );
     }
@@ -281,15 +281,13 @@ export default function Surveys() {
                         {i18t('surveys.filter')}
                     </button>
                     {canManage && (
-                        <motion.button
-                            whileHover={{ scale: 1.02 }}
-                            whileTap={{ scale: 0.98 }}
+                        <button
                             className="btn-primary"
                             onClick={() => openModal()}
                         >
                             <Plus size={16} className="mr-2" />
                             {i18t('surveys.create')}
-                        </motion.button>
+                        </button>
                     )}
                 </div>
             </div>
@@ -343,7 +341,7 @@ export default function Surveys() {
                         <div>
                             <label className="label">{i18t('surveys.search')}</label>
                             <div className="relative">
-                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-n-muted" />
                                 <input
                                     type="text"
                                     className="input pl-9"
@@ -357,7 +355,7 @@ export default function Surveys() {
                     <div className="flex justify-end">
                         <button
                             onClick={() => setFilters({})}
-                            className="text-sm text-muted-foreground hover:text-foreground"
+                            className="text-sm text-n-muted hover:text-n-text"
                         >
                             {i18t('surveys.clearFilters')}
                         </button>
@@ -368,11 +366,11 @@ export default function Surveys() {
             {/* Survey List */}
             {surveys.length === 0 ? (
                 <div className="card flex flex-col items-center py-16">
-                    <div className="p-4 rounded-lg bg-muted mb-4">
-                        <ClipboardList size={32} className="text-muted-foreground" />
+                    <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
+                        <ClipboardList size={32} className="text-n-muted" />
                     </div>
                     <p className="text-base font-semibold">{i18t('surveys.noSurveys')}</p>
-                    <p className="text-sm text-muted-foreground mt-1 mb-6">
+                    <p className="text-sm text-n-muted mt-1 mb-6">
                         {filters.status || filters.surveyType || filters.search
                             ? i18t('surveys.noSurveysFilterHint')
                             : i18t('surveys.noSurveysHint')}
@@ -403,7 +401,7 @@ export default function Surveys() {
                                         <div className="flex items-center gap-2 flex-wrap">
                                             <Link
                                                 to={`/surveys/${survey.id}`}
-                                                className="font-semibold text-foreground hover:text-accent transition-colors"
+                                                className="font-semibold text-n-text hover:text-n-accent transition-colors"
                                             >
                                                 {surveyTypeLabels[survey.surveyType] || survey.surveyType}
                                             </Link>
@@ -414,19 +412,19 @@ export default function Surveys() {
                                                 </span>
                                             )}
                                         </div>
-                                        <p className="text-sm text-muted-foreground mt-1">
+                                        <p className="text-sm text-n-muted mt-1">
                                             {survey.description || i18t('surveys.noDescription')}
                                         </p>
                                         <div className="flex flex-wrap items-center gap-4 mt-2 text-sm">
-                                            <span className="flex items-center gap-1.5 text-muted-foreground">
+                                            <span className="flex items-center gap-1.5 text-n-muted">
                                                 <Building2 size={14} />
                                                 {survey.facility.name}
                                             </span>
-                                            <span className="flex items-center gap-1.5 text-muted-foreground">
+                                            <span className="flex items-center gap-1.5 text-n-muted">
                                                 <span className="font-medium">{survey.classSociety}</span>
                                             </span>
                                             {survey.surveyorName && (
-                                                <span className="text-muted-foreground">
+                                                <span className="text-n-muted">
                                                     {i18t('surveys.surveyor')}: {survey.surveyorName}
                                                 </span>
                                             )}
@@ -442,7 +440,7 @@ export default function Surveys() {
                                                     ? i18t('surveys.dueToday')
                                                     : `${daysUntilDue} ${i18t('surveys.daysRemaining')}`}
                                         </div>
-                                        <span className="text-xs text-muted-foreground">
+                                        <span className="text-xs text-n-muted">
                                             Due: {new Date(survey.dueDate).toLocaleDateString()}
                                         </span>
                                     </div>
@@ -452,7 +450,7 @@ export default function Surveys() {
                                             {survey.status !== SurveyStatus.COMPLETED && (
                                                 <button
                                                     onClick={() => statusMutation.mutate({ id: survey.id, status: SurveyStatus.COMPLETED })}
-                                                    className="p-1.5 text-muted-foreground hover:text-green-500 rounded transition-colors"
+                                                    className="p-1.5 text-n-muted hover:text-n-ok rounded transition-colors"
                                                     title={i18t('surveys.markCompleted')}
                                                 >
                                                     <CheckCircle className="w-4 h-4" />
@@ -460,14 +458,14 @@ export default function Surveys() {
                                             )}
                                             <button
                                                 onClick={() => openModal(survey)}
-                                                className="p-1.5 text-muted-foreground hover:text-foreground rounded transition-colors"
+                                                className="p-1.5 text-n-muted hover:text-n-text rounded transition-colors"
                                                 title={i18t('common.edit')}
                                             >
                                                 <Edit className="w-4 h-4" />
                                             </button>
                                             <button
                                                 onClick={() => setDeleteId(survey.id)}
-                                                className="p-1.5 text-muted-foreground hover:text-destructive rounded transition-colors"
+                                                className="p-1.5 text-n-muted hover:text-n-crit rounded transition-colors"
                                                 title={i18t('common.delete')}
                                             >
                                                 <Trash2 className="w-4 h-4" />
@@ -501,7 +499,7 @@ export default function Surveys() {
                                 ))}
                             </select>
                             {errors.surveyType && (
-                                <p className="text-sm text-destructive mt-1">{errors.surveyType.message}</p>
+                                <p className="text-sm text-n-crit mt-1">{errors.surveyType.message}</p>
                             )}
                         </div>
                         <div>
@@ -529,7 +527,7 @@ export default function Surveys() {
                             ))}
                         </select>
                         {errors.facilityId && (
-                            <p className="text-sm text-destructive mt-1">{errors.facilityId.message}</p>
+                            <p className="text-sm text-n-crit mt-1">{errors.facilityId.message}</p>
                         )}
                     </div>
 

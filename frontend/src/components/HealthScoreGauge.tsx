@@ -8,9 +8,9 @@ interface HealthScoreGaugeProps {
 }
 
 function getScoreColor(score: number) {
-    if (score > 80) return { stroke: '#10b981', text: 'text-n-ok', bg: 'bg-n-ok/10', label: 'Good' };
-    if (score >= 50) return { stroke: '#f59e0b', text: 'text-n-warn', bg: 'bg-n-warn/10', label: 'Warning' };
-    return { stroke: '#ef4444', text: 'text-n-crit', bg: 'bg-n-crit/10', label: 'Critical' };
+    if (score > 80) return { stroke: 'rgb(var(--n-ok))', text: 'text-n-ok', bg: 'bg-n-ok/10', label: 'Good' };
+    if (score >= 50) return { stroke: 'rgb(var(--n-warn))', text: 'text-n-warn', bg: 'bg-n-warn/10', label: 'Warning' };
+    return { stroke: 'rgb(var(--n-crit))', text: 'text-n-crit', bg: 'bg-n-crit/10', label: 'Critical' };
 }
 
 const sizeConfig = {

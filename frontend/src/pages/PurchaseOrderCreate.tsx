@@ -133,7 +133,7 @@ export default function PurchaseOrderCreate() {
         <Button variant="ghost" size="sm" onClick={() => navigate('/purchase-orders')}>
           <ArrowLeft className="w-4 h-4" />
         </Button>
-        <h1 className="text-2xl font-bold text-[rgb(var(--n-text-0))]">
+        <h1 className="text-2xl font-bold text-n-text">
           {t('purchaseOrders.create.title')}
         </h1>
       </div>
@@ -145,7 +145,7 @@ export default function PurchaseOrderCreate() {
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-[rgb(var(--n-text-0))] mb-1">
+                <label className="block text-sm font-medium text-n-text mb-1">
                   {t('purchaseOrders.facility')} *
                 </label>
                 <Select
@@ -162,7 +162,7 @@ export default function PurchaseOrderCreate() {
                 </Select>
               </div>
               <div>
-                <label className="block text-sm font-medium text-[rgb(var(--n-text-0))] mb-1">
+                <label className="block text-sm font-medium text-n-text mb-1">
                   {t('purchaseOrders.supplier')} *
                 </label>
                 <Select
@@ -180,7 +180,7 @@ export default function PurchaseOrderCreate() {
               </div>
             </div>
             <div>
-              <label className="block text-sm font-medium text-[rgb(var(--n-text-0))] mb-1">
+              <label className="block text-sm font-medium text-n-text mb-1">
                 {t('purchaseOrders.notes')}
               </label>
               <Textarea
@@ -211,16 +211,16 @@ export default function PurchaseOrderCreate() {
           />
           <CardContent className="space-y-4">
             {items.map((item, index) => (
-              <div key={item.id} className="p-4 bg-[rgb(var(--n-panel-alt))]/30 rounded-lg space-y-4">
+              <div key={item.id} className="p-4 bg-n-panel-alt/30 rounded-lg space-y-4">
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex-1 space-y-4">
                     {/* Part Search */}
                     <div className="relative">
-                      <label className="block text-xs font-medium text-[rgb(var(--n-muted))] mb-1">
+                      <label className="block text-xs font-medium text-n-muted mb-1">
                         {t('purchaseOrders.searchPart')}
                       </label>
                       <div className="relative">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--n-muted))]" />
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-n-muted" />
                         <input
                           type="text"
                           value={selectedItemIndex === index ? searchPartQuery : ''}
@@ -230,24 +230,24 @@ export default function PurchaseOrderCreate() {
                           }}
                           onFocus={() => setSelectedItemIndex(index)}
                           placeholder={t('purchaseOrders.searchPartPlaceholder')}
-                          className="w-full pl-10 pr-4 py-2 rounded-lg border border-[rgb(var(--n-border))] bg-[rgb(var(--n-panel))] text-[rgb(var(--n-text-0))] text-sm"
+                          className="input w-full pl-10"
                         />
                       </div>
                       
                       {/* Part Search Results */}
                       {selectedItemIndex === index && searchPartQuery.length > 2 && parts.length > 0 && (
-                        <div className="absolute z-10 w-full mt-1 bg-[rgb(var(--n-panel))] border border-[rgb(var(--n-border))] rounded-lg shadow-lg max-h-48 overflow-y-auto">
+                        <div className="absolute z-10 w-full mt-1 bg-n-panel border border-n-border rounded-lg shadow-lg max-h-48 overflow-y-auto">
                           {parts.map((part: any) => (
                             <button
                               key={part.id}
                               type="button"
                               onClick={() => selectPart(index, part)}
-                              className="w-full px-4 py-2 text-left hover:bg-[rgb(var(--n-accent))]/10 flex items-center gap-2"
+                              className="w-full px-4 py-2 text-left hover:bg-n-accent/10 flex items-center gap-2"
                             >
-                              <Package className="w-4 h-4 text-[rgb(var(--n-muted))]" />
+                              <Package className="w-4 h-4 text-n-muted" />
                               <div>
-                                <p className="text-sm text-[rgb(var(--n-text-0))]">{part.name}</p>
-                                <p className="text-xs text-[rgb(var(--n-muted))]">{part.partNumber}</p>
+                                <p className="text-sm text-n-text">{part.name}</p>
+                                <p className="text-xs text-n-muted">{part.partNumber}</p>
                               </div>
                             </button>
                           ))}
@@ -257,7 +257,7 @@ export default function PurchaseOrderCreate() {
 
                     {/* Description */}
                     <div>
-                      <label className="block text-xs font-medium text-[rgb(var(--n-muted))] mb-1">
+                      <label className="block text-xs font-medium text-n-muted mb-1">
                         {t('purchaseOrders.item.description')} *
                       </label>
                       <Input
@@ -271,7 +271,7 @@ export default function PurchaseOrderCreate() {
                     {/* Quantity & Price */}
                     <div className="grid grid-cols-3 gap-4">
                       <div>
-                        <label className="block text-xs font-medium text-[rgb(var(--n-muted))] mb-1">
+                        <label className="block text-xs font-medium text-n-muted mb-1">
                           {t('purchaseOrders.item.quantity')} *
                         </label>
                         <Input
@@ -283,7 +283,7 @@ export default function PurchaseOrderCreate() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-[rgb(var(--n-muted))] mb-1">
+                        <label className="block text-xs font-medium text-n-muted mb-1">
                           {t('purchaseOrders.item.unitPrice')} *
                         </label>
                         <Input
@@ -296,10 +296,10 @@ export default function PurchaseOrderCreate() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-[rgb(var(--n-muted))] mb-1">
+                        <label className="block text-xs font-medium text-n-muted mb-1">
                           {t('purchaseOrders.item.total')}
                         </label>
-                        <div className="h-10 flex items-center px-3 bg-[rgb(var(--n-panel-alt))] rounded-lg text-[rgb(var(--n-text-0))] font-medium">
+                        <div className="h-10 flex items-center px-3 bg-n-panel-alt rounded-lg text-n-text font-medium">
                           ${(item.quantity * item.unitPrice).toLocaleString()}
                         </div>
                       </div>
@@ -311,7 +311,7 @@ export default function PurchaseOrderCreate() {
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="text-[rgb(var(--n-crit))]"
+                      className="text-n-crit"
                       onClick={() => removeItem(index)}
                     >
                       <Trash2 className="w-4 h-4" />
@@ -322,13 +322,13 @@ export default function PurchaseOrderCreate() {
             ))}
 
             {/* Total */}
-            <div className="flex items-center justify-between pt-4 border-t border-[rgb(var(--n-border))]">
-              <p className="text-sm text-[rgb(var(--n-muted))]">
+            <div className="flex items-center justify-between pt-4 border-t border-n-border">
+              <p className="text-sm text-n-muted">
                 {items.length} {t('purchaseOrders.itemsCount')}
               </p>
               <div className="text-right">
-                <p className="text-sm text-[rgb(var(--n-muted))]">{t('purchaseOrders.total')}</p>
-                <p className="text-2xl font-bold text-[rgb(var(--n-accent))]">
+                <p className="text-sm text-n-muted">{t('purchaseOrders.total')}</p>
+                <p className="text-2xl font-bold text-n-accent">
                   ${calculateTotals().toLocaleString()}
                 </p>
               </div>

@@ -30,10 +30,10 @@ export default function HelpButton({ variant = 'floating' }: HelpButtonProps) {
     return (
         <button
             onClick={handleClick}
-            className="fixed bottom-6 right-6 z-40 w-10 h-10 rounded-full flex items-center justify-center shadow-lg transition-all duration-200 hover:scale-105 hover:shadow-xl"
+            className="fixed bottom-6 right-6 z-40 w-10 h-10 rounded-full flex items-center justify-center shadow-lg transition-colors duration-200 active:translate-y-px"
             style={{
                 background: 'rgb(var(--n-accent))',
-                boxShadow: '0 4px 14px rgb(var(--n-accent) / 0.4)',
+                boxShadow: 'var(--n-shadow-panel)',
             }}
             title="Restart tour"
             aria-label="Restart tour"

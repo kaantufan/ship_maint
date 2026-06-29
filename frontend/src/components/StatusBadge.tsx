@@ -1,6 +1,8 @@
 /**
- * StatusBadge — Neryth 3.1 Cinematic Status System
- * Icon + label badges with strong semantic color identity.
+ * StatusBadge — Neryth v7.5 Nordic (A-language) status system.
+ * Mono signature, 5px radius, 1px semantic border + soft fill.
+ * Token-driven (accent / ok / warn / crit / muted) so light = Nordic,
+ * dark = ocean automatically — no hardcoded hex.
  */
 import { useTranslation } from 'react-i18next';
 import type { Icon as IconType } from '@phosphor-icons/react';
@@ -11,151 +13,55 @@ import {
     ShieldWarning as ShieldAlert, Checks as CheckCheck, Timer as CalendarClock,
 } from '@phosphor-icons/react';
 
+/* ── Semantic tone → CSS var ──────────────────────────────── */
+type Tone = 'accent' | 'ok' | 'warn' | 'crit' | 'muted';
+const TONE_VAR: Record<Tone, string> = {
+    accent: '--n-accent',
+    ok: '--n-ok',
+    warn: '--n-warn',
+    crit: '--n-crit',
+    muted: '--n-muted',
+};
+
 /* ── Status type registry ─────────────────────────────────── */
 interface BadgeSpec {
     label: string;
     icon: IconType;
-    color: string;     /* text / icon */
-    bg: string;        /* pill background */
-    barColor?: string; /* optional left bar (urgent types) */
+    tone: Tone;
+    bar?: boolean;     /* left bar (urgent types) */
     pulse?: boolean;   /* animated ring for critical */
 }
 
 const STATUS_MAP: Record<string, BadgeSpec> = {
     /* ── Urgency / alert ── */
-    OVERDUE: {
-        label: 'Overdue',
-        icon: AlertTriangle,
-        color: '#E07070',
-        bg: 'rgba(158,61,61,0.18)',
-        barColor: '#9E3D3D',
-    },
-    DUE_SOON: {
-        label: 'Due Soon',
-        icon: CalendarClock,
-        color: '#D9A444',
-        bg: 'rgba(195,138,44,0.16)',
-        barColor: '#C38A2C',
-    },
-    UPCOMING: {
-        label: 'Upcoming',
-        icon: CalendarDays,
-        color: '#5BADF7',
-        bg: 'rgba(6, 182, 212, 0.14)',
-    },
+    OVERDUE:  { label: 'Overdue',  icon: AlertTriangle, tone: 'crit', bar: true },
+    DUE_SOON: { label: 'Due Soon', icon: CalendarClock, tone: 'warn', bar: true },
+    UPCOMING: { label: 'Upcoming', icon: CalendarDays,  tone: 'accent' },
 
     /* ── Maintenance record ── */
-    PENDING: {
-        label: 'Pending',
-        icon: Clock,
-        color: '#D9A444',
-        bg: 'rgba(195,138,44,0.14)',
-    },
-    APPROVED: {
-        label: 'Approved',
-        icon: CheckCircle2,
-        color: '#4DB39A',
-        bg: 'rgba(47,125,109,0.14)',
-    },
-    REJECTED: {
-        label: 'Rejected',
-        icon: XCircle,
-        color: '#C06060',
-        bg: 'rgba(158,61,61,0.14)',
-    },
+    PENDING:  { label: 'Pending',  icon: Clock,        tone: 'warn' },
+    APPROVED: { label: 'Approved', icon: CheckCircle2, tone: 'ok' },
+    REJECTED: { label: 'Rejected', icon: XCircle,      tone: 'crit' },
 
     /* ── Work order status ── */
-    DRAFT: {
-        label: 'Draft',
-        icon: FileText,
-        color: '#7F93A6',
-        bg: 'rgba(127,147,166,0.10)',
-    },
-    OPEN: {
-        label: 'Open',
-        icon: Circle,
-        color: '#5BADF7',
-        bg: 'rgba(6, 182, 212, 0.12)',
-    },
-    IN_PROGRESS: {
-        label: 'In Progress',
-        icon: Loader2,
-        color: '#80B8FF',
-        bg: 'rgba(6, 182, 212, 0.16)',
-    },
-    COMPLETED: {
-        label: 'Completed',
-        icon: CheckCheck,
-        color: '#4DB39A',
-        bg: 'rgba(47,125,109,0.14)',
-    },
-    CANCELLED: {
-        label: 'Cancelled',
-        icon: Ban,
-        color: '#7F93A6',
-        bg: 'rgba(127,147,166,0.08)',
-    },
+    DRAFT:       { label: 'Draft',       icon: FileText, tone: 'muted' },
+    OPEN:        { label: 'Open',        icon: Circle,   tone: 'accent' },
+    IN_PROGRESS: { label: 'In Progress', icon: Loader2,  tone: 'accent' },
+    COMPLETED:   { label: 'Completed',   icon: CheckCheck, tone: 'ok' },
+    CANCELLED:   { label: 'Cancelled',   icon: Ban,      tone: 'muted' },
 
     /* ── Priority ── */
-    CRITICAL: {
-        label: 'Critical',
-        icon: ShieldAlert,
-        color: '#E07070',
-        bg: 'rgba(158,61,61,0.20)',
-        barColor: '#9E3D3D',
-        pulse: true,
-    },
-    HIGH: {
-        label: 'High',
-        icon: ChevronUp,
-        color: '#D9A444',
-        bg: 'rgba(195,138,44,0.15)',
-        barColor: '#C38A2C',
-    },
-    MEDIUM: {
-        label: 'Medium',
-        icon: Minus,
-        color: '#5BADF7',
-        bg: 'rgba(6, 182, 212, 0.12)',
-    },
-    LOW: {
-        label: 'Low',
-        icon: ChevronDown,
-        color: '#7F93A6',
-        bg: 'rgba(127,147,166,0.09)',
-    },
+    CRITICAL: { label: 'Critical', icon: ShieldAlert, tone: 'crit', bar: true, pulse: true },
+    HIGH:     { label: 'High',     icon: ChevronUp,   tone: 'warn', bar: true },
+    MEDIUM:   { label: 'Medium',   icon: Minus,       tone: 'accent' },
+    LOW:      { label: 'Low',      icon: ChevronDown, tone: 'muted' },
 
     /* ── Wait states ── */
-    WAITING_PART: {
-        label: 'Waiting Part',
-        icon: PauseCircle,
-        color: '#D9A444',
-        bg: 'rgba(195,138,44,0.14)',
-    },
-    WAITING_CUSTOMER_APPROVAL: {
-        label: 'Awaiting Approval',
-        icon: PauseCircle,
-        color: '#D9A444',
-        bg: 'rgba(195,138,44,0.14)',
-    },
-    WAITING_EXTERNAL_SERVICE: {
-        label: 'External Service',
-        icon: Wrench,
-        color: '#5BADF7',
-        bg: 'rgba(6, 182, 212, 0.12)',
-    },
-    WAITING_CAPACITY: {
-        label: 'Waiting Capacity',
-        icon: PauseCircle,
-        color: '#D9A444',
-        bg: 'rgba(195,138,44,0.12)',
-    },
-    WAITING_OTHER: {
-        label: 'Waiting',
-        icon: PauseCircle,
-        color: '#7F93A6',
-        bg: 'rgba(127,147,166,0.10)',
-    },
+    WAITING_PART:              { label: 'Waiting Part',      icon: PauseCircle, tone: 'warn' },
+    WAITING_CUSTOMER_APPROVAL: { label: 'Awaiting Approval', icon: PauseCircle, tone: 'warn' },
+    WAITING_EXTERNAL_SERVICE:  { label: 'External Service',  icon: Wrench,      tone: 'accent' },
+    WAITING_CAPACITY:          { label: 'Waiting Capacity',  icon: PauseCircle, tone: 'warn' },
+    WAITING_OTHER:             { label: 'Waiting',           icon: PauseCircle, tone: 'muted' },
 };
 
 /* ── Component props ─────────────────────────────────────── */
@@ -174,34 +80,28 @@ export default function StatusBadge({
     className = '',
 }: StatusBadgeProps) {
     const { t } = useTranslation();
-    const spec = STATUS_MAP[status] ?? {
-        label: status,
-        icon: Circle,
-        color: '#7F93A6',
-        bg: 'rgba(127,147,166,0.09)',
-    };
+    const spec = STATUS_MAP[status] ?? { label: status, icon: Circle, tone: 'muted' as Tone };
 
     const Icon = spec.icon;
     // v7.4 A4: badge labels go through i18n (status.OPEN, status.PENDING, ...)
     const displayLabel = label ?? t(`status.${status}`, spec.label);
 
     const isSmall = size === 'sm';
+    const v = TONE_VAR[spec.tone];
 
     return (
         <span
-            className={`inline-flex items-center gap-1.5 font-semibold select-none whitespace-nowrap ${className}`}
+            className={`inline-flex items-center gap-1.5 font-mono font-semibold select-none whitespace-nowrap ${className}`}
             style={{
                 paddingInline: isSmall ? '8px' : '10px',
                 paddingBlock: isSmall ? '4px' : '5px',
-                borderRadius: '7px',
-                fontSize: isSmall ? '11px' : '12px',
-                letterSpacing: '0.02em',
-                background: spec.bg,
-                color: spec.color,
-                /* Left bar for urgent types */
-                boxShadow: spec.barColor
-                    ? `inset 2.5px 0 0 ${spec.barColor}`
-                    : undefined,
+                borderRadius: '5px',
+                fontSize: isSmall ? '9.5px' : '11px',
+                letterSpacing: '0.06em',
+                color: `rgb(var(${v}))`,
+                background: `rgb(var(${v}) / 0.1)`,
+                border: `1px solid rgb(var(${v}) / 0.4)`,
+                boxShadow: spec.bar ? `inset 2.5px 0 0 rgb(var(${v}))` : undefined,
             }}
         >
             <Icon
@@ -227,34 +127,37 @@ export function DaysBadge({ days, unit = 'days', className = '' }: DaysBadgeProp
     const abs = Math.abs(Math.round(days));
     const unitLabel = unit === 'hours' ? 'h' : 'd';
 
-    let spec: { color: string; bg: string; barColor?: string };
+    let tone: Tone;
+    let bar = false;
     let text: string;
 
     if (isOverdue) {
-        spec = { color: '#E07070', bg: 'rgba(158,61,61,0.18)', barColor: '#9E3D3D' };
+        tone = 'crit'; bar = true;
         text = `${abs}${unitLabel} overdue`;
     } else if (isSoon) {
-        spec = { color: '#D9A444', bg: 'rgba(195,138,44,0.16)', barColor: '#C38A2C' };
+        tone = 'warn'; bar = true;
         text = `${abs}${unitLabel} left`;
     } else {
-        spec = { color: '#5BADF7', bg: 'rgba(6, 182, 212, 0.13)' };
+        tone = 'accent';
         text = `${abs}${unitLabel}`;
     }
 
+    const v = TONE_VAR[tone];
     const Icon = isOverdue ? AlertTriangle : isSoon ? Clock : CalendarDays;
 
     return (
         <span
-            className={`inline-flex items-center gap-1 font-semibold select-none whitespace-nowrap ${className}`}
+            className={`inline-flex items-center gap-1 font-mono font-semibold select-none whitespace-nowrap ${className}`}
             style={{
                 paddingInline: '7px',
                 paddingBlock: '3px',
-                borderRadius: '6px',
-                fontSize: '11px',
-                letterSpacing: '0.01em',
-                background: spec.bg,
-                color: spec.color,
-                boxShadow: spec.barColor ? `inset 2.5px 0 0 ${spec.barColor}` : undefined,
+                borderRadius: '5px',
+                fontSize: '10px',
+                letterSpacing: '0.04em',
+                color: `rgb(var(${v}))`,
+                background: `rgb(var(${v}) / 0.1)`,
+                border: `1px solid rgb(var(${v}) / 0.4)`,
+                boxShadow: bar ? `inset 2.5px 0 0 rgb(var(${v}))` : undefined,
             }}
         >
             <Icon style={{ width: 11, height: 11, flexShrink: 0 }} weight="fill" />

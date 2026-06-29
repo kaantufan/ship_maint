@@ -155,7 +155,7 @@ export function FileUpload({
                 onDragOver={handleDragOver}
                 onDrop={handleDrop}
                 className={cn(
-                    'relative rounded-xl border-2 border-dashed',
+                    'relative rounded-[var(--n-radius-card)] border-2 border-dashed',
                     'p-8 text-center cursor-pointer',
                     'transition-all duration-200',
                     'bg-[rgb(var(--n-panel-alt))]/50',
@@ -349,7 +349,7 @@ export function ImageUpload({
             )}
 
             {preview ? (
-                <div className={cn('relative group overflow-hidden rounded-xl', aspectRatioClasses[aspectRatio])}>
+                <div className={cn('relative group overflow-hidden rounded-[var(--n-radius-card)]', aspectRatioClasses[aspectRatio])}>
                     <img
                         src={preview}
                         alt="Preview"
@@ -366,7 +366,7 @@ export function ImageUpload({
                         <button
                             onClick={handleRemove}
                             disabled={disabled}
-                            className="px-4 py-2 rounded-lg bg-red-500/80 text-white text-sm font-medium hover:bg-red-500 transition-colors"
+                            className="px-4 py-2 rounded-lg bg-[rgb(var(--n-crit))]/80 text-white text-sm font-medium hover:bg-[rgb(var(--n-crit))] transition-colors"
                         >
                             Remove
                         </button>
@@ -378,7 +378,7 @@ export function ImageUpload({
                     onDrop={handleDrop}
                     onDragOver={(e) => e.preventDefault()}
                     className={cn(
-                        'relative rounded-xl border-2 border-dashed',
+                        'relative rounded-[var(--n-radius-card)] border-2 border-dashed',
                         'flex flex-col items-center justify-center gap-3',
                         'p-8 cursor-pointer',
                         'transition-all duration-200',

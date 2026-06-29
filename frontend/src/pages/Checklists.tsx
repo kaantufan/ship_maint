@@ -184,7 +184,7 @@ export default function Checklists() {
       {isLoading && <div className="text-center p-8 text-n-muted">{t('common.loading')}</div>}
 
       {!isLoading && templates.length === 0 && (
-        <div className="rounded-xl border border-n-border bg-n-panel p-8 text-center">
+        <div className="rounded-[var(--n-radius-card)] border border-n-border bg-n-panel p-8 text-center">
           <ClipboardCheck className="mx-auto mb-4 text-n-muted" size={48} />
           <h3 className="text-lg font-semibold mb-2">
             {t('checklists.empty') || 'No checklist templates'}
@@ -206,15 +206,15 @@ export default function Checklists() {
           {templates.map((tpl) => (
             <div
               key={tpl.id}
-              className="rounded-xl border border-n-border bg-n-panel p-5"
+              className="rounded-[var(--n-radius-card)] border border-n-border bg-n-panel p-5"
             >
               <div className="flex items-start justify-between mb-2">
                 <h3 className="font-semibold text-lg">{tpl.name}</h3>
                 <span
                   className={`text-xs px-2 py-1 rounded-full ${
                     tpl.isActive
-                      ? 'bg-emerald-500/20 text-emerald-300'
-                      : 'bg-gray-500/20 text-gray-400'
+                      ? 'bg-n-ok/20 text-n-ok'
+                      : 'bg-n-muted/20 text-n-muted'
                   }`}
                 >
                   {tpl.isActive ? t('common.active') || 'Active' : t('common.inactive') || 'Inactive'}
@@ -364,7 +364,7 @@ export default function Checklists() {
                         <button
                           type="button"
                           onClick={() => removeField(field.id)}
-                          className="btn btn-xs btn-ghost text-red-400"
+                          className="btn btn-xs btn-ghost text-n-crit"
                           disabled={form.fields.length === 1}
                         >
                           <Trash size={12} />

@@ -260,11 +260,11 @@ export default function SurveyCreate() {
     if (!canManage) {
         return (
             <div className="flex flex-col items-center justify-center h-64 text-center">
-                <div className="w-16 h-16 rounded-lg bg-destructive/10 flex items-center justify-center mb-4">
-                    <AlertTriangle className="w-8 h-8 text-destructive" />
+                <div className="w-16 h-16 rounded-lg bg-n-crit/10 flex items-center justify-center mb-4">
+                    <AlertTriangle className="w-8 h-8 text-n-crit" />
                 </div>
-                <p className="text-lg font-semibold">{i18t('common.unauthorized') || 'Unauthorized'}</p>
-                <p className="text-muted-foreground mt-1 text-sm">You need MANAGER or higher role to create/edit surveys.</p>
+                <p className="text-lg font-semibold text-n-text">{i18t('common.unauthorized') || 'Unauthorized'}</p>
+                <p className="text-n-muted mt-1 text-sm">You need MANAGER or higher role to create/edit surveys.</p>
                 <button onClick={() => navigate('/surveys')} className="btn-secondary mt-4">
                     <ArrowLeft className="w-4 h-4 mr-2" />
                     Back to Surveys
@@ -276,7 +276,7 @@ export default function SurveyCreate() {
     if (isEditMode && loadingSurvey) {
         return (
             <div className="flex justify-center py-16">
-                <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
+                <div className="w-8 h-8 border-2 border-n-accent border-t-transparent rounded-full animate-spin" />
             </div>
         );
     }
@@ -287,15 +287,15 @@ export default function SurveyCreate() {
             <div className="flex items-center gap-3">
                 <button
                     onClick={() => navigate('/surveys')}
-                    className="p-2 rounded-lg hover:bg-muted transition-colors"
+                    className="p-2 rounded-lg hover:bg-n-panel-alt transition-colors"
                 >
-                    <ArrowLeft size={20} className="text-muted-foreground" />
+                    <ArrowLeft size={20} className="text-n-muted" />
                 </button>
                 <div>
-                    <h1 className="text-2xl font-bold text-foreground">
+                    <h1 className="text-2xl font-bold text-n-text">
                         {isEditMode ? (i18t('surveys.edit') || 'Edit Survey') : (i18t('surveys.create') || 'Create Survey')}
                     </h1>
-                    <p className="text-sm text-muted-foreground">
+                    <p className="text-sm text-n-muted">
                         {isEditMode
                             ? (i18t('surveys.editSubtitle') || 'Update survey details and findings')
                             : (i18t('surveys.createSubtitle') || 'Schedule a new survey for your facility')}
@@ -313,15 +313,15 @@ export default function SurveyCreate() {
                             animate={{ opacity: 1, y: 0 }}
                             className="card p-5 space-y-4"
                         >
-                            <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
-                                <FileText size={18} className="text-accent" />
+                            <h2 className="text-lg font-semibold text-n-text flex items-center gap-2">
+                                <FileText size={18} className="text-n-accent" />
                                 {i18t('surveys.basicInfo') || 'Basic Information'}
                             </h2>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
                                     <label className="label">
-                                        {i18t('surveys.type') || 'Survey Type'} <span className="text-destructive">*</span>
+                                        {i18t('surveys.type') || 'Survey Type'} <span className="text-n-crit">*</span>
                                     </label>
                                     <select
                                         {...register('surveyType', { required: true })}
@@ -332,12 +332,12 @@ export default function SurveyCreate() {
                                         ))}
                                     </select>
                                     {errors.surveyType && (
-                                        <p className="text-sm text-destructive mt-1">Survey type is required</p>
+                                        <p className="text-sm text-n-crit mt-1">Survey type is required</p>
                                     )}
                                 </div>
                                 <div>
                                     <label className="label">
-                                        {i18t('surveys.classSociety') || 'Class Society'} <span className="text-destructive">*</span>
+                                        {i18t('surveys.classSociety') || 'Class Society'} <span className="text-n-crit">*</span>
                                     </label>
                                     <select
                                         {...register('classSociety', { required: true })}
@@ -348,7 +348,7 @@ export default function SurveyCreate() {
                                         ))}
                                     </select>
                                     {errors.classSociety && (
-                                        <p className="text-sm text-destructive mt-1">Class society is required</p>
+                                        <p className="text-sm text-n-crit mt-1">Class society is required</p>
                                     )}
                                 </div>
                             </div>
@@ -371,15 +371,15 @@ export default function SurveyCreate() {
                             transition={{ delay: 0.1 }}
                             className="card p-5 space-y-4"
                         >
-                            <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
-                                <Calendar size={18} className="text-accent" />
+                            <h2 className="text-lg font-semibold text-n-text flex items-center gap-2">
+                                <Calendar size={18} className="text-n-accent" />
                                 {i18t('surveys.dates') || 'Survey Dates'}
                             </h2>
 
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                                 <div>
                                     <label className="label">
-                                        {i18t('surveys.dueDate') || 'Due Date'} <span className="text-destructive">*</span>
+                                        {i18t('surveys.dueDate') || 'Due Date'} <span className="text-n-crit">*</span>
                                     </label>
                                     <input
                                         type="date"
@@ -387,7 +387,7 @@ export default function SurveyCreate() {
                                         className="input w-full"
                                     />
                                     {errors.dueDate && (
-                                        <p className="text-sm text-destructive mt-1">Due date is required</p>
+                                        <p className="text-sm text-n-crit mt-1">Due date is required</p>
                                     )}
                                 </div>
                                 <div>
@@ -416,8 +416,8 @@ export default function SurveyCreate() {
                             transition={{ delay: 0.2 }}
                             className="card p-5 space-y-4"
                         >
-                            <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
-                                <Building2 size={18} className="text-accent" />
+                            <h2 className="text-lg font-semibold text-n-text flex items-center gap-2">
+                                <Building2 size={18} className="text-n-accent" />
                                 {i18t('surveys.surveyorInfo') || 'Surveyor Information'}
                             </h2>
 
@@ -450,8 +450,8 @@ export default function SurveyCreate() {
                             transition={{ delay: 0.3 }}
                             className="card p-5 space-y-4"
                         >
-                            <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
-                                <DollarSign size={18} className="text-accent" />
+                            <h2 className="text-lg font-semibold text-n-text flex items-center gap-2">
+                                <DollarSign size={18} className="text-n-accent" />
                                 {i18t('surveys.costs') || 'Cost Information'}
                             </h2>
 
@@ -490,7 +490,7 @@ export default function SurveyCreate() {
                             transition={{ delay: 0.4 }}
                             className="card p-5 space-y-4"
                         >
-                            <h2 className="text-lg font-semibold text-foreground">{i18t('surveys.conditionsAndNotes') || 'Conditions & Notes'}</h2>
+                            <h2 className="text-lg font-semibold text-n-text">{i18t('surveys.conditionsAndNotes') || 'Conditions & Notes'}</h2>
 
                             <div>
                                 <label className="label">{i18t('surveys.conditions') || 'Conditions'}</label>
@@ -521,10 +521,10 @@ export default function SurveyCreate() {
                             className="card p-5 space-y-4"
                         >
                             <div className="flex items-center gap-2">
-                                <AlertTriangle size={18} className="text-accent" />
-                                <h2 className="text-lg font-semibold text-foreground">{i18t('surveys.findings') || 'Findings'}</h2>
+                                <AlertTriangle size={18} className="text-n-accent" />
+                                <h2 className="text-lg font-semibold text-n-text">{i18t('surveys.findings') || 'Findings'}</h2>
                                 {findings.length > 0 && (
-                                    <span className="text-xs bg-muted px-2 py-0.5 rounded-full">
+                                    <span className="text-xs bg-n-panel-alt text-n-muted px-2 py-0.5 rounded-full">
                                         {findings.length}
                                     </span>
                                 )}
@@ -541,16 +541,16 @@ export default function SurveyCreate() {
                             animate={{ opacity: 1, x: 0 }}
                             className="card p-5 space-y-4"
                         >
-                            <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide flex items-center gap-2">
+                            <h2 className="text-sm font-semibold text-n-text uppercase tracking-wide flex items-center gap-2">
                                 <Building2 size={16} />
                                 {t.facility}
                             </h2>
                             <div>
                                 <label className="label">
-                                    {t.facility} <span className="text-destructive">*</span>
+                                    {t.facility} <span className="text-n-crit">*</span>
                                 </label>
                                 {loadingFacilities ? (
-                                    <div className="h-10 bg-muted rounded animate-pulse" />
+                                    <div className="h-10 bg-n-panel-alt rounded animate-pulse" />
                                 ) : (
                                     <select
                                         {...register('facilityId', { required: true })}
@@ -565,7 +565,7 @@ export default function SurveyCreate() {
                                     </select>
                                 )}
                                 {errors.facilityId && (
-                                    <p className="text-sm text-destructive mt-1">{t.facility} is required</p>
+                                    <p className="text-sm text-n-crit mt-1">{t.facility} is required</p>
                                 )}
                             </div>
                         </motion.div>
@@ -577,7 +577,7 @@ export default function SurveyCreate() {
                             transition={{ delay: 0.1 }}
                             className="card p-5 space-y-4"
                         >
-                            <h2 className="text-sm font-semibold text-foreground uppercase tracking-wide">
+                            <h2 className="text-sm font-semibold text-n-text uppercase tracking-wide">
                                 {i18t('surveys.certificateAssociation') || 'Certificate Association'}
                             </h2>
                             <div>
@@ -595,7 +595,7 @@ export default function SurveyCreate() {
                                     ))}
                                 </select>
                                 {!facilityId && (
-                                    <p className="text-xs text-muted-foreground mt-1">
+                                    <p className="text-xs text-n-muted mt-1">
                                         Select a facility to see available certificates
                                     </p>
                                 )}

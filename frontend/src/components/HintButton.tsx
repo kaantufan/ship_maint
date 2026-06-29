@@ -51,9 +51,9 @@ export default function HintButton({ hint }: HintButtonProps) {
                 `}
                 style={{
                     border: isOpen
-                        ? '1px solid rgba(6, 182, 212, 0.35)'
+                        ? '1px solid rgb(var(--n-accent) / 0.35)'
                         : '1px solid var(--n-stroke-soft)',
-                    background: isOpen ? 'rgba(6, 182, 212, 0.10)' : 'transparent',
+                    background: isOpen ? 'rgb(var(--n-accent) / 0.10)' : 'transparent',
                 }}
                 title="Info"
                 type="button"
@@ -74,7 +74,7 @@ export default function HintButton({ hint }: HintButtonProps) {
                     <div className="px-4 py-2.5 flex items-center gap-2"
                          style={{ borderBottom: '1px solid var(--n-stroke-soft)' }}>
                         <div className="w-4 h-4 rounded-full flex items-center justify-center flex-shrink-0"
-                             style={{ background: 'rgba(6, 182, 212, 0.18)', border: '1px solid rgba(6, 182, 212, 0.28)' }}>
+                             style={{ background: 'rgb(var(--n-accent) / 0.18)', border: '1px solid rgb(var(--n-accent) / 0.28)' }}>
                             <Info size={9} className="text-n-accent" weight="bold" />
                         </div>
                         <span className="text-xs font-semibold tracking-wide text-n-accent">

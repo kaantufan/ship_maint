@@ -590,7 +590,7 @@ export default function Personnel() {
                     initial={{ y: 50, opacity: 0 }}
                     animate={{ y: 0, opacity: 1 }}
                     exit={{ y: 50, opacity: 0 }}
-                    className="fixed bottom-4 left-1/2 -translate-x-1/2 bg-n-panel border border-n-border rounded-xl px-4 py-3 shadow-xl flex items-center gap-4 z-40"
+                    className="fixed bottom-4 left-1/2 -translate-x-1/2 bg-n-panel border border-n-border rounded-card px-4 py-3 shadow-panel-hover flex items-center gap-4 z-40"
                 >
                     <span className="text-sm text-n-muted">
                         {i18t('bulkActions.selected', { count: selection.selectedIds.length })}

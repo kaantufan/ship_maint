@@ -61,9 +61,9 @@ export default function ChatLauncher({ hideTrigger = false }: { hideTrigger?: bo
           onClick={handleToggle}
           className="fixed z-50 bottom-20 sm:bottom-6 right-4 sm:right-6
             w-12 h-12 sm:w-14 sm:h-14 rounded-full
-            btn-accent shadow-lg shadow-n-accent/25
+            btn-accent shadow-lg
             flex items-center justify-center
-            hover:scale-105 active:scale-95 transition-transform"
+            active:translate-y-px transition-transform"
           aria-label={isOpen ? 'Close chat' : 'Open chat'}
         >
           {isOpen ? (

@@ -111,6 +111,8 @@ export default {
             },
             fontFamily: {
                 sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                // v7.5 Nordic: mono signature for labels / table heads / badges
+                mono: ['var(--mono)'],
             },
             fontSize: {
                 '2xs': ['0.65rem', { lineHeight: '1rem' }],
@@ -123,6 +125,10 @@ export default {
                 'bottom-nav': '64px', // Bottom nav height
             },
             borderRadius: {
+                // v7.5 Nordic A+C hybrid measure tokens
+                'card': 'var(--n-radius-card)',
+                'btn': 'var(--n-radius-btn)',
+                'input': 'var(--n-radius-input)',
                 'sm': '6px',
                 'md': '8px',
                 'lg': '12px',

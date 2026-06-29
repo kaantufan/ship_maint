@@ -59,14 +59,14 @@ export default function LanguageSelector({ variant = 'default', className = '' }
             <div className={`relative ${className}`} ref={ref}>
                 <button
                     onClick={() => setIsOpen(!isOpen)}
-                    className="flex items-center gap-1.5 p-2 rounded-xl text-n-muted hover:text-n-text hover:bg-n-panel-alt/50 transition-all duration-200"
+                    className="flex items-center gap-1.5 p-2 rounded-btn text-n-muted hover:text-n-text hover:bg-n-panel-alt/50 transition-all duration-200"
                     title={currentLang.name}
                 >
                     <Globe size={16} />
                     <span className="text-xs font-medium">{currentLang.code.toUpperCase()}</span>
                 </button>
                 {isOpen && (
-                    <div className="absolute right-0 top-full mt-1 w-48 rounded-xl overflow-hidden shadow-dropdown dropdown-glass z-50">
+                    <div className="absolute right-0 top-full mt-1 w-48 rounded-lg overflow-hidden shadow-dropdown dropdown-glass z-50">
                         <div className="p-1.5 max-h-[320px] overflow-y-auto">
                             {LANGUAGES.map((lang) => (
                                 <button
@@ -93,14 +93,14 @@ export default function LanguageSelector({ variant = 'default', className = '' }
         <div className={`relative ${className}`} ref={ref}>
             <button
                 onClick={() => setIsOpen(!isOpen)}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl border border-n-border bg-n-panel hover:bg-n-panel-alt transition-all duration-200 min-w-[180px]"
+                className="flex items-center gap-2 px-3 py-2 rounded-btn border border-n-border bg-n-panel hover:bg-n-panel-alt transition-all duration-200 min-w-[180px]"
             >
                 <span className="text-base">{getFlagEmoji(currentLang.flag)}</span>
                 <span className="text-sm font-medium text-n-text flex-1 text-left">{currentLang.name}</span>
                 <ChevronDown size={14} className={`text-n-muted transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
             </button>
             {isOpen && (
-                <div className="absolute left-0 top-full mt-1 w-full rounded-xl overflow-hidden shadow-dropdown dropdown-glass z-50">
+                <div className="absolute left-0 top-full mt-1 w-full rounded-lg overflow-hidden shadow-dropdown dropdown-glass z-50">
                     <div className="p-1.5 max-h-[320px] overflow-y-auto">
                         {LANGUAGES.map((lang) => (
                             <button

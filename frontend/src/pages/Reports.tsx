@@ -250,7 +250,7 @@ export default function Reports() {
             {activeTab === 'generate' && (
                 <div className="space-y-6">
                     {/* Generate Form */}
-                    <div className="bg-n-panel rounded-xl border border-n-border p-6 space-y-5">
+                    <div className="bg-n-panel rounded-card border border-n-border p-6 space-y-5">
                         {/* Report Type */}
                         <div>
                             <label className="block text-sm font-medium text-n-text mb-1.5">
@@ -350,7 +350,7 @@ export default function Reports() {
                                     {generatedResult.metrics.map((metric, idx) => (
                                         <div
                                             key={idx}
-                                            className="bg-n-panel rounded-xl border border-n-border p-4"
+                                            className="bg-n-panel rounded-card border border-n-border p-4"
                                         >
                                             <p className="text-xs text-n-muted mb-1">{metric.label}</p>
                                             <p className="text-xl font-bold text-n-text">{metric.value}</p>
@@ -361,15 +361,15 @@ export default function Reports() {
 
                             {/* Data Table */}
                             {generatedResult.rows && generatedResult.rows.length > 0 && (
-                                <div className="bg-n-panel rounded-xl border border-n-border overflow-hidden">
+                                <div className="bg-n-panel rounded-card border border-n-border overflow-hidden">
                                     <div className="overflow-x-auto">
                                         <table className="w-full text-sm">
                                             <thead>
-                                                <tr className="border-b border-n-border bg-n-panel-alt">
+                                                <tr className="border-b border-n-border bg-n-bg-0">
                                                     {generatedResult.columns.map((col) => (
                                                         <th
                                                             key={col}
-                                                            className="text-left px-4 py-3 text-xs font-medium text-n-muted uppercase tracking-wider"
+                                                            className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider"
                                                         >
                                                             {col}
                                                         </th>
@@ -378,7 +378,7 @@ export default function Reports() {
                                             </thead>
                                             <tbody className="divide-y divide-n-border">
                                                 {generatedResult.rows.map((row, idx) => (
-                                                    <tr key={idx} className="hover:bg-n-panel-alt/50 transition-colors">
+                                                    <tr key={idx} className="hover:bg-n-accent/[0.09] transition-colors">
                                                         {generatedResult.columns.map((col) => (
                                                             <td key={col} className="px-4 py-3 text-n-text">
                                                                 {String(row[col] ?? '')}
@@ -415,7 +415,7 @@ export default function Reports() {
             )}
 
             {activeTab === 'saved' && (
-                <div className="bg-n-panel rounded-xl border border-n-border overflow-hidden">
+                <div className="bg-n-panel rounded-card border border-n-border overflow-hidden">
                     {savedLoading ? (
                         <div className="flex items-center justify-center py-16">
                             <Loader2 size={24} className="animate-spin text-n-accent" />
@@ -429,18 +429,18 @@ export default function Reports() {
                         <div className="overflow-x-auto">
                             <table className="w-full text-sm">
                                 <thead>
-                                    <tr className="border-b border-n-border bg-n-panel-alt">
-                                        <th className="text-left px-4 py-3 text-xs font-medium text-n-muted uppercase tracking-wider">Type</th>
-                                        <th className="text-left px-4 py-3 text-xs font-medium text-n-muted uppercase tracking-wider">Title</th>
-                                        <th className="text-left px-4 py-3 text-xs font-medium text-n-muted uppercase tracking-wider">Date</th>
-                                        <th className="text-left px-4 py-3 text-xs font-medium text-n-muted uppercase tracking-wider">Format</th>
-                                        <th className="text-left px-4 py-3 text-xs font-medium text-n-muted uppercase tracking-wider">Size</th>
-                                        <th className="text-right px-4 py-3 text-xs font-medium text-n-muted uppercase tracking-wider">Actions</th>
+                                    <tr className="border-b border-n-border bg-n-bg-0">
+                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">Type</th>
+                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">Title</th>
+                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">Date</th>
+                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">Format</th>
+                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">Size</th>
+                                        <th className="text-right px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-n-border">
                                     {savedReports.map((report) => (
-                                        <tr key={report.id} className="hover:bg-n-panel-alt/50 transition-colors">
+                                        <tr key={report.id} className="hover:bg-n-accent/[0.09] transition-colors">
                                             <td className="px-4 py-3 text-n-text">{report.reportType}</td>
                                             <td className="px-4 py-3 text-n-text font-medium">{report.title}</td>
                                             <td className="px-4 py-3 text-n-muted">
@@ -480,7 +480,7 @@ export default function Reports() {
             )}
 
             {activeTab === 'scheduled' && (
-                <div className="bg-n-panel rounded-xl border border-n-border p-12 text-center">
+                <div className="bg-n-panel rounded-card border border-n-border p-12 text-center">
                     <div className="flex flex-col items-center gap-4">
                         <div className="p-4 rounded-full bg-n-panel-alt">
                             <Calendar size={40} className="text-n-muted" />

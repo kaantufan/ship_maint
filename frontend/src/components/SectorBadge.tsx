@@ -32,7 +32,7 @@ export default function SectorBadge({ sector, size = "sm" }: SectorBadgeProps) {
     const sizeClass = size === "sm" ? "px-1.5 py-0.5 text-[10px]" : "px-2 py-1 text-xs";
 
     return (
-        <span className={`inline-flex items-center font-medium uppercase tracking-wide rounded border ${sizeClass} ${colorClass}`}>
+        <span className={`inline-flex items-center font-mono font-semibold uppercase tracking-[0.06em] rounded-[5px] border ${sizeClass} ${colorClass}`}>
             {t(`sectors.${sector}`, sector)}
         </span>
     );

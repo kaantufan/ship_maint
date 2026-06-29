@@ -129,7 +129,7 @@ export default function SensorDashboard() {
             {/* Header */}
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div className="flex items-center gap-3">
-                    <div className="p-2 bg-gradient-to-br from-[rgb(var(--n-accent))] to-[rgb(var(--n-accent-light))] rounded-xl text-white shadow-lg shadow-[rgb(var(--n-accent))]/20">
+                    <div className="p-2 bg-n-accent rounded-lg text-white">
                         <Activity className="w-6 h-6" />
                     </div>
                     <div>
@@ -202,7 +202,7 @@ export default function SensorDashboard() {
                     initial={{ opacity: 0, y: -10 }}
                     animate={{ opacity: 1, y: 0 }}
                     className={cn(
-                        'rounded-xl border overflow-hidden transition-all',
+                        'rounded-card border overflow-hidden transition-all',
                         alertList.some((a) => a.type === 'CRITICAL')
                             ? 'border-[rgb(var(--n-crit))]/50 bg-[rgb(var(--n-crit))]/5'
                             : 'border-[rgb(var(--n-warn))]/50 bg-[rgb(var(--n-warn))]/5'
@@ -520,7 +520,7 @@ function SensorRow({ sensor }: { sensor: Sensor }) {
     const statusConfig = STATUS_CONFIG[sensor.status];
 
     return (
-        <tr className="hover:bg-[rgb(var(--n-panel-alt))]/50 transition-colors">
+        <tr className="hover:bg-[rgb(var(--n-accent))]/[0.09] transition-colors">
             <td className="p-4">
                 <div className="flex items-center gap-3">
                     <div className={cn('p-1.5 rounded', typeConfig.color)}>

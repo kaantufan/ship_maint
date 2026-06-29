@@ -11,9 +11,9 @@ export default function Skeleton({ variant = 'text', width, height, count = 1, c
 
     const variants: Record<string, string> = {
         text: 'h-4 rounded-lg',
-        card: 'h-32 rounded-xl',
+        card: 'h-32 rounded-card',
         'table-row': 'h-12 rounded-lg',
-        stat: 'h-20 rounded-xl',
+        stat: 'h-20 rounded-card',
         circle: 'rounded-full',
     };
 

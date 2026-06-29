@@ -139,7 +139,7 @@ export function WorkOrderTimer({
             <CardContent className="space-y-6">
                 {/* Active Timer */}
                 <div className={cn(
-                    'p-4 rounded-xl border-2 transition-all',
+                    'p-4 rounded-[var(--n-radius-card)] border-2 transition-all',
                     activeEntry
                         ? 'border-[rgb(var(--n-accent))] bg-[rgb(var(--n-accent))]/5'
                         : 'border-[rgb(var(--n-border))]/30 bg-[rgb(var(--n-panel-alt))]/30'

@@ -36,18 +36,18 @@ export default function Register() {
                     <NerythLogo size={56} />
                 </div>
 
-                <div className="bg-slate-900/60 backdrop-blur-xl border border-slate-800 rounded-2xl shadow-2xl p-8">
+                <div className="bg-n-panel backdrop-blur-xl border border-n-border rounded-card shadow-2xl p-8">
                     <div className="flex justify-center mb-6">
                         <div className="w-16 h-16 rounded-full bg-amber-500/10 border border-amber-500/30 flex items-center justify-center">
                             <Lock size={28} weight="duotone" className="text-amber-400" />
                         </div>
                     </div>
 
-                    <h1 className="text-2xl font-bold text-center text-white mb-3">
+                    <h1 className="text-2xl font-bold text-center text-n-text mb-3">
                         {t('register.beta.title', 'Registration is invite-only')}
                     </h1>
 
-                    <p className="text-sm text-slate-400 text-center leading-relaxed mb-6">
+                    <p className="text-sm text-n-muted text-center leading-relaxed mb-6">
                         {t(
                             'register.beta.body',
                             'Neryth is currently in closed beta. New companies are onboarded by our team. Reach out and we will set up your account.'
@@ -57,7 +57,7 @@ export default function Register() {
                     <div className="space-y-3">
                         <a
                             href="mailto:sales@neryth.com?subject=Neryth%20Beta%20Access%20Request"
-                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition-colors"
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-btn bg-n-warn hover:opacity-90 text-n-bg font-semibold text-sm transition-colors"
                         >
                             <Mail size={18} weight="bold" />
                             {t('register.beta.requestAccess', 'Request beta access')}
@@ -66,25 +66,25 @@ export default function Register() {
 
                         <Link
                             to="/login"
-                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-sm transition-colors border border-slate-700"
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-btn bg-n-panel-alt hover:bg-n-panel text-n-text-sub font-medium text-sm transition-colors border border-n-border"
                         >
                             <SignIn size={18} weight="bold" />
                             {t('register.beta.haveAccount', 'I already have an account')}
                         </Link>
                     </div>
 
-                    <p className="mt-6 text-xs text-slate-500 text-center">
+                    <p className="mt-6 text-xs text-n-muted text-center">
                         {t('register.beta.contact', 'Questions? Email')}{' '}
                         <a
                             href="mailto:hello@neryth.com"
-                            className="text-amber-400 hover:text-amber-300 underline-offset-2 hover:underline"
+                            className="text-n-warn hover:opacity-80 underline-offset-2 hover:underline"
                         >
                             hello@neryth.com
                         </a>
                     </p>
                 </div>
 
-                <p className="mt-6 text-xs text-slate-600 text-center">
+                <p className="mt-6 text-xs text-n-muted text-center">
                     &copy; {new Date().getFullYear()} Neryth &middot; All rights reserved
                 </p>
             </motion.div>

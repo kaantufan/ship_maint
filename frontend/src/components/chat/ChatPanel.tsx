@@ -29,10 +29,10 @@ function ConfidenceBadge({ confidence }: { confidence?: number }) {
   if (confidence == null) return null;
   const color =
     confidence > 0.8
-      ? 'bg-green-500'
+      ? 'bg-n-ok'
       : confidence >= 0.6
-        ? 'bg-yellow-500'
-        : 'bg-red-500';
+        ? 'bg-n-warn'
+        : 'bg-n-crit';
   return (
     <span
       className={`inline-block w-2 h-2 rounded-full ${color} ml-2`}

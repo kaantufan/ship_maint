@@ -65,7 +65,6 @@ export const FormInput = forwardRef<HTMLInputElement, FormInputProps>(
                                 className="absolute bottom-0 left-2 right-2 h-[2px] rounded-t-sm"
                                 style={{
                                     background: 'var(--n-accent)',
-                                    boxShadow: '0 -2px 10px rgb(var(--n-accent) / 0.5)',
                                 }}
                             />
                         )}
@@ -78,7 +77,6 @@ export const FormInput = forwardRef<HTMLInputElement, FormInputProps>(
                                 className="absolute bottom-0 left-2 right-2 h-[2px] rounded-t-sm"
                                 style={{
                                     background: 'var(--n-crit)',
-                                    boxShadow: '0 -2px 10px rgb(var(--n-crit) / 0.5)',
                                 }}
                             />
                         )}

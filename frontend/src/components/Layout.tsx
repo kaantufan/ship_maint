@@ -153,56 +153,20 @@ export default function Layout() {
             to={item.href}
             end={item.href === '/'}
             data-tour={item.dataTour}
-            className={({ isActive }) => `
-                group flex items-center gap-3 rounded-xl transition-all duration-200 relative
-                ${collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'}
-                ${isActive
-                    ? 'text-n-accent font-bold'
-                    : 'text-n-muted hover:text-n-text'}
-            `}
+            className={({ isActive }) =>
+                `nav-item ${isActive ? 'is-active' : ''} ${collapsed ? 'justify-center !px-2 !rounded-btn' : ''}`
+            }
             onClick={() => setSidebarOpen(false)}
             title={collapsed ? item.name : undefined}
         >
             {({ isActive }) => (
                 <>
-                    {/* Active pill background */}
-                    {isActive && (
-                        <motion.div
-                            layoutId="sidebar-pill"
-                            className="absolute inset-0 rounded-xl"
-                            style={{
-                                background: 'rgb(var(--n-accent) / 0.16)',
-                                boxShadow: '0 0 18px rgb(var(--n-accent) / 0.2)',
-                            }}
-                            transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
-                        />
-                    )}
-                    {/* Hover background */}
-                    {!isActive && (
-                        <span className="absolute inset-0 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity duration-200"
-                            style={{ background: 'rgb(var(--n-panel-alt) / 0.45)' }} />
-                    )}
-                    {/* Left indicator */}
-                    {isActive && (
-                        <span
-                            className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-r-full"
-                            style={{
-                                background: 'linear-gradient(180deg, rgb(var(--n-accent-light)), rgb(var(--n-accent)))',
-                                boxShadow: '0 0 8px rgb(var(--n-accent) / 0.5)',
-                            }}
-                        />
-                    )}
                     <item.icon
-                        className={`relative w-[18px] h-[18px] flex-shrink-0 transition-colors duration-200 ${isActive ? 'text-n-accent-light' : 'group-hover:text-sidebar-text-active'
-                            }`}
+                        className="w-[18px] h-[18px] flex-shrink-0"
+                        style={{ color: isActive ? 'rgb(var(--n-accent))' : 'rgb(var(--n-muted))' }}
                         weight="duotone"
                     />
-                    {!collapsed && (
-                        <span className={`relative font-medium text-[13px] tracking-tight ${isActive ? 'text-n-accent' : ''
-                            }`}>
-                            {item.name}
-                        </span>
-                    )}
+                    {!collapsed && <span className="truncate">{item.name}</span>}
                 </>
             )}
         </NavLink>
@@ -211,12 +175,7 @@ export default function Layout() {
     /* ── Section label ── */
     const SectionLabel = ({ label }: { label: string }) => {
         if (collapsed) return <div className="pt-3 mt-3" style={{ borderTop: '1px solid rgb(var(--n-border) / 0.24)' }} />;
-        return (
-            <p className="px-3 pt-4 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em]"
-                style={{ color: 'rgb(var(--n-muted) / 0.6)' }}>
-                {label}
-            </p>
-        );
+        return <p className="nav-section px-3 pt-4 pb-1.5">{label}</p>;
     };
 
     return (
@@ -279,7 +238,7 @@ export default function Layout() {
                     {!collapsed ? (
                         <div className="flex items-center gap-3 flex-1 min-w-0">
                             <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0"
-                                style={{ background: 'rgb(var(--n-accent))', boxShadow: '0 0 14px rgb(var(--n-accent) / 0.4)' }}>
+                                style={{ background: 'rgb(var(--n-accent))' }}>
                                 {branding.logoUrl ? (
                                     <img src={branding.logoUrl} alt={branding.appTitle} className="w-5 h-5 object-contain" />
                                 ) : (
@@ -293,7 +252,7 @@ export default function Layout() {
                         </div>
                     ) : (
                         <div className="w-9 h-9 rounded-xl flex items-center justify-center"
-                            style={{ background: 'rgb(var(--n-accent))', boxShadow: '0 0 14px rgb(var(--n-accent) / 0.4)' }}>
+                            style={{ background: 'rgb(var(--n-accent))' }}>
                             {branding.logoUrl ? (
                                 <img src={branding.logoUrl} alt={branding.appTitle} className="w-5 h-5 object-contain" />
                             ) : (
@@ -314,10 +273,7 @@ export default function Layout() {
                 <nav className="relative z-10 flex-1 min-h-0 overflow-y-auto sidebar-scroll p-2 space-y-0.5 mt-1">
                     {/* Operations */}
                     {!collapsed && (
-                        <p className="px-3 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em]"
-                            style={{ color: 'rgb(var(--n-muted) / 0.6)' }}>
-                            {t.mainMenu}
-                        </p>
+                        <p className="nav-section px-3 pt-1 pb-1.5">{t.mainMenu}</p>
                     )}
                     {operationsNav.map(item => <NavItem key={item.href} item={item} />)}
 
@@ -343,41 +299,21 @@ export default function Layout() {
                                 <NavLink
                                     key={item.name}
                                     to={item.href}
-                                    className={({ isActive }) => `
-                                        group flex items-center gap-3 rounded-xl transition-all duration-200 relative
-                                        ${collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'}
-                                        ${isActive ? 'text-n-accent font-bold' : 'text-n-muted hover:text-n-text'}
-                                    `}
+                                    className={({ isActive }) =>
+                                        `nav-item ${isActive ? 'is-active' : ''} ${collapsed ? 'justify-center !px-2 !rounded-btn' : ''}`
+                                    }
                                     onClick={() => setSidebarOpen(false)}
                                     title={collapsed ? t[item.name as keyof typeof t] : undefined}
                                 >
                                     {({ isActive }) => (
                                         <>
-                                            {isActive && (
-                                                <motion.div
-                                                    layoutId="sidebar-pill"
-                                                    className="absolute inset-0 rounded-xl"
-                                                    style={{
-                                                        background: 'rgb(var(--n-accent) / 0.16)',
-                                                        boxShadow: '0 0 18px rgb(var(--n-accent) / 0.2)',
-                                                    }}
-                                                    transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
-                                                />
-                                            )}
-                                            {isActive && (
-                                                <span
-                                                    className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-r-full"
-                                                    style={{
-                                                        background: 'linear-gradient(180deg, rgb(var(--n-accent-light)), rgb(var(--n-accent)))',
-                                                        boxShadow: '0 0 8px rgb(var(--n-accent) / 0.5)',
-                                                    }}
-                                                />
-                                            )}
-                                            <item.icon className={`relative w-[18px] h-[18px] flex-shrink-0 transition-colors duration-200 ${isActive ? 'text-n-accent-light' : 'group-hover:text-sidebar-text-active'}`} weight="duotone" />
+                                            <item.icon
+                                                className="w-[18px] h-[18px] flex-shrink-0"
+                                                style={{ color: isActive ? 'rgb(var(--n-accent))' : 'rgb(var(--n-muted))' }}
+                                                weight="duotone"
+                                            />
                                             {!collapsed && (
-                                                <span className={`relative font-medium text-[13px] ${isActive ? 'text-n-accent' : ''}`}>
-                                                    {t[item.name as keyof typeof t]}
-                                                </span>
+                                                <span className="truncate">{t[item.name as keyof typeof t]}</span>
                                             )}
                                         </>
                                     )}

@@ -8,11 +8,11 @@ import { workOrdersAPI } from '../../../services/api';
 import { CircleNotch as Loader2 } from '@phosphor-icons/react';
 
 const COLORS = {
-  OPEN: '#3b82f6',
-  IN_PROGRESS: '#f59e0b',
-  COMPLETED: '#10b981',
-  CANCELLED: '#6b7280',
-  ON_HOLD: '#8b5cf6'
+  OPEN: 'rgb(var(--n-accent))',
+  IN_PROGRESS: 'rgb(var(--n-warn))',
+  COMPLETED: 'rgb(var(--n-ok))',
+  CANCELLED: 'rgb(var(--n-muted))',
+  ON_HOLD: 'rgb(var(--n-accent-light))'
 };
 
 export default function WorkOrderStatusPie({ config, className }: WidgetProps) {
@@ -70,7 +70,7 @@ export default function WorkOrderStatusPie({ config, className }: WidgetProps) {
               {chartData.map((entry) => (
                 <Cell 
                   key={entry.key} 
-                  fill={COLORS[entry.key as keyof typeof COLORS] || '#6b7280'} 
+                  fill={COLORS[entry.key as keyof typeof COLORS] || 'rgb(var(--n-muted))'} 
                 />
               ))}
             </Pie>

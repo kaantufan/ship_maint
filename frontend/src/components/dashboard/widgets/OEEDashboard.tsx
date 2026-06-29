@@ -45,7 +45,7 @@ export default function OEEDashboard({ oee, availability, performance, quality }
                         { label: 'Performance', value: perfValue },
                         { label: 'Quality', value: qualValue },
                     ].map((m) => (
-                        <div key={m.label} className="text-center p-2 rounded-lg bg-[rgb(var(--n-panel-alt))]/50">
+                        <div key={m.label} className="text-center p-2 rounded-[var(--n-radius-card)] bg-[rgb(var(--n-panel-alt))]/50">
                             <div className="text-lg font-semibold tabular-nums">{m.value}%</div>
                             <div className="text-[10px] text-[rgb(var(--n-muted))] uppercase tracking-wide">{m.label}</div>
                         </div>

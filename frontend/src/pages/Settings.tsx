@@ -185,15 +185,15 @@ function FacilityTypesTab() {
                 <div className="card overflow-hidden">
                     <table className="w-full">
                         <thead>
-                            <tr className="bg-n-panel-alt border-b border-n-border">
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.name')}</th>
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.description', 'Description')}</th>
-                                <th className="text-right px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.actions')}</th>
+                            <tr className="bg-n-bg-0 border-b border-n-border">
+                                <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
+                                <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.description', 'Description')}</th>
+                                <th className="text-right px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-n-border">
                             {items.map((item: any) => (
-                                <tr key={item.id} className="hover:bg-n-panel-alt transition-colors duration-200 ease-maritime">
+                                <tr key={item.id} className="hover:bg-n-accent/[0.09] transition-colors duration-200 ease-maritime">
                                     <td className="px-4 py-3 font-medium text-n-text">{item.name}</td>
                                     <td className="px-4 py-3 text-sm text-n-muted">{item.description || '-'}</td>
                                     <td className="px-4 py-3">
@@ -347,16 +347,16 @@ function RanksTab() {
                 <div className="card overflow-hidden">
                     <table className="w-full">
                         <thead>
-                            <tr className="bg-n-panel-alt border-b border-n-border">
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.name')}</th>
-                                <th className="text-center px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.level')}</th>
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.permissions')}</th>
-                                <th className="text-right px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.actions')}</th>
+                            <tr className="bg-n-bg-0 border-b border-n-border">
+                                <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
+                                <th className="text-center px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.level')}</th>
+                                <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.permissions')}</th>
+                                <th className="text-right px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-n-border">
                             {items.map((item: any) => (
-                                <tr key={item.id} className="hover:bg-n-panel-alt transition-colors duration-200 ease-maritime">
+                                <tr key={item.id} className="hover:bg-n-accent/[0.09] transition-colors duration-200 ease-maritime">
                                     <td className="px-4 py-3 font-medium text-n-text">{item.name}</td>
                                     <td className="px-4 py-3 text-center text-sm text-n-muted">{item.level}</td>
                                     <td className="px-4 py-3">
@@ -409,7 +409,7 @@ function RanksTab() {
                     <div>
                         <label className="label">{i18t('settings.ranks.permissions', 'Permissions')}</label>
                         <p className="text-xs text-n-muted mb-3">{i18t('settings.ranks.permissionsHint', 'Tick checkboxes to grant permissions to this rank')}</p>
-                        <div className="grid grid-cols-2 md:grid-cols-3 gap-3 max-h-72 overflow-y-auto p-3 bg-n-panel-alt/50 rounded-xl border border-n-border/50">
+                        <div className="grid grid-cols-2 md:grid-cols-3 gap-3 max-h-72 overflow-y-auto p-3 bg-n-panel-alt/50 rounded-card border border-n-border/50">
                             {RANK_PERMISSIONS.map((perm) => {
                                 const isSelected = selectedPermissions.includes(perm.id);
                                 return (
@@ -527,16 +527,16 @@ function MaintenanceTypesTab() {
                 <div className="card overflow-hidden">
                     <table className="w-full">
                         <thead>
-                            <tr className="bg-n-panel-alt border-b border-n-border">
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.name')}</th>
-                                <th className="text-left px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.description', 'Description')}</th>
-                                <th className="text-center px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.color')}</th>
-                                <th className="text-right px-4 py-3 text-sm font-medium text-n-muted">{i18t('common.actions')}</th>
+                            <tr className="bg-n-bg-0 border-b border-n-border">
+                                <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.name')}</th>
+                                <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.description', 'Description')}</th>
+                                <th className="text-center px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.color')}</th>
+                                <th className="text-right px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{i18t('common.actions')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-n-border">
                             {items.map((item: any) => (
-                                <tr key={item.id} className="hover:bg-n-panel-alt transition-colors duration-200 ease-maritime">
+                                <tr key={item.id} className="hover:bg-n-accent/[0.09] transition-colors duration-200 ease-maritime">
                                     <td className="px-4 py-3 font-medium text-n-text">{item.name}</td>
                                     <td className="px-4 py-3 text-sm text-n-muted">{item.description || '-'}</td>
                                     <td className="px-4 py-3 text-center">

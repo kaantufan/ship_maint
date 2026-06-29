@@ -14,9 +14,9 @@ export default function QuickActionsBar() {
     // v7.4 A4: defaultValue must be English (fallbackLng=en) — TR lives in tr.json
     const actions = [
         { to: "/work-orders?create=true", icon: Plus, label: t("dashboard.quickActions.newWO", "New Work Order"), color: "text-n-accent" },
-        { to: "/maintenance?create=true", icon: Wrench, label: t("dashboard.quickActions.newMaintenance", "New Maintenance"), color: "text-emerald-500" },
-        { to: "/facilities?create=true", icon: Buildings, label: t("dashboard.quickActions.newFacility", { defaultValue: "New {{facility}}", facility: term.facility }), color: "text-amber-500" },
-        { to: "/personnel?create=true", icon: UserPlus, label: t("dashboard.quickActions.newPersonnel", "New Personnel"), color: "text-rose-500" },
+        { to: "/maintenance?create=true", icon: Wrench, label: t("dashboard.quickActions.newMaintenance", "New Maintenance"), color: "text-n-ok" },
+        { to: "/facilities?create=true", icon: Buildings, label: t("dashboard.quickActions.newFacility", { defaultValue: "New {{facility}}", facility: term.facility }), color: "text-n-warn" },
+        { to: "/personnel?create=true", icon: UserPlus, label: t("dashboard.quickActions.newPersonnel", "New Personnel"), color: "text-n-crit" },
     ];
 
     return (
@@ -27,7 +27,7 @@ export default function QuickActionsBar() {
                     to={a.to}
                     className="card p-4 flex items-center gap-3 hover:bg-n-panel-alt transition-colors min-h-[64px] group"
                 >
-                    <div className={`p-2 rounded-lg bg-n-panel-alt ${a.color} group-hover:scale-110 transition-transform`}>
+                    <div className={`p-2 rounded-lg bg-n-panel-alt ${a.color}`}>
                         <a.icon className="w-5 h-5" weight="bold" />
                     </div>
                     <span className="text-sm font-medium text-n-text">{a.label}</span>

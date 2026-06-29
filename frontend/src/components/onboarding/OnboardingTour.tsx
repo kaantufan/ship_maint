@@ -241,7 +241,7 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
                 tooltip: {
                     backgroundColor: 'rgb(var(--n-panel))',
                     borderRadius: '12px',
-                    boxShadow: '0 10px 40px rgba(0, 0, 0, 0.3)',
+                    boxShadow: 'var(--n-shadow-panel)',
                 },
                 tooltipTitle: {
                     fontSize: '18px',

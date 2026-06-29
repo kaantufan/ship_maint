@@ -80,6 +80,10 @@
     --n-radius-input: 11px;
     --n-inset: inset 0 2px 5px rgba(20, 36, 56, 0.10);
 
+    /* Nordic mono signature (labels, table heads, badges, KPI labels).
+       System fallback chain — zero bundle cost, matches pilot :root. */
+    --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", Consolas, ui-monospace, monospace;
+
     --sidebar-width: 256px;
     --sidebar-collapsed-width: 72px;
     --header-height: 56px;
@@ -599,35 +603,99 @@ select option {
         background-color: rgb(var(--n-accent) / 0.14);
         box-shadow: 0 0 16px rgb(var(--n-accent) / 0.18);
     }
+
+    /* ── v7.5 Nordic sidebar nav (A-language: flat, 2px left-border accent) ── */
+    .nav-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 12px;
+        border-radius: 0 var(--n-radius-btn) var(--n-radius-btn) 0;
+        font-size: 13px;
+        font-weight: 500;
+        color: rgb(var(--n-text-1));
+        border-left: 2px solid transparent;
+        transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+
+    .nav-item:hover {
+        background-color: rgb(var(--n-bg-1));
+        color: rgb(var(--n-text-0));
+    }
+
+    .nav-item.is-active {
+        background-color: rgb(var(--n-accent) / 0.09);
+        color: rgb(var(--n-text-0));
+        border-left-color: rgb(var(--n-accent));
+        font-weight: 600;
+    }
+
+    .dark .nav-item.is-active {
+        background-color: rgb(var(--n-accent) / 0.12);
+    }
+
+    /* ── Nordic sidebar section label (mono signature) ── */
+    .nav-section {
+        font-family: var(--mono);
+        font-size: 0.5625rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.14em;
+        color: rgb(var(--n-muted));
+    }
 }
 
 /* ============================================
    STATUS BADGES — Soft, Semantic
    ============================================ */
+/* v7.5 Nordic: mono signature, 5px radius, 1px semantic border + soft fill.
+   Token-driven so light = Nordic, dark = ocean automatically. */
 .badge {
-    @apply inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold;
-    border-radius: 6px;
-    letter-spacing: 0.01em;
+    @apply inline-flex items-center gap-1.5;
+    font-family: var(--mono);
+    font-size: 0.6rem;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.06em;
+    padding: 4px 8px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    white-space: nowrap;
 }
 
 .badge-success {
-    @apply badge bg-green-100/50 text-green-700 dark:bg-green-900/30 dark:text-green-400;
+    @apply badge;
+    color: rgb(var(--n-ok));
+    background: rgb(var(--n-ok) / 0.1);
+    border-color: rgb(var(--n-ok) / 0.35);
 }
 
 .badge-warning {
-    @apply badge bg-amber-100/50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400;
+    @apply badge;
+    color: rgb(var(--n-warn));
+    background: rgb(var(--n-warn) / 0.1);
+    border-color: rgb(var(--n-warn) / 0.35);
 }
 
 .badge-danger {
-    @apply badge bg-red-100/50 text-red-700 dark:bg-red-900/30 dark:text-red-400;
+    @apply badge;
+    color: rgb(var(--n-crit));
+    background: rgb(var(--n-crit) / 0.1);
+    border-color: rgb(var(--n-crit) / 0.4);
 }
 
 .badge-info {
-    @apply badge bg-blue-100/50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400;
+    @apply badge;
+    color: rgb(var(--n-accent));
+    background: rgb(var(--n-accent) / 0.1);
+    border-color: rgb(var(--n-accent) / 0.4);
 }
 
 .badge-neutral {
-    @apply badge bg-zinc-100/50 text-zinc-700 dark:bg-zinc-800/50 dark:text-zinc-400;
+    @apply badge;
+    color: rgb(var(--n-muted));
+    background: rgb(var(--n-muted) / 0.1);
+    border-color: rgb(var(--n-muted) / 0.3);
 }
 
 /* ============================================
@@ -676,39 +744,44 @@ select option {
 /* ============================================
    DATA TABLE — Premium, Borderless
    ============================================ */
+/* v7.5 Nordic A-language: 8px card, 1px kontur, mono uppercase heads,
+   accent-soft row hover (pilot .tablecard). */
 .table-glass {
     background-color: rgb(var(--n-panel));
-    border-radius: 12px;
+    border: 1px solid rgb(var(--n-border));
+    border-radius: var(--n-radius-card);
     overflow: hidden;
     box-shadow: var(--n-shadow-panel);
     padding: 0;
 }
 
 .table-glass thead {
-    background-color: rgb(var(--n-panel-alt));
+    background-color: rgb(var(--n-bg-0));
 }
 
 .table-glass thead th {
-    padding: 0.75rem 1rem;
-    font-size: 0.75rem;
+    padding: 0.7rem 0.9rem;
+    font-family: var(--mono);
+    font-size: 0.6rem;
     font-weight: 600;
     color: rgb(var(--n-muted));
     text-transform: uppercase;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.1em;
+    border-bottom: 1px solid rgb(var(--n-border));
 }
 
 .table-glass tbody tr {
-    border-top: 1px solid rgb(var(--n-border) / 0.25);
-    transition: background-color 180ms ease-out;
+    border-top: 1px solid rgb(var(--n-border));
+    transition: background-color 120ms ease-out;
 }
 
 .table-glass tbody tr:hover {
-    background-color: rgb(var(--n-panel-alt));
+    background-color: rgb(var(--n-accent) / 0.09);
 }
 
 .table-glass tbody td {
-    padding: 0.875rem 1rem;
-    font-size: 0.875rem;
+    padding: 0.75rem 0.9rem;
+    font-size: 0.8125rem;
 }
 
 /* ============================================
