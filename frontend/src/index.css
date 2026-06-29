@@ -1046,5 +1046,42 @@ select option {
 }
 
 /* ============================================
+   AUTH PAGES — always Light Nordic (v7.5)
+   Re-declares the P6 light tokens on the auth subtree so it stays light
+   even when the app theme is dark (custom props resolve to the nearest
+   ancestor). Unlayered, so it also overrides the two .dark component
+   rules (.card opacity, .btn-primary ink) that would otherwise leak in.
+   ============================================ */
+.auth-light {
+    --n-bg-0: 243 246 249;
+    --n-bg-1: 237 241 246;
+    --n-panel: 255 255 255;
+    --n-panel-alt: 235 240 245;
+    --n-border: 213 222 232;
+    --n-text-0: 20 36 56;
+    --n-text-1: 61 81 104;
+    --n-muted: 103 121 142;
+    --n-accent: 14 116 144;
+    --n-accent-strong: 10 90 112;
+    --n-accent-light: 8 145 178;
+    --n-warn: 180 83 9;
+    --n-crit: 220 38 38;
+    --n-ok: 15 157 110;
+    --n-inset: inset 0 2px 5px rgba(20, 36, 56, 0.10);
+    --n-stroke-soft: rgba(20, 36, 56, 0.12);
+    --n-shadow-panel: none;
+    color: rgb(var(--n-text-0));
+}
+
+.auth-light .card {
+    background-color: rgb(var(--n-panel));
+}
+
+.auth-light .btn-primary,
+.auth-light .btn-accent {
+    color: #ffffff;
+}
+
+/* ============================================
    LEGACY COMPAT
    ============================================ */

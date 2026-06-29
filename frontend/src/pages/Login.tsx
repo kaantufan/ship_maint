@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { authAPI } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { usePublicBranding } from '../hooks/useBranding';
-import { Eye, EyeSlash as EyeOff, CircleNotch as Loader2, Shield, ChartBar as BarChart3, Wrench } from '@phosphor-icons/react';
+import { Eye, EyeSlash as EyeOff, CircleNotch as Loader2, ArrowRight } from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
 import LanguageSelector from '../components/LanguageSelector';
 import toast from 'react-hot-toast';
@@ -31,8 +31,6 @@ interface LoginForm {
     password: string;
 }
 
-// Features are defined inside the component to use t()
-
 export default function Login() {
     const navigate = useNavigate();
     const { t } = useTranslation();
@@ -40,12 +38,6 @@ export default function Login() {
     const [showPassword, setShowPassword] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const { branding } = usePublicBranding();
-
-    const features = [
-        { icon: Shield, title: t('auth.secureAccess'), desc: t('auth.secureAccessDesc') },
-        { icon: BarChart3, title: t('auth.realTimeReporting'), desc: t('auth.realTimeReportingDesc') },
-        { icon: Wrench, title: t('auth.smartMaintenance'), desc: t('auth.smartMaintenanceDesc') },
-    ];
 
     const appTitle = branding.appTitle || 'Neryth';
     const logoUrl = branding.logoUrl;
@@ -72,7 +64,7 @@ export default function Login() {
             if (!turnstileRef.current || !window.turnstile) return;
             window.turnstile.render(turnstileRef.current, {
                 sitekey: TURNSTILE_SITE_KEY,
-                theme: 'dark',
+                theme: 'light',
                 callback: (token: string) => setTurnstileToken(token),
                 'error-callback': () => setTurnstileToken(''),
                 'expired-callback': () => setTurnstileToken(''),
@@ -119,102 +111,65 @@ export default function Login() {
         }
     };
 
-    return (
-        <div className="dark min-h-screen flex">
-            {/* Left Panel — Brand (Deep naval background with maritime pattern) */}
+    const Brand = ({ size = 40, text = true }: { size?: number; text?: boolean }) => (
+        <div className="flex items-center gap-3">
             <div
-                className="hidden lg:flex lg:w-[480px] xl:w-[520px] flex-col justify-between p-10 relative overflow-hidden"
+                className="rounded-card flex items-center justify-center bg-n-accent flex-shrink-0"
+                style={{ width: size, height: size }}
+            >
+                {logoUrl ? (
+                    <img src={logoUrl} alt={appTitle} className="object-contain" style={{ width: size * 0.55, height: size * 0.55 }} />
+                ) : (
+                    <NerythLogo size={Math.round(size * 0.62)} />
+                )}
+            </div>
+            {text && (
+                <div className="leading-tight">
+                    <span className="block text-base font-semibold text-n-text">{appTitle}</span>
+                    <span className="block font-mono text-[10px] tracking-[0.14em] uppercase text-n-muted">
+                        {t('auth.maintenanceSystem', 'Maintenance OS')}
+                    </span>
+                </div>
+            )}
+        </div>
+    );
+
+    return (
+        <div className="auth-light min-h-screen flex bg-n-bg">
+            {/* ── Left — minimal brand panel ── */}
+            <div
+                className="hidden lg:flex lg:w-[440px] xl:w-[500px] flex-col justify-between p-12 relative border-r border-n-border bg-n-bg-deep overflow-hidden"
                 style={loginBgImage
                     ? { backgroundImage: `url(${loginBgImage})`, backgroundSize: 'cover', backgroundPosition: 'center' }
-                    : {
-                        backgroundColor: '#06090D',
-                        backgroundImage: 'radial-gradient(ellipse at 50% 0%, rgba(6, 182, 212, 0.10) 0%, transparent 60%), linear-gradient(180deg, #06090D 0%, #0A0E16 100%)',
-                    }
-                }
+                    : undefined}
             >
-                {/* Overlay for readability when bg image is used */}
-                {loginBgImage && <div className="absolute inset-0 bg-[#06090D]/80" />}
+                {loginBgImage && <div className="absolute inset-0 bg-n-bg-deep/70" />}
 
-                {/* Decorative compass pattern */}
-                <div className="absolute inset-0 compass-pattern opacity-40" />
-
-                {/* Decorative glows — subtle, no blur abuse */}
-                <div className="absolute -top-20 -right-20 w-64 h-64 rounded-full bg-n-accent/[0.05]" />
-                <div className="absolute -bottom-32 -left-16 w-80 h-80 rounded-full bg-n-accent/[0.03]" />
-
-                {/* Logo */}
                 <div className="relative z-10">
-                    <div className="flex items-center gap-3">
-                        <div className="w-11 h-11 rounded-card flex items-center justify-center bg-n-accent"
-                             style={{ boxShadow: 'none' }}>
-                            {logoUrl ? (
-                                <img src={logoUrl} alt={appTitle} className="w-6 h-6 object-contain" />
-                            ) : (
-                                <NerythLogo size={26} />
-                            )}
-                        </div>
-                        <span className="text-xl font-semibold text-white">{appTitle}</span>
-                    </div>
+                    <Brand size={40} />
                 </div>
 
-                {/* Hero Content */}
-                <div className="relative z-10 space-y-8">
-                    <div>
-                        <h2 className="text-3xl font-bold text-white leading-snug">
-                            Neryth<br />
-                            <span className="text-n-accent-light">{t('auth.maintenancePlatform')}</span>
-                        </h2>
-                        <p className="text-[#7F93A6] mt-3 text-sm leading-relaxed max-w-sm">
-                            {t('auth.platformDescription')}
-                        </p>
-                    </div>
-
-                    <div className="space-y-4">
-                        {features.map((f, i) => (
-                            <motion.div
-                                key={f.title}
-                                initial={{ opacity: 0, x: -20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                transition={{ delay: 0.3 + i * 0.1, duration: 0.2, ease: [0.4, 0, 0.2, 1] }}
-                                className="flex items-start gap-3"
-                            >
-                                <div className="p-2 rounded-lg bg-white/[0.05] border border-white/[0.06] mt-0.5">
-                                    <f.icon size={16} className="text-n-accent-light" />
-                                </div>
-                                <div>
-                                    <p className="text-sm font-medium text-white">{f.title}</p>
-                                    <p className="text-xs text-[#7F93A6] mt-0.5">{f.desc}</p>
-                                </div>
-                            </motion.div>
-                        ))}
-                    </div>
-                </div>
-
-                {/* Footer */}
                 <div className="relative z-10">
-                    <p className="text-xs text-n-muted">&copy; {new Date().getFullYear()} {appTitle} &middot; Neryth Maintenance Platform</p>
+                    <h2 className="text-[28px] font-bold text-n-text leading-tight tracking-tight">
+                        {appTitle}<br />
+                        <span className="text-n-accent">{t('auth.maintenancePlatform')}</span>
+                    </h2>
+                    <div className="w-10 h-px bg-n-accent/40 my-5" />
+                    <p className="text-sm text-n-muted leading-relaxed max-w-xs">
+                        {t('auth.platformDescription')}
+                    </p>
                 </div>
+
+                <p className="relative z-10 text-xs text-n-muted">
+                    &copy; {new Date().getFullYear()} {appTitle} &middot; Neryth Maintenance Platform
+                </p>
             </div>
 
-            {/* Right Panel — Form */}
-            <div
-                className="flex-1 flex items-center justify-center p-6 relative"
-                style={{
-                    backgroundColor: '#06090D',
-                    backgroundImage: 'radial-gradient(ellipse at 50% 0%, rgba(6, 182, 212, 0.08) 0%, transparent 50%), linear-gradient(180deg, #06090D 0%, #0A0E16 100%)',
-                }}
-            >
-                {/* Mobile logo */}
-                <div className="absolute top-6 left-6 lg:hidden flex items-center gap-2 z-10">
-                    <div className="w-8 h-8 rounded-card flex items-center justify-center bg-n-accent"
-                         style={{ boxShadow: 'none' }}>
-                        {logoUrl ? (
-                            <img src={logoUrl} alt={appTitle} className="w-5 h-5 object-contain" />
-                        ) : (
-                            <NerythLogo size={18} />
-                        )}
-                    </div>
-                    <span className="font-semibold text-n-text">{appTitle}</span>
+            {/* ── Right — form ── */}
+            <div className="flex-1 flex items-center justify-center p-6 relative bg-n-bg">
+                {/* Mobile brand */}
+                <div className="absolute top-6 left-6 lg:hidden z-10">
+                    <Brand size={32} text={false} />
                 </div>
 
                 <motion.div
@@ -226,7 +181,7 @@ export default function Login() {
                     {/* Header */}
                     <div className="mb-8 flex items-start justify-between">
                         <div>
-                            <h1 className="text-2xl font-bold text-n-text">{t('auth.welcome')}</h1>
+                            <h1 className="text-2xl font-bold text-n-text tracking-tight">{t('auth.welcome')}</h1>
                             <p className="text-n-muted mt-1 text-sm">{t('auth.signInToAccount')}</p>
                         </div>
                         <LanguageSelector variant="compact" />
@@ -279,7 +234,8 @@ export default function Login() {
                                     <button
                                         type="button"
                                         onClick={() => setShowPassword(!showPassword)}
-                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-n-muted hover:text-n-accent-light transition-colors duration-200 ease-maritime"
+                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-n-muted hover:text-n-accent transition-colors duration-200"
+                                        aria-label={showPassword ? t('common.hide', 'Hide') : t('common.show', 'Show')}
                                     >
                                         {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                                     </button>
@@ -288,13 +244,13 @@ export default function Login() {
                                     <p className="text-xs text-n-crit mt-1.5 font-medium">{errors.password.message}</p>
                                 )}
                                 <div className="flex justify-end mt-1.5">
-                                    <Link to="/forgot-password" className="text-xs text-n-accent-light hover:text-n-accent font-medium transition-colors duration-200 ease-maritime">
+                                    <Link to="/forgot-password" className="text-xs text-n-accent hover:text-n-accent-strong font-medium transition-colors duration-200">
                                         {t('auth.forgotPassword')}
                                     </Link>
                                 </div>
                             </div>
 
-                            {/* Cloudflare Turnstile (bot protection) */}
+                            {/* Cloudflare Turnstile */}
                             {TURNSTILE_SITE_KEY && (
                                 <div className="flex justify-center">
                                     <div ref={turnstileRef} />
@@ -303,7 +259,7 @@ export default function Login() {
 
                             <button
                                 type="submit"
-                                disabled={isLoading || (TURNSTILE_SITE_KEY ? !turnstileToken : false)}
+                                disabled={isLoading}
                                 className="w-full btn-primary py-2.5 text-sm font-medium"
                             >
                                 {isLoading ? (
@@ -312,7 +268,10 @@ export default function Login() {
                                         {t('auth.signingIn')}
                                     </>
                                 ) : (
-                                    t('auth.signIn')
+                                    <>
+                                        {t('auth.signIn')}
+                                        <ArrowRight size={16} />
+                                    </>
                                 )}
                             </button>
                         </form>
@@ -320,11 +279,9 @@ export default function Login() {
                         <p className="text-xs text-center text-n-muted mt-5">
                             {t('auth.contactAdmin') || 'Contact your administrator for access'}
                         </p>
-
-                        {/* Demo credentials removed for security — use seed data only */}
                     </div>
 
-                    <p className="text-center text-n-muted/40 text-xs mt-6 lg:hidden">
+                    <p className="text-center text-n-muted/60 text-xs mt-6 lg:hidden">
                         &copy; {new Date().getFullYear()} {appTitle}
                     </p>
                 </motion.div>

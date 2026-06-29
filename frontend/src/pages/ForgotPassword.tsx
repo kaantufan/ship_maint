@@ -32,17 +32,7 @@ export default function ForgotPassword() {
     };
 
     return (
-        <div
-            className="dark min-h-screen flex items-center justify-center p-6 relative overflow-hidden"
-            style={{
-                backgroundColor: '#06090D',
-                backgroundImage: 'radial-gradient(ellipse at 50% 0%, rgba(6, 182, 212, 0.10) 0%, transparent 60%), linear-gradient(180deg, #06090D 0%, #0A0E16 100%)',
-            }}
-        >
-            <div className="absolute inset-0 compass-pattern opacity-30 pointer-events-none" />
-            <div className="absolute -top-20 -right-20 w-64 h-64 rounded-full bg-n-accent/[0.05] pointer-events-none" />
-            <div className="absolute -bottom-32 -left-16 w-80 h-80 rounded-full bg-n-accent/[0.03] pointer-events-none" />
-
+        <div className="auth-light min-h-screen flex items-center justify-center p-6 relative overflow-hidden bg-n-bg">
             <div className="absolute top-6 right-6 z-10">
                 <LanguageSelector variant="compact" />
             </div>

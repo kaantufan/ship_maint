@@ -42,7 +42,7 @@ export default function ResetPassword() {
 
     if (!token) {
         return (
-            <div className="min-h-screen flex items-center justify-center bg-n-panel-alt p-6">
+            <div className="auth-light min-h-screen flex items-center justify-center bg-n-bg p-6">
                 <div className="text-center">
                     <p className="text-n-muted">Invalid reset link. No token provided.</p>
                     <Link to="/login" className="text-sm text-n-accent hover:text-n-accent-light font-medium mt-4 inline-block transition-colors duration-200">
@@ -54,7 +54,7 @@ export default function ResetPassword() {
     }
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-n-panel-alt p-6">
+        <div className="auth-light min-h-screen flex items-center justify-center bg-n-bg p-6">
             <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}

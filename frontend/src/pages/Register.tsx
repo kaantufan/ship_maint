@@ -21,7 +21,7 @@ export default function Register() {
     const { t } = useTranslation();
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 px-4 py-12 relative">
+        <div className="auth-light min-h-screen flex items-center justify-center bg-n-bg px-4 py-12 relative">
             <div className="absolute top-6 right-6 z-10">
                 <LanguageSelector />
             </div>
@@ -36,7 +36,7 @@ export default function Register() {
                     <NerythLogo size={56} />
                 </div>
 
-                <div className="bg-n-panel backdrop-blur-xl border border-n-border rounded-card shadow-2xl p-8">
+                <div className="bg-n-panel border border-n-border rounded-card shadow-subtle p-8">
                     <div className="flex justify-center mb-6">
                         <div className="w-16 h-16 rounded-full bg-amber-500/10 border border-amber-500/30 flex items-center justify-center">
                             <Lock size={28} weight="duotone" className="text-amber-400" />
