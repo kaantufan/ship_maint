@@ -3,6 +3,7 @@ import { config } from '../config';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { UserRole } from '@prisma/client';
+import { redisSetRevokedToken, redisIsRevokedToken } from './cacheInvalidator';
 
 /**
  * Token pair returned after login or refresh.
@@ -57,7 +58,11 @@ export class AuthService {
             if (!decoded?.exp) return;
             const expiresAtMs = decoded.exp * 1000;
             if (expiresAtMs <= Date.now()) return; // already expired, no need
-            this.revokedAccessTokens.set(this.hashToken(token), expiresAtMs);
+            const key = this.hashToken(token);
+            this.revokedAccessTokens.set(key, expiresAtMs);
+            // #13 — propagate the revocation to all instances via Redis (best-effort;
+            // TTL = remaining token lifetime so the key self-expires).
+            void redisSetRevokedToken(key, expiresAtMs - Date.now());
         } catch {
             // ignore malformed tokens — they will fail jwt.verify anyway
         }
@@ -65,16 +70,20 @@ export class AuthService {
 
     /**
      * Check whether an access token has been explicitly revoked (e.g. via logout).
+     * Now async: L1 is this instance's in-memory list (fast); L2 is Redis, which
+     * catches logouts performed on OTHER instances (#13 multi-instance fix).
      */
-    isAccessTokenRevoked(token: string): boolean {
+    async isAccessTokenRevoked(token: string): Promise<boolean> {
         const key = this.hashToken(token);
         const expiresAt = this.revokedAccessTokens.get(key);
-        if (!expiresAt) return false;
-        if (expiresAt < Date.now()) {
-            this.revokedAccessTokens.delete(key);
-            return false;
+        if (expiresAt) {
+            if (expiresAt < Date.now()) {
+                this.revokedAccessTokens.delete(key);
+            } else {
+                return true;
+            }
         }
-        return true;
+        return redisIsRevokedToken(key);
     }
 
     /** @internal Exposed for testing only */

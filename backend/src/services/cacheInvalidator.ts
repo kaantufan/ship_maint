@@ -77,6 +77,35 @@ export async function publishUserCacheInvalidation(userId: string): Promise<bool
 }
 
 /**
+ * Access-token revocation backed by Redis (reuses the pub/sub publisher client,
+ * which is a normal command-capable connection — only the subscriber client is in
+ * subscribe mode). Keys carry a PX TTL = the token's remaining lifetime so they
+ * self-expire. If Redis is unavailable both calls degrade gracefully (set is a
+ * no-op; check returns false) and authService's in-memory list still covers the
+ * single-instance case.
+ */
+const REVOKED_TOKEN_PREFIX = 'revoked:at:';
+
+export async function redisSetRevokedToken(tokenHash: string, ttlMs: number): Promise<void> {
+    if (!pubClient || ttlMs <= 0) return;
+    try {
+        await pubClient.set(`${REVOKED_TOKEN_PREFIX}${tokenHash}`, '1', 'PX', ttlMs);
+    } catch (err: any) {
+        logger.warn('redisSetRevokedToken failed — revocation is local-only on this instance', { error: err?.message });
+    }
+}
+
+export async function redisIsRevokedToken(tokenHash: string): Promise<boolean> {
+    if (!pubClient) return false;
+    try {
+        return (await pubClient.exists(`${REVOKED_TOKEN_PREFIX}${tokenHash}`)) === 1;
+    } catch (err: any) {
+        logger.warn('redisIsRevokedToken check failed — treating as not-revoked', { error: err?.message });
+        return false;
+    }
+}
+
+/**
  * Initialize both the publisher and subscriber Redis clients and subscribe to
  * the invalidation channel. Call this once after Redis availability is confirmed
  * (inside the `if (redisOk)` block in index.ts).

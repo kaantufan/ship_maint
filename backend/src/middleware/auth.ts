@@ -156,7 +156,7 @@ export const authenticate = async (
 
         // BUG-5 fix: explicitly revoked access tokens (logout) must be rejected
         // even though jwt.verify still passes — until the natural exp.
-        if (authService.isAccessTokenRevoked(token)) {
+        if (await authService.isAccessTokenRevoked(token)) {
             res.status(401).json({ success: false, error: 'Token has been revoked' });
             return;
         }

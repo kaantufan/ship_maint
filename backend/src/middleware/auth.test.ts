@@ -36,6 +36,9 @@ vi.mock('../config/database', () => ({
 vi.mock('../services/cacheInvalidator', () => ({
     publishUserCacheInvalidation: mockPublish,
     onRemoteInvalidation: mockOnRemote,
+    // authService now imports these for Redis-backed token revocation (#13).
+    redisIsRevokedToken: vi.fn().mockResolvedValue(false),
+    redisSetRevokedToken: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Now import the module under test
