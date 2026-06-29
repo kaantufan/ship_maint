@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
@@ -7,6 +7,10 @@ import { useAdminStore } from '../../store/adminStore';
 import { adminAuthAPI } from '../../services/adminApi';
 import NerythLogo from '../../components/NerythLogo';
 import LanguageSelector from '../../components/LanguageSelector';
+
+// #14 — Cloudflare Turnstile site key (Window.turnstile global is declared in Login.tsx).
+// Widget renders + is enforced only when this is configured; otherwise it is a no-op.
+const TURNSTILE_SITE_KEY = (import.meta as any).env?.VITE_TURNSTILE_SITE_KEY || '';
 
 export default function AdminLogin() {
     const navigate = useNavigate();
@@ -17,13 +21,44 @@ export default function AdminLogin() {
     const [showPassword, setShowPassword] = useState(false);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    const turnstileRef = useRef<HTMLDivElement>(null);
+    const [turnstileToken, setTurnstileToken] = useState('');
+
+    // Load + render Cloudflare Turnstile (mirrors Login.tsx). No-op without a site key.
+    useEffect(() => {
+        if (!TURNSTILE_SITE_KEY) return;
+        const renderWidget = () => {
+            if (!turnstileRef.current || !window.turnstile) return;
+            window.turnstile.render(turnstileRef.current, {
+                sitekey: TURNSTILE_SITE_KEY,
+                theme: 'dark',
+                callback: (token: string) => setTurnstileToken(token),
+                'error-callback': () => setTurnstileToken(''),
+                'expired-callback': () => setTurnstileToken(''),
+            });
+        };
+        if (window.turnstile) {
+            renderWidget();
+        } else {
+            const script = document.createElement('script');
+            script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onTurnstileLoad';
+            script.async = true;
+            script.defer = true;
+            window.onTurnstileLoad = renderWidget;
+            document.head.appendChild(script);
+        }
+    }, []);
 
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (TURNSTILE_SITE_KEY && !turnstileToken) {
+            setError(t('auth.captchaRequired') || 'Lütfen güvenlik doğrulamasını tamamlayın');
+            return;
+        }
         setError('');
         setLoading(true);
         try {
-            const result = await adminAuthAPI.login(email, password);
+            const result = await adminAuthAPI.login(email, password, turnstileToken);
             if (result.success) {
                 adminLogin(result.data.token, result.data.user);
                 navigate('/admin');
@@ -34,6 +69,8 @@ export default function AdminLogin() {
                 ? errorData
                 : (errorData?.message || JSON.stringify(errorData) || t('auth.loginFailed'));
             setError(errorMessage);
+            if (window.turnstile) window.turnstile.reset();
+            setTurnstileToken('');
         } finally {
             setLoading(false);
         }
@@ -123,6 +160,12 @@ export default function AdminLogin() {
                                 </button>
                             </div>
                         </div>
+
+                        {TURNSTILE_SITE_KEY && (
+                            <div className="flex justify-center">
+                                <div ref={turnstileRef} />
+                            </div>
+                        )}
 
                         <button type="submit" disabled={loading}
                             className="w-full py-2.5 disabled:opacity-50 text-white rounded-lg font-medium transition-all duration-200"

@@ -58,8 +58,8 @@ adminApi.interceptors.response.use(
 // ADMIN AUTH
 // ============================================
 export const adminAuthAPI = {
-    login: async (email: string, password: string) => {
-        const { data } = await adminApi.post('/auth/admin/login', { email, password });
+    login: async (email: string, password: string, turnstileToken?: string) => {
+        const { data } = await adminApi.post('/auth/admin/login', { email, password, turnstileToken });
         return data;
     },
     me: async () => {

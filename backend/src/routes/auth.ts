@@ -483,9 +483,21 @@ router.post('/admin/login',
                 return;
             }
 
-            const { email, password, totpCode } = req.body;
+            const { email, password, totpCode, turnstileToken } = req.body;
             const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';
             const userAgent = req.headers['user-agent'] as string | undefined;
+
+            // #14 — Cloudflare Turnstile bot protection, matching the user login. Active
+            // only when TURNSTILE_SECRET_KEY is set; otherwise verifyTurnstile is a no-op.
+            const turnstileResult = await verifyTurnstile(turnstileToken, ipAddress);
+            if (!turnstileResult.success) {
+                logger.warn('[Admin Login] Turnstile verification failed', { email, ipAddress, reason: turnstileResult.reason });
+                res.status(400).json({
+                    success: false,
+                    error: 'Bot doğrulaması başarısız. Lütfen sayfayı yenileyin ve tekrar deneyin.',
+                    code: 'TURNSTILE_FAILED'});
+                return;
+            }
 
             // P0-4: brute-force lockout (uses LoginAttempt table, same as user login)
             const lockCheck = await authService.checkAccountLock(email, ipAddress);
