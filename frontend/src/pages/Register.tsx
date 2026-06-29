@@ -15,6 +15,7 @@ import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { Lock, EnvelopeSimple as Mail, ArrowRight, SignIn } from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
+import AuthTip from '../components/AuthTip';
 import LanguageSelector from '../components/LanguageSelector';
 
 export default function Register() {
@@ -83,6 +84,8 @@ export default function Register() {
                         </a>
                     </p>
                 </div>
+
+                <AuthTip className="mt-6 px-1" />
 
                 <p className="mt-6 text-xs text-n-muted text-center">
                     &copy; {new Date().getFullYear()} Neryth &middot; All rights reserved

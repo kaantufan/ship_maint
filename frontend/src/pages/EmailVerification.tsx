@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { authAPI } from '../services/api';
 import { CheckCircle, XCircle, CircleNotch as Loader2, ArrowRight } from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
+import AuthTip from '../components/AuthTip';
 
 type Status = 'loading' | 'success' | 'error';
 
@@ -91,6 +92,8 @@ export default function EmailVerification() {
                         </>
                     )}
                 </div>
+
+                <AuthTip className="mt-6 px-1" />
             </motion.div>
         </div>
     );

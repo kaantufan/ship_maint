@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { authAPI } from '../services/api';
 import { ArrowLeft, CircleNotch as Loader2, EnvelopeSimple as Mail } from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
+import AuthTip from '../components/AuthTip';
 import LanguageSelector from '../components/LanguageSelector';
 import toast from 'react-hot-toast';
 
@@ -113,6 +114,8 @@ export default function ForgotPassword() {
                         </>
                     )}
                 </div>
+
+                <AuthTip className="mt-6 px-1" />
             </motion.div>
         </div>
     );

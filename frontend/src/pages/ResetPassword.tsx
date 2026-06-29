@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { authAPI } from '../services/api';
 import { Eye, EyeSlash as EyeOff, CircleNotch as Loader2, CheckCircle } from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
+import AuthTip from '../components/AuthTip';
 import toast from 'react-hot-toast';
 
 interface ResetForm {
@@ -148,6 +149,8 @@ export default function ResetPassword() {
                         </>
                     )}
                 </div>
+
+                <AuthTip className="mt-6 px-1" />
             </motion.div>
         </div>
     );
