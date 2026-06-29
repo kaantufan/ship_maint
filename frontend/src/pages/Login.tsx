@@ -8,6 +8,7 @@ import { useAuthStore } from '../store/authStore';
 import { usePublicBranding } from '../hooks/useBranding';
 import { Eye, EyeSlash as EyeOff, CircleNotch as Loader2, ArrowRight } from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
+import AuthTip from '../components/AuthTip';
 import LanguageSelector from '../components/LanguageSelector';
 import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
@@ -124,12 +125,7 @@ export default function Login() {
                 )}
             </div>
             {text && (
-                <div className="leading-tight">
-                    <span className="block text-base font-semibold text-n-text">{appTitle}</span>
-                    <span className="block font-mono text-[10px] tracking-[0.14em] uppercase text-n-muted">
-                        {t('auth.maintenanceSystem', 'Maintenance OS')}
-                    </span>
-                </div>
+                <span className="text-lg font-semibold text-n-text tracking-tight">{appTitle}</span>
             )}
         </div>
     );
@@ -138,7 +134,7 @@ export default function Login() {
         <div className="auth-light min-h-screen flex bg-n-bg">
             {/* ── Left — minimal brand panel ── */}
             <div
-                className="hidden lg:flex lg:w-[440px] xl:w-[500px] flex-col justify-between p-12 relative border-r border-n-border bg-n-bg-deep overflow-hidden"
+                className="hidden lg:flex lg:w-[400px] xl:w-[460px] flex-col p-12 relative border-r border-n-border bg-n-bg-deep overflow-hidden"
                 style={loginBgImage
                     ? { backgroundImage: `url(${loginBgImage})`, backgroundSize: 'cover', backgroundPosition: 'center' }
                     : undefined}
@@ -149,19 +145,12 @@ export default function Login() {
                     <Brand size={40} />
                 </div>
 
-                <div className="relative z-10">
-                    <h2 className="text-[28px] font-bold text-n-text leading-tight tracking-tight">
-                        {appTitle}<br />
-                        <span className="text-n-accent">{t('auth.maintenancePlatform')}</span>
-                    </h2>
-                    <div className="w-10 h-px bg-n-accent/40 my-5" />
-                    <p className="text-sm text-n-muted leading-relaxed max-w-xs">
-                        {t('auth.platformDescription')}
-                    </p>
+                <div className="relative z-10 flex-1 flex items-center">
+                    <AuthTip className="max-w-xs" />
                 </div>
 
                 <p className="relative z-10 text-xs text-n-muted">
-                    &copy; {new Date().getFullYear()} {appTitle} &middot; Neryth Maintenance Platform
+                    &copy; {new Date().getFullYear()} {appTitle}
                 </p>
             </div>
 
