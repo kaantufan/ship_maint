@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import { prisma } from '../config/database';
 import {authenticate, requireRole, checkFacilityAccess} from '../middleware';
 import { DocumentCategory } from '@prisma/client';
 import multer from 'multer';
@@ -60,15 +61,37 @@ router.get('/', authenticate, checkFacilityAccess, async (req: Request, res: Res
 
         const where: any = {};
         if (category) where.category = category as string;
-        if (facilityId) where.facilityId = facilityId as string;
         if (systemId) where.systemId = systemId as string;
         if (partId) where.partId = partId as string;
+
+        const andConds: any[] = [];
         if (search) {
-            where.OR = [
-                { title: { contains: search as string, mode: 'insensitive' } },
-                { fileName: { contains: search as string, mode: 'insensitive' } }
-            ];
+            andConds.push({
+                OR: [
+                    { title: { contains: search as string, mode: 'insensitive' } },
+                    { fileName: { contains: search as string, mode: 'insensitive' } }
+                ]
+            });
         }
+
+        // SB2 fix — facility isolation on the list endpoint.
+        // checkFacilityAccess already rejects a non-admin who passes a facilityId they
+        // are not assigned to; the gap was the NO-facilityId case, which returned every
+        // document across every facility in the tenant. Scope non-admins to their
+        // assigned facilities (plus org-wide documents that have no facilityId).
+        const isAdmin = req.user!.role === 'SUPER_ADMIN' || req.user!.role === 'ADMIN';
+        if (facilityId) {
+            where.facilityId = facilityId as string;
+        } else if (!isAdmin) {
+            const assigned = await prisma.facilityAssignment.findMany({
+                where: { userId: req.user!.id },
+                select: { facilityId: true }
+            });
+            const ids = assigned.map((a) => a.facilityId);
+            andConds.push({ OR: [{ facilityId: { in: ids } }, { facilityId: null }] });
+        }
+
+        if (andConds.length) where.AND = andConds;
 
         const documents = await db.document.findMany({
             where,
@@ -116,8 +139,16 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 });
 
 // Upload a manual/document
-router.post('/', authenticate, upload.single('file'), checkFacilityAccess,
+router.post('/', authenticate, upload.single('file'),
     async (req: Request, res: Response) => {
+        let docCreated = false;
+        const cleanupUpload = async () => {
+            // Synchronous unlink keeps parity with the rest of this file's fs usage and
+            // runs only on the cold error/rejection path, so it never blocks the hot path.
+            if (req.file?.path) {
+                try { fs.unlinkSync(req.file.path); } catch { /* best-effort */ }
+            }
+        };
         try {
             if (!req.file) {
                 res.status(400).json({ success: false, error: 'File is required' });
@@ -126,12 +157,27 @@ router.post('/', authenticate, upload.single('file'), checkFacilityAccess,
             const db = getTenantPrisma(req.user!.companyId);
             const { title, description, category, facilityId, systemId, partId } = req.body;
 
+            // H4/M1 fix — facility isolation + orphaned-file cleanup.
+            // Multer writes the file to disk before this handler runs, so the access
+            // check must live here: req.body (and thus facilityId) is only populated
+            // after multer parses the multipart body — reordering checkFacilityAccess
+            // before multer would read an undefined facilityId and silently pass.
+            // On any rejection we unlink the just-written file so a denied/invalid
+            // upload cannot leave an orphan on disk (disk-exhaustion DoS).
+            if (!(await userCanAccessFacility(req.user!.id, req.user!.companyId, req.user!.role, facilityId || null))) {
+                await cleanupUpload();
+                res.status(403).json({ success: false, error: 'No access to this facility' });
+                return;
+            }
+
             if (!title || !category) {
+                await cleanupUpload();
                 res.status(400).json({ success: false, error: 'Title and category are required' });
                 return;
             }
 
             if (!Object.values(DocumentCategory).includes(category as DocumentCategory)) {
+                await cleanupUpload();
                 res.status(400).json({ success: false, error: 'Invalid document category' });
                 return;
             }
@@ -158,6 +204,7 @@ router.post('/', authenticate, upload.single('file'), checkFacilityAccess,
                     uploadedBy: { select: { id: true, name: true } }
                 }
             });
+            docCreated = true;
 
             // Trigger RAG pipeline: chunk + embed + store in pgvector.
             // Best-effort enqueue — log on failure but do not fail the upload.
@@ -185,6 +232,8 @@ router.post('/', authenticate, upload.single('file'), checkFacilityAccess,
 
             res.status(201).json({ success: true, data: doc });
         } catch (error) {
+            // If the upload failed before the DB row was created, remove the orphaned file.
+            if (!docCreated) await cleanupUpload();
             logger.error('Manual upload error', { error });
             res.status(500).json({ success: false, error: 'Failed to upload document' });
         }
@@ -202,6 +251,27 @@ router.put('/:id', authenticate, checkFacilityAccess,
             if (!existing) {
                 res.status(404).json({ success: false, error: 'Document not found' });
                 return;
+            }
+
+            // M2 fix — verify the requester can access the document's CURRENT facility,
+            // and allow only admins to move a document to a DIFFERENT facility.
+            // (checkFacilityAccess already validated access to the target facilityId in
+            // the body; this closes the gap on the document's existing facility.)
+            if (!(await userCanAccessFacility(req.user!.id, req.user!.companyId, req.user!.role, existing.facilityId))) {
+                res.status(403).json({ success: false, error: 'No access to this document' });
+                return;
+            }
+            const isAdmin = req.user!.role === 'SUPER_ADMIN' || req.user!.role === 'ADMIN';
+            const targetFacilityId = req.body.facilityId;
+            if (targetFacilityId !== undefined && targetFacilityId !== existing.facilityId) {
+                if (!isAdmin) {
+                    res.status(403).json({ success: false, error: 'Only admins can move documents between facilities' });
+                    return;
+                }
+                if (targetFacilityId && !(await userCanAccessFacility(req.user!.id, req.user!.companyId, req.user!.role, targetFacilityId))) {
+                    res.status(403).json({ success: false, error: 'No access to the target facility' });
+                    return;
+                }
             }
 
             const { title, description, category, facilityId, systemId, partId } = req.body;
@@ -277,9 +347,21 @@ router.get('/:id/download', authenticate, async (req: Request, res: Response) =>
             res.status(404).json({ success: false, error: 'File not found on server' });
             return;
         }
-        res.download(absolutePath, doc.fileName);
+        // L1 fix — pass the completion callback so a mid-stream file error (after
+        // headers are flushed) is logged instead of silently destroying the socket,
+        // and guard against a secondary ERR_HTTP_HEADERS_SENT.
+        res.download(absolutePath, doc.fileName, (err) => {
+            if (!err) return;
+            if (res.headersSent) {
+                logger.warn('Manual download stream error', { docId: doc.id, error: err.message });
+            } else {
+                res.status(500).json({ success: false, error: 'Failed to download document' });
+            }
+        });
     } catch (error) {
-        res.status(500).json({ success: false, error: 'Failed to download document' });
+        if (!res.headersSent) {
+            res.status(500).json({ success: false, error: 'Failed to download document' });
+        }
     }
 });
 

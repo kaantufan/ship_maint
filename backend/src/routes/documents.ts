@@ -6,12 +6,34 @@ import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware/auth';
+import { assertFacilityAccess } from '../middleware/facilityAccess';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
 import { getStorageService, LocalStorageService } from '../services/storageService';
 
 const router = Router();
 const storageService = getStorageService();
+
+// H2 fix — a document's facility is not always stored directly: maintenance-record
+// uploads carry only maintenanceRecordId. Resolve the owning facility by walking the
+// relations so facility isolation can be enforced on view/download.
+const DOC_FACILITY_INCLUDE = {
+    system: { select: { facilityId: true } },
+    part: { select: { system: { select: { facilityId: true } } } },
+    maintenanceRecord: { select: { part: { select: { system: { select: { facilityId: true } } } } } },
+    workOrder: { select: { facilityId: true } }
+} as const;
+
+function resolveDocumentFacilityId(doc: any): string | null {
+    return (
+        doc.facilityId ||
+        doc.system?.facilityId ||
+        doc.part?.system?.facilityId ||
+        doc.maintenanceRecord?.part?.system?.facilityId ||
+        doc.workOrder?.facilityId ||
+        null
+    );
+}
 
 // Rate limiter for file uploads (10 uploads per 15 minutes per user)
 const uploadLimiter = rateLimit({
@@ -111,11 +133,21 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         const db = getTenantPrisma(req.user!.companyId);
 
         const document = await db.document.findFirst({
-            where: { id }
+            where: { id },
+            include: DOC_FACILITY_INCLUDE
         });
 
         if (!document) {
             res.status(404).json({ success: false, error: 'Document not found' });
+            return;
+        }
+
+        // H2 fix — facility isolation: resolve the document's facility and verify
+        // non-admin access before issuing a signed URL.
+        const facilityId = resolveDocumentFacilityId(document);
+        const isAdmin = req.user!.role === UserRole.SUPER_ADMIN || req.user!.role === UserRole.ADMIN;
+        if (!isAdmin && facilityId && !(await assertFacilityAccess(req.user!, facilityId))) {
+            res.status(403).json({ success: false, error: 'No access to this document' });
             return;
         }
 
@@ -135,11 +167,21 @@ router.get('/:id/download', authenticate, async (req: Request, res: Response) =>
         const db = getTenantPrisma(req.user!.companyId);
 
         const document = await db.document.findFirst({
-            where: { id }
+            where: { id },
+            include: DOC_FACILITY_INCLUDE
         });
 
         if (!document) {
             res.status(404).json({ success: false, error: 'Document not found' });
+            return;
+        }
+
+        // H2 fix — facility isolation: resolve the document's facility and verify
+        // non-admin access before issuing a signed download URL.
+        const facilityId = resolveDocumentFacilityId(document);
+        const isAdmin = req.user!.role === UserRole.SUPER_ADMIN || req.user!.role === UserRole.ADMIN;
+        if (!isAdmin && facilityId && !(await assertFacilityAccess(req.user!, facilityId))) {
+            res.status(403).json({ success: false, error: 'No access to this document' });
             return;
         }
 

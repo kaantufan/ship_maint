@@ -14,6 +14,7 @@ import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { enqueueJob, boss, JOBS } from './jobQueue';
 import { validatePublicUrlEx } from '../utils/urlValidator';
+import { decryptSecret } from '../utils/encryption';
 import logger from '../config/logger';
 
 // B-03 audit note: Global `prisma` is kept ONLY inside internal delivery paths
@@ -152,7 +153,8 @@ async function deliverWebhook(job: {
 }): Promise<DeliveryResult> {
     const { subscriptionId, url, secret, payload, attempt, maxAttempts } = job;
     const bodyStr = JSON.stringify(payload);
-    const signature = signPayload(bodyStr, secret);
+    // M6 — the job carries the secret encrypted-at-rest; decrypt only here to sign.
+    const signature = signPayload(bodyStr, decryptSecret(secret));
     const startTime = Date.now();
 
     // P2-01 hardening (12 May 2026): re-validate the URL right before delivery.

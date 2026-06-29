@@ -9,14 +9,55 @@
  */
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
+import rateLimit from 'express-rate-limit';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware/auth';
 import { requireRole } from '../middleware/requireRole';
 import { generateWorkOrderNumber } from '../services/workOrderService';
 import { prisma } from '../config/database';
+import { getRedisConnection } from '../queues';
+import { encryptSecret, decryptSecret } from '../utils/encryption';
 import logger from '../config/logger';
 
 const router = Router();
+
+// ─── H5: incoming-webhook abuse + replay protection ──────────────────────
+// Backward-compatible (no change required from existing integrators).
+
+// Rate-limit the public webhook endpoint by source IP.
+const webhookReceiveLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: false,
+    message: { success: false, error: 'Too many webhook requests. Please slow down.' }
+});
+
+// Replay guard: a given (integration, signature) pair is accepted at most once
+// within the freshness window. Uses Redis (cross-instance) when available, else a
+// bounded in-memory map. Returns true if this key was already seen (i.e. a replay).
+const REPLAY_TTL_MS = 10 * 60 * 1000;
+const memReplay = new Map<string, number>();
+async function isWebhookReplay(key: string): Promise<boolean> {
+    const redis = getRedisConnection();
+    if (redis) {
+        try {
+            const ok = await redis.set(key, '1', 'PX', REPLAY_TTL_MS, 'NX');
+            return ok === null; // null → key already existed → replay
+        } catch (err) {
+            logger.warn('Webhook replay check via Redis failed, falling back to memory', { error: (err as Error)?.message });
+        }
+    }
+    const now = Date.now();
+    if (memReplay.size > 5000) {
+        for (const [k, exp] of memReplay) if (exp < now) memReplay.delete(k);
+    }
+    const exp = memReplay.get(key);
+    if (exp && exp > now) return true;
+    memReplay.set(key, now + REPLAY_TTL_MS);
+    return false;
+}
 
 // ─── Authenticated + ADMIN routes ──────────────────────────────────
 
@@ -65,7 +106,7 @@ router.post(
             const integration = await db.externalIntegration.create({
                 data: {
                     systemName: systemName.trim(),
-                    secretHash: secret, // Stored as plaintext for HMAC verification
+                    secretHash: encryptSecret(secret), // M6 — encrypted at rest; decrypted on verify
                     facilityId,
                     companyId: req.user!.companyId},
                 select: {
@@ -236,7 +277,7 @@ router.delete(
  *
  * Supported actions: CREATE_WORK_ORDER
  */
-router.post('/webhook/receive', async (req: Request, res: Response) => {
+router.post('/webhook/receive', webhookReceiveLimiter, async (req: Request, res: Response) => {
     try {
         const signature = req.headers['x-neryth-signature'] as string;
         if (!signature) {
@@ -250,6 +291,14 @@ router.post('/webhook/receive', async (req: Request, res: Response) => {
             res.status(400).json({
                 success: false,
                 error: 'facilityId, externalSystemId, and action are required'});
+            return;
+        }
+
+        // M7 fix — prevent Prisma operator injection: these values flow straight into a
+        // Prisma where-clause, so reject non-string inputs (e.g. { "not": null }) that
+        // would widen the lookup beyond an exact match.
+        if (typeof facilityId !== 'string' || typeof externalSystemId !== 'string' || typeof action !== 'string') {
+            res.status(400).json({ success: false, error: 'facilityId, externalSystemId, and action must be strings' });
             return;
         }
 
@@ -272,7 +321,7 @@ router.post('/webhook/receive', async (req: Request, res: Response) => {
 
         // Verify HMAC-SHA256 signature
         const expectedSignature = crypto
-            .createHmac('sha256', integration.secretHash)
+            .createHmac('sha256', decryptSecret(integration.secretHash))
             .update(JSON.stringify(req.body))
             .digest('hex');
 
@@ -286,6 +335,24 @@ router.post('/webhook/receive', async (req: Request, res: Response) => {
                 integrationId: integration.id,
                 facilityId});
             res.status(401).json({ success: false, error: 'Invalid signature' });
+            return;
+        }
+
+        // H5 — optional freshness check: when the (signed) body carries a timestamp,
+        // reject deliveries older than 5 minutes. Backward-compatible: integrators that
+        // do not send a timestamp are unaffected.
+        if (req.body.timestamp !== undefined) {
+            const ts = new Date(req.body.timestamp).getTime();
+            if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > 5 * 60 * 1000) {
+                res.status(401).json({ success: false, error: 'Webhook timestamp expired or invalid' });
+                return;
+            }
+        }
+
+        // H5 — replay protection: a verified signature is accepted at most once within
+        // the freshness window, so a captured-and-replayed request is rejected.
+        if (await isWebhookReplay(`webhook:replay:${integration.id}:${signature}`)) {
+            res.status(409).json({ success: false, error: 'Duplicate webhook delivery (replay detected)' });
             return;
         }
 

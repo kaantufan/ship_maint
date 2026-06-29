@@ -106,10 +106,28 @@ router.get('/stats/summary', authenticate, async (req: Request, res: Response) =
         const prisma = getTenantPrisma(user.companyId);
         const { facilityId } = req.query;
 
+        // M4 fix — facility isolation on stats, mirroring the list endpoint scoping.
+        // Non-admin roles (TECHNICIAN/VIEWER/REQUESTER) are restricted to their
+        // assigned facilities; supplying an unassigned facilityId is rejected.
+        let effectiveFacilityId: string | string[] | undefined = facilityId as string | undefined;
+        if (user.role === UserRole.TECHNICIAN || user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
+            const assignments = await prisma.facilityAssignment.findMany({
+                where: { userId: user.id },
+                select: { facilityId: true }
+            });
+            const assignedFacilityIds = assignments.map(a => a.facilityId);
+            if (effectiveFacilityId && !assignedFacilityIds.includes(effectiveFacilityId as string)) {
+                return res.status(403).json({ success: false, error: 'You do not have access to this facility' });
+            }
+            if (!effectiveFacilityId) {
+                effectiveFacilityId = assignedFacilityIds;
+            }
+        }
+
         const stats = await getCertificateStats(
             prisma,
             user.companyId,
-            facilityId as string | undefined
+            effectiveFacilityId
         );
 
         res.json({ success: true, data: stats });

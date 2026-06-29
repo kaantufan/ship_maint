@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma, TenantPrismaClient } from '../config/tenantPrisma';
 import { authenticate, hasPermission } from '../middleware';
+import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { UserRole, WorkOrderStatus } from '@prisma/client';
 import logger from '../config/logger';
 import {
@@ -258,6 +259,20 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         if (!workOrder) {
             res.status(404).json({ error: { code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found' } });
             return;
+        }
+
+        // H1 fix — facility isolation on single work order fetch. The list endpoint
+        // scopes non-admins to their assigned facilities, but GET /:id had only a
+        // deletedAt filter, so any VIEWER/REQUESTER could read any work order by UUID.
+        // Enforce facility access for non-admins (a TECHNICIAN may also see a work
+        // order assigned personally to them, mirroring the list endpoint).
+        const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN;
+        if (!isAdmin) {
+            const personallyAssigned = !!workOrder.assignedToId && workOrder.assignedToId === user.id;
+            if (!personallyAssigned && !(await assertFacilityAccess(user, workOrder.facilityId))) {
+                res.status(403).json({ error: { code: 'WORK_ORDER_FORBIDDEN', message: 'No access to this work order' } });
+                return;
+            }
         }
 
         res.json({ success: true, data: workOrder });
@@ -619,7 +634,21 @@ router.get('/stats/summary', authenticate, async (req: Request, res: Response) =
         const facilityId = typeof rawFacilityId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawFacilityId)
             ? rawFacilityId
             : undefined;
-        const stats = await getWorkOrderStats(db, facilityId);
+        // M3 fix — facility isolation on stats. A non-admin must not get aggregate
+        // stats for a facility they are not assigned to; scope to their assignment(s).
+        let statsScope: string | string[] | undefined = facilityId;
+        const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN;
+        if (!isAdmin) {
+            if (facilityId) {
+                if (!(await assertFacilityAccess(user, facilityId))) {
+                    res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
+                    return;
+                }
+            } else {
+                statsScope = await getAssignedFacilityIds(user.id);
+            }
+        }
+        const stats = await getWorkOrderStats(db, statsScope);
         res.json({ success: true, data: stats });
     } catch (error) {
         res.status(500).json({ success: false, error: 'Failed to fetch work order stats' });

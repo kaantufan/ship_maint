@@ -403,11 +403,13 @@ export async function checkExpiryStatus(
 export async function getCertificateStats(
     prisma: TenantPrismaClient,
     companyId: string,
-    facilityId?: string
+    facilityId?: string | string[]
 ) {
+    // V7.5 M4: accepts an array so non-admins can be scoped to ALL their assigned
+    // facilities (an empty array intentionally matches nothing → all-zero stats).
     const whereClause: Prisma.CertificateWhereInput = {
         companyId,
-        ...(facilityId && { facilityId }),
+        ...(facilityId && { facilityId: Array.isArray(facilityId) ? { in: facilityId } : facilityId }),
     };
 
     const [

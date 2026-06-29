@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { authenticate } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
+import { assertFacilityAccess } from '../middleware/facilityAccess';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { generateReport, ReportType, ReportFilters } from '../services/reporting/reportEngine';
 import { exportToCSV, exportToJSON, exportToPDF } from '../services/reporting/reportExporter';
@@ -53,6 +54,13 @@ router.post('/generate', authenticate, requireRole('MANAGER'), async (req: Reque
       equipmentType: rawFilters?.equipmentType,
       technicianId: rawFilters?.technicianId};
 
+    // H3 fix — facility isolation: a non-admin (e.g. MANAGER) may only generate a
+    // report for a facility they are assigned to. No facilityId = company-wide,
+    // which the report engine already scopes to the caller's companyId.
+    if (filters.facilityId && !(await assertFacilityAccess(user, filters.facilityId))) {
+      return res.status(403).json({ success: false, error: 'No access to this facility' });
+    }
+
     const result = await generateReport(reportType, filters);
 
     // Save report metadata
@@ -98,6 +106,11 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
     if (filters.dateFrom) filters.dateFrom = new Date(filters.dateFrom as any);
     if (filters.dateTo) filters.dateTo = new Date(filters.dateTo as any);
 
+    // H3 fix — re-generating a saved report must also enforce facility access for non-admins.
+    if (filters.facilityId && !(await assertFacilityAccess(user, filters.facilityId))) {
+      return res.status(403).json({ success: false, error: 'No access to this facility' });
+    }
+
     const result = await generateReport(report.reportType as ReportType, filters);
 
     res.json({
@@ -137,6 +150,11 @@ router.get('/:id/export/:format', authenticate, async (req: Request, res: Respon
     filters.companyId = user.companyId;
     if (filters.dateFrom) filters.dateFrom = new Date(filters.dateFrom as any);
     if (filters.dateTo) filters.dateTo = new Date(filters.dateTo as any);
+
+    // H3 fix — re-generating a saved report must also enforce facility access for non-admins.
+    if (filters.facilityId && !(await assertFacilityAccess(user, filters.facilityId))) {
+      return res.status(403).json({ success: false, error: 'No access to this facility' });
+    }
 
     const result = await generateReport(report.reportType as ReportType, filters);
     const filenameBase = `${report.reportType}_${new Date().toISOString().slice(0, 10)}`;

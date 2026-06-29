@@ -11,6 +11,7 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import { encryptSecret } from '../utils/encryption';
 import { authenticate } from '../middleware/auth';
 import { requireRole } from '../middleware/requireRole';
 import { planService } from '../services/planService';
@@ -165,7 +166,7 @@ router.post('/', ...validateWebhookCreate, async (req: Request, res: Response) =
             data: {
                 url,
                 events: validEvents,
-                secret,
+                secret: encryptSecret(secret), // M6 — encrypted at rest; decrypted only when signing
                 companyId: req.user!.companyId},
             select: {
                 id: true,

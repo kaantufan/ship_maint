@@ -481,10 +481,14 @@ export async function assignWorkOrder(
 /**
  * Get work order stats for dashboard.
  */
-export async function getWorkOrderStats(db: TenantPrismaClient, facilityId?: string) {
+export async function getWorkOrderStats(db: TenantPrismaClient, facilityId?: string | string[]) {
     // v7.3 B3: optional facility scope — keeps the stat cards consistent with
     // the facility-filtered work order list on the frontend.
-    const facilityScope = facilityId ? { facilityId } : {};
+    // V7.5 M3: accepts an array so non-admins can be scoped to ALL their assigned
+    // facilities (an empty array intentionally matches nothing → all-zero stats).
+    const facilityScope = facilityId
+        ? { facilityId: Array.isArray(facilityId) ? { in: facilityId } : facilityId }
+        : {};
     const [draft, open, inProgress, completed, overdue] = await Promise.all([
         db.workOrder.count({ where: { status: 'DRAFT', deletedAt: null, ...facilityScope } }),
         db.workOrder.count({ where: { status: 'OPEN', deletedAt: null, ...facilityScope } }),

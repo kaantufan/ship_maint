@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { authenticate } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
+import { assertFacilityAccess } from '../middleware/facilityAccess';
 import { chat, streamChat as streamChatSvc, checkChatHealth } from '../services/ai/chatService';
 import { processDocument } from '../services/ai/documentProcessor';
 import { prisma } from '../config/database';
@@ -62,6 +63,17 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
         error: { code: 'INVALID_INPUT', message: 'chatbotType must be one of: HELP, MANUAL, MAINTENANCE' }});
     }
 
+    // SB1 fix — facility isolation: a user must not receive RAG context for a
+    // facility they cannot access. Reject any client-supplied facilityId the
+    // authenticated user is not assigned to (admins may use any facility in their company).
+    if (facilityId) {
+      const allowed = await assertFacilityAccess(req.user!, facilityId);
+      if (!allowed) {
+        return res.status(403).json({
+          error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' }});
+      }
+    }
+
     // Use provider-aware chatService.chat (positional args)
     const result = await chat(
       message,
@@ -99,6 +111,14 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
   }
   if (!chatbotType || !VALID_CHATBOT_TYPES.includes(chatbotType)) {
     return res.status(400).json({ error: { code: 'INVALID_INPUT', message: 'chatbotType invalid' } });
+  }
+
+  // SB1 fix — facility isolation (must run before SSE headers are flushed)
+  if (facilityId) {
+    const allowed = await assertFacilityAccess(req.user!, facilityId);
+    if (!allowed) {
+      return res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
+    }
   }
 
   // SSE headers
