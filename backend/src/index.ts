@@ -324,6 +324,13 @@ app.use('/api/auth/reset-password', sensitiveAuthLimiter);
 app.use('/api/v1/auth/reset-password', sensitiveAuthLimiter);
 app.use('/api/auth/refresh', refreshLimiter);
 app.use('/api/v1/auth/refresh', refreshLimiter);
+// run-3 #4/#12 — brute-force protection for admin TOTP 2FA and email-verify / set-password
+app.use('/api/auth/admin/2fa', authLimiter);
+app.use('/api/v1/auth/admin/2fa', authLimiter);
+app.use('/api/auth/verify-email', sensitiveAuthLimiter);
+app.use('/api/v1/auth/verify-email', sensitiveAuthLimiter);
+app.use('/api/auth/set-password', sensitiveAuthLimiter);
+app.use('/api/v1/auth/set-password', sensitiveAuthLimiter);
 
 // CSRF token endpoint — frontend pings this to get/refresh the cookie.
 // csrfTokenSetter middleware (above) already sets the cookie on every request,

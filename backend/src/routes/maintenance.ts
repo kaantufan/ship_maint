@@ -3,6 +3,7 @@ import { body, validationResult } from 'express-validator';
 import multer from 'multer';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, validateMaintenanceCreate, validateMaintenanceReview, validateMaintenanceUpdate } from '../middleware';
+import { requireRole } from '../middleware/requireRole';
 import { assertFacilityAccess } from '../middleware/facilityAccess';
 import { UserRole, MaintenanceStatus } from '@prisma/client';
 import logger from '../config/logger';
@@ -119,6 +120,17 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                 ...whereClause.part,
                 assignments: { some: { userId: user.id } }
             };
+        } else if (user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
+            // run-3 #6 — scope VIEWER/REQUESTER to maintenance records in their assigned
+            // facilities (resolved via part → system → facility), mirroring the work
+            // order list. They have facility (not part-level) assignments.
+            whereClause.part = {
+                ...whereClause.part,
+                system: {
+                    ...((whereClause.part && whereClause.part.system) || {}),
+                    facility: { assignments: { some: { userId: user.id } } }
+                }
+            };
         }
 
         const skip = (Number(page) - 1) * Number(limit);
@@ -212,6 +224,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 // Create maintenance record
 router.post('/',
     authenticate,
+    requireRole('TECHNICIAN'),
     validateMaintenanceCreate,
     async (req: Request, res: Response) => {
         try {
@@ -250,7 +263,7 @@ router.post('/',
 );
 
 // Update maintenance record (within 24h edit window, own records only)
-router.put('/:id', authenticate, validateMaintenanceUpdate, async (req: Request, res: Response) => {
+router.put('/:id', authenticate, requireRole('TECHNICIAN'), validateMaintenanceUpdate, async (req: Request, res: Response) => {
     try {
         const errors = validationResult(req);
         if (!errors.isEmpty()) {
@@ -287,6 +300,7 @@ router.put('/:id', authenticate, validateMaintenanceUpdate, async (req: Request,
 // Review maintenance record (approve/reject)
 router.patch('/:id/review',
     authenticate,
+    requireRole('TECHNICIAN'),
     validateMaintenanceReview,
     async (req: Request, res: Response) => {
         try {
@@ -328,7 +342,7 @@ router.patch('/:id/review',
 );
 
 // Delete maintenance record
-router.delete('/:id', authenticate, async (req: Request, res: Response) => {
+router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);

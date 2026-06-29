@@ -181,6 +181,14 @@ router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimit
         error: { code: 'NOT_FOUND', message: 'Document not found' }});
     }
 
+    // run-3 #10 — facility isolation: a non-admin (e.g. MANAGER) may only (re-)embed a
+    // document belonging to a facility they can access.
+    const docFacilityId = (document as any).facilityId ?? null;
+    if (docFacilityId && !(await assertFacilityAccess(req.user!, docFacilityId))) {
+      return res.status(403).json({
+        error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' }});
+    }
+
     // Queue the document for async embedding via BullMQ
     const job = await scheduleDocumentProcessing({
       documentId,
