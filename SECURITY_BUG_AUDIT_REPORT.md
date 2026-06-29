@@ -204,6 +204,26 @@ A second full run (synthesis succeeded this time) confirmed the run-1 fixes held
 
 ---
 
+## 5c. Run-3 audit (re-run against the run-2-fixed tree) — 17 confirmed, 7 fixed
+
+Third pass (synthesis succeeded) confirmed run-1/run-2 fixes held and surfaced the **maintenance.ts parallel** of the run-2 work-order RBAC holes, plus auth-hardening items. Commit `3cc5154`. `tsc` clean; 1982 tests green.
+
+**Fixed (critical/high):**
+- **`maintenance.ts` RBAC** — POST (create), PUT (update), DELETE, PATCH `/:id/review` had **no role guard** (VIEWER/REQUESTER could create/edit/delete/review maintenance records) → `requireRole('TECHNICIAN')`. **Maintenance LIST** now scopes VIEWER/REQUESTER to assigned facilities.
+- **`POST /ai/embed-document`** now verifies the document's facility (a MANAGER could re-embed another facility's document).
+- **Auth brute-force** — rate limiters added for admin TOTP 2FA, verify-email, set-password (`index.ts`).
+
+**Deferred (need frontend coordination or larger change):**
+- Admin login lacks **Turnstile** bot check (#14) — needs a frontend token; user-login already has it.
+- Access/refresh **tokens returned in JSON body** (#3/#11) — SPA uses the Bearer path; moving to httpOnly-cookie-only is a frontend-coupled change.
+- **Token revocation list is process-local** (#13) — move to Redis (TTL = token expiry) for multi-instance logout.
+- **bcrypt cost 10→12** for admin (#16); **langsmith** high needs a breaking `@langchain` major.
+- AI defense-in-depth (#7 global rate-limiter singleton — route limiters are the primary control; #8 prompt-injection regex; #9 RAG document hash/integrity) and #15 (= #27) and #17 (`resolveCreateRole` SUPER_ADMIN handling).
+
+> Across 3 runs the audit confirmed ~64 findings and **fixed ~42** (the rest deferred above or documented as low/defense-in-depth). Each run was rate-limited, verifying only ~17–30 of ~100 raw findings — the deferred-by-rate-limit tail is shrinking but not empty.
+
+---
+
 ## 6. Reusable workflow
 
 This audit is now a permanent, re-runnable skill: **`/security-bug-codebase-check`** (saved at `.claude/workflows/security-bug-codebase-check.js`). Modes: `full` (default), `security`, `bugs`. Run it before any release or after a big merge.
