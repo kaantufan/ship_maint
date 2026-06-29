@@ -66,6 +66,19 @@ router.get('/:id/features', authenticate, async (req: Request, res: Response) =>
             return;
         }
 
+        // run-2 #17/#20 — facility isolation: non-admins may only read features for a
+        // facility they are assigned to (mirrors the list-endpoint scoping).
+        if (!isAdminRole(user.role)) {
+            const hasAccess = await db.facilityAssignment.findFirst({
+                where: { facilityId: req.params.id, userId: user.id },
+                select: { id: true }
+            });
+            if (!hasAccess) {
+                res.status(403).json({ success: false, error: 'No access to this facility' });
+                return;
+            }
+        }
+
         const features = getSectorFeatures(facility.sector);
         const preset = sectorPresets[facility.sector];
 

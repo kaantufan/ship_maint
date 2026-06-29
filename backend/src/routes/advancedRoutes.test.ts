@@ -1939,7 +1939,7 @@ describe('Scan Routes', () => {
 
         it('redirects facility scan to correct frontend URL', async () => {
             const req = createMockReq({
-                params: { entityType: 'facility', entityId: 'f-123' },
+                params: { entityType: 'facility', entityId: '11111111-1111-1111-1111-111111111111' },
                 query: {}});
             const res = createMockRes();
             // The redirect in scan.ts uses (statusCode, url) pattern
@@ -1957,7 +1957,7 @@ describe('Scan Routes', () => {
 
             expect((res as any).redirect).toHaveBeenCalledWith(
                 302,
-                expect.stringContaining('/facilities/f-123')
+                expect.stringContaining('/facilities/11111111-1111-1111-1111-111111111111')
             );
             expect((res as any).redirect).toHaveBeenCalledWith(
                 302,
@@ -1967,7 +1967,7 @@ describe('Scan Routes', () => {
 
         it('redirects system scan to facilities URL', async () => {
             const req = createMockReq({
-                params: { entityType: 'system', entityId: 'sys-456' },
+                params: { entityType: 'system', entityId: '22222222-2222-2222-2222-222222222222' },
                 query: {}});
             const res = createMockRes();
             (res as any).redirect = vi.fn();
@@ -1976,13 +1976,13 @@ describe('Scan Routes', () => {
 
             expect((res as any).redirect).toHaveBeenCalledWith(
                 302,
-                expect.stringContaining('/facilities/sys-456')
+                expect.stringContaining('/facilities/22222222-2222-2222-2222-222222222222')
             );
         });
 
         it('redirects part scan to facilities URL', async () => {
             const req = createMockReq({
-                params: { entityType: 'part', entityId: 'part-789' },
+                params: { entityType: 'part', entityId: '33333333-3333-3333-3333-333333333333' },
                 query: {}});
             const res = createMockRes();
             (res as any).redirect = vi.fn();
@@ -1991,7 +1991,7 @@ describe('Scan Routes', () => {
 
             expect((res as any).redirect).toHaveBeenCalledWith(
                 302,
-                expect.stringContaining('/facilities/part-789')
+                expect.stringContaining('/facilities/33333333-3333-3333-3333-333333333333')
             );
         });
 

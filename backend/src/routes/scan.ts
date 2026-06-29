@@ -14,6 +14,12 @@ const router = Router();
 router.get('/:entityType/:entityId', (req: Request, res: Response) => {
     const { entityType, entityId } = req.params;
 
+    // run-2 #22 — entityId is reflected into the redirect URL; require a UUID so it
+    // cannot inject extra path segments or query parameters into the redirect.
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(entityId)) {
+        return res.status(400).send('Invalid QR code');
+    }
+
     const routeMap: Record<string, string> = {
         facility: `/facilities/${entityId}`,
         system: `/facilities/${entityId}`, // systems are viewed via facility detail

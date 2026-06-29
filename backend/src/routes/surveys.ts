@@ -3,6 +3,7 @@ import { validationResult, body, param, query } from 'express-validator';
 import {authenticate, requireRole} from '../middleware';
 import { SurveyStatus, SurveyType, ClassSociety } from '@prisma/client';
 import { isAdminRole } from '../config/rbac';
+import { assertFacilityAccess } from '../middleware/facilityAccess';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {
     listSurveys,
@@ -137,6 +138,13 @@ router.get('/stats',
             const user = req.user!;
             const { facilityId } = req.query;
 
+            // run-2 #18 — facility isolation: a non-admin may only request stats for a
+            // facility they are assigned to.
+            if (facilityId && !(await assertFacilityAccess(user, facilityId as string))) {
+                res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
+                return;
+            }
+
             const stats = await getSurveyStats(user.companyId, facilityId as string | undefined);
 
             res.json({ success: true, data: stats });
@@ -162,6 +170,12 @@ router.get('/upcoming',
         try {
             const user = req.user!;
             const { facilityId, days } = req.query;
+
+            // run-2 #18 — facility isolation on upcoming surveys
+            if (facilityId && !(await assertFacilityAccess(user, facilityId as string))) {
+                res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
+                return;
+            }
 
             const surveys = await getUpcomingSurveys(
                 user.companyId,

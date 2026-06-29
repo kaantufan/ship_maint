@@ -111,18 +111,23 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         const skip = (Number(page) - 1) * Number(limit);
 
+        // RBAC rule #1 (run-2 #19) — REQUESTER must not see technician assignments.
+        const listInclude: any = {
+            facility: { select: { id: true, name: true } },
+            system: { select: { id: true, name: true } },
+            part: { select: { id: true, name: true, partNumber: true } },
+            createdBy: { select: { id: true, name: true } },
+            checklist: { orderBy: { sortOrder: 'asc' } },
+            _count: { select: { documents: true, stockMovements: true } }
+        };
+        if (user.role !== UserRole.REQUESTER) {
+            listInclude.assignedTo = { select: { id: true, name: true, rank: { select: { name: true } } } };
+        }
+
         const [workOrders, total] = await Promise.all([
             db.workOrder.findMany({
                 where: whereClause,
-                include: {
-                    facility: { select: { id: true, name: true } },
-                    system: { select: { id: true, name: true } },
-                    part: { select: { id: true, name: true, partNumber: true } },
-                    assignedTo: { select: { id: true, name: true, rank: { select: { name: true } } } },
-                    createdBy: { select: { id: true, name: true } },
-                    checklist: { orderBy: { sortOrder: 'asc' } },
-                    _count: { select: { documents: true, stockMovements: true } }
-                },
+                include: listInclude,
                 orderBy: [
                     { priority: 'desc' },
                     { dueDate: 'asc' },
