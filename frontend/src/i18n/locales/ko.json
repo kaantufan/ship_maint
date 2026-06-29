@@ -1591,6 +1591,9 @@
     "today": "오늘",
     "overdue": "지연",
     "upcoming": "예정",
+    "title": "캘린더",
+    "week": "주",
+    "month": "월",
     "noPlanned": "이 날짜에 예정된 유지보수가 없습니다"
   },
   "lastActions": {

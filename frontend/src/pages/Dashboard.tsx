@@ -36,7 +36,7 @@ import {
 } from '../components/ui';
 
 // Legacy Components
-import WeekAgenda from '../components/WeekAgenda';
+import DashboardCalendar from '../components/DashboardCalendar';
 import LastActions from '../components/LastActions';
 import StatusBadge, { DaysBadge } from '../components/StatusBadge';
 import QuickActionsBar from "../components/QuickActionsBar";
@@ -126,7 +126,7 @@ export default function Dashboard() {
     });
     const { data: upcomingData } = useQuery({
         queryKey: queryKeys.dashboard.upcoming(facilityId),
-        queryFn: () => dashboardAPI.getUpcoming(30, facilityId),
+        queryFn: () => dashboardAPI.getUpcoming(365, facilityId),
     });
     const { data: overdueData } = useQuery({
         queryKey: queryKeys.dashboard.overdue(facilityId),
@@ -252,7 +252,7 @@ export default function Dashboard() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <StatCard
                     title={t('dashboard.upcomingIn30d')}
-                    value={upcoming.length}
+                    value={upcoming.filter((i: any) => (i.daysRemaining ?? 0) <= 30).length}
                     icon={<Calendar size={18} />}
                     iconColor="default"
                 />
@@ -285,7 +285,7 @@ export default function Dashboard() {
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 auto-rows-fr">
                 <SpotlightCard className="lg:col-span-2 flex flex-col">
                     <CardHeader
-                        title={t('dashboard.thisWeek')}
+                        title={t('calendar.title', 'Calendar')}
                         icon={<Calendar size={18} className="text-[rgb(var(--n-accent))]" />}
                         action={
                             <Link to="/maintenance">
@@ -301,7 +301,7 @@ export default function Dashboard() {
                         }
                     />
                     <CardContent className="flex-1 min-h-[280px]">
-                        <WeekAgenda upcoming={calendarUpcoming} overdue={calendarOverdue} />
+                        <DashboardCalendar upcoming={calendarUpcoming} overdue={calendarOverdue} />
                     </CardContent>
                 </SpotlightCard>
 

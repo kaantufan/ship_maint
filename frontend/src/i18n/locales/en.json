@@ -1652,6 +1652,9 @@
     "today": "Today",
     "overdue": "Overdue",
     "upcoming": "Upcoming",
+    "title": "Calendar",
+    "week": "Week",
+    "month": "Month",
     "noPlanned": "No planned maintenance on this date"
   },
   "lastActions": {

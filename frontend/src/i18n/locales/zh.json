@@ -1671,6 +1671,9 @@
     "today": "今天",
     "overdue": "逾期",
     "upcoming": "即将",
+    "title": "日历",
+    "week": "周",
+    "month": "月",
     "noPlanned": "此日期没有计划的维护"
   },
   "lastActions": {

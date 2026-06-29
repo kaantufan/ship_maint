@@ -1671,6 +1671,9 @@
     "today": "Hoy",
     "overdue": "Vencido",
     "upcoming": "Próximo",
+    "title": "Calendario",
+    "week": "Semana",
+    "month": "Mes",
     "noPlanned": "No hay mantenimiento programado en esta fecha"
   },
   "lastActions": {

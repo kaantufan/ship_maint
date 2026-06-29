@@ -6,8 +6,8 @@ import {
     isToday, addMonths, subMonths, setMonth, setYear,
     getMonth, getYear,
 } from 'date-fns';
-import { enUS } from 'date-fns/locale';
 import { CaretLeft as ChevronLeft, CaretRight as ChevronRight } from '@phosphor-icons/react';
+import { getDateLocale } from '../lib/dateLocale';
 
 interface MaintenanceEvent {
     id: string;
@@ -229,7 +229,7 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                 {selectedDate && (
                     <div className="mt-4 border-t border-n-border pt-4">
                         <h3 className="text-sm font-medium text-n-text-sub mb-2">
-                            {format(selectedDate, 'd MMMM yyyy, EEEE', { locale: enUS })}
+                            {format(selectedDate, 'd MMMM yyyy, EEEE', { locale: getDateLocale() })}
                         </h3>
                         {selectedEvents.length === 0 ? (
                             <p className="text-sm text-n-muted">{t("calendar.noPlanned")}</p>

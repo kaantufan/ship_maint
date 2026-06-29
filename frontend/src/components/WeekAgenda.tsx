@@ -1,15 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { format, startOfWeek, addDays, isSameDay, isWithinInterval, endOfDay, startOfDay } from 'date-fns';
-import { CalendarBlank, Warning, ArrowLeft } from '@phosphor-icons/react';
+import { format, startOfWeek, addDays, addWeeks, isSameDay, isWithinInterval, endOfDay, startOfDay } from 'date-fns';
+import { CalendarBlank, Warning, CaretLeft, CaretRight } from '@phosphor-icons/react';
 import { getDateLocale } from '../lib/dateLocale';
 import { DaysBadge } from './StatusBadge';
 
 /**
- * WeekAgenda (v7.4 A18 · v7.5 interactive) — compact weekly agenda for the dashboard.
- * The day strip is clickable: pick a day to see that day's items; otherwise the
- * whole week is listed (overdue first). Month view still lives behind "Full Calendar".
+ * WeekAgenda (v7.5 navigable) — weekly agenda for the dashboard calendar.
+ * Navigate weeks (‹ ›, Today), click a day to see that day's items.
  */
 interface AgendaItem {
     id: string;
@@ -34,31 +33,29 @@ export default function WeekAgenda({ upcoming, overdue }: WeekAgendaProps) {
     const navigate = useNavigate();
     const locale = getDateLocale();
     const today = new Date();
-    const weekStart = startOfWeek(today, { weekStartsOn: 1 });
+    const [refDate, setRefDate] = useState(today);
     const [selectedDay, setSelectedDay] = useState<Date | null>(null);
 
-    const days = useMemo(
-        () => [...Array(7)].map((_, i) => addDays(weekStart, i)),
-        // weekStart is derived from "now"; stable within a render session
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        []
-    );
+    const weekStart = useMemo(() => startOfWeek(refDate, { weekStartsOn: 1 }), [refDate]);
+    const days = useMemo(() => [...Array(7)].map((_, i) => addDays(weekStart, i)), [weekStart]);
+    const weekInterval = useMemo(() => ({ start: startOfDay(days[0]), end: endOfDay(days[6]) }), [days]);
 
-    const weekInterval = { start: startOfDay(days[0]), end: endOfDay(days[6]) };
+    const goWeek = (delta: number) => { setRefDate(d => addWeeks(d, delta)); setSelectedDay(null); };
+    const goToday = () => { setRefDate(new Date()); setSelectedDay(null); };
+
+    const inInterval = (item: AgendaItem) => {
+        const d = new Date(item.date);
+        return !isNaN(d.getTime()) && isWithinInterval(d, weekInterval);
+    };
 
     const weekItems = useMemo<RenderItem[]>(() => {
-        const inWeek = (item: AgendaItem) => {
-            const d = new Date(item.date);
-            return !isNaN(d.getTime()) && isWithinInterval(d, weekInterval);
-        };
-        // Overdue items are always relevant this week, regardless of due date.
         const merged: RenderItem[] = [
-            ...overdue.map(item => ({ ...item, type: 'overdue' as const, _sort: 0, _date: new Date(item.date) })),
-            ...upcoming.filter(inWeek).map(item => ({ ...item, type: 'upcoming' as const, _sort: 1, _date: new Date(item.date) })),
+            ...overdue.filter(inInterval).map(item => ({ ...item, type: 'overdue' as const, _sort: 0, _date: new Date(item.date) })),
+            ...upcoming.filter(inInterval).map(item => ({ ...item, type: 'upcoming' as const, _sort: 1, _date: new Date(item.date) })),
         ];
-        return merged.sort((a, b) => a._sort - b._sort || a._date.getTime() - b._date.getTime()).slice(0, 6);
+        return merged.sort((a, b) => a._sort - b._sort || a._date.getTime() - b._date.getTime()).slice(0, 8);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [upcoming, overdue]);
+    }, [upcoming, overdue, weekInterval]);
 
     const countForDay = (day: Date) => {
         const up = upcoming.filter(i => isSameDay(new Date(i.date), day)).length;
@@ -66,7 +63,6 @@ export default function WeekAgenda({ upcoming, overdue }: WeekAgendaProps) {
         return { up, over };
     };
 
-    // Items shown below the strip: the selected day's items, or the whole week.
     const dayItems = useMemo<RenderItem[]>(() => {
         if (!selectedDay) return [];
         const onDay = (item: AgendaItem) => isSameDay(new Date(item.date), selectedDay);
@@ -80,6 +76,38 @@ export default function WeekAgenda({ upcoming, overdue }: WeekAgendaProps) {
 
     return (
         <div className="flex flex-col h-full">
+            {/* ── Week navigation ── */}
+            <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-1">
+                    <button
+                        type="button"
+                        onClick={() => goWeek(-1)}
+                        aria-label={t('calendar.prevWeek', 'Previous week')}
+                        className="p-1 rounded-md text-[rgb(var(--n-muted))] hover:text-[rgb(var(--n-text-0))] hover:bg-[rgb(var(--n-panel-alt))]/60 transition-colors"
+                    >
+                        <CaretLeft size={15} />
+                    </button>
+                    <span className="text-xs font-semibold text-[rgb(var(--n-text-1))] tabular-nums min-w-[120px] text-center">
+                        {format(days[0], 'd MMM', { locale })} – {format(days[6], 'd MMM', { locale })}
+                    </span>
+                    <button
+                        type="button"
+                        onClick={() => goWeek(1)}
+                        aria-label={t('calendar.nextWeek', 'Next week')}
+                        className="p-1 rounded-md text-[rgb(var(--n-muted))] hover:text-[rgb(var(--n-text-0))] hover:bg-[rgb(var(--n-panel-alt))]/60 transition-colors"
+                    >
+                        <CaretRight size={15} />
+                    </button>
+                </div>
+                <button
+                    type="button"
+                    onClick={goToday}
+                    className="text-[11px] font-medium px-2.5 py-1 rounded-md border border-[rgb(var(--n-border))] text-[rgb(var(--n-text-1))] hover:border-[rgb(var(--n-accent))]/50 hover:text-[rgb(var(--n-accent))] transition-colors"
+                >
+                    {t('calendar.today', 'Today')}
+                </button>
+            </div>
+
             {/* ── Day strip (clickable) ── */}
             <div className="grid grid-cols-7 gap-1.5 mb-4">
                 {days.map(day => {
@@ -129,7 +157,7 @@ export default function WeekAgenda({ upcoming, overdue }: WeekAgendaProps) {
                         onClick={() => setSelectedDay(null)}
                         className="inline-flex items-center gap-1 text-xs font-medium text-[rgb(var(--n-accent))] hover:text-[rgb(var(--n-accent-strong))] transition-colors"
                     >
-                        <ArrowLeft size={12} /> {t('dashboard.thisWeek')}
+                        <CaretLeft size={12} /> {t('calendar.week', 'Week')}
                     </button>
                 </div>
             )}

@@ -1652,6 +1652,9 @@
     "today": "Bugün",
     "overdue": "Geciken",
     "upcoming": "Yaklaşan",
+    "title": "Takvim",
+    "week": "Hafta",
+    "month": "Ay",
     "noPlanned": "Bu tarihte planlanmış bakım yok"
   },
   "lastActions": {
