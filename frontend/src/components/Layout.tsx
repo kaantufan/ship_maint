@@ -447,7 +447,7 @@ export default function Layout() {
                                     </div>
                                     <div className="text-left hidden md:block min-w-0">
                                         <p className="text-sm font-medium text-n-text leading-none truncate">{user?.name}</p>
-                                        <p className="text-[11px] text-n-muted leading-none mt-0.5 truncate">{user?.companyName}</p>
+                                        <p className="text-[11px] text-n-muted leading-none mt-0.5 truncate">{user?.companyName && user.companyName !== user.name ? user.companyName : getRoleDisplay()}</p>
                                     </div>
                                     <ChevronDown size={14} className={`text-n-muted transition-transform duration-200 ${profileOpen ? 'rotate-180' : ''}`} />
                                 </button>
