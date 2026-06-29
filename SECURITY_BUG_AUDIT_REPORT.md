@@ -184,6 +184,26 @@ Apply at the top of every handler that reads/mutates by id or accepts `facilityI
 
 ---
 
+## 5b. Run-2 audit (re-run against the run-1-fixed tree) — 30 confirmed, 28 fixed
+
+A second full run (synthesis succeeded this time) confirmed the run-1 fixes held AND surfaced a **new, distinct** set of issues the rate-limited first run never verified. Commits `ad25523` + `efbc245`. All fixed items: `tsc` clean, 1982 backend tests green.
+
+**Ship-blockers (new):**
+- Work order **LIST** scoped only TECHNICIAN — VIEWER/REQUESTER saw every facility's work orders. (run-1 fixed only `GET /:id`.) → scoped VIEWER/REQUESTER.
+- Maintenance record `GET /:id` had no facility check → added (record→part→system→facility).
+
+**High (new) — all fixed:** System & Part `GET /:id` facility checks; Document upload + DELETE facility checks; **WO status/complete/checklist mutation routes had NO role guard** (VIEWER/REQUESTER could mutate) → `requireRole('TECHNICIAN')`; External-API GET routes missing `requireApiPermission` → added; PUT `/webhooks/:id` missing SSRF revalidation → added `validatePublicUrl`; `timingSafeEqual` 500-DoS on non-64-hex signature → format pre-check; QR ZIP stream missing archiver error listener (process crash) → added; PUT `/api-keys/:id` rateLimit cap + empty-permission lockout → fixed.
+
+**Medium (new) — fixed:** facility features, survey stats/upcoming facility checks; GET facility integrations now ADMIN-only; WO list hides `assignedTo` from REQUESTER (RBAC #1); QR `/scan` requires UUID entityId.
+
+**Deferred (low, documented):**
+- **#27** `PATCH /work-orders/:id/waiting-reason` only allows assignee/ADMIN — secure as-is; a MANAGER convenience gap, not a hole.
+- **#28** 5× `$queryRawUnsafe` in `ai/vectorSearch.ts` / `ragPipeline.ts` — inputs are computed embedding vectors (not user free-text), so injection risk is low; migrating to the `$queryRaw` tagged-template API is a hardening follow-up.
+
+**Caveat:** run-2 also hit Anthropic rate-limits on many verify agents — 30 of 99 raw findings were adversarially verified. A further re-run when the service is idle may surface more.
+
+---
+
 ## 6. Reusable workflow
 
 This audit is now a permanent, re-runnable skill: **`/security-bug-codebase-check`** (saved at `.claude/workflows/security-bug-codebase-check.js`). Modes: `full` (default), `security`, `bugs`. Run it before any release or after a big merge.
