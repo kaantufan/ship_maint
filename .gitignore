@@ -44,3 +44,7 @@ logs/
 # Claude Code — agent decision queue (per-machine)
 memory/decision_pending_*.md
 reports/conductor/
+
+# Test artifacts
+test-results/
+tests/e2e/playwright-report/
