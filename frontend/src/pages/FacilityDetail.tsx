@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { facilitiesAPI, systemsAPI, partsAPI, runningHoursAPI, bomAPI, inventoryAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin } from '../store/authStore';
@@ -18,6 +19,7 @@ import {
     Clock,
     Gauge,
     Package,
+    Printer,
     X
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
@@ -25,6 +27,7 @@ import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import HintButton from '../components/HintButton';
 import QRCodeButton from '../components/QRCodeButton';
+import QRPrintSheet from '../components/QRPrintSheet';
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
 
@@ -34,6 +37,7 @@ export default function FacilityDetail() {
     const queryClient = useQueryClient();
     const user = useAuthStore((state) => state.user);
     const t = useTerminology();
+    const { t: i18t } = useTranslation();
     const canManage = isAdmin(user);
 
     // Expansion states
@@ -43,6 +47,7 @@ export default function FacilityDetail() {
     const [systemModal, setSystemModal] = useState<{ isOpen: boolean; editing?: any }>({ isOpen: false });
     const [partModal, setPartModal] = useState<{ isOpen: boolean; editing?: any; systemId?: string }>({ isOpen: false });
     const [deleteDialog, setDeleteDialog] = useState<{ isOpen: boolean; type: string; id: string } | null>(null);
+    const [qrSheetOpen, setQrSheetOpen] = useState(false);
 
     // Form hooks
     const systemForm = useForm<{ name: string; description?: string }>();
@@ -311,6 +316,12 @@ export default function FacilityDetail() {
                         </p>
                     </div>
                     <QRCodeButton entityType="facility" entityId={f.id} entityName={f.name} />
+                    {canManage && (
+                        <button onClick={() => setQrSheetOpen(true)} className="btn-secondary btn-sm">
+                            <Printer className="w-4 h-4 mr-1" />
+                            {i18t('qrPrint.printLabels')}
+                        </button>
+                    )}
                 </div>
             </div>
 
@@ -741,6 +752,11 @@ export default function FacilityDetail() {
                 confirmText="Delete"
                 isDestructive
             />
+
+            {/* QR Label Printing */}
+            <Modal isOpen={qrSheetOpen} onClose={() => setQrSheetOpen(false)} title={i18t('qrPrint.title')} size="lg">
+                <QRPrintSheet facilityId={f.id} onClose={() => setQrSheetOpen(false)} />
+            </Modal>
         </div>
     );
 }

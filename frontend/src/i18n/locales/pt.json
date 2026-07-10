@@ -1723,5 +1723,31 @@
     "pcs": "un.",
     "roll": "rolo",
     "set": "conjunto"
+  },
+  "scan": {
+    "label": "Ler QR / Código de barras",
+    "unsupported": "Seu navegador não suporta leitura de QR/código de barras. Use o Chrome ou o Edge.",
+    "error": "Acesso à câmera negado: {{msg}}",
+    "invalid": "Código QR inválido",
+    "notFound": "Não foi possível encontrar o item lido",
+    "resolving": "Resolvendo código lido..."
+  },
+  "qrPrint": {
+    "title": "Impressão de etiquetas QR",
+    "printLabels": "Imprimir etiquetas",
+    "typeFacility": "Instalação/Navio",
+    "typeSystem": "Sistema",
+    "typePart": "Peça",
+    "selectFacility": "Selecionar instalação/navio",
+    "selectAll": "Selecionar tudo ({{count}})",
+    "allWillBePrint": "Todas serão impressas",
+    "selectedCount": "{{count}} selecionadas",
+    "preparing": "Preparando...",
+    "printCount": "Imprimir ({{count}} etiquetas)",
+    "downloadZip": "Baixar ZIP",
+    "noLabelData": "Nenhum dado de etiqueta encontrado para esta instalação.",
+    "popupBlocked": "Não foi possível abrir a janela de impressão. Verifique seu bloqueador de pop-ups.",
+    "downloadSuccess": "{{count}} códigos QR baixados",
+    "downloadFailed": "Falha no download"
   }
 }

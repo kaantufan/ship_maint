@@ -1723,5 +1723,31 @@
     "WAITING_EXTERNAL_SERVICE": "Externer Dienst",
     "WAITING_CAPACITY": "Wartet auf Kapazität",
     "WAITING_OTHER": "Wartend"
+  },
+  "scan": {
+    "label": "QR-/Barcode-Scan",
+    "unsupported": "Ihr Browser unterstützt kein QR-/Barcode-Scannen. Bitte verwenden Sie Chrome oder Edge.",
+    "error": "Kamerazugriff verweigert: {{msg}}",
+    "invalid": "Ungültiger QR-Code",
+    "notFound": "Der gescannte Artikel wurde nicht gefunden",
+    "resolving": "Gescannter Code wird aufgelöst..."
+  },
+  "qrPrint": {
+    "title": "QR-Etikettendruck",
+    "printLabels": "Etiketten drucken",
+    "typeFacility": "Anlage/Schiff",
+    "typeSystem": "System",
+    "typePart": "Teil",
+    "selectFacility": "Anlage/Schiff auswählen",
+    "selectAll": "Alle auswählen ({{count}})",
+    "allWillBePrint": "Alle werden gedruckt",
+    "selectedCount": "{{count}} ausgewählt",
+    "preparing": "Wird vorbereitet...",
+    "printCount": "Drucken ({{count}} Etiketten)",
+    "downloadZip": "ZIP herunterladen",
+    "noLabelData": "Für diese Anlage wurden keine Etikettendaten gefunden.",
+    "popupBlocked": "Druckfenster konnte nicht geöffnet werden. Überprüfen Sie Ihren Popup-Blocker.",
+    "downloadSuccess": "{{count}} QR-Codes heruntergeladen",
+    "downloadFailed": "Download fehlgeschlagen"
   }
 }

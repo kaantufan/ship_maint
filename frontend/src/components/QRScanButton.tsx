@@ -45,11 +45,11 @@ export default function QRScanButton({ onScan, label }: QRScanButtonProps) {
                 // Auto-stop after 30s
                 setTimeout(() => { stream.getTracks().forEach((t) => t.stop()); setBusy(false); }, 30000);
             } else {
-                alert(t("scan.unsupported", "Tarayıcınız QR/barkod taramayı desteklemiyor. Lütfen Chrome veya Edge kullanın."));
+                alert(t("scan.unsupported"));
                 setBusy(false);
             }
         } catch (e: any) {
-            alert(t("scan.error", "Kamera erişimi reddedildi: {{msg}}", { msg: e.message }));
+            alert(t("scan.error", { msg: e.message }));
             setBusy(false);
         }
     };
@@ -58,7 +58,7 @@ export default function QRScanButton({ onScan, label }: QRScanButtonProps) {
         <button
             onClick={handleClick}
             disabled={busy}
-            aria-label={label || t("scan.label", "QR / Barkod Tara")}
+            aria-label={label || t("scan.label")}
             className="p-2 rounded-lg text-n-muted hover:text-n-accent hover:bg-n-panel-alt transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center disabled:opacity-50"
         >
             <QrCode className="w-5 h-5" weight={busy ? "fill" : "regular"} />

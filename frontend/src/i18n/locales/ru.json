@@ -1723,5 +1723,31 @@
     "WAITING_EXTERNAL_SERVICE": "Внешний сервис",
     "WAITING_CAPACITY": "Ожидает мощности",
     "WAITING_OTHER": "Ожидание"
+  },
+  "scan": {
+    "label": "Сканировать QR / штрихкод",
+    "unsupported": "Ваш браузер не поддерживает сканирование QR/штрихкода. Используйте Chrome или Edge.",
+    "error": "Доступ к камере запрещён: {{msg}}",
+    "invalid": "Недействительный QR-код",
+    "notFound": "Отсканированный элемент не найден",
+    "resolving": "Обработка отсканированного кода..."
+  },
+  "qrPrint": {
+    "title": "Печать QR-этикеток",
+    "printLabels": "Печать этикеток",
+    "typeFacility": "Объект/Судно",
+    "typeSystem": "Система",
+    "typePart": "Деталь",
+    "selectFacility": "Выберите объект/судно",
+    "selectAll": "Выбрать всё ({{count}})",
+    "allWillBePrint": "Будут напечатаны все",
+    "selectedCount": "Выбрано: {{count}}",
+    "preparing": "Подготовка...",
+    "printCount": "Печать ({{count}} этикеток)",
+    "downloadZip": "Скачать ZIP",
+    "noLabelData": "Данные этикеток для этого объекта не найдены.",
+    "popupBlocked": "Не удалось открыть окно печати. Проверьте блокировщик всплывающих окон.",
+    "downloadSuccess": "Скачано QR-кодов: {{count}}",
+    "downloadFailed": "Ошибка загрузки"
   }
 }

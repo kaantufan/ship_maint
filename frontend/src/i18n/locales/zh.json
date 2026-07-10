@@ -1723,5 +1723,31 @@
     "WAITING_EXTERNAL_SERVICE": "外部服务",
     "WAITING_CAPACITY": "等待产能",
     "WAITING_OTHER": "等待中"
+  },
+  "scan": {
+    "label": "QR / 条码扫描",
+    "unsupported": "您的浏览器不支持二维码/条码扫描。请使用 Chrome 或 Edge。",
+    "error": "相机访问被拒绝：{{msg}}",
+    "invalid": "无效的二维码",
+    "notFound": "找不到扫描的项目",
+    "resolving": "正在解析扫描的代码..."
+  },
+  "qrPrint": {
+    "title": "二维码标签打印",
+    "printLabels": "打印标签",
+    "typeFacility": "设施/船舶",
+    "typeSystem": "系统",
+    "typePart": "部件",
+    "selectFacility": "选择设施/船舶",
+    "selectAll": "全选 ({{count}})",
+    "allWillBePrint": "将打印全部",
+    "selectedCount": "已选择 {{count}} 项",
+    "preparing": "准备中...",
+    "printCount": "打印（{{count}} 个标签）",
+    "downloadZip": "下载 ZIP",
+    "noLabelData": "未找到此设施的标签数据。",
+    "popupBlocked": "无法打开打印窗口。请检查您的弹出窗口拦截器。",
+    "downloadSuccess": "已下载 {{count}} 个二维码",
+    "downloadFailed": "下载失败"
   }
 }

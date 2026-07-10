@@ -21,8 +21,10 @@ import {
 } from '@phosphor-icons/react';
 import { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import toast from 'react-hot-toast';
 import { authAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
+import { parseScanCode, resolveScanPath } from '../lib/scanResolver';
 import NotificationBell from './NotificationBell';
 import ThemeToggle from './ThemeToggle';
 import Breadcrumbs from './Breadcrumbs';
@@ -133,6 +135,19 @@ export default function Layout() {
             localStorage.removeItem('auth-storage');
         } catch {}
         navigate('/login');
+    };
+
+    const handleQrScan = async (code: string) => {
+        const parsed = parseScanCode(code);
+        if (!parsed) {
+            toast.error(i18t('scan.invalid'));
+            return;
+        }
+        try {
+            navigate(await resolveScanPath(parsed.entityType, parsed.entityId));
+        } catch {
+            toast.error(i18t('scan.notFound'));
+        }
     };
 
     const getRoleDisplay = () => {
@@ -428,7 +443,7 @@ export default function Layout() {
                                 <span className="text-xs font-medium">Ctrl K</span>
                             </button>
 
-                            <QRScanButton onScan={(code) => console.log("QR:", code)} />
+                            <QRScanButton onScan={handleQrScan} />
                             <NotificationBell />
 
                             {/* Profile dropdown — Glass */}

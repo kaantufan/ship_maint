@@ -1723,5 +1723,31 @@
     "pcs": "個",
     "roll": "ロール",
     "set": "セット"
+  },
+  "scan": {
+    "label": "QR / バーコードスキャン",
+    "unsupported": "お使いのブラウザはQR/バーコードスキャンに対応していません。ChromeまたはEdgeをご利用ください。",
+    "error": "カメラへのアクセスが拒否されました: {{msg}}",
+    "invalid": "無効なQRコードです",
+    "notFound": "スキャンした項目が見つかりませんでした",
+    "resolving": "スキャンしたコードを解決しています..."
+  },
+  "qrPrint": {
+    "title": "QRラベル印刷",
+    "printLabels": "ラベルを印刷",
+    "typeFacility": "施設/船舶",
+    "typeSystem": "システム",
+    "typePart": "部品",
+    "selectFacility": "施設/船舶を選択",
+    "selectAll": "すべて選択 ({{count}})",
+    "allWillBePrint": "すべて印刷されます",
+    "selectedCount": "{{count}} 件選択中",
+    "preparing": "準備中...",
+    "printCount": "印刷 ({{count}} 枚のラベル)",
+    "downloadZip": "ZIPをダウンロード",
+    "noLabelData": "この施設のラベルデータが見つかりません。",
+    "popupBlocked": "印刷ウィンドウを開けませんでした。ポップアップブロッカーを確認してください。",
+    "downloadSuccess": "{{count}} 件のQRコードをダウンロードしました",
+    "downloadFailed": "ダウンロードに失敗しました"
   }
 }

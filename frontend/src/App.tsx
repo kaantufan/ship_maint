@@ -36,6 +36,7 @@ const EmailVerification = lazy(() => import('./pages/EmailVerification'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const DeviceManagement = lazy(() => import('./pages/DeviceManagement'));
+const ScanRedirect = lazy(() => import('./pages/ScanRedirect'));
 const Reports = lazy(() => import('./pages/Reports'));
 const Surveys = lazy(() => import('./pages/Surveys'));
 const SurveyDetail = lazy(() => import('./pages/SurveyDetail'));
@@ -168,6 +169,7 @@ function TenantRoutes() {
                 <Route path="my-facilities" element={<AnimatedPage><MyFacilities /></AnimatedPage>} />
                 <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
                 <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
+                <Route path="scan/:entityType/:entityId" element={<AnimatedPage><ScanRedirect /></AnimatedPage>} />
                 <Route path="reports" element={<AnimatedPage><Reports /></AnimatedPage>} />
                 <Route path="surveys" element={<RequireFeature feature="SURVEYS"><AnimatedPage><Surveys /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/new" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
@@ -258,6 +260,7 @@ function FullRoutes() {
                 <Route path="my-facilities" element={<AnimatedPage><MyFacilities /></AnimatedPage>} />
                 <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
                 <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
+                <Route path="scan/:entityType/:entityId" element={<AnimatedPage><ScanRedirect /></AnimatedPage>} />
                 <Route path="reports" element={<AnimatedPage><Reports /></AnimatedPage>} />
                 <Route path="surveys" element={<RequireFeature feature="SURVEYS"><AnimatedPage><Surveys /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/new" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />

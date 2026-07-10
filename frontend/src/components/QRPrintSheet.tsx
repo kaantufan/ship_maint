@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { qrAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { Printer, QrCode, X, CheckSquare, Square, Buildings, Gear as Cog, Wrench } from '@phosphor-icons/react';
@@ -16,16 +17,17 @@ const TYPE_ICONS: Record<string, any> = {
     part: Wrench,
 };
 
-const TYPE_LABELS: Record<string, string> = {
-    facility: 'Facility/Vessel',
-    system: 'System',
-    part: 'Part',
-};
-
 export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QRPrintSheetProps) {
+    const { t: i18t } = useTranslation();
     const [selectedFacilityId, setSelectedFacilityId] = useState(propFacilityId || '');
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [printing, setPrinting] = useState(false);
+
+    const TYPE_LABELS: Record<string, string> = {
+        facility: i18t('qrPrint.typeFacility'),
+        system: i18t('qrPrint.typeSystem'),
+        part: i18t('qrPrint.typePart'),
+    };
 
     const activeFacilityId = selectedFacilityId || propFacilityId || '';
 
@@ -66,23 +68,37 @@ export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QR
     const selectedLabels = labels.filter((l: any) => selectedIds.has(l.id));
     const printLabels = selectedLabels.length > 0 ? selectedLabels : labels;
 
-    const handlePrint = () => {
+    const handlePrint = async () => {
         setPrinting(true);
 
-        // Small delay to ensure rendering
-        setTimeout(() => {
+        try {
+            // run-8c — jsdelivr CDN script is blocked by prod CSP (Caddyfile script-src
+            // 'self' ...). Generate QR data URLs client-side with the bundled `qrcode`
+            // package instead and embed them as <img> (CSP img-src 'self' data: blob:).
+            const QRCode = (await import('qrcode')).default;
+            const dataUrls = await Promise.all(
+                printLabels.map((l: any) => QRCode.toDataURL(l.scanUrl, { width: 160, margin: 1 }))
+            );
+
             const printWindow = window.open('', '_blank', 'width=800,height=1000');
             if (!printWindow) {
-                toast.error('Print window could not be opened. Check your popup blocker.');
+                toast.error(i18t('qrPrint.popupBlocked'));
                 setPrinting(false);
                 return;
             }
+
+            const labelsHtml = printLabels.map((label: any, i: number) => `
+                <div class="label">
+                    <img src="${dataUrls[i]}" width="80" height="80" alt="${(label.name || '').replace(/"/g, '&quot;')}" />
+                    <div class="label-name">${label.name}</div>
+                    <div class="label-subtitle">${label.subtitle || label.type.toUpperCase()}</div>
+                </div>
+            `).join('');
 
             printWindow.document.write(`
                 <html>
                 <head>
                     <title>QR Labels - ${labelsData?.facility?.name || ''}</title>
-                    <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"><\/script>
                     <style>
                         @page { margin: 10mm; size: A4; }
                         body { font-family: Arial, sans-serif; margin: 0; padding: 0; }
@@ -94,51 +110,27 @@ export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QR
                             border: 1px solid #ddd; border-radius: 4px; padding: 8px;
                             text-align: center; page-break-inside: avoid;
                         }
-                        .label canvas { width: 80px !important; height: 80px !important; }
+                        .label img { width: 80px; height: 80px; }
                         .label-name { font-size: 9px; font-weight: bold; margin-top: 4px; word-break: break-word; line-height: 1.2; }
                         .label-subtitle { font-size: 8px; color: #888; margin-top: 2px; }
                         @media print { .no-print { display: none; } }
                     </style>
                 </head>
-                <body>
+                <body onload="window.print()">
                     <div class="header">
                         <h1>QR Labels — ${labelsData?.facility?.name || ''}</h1>
                         <p>${printLabels.length} labels • ${new Date().toLocaleDateString('en-US')}</p>
                     </div>
-                    <div class="grid" id="label-grid"></div>
-                    <script>
-                        const labels = ${JSON.stringify(printLabels)};
-                        const grid = document.getElementById('label-grid');
-
-                        Promise.all(labels.map(async (label) => {
-                            const div = document.createElement('div');
-                            div.className = 'label';
-
-                            const canvas = document.createElement('canvas');
-                            await QRCode.toCanvas(canvas, label.scanUrl, { width: 80, margin: 1 });
-                            div.appendChild(canvas);
-
-                            const nameDiv = document.createElement('div');
-                            nameDiv.className = 'label-name';
-                            nameDiv.textContent = label.name;
-                            div.appendChild(nameDiv);
-
-                            const subDiv = document.createElement('div');
-                            subDiv.className = 'label-subtitle';
-                            subDiv.textContent = label.subtitle || label.type.toUpperCase();
-                            div.appendChild(subDiv);
-
-                            grid.appendChild(div);
-                        })).then(() => {
-                            setTimeout(() => window.print(), 500);
-                        });
-                    <\/script>
+                    <div class="grid" id="label-grid">${labelsHtml}</div>
                 </body>
                 </html>
             `);
             printWindow.document.close();
+        } catch {
+            toast.error(i18t('qrPrint.popupBlocked'));
+        } finally {
             setPrinting(false);
-        }, 100);
+        }
     };
 
     const handleDownloadZip = async () => {
@@ -152,9 +144,9 @@ export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QR
             link.download = `qr-labels-${labelsData?.facility?.name || 'facility'}.zip`;
             link.click();
             URL.revokeObjectURL(url);
-            toast.success(`${printLabels.length} QR codes downloaded`);
+            toast.success(i18t('qrPrint.downloadSuccess', { count: printLabels.length }));
         } catch {
-            toast.error('Download failed');
+            toast.error(i18t('qrPrint.downloadFailed'));
         }
     };
 
@@ -165,7 +157,7 @@ export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QR
                 <div className="flex items-center gap-2">
                     <QrCode className="h-5 w-5 text-n-accent" />
                     <h3 className="text-sm font-semibold text-n-text">
-                        QR Label Printing
+                        {i18t('qrPrint.title')}
                     </h3>
                 </div>
                 {onClose && (
@@ -186,7 +178,7 @@ export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QR
                         }}
                         className="select w-full text-sm"
                     >
-                        <option value="">Select Facility/Vessel</option>
+                        <option value="">{i18t('qrPrint.selectFacility')}</option>
                         {facilities.map((f: any) => (
                             <option key={f.id} value={f.id}>{f.name}</option>
                         ))}
@@ -212,10 +204,10 @@ export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QR
                                 ) : (
                                     <Square className="h-4 w-4" />
                                 )}
-                                Select All ({labels.length})
+                                {i18t('qrPrint.selectAll', { count: labels.length })}
                             </button>
                             <span className="text-xs text-n-muted">
-                                {selectedIds.size > 0 ? `${selectedIds.size} selected` : 'All will be printed'}
+                                {selectedIds.size > 0 ? i18t('qrPrint.selectedCount', { count: selectedIds.size }) : i18t('qrPrint.allWillBePrint')}
                             </span>
                         </div>
 
@@ -258,18 +250,18 @@ export default function QRPrintSheet({ facilityId: propFacilityId, onClose }: QR
                                 className="flex-1 flex items-center justify-center gap-2 text-sm bg-n-accent text-white px-4 py-2 rounded-lg hover:bg-n-accent/90 disabled:opacity-50 transition-colors duration-200"
                             >
                                 <Printer className="h-4 w-4" />
-                                {printing ? 'Preparing...' : `Print (${printLabels.length} labels)`}
+                                {printing ? i18t('qrPrint.preparing') : i18t('qrPrint.printCount', { count: printLabels.length })}
                             </button>
                             <button
                                 onClick={handleDownloadZip}
                                 className="flex items-center justify-center gap-2 text-sm border border-n-border px-4 py-2 rounded-lg hover:bg-n-panel-alt text-n-text-sub transition-colors duration-200"
                             >
-                                Download ZIP
+                                {i18t('qrPrint.downloadZip')}
                             </button>
                         </div>
                     </>
                 ) : activeFacilityId ? (
-                    <p className="text-sm text-n-muted text-center py-6">No label data found for this facility.</p>
+                    <p className="text-sm text-n-muted text-center py-6">{i18t('qrPrint.noLabelData')}</p>
                 ) : null}
             </div>
         </div>

@@ -1723,5 +1723,31 @@
     "WAITING_EXTERNAL_SERVICE": "Servicio externo",
     "WAITING_CAPACITY": "Esperando capacidad",
     "WAITING_OTHER": "En espera"
+  },
+  "scan": {
+    "label": "Escanear QR / Código de barras",
+    "unsupported": "Su navegador no admite el escaneo de QR/código de barras. Utilice Chrome o Edge.",
+    "error": "Acceso a la cámara denegado: {{msg}}",
+    "invalid": "Código QR no válido",
+    "notFound": "No se pudo encontrar el elemento escaneado",
+    "resolving": "Resolviendo código escaneado..."
+  },
+  "qrPrint": {
+    "title": "Impresión de etiquetas QR",
+    "printLabels": "Imprimir etiquetas",
+    "typeFacility": "Instalación/Buque",
+    "typeSystem": "Sistema",
+    "typePart": "Pieza",
+    "selectFacility": "Seleccionar instalación/buque",
+    "selectAll": "Seleccionar todo ({{count}})",
+    "allWillBePrint": "Se imprimirán todas",
+    "selectedCount": "{{count}} seleccionadas",
+    "preparing": "Preparando...",
+    "printCount": "Imprimir ({{count}} etiquetas)",
+    "downloadZip": "Descargar ZIP",
+    "noLabelData": "No se encontraron datos de etiquetas para esta instalación.",
+    "popupBlocked": "No se pudo abrir la ventana de impresión. Verifique su bloqueador de ventanas emergentes.",
+    "downloadSuccess": "{{count}} códigos QR descargados",
+    "downloadFailed": "Error en la descarga"
   }
 }

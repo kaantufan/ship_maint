@@ -9,6 +9,10 @@ export const systemsAPI = {
         const { data } = await api.get('/systems', { params: facilityId ? { facilityId } : undefined });
         return data;
     },
+    getById: async (id: string) => {
+        const { data } = await api.get(`/systems/${id}`);
+        return data;
+    },
     create: async (systemData: any) => {
         const { data } = await api.post('/systems', systemData);
         return data;

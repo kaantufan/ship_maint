@@ -1723,5 +1723,31 @@
     "pcs": "pièce(s)",
     "roll": "rouleau",
     "set": "jeu"
+  },
+  "scan": {
+    "label": "Scanner QR / code-barres",
+    "unsupported": "Votre navigateur ne prend pas en charge le scan QR/code-barres. Veuillez utiliser Chrome ou Edge.",
+    "error": "Accès à la caméra refusé : {{msg}}",
+    "invalid": "Code QR invalide",
+    "notFound": "L'élément scanné est introuvable",
+    "resolving": "Résolution du code scanné..."
+  },
+  "qrPrint": {
+    "title": "Impression d'étiquettes QR",
+    "printLabels": "Imprimer les étiquettes",
+    "typeFacility": "Installation/Navire",
+    "typeSystem": "Système",
+    "typePart": "Pièce",
+    "selectFacility": "Sélectionner une installation/un navire",
+    "selectAll": "Tout sélectionner ({{count}})",
+    "allWillBePrint": "Toutes seront imprimées",
+    "selectedCount": "{{count}} sélectionnées",
+    "preparing": "Préparation...",
+    "printCount": "Imprimer ({{count}} étiquettes)",
+    "downloadZip": "Télécharger le ZIP",
+    "noLabelData": "Aucune donnée d’étiquette trouvée pour cette installation.",
+    "popupBlocked": "La fenêtre d'impression n'a pas pu être ouverte. Vérifiez votre bloqueur de fenêtres publicitaires.",
+    "downloadSuccess": "{{count}} codes QR téléchargés",
+    "downloadFailed": "Échec du téléchargement"
   }
 }

@@ -1723,5 +1723,31 @@
     "WAITING_EXTERNAL_SERVICE": "Dış Servis",
     "WAITING_CAPACITY": "Kapasite Bekliyor",
     "WAITING_OTHER": "Bekliyor"
+  },
+  "scan": {
+    "label": "QR / Barkod Tara",
+    "unsupported": "Tarayıcınız QR/barkod taramayı desteklemiyor. Lütfen Chrome veya Edge kullanın.",
+    "error": "Kamera erişimi reddedildi: {{msg}}",
+    "invalid": "Geçersiz QR kodu",
+    "notFound": "Taranan öğe bulunamadı",
+    "resolving": "Taranan kod çözümleniyor..."
+  },
+  "qrPrint": {
+    "title": "QR Etiket Yazdırma",
+    "printLabels": "Etiketleri Yazdır",
+    "typeFacility": "Tesis/Gemi",
+    "typeSystem": "Sistem",
+    "typePart": "Parça",
+    "selectFacility": "Tesis/Gemi Seçin",
+    "selectAll": "Tümünü Seç ({{count}})",
+    "allWillBePrint": "Tümü yazdırılacak",
+    "selectedCount": "{{count}} seçildi",
+    "preparing": "Hazırlanıyor...",
+    "printCount": "Yazdır ({{count}} etiket)",
+    "downloadZip": "ZIP İndir",
+    "noLabelData": "Bu tesis için etiket verisi bulunamadı.",
+    "popupBlocked": "Yazdırma penceresi açılamadı. Açılır pencere engelleyicinizi kontrol edin.",
+    "downloadSuccess": "{{count}} QR kodu indirildi",
+    "downloadFailed": "İndirme başarısız oldu"
   }
 }

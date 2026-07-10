@@ -1723,5 +1723,31 @@
     "WAITING_EXTERNAL_SERVICE": "External Service",
     "WAITING_CAPACITY": "Waiting Capacity",
     "WAITING_OTHER": "Waiting"
+  },
+  "scan": {
+    "label": "QR / Barcode Scan",
+    "unsupported": "Your browser does not support QR/barcode scanning. Please use Chrome or Edge.",
+    "error": "Camera access denied: {{msg}}",
+    "invalid": "Invalid QR code",
+    "notFound": "Could not find the scanned item",
+    "resolving": "Resolving scanned code..."
+  },
+  "qrPrint": {
+    "title": "QR Label Printing",
+    "printLabels": "Print Labels",
+    "typeFacility": "Facility/Vessel",
+    "typeSystem": "System",
+    "typePart": "Part",
+    "selectFacility": "Select Facility/Vessel",
+    "selectAll": "Select All ({{count}})",
+    "allWillBePrint": "All will be printed",
+    "selectedCount": "{{count}} selected",
+    "preparing": "Preparing...",
+    "printCount": "Print ({{count}} labels)",
+    "downloadZip": "Download ZIP",
+    "noLabelData": "No label data found for this facility.",
+    "popupBlocked": "Print window could not be opened. Check your popup blocker.",
+    "downloadSuccess": "{{count}} QR codes downloaded",
+    "downloadFailed": "Download failed"
   }
 }

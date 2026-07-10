@@ -1723,5 +1723,31 @@
     "pcs": "개",
     "roll": "롤",
     "set": "세트"
+  },
+  "scan": {
+    "label": "QR / 바코드 스캔",
+    "unsupported": "브라우저가 QR/바코드 스캔을 지원하지 않습니다. Chrome 또는 Edge를 사용해 주세요.",
+    "error": "카메라 접근이 거부되었습니다: {{msg}}",
+    "invalid": "유효하지 않은 QR 코드입니다",
+    "notFound": "스캔한 항목을 찾을 수 없습니다",
+    "resolving": "스캔한 코드를 확인하는 중..."
+  },
+  "qrPrint": {
+    "title": "QR 라벨 인쇄",
+    "printLabels": "라벨 인쇄",
+    "typeFacility": "시설/선박",
+    "typeSystem": "시스템",
+    "typePart": "부품",
+    "selectFacility": "시설/선박 선택",
+    "selectAll": "전체 선택 ({{count}})",
+    "allWillBePrint": "모두 인쇄됩니다",
+    "selectedCount": "{{count}}개 선택됨",
+    "preparing": "준비 중...",
+    "printCount": "인쇄 ({{count}}개 라벨)",
+    "downloadZip": "ZIP 다운로드",
+    "noLabelData": "이 시설에 대한 라벨 데이터를 찾을 수 없습니다.",
+    "popupBlocked": "인쇄 창을 열 수 없습니다. 팝업 차단기를 확인하세요.",
+    "downloadSuccess": "QR 코드 {{count}}개를 다운로드했습니다",
+    "downloadFailed": "다운로드 실패"
   }
 }

@@ -1723,5 +1723,31 @@
     "pcs": "قطعة",
     "roll": "لفة",
     "set": "طقم"
+  },
+  "scan": {
+    "label": "مسح رمز QR / الباركود",
+    "unsupported": "متصفحك لا يدعم مسح رمز QR/الباركود. يرجى استخدام Chrome أو Edge.",
+    "error": "تم رفض الوصول إلى الكاميرا: {{msg}}",
+    "invalid": "رمز QR غير صالح",
+    "notFound": "تعذر العثور على العنصر الممسوح ضوئيًا",
+    "resolving": "جارٍ تحليل الرمز الممسوح ضوئيًا..."
+  },
+  "qrPrint": {
+    "title": "طباعة ملصقات QR",
+    "printLabels": "طباعة الملصقات",
+    "typeFacility": "منشأة/سفينة",
+    "typeSystem": "نظام",
+    "typePart": "قطعة",
+    "selectFacility": "اختر المنشأة/السفينة",
+    "selectAll": "تحديد الكل ({{count}})",
+    "allWillBePrint": "سيتم طباعة الكل",
+    "selectedCount": "تم تحديد {{count}}",
+    "preparing": "جارٍ التحضير...",
+    "printCount": "طباعة ({{count}} ملصق)",
+    "downloadZip": "تنزيل ZIP",
+    "noLabelData": "لم يتم العثور على بيانات ملصقات لهذه المنشأة.",
+    "popupBlocked": "تعذر فتح نافذة الطباعة. يرجى التحقق من حاجب النوافذ المنبثقة.",
+    "downloadSuccess": "تم تنزيل {{count}} رمز QR",
+    "downloadFailed": "فشل التنزيل"
   }
 }
