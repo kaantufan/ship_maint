@@ -820,7 +820,7 @@
       "finish": "Finish",
       "next": "Next",
       "back": "Back",
-      "nextProgress": "Suivant (Étape {step} sur {steps})"
+      "nextProgress": "Suivant (Étape {current} sur {total})"
     },
     "companyInfo": "Company Information",
     "teamSetup": "Team Setup",

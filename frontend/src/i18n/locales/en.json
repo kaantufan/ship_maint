@@ -817,7 +817,7 @@
       "back": "Back",
       "skip": "Skip Tour",
       "finish": "Finish",
-      "nextProgress": "Next (Step {step} of {steps})"
+      "nextProgress": "Next (Step {current} of {total})"
     },
     "setup": {
       "title": "Complete your setup",

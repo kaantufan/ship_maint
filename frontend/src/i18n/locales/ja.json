@@ -820,7 +820,7 @@
       "finish": "Finish",
       "next": "Next",
       "back": "Back",
-      "nextProgress": "次へ (ステップ {step}/{steps})"
+      "nextProgress": "次へ (ステップ {current}/{total})"
     },
     "companyInfo": "Company Information",
     "teamSetup": "Team Setup",

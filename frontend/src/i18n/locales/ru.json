@@ -820,7 +820,7 @@
       "finish": "Finish",
       "next": "Next",
       "back": "Back",
-      "nextProgress": "Далее (Шаг {step} из {steps})"
+      "nextProgress": "Далее (Шаг {current} из {total})"
     },
     "companyInfo": "Company Information",
     "teamSetup": "Team Setup",

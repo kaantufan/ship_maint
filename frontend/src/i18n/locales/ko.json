@@ -820,7 +820,7 @@
       "finish": "Finish",
       "next": "Next",
       "back": "Back",
-      "nextProgress": "다음 ({step}/{steps} 단계)"
+      "nextProgress": "다음 ({current}/{total} 단계)"
     },
     "companyInfo": "Company Information",
     "teamSetup": "Team Setup",

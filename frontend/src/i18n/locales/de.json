@@ -1029,7 +1029,7 @@
       "finish": "Finish",
       "next": "Next",
       "skip": "Skip Tour",
-      "nextProgress": "Weiter (Schritt {step} von {steps})"
+      "nextProgress": "Weiter (Schritt {current} von {total})"
     },
     "companyInfo": "Company Information",
     "dashboard": {

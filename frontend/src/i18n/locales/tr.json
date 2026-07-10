@@ -817,7 +817,7 @@
       "back": "Geri",
       "skip": "Tur Atla",
       "finish": "Bitir",
-      "nextProgress": "Sonraki ({step} / {steps})"
+      "nextProgress": "Sonraki ({current} / {total})"
     },
     "setup": {
       "title": "Kurulumu Tamamla",

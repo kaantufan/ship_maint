@@ -820,7 +820,7 @@
       "finish": "Finish",
       "next": "Next",
       "back": "Back",
-      "nextProgress": "التالي (الخطوة {step} من {steps})"
+      "nextProgress": "التالي (الخطوة {current} من {total})"
     },
     "companyInfo": "Company Information",
     "teamSetup": "Team Setup",
