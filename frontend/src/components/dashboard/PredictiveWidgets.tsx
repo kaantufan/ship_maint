@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { Pulse as Activity, TrendUp as TrendingUp, TrendDown as TrendingDown, GearSix as Settings, Users } from '@phosphor-icons/react';
 import api from '../../services/client';
 
@@ -78,10 +79,12 @@ function RiskBadge({ percent }: { percent: number }) {
 }
 
 function EquipmentHealthCard({ parts }: { parts: HighRiskPart[] | null }) {
-  if (!parts || parts.length === 0) {
+  const { t } = useTranslation();
+
+  if (!Array.isArray(parts) || parts.length === 0) {
     return (
-      <CardShell icon={Activity} title="Equipment Health">
-        <p className="text-sm text-n-muted">Insufficient data</p>
+      <CardShell icon={Activity} title={t('dashboard.predictive.equipmentHealth')}>
+        <p className="text-sm text-n-muted">{t('dashboard.predictive.insufficientData')}</p>
       </CardShell>
     );
   }
@@ -89,7 +92,7 @@ function EquipmentHealthCard({ parts }: { parts: HighRiskPart[] | null }) {
   const top3 = parts.slice(0, 3);
 
   return (
-    <CardShell icon={Activity} title="Equipment Health">
+    <CardShell icon={Activity} title={t('dashboard.predictive.equipmentHealth')}>
       <ul className="space-y-2">
         {top3.map((part) => (
           <li key={part.partId} className="flex items-center justify-between">
@@ -103,10 +106,12 @@ function EquipmentHealthCard({ parts }: { parts: HighRiskPart[] | null }) {
 }
 
 function CostForecastCard({ forecast }: { forecast: CostForecast | null }) {
-  if (!forecast) {
+  const { t } = useTranslation();
+
+  if (!forecast || typeof forecast?.forecastedCost !== 'number') {
     return (
-      <CardShell icon={TrendingUp} title="Cost Forecast">
-        <p className="text-sm text-n-muted">Need 12+ months of data</p>
+      <CardShell icon={TrendingUp} title={t('dashboard.predictive.costForecast')}>
+        <p className="text-sm text-n-muted">{t('dashboard.predictive.needCostHistory')}</p>
       </CardShell>
     );
   }
@@ -117,10 +122,10 @@ function CostForecastCard({ forecast }: { forecast: CostForecast | null }) {
   return (
     <CardShell
       icon={TrendingUp}
-      title="Cost Forecast"
+      title={t('dashboard.predictive.costForecast')}
       badge={
         <span className="text-xs text-n-muted font-medium">
-          {forecast.confidence}% confidence
+          {t('dashboard.predictive.confidence', { percent: forecast.confidence })}
         </span>
       }
     >
@@ -130,16 +135,18 @@ function CostForecastCard({ forecast }: { forecast: CostForecast | null }) {
         </span>
         <TrendIcon className={`w-5 h-5 ${trendColor}`} />
       </div>
-      <p className="text-xs text-n-muted mt-1">Quarterly forecast</p>
+      <p className="text-xs text-n-muted mt-1">{t('dashboard.predictive.quarterlyForecast')}</p>
     </CardShell>
   );
 }
 
 function PMOptimizationCard({ recommendations }: { recommendations: PMRecommendation[] | null }) {
-  if (!recommendations || recommendations.length === 0) {
+  const { t } = useTranslation();
+
+  if (!Array.isArray(recommendations) || recommendations.length === 0) {
     return (
-      <CardShell icon={Settings} title="PM Optimization">
-        <p className="text-sm text-n-muted">Need more maintenance history</p>
+      <CardShell icon={Settings} title={t('dashboard.predictive.pmOptimization')}>
+        <p className="text-sm text-n-muted">{t('dashboard.predictive.needMaintenanceHistory')}</p>
       </CardShell>
     );
   }
@@ -147,14 +154,14 @@ function PMOptimizationCard({ recommendations }: { recommendations: PMRecommenda
   const top3 = recommendations.slice(0, 3);
 
   return (
-    <CardShell icon={Settings} title="PM Optimization">
+    <CardShell icon={Settings} title={t('dashboard.predictive.pmOptimization')}>
       <ul className="space-y-3">
         {top3.map((rec) => (
           <li key={rec.partId} className="text-sm">
             <div className="flex items-center justify-between">
               <span className="text-n-text font-medium truncate mr-2">{rec.partName}</span>
               <span className="text-n-ok text-xs font-medium whitespace-nowrap">
-                Save ${rec.potentialSavings.toLocaleString()}
+                {t('dashboard.predictive.save', { amount: rec.potentialSavings.toLocaleString() })}
               </span>
             </div>
             <div className="text-xs text-n-muted mt-0.5">
@@ -168,10 +175,12 @@ function PMOptimizationCard({ recommendations }: { recommendations: PMRecommenda
 }
 
 function WorkloadCard({ technicians }: { technicians: Technician[] | null }) {
-  if (!technicians || technicians.length === 0) {
+  const { t } = useTranslation();
+
+  if (!Array.isArray(technicians) || technicians.length === 0) {
     return (
-      <CardShell icon={Users} title="Team Workload">
-        <p className="text-sm text-n-muted">No active technicians</p>
+      <CardShell icon={Users} title={t('dashboard.predictive.teamWorkload')}>
+        <p className="text-sm text-n-muted">{t('dashboard.predictive.noActiveTechnicians')}</p>
       </CardShell>
     );
   }
@@ -180,7 +189,7 @@ function WorkloadCard({ technicians }: { technicians: Technician[] | null }) {
   const maxWO = Math.max(...top5.map((t) => t.openWorkOrders), 1);
 
   return (
-    <CardShell icon={Users} title="Team Workload">
+    <CardShell icon={Users} title={t('dashboard.predictive.teamWorkload')}>
       <ul className="space-y-2">
         {top5.map((tech) => {
           const pct = Math.round((tech.openWorkOrders / maxWO) * 100);
@@ -205,6 +214,7 @@ function WorkloadCard({ technicians }: { technicians: Technician[] | null }) {
 }
 
 export default function PredictiveWidgets() {
+  const { t } = useTranslation();
   const { data, isLoading, isError } = useQuery<DashboardSummary>({
     queryKey: ['predictions', 'dashboard-summary'],
     queryFn: async () => {
@@ -223,7 +233,7 @@ export default function PredictiveWidgets() {
             <div className="flex items-center gap-2 mb-4">
               <Icon className="w-5 h-5 text-n-accent" />
             </div>
-            <p className="text-sm text-n-crit">Could not load predictions</p>
+            <p className="text-sm text-n-crit">{t('dashboard.predictive.loadError')}</p>
           </div>
         ))}
       </div>
@@ -233,25 +243,26 @@ export default function PredictiveWidgets() {
   if (isLoading) {
     return (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {['Equipment Health', 'Cost Forecast', 'PM Optimization', 'Team Workload'].map((title, i) => {
-          const icons = [Activity, TrendingUp, Settings, Users];
-          const Icon = icons[i];
-          return (
-            <CardShell key={title} icon={Icon} title={title}>
-              <Skeleton />
-            </CardShell>
-          );
-        })}
+        {[
+          { key: 'equipmentHealth', icon: Activity },
+          { key: 'costForecast', icon: TrendingUp },
+          { key: 'pmOptimization', icon: Settings },
+          { key: 'teamWorkload', icon: Users },
+        ].map(({ key, icon: Icon }) => (
+          <CardShell key={key} icon={Icon} title={t(`dashboard.predictive.${key}`)}>
+            <Skeleton />
+          </CardShell>
+        ))}
       </div>
     );
   }
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <EquipmentHealthCard parts={data?.highRiskParts ?? null} />
+      <EquipmentHealthCard parts={Array.isArray(data?.highRiskParts) ? data.highRiskParts : null} />
       <CostForecastCard forecast={data?.costForecast ?? null} />
-      <PMOptimizationCard recommendations={data?.pmRecommendations ?? null} />
-      <WorkloadCard technicians={data?.technicianWorkload ?? null} />
+      <PMOptimizationCard recommendations={Array.isArray(data?.pmRecommendations) ? data.pmRecommendations : null} />
+      <WorkloadCard technicians={Array.isArray(data?.technicianWorkload) ? data.technicianWorkload : null} />
     </div>
   );
 }

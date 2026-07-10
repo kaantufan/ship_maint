@@ -268,7 +268,22 @@
     "thisWeek": "Эта неделя",
     "noEventsThisWeek": "На этой неделе работ не запланировано",
     "scopeThisFacility": "Область: этот объект",
-    "widgetEmptyState": "Пока нет данных — заполнится по мере добавления записей"
+    "widgetEmptyState": "Пока нет данных — заполнится по мере добавления записей",
+    "predictive": {
+      "sectionTitle": "Прогнозная Аналитика",
+      "equipmentHealth": "Состояние Оборудования",
+      "costForecast": "Прогноз Затрат",
+      "pmOptimization": "Оптимизация ПО",
+      "teamWorkload": "Загрузка Команды",
+      "insufficientData": "Недостаточно данных",
+      "needCostHistory": "Требуется данные минимум за 12 месяцев",
+      "needMaintenanceHistory": "Требуется больше истории обслуживания",
+      "noActiveTechnicians": "Нет активных техников",
+      "loadError": "Не удалось загрузить прогнозы",
+      "confidence": "достоверность {{percent}}%",
+      "quarterlyForecast": "Квартальный прогноз",
+      "save": "Экономия ${{amount}}"
+    }
   },
   "workOrders": {
     "title": "Наряды",

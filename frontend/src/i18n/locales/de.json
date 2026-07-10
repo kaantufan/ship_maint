@@ -268,7 +268,22 @@
     "thisWeek": "Diese Woche",
     "noEventsThisWeek": "Keine geplanten Arbeiten diese Woche",
     "scopeThisFacility": "Bereich: diese Anlage",
-    "widgetEmptyState": "Noch keine Daten — füllt sich, sobald Einträge hinzugefügt werden"
+    "widgetEmptyState": "Noch keine Daten — füllt sich, sobald Einträge hinzugefügt werden",
+    "predictive": {
+      "sectionTitle": "Prädiktive Einblicke",
+      "equipmentHealth": "Anlagenzustand",
+      "costForecast": "Kostenprognose",
+      "pmOptimization": "PM-Optimierung",
+      "teamWorkload": "Team-Auslastung",
+      "insufficientData": "Unzureichende Daten",
+      "needCostHistory": "Mindestens 12 Monate an Daten erforderlich",
+      "needMaintenanceHistory": "Mehr Wartungshistorie erforderlich",
+      "noActiveTechnicians": "Keine aktiven Techniker",
+      "loadError": "Prognosen konnten nicht geladen werden",
+      "confidence": "{{percent}}% Konfidenz",
+      "quarterlyForecast": "Quartalsprognose",
+      "save": "${{amount}} sparen"
+    }
   },
   "workOrders": {
     "title": "Arbeitsauftrage",

@@ -238,7 +238,22 @@
     "overdue": "Overdue",
     "activeWorkOrders": "Active Work Orders",
     "fleetHealth": "Fleet Health",
-    "widgetEmptyState": "لا توجد بيانات بعد — ستمتلئ عند إضافة السجلات"
+    "widgetEmptyState": "لا توجد بيانات بعد — ستمتلئ عند إضافة السجلات",
+    "predictive": {
+      "sectionTitle": "رؤى تنبؤية",
+      "equipmentHealth": "سلامة المعدات",
+      "costForecast": "توقعات التكلفة",
+      "pmOptimization": "تحسين الصيانة الوقائية",
+      "teamWorkload": "عبء عمل الفريق",
+      "insufficientData": "بيانات غير كافية",
+      "needCostHistory": "يلزم بيانات 12 شهرًا على الأقل",
+      "needMaintenanceHistory": "يلزم مزيد من سجل الصيانة",
+      "noActiveTechnicians": "لا يوجد فنيون نشطون",
+      "loadError": "تعذر تحميل التوقعات",
+      "confidence": "ثقة {{percent}}%",
+      "quarterlyForecast": "توقعات ربع سنوية",
+      "save": "وفّر ${{amount}}"
+    }
   },
   "workOrders": {
     "title": "أوامر العمل",

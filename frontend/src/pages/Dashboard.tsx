@@ -1,4 +1,4 @@
-import { useMemo, Suspense } from 'react';
+import { useMemo, Suspense, lazy } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { dashboardAPI } from '../services/api';
@@ -42,6 +42,8 @@ import StatusBadge, { DaysBadge } from '../components/StatusBadge';
 import QuickActionsBar from "../components/QuickActionsBar";
 import SetupChecklist from "../components/SetupChecklist";
 import { getWidgetsForSector } from "../config/dashboardWidgetRegistry";
+
+const PredictiveWidgets = lazy(() => import('../components/dashboard/PredictiveWidgets'));
 
 // ============================================
 // DASHBOARD V7.4 — Sector-Aware Premium Layout
@@ -470,6 +472,18 @@ export default function Dashboard() {
                     })()}
                 </div>
             )}
+
+            {/* ==========================================
+               PREDICTIVE AI WIDGETS (V7.6 — universal, all sectors)
+               ========================================== */}
+            <div className="space-y-4">
+                <h2 className="text-lg font-semibold text-[rgb(var(--n-text-0))]">
+                    {t('dashboard.predictive.sectionTitle')}
+                </h2>
+                <Suspense fallback={<div className="h-64 skeleton rounded-card" />}>
+                    <PredictiveWidgets />
+                </Suspense>
+            </div>
         </div>
     );
 }

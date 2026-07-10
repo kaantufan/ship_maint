@@ -268,7 +268,22 @@
     "thisWeek": "本周",
     "noEventsThisWeek": "本周没有计划的工作",
     "scopeThisFacility": "范围：当前设施",
-    "widgetEmptyState": "暂无数据 — 添加记录后将显示"
+    "widgetEmptyState": "暂无数据 — 添加记录后将显示",
+    "predictive": {
+      "sectionTitle": "预测性洞察",
+      "equipmentHealth": "设备健康状况",
+      "costForecast": "成本预测",
+      "pmOptimization": "预防性维护优化",
+      "teamWorkload": "团队工作负荷",
+      "insufficientData": "数据不足",
+      "needCostHistory": "需要至少12个月的数据",
+      "needMaintenanceHistory": "需要更多维护历史记录",
+      "noActiveTechnicians": "没有活跃的技术人员",
+      "loadError": "无法加载预测数据",
+      "confidence": "置信度{{percent}}%",
+      "quarterlyForecast": "季度预测",
+      "save": "节省${{amount}}"
+    }
   },
   "workOrders": {
     "title": "工单",

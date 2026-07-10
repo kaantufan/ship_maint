@@ -238,7 +238,22 @@
     "overdue": "Overdue",
     "activeWorkOrders": "Active Work Orders",
     "fleetHealth": "Fleet Health",
-    "widgetEmptyState": "Pas encore de données — se remplira au fur et à mesure des saisies"
+    "widgetEmptyState": "Pas encore de données — se remplira au fur et à mesure des saisies",
+    "predictive": {
+      "sectionTitle": "Analyses Prédictives",
+      "equipmentHealth": "État des Équipements",
+      "costForecast": "Prévision des Coûts",
+      "pmOptimization": "Optimisation de la Maintenance Préventive",
+      "teamWorkload": "Charge de Travail de l'Équipe",
+      "insufficientData": "Données insuffisantes",
+      "needCostHistory": "Au moins 12 mois de données nécessaires",
+      "needMaintenanceHistory": "Plus d'historique de maintenance nécessaire",
+      "noActiveTechnicians": "Aucun technicien actif",
+      "loadError": "Impossible de charger les prévisions",
+      "confidence": "{{percent}}% de confiance",
+      "quarterlyForecast": "Prévision trimestrielle",
+      "save": "Économisez ${{amount}}"
+    }
   },
   "workOrders": {
     "title": "Ordres de travail",

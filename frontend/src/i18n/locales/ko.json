@@ -238,7 +238,22 @@
     "overdue": "Overdue",
     "activeWorkOrders": "Active Work Orders",
     "fleetHealth": "Fleet Health",
-    "widgetEmptyState": "아직 데이터가 없습니다 — 기록이 추가되면 채워집니다"
+    "widgetEmptyState": "아직 데이터가 없습니다 — 기록이 추가되면 채워집니다",
+    "predictive": {
+      "sectionTitle": "예측 인사이트",
+      "equipmentHealth": "장비 상태",
+      "costForecast": "비용 예측",
+      "pmOptimization": "PM 최적화",
+      "teamWorkload": "팀 업무량",
+      "insufficientData": "데이터가 부족합니다",
+      "needCostHistory": "12개월 이상의 데이터가 필요합니다",
+      "needMaintenanceHistory": "더 많은 유지보수 이력이 필요합니다",
+      "noActiveTechnicians": "활동 중인 기술자가 없습니다",
+      "loadError": "예측 정보를 불러올 수 없습니다",
+      "confidence": "신뢰도 {{percent}}%",
+      "quarterlyForecast": "분기별 예측",
+      "save": "${{amount}} 절감"
+    }
   },
   "workOrders": {
     "title": "작업 지시서",

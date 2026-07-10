@@ -238,7 +238,22 @@
     "overdue": "Overdue",
     "activeWorkOrders": "Active Work Orders",
     "fleetHealth": "Fleet Health",
-    "widgetEmptyState": "まだデータがありません — 記録が追加されると表示されます"
+    "widgetEmptyState": "まだデータがありません — 記録が追加されると表示されます",
+    "predictive": {
+      "sectionTitle": "予測インサイト",
+      "equipmentHealth": "設備の健全性",
+      "costForecast": "コスト予測",
+      "pmOptimization": "PM最適化",
+      "teamWorkload": "チームの作業負荷",
+      "insufficientData": "データが不足しています",
+      "needCostHistory": "12か月以上のデータが必要です",
+      "needMaintenanceHistory": "メンテナンス履歴が不足しています",
+      "noActiveTechnicians": "アクティブな技術者がいません",
+      "loadError": "予測を読み込めませんでした",
+      "confidence": "信頼度{{percent}}%",
+      "quarterlyForecast": "四半期予測",
+      "save": "${{amount}}節約"
+    }
   },
   "workOrders": {
     "title": "作業指示書",

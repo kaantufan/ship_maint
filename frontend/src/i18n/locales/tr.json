@@ -294,7 +294,22 @@
     "thisWeek": "Bu Hafta",
     "noEventsThisWeek": "Bu hafta planlı iş yok",
     "scopeThisFacility": "Kapsam: bu tesis",
-    "widgetEmptyState": "Henüz veri yok — kayıt girildikçe dolacak"
+    "widgetEmptyState": "Henüz veri yok — kayıt girildikçe dolacak",
+    "predictive": {
+      "sectionTitle": "Öngörüsel Analizler",
+      "equipmentHealth": "Ekipman Sağlığı",
+      "costForecast": "Maliyet Tahmini",
+      "pmOptimization": "PM Optimizasyonu",
+      "teamWorkload": "Ekip İş Yükü",
+      "insufficientData": "Yetersiz veri",
+      "needCostHistory": "En az 12 aylık veri gerekli",
+      "needMaintenanceHistory": "Daha fazla bakım geçmişi gerekli",
+      "noActiveTechnicians": "Aktif teknisyen yok",
+      "loadError": "Tahminler yüklenemedi",
+      "confidence": "%{{percent}} güven",
+      "quarterlyForecast": "Üç aylık tahmin",
+      "save": "${{amount}} tasarruf"
+    }
   },
   "workOrders": {
     "title": "İş Emirleri",
