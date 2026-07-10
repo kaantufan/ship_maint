@@ -599,6 +599,10 @@ router.post('/tenants/:id/impersonate', impersonateLimiter, async (req: Request,
 router.post('/tenants/:id/domains',
     body('domain').isString().isFQDN(),
     async (req: Request, res: Response) => {
+        if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
+            res.status(404).json({ success: false, error: 'Not found' });
+            return;
+        }
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
@@ -668,6 +672,10 @@ router.post('/tenants/:id/domains',
 
 // Verify domain DNS
 router.post('/tenants/:id/domains/:domainId/verify', async (req: Request, res: Response) => {
+    if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
+        res.status(404).json({ success: false, error: 'Not found' });
+        return;
+    }
     try {
         const tenantDomain = await prisma.tenantDomain.findUnique({
             where: { id: req.params.domainId },
@@ -743,6 +751,10 @@ router.post('/tenants/:id/domains/:domainId/verify', async (req: Request, res: R
 
 // Delete domain
 router.delete('/tenants/:id/domains/:domainId', async (req: Request, res: Response) => {
+    if (process.env.ENABLE_CUSTOM_DOMAINS !== 'true') {
+        res.status(404).json({ success: false, error: 'Not found' });
+        return;
+    }
     try {
         const tenantDomain = await prisma.tenantDomain.findUnique({
             where: { id: req.params.domainId }

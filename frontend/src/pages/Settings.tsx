@@ -43,6 +43,7 @@ export default function SettingsPage() {
     const { t: i18t } = useTranslation();
     const { user } = useAuthStore();
     const isAdminUser = user && checkIsAdmin(user);
+    const brandingEnabled = import.meta.env.VITE_ENABLE_BRANDING === 'true';
 
     useEffect(() => {
         const tab = searchParams.get('tab') as ActiveTab;
@@ -55,7 +56,7 @@ export default function SettingsPage() {
         { id: 'maintenanceTypes' as ActiveTab, label: i18t('settings.maintenanceTypes.title', 'Maintenance Types'), icon: Wrench },
         { id: 'terminology' as ActiveTab, label: i18t('settings.terminology'), icon: Languages },
         { id: 'language' as ActiveTab, label: i18t('settings.language'), icon: Globe },
-        ...(isAdminUser ? [{ id: 'branding' as ActiveTab, label: i18t('settings.branding'), icon: Palette }] : []),
+        ...(isAdminUser && brandingEnabled ? [{ id: 'branding' as ActiveTab, label: i18t('settings.branding'), icon: Palette }] : []),
         ...(isAdminUser ? [{ id: 'apiIntegrations' as ActiveTab, label: i18t('settings.apiKeys'), icon: Zap }] : []),
         ...(isAdminUser ? [{ id: 'feedback' as ActiveTab, label: 'Feedback', icon: MessageSquare }] : []),
     ];
@@ -105,7 +106,7 @@ export default function SettingsPage() {
             {activeTab === 'maintenanceTypes' && <MaintenanceTypesTab />}
             {activeTab === 'terminology' && <TerminologyTab />}
             {activeTab === 'language' && <LanguageTab />}
-            {activeTab === 'branding' && isAdminUser && <BrandingSettings />}
+            {activeTab === 'branding' && isAdminUser && brandingEnabled && <BrandingSettings />}
             {activeTab === 'apiIntegrations' && isAdminUser && <ApiIntegrationsSettings />}
             {activeTab === 'feedback' && isAdminUser && <FeedbackTab />}
         </div>

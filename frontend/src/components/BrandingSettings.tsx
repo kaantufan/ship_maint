@@ -1,7 +1,8 @@
 /**
- * BrandingSettings — White-label branding configuration panel.
- * Allows ADMIN / SUPER_ADMIN users to customize company branding:
- * colors, logos, app title, and login background.
+ * BrandingSettings — Tenant identity configuration panel.
+ * Allows ADMIN / SUPER_ADMIN users to customize identity branding:
+ * logos, app title, favicon, login background, support contact.
+ * (Color customization frozen in V7.6 — its CSS vars had zero consumers.)
  */
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,79 +19,12 @@ import {
     Eye,
     FloppyDisk as Save,
     CheckCircle as CheckCircle2,
-    WarningCircle as AlertCircle,
     TextT as Type,
     EnvelopeSimple as Mail,
     ArrowSquareOut as ExternalLink,
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import ConfirmDialog from './ConfirmDialog';
-
-const HEX_REGEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
-
-function ColorInput({
-    label,
-    value,
-    onChange,
-    defaultValue,
-}: {
-    label: string;
-    value: string;
-    onChange: (hex: string) => void;
-    defaultValue: string;
-}) {
-    const [inputValue, setInputValue] = useState(value);
-    const isValid = HEX_REGEX.test(inputValue);
-
-    useEffect(() => {
-        setInputValue(value);
-    }, [value]);
-
-    const handleChange = (val: string) => {
-        setInputValue(val);
-        if (HEX_REGEX.test(val)) {
-            onChange(val);
-        }
-    };
-
-    return (
-        <div className="space-y-1.5">
-            <label className="text-sm font-medium text-n-text-sub">{label}</label>
-            <div className="flex items-center gap-2">
-                <div className="relative">
-                    <input
-                        type="color"
-                        value={isValid ? inputValue : defaultValue}
-                        onChange={(e) => handleChange(e.target.value)}
-                        className="w-10 h-10 rounded-lg cursor-pointer border border-n-border bg-transparent"
-                    />
-                </div>
-                <input
-                    type="text"
-                    value={inputValue}
-                    onChange={(e) => handleChange(e.target.value)}
-                    className={`input flex-1 font-mono text-sm uppercase ${!isValid ? 'ring-2 ring-n-crit' : ''}`}
-                    placeholder="#1B2A4A"
-                    maxLength={7}
-                />
-                {inputValue !== defaultValue && (
-                    <button
-                        onClick={() => handleChange(defaultValue)}
-                        className="p-2 text-n-muted hover:text-n-text-sub transition-colors duration-200"
-                        title="Reset to default"
-                    >
-                        <RotateCcw size={14} />
-                    </button>
-                )}
-            </div>
-            {!isValid && inputValue.length > 0 && (
-                <p className="text-xs text-n-crit flex items-center gap-1">
-                    <AlertCircle size={12} /> Enter a valid hex color code
-                </p>
-            )}
-        </div>
-    );
-}
 
 function FileUploader({
     label,
@@ -280,9 +214,6 @@ export default function BrandingSettings() {
         resetAll,
     } = useBrandingMutations();
 
-    const [localPrimary, setLocalPrimary] = useState(branding.primaryColor);
-    const [localSecondary, setLocalSecondary] = useState(branding.secondaryColor);
-    const [localAccent, setLocalAccent] = useState(branding.accentColor);
     const [localTitle, setLocalTitle] = useState(branding.appTitle);
     const [localSupportEmail, setLocalSupportEmail] = useState(branding.supportEmail || '');
     const [localSupportUrl, setLocalSupportUrl] = useState(branding.supportUrl || '');
@@ -290,35 +221,22 @@ export default function BrandingSettings() {
 
     // Sync when branding loads
     useEffect(() => {
-        setLocalPrimary(branding.primaryColor);
-        setLocalSecondary(branding.secondaryColor);
-        setLocalAccent(branding.accentColor);
         setLocalTitle(branding.appTitle);
         setLocalSupportEmail(branding.supportEmail || '');
         setLocalSupportUrl(branding.supportUrl || '');
     }, [branding]);
 
     const hasChanges =
-        localPrimary !== branding.primaryColor ||
-        localSecondary !== branding.secondaryColor ||
-        localAccent !== branding.accentColor ||
         localTitle !== branding.appTitle ||
         localSupportEmail !== (branding.supportEmail || '') ||
         localSupportUrl !== (branding.supportUrl || '');
 
-    const allValid =
-        HEX_REGEX.test(localPrimary) &&
-        HEX_REGEX.test(localSecondary) &&
-        HEX_REGEX.test(localAccent) &&
-        localTitle.trim().length > 0;
+    const allValid = localTitle.trim().length > 0;
 
     const handleSave = () => {
         if (!allValid) return;
         updateBranding.mutate(
             {
-                primaryColor: localPrimary,
-                secondaryColor: localSecondary,
-                accentColor: localAccent,
                 appTitle: localTitle.trim(),
                 supportEmail: localSupportEmail.trim() || null,
                 supportUrl: localSupportUrl.trim() || null,
@@ -433,35 +351,6 @@ export default function BrandingSettings() {
                         </div>
                     </div>
 
-                    {/* Color Palette */}
-                    <div className="card p-6 space-y-5">
-                        <h4 className="text-sm font-semibold text-n-text flex items-center gap-2">
-                            <Palette size={16} className="text-n-accent" />
-                            Color Palette
-                        </h4>
-
-                        <div className="grid sm:grid-cols-3 gap-4">
-                            <ColorInput
-                                label="Primary Color"
-                                value={localPrimary}
-                                onChange={setLocalPrimary}
-                                defaultValue={DEFAULT_BRANDING.primaryColor}
-                            />
-                            <ColorInput
-                                label="Secondary Color"
-                                value={localSecondary}
-                                onChange={setLocalSecondary}
-                                defaultValue={DEFAULT_BRANDING.secondaryColor}
-                            />
-                            <ColorInput
-                                label="Accent Color"
-                                value={localAccent}
-                                onChange={setLocalAccent}
-                                defaultValue={DEFAULT_BRANDING.accentColor}
-                            />
-                        </div>
-                    </div>
-
                     {/* Logo & Assets */}
                     <div className="card p-6 space-y-6">
                         <h4 className="text-sm font-semibold text-n-text flex items-center gap-2">
@@ -522,48 +411,11 @@ export default function BrandingSettings() {
                 <div className="space-y-6">
                     <div className="sticky top-24">
                         <BrandPreview
-                            primaryColor={HEX_REGEX.test(localPrimary) ? localPrimary : DEFAULT_BRANDING.primaryColor}
-                            accentColor={HEX_REGEX.test(localAccent) ? localAccent : DEFAULT_BRANDING.accentColor}
+                            primaryColor={DEFAULT_BRANDING.primaryColor}
+                            accentColor={DEFAULT_BRANDING.accentColor}
                             appTitle={localTitle || DEFAULT_BRANDING.appTitle}
                             logoUrl={branding.logoUrl}
                         />
-
-                        {/* Color palette preview */}
-                        <div className="mt-4 card p-4">
-                            <p className="text-xs font-medium text-n-muted mb-3">Color Palette</p>
-                            <div className="space-y-2">
-                                <div>
-                                    <p className="text-[10px] text-n-muted mb-1">Primary Color</p>
-                                    <div className="flex gap-0.5 rounded-lg overflow-hidden">
-                                        {[90, 75, 60, 45, 38, 30, 22, 14].map((_l, i) => {
-                                            const pc = HEX_REGEX.test(localPrimary) ? localPrimary : DEFAULT_BRANDING.primaryColor;
-                                            return (
-                                                <div
-                                                    key={i}
-                                                    className="h-6 flex-1"
-                                                    style={{ backgroundColor: pc, opacity: 0.2 + (i * 0.1) }}
-                                                />
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-                                <div>
-                                    <p className="text-[10px] text-n-muted mb-1">Accent Color</p>
-                                    <div className="flex gap-0.5 rounded-lg overflow-hidden">
-                                        {[90, 75, 60, 45, 38, 30, 22, 14].map((_l, i) => {
-                                            const ac = HEX_REGEX.test(localAccent) ? localAccent : DEFAULT_BRANDING.accentColor;
-                                            return (
-                                                <div
-                                                    key={i}
-                                                    className="h-6 flex-1"
-                                                    style={{ backgroundColor: ac, opacity: 0.2 + (i * 0.1) }}
-                                                />
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
                     </div>
                 </div>
             </div>

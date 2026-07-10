@@ -305,7 +305,8 @@ export default function TenantDetailPage() {
                 </div>
             </div>
 
-            {/* Custom Domains */}
+            {/* Custom Domains — hidden unless VITE_ENABLE_CUSTOM_DOMAINS=true (backend guard is the 2nd line of defense) */}
+            {import.meta.env.VITE_ENABLE_CUSTOM_DOMAINS === 'true' && (
             <div className="bg-n-panel rounded-lg border border-n-border shadow-panel p-6">
                 <h2 className="text-lg font-semibold text-n-text mb-4">Custom Domains</h2>
 
@@ -355,6 +356,7 @@ export default function TenantDetailPage() {
                     </button>
                 </div>
             </div>
+            )}
         </div>
     );
 }

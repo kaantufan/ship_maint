@@ -16,6 +16,8 @@ declare module 'virtual:pwa-register' {
 
 interface ImportMetaEnv {
     readonly VITE_API_URL: string;
+    readonly VITE_ENABLE_BRANDING?: string;
+    readonly VITE_ENABLE_CUSTOM_DOMAINS?: string;
 }
 
 interface ImportMeta {
