@@ -21,7 +21,6 @@ export { surveysAPI } from './surveys';
 export { certificatesAPI } from './certificates';
 export { complianceAPI } from './compliance';
 export { purchaseOrdersAPI } from './purchaseOrders';
-export { sensorsAPI as sensorAPI, timeEntriesAPI } from './sensors';
 export { measurementsAPI } from './measurements';
 export type { MeasurementSensorType, CreateMeasurementInput } from './measurements';
 export { workOrderCommentsAPI } from './workOrderComments';

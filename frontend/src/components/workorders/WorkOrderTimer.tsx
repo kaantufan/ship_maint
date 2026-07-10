@@ -18,7 +18,7 @@ import { Input, Textarea } from '../ui/input';
 import { Badge } from '../ui/badge';
 import { Card, CardHeader, CardContent } from '../ui/card';
 import { cn } from '../../lib/utils';
-import type { TimeEntry } from '../../types/sensors';
+import type { TimeEntry } from '../../types/timeEntry';
 
 interface WorkOrderTimerProps {
     workOrderId: string;
