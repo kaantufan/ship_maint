@@ -360,7 +360,15 @@
     "scheduled": "Scheduled",
     "actual": "Actual",
     "facilityRequired": "Facility is required",
-    "created": "Work order created"
+    "created": "Work order created",
+    "documents": {
+      "title": "ドキュメント",
+      "add": "ドキュメントを追加",
+      "empty": "添付されたドキュメントはありません",
+      "uploading": "アップロード中...",
+      "uploadSuccess": "ドキュメントをアップロードしました",
+      "uploadError": "ドキュメントのアップロードに失敗しました"
+    }
   },
   "maintenance": {
     "title": "メンテナンス記録",

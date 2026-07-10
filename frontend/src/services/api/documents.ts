@@ -22,6 +22,14 @@ export const documentsAPI = {
         const { data } = await api.delete(`/documents/${id}`);
         return data;
     },
+    uploadForWorkOrder: async (workOrderId: string, file: File) => {
+        const formData = new FormData();
+        formData.append('file', file);
+        const { data } = await api.post(`/documents/upload/wo/${workOrderId}`, formData, {
+            headers: { 'Content-Type': 'multipart/form-data' }
+        });
+        return data;
+    },
     getDownloadUrl: (id: string) => `${API_BASE_URL}/documents/${id}/download`
 };
 

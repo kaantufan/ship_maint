@@ -360,7 +360,15 @@
     "scheduled": "Scheduled",
     "actual": "Actual",
     "facilityRequired": "Facility is required",
-    "created": "Work order created"
+    "created": "Work order created",
+    "documents": {
+      "title": "المستندات",
+      "add": "إضافة مستند",
+      "empty": "لا توجد مستندات مرفقة",
+      "uploading": "جارٍ الرفع...",
+      "uploadSuccess": "تم رفع المستند",
+      "uploadError": "فشل رفع المستند"
+    }
   },
   "maintenance": {
     "title": "سجلات الصيانة",

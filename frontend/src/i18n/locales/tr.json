@@ -385,7 +385,15 @@
       "emergency": "Acil Müdahale"
     },
     "facilityRequired": "Tesis seçimi zorunludur",
-    "created": "İş emri oluşturuldu"
+    "created": "İş emri oluşturuldu",
+    "documents": {
+      "title": "Dokümanlar",
+      "add": "Doküman Ekle",
+      "empty": "Eklenmiş doküman yok",
+      "uploading": "Yükleniyor...",
+      "uploadSuccess": "Doküman yüklendi",
+      "uploadError": "Doküman yüklenemedi"
+    }
   },
   "maintenance": {
     "title": "Bakım Kayıtları",

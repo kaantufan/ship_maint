@@ -360,7 +360,15 @@
     "scheduled": "Scheduled",
     "actual": "Actual",
     "facilityRequired": "Facility is required",
-    "created": "Work order created"
+    "created": "Work order created",
+    "documents": {
+      "title": "Documents",
+      "add": "Ajouter un document",
+      "empty": "Aucun document joint",
+      "uploading": "Téléchargement...",
+      "uploadSuccess": "Document téléchargé",
+      "uploadError": "Échec du téléchargement du document"
+    }
   },
   "maintenance": {
     "title": "Registres de maintenance",

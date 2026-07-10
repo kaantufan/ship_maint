@@ -136,6 +136,73 @@ router.post(
     }
 );
 
+// Upload document for a work order (service report, PDF attachment, etc.)
+router.post(
+    '/upload/wo/:workOrderId',
+    uploadLimiter,
+    authenticate,
+    upload.single('file'),
+    async (req: Request, res: Response) => {
+        try {
+            const { workOrderId } = req.params;
+            const file = req.file;
+            const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
+
+            if (!file) {
+                res.status(400).json({ success: false, error: 'No file uploaded' });
+                return;
+            }
+
+            // Verify work order exists (extension scopes to company)
+            const workOrder = await db.workOrder.findFirst({
+                where: { id: workOrderId },
+                select: { id: true, facilityId: true }
+            });
+
+            if (!workOrder) {
+                res.status(404).json({ success: false, error: 'Work order not found' });
+                return;
+            }
+
+            // H2-fix pattern — facility isolation: only upload to a work order in a
+            // facility the user can access.
+            const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN;
+            if (!isAdmin && workOrder.facilityId && !(await assertFacilityAccess(user, workOrder.facilityId))) {
+                res.status(403).json({ success: false, error: 'No access to this facility' });
+                return;
+            }
+
+            // Upload via StorageService (S3 or local)
+            const storageKey = await storageService.upload(
+                user.companyId,
+                'documents',
+                file.originalname,
+                file.buffer,
+                file.mimetype
+            );
+
+            const document = await db.document.create({
+                data: {
+                    workOrderId,
+                    fileName: file.originalname,
+                    filePath: storageKey,
+                    fileType: file.mimetype,
+                    fileSize: file.size,
+                    category: 'GENERAL',
+                    uploadedById: user.id,
+                    companyId: user.companyId
+                }
+            });
+
+            res.status(201).json({ success: true, data: document });
+        } catch (error) {
+            logger.error('Upload error', { error, userId: req.user?.id, path: req.path, method: req.method });
+            res.status(500).json({ success: false, error: 'Failed to upload file' });
+        }
+    }
+);
+
 // Get document by ID (view/preview)
 router.get('/:id', authenticate, async (req: Request, res: Response) => {
     try {

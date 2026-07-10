@@ -360,7 +360,15 @@
     "waitingReason": "Waiting Reason",
     "waitingSince": "Waiting since",
     "facilityRequired": "Anlage ist erforderlich",
-    "created": "Arbeitsauftrag erstellt"
+    "created": "Arbeitsauftrag erstellt",
+    "documents": {
+      "title": "Dokumente",
+      "add": "Dokument hinzufügen",
+      "empty": "Keine Dokumente angehängt",
+      "uploading": "Wird hochgeladen...",
+      "uploadSuccess": "Dokument hochgeladen",
+      "uploadError": "Dokument konnte nicht hochgeladen werden"
+    }
   },
   "maintenance": {
     "title": "Wartungsaufzeichnungen",

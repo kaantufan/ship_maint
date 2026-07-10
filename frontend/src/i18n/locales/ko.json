@@ -360,7 +360,15 @@
     "scheduled": "Scheduled",
     "actual": "Actual",
     "facilityRequired": "Facility is required",
-    "created": "Work order created"
+    "created": "Work order created",
+    "documents": {
+      "title": "문서",
+      "add": "문서 추가",
+      "empty": "첨부된 문서가 없습니다",
+      "uploading": "업로드 중...",
+      "uploadSuccess": "문서가 업로드되었습니다",
+      "uploadError": "문서 업로드에 실패했습니다"
+    }
   },
   "maintenance": {
     "title": "유지보수 기록",

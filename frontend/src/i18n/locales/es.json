@@ -360,7 +360,15 @@
     "scheduled": "Scheduled",
     "actual": "Actual",
     "facilityRequired": "La instalación es obligatoria",
-    "created": "Orden de trabajo creada"
+    "created": "Orden de trabajo creada",
+    "documents": {
+      "title": "Documentos",
+      "add": "Añadir Documento",
+      "empty": "No hay documentos adjuntos",
+      "uploading": "Subiendo...",
+      "uploadSuccess": "Documento subido",
+      "uploadError": "No se pudo subir el documento"
+    }
   },
   "maintenance": {
     "title": "Registros de mantenimiento",

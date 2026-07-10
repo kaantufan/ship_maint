@@ -1,14 +1,15 @@
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import {
     ArrowLeft, Calendar, Clock, User, Buildings as Building2, Wrench, GearSix as Settings2,
     CheckCircle as CheckCircle2, Circle, Plus, Trash as Trash2, Play, XCircle,
-    FileText, Package, PauseCircle, ChatText as MessageSquare
+    FileText, Package, PauseCircle, ChatText as MessageSquare, DownloadSimple as Download,
+    Paperclip
 } from '@phosphor-icons/react';
-import { workOrdersAPI } from '../services/api';
+import { workOrdersAPI, documentsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin, hasPermission } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
@@ -136,6 +137,24 @@ export default function WorkOrderDetail() {
 
     const invalidate = () => queryClient.invalidateQueries({ queryKey: queryKeys.workOrders.detail(id!) });
 
+    const documentInputRef = useRef<HTMLInputElement>(null);
+    const uploadDocumentMutation = useMutation({
+        mutationFn: (file: File) => documentsAPI.uploadForWorkOrder(id!, file),
+        onSuccess: () => {
+            toast.success(i18t('workOrders.documents.uploadSuccess', 'Document uploaded'));
+            invalidate();
+        },
+        onError: (error: any) => {
+            toast.error(error.response?.data?.error?.message || error.response?.data?.error || i18t('workOrders.documents.uploadError', 'Failed to upload document'));
+        },
+    });
+
+    const handleDocumentFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (file) uploadDocumentMutation.mutate(file);
+        e.target.value = '';
+    };
+
     const canManage = hasPermission(user, 'WORK_ORDER_MANAGE') || isAdmin(user);
     const isAssignee = workOrder?.assignedToId === user?.id;
     const canEdit = canManage || isAssignee;
@@ -255,6 +274,13 @@ export default function WorkOrderDetail() {
             day: '2-digit', month: '2-digit', year: 'numeric',
             hour: '2-digit', minute: '2-digit'
         });
+    };
+
+    const formatFileSize = (bytes?: number) => {
+        if (!bytes) return '-';
+        if (bytes < 1024) return `${bytes} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
     };
 
     const isOverdue = workOrder?.dueDate && !isFinished && new Date(workOrder.dueDate) < new Date();
@@ -447,6 +473,70 @@ export default function WorkOrderDetail() {
                             </div>
                         </div>
                     )}
+
+                    {/* Documents */}
+                    <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
+                        <div className="flex items-center justify-between mb-3">
+                            <h3 className="text-sm font-semibold text-n-text flex items-center gap-2">
+                                <Paperclip size={16} />
+                                {i18t('workOrders.documents.title', 'Documents')}
+                                {workOrder.documents?.length > 0 && (
+                                    <span className="text-xs font-normal text-n-muted">({workOrder.documents.length})</span>
+                                )}
+                            </h3>
+                            {canManage && (
+                                <>
+                                    <input
+                                        ref={documentInputRef}
+                                        type="file"
+                                        accept="application/pdf,image/jpeg,image/png,image/gif,image/webp,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                        className="hidden"
+                                        onChange={handleDocumentFileChange}
+                                    />
+                                    <button
+                                        onClick={() => documentInputRef.current?.click()}
+                                        disabled={uploadDocumentMutation.isPending}
+                                        className="btn-secondary btn-sm flex items-center gap-1.5"
+                                    >
+                                        <Plus size={14} />
+                                        {uploadDocumentMutation.isPending
+                                            ? i18t('workOrders.documents.uploading', 'Uploading...')
+                                            : i18t('workOrders.documents.add', 'Add Document')}
+                                    </button>
+                                </>
+                            )}
+                        </div>
+
+                        {workOrder.documents?.length > 0 ? (
+                            <div className="space-y-2">
+                                {workOrder.documents.map((doc: any) => (
+                                    <div key={doc.id} className="flex items-center justify-between gap-3 text-sm p-2.5 rounded-lg bg-n-panel-alt">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <FileText size={16} className="text-n-accent flex-shrink-0" />
+                                            <div className="min-w-0">
+                                                <p className="text-n-text-sub truncate">{doc.fileName}</p>
+                                                <p className="text-xs text-n-muted">
+                                                    {formatFileSize(doc.fileSize)} · {formatDate(doc.createdAt)}
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <a
+                                            href={documentsAPI.getDownloadUrl(doc.id)}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="btn-secondary btn-sm flex-shrink-0"
+                                        >
+                                            <Download size={14} />
+                                        </a>
+                                    </div>
+                                ))}
+                            </div>
+                        ) : (
+                            <p className="text-sm text-n-muted text-center py-4">
+                                {i18t('workOrders.documents.empty', 'No documents attached')}
+                            </p>
+                        )}
+                    </div>
 
                     {/* Notes */}
                     {workOrder.notes && (

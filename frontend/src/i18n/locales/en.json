@@ -385,7 +385,15 @@
       "emergency": "Emergency Response"
     },
     "facilityRequired": "Facility is required",
-    "created": "Work order created"
+    "created": "Work order created",
+    "documents": {
+      "title": "Documents",
+      "add": "Add Document",
+      "empty": "No documents attached",
+      "uploading": "Uploading...",
+      "uploadSuccess": "Document uploaded",
+      "uploadError": "Failed to upload document"
+    }
   },
   "maintenance": {
     "title": "Maintenance Records",

@@ -360,7 +360,15 @@
     "scheduled": "Scheduled",
     "actual": "Actual",
     "facilityRequired": "必须选择设施",
-    "created": "工单已创建"
+    "created": "工单已创建",
+    "documents": {
+      "title": "文档",
+      "add": "添加文档",
+      "empty": "暂无附加文档",
+      "uploading": "上传中...",
+      "uploadSuccess": "文档已上传",
+      "uploadError": "文档上传失败"
+    }
   },
   "maintenance": {
     "title": "维护记录",

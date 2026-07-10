@@ -360,7 +360,15 @@
     "scheduled": "Scheduled",
     "actual": "Actual",
     "facilityRequired": "Необходимо выбрать объект",
-    "created": "Наряд создан"
+    "created": "Наряд создан",
+    "documents": {
+      "title": "Документы",
+      "add": "Добавить документ",
+      "empty": "Нет прикреплённых документов",
+      "uploading": "Загрузка...",
+      "uploadSuccess": "Документ загружен",
+      "uploadError": "Не удалось загрузить документ"
+    }
   },
   "maintenance": {
     "title": "Записи ТО",

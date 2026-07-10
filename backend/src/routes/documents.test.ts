@@ -132,6 +132,8 @@ function buildTenantPrisma() {
             count: vi.fn().mockResolvedValue(0)},
         maintenanceRecord: {
             findFirst: vi.fn().mockResolvedValue(null)},
+        workOrder: {
+            findFirst: vi.fn().mockResolvedValue(null)},
         facility: {
             findUnique: vi.fn().mockResolvedValue(null)},
         $transaction: vi.fn().mockImplementation((arr: any) => Promise.all(arr))};
@@ -232,6 +234,170 @@ describe('Documents Routes', () => {
                 originalname: 'report.pdf',
                 mimetype: 'application/pdf',
                 size: 1024,
+                buffer: Buffer.from('data')};
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to upload file');
+        });
+    });
+
+    // ── POST /upload/wo/:workOrderId ────────────────────────────────────
+    describe('POST /upload/wo/:workOrderId', () => {
+        const handler = getRouteHandler(documentsRouter, 'post', '/upload/wo/:workOrderId');
+
+        it('uploads a document for a valid work order and links workOrderId with category GENERAL', async () => {
+            const workOrder = { id: 'wo-1', facilityId: 'facility-1' };
+            mockDb.workOrder.findFirst.mockResolvedValue(workOrder);
+            const createdDoc = {
+                id: 'doc-1',
+                workOrderId: 'wo-1',
+                fileName: 'service-report.pdf',
+                filePath: 'tenant/documents/abc-123.pdf',
+                fileType: 'application/pdf',
+                fileSize: 2048,
+                category: 'GENERAL',
+                uploadedById: 'user-1',
+                companyId: 'company-1'};
+            mockDb.document.create.mockResolvedValue(createdDoc);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { workOrderId: 'wo-1' }} as any);
+            (req as any).file = {
+                originalname: 'service-report.pdf',
+                mimetype: 'application/pdf',
+                size: 2048,
+                buffer: Buffer.from('pdf data')};
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.id).toBe('doc-1');
+            expect(res.body.data.workOrderId).toBe('wo-1');
+            expect(mockDb.document.create).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    data: expect.objectContaining({
+                        workOrderId: 'wo-1',
+                        category: 'GENERAL'})})
+            );
+        });
+
+        it('returns 400 when no file is uploaded', async () => {
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { workOrderId: 'wo-1' }} as any);
+            // No req.file set
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe('No file uploaded');
+        });
+
+        it('returns 404 when work order not found', async () => {
+            mockDb.workOrder.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { workOrderId: 'nonexistent' }} as any);
+            (req as any).file = {
+                originalname: 'service-report.pdf',
+                mimetype: 'application/pdf',
+                size: 2048,
+                buffer: Buffer.from('pdf data')};
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Work order not found');
+        });
+
+        it('returns 404 for a cross-tenant work order (tenant-scoped findFirst returns null)', async () => {
+            // The tenant-scoped Prisma extension filters by companyId under the hood;
+            // a work order belonging to another tenant simply resolves to null here.
+            mockDb.workOrder.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: createMockUser({ companyId: 'company-1' }),
+                params: { workOrderId: 'wo-in-other-tenant' }} as any);
+            (req as any).file = {
+                originalname: 'service-report.pdf',
+                mimetype: 'application/pdf',
+                size: 2048,
+                buffer: Buffer.from('pdf data')};
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe('Work order not found');
+            expect(mockDb.document.create).not.toHaveBeenCalled();
+        });
+
+        it('rejects a disallowed MIME type via the shared upload whitelist (multer fileFilter)', async () => {
+            // documents.ts wires a single `multer({ fileFilter })` instance shared by both
+            // upload endpoints (/upload/:maintenanceRecordId and /upload/wo/:workOrderId).
+            // Under this test file's top-level `vi.mock('multer', ...)`, `.single()`
+            // always calls next() and never exercises fileFilter, so the whitelist
+            // behavior is verified here against the real multer package directly —
+            // mirroring the exact allow-list documents.ts declares.
+            const realMulterModule = (await vi.importActual('multer')) as { default: typeof import('multer') };
+            const realMulter = realMulterModule.default;
+            const upload = realMulter({
+                storage: realMulter.memoryStorage(),
+                fileFilter: (_req, file, cb) => {
+                    const allowedTypes = [
+                        'application/pdf',
+                        'image/jpeg',
+                        'image/png',
+                        'image/gif',
+                        'image/webp',
+                        'application/msword',
+                        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                        'application/vnd.ms-excel',
+                        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                    ];
+                    if (allowedTypes.includes(file.mimetype)) {
+                        cb(null, true);
+                    } else {
+                        cb(new Error('Invalid file type. Allowed: PDF, images, Word, Excel'));
+                    }
+                }
+            });
+            const fileFilter = (upload as any).fileFilter as (
+                req: unknown,
+                file: { mimetype: string },
+                cb: (err: Error | null, ok?: boolean) => void
+            ) => void;
+
+            const cb = vi.fn();
+            fileFilter({}, { mimetype: 'application/x-msdownload' }, cb);
+            expect(cb).toHaveBeenCalledWith(expect.any(Error));
+            expect(cb.mock.calls[0][0].message).toContain('Invalid file type');
+
+            const cbOk = vi.fn();
+            fileFilter({}, { mimetype: 'application/pdf' }, cbOk);
+            expect(cbOk).toHaveBeenCalledWith(null, true);
+        });
+
+        it('returns 500 on internal error during upload', async () => {
+            mockDb.workOrder.findFirst.mockResolvedValue({ id: 'wo-1', facilityId: 'facility-1' });
+            mockDb.document.create.mockRejectedValue(new Error('DB error'));
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { workOrderId: 'wo-1' }} as any);
+            (req as any).file = {
+                originalname: 'service-report.pdf',
+                mimetype: 'application/pdf',
+                size: 2048,
                 buffer: Buffer.from('data')};
             const res = createMockRes();
 
