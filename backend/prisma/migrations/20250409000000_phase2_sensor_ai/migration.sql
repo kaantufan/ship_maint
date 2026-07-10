@@ -8,8 +8,31 @@
 CREATE EXTENSION IF NOT EXISTS vector;
 
 -- ============================================
--- 2. Update DocumentEmbedding table for pgvector
+-- 2. Create DocumentEmbedding table + pgvector column
 -- ============================================
+-- V7.2.2 HOTFIX (2026-05-26): document_embeddings table was originally created
+-- via `prisma db push` not a migration, so a fresh `migrate deploy` would fail.
+-- Adding idempotent CREATE TABLE here so this migration is self-contained.
+-- FK constraints to documents + companies are added later by
+-- 20260524000000_v72_relational_integrity (V7.2 R7 — relational integrity refactor).
+CREATE TABLE IF NOT EXISTS "document_embeddings" (
+    id           TEXT PRIMARY KEY DEFAULT gen_random_uuid()::TEXT,
+    "documentId" TEXT,
+    "chunkIndex" INTEGER NOT NULL,
+    content      TEXT NOT NULL,
+    metadata     JSONB,
+    "createdAt"  TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "companyId"  TEXT NOT NULL,
+    "facilityId" TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "document_embeddings_companyId_documentId_chunkIndex_key"
+    ON "document_embeddings"("companyId", "documentId", "chunkIndex");
+CREATE INDEX IF NOT EXISTS "document_embeddings_companyId_idx"
+    ON "document_embeddings"("companyId");
+CREATE INDEX IF NOT EXISTS "document_embeddings_facilityId_idx"
+    ON "document_embeddings"("facilityId");
+
 -- Add embedding column with 1536 dimensions (OpenAI compatible)
 ALTER TABLE "document_embeddings" ADD COLUMN IF NOT EXISTS embedding vector(1536);
 
