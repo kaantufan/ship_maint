@@ -107,22 +107,6 @@ describe('queryKeys.branding', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Sensors
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe('queryKeys.sensors', () => {
-    it('predictions(partId) includes partId', () => {
-        const key = queryKeys.sensors.predictions('part-55');
-        expect(key).toContain('part-55');
-    });
-
-    it('readings(sensorId) includes sensorId', () => {
-        const key = queryKeys.sensors.readings('sensor-1');
-        expect(key).toContain('sensor-1');
-    });
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Certificates
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -147,7 +131,7 @@ describe('queryKeys — domain coverage', () => {
             'maintenance', 'workOrders', 'inventory', 'bom', 'suppliers',
             'personnel', 'ranks', 'notifications', 'manuals', 'branding',
             'myAccount', 'qr', 'integrations', 'certificates', 'surveys',
-            'compliance', 'purchaseOrders', 'sensors', 'timeEntries',
+            'compliance', 'purchaseOrders', 'timeEntries',
         ];
 
         for (const domain of expected) {

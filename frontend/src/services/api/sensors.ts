@@ -4,7 +4,6 @@ import type {
     CreateSensorReadingInput,
     UpdateThresholdInput,
     SensorFilterOptions,
-    SensorSimulationConfig,
 } from '../../types/sensors';
 
 export const sensorsAPI = {
@@ -108,27 +107,6 @@ export const sensorsAPI = {
 
     acknowledgeAlert: async (alertId: string) => {
         const { data } = await api.post(`/sensor-alerts/${alertId}/acknowledge`);
-        return data;
-    },
-
-    // Simulator
-    getSimulatorStatus: async (sensorId: string) => {
-        const { data } = await api.get(`/sensors/${sensorId}/simulator`);
-        return data;
-    },
-
-    startSimulator: async (sensorId: string, config: SensorSimulationConfig) => {
-        const { data } = await api.post(`/sensors/${sensorId}/simulator/start`, config);
-        return data;
-    },
-
-    stopSimulator: async (sensorId: string) => {
-        const { data } = await api.post(`/sensors/${sensorId}/simulator/stop`);
-        return data;
-    },
-
-    updateSimulatorConfig: async (sensorId: string, config: Partial<SensorSimulationConfig>) => {
-        const { data } = await api.put(`/sensors/${sensorId}/simulator`, config);
         return data;
     },
 };

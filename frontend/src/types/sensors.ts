@@ -128,17 +128,3 @@ export interface TimeRange {
     end: string;
 }
 
-export interface SensorSimulationConfig {
-    sensorId: string;
-    scenario: 'NORMAL' | 'DEGRADATION' | 'FAILURE' | 'SPIKE';
-    interval: number;
-    variance: number;
-    active: boolean;
-}
-
-export interface SensorSimulatorStatus {
-    running: boolean;
-    scenario: string;
-    elapsedTime: number;
-    readingsGenerated: number;
-}
