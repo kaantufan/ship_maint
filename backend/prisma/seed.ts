@@ -68,7 +68,7 @@ async function main() {
             email: 'admin@test.com',
             passwordHash: company2AdminPassword,
             name: 'Test Operations Admin',
-            role: UserRole.SYSTEM_ADMIN,
+            role: UserRole.ADMIN,
             status: UserStatus.APPROVED,
             companyId: company2.id
         }
@@ -225,7 +225,7 @@ async function main() {
             email: 'ops.admin@demo.com',
             passwordHash: adminPassword,
             name: 'Demo Operations Admin',
-            role: UserRole.SYSTEM_ADMIN,
+            role: UserRole.ADMIN,
             status: UserStatus.APPROVED,
             companyId: company.id
         }
@@ -239,7 +239,7 @@ async function main() {
             email: 'chief.eng@demo.com',
             passwordHash: chiefPassword,
             name: 'Deniz Aras',
-            role: UserRole.PERSONNEL,
+            role: UserRole.MANAGER,
             status: UserStatus.APPROVED,
             rankId: chiefRank.id,
             companyId: company.id
@@ -254,7 +254,7 @@ async function main() {
             email: 'second.eng@demo.com',
             passwordHash: engineerPassword,
             name: 'Mert Kaan',
-            role: UserRole.PERSONNEL,
+            role: UserRole.TECHNICIAN,
             status: UserStatus.APPROVED,
             rankId: secondRank.id,
             companyId: company.id
