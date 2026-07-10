@@ -72,6 +72,11 @@ export const queryKeys = {
         byPart: (partId: string | undefined) => ['bom', partId] as const,
     },
 
+    // Measurements (manual entry — see components/measurements/ManualMeasurementForm)
+    measurements: {
+        history: (partId: string | undefined) => ['measurements-history', partId] as const,
+    },
+
     // Suppliers
     suppliers: {
         all: () => ['suppliers'] as const,

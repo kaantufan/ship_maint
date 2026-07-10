@@ -22,6 +22,8 @@ export { certificatesAPI } from './certificates';
 export { complianceAPI } from './compliance';
 export { purchaseOrdersAPI } from './purchaseOrders';
 export { sensorsAPI as sensorAPI, timeEntriesAPI } from './sensors';
+export { measurementsAPI } from './measurements';
+export type { MeasurementSensorType, CreateMeasurementInput } from './measurements';
 export { workOrderCommentsAPI } from './workOrderComments';
 export { searchAPI } from './search';
 export type { GlobalSearchResults } from './search';

@@ -1757,5 +1757,30 @@
     "popupBlocked": "Druckfenster konnte nicht geöffnet werden. Überprüfen Sie Ihren Popup-Blocker.",
     "downloadSuccess": "{{count}} QR-Codes heruntergeladen",
     "downloadFailed": "Download fehlgeschlagen"
+  },
+  "measurements": {
+    "title": "Messung hinzufügen",
+    "addButton": "Messung erfassen",
+    "type": "Messungstyp",
+    "value": "Wert",
+    "unit": "Einheit",
+    "date": "Datum & Uhrzeit",
+    "note": "Notiz (optional)",
+    "notePlaceholder": "Beobachtungen, Bedingungen usw.",
+    "submit": "Messung speichern",
+    "success": "Messung erfasst",
+    "error": "Messung konnte nicht gespeichert werden",
+    "errorValue": "Geben Sie einen gültigen numerischen Wert ein",
+    "errorUnit": "Einheit ist erforderlich",
+    "selectPart": "Teil auswählen",
+    "types": {
+      "temperature": "Temperatur",
+      "vibration": "Vibration",
+      "pressure": "Druck",
+      "humidity": "Luftfeuchtigkeit",
+      "current": "Strom",
+      "rpm": "Drehzahl (U/min)",
+      "custom": "Benutzerdefiniert"
+    }
   }
 }

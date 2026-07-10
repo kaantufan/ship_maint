@@ -1757,5 +1757,30 @@
     "popupBlocked": "Print window could not be opened. Check your popup blocker.",
     "downloadSuccess": "{{count}} QR codes downloaded",
     "downloadFailed": "Download failed"
+  },
+  "measurements": {
+    "title": "Add Measurement",
+    "addButton": "Add Measurement",
+    "type": "Measurement Type",
+    "value": "Value",
+    "unit": "Unit",
+    "date": "Date & Time",
+    "note": "Note (optional)",
+    "notePlaceholder": "Observations, conditions, etc.",
+    "submit": "Save Measurement",
+    "success": "Measurement recorded",
+    "error": "Could not record measurement",
+    "errorValue": "Enter a valid numeric value",
+    "errorUnit": "Unit is required",
+    "selectPart": "Select Part",
+    "types": {
+      "temperature": "Temperature",
+      "vibration": "Vibration",
+      "pressure": "Pressure",
+      "humidity": "Humidity",
+      "current": "Current",
+      "rpm": "RPM",
+      "custom": "Custom"
+    }
   }
 }

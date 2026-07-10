@@ -20,6 +20,7 @@ import {
     Gauge,
     Package,
     Printer,
+    Thermometer,
     X
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
@@ -28,6 +29,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import HintButton from '../components/HintButton';
 import QRCodeButton from '../components/QRCodeButton';
 import QRPrintSheet from '../components/QRPrintSheet';
+import ManualMeasurementForm from '../components/measurements/ManualMeasurementForm';
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
 
@@ -58,6 +60,9 @@ export default function FacilityDetail() {
     const [rhReading, setRhReading] = useState('');
     const [rhNotes, setRhNotes] = useState('');
     const [rhLoading, setRhLoading] = useState(false);
+
+    // Manual measurement modal state
+    const [measurementModal, setMeasurementModal] = useState<{ isOpen: boolean; part?: any }>({ isOpen: false });
 
     // BOM modal state
     const [bomModal, setBomModal] = useState<{ isOpen: boolean; part?: any }>({ isOpen: false });
@@ -431,6 +436,14 @@ export default function FacilityDetail() {
                                                     <div className="flex gap-1 items-center">
                                                         {/* QR Code */}
                                                         <QRCodeButton entityType="part" entityId={part.id} entityName={part.name} variant="icon" />
+                                                        {/* Manual Measurement Button */}
+                                                        <button
+                                                            onClick={() => setMeasurementModal({ isOpen: true, part })}
+                                                            className="p-1.5 rounded-lg text-n-accent-light hover:text-n-accent-light hover:bg-n-accent/10 transition-colors duration-200 ease-maritime"
+                                                            title={i18t('measurements.addButton', 'Add Measurement')}
+                                                        >
+                                                            <Thermometer className="w-3.5 h-3.5" />
+                                                        </button>
                                                         {/* BOM Button */}
                                                         {canManage && (
                                                             <button
@@ -629,6 +642,22 @@ export default function FacilityDetail() {
                         </button>
                     </div>
                 </div>
+            </Modal>
+
+            {/* Manual Measurement Modal */}
+            <Modal
+                isOpen={measurementModal.isOpen}
+                onClose={() => setMeasurementModal({ isOpen: false })}
+                title={`${i18t('measurements.title', 'Add Measurement')}${measurementModal.part ? ` — ${measurementModal.part.name}` : ''}`}
+                size="sm"
+            >
+                {measurementModal.part && (
+                    <ManualMeasurementForm
+                        partId={measurementModal.part.id}
+                        onSuccess={() => setMeasurementModal({ isOpen: false })}
+                        onCancel={() => setMeasurementModal({ isOpen: false })}
+                    />
+                )}
             </Modal>
 
             {/* BOM (Bill of Materials) Modal */}

@@ -1757,5 +1757,30 @@
     "popupBlocked": "인쇄 창을 열 수 없습니다. 팝업 차단기를 확인하세요.",
     "downloadSuccess": "QR 코드 {{count}}개를 다운로드했습니다",
     "downloadFailed": "다운로드 실패"
+  },
+  "measurements": {
+    "title": "측정값 추가",
+    "addButton": "측정값 입력",
+    "type": "측정 유형",
+    "value": "값",
+    "unit": "단위",
+    "date": "날짜 및 시간",
+    "note": "메모 (선택)",
+    "notePlaceholder": "관찰 사항, 조건 등",
+    "submit": "측정값 저장",
+    "success": "측정값이 기록되었습니다",
+    "error": "측정값을 기록할 수 없습니다",
+    "errorValue": "유효한 숫자 값을 입력하세요",
+    "errorUnit": "단위는 필수입니다",
+    "selectPart": "부품 선택",
+    "types": {
+      "temperature": "온도",
+      "vibration": "진동",
+      "pressure": "압력",
+      "humidity": "습도",
+      "current": "전류",
+      "rpm": "회전수 (RPM)",
+      "custom": "사용자 지정"
+    }
   }
 }

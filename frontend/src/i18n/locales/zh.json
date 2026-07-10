@@ -1757,5 +1757,30 @@
     "popupBlocked": "无法打开打印窗口。请检查您的弹出窗口拦截器。",
     "downloadSuccess": "已下载 {{count}} 个二维码",
     "downloadFailed": "下载失败"
+  },
+  "measurements": {
+    "title": "添加测量值",
+    "addButton": "录入测量值",
+    "type": "测量类型",
+    "value": "数值",
+    "unit": "单位",
+    "date": "日期和时间",
+    "note": "备注（可选）",
+    "notePlaceholder": "观察结果、条件等",
+    "submit": "保存测量值",
+    "success": "测量值已记录",
+    "error": "无法记录测量值",
+    "errorValue": "请输入有效的数值",
+    "errorUnit": "单位为必填项",
+    "selectPart": "选择部件",
+    "types": {
+      "temperature": "温度",
+      "vibration": "振动",
+      "pressure": "压力",
+      "humidity": "湿度",
+      "current": "电流",
+      "rpm": "转速 (RPM)",
+      "custom": "自定义"
+    }
   }
 }

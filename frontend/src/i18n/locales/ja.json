@@ -1757,5 +1757,30 @@
     "popupBlocked": "印刷ウィンドウを開けませんでした。ポップアップブロッカーを確認してください。",
     "downloadSuccess": "{{count}} 件のQRコードをダウンロードしました",
     "downloadFailed": "ダウンロードに失敗しました"
+  },
+  "measurements": {
+    "title": "測定値を追加",
+    "addButton": "測定値を入力",
+    "type": "測定タイプ",
+    "value": "値",
+    "unit": "単位",
+    "date": "日時",
+    "note": "メモ（任意）",
+    "notePlaceholder": "観察事項、条件など",
+    "submit": "測定値を保存",
+    "success": "測定値を記録しました",
+    "error": "測定値を記録できませんでした",
+    "errorValue": "有効な数値を入力してください",
+    "errorUnit": "単位は必須です",
+    "selectPart": "部品を選択",
+    "types": {
+      "temperature": "温度",
+      "vibration": "振動",
+      "pressure": "圧力",
+      "humidity": "湿度",
+      "current": "電流",
+      "rpm": "回転数 (RPM)",
+      "custom": "カスタム"
+    }
   }
 }

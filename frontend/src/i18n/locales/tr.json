@@ -1757,5 +1757,30 @@
     "popupBlocked": "Yazdırma penceresi açılamadı. Açılır pencere engelleyicinizi kontrol edin.",
     "downloadSuccess": "{{count}} QR kodu indirildi",
     "downloadFailed": "İndirme başarısız oldu"
+  },
+  "measurements": {
+    "title": "Ölçüm Ekle",
+    "addButton": "Ölçüm Gir",
+    "type": "Ölçüm Türü",
+    "value": "Değer",
+    "unit": "Birim",
+    "date": "Tarih ve Saat",
+    "note": "Not (opsiyonel)",
+    "notePlaceholder": "Gözlemler, koşullar vb.",
+    "submit": "Ölçümü Kaydet",
+    "success": "Ölçüm kaydedildi",
+    "error": "Ölçüm kaydedilemedi",
+    "errorValue": "Geçerli bir sayısal değer girin",
+    "errorUnit": "Birim gereklidir",
+    "selectPart": "Parça Seçin",
+    "types": {
+      "temperature": "Sıcaklık",
+      "vibration": "Titreşim",
+      "pressure": "Basınç",
+      "humidity": "Nem",
+      "current": "Akım",
+      "rpm": "Devir (RPM)",
+      "custom": "Özel"
+    }
   }
 }

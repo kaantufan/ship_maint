@@ -1757,5 +1757,30 @@
     "popupBlocked": "No se pudo abrir la ventana de impresión. Verifique su bloqueador de ventanas emergentes.",
     "downloadSuccess": "{{count}} códigos QR descargados",
     "downloadFailed": "Error en la descarga"
+  },
+  "measurements": {
+    "title": "Añadir medición",
+    "addButton": "Registrar medición",
+    "type": "Tipo de medición",
+    "value": "Valor",
+    "unit": "Unidad",
+    "date": "Fecha y hora",
+    "note": "Nota (opcional)",
+    "notePlaceholder": "Observaciones, condiciones, etc.",
+    "submit": "Guardar medición",
+    "success": "Medición registrada",
+    "error": "No se pudo registrar la medición",
+    "errorValue": "Introduzca un valor numérico válido",
+    "errorUnit": "La unidad es obligatoria",
+    "selectPart": "Seleccionar pieza",
+    "types": {
+      "temperature": "Temperatura",
+      "vibration": "Vibración",
+      "pressure": "Presión",
+      "humidity": "Humedad",
+      "current": "Corriente",
+      "rpm": "RPM",
+      "custom": "Personalizado"
+    }
   }
 }

@@ -1757,5 +1757,30 @@
     "popupBlocked": "تعذر فتح نافذة الطباعة. يرجى التحقق من حاجب النوافذ المنبثقة.",
     "downloadSuccess": "تم تنزيل {{count}} رمز QR",
     "downloadFailed": "فشل التنزيل"
+  },
+  "measurements": {
+    "title": "إضافة قياس",
+    "addButton": "إدخال قياس",
+    "type": "نوع القياس",
+    "value": "القيمة",
+    "unit": "الوحدة",
+    "date": "التاريخ والوقت",
+    "note": "ملاحظة (اختياري)",
+    "notePlaceholder": "الملاحظات، الظروف، إلخ.",
+    "submit": "حفظ القياس",
+    "success": "تم تسجيل القياس",
+    "error": "تعذر تسجيل القياس",
+    "errorValue": "أدخل قيمة رقمية صالحة",
+    "errorUnit": "الوحدة مطلوبة",
+    "selectPart": "اختر القطعة",
+    "types": {
+      "temperature": "درجة الحرارة",
+      "vibration": "الاهتزاز",
+      "pressure": "الضغط",
+      "humidity": "الرطوبة",
+      "current": "التيار",
+      "rpm": "سرعة الدوران (RPM)",
+      "custom": "مخصص"
+    }
   }
 }
