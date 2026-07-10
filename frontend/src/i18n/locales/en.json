@@ -489,7 +489,7 @@
     "newItem": "New Item",
     "itemName": "Item Name",
     "number": "Number",
-    "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz.",
+    "hint": "Track your spare {{part}} and consumable stock here. Use the ({{lowStock}}) filter to quickly see items below their minimum stock level. You can record stock in/out/transfer movements.",
     "itemAdded": "Item added",
     "stockMin": "Stock cannot be negative"
   },
@@ -540,7 +540,7 @@
     "roleTECHNICIAN": "Technician",
     "roleVIEWER": "Viewer",
     "roleREQUESTER": "Requester",
-    "hint": "Sistem kullanıcılarını buradan yönetin. Her personele rütbe atayarak yetki seviyelerini belirleyin, {{facility}} ataması ile erişim kapsamını sınırlayın. Bu sayfaya yalnızca {{role}} erişebilir."
+    "hint": "Manage system users here. Assign a rank to each person to set their permission level, and limit their access scope with {{facility}} assignments. Only {{role}} can access this page."
   },
   "settings": {
     "title": "Settings",
@@ -669,8 +669,8 @@
     "createApiKeyHint": "Create an API key for ERP or external system integrations",
     "newKey": "New Key",
     "terminologyTab": {
-      "resetToDefault": "Varsayılana Dön",
-      "preview": "Önizleme"
+      "resetToDefault": "Reset to Default",
+      "preview": "Preview"
     },
     "demoData": "Demo Data",
     "demo": {
@@ -704,7 +704,7 @@
     "registered": "{{count}} supplier registered",
     "registered_one": "{{count}} supplier registered",
     "registered_other": "{{count}} suppliers registered",
-    "hint": "Yedek {{part}} ve malzeme tedarikçilerinizi buradan yönetin. Bilgilerini kaydederek envanter öğelerinizle ilişkilendirebilirsiniz."
+    "hint": "Manage your spare {{part}} and material suppliers here. Save their details and link them to your inventory items."
   },
   "fleet": {
     "title": "Fleet Dashboard",
@@ -759,7 +759,7 @@
     "noAssignedPart": "No assigned part found",
     "noMaintenanceRecords": "No maintenance records found.",
     "allFacilitiesAccess": "You have access to all facilities (Admin)",
-    "hint": "Profil bilgilerinizi, atanmış {{facility}} listenizi ve son aktivitelerinizi buradan görüntüleyebilirsiniz. Şifrenizi de bu sayfadan değiştirebilirsiniz."
+    "hint": "View your profile details, your assigned {{facility}} list and recent activity here. You can also change your password on this page."
   },
   "devices": {
     "title": "Active Sessions",
