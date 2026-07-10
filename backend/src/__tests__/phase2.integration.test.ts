@@ -53,11 +53,6 @@ const {
     const mockSensorService = {
         createSensorReading: vi.fn(),
         getSensorHistory: vi.fn(),
-        getSensorStats: vi.fn(),
-        setThreshold: vi.fn(),
-        getThresholds: vi.fn(),
-        importSensorReadings: vi.fn(),
-        checkThresholdsAndAlert: vi.fn(),
     };
 
     const mockEmbeddingService = {
@@ -111,7 +106,7 @@ vi.mock('../config/tenantPrisma', () => ({
     TenantPrismaClient: class TenantPrismaClient {},
 }));
 
-vi.mock('../services/sensorService', () => mockSensorService);
+vi.mock('../services/measurementService', () => mockSensorService);
 
 vi.mock('../services/ai/embeddingService', () => mockEmbeddingService);
 
@@ -131,7 +126,7 @@ vi.mock('bullmq', () => ({
 // ============================================
 // Import services after mocks
 // ============================================
-import * as sensorService from '../services/sensorService';
+import * as measurementService from '../services/measurementService';
 import { processDocuments } from '../services/ai/embeddingService';
 import { ingestDocument, searchVectors } from '../services/ai/ragPipeline';
 
@@ -241,16 +236,14 @@ describe('Phase 2 Integration Tests', () => {
     // Sensor Data Flow Tests
     // ==========================================
     describe('Sensor Data Flow', () => {
-        it('should create sensor reading and trigger prediction job', async () => {
+        it('should create measurement', async () => {
             const reading = createMockSensorReading({ value: 85.5 });
-            const alert = createMockAlert();
 
             mockSensorService.createSensorReading.mockResolvedValue({
                 reading,
-                alerts: [alert],
             });
 
-            const result = await sensorService.createSensorReading(
+            const result = await measurementService.createSensorReading(
                 'company-1',
                 'facility-1',
                 'user-1',
@@ -264,8 +257,6 @@ describe('Phase 2 Integration Tests', () => {
 
             expect(result.reading).toHaveProperty('id');
             expect(result.reading.partId).toBe('part-1');
-            expect(result.alerts).toBeDefined();
-            expect(result.alerts.length).toBeGreaterThanOrEqual(0);
         });
 
         it('should maintain tenant isolation for sensor data', async () => {
@@ -287,8 +278,8 @@ describe('Phase 2 Integration Tests', () => {
                 return [];
             });
 
-            const historyA = await sensorService.getSensorHistory('company-a', 'part-1');
-            const historyB = await sensorService.getSensorHistory('company-b', 'part-1');
+            const historyA = await measurementService.getSensorHistory('company-a', 'part-1');
+            const historyB = await measurementService.getSensorHistory('company-b', 'part-1');
 
             expect(historyA).toContainEqual(expect.objectContaining({ companyId: 'company-a' }));
             expect(historyB).toContainEqual(expect.objectContaining({ companyId: 'company-b' }));
@@ -296,27 +287,6 @@ describe('Phase 2 Integration Tests', () => {
             expect(historyB).not.toContainEqual(expect.objectContaining({ companyId: 'company-a' }));
         });
 
-        it('should check thresholds and generate alerts', async () => {
-            const threshold = createMockThreshold({ warningThreshold: 90, criticalThreshold: 95 });
-            const reading = createMockSensorReading({ value: 92 });
-
-            mockPrisma.sensorThreshold.findFirst.mockResolvedValue(threshold);
-            mockPrisma.sensorAlert.create.mockResolvedValue(createMockAlert({ severity: 'WARNING' }));
-
-            mockSensorService.checkThresholdsAndAlert.mockResolvedValue({
-                alert: createMockAlert({ severity: 'WARNING' }),
-                severity: 'WARNING',
-                message: 'Temperature exceeded warning threshold of 90°C',
-            });
-
-            const result = await mockSensorService.checkThresholdsAndAlert(
-                reading,
-                threshold
-            );
-
-            expect(result.alert).toBeDefined();
-            expect(result.severity).toBe('WARNING');
-        });
     });
 
     // ==========================================
@@ -644,37 +614,6 @@ describe('Phase 2 Integration Tests', () => {
     // End-to-End Flow Tests
     // ==========================================
     describe('End-to-End Flows', () => {
-        it('should complete full sensor-to-alert flow', async () => {
-            // Step 1: Create sensor reading
-            const reading = createMockSensorReading({ value: 96 });
-            const threshold = createMockThreshold({ warningThreshold: 90, criticalThreshold: 95 });
-            const alert = createMockAlert({ severity: 'CRITICAL' });
-
-            mockSensorService.createSensorReading.mockResolvedValue({
-                reading,
-                alerts: [alert],
-                anomalyResult: { isAnomaly: false },
-            });
-
-            // Step 2: Check threshold and generate alert
-            mockSensorService.checkThresholdsAndAlert.mockResolvedValue({
-                alert,
-                severity: 'CRITICAL',
-                message: 'Temperature exceeded critical threshold',
-            });
-
-            // Execute flow
-            const sensorResult = await mockSensorService.createSensorReading(
-                'company-1',
-                'facility-1',
-                'user-1',
-                { partId: 'part-1', sensorType: 'TEMPERATURE', value: 96, unit: '°C' }
-            );
-
-            expect(sensorResult.alerts.length).toBeGreaterThan(0);
-            expect(sensorResult.alerts[0].severity).toBe('CRITICAL');
-        });
-
         it('should complete full document-to-embedding flow', async () => {
             // Step 1: Upload document
             const document = createMockDocument({ status: 'PROCESSING' });

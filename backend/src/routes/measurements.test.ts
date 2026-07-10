@@ -10,19 +10,11 @@ const { mockPrisma, mockSensorService, mockLogger, mockAuthenticate, mockRequire
             sensorReading: {
                 findMany: vi.fn().mockResolvedValue([]),
                 count: vi.fn().mockResolvedValue(0),
-                create: vi.fn().mockResolvedValue({})},
-            sensorThreshold: {
-                findFirst: vi.fn().mockResolvedValue(null),
-                create: vi.fn().mockResolvedValue({}),
-                update: vi.fn().mockResolvedValue({})}};
+                create: vi.fn().mockResolvedValue({})}};
 
         const mockSensorService = {
             createSensorReading: vi.fn(),
-            getSensorHistory: vi.fn(),
-            getSensorStats: vi.fn(),
-            setThreshold: vi.fn(),
-            getThresholds: vi.fn(),
-            importSensorReadings: vi.fn()};
+            getSensorHistory: vi.fn()};
 
         const mockLogger = {
             info: vi.fn(),
@@ -55,7 +47,7 @@ vi.mock('../config/database', () => ({
 vi.mock('../config/tenantPrisma', () => ({
     getTenantPrisma: vi.fn(() => mockPrisma)}));
 
-vi.mock('../services/sensorService', () => mockSensorService);
+vi.mock('../services/measurementService', () => mockSensorService);
 
 vi.mock('../config/logger', () => ({
     default: mockLogger}));
@@ -69,7 +61,7 @@ vi.mock('../middleware/requireRole', () => ({
 // ============================================
 // Import router after mocks
 // ============================================
-import router from './sensorReadings';
+import router from './measurements';
 
 // ============================================
 // Test Helpers
@@ -111,9 +103,9 @@ function getHandler(method: string, path: string): Function {
 }
 
 // ============================================
-// Sensor Routes Tests
+// Measurement Routes Tests
 // ============================================
-describe('Sensor Readings Routes', () => {
+describe('Measurements Routes', () => {
     beforeEach(() => {
         vi.clearAllMocks();
     });
@@ -123,12 +115,12 @@ describe('Sensor Readings Routes', () => {
     });
 
     // ==========================================
-    // GET /sensor-readings Tests
+    // GET /measurements Tests
     // ==========================================
-    describe('GET /sensor-readings', () => {
-        const handler = getHandler('get', '/sensor-readings');
+    describe('GET /', () => {
+        const handler = getHandler('get', '/');
 
-        it('should list sensor readings with pagination', async () => {
+        it('should list measurements with pagination', async () => {
             const readings = [
                 {
                     id: 'reading-1',
@@ -213,17 +205,17 @@ describe('Sensor Readings Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error.message).toContain('Failed to get sensor readings');
+            expect(res.body.error.message).toContain('Failed to get measurements');
         });
     });
 
     // ==========================================
-    // POST /sensor-readings Tests
+    // POST /measurements Tests
     // ==========================================
-    describe('POST /sensor-readings', () => {
-        const handler = getHandler('post', '/sensor-readings');
+    describe('POST /', () => {
+        const handler = getHandler('post', '/');
 
-        it('should create sensor reading', async () => {
+        it('should create measurement', async () => {
             const reading = {
                 id: 'reading-1',
                 partId: 'part-1',
@@ -233,8 +225,7 @@ describe('Sensor Readings Routes', () => {
                 recordedAt: new Date()};
 
             mockSensorService.createSensorReading.mockResolvedValue({
-                reading,
-                alerts: []});
+                reading});
 
             const req = createMockReq({
                 body: {
@@ -274,12 +265,12 @@ describe('Sensor Readings Routes', () => {
     });
 
     // ==========================================
-    // GET /sensor-readings/:partId/history Tests
+    // GET /measurements/:partId/history Tests
     // ==========================================
-    describe('GET /sensor-readings/:partId/history', () => {
-        const handler = getHandler('get', '/sensor-readings/:partId/history');
+    describe('GET /:partId/history', () => {
+        const handler = getHandler('get', '/:partId/history');
 
-        it('should get sensor history for part', async () => {
+        it('should get measurement history for part', async () => {
             const history = [
                 { value: 80, recordedAt: new Date('2024-01-01') },
                 { value: 82, recordedAt: new Date('2024-01-02') },
@@ -319,194 +310,4 @@ describe('Sensor Readings Routes', () => {
         });
     });
 
-    // ==========================================
-    // GET /sensor-readings/:partId/stats Tests
-    // ==========================================
-    describe('GET /sensor-readings/:partId/stats', () => {
-        const handler = getHandler('get', '/sensor-readings/:partId/stats');
-
-        it('should get sensor statistics', async () => {
-            const stats = {
-                count: 100,
-                avg: 85.5,
-                min: 75.0,
-                max: 95.0,
-                stdDev: 5.2};
-
-            mockSensorService.getSensorStats.mockResolvedValue(stats);
-
-            const req = createMockReq({
-                params: { partId: 'part-1' },
-                query: { sensorType: 'TEMPERATURE', period: '24h' }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(200);
-            expect(res.body.data.stats).toEqual(stats);
-            expect(res.body.data.period).toBe('24h');
-        });
-    });
-
-    // ==========================================
-    // POST /sensor-thresholds Tests
-    // ==========================================
-    describe('POST /sensor-thresholds', () => {
-        const handler = getHandler('post', '/sensor-thresholds');
-
-        it('should create threshold', async () => {
-            const threshold = {
-                id: 'threshold-1',
-                partId: 'part-1',
-                sensorType: 'TEMPERATURE',
-                minValue: 20,
-                maxValue: 100,
-                warningThreshold: 90,
-                criticalThreshold: 95};
-
-            mockSensorService.setThreshold.mockResolvedValue(threshold);
-
-            const req = createMockReq({
-                body: {
-                    partId: 'part-1',
-                    sensorType: 'TEMPERATURE',
-                    minValue: 20,
-                    maxValue: 100,
-                    warningThreshold: 90,
-                    criticalThreshold: 95}});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(200);
-            expect(res.body.data.id).toBe('threshold-1');
-        });
-    });
-
-    // ==========================================
-    // PUT /sensor-thresholds/:id Tests
-    // ==========================================
-    describe('PUT /sensor-thresholds/:id', () => {
-        const handler = getHandler('put', '/sensor-thresholds/:id');
-
-        it('should update threshold', async () => {
-            mockPrisma.sensorThreshold.findFirst.mockResolvedValue({ id: 'threshold-1' });
-            mockPrisma.sensorThreshold.update.mockResolvedValue({
-                id: 'threshold-1',
-                warningThreshold: 85,
-                criticalThreshold: 90});
-
-            const req = createMockReq({
-                params: { id: 'threshold-1' },
-                body: { warningThreshold: 85, criticalThreshold: 90 }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(200);
-            expect(mockPrisma.sensorThreshold.update).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: { id: 'threshold-1' },
-                    data: expect.objectContaining({
-                        warningThreshold: 85,
-                        criticalThreshold: 90})})
-            );
-        });
-
-        it('should return 404 for non-existent threshold', async () => {
-            mockPrisma.sensorThreshold.findFirst.mockResolvedValue(null);
-
-            const req = createMockReq({
-                params: { id: 'non-existent' },
-                body: { warningThreshold: 85 }});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(404);
-            expect(res.body.error.message).toContain('Threshold not found');
-        });
-    });
-
-    // ==========================================
-    // GET /sensor-thresholds/:partId Tests
-    // ==========================================
-    describe('GET /sensor-thresholds/:partId', () => {
-        const handler = getHandler('get', '/sensor-thresholds/:partId');
-
-        it('should get thresholds for part', async () => {
-            const thresholds = [
-                { id: 't1', sensorType: 'TEMPERATURE', maxValue: 100 },
-                { id: 't2', sensorType: 'VIBRATION', maxValue: 50 },
-            ];
-
-            mockSensorService.getThresholds.mockResolvedValue(thresholds);
-
-            const req = createMockReq({ params: { partId: 'part-1' } });
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(200);
-            expect(res.body.data.thresholds).toHaveLength(2);
-        });
-    });
-
-    // ==========================================
-    // POST /sensor-readings/bulk Tests
-    // ==========================================
-    describe('POST /sensor-readings/bulk', () => {
-        const handler = getHandler('post', '/sensor-readings/bulk');
-
-        it('should bulk import readings', async () => {
-            const result = {
-                successCount: 50,
-                errorCount: 0,
-                alertsGenerated: 2,
-                errors: []};
-
-            mockSensorService.importSensorReadings.mockResolvedValue(result);
-
-            const req = createMockReq({
-                body: {
-                    readings: Array(50).fill(null).map((_, i) => ({
-                        partId: 'part-1',
-                        sensorType: 'TEMPERATURE',
-                        value: 80 + i,
-                        unit: '°C'}))}});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(200);
-            expect(res.body.data.successCount).toBe(50);
-            expect(res.body.data.errorCount).toBe(0);
-        });
-
-        it('should handle partial import failures', async () => {
-            const result = {
-                successCount: 45,
-                errorCount: 5,
-                alertsGenerated: 1,
-                errors: ['Error 1', 'Error 2', 'Error 3', 'Error 4', 'Error 5']};
-
-            mockSensorService.importSensorReadings.mockResolvedValue(result);
-
-            const req = createMockReq({
-                body: {
-                    readings: Array(50).fill(null).map((_, i) => ({
-                        partId: 'part-1',
-                        sensorType: 'TEMPERATURE',
-                        value: 80 + i,
-                        unit: '°C'}))}});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(200);
-            expect(res.body.data.successCount).toBe(45);
-            expect(res.body.data.errorCount).toBe(5);
-            expect(res.body.data.errors).toHaveLength(5);
-        });
-    });
 });

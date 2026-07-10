@@ -1434,8 +1434,6 @@ enum SensorType {
 
 enum DataSource {
   MANUAL
-  API
-  MQTT
 }
 
 enum PredictionType {
