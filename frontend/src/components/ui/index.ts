@@ -133,14 +133,6 @@ export {
     type TagInputProps,
 } from './combobox';
 
-// NEW: File Upload
-export {
-    FileUpload,
-    ImageUpload,
-    type FileUploadProps,
-    type ImageUploadProps,
-} from './file-upload';
-
 // Mobile UX Components
 // NEW: Swipeable
 export {

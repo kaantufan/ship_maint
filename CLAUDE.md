@@ -19,7 +19,7 @@ Neryth is a **multi-tenant, multi-sector CMMS SaaS platform** supporting 11 indu
 
 **V5 Model:** Company → single sector → features for entire company
 **V6 Model:** Company → multiple Facilities → each Facility has its own sector → features per facility
-**V7.1 Model:** V6 + **Conductor** continuous-improvement orchestrator (Layer 3) + multi-provider AI (OpenAI default) + Playwright e2e + k6 load + Zapier integration + hardened security (TOTP 2FA, P0/P1/P2 fixes).
+**V7.1 Model:** V6 + **Conductor** continuous-improvement orchestrator (Layer 3) + multi-provider AI (OpenAI default) + Playwright e2e + k6 load + hardened security (TOTP 2FA, P0/P1/P2 fixes).
 **V7.2 Model:** V7.1's foundation + hardened tenant isolation (upsert handler, TOCTOU close, Redis pub/sub cache), relational integrity migration (15 snapshot columns + 16 net-new FKs), and frontend test coverage (21 test files, 317 tests).
 
 A single company can have a maritime facility, a manufacturing plant, and an energy facility — each with sector-appropriate features, terminology, and modules. The Conductor wakes every 2 hours to audit the system across 6 tracks and produces decision-pending memos for Kaan to review.

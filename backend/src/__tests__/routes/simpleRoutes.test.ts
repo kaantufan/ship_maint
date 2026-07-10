@@ -1,17 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
-import { createMockPrisma, MockPrismaClient } from '../__tests__/helpers/mockPrisma';
-import { buildPart, buildSystem, buildFacility } from '../__tests__/helpers/factories';
+import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../helpers';
+import { createMockPrisma, MockPrismaClient } from '../helpers/mockPrisma';
+import { buildPart, buildSystem, buildFacility } from '../helpers/factories';
 
 // ─── Module mocks (must be before imports of modules under test) ────────────
 
-vi.mock('../config/tenantPrisma', () => ({
+vi.mock('../../config/tenantPrisma', () => ({
     getTenantPrisma: vi.fn()}));
 
-vi.mock('../config/logger', () => ({
+vi.mock('../../config/logger', () => ({
     default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }}));
 
-vi.mock('../middleware', () => ({
+vi.mock('../../middleware', () => ({
     authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
     authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),
     requireRole: vi.fn(() => (_req: any, _res: any, next: any) => next()),
@@ -58,21 +58,21 @@ vi.mock('@prisma/client', () => ({
 // facilityAccess.ts (pulled in by systems/parts/maintenance routes for facility
 // isolation) imports the real prisma client — stub it so this test never instantiates
 // a real PrismaClient. Admin-role test cases short-circuit before these are called.
-vi.mock('../config/database', () => ({
+vi.mock('../../config/database', () => ({
     prisma: {
         facility: { findFirst: vi.fn() },
         facilityAssignment: { findUnique: vi.fn(), findMany: vi.fn() }}}));
 
 // ─── Now import modules under test ──────────────────────────────────────────
 
-import { getTenantPrisma } from '../config/tenantPrisma';
+import { getTenantPrisma } from '../../config/tenantPrisma';
 import { validationResult } from 'express-validator';
 
-import partsRouter from './parts';
-import systemsRouter from './systems';
-import ranksRouter from './ranks';
-import facilityTypesRouter from './facilityTypes';
-import maintenanceTypesRouter from './maintenanceTypes';
+import partsRouter from '../../routes/parts';
+import systemsRouter from '../../routes/systems';
+import ranksRouter from '../../routes/ranks';
+import facilityTypesRouter from '../../routes/facilityTypes';
+import maintenanceTypesRouter from '../../routes/maintenanceTypes';
 
 // ─── Utility to extract the final route handler from Express Router stack ───
 

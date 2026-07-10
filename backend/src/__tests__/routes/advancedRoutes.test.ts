@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
-import { createMockPrisma } from '../__tests__/helpers/mockPrisma';
+import { createMockReq, createMockRes, createMockUser } from '../helpers';
+import { createMockPrisma } from '../helpers/mockPrisma';
 
 // ─── Extended mock prisma factory that includes all models needed ───────────
 
@@ -37,10 +37,10 @@ function createExtendedMockPrisma(): any {
 
 // ─── Module mocks (must be before imports of modules under test) ────────────
 
-vi.mock('../config/tenantPrisma', () => ({
+vi.mock('../../config/tenantPrisma', () => ({
     getTenantPrisma: vi.fn()}));
 
-vi.mock('../config/database', () => {
+vi.mock('../../config/database', () => {
     const _mkModel = () => ({
         findUnique: vi.fn().mockResolvedValue(null),
         findFirst: vi.fn().mockResolvedValue(null),
@@ -79,10 +79,10 @@ vi.mock('../config/database', () => {
     return { prisma: _prisma };
 });
 
-vi.mock('../config/logger', () => ({
+vi.mock('../../config/logger', () => ({
     default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }}));
 
-vi.mock('../config/cache', () => {
+vi.mock('../../config/cache', () => {
     const cache = {
         get: vi.fn().mockReturnValue(undefined),
         set: vi.fn(),
@@ -95,13 +95,13 @@ vi.mock('../config/cache', () => {
         cacheKey: vi.fn((...args: string[]) => args.join(':'))};
 });
 
-vi.mock('../config', () => ({
+vi.mock('../../config', () => ({
     config: {
         appUrl: 'http://localhost:5173',
         port: 3001,
         nodeEnv: 'test'}}));
 
-vi.mock('../middleware', () => ({
+vi.mock('../../middleware', () => ({
     authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
     authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),
     requireRole: vi.fn(() => (_req: any, _res: any, next: any) => next()),
@@ -114,7 +114,7 @@ vi.mock('../middleware', () => ({
     validateBomUpdate: [] as any[],
     validateRunningHoursLog: [] as any[]}));
 
-vi.mock('../middleware/auth', () => ({
+vi.mock('../../middleware/auth', () => ({
     authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
     authorize: vi.fn(() => (_req: any, _res: any, next: any) => next())}));
 
@@ -148,11 +148,11 @@ vi.mock('@prisma/client', () => ({
         RUNNING_HOURS_DUE: 'RUNNING_HOURS_DUE',
         RUNNING_HOURS_OVERDUE: 'RUNNING_HOURS_OVERDUE'}}));
 
-vi.mock('../services/planService', () => ({
+vi.mock('../../services/planService', () => ({
     planService: {
         canUseFeature: vi.fn().mockResolvedValue(true)}}));
 
-vi.mock('../middleware/apiKeyAuth', () => ({
+vi.mock('../../middleware/apiKeyAuth', () => ({
     API_PERMISSIONS: [
         'read:facilities', 'write:facilities',
         'read:systems', 'write:systems',
@@ -163,7 +163,7 @@ vi.mock('../middleware/apiKeyAuth', () => ({
         'read:fleet',
     ]}));
 
-vi.mock('../services/webhookService', () => ({
+vi.mock('../../services/webhookService', () => ({
     WEBHOOK_EVENTS: [
         'work_order.created', 'work_order.updated', 'work_order.completed',
         'maintenance.completed', 'maintenance.overdue',
@@ -171,7 +171,7 @@ vi.mock('../services/webhookService', () => ({
     ],
     sendTestWebhook: vi.fn().mockResolvedValue({ success: true, statusCode: 200, duration: 150, error: null })}));
 
-vi.mock('../services/storageService', () => ({
+vi.mock('../../services/storageService', () => ({
     getStorageService: vi.fn(() => ({
         upload: vi.fn().mockResolvedValue('branding/logo.png'),
         delete: vi.fn().mockResolvedValue(undefined),
@@ -197,10 +197,10 @@ vi.mock('bcryptjs', () => ({
         hash: vi.fn().mockResolvedValue('$2a$10$hashedkey')},
     hash: vi.fn().mockResolvedValue('$2a$10$hashedkey')}));
 
-vi.mock('../utils/notifications', () => ({
+vi.mock('../../utils/notifications', () => ({
     createBulkNotifications: vi.fn().mockResolvedValue(undefined)}));
 
-vi.mock('../services/workOrderService', () => ({
+vi.mock('../../services/workOrderService', () => ({
     BusinessRuleError: class BusinessRuleError extends Error {
         constructor(message: string) {
             super(message);
@@ -208,10 +208,10 @@ vi.mock('../services/workOrderService', () => ({
         }
     }}));
 
-vi.mock('../utils/urlValidator', () => ({
+vi.mock('../../utils/urlValidator', () => ({
     validatePublicUrl: vi.fn().mockResolvedValue(null)}));
 
-vi.mock('../middleware/validators', () => ({
+vi.mock('../../middleware/validators', () => ({
     validateApiKeyCreate: [] as any[],
     validateWebhookCreate: [] as any[],
     validateRequiredString: vi.fn(() => (_req: any, _res: any, next: any) => next?.()),
@@ -223,18 +223,18 @@ vi.mock('../middleware/validators', () => ({
 
 // ─── Now import modules under test ──────────────────────────────────────────
 
-import { getTenantPrisma } from '../config/tenantPrisma';
-import { prisma } from '../config/database';
+import { getTenantPrisma } from '../../config/tenantPrisma';
+import { prisma } from '../../config/database';
 import { validationResult } from 'express-validator';
-import { sendTestWebhook } from '../services/webhookService';
-import { validatePublicUrl } from '../utils/urlValidator';
-import fleetRouter from './fleet';
-import brandingRouter from './branding';
-import apiKeysRouter from './apiKeys';
-import webhooksRouter from './webhooks';
-import bomRouter from './bom';
-import runningHoursRouter from './runningHours';
-import scanRouter from './scan';
+import { sendTestWebhook } from '../../services/webhookService';
+import { validatePublicUrl } from '../../utils/urlValidator';
+import fleetRouter from '../../routes/fleet';
+import brandingRouter from '../../routes/branding';
+import apiKeysRouter from '../../routes/apiKeys';
+import webhooksRouter from '../../routes/webhooks';
+import bomRouter from '../../routes/bom';
+import runningHoursRouter from '../../routes/runningHours';
+import scanRouter from '../../routes/scan';
 
 // ─── Utility to extract the final route handler from Express Router stack ───
 
