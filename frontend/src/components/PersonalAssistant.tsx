@@ -6,7 +6,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ClipboardText, Users, Bell, Buildings } from '@phosphor-icons/react';
+import { ClipboardText, Users, Buildings } from '@phosphor-icons/react';
 import { useAuthStore } from '../store/authStore';
 import { useTranslation } from 'react-i18next';
 
@@ -55,11 +55,6 @@ export default function PersonalAssistant() {
             action: () => handleClose('/personnel'),
         },
         {
-            icon: Bell,
-            label: t('welcome.actions.notifications'),
-            action: () => handleClose('/notifications'),
-        },
-        {
             icon: Buildings,
             label: t('welcome.actions.myFacilities'),
             action: () => handleClose('/my-facilities'),
@@ -95,15 +90,15 @@ export default function PersonalAssistant() {
 
                         {/* Quick action cards — 2x2 grid */}
                         <div className="grid grid-cols-2 gap-3 mb-6">
-                            {quickActions.map((action) => {
+                            {quickActions.map((action, idx) => {
                                 const Icon = action.icon;
                                 return (
                                     <button
                                         key={action.label}
                                         onClick={action.action}
-                                        className="bg-n-panel-alt hover:bg-n-accent/10 border border-n-border
+                                        className={`bg-n-panel-alt hover:bg-n-accent/10 border border-n-border
                                                    rounded-xl p-4 cursor-pointer transition-all text-left
-                                                   flex flex-col items-center gap-2 text-center"
+                                                   flex flex-col items-center gap-2 text-center${idx === 2 ? ' col-span-2' : ''}`}
                                     >
                                         <Icon className="w-6 h-6 text-n-accent" />
                                         <span className="text-sm font-medium text-n-text">

@@ -141,10 +141,6 @@ vi.mock('./onboarding/HelpButton', () => ({
     default: () => null,
 }));
 
-vi.mock('./BottomTabBar', () => ({
-    default: () => null,
-}));
-
 vi.mock('./QRScanButton', () => ({
     default: () => null,
 }));

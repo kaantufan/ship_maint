@@ -162,7 +162,7 @@
     "personnel": "Personnel",
     "settings": "Settings",
     "account": "My Account",
-    "devices": "Devices",
+    "devices": "Sessions",
     "operations": "Operations",
     "assets": "Assets",
     "reference": "Reference",
@@ -736,8 +736,8 @@
     "hint": "Profil bilgilerinizi, atanmış {{facility}} listenizi ve son aktivitelerinizi buradan görüntüleyebilirsiniz. Şifrenizi de bu sayfadan değiştirebilirsiniz."
   },
   "devices": {
-    "title": "Device Management",
-    "subtitle": "Manage your active device sessions",
+    "title": "Active Sessions",
+    "subtitle": "Manage your active login sessions",
     "currentDevice": "Current Device",
     "lastActive": "Last Active",
     "revokeSession": "Revoke Session",
@@ -1316,42 +1316,6 @@
       "GENERAL": "General"
     }
   },
-  "pricing": {
-    "title": "Plans & Pricing",
-    "subtitle": "Choose the plan that fits your needs",
-    "choosePlan": "Choose Plan",
-    "contactUs": "Contact Us",
-    "popular": "Popular",
-    "basic": "Basic",
-    "pro": "Professional",
-    "enterprise": "Enterprise",
-    "basicDesc": "Essential maintenance management for small teams",
-    "proDesc": "Professional solution for mid-size teams",
-    "enterpriseDesc": "For large fleets and enterprise groups",
-    "perMonth": "/month",
-    "quote": "Quote",
-    "maxFacilities": "Max {{count}} facilities",
-    "maxUsers": "Max {{count}} users",
-    "unlimitedFacilities": "Unlimited facilities",
-    "unlimitedUsers": "Unlimited users",
-    "maintenanceRecords": "Maintenance records and tracking",
-    "workOrderManagement": "Work order management",
-    "inventoryManagement": "Inventory management",
-    "supplierManagement": "Supplier management",
-    "emailNotifications": "Email notifications",
-    "emailPushNotifications": "Email and push notifications",
-    "allNotificationChannels": "All notification channels",
-    "certificateTracking": "Certificate and survey tracking",
-    "fleetHealthView": "Fleet health view",
-    "advancedReporting": "Advanced reporting",
-    "apiAccess": "API access",
-    "customDomain": "Custom domain",
-    "faq": "Frequently Asked Questions",
-    "faqTrialEnd": "What happens when the trial ends?",
-    "faqTrialEndAnswer": "When your trial expires, your account is suspended but your data is not deleted. You can continue immediately by choosing a plan.",
-    "faqChangePlan": "Can I change my plan?",
-    "faqChangePlanAnswer": "Yes, you can upgrade or downgrade your plan at any time. The difference is calculated proportionally."
-  },
   "roles": {
     "SUPER_ADMIN": "Super Admin",
     "ADMIN": "Admin",
@@ -1590,7 +1554,6 @@
     "actions": {
       "reviewTasks": "Review Assigned Tasks",
       "activeTeam": "See Active Team",
-      "notifications": "Check Notifications",
       "myFacilities": "My Facilities"
     }
   },

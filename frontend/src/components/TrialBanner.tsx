@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
 import { Clock, X, Sparkle as Sparkles } from '@phosphor-icons/react';
 
 interface TrialBannerProps {
@@ -53,8 +52,8 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
                         </span>
                     </>
                 )}
-                <Link
-                    to="#"
+                <a
+                    href="mailto:sales@neryth.com?subject=Neryth%20Plan%20Upgrade"
                     className={`
                         ml-2 px-3 py-0.5 rounded-full text-xs font-semibold transition-colors duration-200
                         ${isExpired
@@ -65,8 +64,8 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
                         }
                     `}
                 >
-                    Choose Plan
-                </Link>
+                    Contact Sales
+                </a>
             </div>
             {!isExpired && (
                 <button

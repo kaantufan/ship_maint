@@ -16,7 +16,7 @@ import {
     CaretDoubleLeft as ChevronsLeft,
     CaretDoubleRight as ChevronsRight,
     CaretDown as ChevronDown,
-    Monitor,
+    Shield,
     Command,
 } from '@phosphor-icons/react';
 import { useState, useEffect, useRef } from 'react';
@@ -42,7 +42,6 @@ import AssistantDock from './AssistantDock';
 import ShortcutHelpModal from './ShortcutHelpModal';
 import OnboardingTour from './onboarding/OnboardingTour';
 import HelpButton from './onboarding/HelpButton';
-import BottomTabBar from "./BottomTabBar";
 import QRScanButton from "./QRScanButton";
 import { getSidebarItemsForSector, type SidebarItemDef } from "../config/sidebarRegistry";
 
@@ -475,7 +474,7 @@ export default function Layout() {
                                                     className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-text-sub hover:bg-n-panel-alt/70 hover:text-n-text transition-colors duration-180"
                                                     onClick={() => setProfileOpen(false)}
                                                 >
-                                                    <Monitor size={15} />
+                                                    <Shield size={15} />
                                                     {i18t('nav.devices')}
                                                 </Link>
                                                 <button
@@ -514,7 +513,6 @@ export default function Layout() {
 
             {/* ===== Onboarding Tour (first-time users only) ===== */}
             <OnboardingTour />
-            <BottomTabBar />
 
             {/* ===== Command Palette ===== */}
             <CommandPalette />

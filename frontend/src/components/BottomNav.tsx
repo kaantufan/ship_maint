@@ -105,6 +105,7 @@ export default function BottomNav() {
 
             {/* Bottom Navigation Bar — Glass */}
             <motion.nav
+                aria-label="Mobile bottom navigation"
                 className="fixed bottom-0 left-0 right-0 z-30 md:hidden bottom-nav-glass"
                 style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
                 initial={false}

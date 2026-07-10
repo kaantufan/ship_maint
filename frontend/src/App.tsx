@@ -31,8 +31,6 @@ const FleetDashboard = lazy(() => import('./pages/FleetDashboard'));
 const Onboarding = lazy(() => import('./pages/Onboarding'));
 const MyFacilities = lazy(() => import('./pages/MyFacilities'));
 const FacilitySetup = lazy(() => import('./pages/FacilitySetup'));
-// Pricing sayfası launch sonrası geri açılacak
-// const Pricing = lazy(() => import('./pages/Pricing'));
 const EmailVerification = lazy(() => import('./pages/EmailVerification'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
@@ -176,8 +174,6 @@ function TenantRoutes() {
                 <Route path="surveys/:id/edit" element={<AnimatedPage><SurveyCreate /></AnimatedPage>} />
                 <Route path="compliance" element={<AnimatedPage><Compliance /></AnimatedPage>} />
                 <Route path="compliance/:id" element={<AnimatedPage><ComplianceDetail /></AnimatedPage>} />
-                {/* Pricing route launch sonrası geri açılacak */}
-                {/* <Route path="pricing" element={<AnimatedPage><Pricing /></AnimatedPage>} /> */}
                 <Route path="purchase-orders" element={<AnimatedPage><PurchaseOrders /></AnimatedPage>} />
                 <Route path="purchase-orders/new" element={<AnimatedPage><PurchaseOrderCreate /></AnimatedPage>} />
                 {/* v7.3 B4: '/create' used to fall through to ':id' → GET /api/purchase-orders/create → 500 + infinite spinner */}

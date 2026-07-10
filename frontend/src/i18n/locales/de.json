@@ -137,7 +137,7 @@
     "personnel": "Personal",
     "settings": "Einstellungen",
     "account": "Mein Konto",
-    "devices": "Gerate",
+    "devices": "Sitzungen",
     "operations": "Betrieb",
     "assets": "Vermogenswerte",
     "reference": "Referenz",
@@ -856,8 +856,8 @@
     "revokeSession": "Revoke Session",
     "sessionSecurity": "Session Security",
     "sessionSecurityDesc": "Personnel accounts can have up to 3 active devices. Admin accounts can have up to 5. Removing a device will log it out immediately.",
-    "subtitle": "Manage your active device sessions",
-    "title": "Device Management",
+    "subtitle": "Verwalten Sie Ihre aktiven Anmeldesitzungen",
+    "title": "Aktive Sitzungen",
     "emptyHint": "Geräte erscheinen hier nach der Anmeldung"
   },
   "facilitySetup": {
@@ -1085,42 +1085,6 @@
     "upload": "Upload Photos",
     "uploadSuccess": "Photos uploaded successfully",
     "uploading": "Uploading..."
-  },
-  "pricing": {
-    "advancedReporting": "Advanced reporting",
-    "allNotificationChannels": "All notification channels",
-    "apiAccess": "API access",
-    "basic": "Basic",
-    "basicDesc": "Essential maintenance management for small teams",
-    "certificateTracking": "Certificate and survey tracking",
-    "choosePlan": "Choose Plan",
-    "contactUs": "Contact Us",
-    "customDomain": "Custom domain",
-    "emailNotifications": "Email notifications",
-    "emailPushNotifications": "Email and push notifications",
-    "enterprise": "Enterprise",
-    "enterpriseDesc": "For large fleets and enterprise groups",
-    "faq": "Frequently Asked Questions",
-    "faqChangePlan": "Can I change my plan?",
-    "faqChangePlanAnswer": "Yes, you can upgrade or downgrade your plan at any time. The difference is calculated proportionally.",
-    "faqTrialEnd": "What happens when the trial ends?",
-    "faqTrialEndAnswer": "When your trial expires, your account is suspended but your data is not deleted. You can continue immediately by choosing a plan.",
-    "fleetHealthView": "Fleet health view",
-    "inventoryManagement": "Inventory management",
-    "maintenanceRecords": "Maintenance records and tracking",
-    "maxFacilities": "Max {{count}} facilities",
-    "maxUsers": "Max {{count}} users",
-    "perMonth": "/month",
-    "popular": "Popular",
-    "pro": "Professional",
-    "proDesc": "Professional solution for mid-size teams",
-    "quote": "Quote",
-    "subtitle": "Choose the plan that fits your needs",
-    "supplierManagement": "Supplier management",
-    "title": "Plans & Pricing",
-    "unlimitedFacilities": "Unlimited facilities",
-    "unlimitedUsers": "Unlimited users",
-    "workOrderManagement": "Work order management"
   },
   "purchaseOrders": {
     "actions": {
@@ -1609,7 +1573,6 @@
     "actions": {
       "reviewTasks": "Review Assigned Tasks",
       "activeTeam": "See Active Team",
-      "notifications": "Check Notifications",
       "myFacilities": "My Facilities"
     }
   },

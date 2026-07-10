@@ -131,10 +131,6 @@ export const analyticsAPI = {
 // TENANT MANAGEMENT
 // ============================================
 export const tenantsAPI = {
-    getDashboard: async () => {
-        const { data } = await adminApi.get('/admin/dashboard');
-        return data;
-    },
     getAll: async (params?: { page?: number; search?: string; plan?: string; status?: string }) => {
         const { data } = await adminApi.get('/admin/tenants', { params });
         return data;
