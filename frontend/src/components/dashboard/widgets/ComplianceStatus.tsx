@@ -3,13 +3,7 @@
  */
 import { Card, CardContent, CardHeader } from '../../ui';
 import { ShieldCheck, Warning, CheckCircle } from '@phosphor-icons/react';
-
-const MOCK = [
-    { id: 'ism',  name: 'ISM Code',         status: 'compliant' as const,    nextReview: '2026-08-12' },
-    { id: 'isps', name: 'ISPS',             status: 'compliant' as const,    nextReview: '2026-09-04' },
-    { id: 'mlc',  name: 'MLC',              status: 'review-soon' as const,  nextReview: '2026-06-01' },
-    { id: 'iopp', name: 'IOPP',             status: 'compliant' as const,    nextReview: '2026-10-22' },
-];
+import { useTranslation } from 'react-i18next';
 
 interface ComplianceItem { id: string; name: string; status: 'compliant' | 'review-soon' | 'breach'; nextReview: string; }
 
@@ -18,8 +12,23 @@ interface Props {
 }
 
 export default function ComplianceStatus({ items }: Props) {
-    const list = items ?? MOCK;
-    const isPlaceholder = items == null;
+    const { t } = useTranslation();
+
+    if (items == null) {
+        return (
+            <Card variant="elevated" className="flex flex-col">
+                <CardHeader
+                    title="Compliance"
+                    icon={<ShieldCheck size={16} className="text-[rgb(var(--n-accent))]" />}
+                />
+                <CardContent className="flex-1 flex items-center justify-center py-8">
+                    <p className="text-xs text-[rgb(var(--n-muted))]">{t('dashboard.widgetEmptyState')}</p>
+                </CardContent>
+            </Card>
+        );
+    }
+
+    const list = items;
     const compliant = list.filter((i) => i.status === 'compliant').length;
     const total = list.length;
     const ratio = total > 0 ? Math.round((compliant / total) * 100) : 100;
@@ -50,9 +59,6 @@ export default function ComplianceStatus({ items }: Props) {
                         </li>
                     ))}
                 </ul>
-                {isPlaceholder && (
-                    <div className="text-[10px] text-[rgb(var(--n-muted))]/60 italic">Sample data</div>
-                )}
             </CardContent>
         </Card>
     );

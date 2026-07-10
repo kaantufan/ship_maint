@@ -11,18 +11,25 @@ interface Props {
     sites?: { id: string; name: string; uptime: number }[];
 }
 
-const MOCK = [
-    { id: '1', name: 'Site A', uptime: 99.95 },
-    { id: '2', name: 'Site B', uptime: 99.81 },
-    { id: '3', name: 'Site C', uptime: 98.42 },
-    { id: '4', name: 'Site D', uptime: 99.99 },
-];
-
 export default function NetworkUptimeBoard({ uptime, label, sites }: Props) {
     const { t } = useTranslation();
-    const overallUptime = uptime ?? 99.42;
-    const list = sites ?? MOCK;
-    const isPlaceholder = uptime == null && sites == null;
+
+    if (uptime == null && sites == null) {
+        return (
+            <Card variant="elevated" className="flex flex-col">
+                <CardHeader
+                    title={label ?? t('dashboard.networkUptime')}
+                    icon={<Activity size={16} className="text-[rgb(var(--n-accent))]" />}
+                />
+                <CardContent className="flex-1 flex items-center justify-center py-8">
+                    <p className="text-xs text-[rgb(var(--n-muted))]">{t('dashboard.widgetEmptyState')}</p>
+                </CardContent>
+            </Card>
+        );
+    }
+
+    const overallUptime = uptime ?? 0;
+    const list = sites ?? [];
 
     return (
         <Card variant="elevated" className="flex flex-col">
@@ -49,9 +56,6 @@ export default function NetworkUptimeBoard({ uptime, label, sites }: Props) {
                         </li>
                     ))}
                 </ul>
-                {isPlaceholder && (
-                    <div className="text-[10px] text-[rgb(var(--n-muted))]/60 italic">Sample data</div>
-                )}
             </CardContent>
         </Card>
     );

@@ -1,34 +1,33 @@
 import { Sector } from '@prisma/client';
 
-// Feature flags that can be enabled/disabled per sector
-export type SectorFeature =
+// Features enabled for EVERY sector — never gated
+export type UniversalFeature =
   | 'CHECKLIST'
   | 'RANKS'
   | 'SLA'
-  | 'FLEET'
   | 'RUNNING_HOURS'
   | 'BOM'
-  | 'CERTIFICATES'
-  | 'SURVEYS'
-  | 'COMPLIANCE'
   | 'WORK_ORDERS'
   | 'INVENTORY'
   | 'DOCUMENTS'
   | 'MANUALS'
   | 'NOTIFICATIONS'
-  | 'ANALYTICS'
-  | 'API_ACCESS'
-  | 'WEBHOOKS'
-  | 'WORK_ORDER_APPROVAL'
-  | 'COST_TRACKING'
-  | 'PM_TRIGGERS';
+  | 'ANALYTICS';
+
+// Sector-gated features — the ONLY set checkFacilityFeature may guard
+export type SectorFeature =
+  | 'CERTIFICATES'
+  | 'SURVEYS'
+  | 'COMPLIANCE'
+  | 'FLEET';
+
+export type FacilityFeature = UniversalFeature | SectorFeature;
 
 // Universal features enabled for ALL sectors
-const UNIVERSAL_FEATURES: SectorFeature[] = [
+export const UNIVERSAL_FEATURES: UniversalFeature[] = [
   'CHECKLIST',
   'RANKS',
   'SLA',
-  'FLEET',
   'RUNNING_HOURS',
   'BOM',
   'WORK_ORDERS',
@@ -58,7 +57,7 @@ export interface SectorPreset {
   name: string;
   icon: string;
   description: string;
-  features: SectorFeature[];
+  features: FacilityFeature[];
   terminology: SectorTerminology;
   defaultFacilityTypes: string[];
   defaultMaintenanceTypes: string[];
@@ -95,7 +94,7 @@ export const sectorPresets: Record<Sector, SectorPreset> = {
     name: 'Maritime',
     icon: 'Ship',
     description: 'Ship and vessel maintenance management',
-    features: [...UNIVERSAL_FEATURES, 'CERTIFICATES', 'SURVEYS', 'COMPLIANCE'],
+    features: [...UNIVERSAL_FEATURES, 'FLEET', 'CERTIFICATES', 'SURVEYS', 'COMPLIANCE'],
     terminology: {
       facility: 'Vessel',
       facilities: 'Fleet',
@@ -118,7 +117,7 @@ export const sectorPresets: Record<Sector, SectorPreset> = {
     name: 'Aviation',
     icon: 'Plane',
     description: 'Aircraft and airport maintenance management',
-    features: [...UNIVERSAL_FEATURES, 'CERTIFICATES', 'COMPLIANCE'],
+    features: [...UNIVERSAL_FEATURES, 'FLEET', 'CERTIFICATES', 'COMPLIANCE'],
     terminology: {
       facility: 'Aircraft',
       facilities: 'Fleet',
@@ -187,7 +186,7 @@ export const sectorPresets: Record<Sector, SectorPreset> = {
     name: 'Transportation',
     icon: 'Truck',
     description: 'Vehicle fleet and logistics maintenance',
-    features: [...UNIVERSAL_FEATURES],
+    features: [...UNIVERSAL_FEATURES, 'FLEET'],
     terminology: {
       facility: 'Vehicle',
       facilities: 'Fleet',
@@ -210,7 +209,8 @@ export const sectorPresets: Record<Sector, SectorPreset> = {
     name: 'Energy',
     icon: 'Zap',
     description: 'Power generation and distribution maintenance',
-    features: [...UNIVERSAL_FEATURES, 'COMPLIANCE'],
+    // DRIFT FIX (V7.6): sidebar showed Certificates for ENERGY but preset lacked it
+    features: [...UNIVERSAL_FEATURES, 'CERTIFICATES', 'COMPLIANCE'],
     terminology: {
       facility: 'Station',
       facilities: 'Stations',
@@ -302,7 +302,8 @@ export const sectorPresets: Record<Sector, SectorPreset> = {
     name: 'Water & Wastewater',
     icon: 'Droplets',
     description: 'Water treatment and distribution maintenance',
-    features: [...UNIVERSAL_FEATURES, 'COMPLIANCE'],
+    // DRIFT FIX (V7.6): sidebar showed Certificates for WATER_WASTEWATER but preset lacked it
+    features: [...UNIVERSAL_FEATURES, 'CERTIFICATES', 'COMPLIANCE'],
     terminology: {
       facility: 'Plant',
       facilities: 'Plants',
@@ -325,7 +326,7 @@ export const sectorPresets: Record<Sector, SectorPreset> = {
 };
 
 // Helper: get features for a sector
-export function getSectorFeatures(sector: Sector): SectorFeature[] {
+export function getSectorFeatures(sector: Sector): FacilityFeature[] {
   return sectorPresets[sector]?.features ?? sectorPresets[Sector.DEFAULT].features;
 }
 

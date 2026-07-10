@@ -451,17 +451,23 @@ export default function Dashboard() {
                ========================================== */}
             {sectorWidgets.length > 0 && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    {sectorWidgets.map((W) => {
-                        const Comp = W.component;
-                        return (
-                            <Suspense
-                                key={W.id}
-                                fallback={<div className="h-64 skeleton rounded-card" />}
-                            >
-                                <Comp />
-                            </Suspense>
-                        );
-                    })}
+                    {(() => {
+                        // Real data wiring — widgets without props render an empty state
+                        const widgetProps: Record<string, object> = {
+                            'certs-expiring': { count: stats.expiringCerts ?? 0 },
+                        };
+                        return sectorWidgets.map((W) => {
+                            const Comp = W.component;
+                            return (
+                                <Suspense
+                                    key={W.id}
+                                    fallback={<div className="h-64 skeleton rounded-card" />}
+                                >
+                                    <Comp {...(widgetProps[W.id] ?? {})} />
+                                </Suspense>
+                            );
+                        });
+                    })()}
                 </div>
             )}
         </div>

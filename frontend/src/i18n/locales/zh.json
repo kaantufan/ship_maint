@@ -267,7 +267,8 @@
     "upcomingIn30d": "即将到来（30天）",
     "thisWeek": "本周",
     "noEventsThisWeek": "本周没有计划的工作",
-    "scopeThisFacility": "范围：当前设施"
+    "scopeThisFacility": "范围：当前设施",
+    "widgetEmptyState": "暂无数据 — 添加记录后将显示"
   },
   "workOrders": {
     "title": "工单",

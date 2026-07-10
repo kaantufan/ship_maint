@@ -267,7 +267,8 @@
     "upcomingIn30d": "Предстоящие (30 дней)",
     "thisWeek": "Эта неделя",
     "noEventsThisWeek": "На этой неделе работ не запланировано",
-    "scopeThisFacility": "Область: этот объект"
+    "scopeThisFacility": "Область: этот объект",
+    "widgetEmptyState": "Пока нет данных — заполнится по мере добавления записей"
   },
   "workOrders": {
     "title": "Наряды",

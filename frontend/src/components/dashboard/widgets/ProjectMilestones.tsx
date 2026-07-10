@@ -3,13 +3,7 @@
  */
 import { Card, CardContent, CardHeader } from '../../ui';
 import { ChartLine, CheckCircle, Clock } from '@phosphor-icons/react';
-
-const MOCK = [
-    { id: '1', name: 'Foundation', progress: 100, status: 'done' as const },
-    { id: '2', name: 'Frame', progress: 75, status: 'progress' as const },
-    { id: '3', name: 'Roofing', progress: 30, status: 'progress' as const },
-    { id: '4', name: 'Finish Work', progress: 0, status: 'pending' as const },
-];
+import { useTranslation } from 'react-i18next';
 
 interface Milestone { id: string; name: string; progress: number; status: 'done' | 'progress' | 'pending'; }
 
@@ -18,8 +12,23 @@ interface Props {
 }
 
 export default function ProjectMilestones({ milestones }: Props) {
-    const list = milestones ?? MOCK;
-    const isPlaceholder = milestones == null;
+    const { t } = useTranslation();
+
+    if (milestones == null) {
+        return (
+            <Card variant="elevated" className="flex flex-col">
+                <CardHeader
+                    title="Project Milestones"
+                    icon={<ChartLine size={16} className="text-[rgb(var(--n-accent))]" />}
+                />
+                <CardContent className="flex-1 flex items-center justify-center py-8">
+                    <p className="text-xs text-[rgb(var(--n-muted))]">{t('dashboard.widgetEmptyState')}</p>
+                </CardContent>
+            </Card>
+        );
+    }
+
+    const list = milestones;
 
     return (
         <Card variant="elevated" className="flex flex-col">
@@ -50,9 +59,6 @@ export default function ProjectMilestones({ milestones }: Props) {
                         </div>
                     </div>
                 ))}
-                {isPlaceholder && (
-                    <div className="text-[10px] text-[rgb(var(--n-muted))]/60 italic">Sample data</div>
-                )}
             </CardContent>
         </Card>
     );

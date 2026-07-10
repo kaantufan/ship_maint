@@ -293,7 +293,8 @@
     "upcomingIn30d": "Upcoming (30 days)",
     "thisWeek": "This Week",
     "noEventsThisWeek": "No scheduled work this week",
-    "scopeThisFacility": "Scope: this facility"
+    "scopeThisFacility": "Scope: this facility",
+    "widgetEmptyState": "No data yet — this fills in as records are added"
   },
   "workOrders": {
     "title": "Work Orders",

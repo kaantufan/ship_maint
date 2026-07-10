@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import api from '../services/client';
 import { useFacilityStore } from '../store/facilityStore';
 
-// Mirrors backend SectorFeature type
+// Mirrors backend FacilityFeature type (11 universal + 4 sector-gated)
 export type SectorFeature =
   | 'CHECKLIST'
   | 'RANKS'
@@ -19,12 +19,7 @@ export type SectorFeature =
   | 'DOCUMENTS'
   | 'MANUALS'
   | 'NOTIFICATIONS'
-  | 'ANALYTICS'
-  | 'API_ACCESS'
-  | 'WEBHOOKS'
-  | 'WORK_ORDER_APPROVAL'
-  | 'COST_TRACKING'
-  | 'PM_TRIGGERS';
+  | 'ANALYTICS';
 
 export type FacilityFeatures = Record<SectorFeature, boolean>;
 
@@ -32,8 +27,7 @@ export type FacilityFeatures = Record<SectorFeature, boolean>;
 const ALL_FEATURES: SectorFeature[] = [
   'CHECKLIST', 'RANKS', 'SLA', 'FLEET', 'RUNNING_HOURS', 'BOM',
   'CERTIFICATES', 'SURVEYS', 'COMPLIANCE', 'WORK_ORDERS', 'INVENTORY',
-  'DOCUMENTS', 'MANUALS', 'NOTIFICATIONS', 'ANALYTICS', 'API_ACCESS', 'WEBHOOKS',
-  'WORK_ORDER_APPROVAL', 'COST_TRACKING', 'PM_TRIGGERS',
+  'DOCUMENTS', 'MANUALS', 'NOTIFICATIONS', 'ANALYTICS',
 ];
 
 /**

@@ -237,7 +237,8 @@
     "needsAttention": "needs attention",
     "overdue": "Overdue",
     "activeWorkOrders": "Active Work Orders",
-    "fleetHealth": "Fleet Health"
+    "fleetHealth": "Fleet Health",
+    "widgetEmptyState": "아직 데이터가 없습니다 — 기록이 추가되면 채워집니다"
   },
   "workOrders": {
     "title": "작업 지시서",

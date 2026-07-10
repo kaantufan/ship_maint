@@ -267,7 +267,8 @@
     "upcomingIn30d": "Próximos (30 días)",
     "thisWeek": "Esta semana",
     "noEventsThisWeek": "No hay trabajos programados esta semana",
-    "scopeThisFacility": "Ámbito: esta instalación"
+    "scopeThisFacility": "Ámbito: esta instalación",
+    "widgetEmptyState": "Aún no hay datos — se completará a medida que se agreguen registros"
   },
   "workOrders": {
     "title": "Ordenes de trabajo",

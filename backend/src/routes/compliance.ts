@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { body, param, query, validationResult } from 'express-validator';
-import { authenticate, authorize, facilityResolver, requireRole } from '../middleware';
+import { authenticate, authorize, requireRole } from '../middleware';
 import { UserRole } from '@prisma/client';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import logger from '../config/logger';

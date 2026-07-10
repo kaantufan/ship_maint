@@ -48,7 +48,7 @@ import surveyRoutes from './surveys';
 import complianceRoutes from './compliance';
 import purchaseOrderRoutes from './purchaseOrders';
 import timeEntryRoutes from './timeEntries';
-import { authenticateAdmin } from '../middleware';
+import { authenticateAdmin, authenticate, facilityResolver, checkFacilityFeature } from '../middleware';
 import { prisma } from '../config/database';
 import rateLimit from 'express-rate-limit';
 import logger from '../config/logger';
@@ -177,7 +177,7 @@ v1.use('/work-orders', workOrderCommentRoutes);
 v1.use('/time-entries', timeEntryRoutes);
 v1.use('/parts', runningHoursRoutes); // Running hours sub-routes under /parts/:partId/running-hours
 v1.use('/parts', bomRoutes); // BOM sub-routes under /parts/:partId/bom
-v1.use('/fleet', fleetRoutes);
+v1.use('/fleet', authenticate, facilityResolver, checkFacilityFeature('FLEET'), fleetRoutes);
 v1.use('/qr', qrCodeRoutes);
 v1.use('/branding', brandingRoutes);
 v1.use('/api-keys', apiKeyRoutes);
@@ -194,9 +194,9 @@ v1.use('/predictions', predictionRoutes);
 v1.use('/measurements', measurementRoutes);
 v1.use('/reports', reportRoutes);
 v1.use('/demo', demoRoutes);
-v1.use('/certificates', certificateRoutes);
-v1.use('/surveys', surveyRoutes);
-v1.use('/compliance', complianceRoutes);
+v1.use('/certificates', authenticate, facilityResolver, checkFacilityFeature('CERTIFICATES'), certificateRoutes);
+v1.use('/surveys', authenticate, facilityResolver, checkFacilityFeature('SURVEYS'), surveyRoutes);
+v1.use('/compliance', authenticate, facilityResolver, checkFacilityFeature('COMPLIANCE'), complianceRoutes);
 v1.use('/purchase-orders', purchaseOrderRoutes);
 
 // External API (API key auth, separate from user auth)

@@ -237,7 +237,8 @@
     "needsAttention": "needs attention",
     "overdue": "Overdue",
     "activeWorkOrders": "Active Work Orders",
-    "fleetHealth": "Fleet Health"
+    "fleetHealth": "Fleet Health",
+    "widgetEmptyState": "Pas encore de données — se remplira au fur et à mesure des saisies"
   },
   "workOrders": {
     "title": "Ordres de travail",

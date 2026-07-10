@@ -855,6 +855,25 @@ describe('Admin Routes', () => {
     describe('POST /tenants/:id/domains', () => {
         const handler = getHandler('post', '/tenants/:id/domains');
 
+        // V7.6: endpoint is gated behind ENABLE_CUSTOM_DOMAINS (404 when off)
+        beforeEach(() => {
+            process.env.ENABLE_CUSTOM_DOMAINS = 'true';
+        });
+
+        afterEach(() => {
+            delete process.env.ENABLE_CUSTOM_DOMAINS;
+        });
+
+        it('returns 404 when ENABLE_CUSTOM_DOMAINS is off (V7.6 gate)', async () => {
+            delete process.env.ENABLE_CUSTOM_DOMAINS;
+            const req = createMockReq({ params: { id: 't-1' }, body: { domain: 'app.acme.com' } });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+        });
+
         it('should add a custom domain to a tenant', async () => {
             const company = { id: 't-1', name: 'Acme Corp' };
             mockPrisma.company.findUnique.mockResolvedValue(company);

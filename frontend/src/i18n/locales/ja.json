@@ -237,7 +237,8 @@
     "needsAttention": "needs attention",
     "overdue": "Overdue",
     "activeWorkOrders": "Active Work Orders",
-    "fleetHealth": "Fleet Health"
+    "fleetHealth": "Fleet Health",
+    "widgetEmptyState": "まだデータがありません — 記録が追加されると表示されます"
   },
   "workOrders": {
     "title": "作業指示書",

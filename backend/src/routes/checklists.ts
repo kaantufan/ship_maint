@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import {authenticate, requireRole, checkFacilityFeature} from '../middleware';
+import { authenticate, requireRole } from '../middleware';
 import * as checklistService from '../services/checklistService';
 
 const router = Router();

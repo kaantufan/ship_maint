@@ -5,6 +5,7 @@ import { useAuthStore, isAdmin, canManagePersonnel } from './store/authStore';
 import { useNetworkStore } from './store/networkStore';
 import ErrorBoundary from './components/ErrorBoundary';
 import Layout from './components/Layout';
+import RequireFeature from './components/RequireFeature';
 
 // Eagerly loaded pages (auth entry points)
 import Login from './pages/Login';
@@ -148,15 +149,15 @@ function TenantRoutes() {
             >
                 <Route index element={<AnimatedPage><Dashboard /></AnimatedPage>} />
                 <Route path="dashboard" element={<AnimatedPage><Dashboard /></AnimatedPage>} />
-                <Route path="fleet" element={<AnimatedPage><FleetDashboard /></AnimatedPage>} />
+                <Route path="fleet" element={<RequireFeature feature="FLEET"><AnimatedPage><FleetDashboard /></AnimatedPage></RequireFeature>} />
                 <Route path="facilities" element={<AnimatedPage><Facilities /></AnimatedPage>} />
                 <Route path="facilities/:id" element={<AnimatedPage><FacilityDetail /></AnimatedPage>} />
                 <Route path="work-orders" element={<AnimatedPage><WorkOrders /></AnimatedPage>} />
                 <Route path="work-orders/:id" element={<AnimatedPage><WorkOrderDetail /></AnimatedPage>} />
-                <Route path="certificates" element={<AnimatedPage><Certificates /></AnimatedPage>} />
-                <Route path="certificates/new" element={<AnimatedPage><CertificateCreate /></AnimatedPage>} />
-                <Route path="certificates/:id" element={<AnimatedPage><CertificateDetail /></AnimatedPage>} />
-                <Route path="certificates/:id/edit" element={<AnimatedPage><CertificateCreate /></AnimatedPage>} />
+                <Route path="certificates" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><Certificates /></AnimatedPage></RequireFeature>} />
+                <Route path="certificates/new" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
+                <Route path="certificates/:id" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateDetail /></AnimatedPage></RequireFeature>} />
+                <Route path="certificates/:id/edit" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="maintenance" element={<AnimatedPage><Maintenance /></AnimatedPage>} />
                 <Route path="inventory" element={<AnimatedPage><Inventory /></AnimatedPage>} />
                 <Route path="suppliers" element={<AnimatedPage><Suppliers /></AnimatedPage>} />
@@ -168,12 +169,12 @@ function TenantRoutes() {
                 <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
                 <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
                 <Route path="reports" element={<AnimatedPage><Reports /></AnimatedPage>} />
-                <Route path="surveys" element={<AnimatedPage><Surveys /></AnimatedPage>} />
-                <Route path="surveys/new" element={<AnimatedPage><SurveyCreate /></AnimatedPage>} />
-                <Route path="surveys/:id" element={<AnimatedPage><SurveyDetail /></AnimatedPage>} />
-                <Route path="surveys/:id/edit" element={<AnimatedPage><SurveyCreate /></AnimatedPage>} />
-                <Route path="compliance" element={<AnimatedPage><Compliance /></AnimatedPage>} />
-                <Route path="compliance/:id" element={<AnimatedPage><ComplianceDetail /></AnimatedPage>} />
+                <Route path="surveys" element={<RequireFeature feature="SURVEYS"><AnimatedPage><Surveys /></AnimatedPage></RequireFeature>} />
+                <Route path="surveys/new" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
+                <Route path="surveys/:id" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyDetail /></AnimatedPage></RequireFeature>} />
+                <Route path="surveys/:id/edit" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
+                <Route path="compliance" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><Compliance /></AnimatedPage></RequireFeature>} />
+                <Route path="compliance/:id" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><ComplianceDetail /></AnimatedPage></RequireFeature>} />
                 <Route path="purchase-orders" element={<AnimatedPage><PurchaseOrders /></AnimatedPage>} />
                 <Route path="purchase-orders/new" element={<AnimatedPage><PurchaseOrderCreate /></AnimatedPage>} />
                 {/* v7.3 B4: '/create' used to fall through to ':id' → GET /api/purchase-orders/create → 500 + infinite spinner */}
@@ -238,15 +239,15 @@ function FullRoutes() {
             >
                 <Route index element={<AnimatedPage><Dashboard /></AnimatedPage>} />
                 <Route path="dashboard" element={<AnimatedPage><Dashboard /></AnimatedPage>} />
-                <Route path="fleet" element={<AnimatedPage><FleetDashboard /></AnimatedPage>} />
+                <Route path="fleet" element={<RequireFeature feature="FLEET"><AnimatedPage><FleetDashboard /></AnimatedPage></RequireFeature>} />
                 <Route path="facilities" element={<AnimatedPage><Facilities /></AnimatedPage>} />
                 <Route path="facilities/:id" element={<AnimatedPage><FacilityDetail /></AnimatedPage>} />
                 <Route path="work-orders" element={<AnimatedPage><WorkOrders /></AnimatedPage>} />
                 <Route path="work-orders/:id" element={<AnimatedPage><WorkOrderDetail /></AnimatedPage>} />
-                <Route path="certificates" element={<AnimatedPage><Certificates /></AnimatedPage>} />
-                <Route path="certificates/new" element={<AnimatedPage><CertificateCreate /></AnimatedPage>} />
-                <Route path="certificates/:id" element={<AnimatedPage><CertificateDetail /></AnimatedPage>} />
-                <Route path="certificates/:id/edit" element={<AnimatedPage><CertificateCreate /></AnimatedPage>} />
+                <Route path="certificates" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><Certificates /></AnimatedPage></RequireFeature>} />
+                <Route path="certificates/new" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
+                <Route path="certificates/:id" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateDetail /></AnimatedPage></RequireFeature>} />
+                <Route path="certificates/:id/edit" element={<RequireFeature feature="CERTIFICATES"><AnimatedPage><CertificateCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="maintenance" element={<AnimatedPage><Maintenance /></AnimatedPage>} />
                 <Route path="inventory" element={<AnimatedPage><Inventory /></AnimatedPage>} />
                 <Route path="suppliers" element={<AnimatedPage><Suppliers /></AnimatedPage>} />
@@ -258,12 +259,12 @@ function FullRoutes() {
                 <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
                 <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
                 <Route path="reports" element={<AnimatedPage><Reports /></AnimatedPage>} />
-                <Route path="surveys" element={<AnimatedPage><Surveys /></AnimatedPage>} />
-                <Route path="surveys/new" element={<AnimatedPage><SurveyCreate /></AnimatedPage>} />
-                <Route path="surveys/:id" element={<AnimatedPage><SurveyDetail /></AnimatedPage>} />
-                <Route path="surveys/:id/edit" element={<AnimatedPage><SurveyCreate /></AnimatedPage>} />
-                <Route path="compliance" element={<AnimatedPage><Compliance /></AnimatedPage>} />
-                <Route path="compliance/:id" element={<AnimatedPage><ComplianceDetail /></AnimatedPage>} />
+                <Route path="surveys" element={<RequireFeature feature="SURVEYS"><AnimatedPage><Surveys /></AnimatedPage></RequireFeature>} />
+                <Route path="surveys/new" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
+                <Route path="surveys/:id" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyDetail /></AnimatedPage></RequireFeature>} />
+                <Route path="surveys/:id/edit" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
+                <Route path="compliance" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><Compliance /></AnimatedPage></RequireFeature>} />
+                <Route path="compliance/:id" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><ComplianceDetail /></AnimatedPage></RequireFeature>} />
                 <Route path="purchase-orders" element={<AnimatedPage><PurchaseOrders /></AnimatedPage>} />
                 <Route path="purchase-orders/new" element={<AnimatedPage><PurchaseOrderCreate /></AnimatedPage>} />
                 {/* v7.3 B4: '/create' used to fall through to ':id' → GET /api/purchase-orders/create → 500 + infinite spinner */}

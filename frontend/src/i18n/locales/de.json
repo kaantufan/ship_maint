@@ -267,7 +267,8 @@
     "upcomingIn30d": "Anstehend (30 Tage)",
     "thisWeek": "Diese Woche",
     "noEventsThisWeek": "Keine geplanten Arbeiten diese Woche",
-    "scopeThisFacility": "Bereich: diese Anlage"
+    "scopeThisFacility": "Bereich: diese Anlage",
+    "widgetEmptyState": "Noch keine Daten — füllt sich, sobald Einträge hinzugefügt werden"
   },
   "workOrders": {
     "title": "Arbeitsauftrage",

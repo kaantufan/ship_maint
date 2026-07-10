@@ -131,3 +131,27 @@ describe('Widget registry — sector composition', () => {
         expect(ids).toEqual([]);
     });
 });
+
+/**
+ * V7.6 — Sidebar ↔ sector preset drift guard.
+ * The SAME matrix is asserted on the backend against sectorPresets
+ * (backend/src/config/sectorPresets.test.ts). Cross-import is impossible
+ * (backend imports @prisma/client, frontend imports @phosphor-icons), so the
+ * contract is encoded explicitly at BOTH ends: if either side changes alone,
+ * one of the two tests goes red.
+ */
+const GATED_MATRIX: Record<string, Sector[]> = {
+    certificates: ['MARITIME', 'AVIATION', 'ENERGY', 'WATER_WASTEWATER'],
+    surveys: ['MARITIME'],
+    compliance: ['MARITIME', 'AVIATION', 'ENERGY', 'WATER_WASTEWATER'],
+    fleet: ['MARITIME', 'AVIATION', 'TRANSPORTATION'],
+};
+
+describe('Sidebar ↔ sector preset drift guard', () => {
+    it.each(Object.keys(GATED_MATRIX))('%s appears only in preset-enabled sectors', (id) => {
+        for (const sector of SECTORS) {
+            const ids = GROUPS.flatMap((g) => getSidebarItemsForSector(sector, g).map((it) => it.id));
+            expect(ids.includes(id), `${id} @ ${sector}`).toBe(GATED_MATRIX[id].includes(sector));
+        }
+    });
+});

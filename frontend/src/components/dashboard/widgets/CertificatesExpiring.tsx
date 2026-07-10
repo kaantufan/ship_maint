@@ -12,16 +12,10 @@ interface Props {
     count?: number;
 }
 
-const MOCK: CertItem[] = [
-    { id: '1', name: 'ISM Certificate', expiresIn: 12, facility: '—' },
-    { id: '2', name: 'Class Certificate', expiresIn: 28, facility: '—' },
-];
-
 export default function CertificatesExpiring({ items, count }: Props) {
     const { t } = useTranslation();
-    const list = items ?? (count != null ? [] : MOCK);
+    const list = items ?? [];
     const totalCount = count ?? list.length;
-    const isPlaceholder = items == null && count == null;
 
     return (
         <Card variant="elevated" className="flex flex-col">
@@ -46,9 +40,6 @@ export default function CertificatesExpiring({ items, count }: Props) {
                                 </li>
                             ))}
                         </ul>
-                    )}
-                    {isPlaceholder && (
-                        <div className="text-[10px] text-[rgb(var(--n-muted))]/60 italic">Sample data</div>
                     )}
                 </div>
             </CardContent>

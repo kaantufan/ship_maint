@@ -293,7 +293,8 @@
     "upcomingIn30d": "Yaklaşan (30 gün)",
     "thisWeek": "Bu Hafta",
     "noEventsThisWeek": "Bu hafta planlı iş yok",
-    "scopeThisFacility": "Kapsam: bu tesis"
+    "scopeThisFacility": "Kapsam: bu tesis",
+    "widgetEmptyState": "Henüz veri yok — kayıt girildikçe dolacak"
   },
   "workOrders": {
     "title": "İş Emirleri",

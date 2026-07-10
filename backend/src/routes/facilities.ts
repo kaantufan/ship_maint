@@ -4,7 +4,7 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import {authenticate, requireRole, validateFacilityCreate, validateFacilityUpdate, checkFacilityLimit} from '../middleware';
 import { Sector } from '@prisma/client';
 import { isAdminRole } from '../config/rbac';
-import { getSectorFeatures, sectorPresets } from '../config/sectorPresets';
+import { getSectorFeatures, sectorPresets, UNIVERSAL_FEATURES } from '../config/sectorPresets';
 import { seedFacilityDefaults } from '../services/facilityService';
 import logger from '../config/logger';
 
@@ -104,7 +104,11 @@ router.get('/meta/sectors', authenticate, async (_req: Request, res: Response) =
             name: p.name,
             icon: p.icon,
             description: p.description,
-            featureCount: p.features.length}));
+            featureCount: p.features.length,
+            universalFeatures: p.features.filter((f) => (UNIVERSAL_FEATURES as string[]).includes(f)),
+            sectorFeatures: p.features.filter((f) => !(UNIVERSAL_FEATURES as string[]).includes(f)),
+            terminology: p.terminology,
+            defaultFacilityTypes: p.defaultFacilityTypes}));
         res.json({ success: true, data: sectors });
     } catch (error) {
         res.status(500).json({ success: false, error: 'Failed to fetch sectors' });
