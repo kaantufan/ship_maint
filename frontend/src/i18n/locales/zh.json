@@ -208,7 +208,8 @@
     "contactAdmin": "Contact your administrator for access",
     "identifierPlaceholder": "user@company.com or username",
     "platformAdminAccess": "PLATFORM ADMIN ACCESS",
-    "platformAdminDesc": "Authorized system administrators only"
+    "platformAdminDesc": "Authorized system administrators only",
+    "maintenanceSystem": "维护系统"
   },
   "dashboard": {
     "title": "仪表盘",
@@ -606,18 +607,7 @@
       "count": "{{count}} maintenance type(s) defined"
     },
     "terminology": "术语",
-    "newType": "新类型",
-    "editType": "编辑类型",
-    "newRank": "新职级",
-    "editRank": "编辑职级",
-    "newMaintenanceType": "新维护类型",
-    "editMaintenanceType": "编辑维护类型",
     "approvalAuthority": "审批权限",
-    "levelHint": "数字越小 = 权限越高",
-    "facilityTypeHint": "定义设施类别，如船舶、车间、设施。创建新设施时将提供这些类型作为选项。",
-    "rankHint": "定义人员职级和权限级别。启用“审批权限”的职级可以审批维护记录。",
-    "maintenanceTypeHint": "定义维护类别，如定期维护、故障排除、大修。创建维护记录时可以选择这些类型。",
-    "usedInCalendar": "用于维护日历",
     "terminologyHint": "默认术语使用“设施 - 系统 - 零件”层次。您可以根据行业进行修改。",
     "customizeConcepts": "根据您的行业自定义核心概念",
     "facilitySingular": "设施（单数）",
@@ -631,15 +621,6 @@
     "plural": "复数",
     "terminologyUpdated": "术语已更新",
     "configureHint": "配置应用程序中使用的核心系统定义。",
-    "typeDefined": "个类型已定义",
-    "rankDefined": "个职级已定义",
-    "maintenanceTypeDefined": "个维护类型已定义",
-    "deleteType": "删除类型",
-    "deleteTypeConfirm": "确定要删除此类型吗？",
-    "deleteRank": "删除职级",
-    "deleteRankConfirm": "确定要删除此职级吗？",
-    "deleteMaintenanceType": "删除维护类型",
-    "deleteMaintenanceTypeConfirm": "确定要删除此维护类型吗？",
     "terminologyTitle": "术语",
     "terminologySubtitle": "自定义核心概念以匹配您的行业",
     "apiTitle": "API 和集成",
@@ -657,6 +638,18 @@
     "terminologyTab": {
       "resetToDefault": "Varsayılana Dön",
       "preview": "Önizleme"
+    },
+    "demoData": "演示数据",
+    "demo": {
+      "sectorLabel": "行业",
+      "sectorMaritime": "海事",
+      "sectorManufacturing": "制造业",
+      "load": "加载演示数据",
+      "clear": "清除所有数据",
+      "loadSuccess": "演示数据加载成功",
+      "clearSuccess": "所有演示数据已清除",
+      "clearConfirmTitle": "清除所有数据",
+      "clearConfirmMessage": "此操作将永久删除该公司所有的设施、工单和库存数据。此操作无法撤销。"
     }
   },
   "errors": {

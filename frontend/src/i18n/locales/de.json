@@ -208,7 +208,8 @@
     "contactAdmin": "Contact your administrator for access",
     "identifierPlaceholder": "user@company.com or username",
     "platformAdminAccess": "PLATFORM ADMIN ACCESS",
-    "platformAdminDesc": "Authorized system administrators only"
+    "platformAdminDesc": "Authorized system administrators only",
+    "maintenanceSystem": "Wartungssystem"
   },
   "dashboard": {
     "title": "Dashboard",
@@ -606,18 +607,7 @@
       "title": "Maintenance Types"
     },
     "terminology": "Terminologie",
-    "newType": "Neuer Typ",
-    "editType": "Typ bearbeiten",
-    "newRank": "Neuer Rang",
-    "editRank": "Rang bearbeiten",
-    "newMaintenanceType": "Neuer Wartungstyp",
-    "editMaintenanceType": "Wartungstyp bearbeiten",
     "approvalAuthority": "Genehmigungsbefugnis",
-    "levelHint": "Niedrige Zahl = hohe Befugnis",
-    "facilityTypeHint": "Definieren Sie Anlagenkategorien wie Schiff, Werkstatt, Anlage. Diese Typen werden als Optionen beim Erstellen einer neuen Anlage angeboten.",
-    "rankHint": "Definieren Sie Personalrange und Befugnisstufen. Range mit aktivierter 'Genehmigungsbefugnis' konnen Wartungsaufzeichnungen genehmigen.",
-    "maintenanceTypeHint": "Definieren Sie Wartungskategorien wie Periodische Wartung, Fehlersuche, Uberholung. Diese Typen konnen beim Erstellen einer Wartungsaufzeichnung ausgewahlt werden.",
-    "usedInCalendar": "Wird im Wartungskalender verwendet",
     "terminologyHint": "Die Standardterminologie verwendet die Hierarchie 'Anlage - System - Teil'. Sie konnen sie an Ihre Branche anpassen.",
     "customizeConcepts": "Passen Sie die Grundkonzepte an Ihre Branche an",
     "facilitySingular": "Anlage (Singular)",
@@ -631,15 +621,6 @@
     "plural": "Plural",
     "terminologyUpdated": "Terminologie aktualisiert",
     "configureHint": "Konfigurieren Sie die zentralen Systemdefinitionen, die in der gesamten Anwendung verwendet werden.",
-    "typeDefined": "Typ(en) definiert",
-    "rankDefined": "Rang/Range definiert",
-    "maintenanceTypeDefined": "Wartungstyp(en) definiert",
-    "deleteType": "Typ loschen",
-    "deleteTypeConfirm": "Sind Sie sicher, dass Sie diesen Typ loschen mochten?",
-    "deleteRank": "Rang loschen",
-    "deleteRankConfirm": "Sind Sie sicher, dass Sie diesen Rang loschen mochten?",
-    "deleteMaintenanceType": "Wartungstyp loschen",
-    "deleteMaintenanceTypeConfirm": "Sind Sie sicher, dass Sie diesen Wartungstyp loschen mochten?",
     "terminologyTitle": "Terminologie",
     "terminologySubtitle": "Passen Sie Kernbegriffe an Ihre Branche an",
     "apiTitle": "API & Integrationen",
@@ -657,6 +638,18 @@
     "terminologyTab": {
       "resetToDefault": "Varsayılana Dön",
       "preview": "Önizleme"
+    },
+    "demoData": "Demodaten",
+    "demo": {
+      "sectorLabel": "Branche",
+      "sectorMaritime": "Schifffahrt",
+      "sectorManufacturing": "Fertigung",
+      "load": "Demodaten laden",
+      "clear": "Alle Daten löschen",
+      "loadSuccess": "Demodaten erfolgreich geladen",
+      "clearSuccess": "Alle Demodaten wurden gelöscht",
+      "clearConfirmTitle": "Alle Daten löschen",
+      "clearConfirmMessage": "Dadurch werden ALLE Anlagen-, Arbeitsauftrags- und Bestandsdaten dieses Unternehmens dauerhaft gelöscht. Diese Aktion kann nicht rückgängig gemacht werden."
     }
   },
   "errors": {

@@ -1,8 +1,8 @@
 import api from '../client';
 
 export const demoAPI = {
-    seedDemoData: async () => {
-        const { data } = await api.post('/demo/seed');
+    seedDemoData: async (sector?: 'MARITIME' | 'MANUFACTURING') => {
+        const { data } = await api.post('/demo/seed', sector ? { sector } : {});
         return data;
     },
     clearDemoData: async () => {

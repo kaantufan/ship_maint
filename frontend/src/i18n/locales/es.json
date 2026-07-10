@@ -208,7 +208,8 @@
     "contactAdmin": "Contact your administrator for access",
     "identifierPlaceholder": "user@company.com or username",
     "platformAdminAccess": "PLATFORM ADMIN ACCESS",
-    "platformAdminDesc": "Authorized system administrators only"
+    "platformAdminDesc": "Authorized system administrators only",
+    "maintenanceSystem": "Sistema de mantenimiento"
   },
   "dashboard": {
     "title": "Panel",
@@ -606,18 +607,7 @@
       "count": "{{count}} maintenance type(s) defined"
     },
     "terminology": "Terminologia",
-    "newType": "Nuevo tipo",
-    "editType": "Editar tipo",
-    "newRank": "Nuevo rango",
-    "editRank": "Editar rango",
-    "newMaintenanceType": "Nuevo tipo de mantenimiento",
-    "editMaintenanceType": "Editar tipo de mantenimiento",
     "approvalAuthority": "Autoridad de aprobacion",
-    "levelHint": "Numero bajo = alta autoridad",
-    "facilityTypeHint": "Defina categorias de instalaciones como Barco, Taller, Instalacion. Estos tipos se ofrecen como opciones al crear una nueva instalacion.",
-    "rankHint": "Defina rangos del personal y niveles de autoridad. Los rangos con 'Autoridad de aprobacion' habilitada pueden aprobar registros de mantenimiento.",
-    "maintenanceTypeHint": "Defina categorias de mantenimiento como Mantenimiento Periodico, Solucion de problemas, Revision. Estos tipos se pueden seleccionar al crear un registro de mantenimiento.",
-    "usedInCalendar": "Usado en el calendario de mantenimiento",
     "terminologyHint": "La terminologia predeterminada usa la jerarquia 'Instalacion - Sistema - Pieza'. Puede cambiarla para adaptarla a su industria.",
     "customizeConcepts": "Personalice los conceptos basicos para su industria",
     "facilitySingular": "Instalacion (singular)",
@@ -631,15 +621,6 @@
     "plural": "Plural",
     "terminologyUpdated": "Terminologia actualizada",
     "configureHint": "Configure las definiciones centrales del sistema utilizadas en toda la aplicacion.",
-    "typeDefined": "tipo(s) definido(s)",
-    "rankDefined": "rango(s) definido(s)",
-    "maintenanceTypeDefined": "tipo(s) de mantenimiento definido(s)",
-    "deleteType": "Eliminar tipo",
-    "deleteTypeConfirm": "Esta seguro de que desea eliminar este tipo?",
-    "deleteRank": "Eliminar rango",
-    "deleteRankConfirm": "Esta seguro de que desea eliminar este rango?",
-    "deleteMaintenanceType": "Eliminar tipo de mantenimiento",
-    "deleteMaintenanceTypeConfirm": "Esta seguro de que desea eliminar este tipo de mantenimiento?",
     "terminologyTitle": "Terminología",
     "terminologySubtitle": "Personaliza los conceptos clave según tu industria",
     "apiTitle": "API e integraciones",
@@ -657,6 +638,18 @@
     "terminologyTab": {
       "resetToDefault": "Varsayılana Dön",
       "preview": "Önizleme"
+    },
+    "demoData": "Datos de demostración",
+    "demo": {
+      "sectorLabel": "Sector",
+      "sectorMaritime": "Marítimo",
+      "sectorManufacturing": "Manufactura",
+      "load": "Cargar datos de demostración",
+      "clear": "Borrar todos los datos",
+      "loadSuccess": "Datos de demostración cargados correctamente",
+      "clearSuccess": "Todos los datos de demostración se han borrado",
+      "clearConfirmTitle": "Borrar todos los datos",
+      "clearConfirmMessage": "Esto eliminará permanentemente TODOS los datos de instalaciones, órdenes de trabajo e inventario de esta empresa. Esta acción no se puede deshacer."
     }
   },
   "errors": {

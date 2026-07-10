@@ -1,8 +1,10 @@
 import { Router, Request, Response } from 'express';
 import {authenticate, requireRole} from '../middleware';
 import { prisma } from '../config/database';
-import { seedDemoData, clearDemoData } from '../services/demoSeedService';
+import { seedDemoData, clearDemoData, DemoSector } from '../services/demoSeedService';
 import logger from '../config/logger';
+
+const DEMO_SECTORS: DemoSector[] = ['MARITIME', 'MANUFACTURING'];
 
 const router = Router();
 
@@ -17,6 +19,12 @@ router.post('/seed', async (req: Request, res: Response) => {
         const companyId = req.user!.companyId;
         const userId = req.user!.id;
 
+        const sector = req.body?.sector ?? 'MARITIME';
+        if (!DEMO_SECTORS.includes(sector)) {
+            res.status(400).json({ success: false, error: 'Invalid sector' });
+            return;
+        }
+
         // Check if company already has facilities (prevent double-seeding)
         const existingFacilities = await prisma.facility.count({ where: { companyId } });
         if (existingFacilities > 0) {
@@ -26,7 +34,7 @@ router.post('/seed', async (req: Request, res: Response) => {
             return;
         }
 
-        const stats = await seedDemoData(companyId, userId);
+        const stats = await seedDemoData(companyId, userId, sector);
 
         res.json({
             success: true,
@@ -44,6 +52,17 @@ router.post('/seed', async (req: Request, res: Response) => {
 router.delete('/clear', async (req: Request, res: Response) => {
     try {
         const companyId = req.user!.companyId;
+
+        // Guard: only allow wiping ALL company data on trial tenants (or when explicitly
+        // overridden via env for controlled ops use). Prevents accidental catastrophic
+        // data loss on real customer tenants.
+        const company = await prisma.company.findUnique({ where: { id: companyId }, select: { status: true } });
+        if (company?.status !== 'trial' && process.env.ALLOW_DEMO_CLEAR !== 'true') {
+            res.status(403).json({
+                success: false,
+                error: 'Demo clear is only allowed on trial tenants'});
+            return;
+        }
 
         await clearDemoData(companyId);
 

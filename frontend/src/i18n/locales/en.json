@@ -663,6 +663,18 @@
     "terminologyTab": {
       "resetToDefault": "Varsayılana Dön",
       "preview": "Önizleme"
+    },
+    "demoData": "Demo Data",
+    "demo": {
+      "sectorLabel": "Sector",
+      "sectorMaritime": "Maritime",
+      "sectorManufacturing": "Manufacturing",
+      "load": "Load Demo Data",
+      "clear": "Clear All Data",
+      "loadSuccess": "Demo data loaded successfully",
+      "clearSuccess": "All demo data cleared",
+      "clearConfirmTitle": "Clear All Data",
+      "clearConfirmMessage": "This will permanently delete ALL facility, work order, and inventory data in this company. This action cannot be undone."
     }
   },
   "suppliers": {

@@ -22,7 +22,8 @@ import {
     Lightbulb,
     TrendUp as TrendingUp,
     Question as HelpCircle,
-    Clock
+    Clock,
+    Database
 } from '@phosphor-icons/react';
 import HintButton from '../components/HintButton';
 import toast from 'react-hot-toast';
@@ -33,8 +34,9 @@ import { useTerminology } from '../hooks/useTerminology';
 import BrandingSettings from '../components/BrandingSettings';
 import ApiIntegrationsSettings from '../components/ApiIntegrationsSettings';
 import LanguageSelector from '../components/LanguageSelector';
+import DemoDataSettings from '../components/DemoDataSettings';
 
-type ActiveTab = 'facilityTypes' | 'ranks' | 'maintenanceTypes' | 'terminology' | 'branding' | 'apiIntegrations' | 'language' | 'feedback';
+type ActiveTab = 'facilityTypes' | 'ranks' | 'maintenanceTypes' | 'terminology' | 'branding' | 'apiIntegrations' | 'language' | 'feedback' | 'demoData';
 
 export default function SettingsPage() {
     const [searchParams] = useSearchParams();
@@ -59,6 +61,7 @@ export default function SettingsPage() {
         ...(isAdminUser && brandingEnabled ? [{ id: 'branding' as ActiveTab, label: i18t('settings.branding'), icon: Palette }] : []),
         ...(isAdminUser ? [{ id: 'apiIntegrations' as ActiveTab, label: i18t('settings.apiKeys'), icon: Zap }] : []),
         ...(isAdminUser ? [{ id: 'feedback' as ActiveTab, label: 'Feedback', icon: MessageSquare }] : []),
+        ...(isAdminUser ? [{ id: 'demoData' as ActiveTab, label: i18t('settings.demoData'), icon: Database }] : []),
     ];
 
     return (
@@ -109,6 +112,7 @@ export default function SettingsPage() {
             {activeTab === 'branding' && isAdminUser && brandingEnabled && <BrandingSettings />}
             {activeTab === 'apiIntegrations' && isAdminUser && <ApiIntegrationsSettings />}
             {activeTab === 'feedback' && isAdminUser && <FeedbackTab />}
+            {activeTab === 'demoData' && isAdminUser && <DemoDataSettings />}
         </div>
     );
 }

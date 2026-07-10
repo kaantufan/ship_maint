@@ -208,7 +208,8 @@
     "contactAdmin": "Contact your administrator for access",
     "identifierPlaceholder": "user@company.com or username",
     "platformAdminAccess": "PLATFORM ADMIN ACCESS",
-    "platformAdminDesc": "Authorized system administrators only"
+    "platformAdminDesc": "Authorized system administrators only",
+    "maintenanceSystem": "نظام الصيانة"
   },
   "dashboard": {
     "title": "لوحة التحكم",
@@ -233,7 +234,12 @@
     "vsLastMonth": "vs last month",
     "totalVessels": "Total Vessels",
     "liveConnection": "Live Connection",
-    "quickActions": "Quick Actions",
+    "quickActions": {
+      "newFacility": "{{facility}} جديد",
+      "newMaintenance": "صيانة جديدة",
+      "newPersonnel": "موظف جديد",
+      "newWO": "أمر عمل جديد"
+    },
     "needsAttention": "needs attention",
     "overdue": "Overdue",
     "activeWorkOrders": "Active Work Orders",
@@ -253,7 +259,32 @@
       "confidence": "ثقة {{percent}}%",
       "quarterlyForecast": "توقعات ربع سنوية",
       "save": "وفّر ${{amount}}"
-    }
+    },
+    "activeJobs": "المهام النشطة",
+    "activeServiceOrders": "أوامر الخدمة النشطة",
+    "criticalAlarms": "الإنذارات الحرجة",
+    "entityHealth": "سلامة {{entity}}",
+    "equipmentReadiness": "جاهزية المعدات",
+    "expiringCerts": "الشهادات المنتهية قريبًا",
+    "fleetReadiness": "جاهزية الأسطول",
+    "gridUptime": "وقت تشغيل الشبكة",
+    "healthScore": "درجة السلامة",
+    "networkUptime": "وقت تشغيل الشبكة",
+    "noEventsThisWeek": "لا توجد أعمال مجدولة هذا الأسبوع",
+    "oeeScore": "الفعالية الإجمالية للمعدات",
+    "openTickets": "التذاكر المفتوحة",
+    "overdueServices": "الخدمات المتأخرة",
+    "overviewTitle": "نظرة عامة على {{entity}}",
+    "pendingRequests": "الطلبات المعلقة",
+    "processUptime": "وقت تشغيل العملية",
+    "regulatoryDue": "المواعيد التنظيمية المستحقة",
+    "scopeThisFacility": "النطاق: هذه المنشأة",
+    "seasonalTasks": "المهام الموسمية",
+    "siteRisks": "مخاطر الموقع",
+    "slaBreachRisk": "خطر خرق اتفاقية مستوى الخدمة",
+    "thisWeek": "هذا الأسبوع",
+    "totalEntity": "إجمالي {{entity}}",
+    "upcomingIn30d": "القادمة (30 يومًا)"
   },
   "workOrders": {
     "title": "أوامر العمل",
@@ -400,7 +431,10 @@
     "loadError": "Could not load {{facilities}}",
     "hint": "Manage all your company's {{facility}}/vessel records here. {{systems}} and {{parts}} are defined under each {{facility}}.",
     "nameRequired": "{{facility}} name is required",
-    "selectCountry": "Select country..."
+    "selectCountry": "Select country...",
+    "allSectors": "جميع القطاعات",
+    "countRegistered": "{{count}} مسجل",
+    "searchPlaceholder": "بحث عن {{entity}}..."
   },
   "inventory": {
     "title": "المخزون",
@@ -423,7 +457,8 @@
     "number": "رقم",
     "supplierPreviouslyFrom": "سابقاً من: {{name}}",
     "itemAdded": "Item added",
-    "stockMin": "Stock cannot be negative"
+    "stockMin": "Stock cannot be negative",
+    "hint": "تتبع هنا مخزون {{part}} الاحتياطية والمواد الاستهلاكية. اعرض بسرعة العناصر التي تقل عن الحد الأدنى للمخزون باستخدام عامل التصفية ({{lowStock}}). سجّل حركات دخول/خروج/نقل المخزون."
   },
   "personnel": {
     "title": "إدارة الموظفين",
@@ -471,7 +506,8 @@
     "roleMANAGER": "مدير",
     "roleTECHNICIAN": "فني",
     "roleVIEWER": "مشاهد",
-    "roleREQUESTER": "مقدم الطلب"
+    "roleREQUESTER": "مقدم الطلب",
+    "hint": "أدر مستخدمي النظام من هنا. عيّن رتبة لكل موظف لتحديد مستويات الصلاحية، وحدّد نطاق الوصول بتعيين {{facility}}. لا يمكن الوصول إلى هذه الصفحة إلا لـ {{role}}."
   },
   "settings": {
     "title": "الإعدادات",
@@ -571,18 +607,7 @@
       "count": "{{count}} maintenance type(s) defined"
     },
     "terminology": "المصطلحات",
-    "newType": "نوع جديد",
-    "editType": "تعديل النوع",
-    "newRank": "رتبة جديدة",
-    "editRank": "تعديل الرتبة",
-    "newMaintenanceType": "نوع صيانة جديد",
-    "editMaintenanceType": "تعديل نوع الصيانة",
     "approvalAuthority": "سلطة الموافقة",
-    "levelHint": "رقم منخفض = سلطة عالية",
-    "facilityTypeHint": "حدد فئات المنشآت مثل السفينة، الورشة، المنشأة.",
-    "rankHint": "حدد رتب الموظفين ومستويات السلطة.",
-    "maintenanceTypeHint": "حدد فئات الصيانة مثل الصيانة الدورية، استكشاف الأخطاء.",
-    "usedInCalendar": "يستخدم في تقويم الصيانة",
     "terminologyHint": "المصطلحات الافتراضية تستخدم التسلسل 'منشأة - نظام - قطعة'. يمكنك تغييرها لتناسب صناعتك.",
     "customizeConcepts": "خصّص المفاهيم الأساسية لتناسب صناعتك",
     "facilitySingular": "منشأة (مفرد)",
@@ -596,15 +621,6 @@
     "plural": "الجمع",
     "terminologyUpdated": "تم تحديث المصطلحات",
     "configureHint": "قم بتكوين التعريفات الأساسية للنظام.",
-    "typeDefined": "نوع/أنواع معرّفة",
-    "rankDefined": "رتبة/رتب معرّفة",
-    "maintenanceTypeDefined": "نوع/أنواع صيانة معرّفة",
-    "deleteType": "حذف النوع",
-    "deleteTypeConfirm": "هل أنت متأكد من حذف هذا النوع؟",
-    "deleteRank": "حذف الرتبة",
-    "deleteRankConfirm": "هل أنت متأكد من حذف هذه الرتبة؟",
-    "deleteMaintenanceType": "حذف نوع الصيانة",
-    "deleteMaintenanceTypeConfirm": "هل أنت متأكد من حذف نوع الصيانة هذا؟",
     "terminologyTitle": "المصطلحات",
     "terminologySubtitle": "تخصيص المفاهيم الأساسية لتناسب صناعتك",
     "apiTitle": "API والتكاملات",
@@ -618,7 +634,23 @@
     "reset": "إعادة تعيين",
     "noApiKeysYet": "لا توجد مفاتيح API بعد",
     "createApiKeyHint": "أنشئ مفتاح API لتكاملات ERP أو الأنظمة الخارجية",
-    "newKey": "مفتاح جديد"
+    "newKey": "مفتاح جديد",
+    "demoData": "بيانات تجريبية",
+    "demo": {
+      "sectorLabel": "القطاع",
+      "sectorMaritime": "بحري",
+      "sectorManufacturing": "التصنيع",
+      "load": "تحميل البيانات التجريبية",
+      "clear": "مسح جميع البيانات",
+      "loadSuccess": "تم تحميل البيانات التجريبية بنجاح",
+      "clearSuccess": "تم مسح جميع البيانات التجريبية",
+      "clearConfirmTitle": "مسح جميع البيانات",
+      "clearConfirmMessage": "سيؤدي هذا إلى حذف جميع بيانات المنشآت وأوامر العمل والمخزون الخاصة بهذه الشركة نهائيًا. لا يمكن التراجع عن هذا الإجراء."
+    },
+    "terminologyTab": {
+      "preview": "معاينة",
+      "resetToDefault": "إعادة التعيين إلى الافتراضي"
+    }
   },
   "errors": {
     "generic": "حدث خطأ غير متوقع",
@@ -810,7 +842,22 @@
       "title": "Welcome to Neryth CMMS"
     },
     "subtitle": "Let's set up your workspace",
-    "step": "Step"
+    "step": "Step",
+    "setup": {
+      "collapse": "طي دليل الإعداد",
+      "dismiss": "إخفاء دليل الإعداد",
+      "dismissConfirm": "إخفاء",
+      "duration1m": "دقيقة واحدة",
+      "duration30s": "30 ثانية",
+      "expand": "توسيع دليل الإعداد",
+      "firstFacility": "أضف أول {{facility}}",
+      "firstPart": "أضف أول {{part}}",
+      "firstPersonnel": "ادعُ أول عضو في فريقك",
+      "firstSLA": "قم بتكوين أول اتفاقية مستوى خدمة",
+      "firstWO": "أنشئ أول أمر عمل",
+      "progress": "اكتمال {{done}}/{{total}} خطوات",
+      "title": "أكمل الإعداد"
+    }
   },
   "photos": {
     "supportedFormats": "JPEG, PNG, WebP up to 10MB",
@@ -1119,7 +1166,8 @@
     "currentPassword": "Current Password",
     "passwordChanged": "Password changed successfully",
     "assignedParts": "Assigned Parts",
-    "noMaintenanceRecords": "No maintenance records found."
+    "noMaintenanceRecords": "No maintenance records found.",
+    "hint": "يمكنك هنا عرض معلومات ملفك الشخصي وقائمة {{facility}} المخصصة لك ونشاطك الأخير. يمكنك أيضًا تغيير كلمة المرور من هذه الصفحة."
   },
   "fleet": {
     "compareHealthScores": "Compare facility health scores",
@@ -1175,14 +1223,28 @@
     "maritime": "Maritime",
     "manufacturing": "Manufacturing",
     "transportation": "Transport",
-    "energy": "Energy"
+    "energy": "Energy",
+    "AGRICULTURE": "الزراعة",
+    "AVIATION": "الطيران",
+    "CONSTRUCTION": "البناء",
+    "DEFAULT": "عام",
+    "ENERGY": "الطاقة",
+    "FACILITY_MANAGEMENT": "إدارة المرافق",
+    "GENERAL": "عام",
+    "MANUFACTURING": "التصنيع",
+    "MARITIME": "بحري",
+    "TELECOMMUNICATIONS": "الاتصالات",
+    "TRANSPORTATION": "النقل",
+    "WATER_WASTEWATER": "المياه والصرف الصحي"
   },
   "commandPalette": {
     "quickActions": "Quick Actions",
     "noResults": "No results found",
     "navigation": "Navigation",
     "title": "Command Palette",
-    "placeholder": "Search commands..."
+    "placeholder": "Search commands...",
+    "createFacility": "إضافة {{facility}}",
+    "createMaintenance": "إضافة سجل {{maintenance}}"
   },
   "suppliers": {
     "website": "Website",
@@ -1202,7 +1264,8 @@
     "registered_one": "{{count}} supplier registered",
     "deleteSupplier": "Delete Supplier",
     "create": "New Supplier",
-    "noSuppliers": "No suppliers found"
+    "noSuppliers": "No suppliers found",
+    "hint": "أدر هنا موردي {{part}} الاحتياطية والمواد. احفظ معلوماتهم لربطها بعناصر المخزون الخاصة بك."
   },
   "notFound": {
     "goBack": "Go Back",
@@ -1301,7 +1364,8 @@
     "responseTimeMin": "وقت الاستجابة (دقيقة)",
     "resolutionTimeMin": "وقت الحل (دقيقة)",
     "escalationSettings": "عتبات التصعيد (متقدم)",
-    "invalidTimes": "Response and resolution times must be at least 1 minute"
+    "invalidTimes": "Response and resolution times must be at least 1 minute",
+    "namePlaceholder": "مثال: اتفاقية مستوى الخدمة القياسية"
   },
   "checklists": {
     "title": "قوائم المراجعة",
@@ -1342,7 +1406,16 @@
     "errorLoad": "تعذر تحميل بيانات الامتثال",
     "errorRetry": "تحقق من اتصالك وحاول مرة أخرى.",
     "selectFacility": "اختر منشأة",
-    "chooseFacility": "اختر منشأة لعرض حالة الامتثال."
+    "chooseFacility": "اختر منشأة لعرض حالة الامتثال.",
+    "activeFrameworks": "الأطر النشطة",
+    "checksCompliant": "{{compliant}} / {{total}} فحوصات متوافقة",
+    "criticalIssues": "مشكلات حرجة",
+    "emptyHint": "يجب تكوين أطر الامتثال لشركتك. تواصل مع حساب المسؤول لديك.",
+    "emptyTitle": "لا يوجد إطار امتثال محدد",
+    "frameworkCount": "{{count}} إطار",
+    "manageFacilitiesCta": "إدارة المنشآت",
+    "overall": "الامتثال العام",
+    "sectionsAndChecks": "{{sections}} أقسام · {{checks}} فحوصات"
   },
   "reports": {
     "title": "التقارير",
@@ -1451,6 +1524,204 @@
     "logOut": "تسجيل الخروج",
     "collapseMenu": "Collapse Menu",
     "expandMenu": "Expand Menu",
-    "maintenanceSystem": "Maintenance Management System"
+    "maintenanceSystem": "Maintenance Management System",
+    "sectors": {
+      "AGRICULTURE": {
+        "facility": "مزرعة",
+        "facilities": "مزارع",
+        "system": "قسم",
+        "systems": "أقسام",
+        "part": "معدات",
+        "parts": "معدات",
+        "workOrder": "أمر عمل",
+        "workOrders": "أوامر عمل",
+        "technician": "مشغل",
+        "technicians": "مشغلون",
+        "maintenance": "خدمة"
+      },
+      "AVIATION": {
+        "facility": "طائرة",
+        "facilities": "أسطول",
+        "system": "نظام",
+        "systems": "أنظمة",
+        "part": "مكون",
+        "parts": "مكونات",
+        "workOrder": "مهمة",
+        "workOrders": "مهام",
+        "technician": "فني",
+        "technicians": "فنيون",
+        "maintenance": "صيانة"
+      },
+      "CONSTRUCTION": {
+        "facility": "موقع المشروع",
+        "facilities": "مواقع المشاريع",
+        "system": "منطقة",
+        "systems": "مناطق",
+        "part": "معدات",
+        "parts": "معدات",
+        "workOrder": "أمر عمل",
+        "workOrders": "أوامر عمل",
+        "technician": "مشغل",
+        "technicians": "مشغلون",
+        "maintenance": "خدمة"
+      },
+      "DEFAULT": {
+        "facility": "منشأة",
+        "facilities": "منشآت",
+        "system": "نظام",
+        "systems": "أنظمة",
+        "part": "قطعة",
+        "parts": "قطع",
+        "workOrder": "أمر عمل",
+        "workOrders": "أوامر عمل",
+        "technician": "فني",
+        "technicians": "فنيون",
+        "maintenance": "صيانة"
+      },
+      "ENERGY": {
+        "facility": "محطة",
+        "facilities": "محطات",
+        "system": "وحدة",
+        "systems": "وحدات",
+        "part": "معدات",
+        "parts": "معدات",
+        "workOrder": "أمر عمل",
+        "workOrders": "أوامر عمل",
+        "technician": "مهندس ميداني",
+        "technicians": "مهندسون ميدانيون",
+        "maintenance": "صيانة"
+      },
+      "FACILITY_MANAGEMENT": {
+        "facility": "عقار",
+        "facilities": "عقارات",
+        "system": "منطقة",
+        "systems": "مناطق",
+        "part": "أصل",
+        "parts": "أصول",
+        "workOrder": "أمر عمل",
+        "workOrders": "أوامر عمل",
+        "technician": "فني",
+        "technicians": "فنيون",
+        "maintenance": "صيانة"
+      },
+      "MANUFACTURING": {
+        "facility": "مصنع",
+        "facilities": "مصانع",
+        "system": "خط إنتاج",
+        "systems": "خطوط إنتاج",
+        "part": "آلة",
+        "parts": "آلات",
+        "workOrder": "أمر عمل",
+        "workOrders": "أوامر عمل",
+        "technician": "فني صيانة",
+        "technicians": "فريق الصيانة",
+        "maintenance": "صيانة"
+      },
+      "MARITIME": {
+        "facility": "سفينة",
+        "facilities": "أسطول",
+        "system": "نظام",
+        "systems": "أنظمة",
+        "part": "معدات",
+        "parts": "معدات",
+        "workOrder": "مهمة",
+        "workOrders": "مهام",
+        "technician": "أحد أفراد الطاقم",
+        "technicians": "الطاقم",
+        "maintenance": "صيانة"
+      },
+      "TELECOMMUNICATIONS": {
+        "facility": "موقع",
+        "facilities": "مواقع",
+        "system": "شبكة",
+        "systems": "شبكات",
+        "part": "معدات",
+        "parts": "معدات",
+        "workOrder": "تذكرة",
+        "workOrders": "تذاكر",
+        "technician": "فني ميداني",
+        "technicians": "فنيون ميدانيون",
+        "maintenance": "صيانة"
+      },
+      "TRANSPORTATION": {
+        "facility": "مركبة",
+        "facilities": "أسطول",
+        "system": "نظام",
+        "systems": "أنظمة",
+        "part": "قطعة",
+        "parts": "قطع",
+        "workOrder": "أمر خدمة",
+        "workOrders": "أوامر خدمة",
+        "technician": "ميكانيكي",
+        "technicians": "ميكانيكيون",
+        "maintenance": "خدمة"
+      },
+      "WATER_WASTEWATER": {
+        "facility": "محطة",
+        "facilities": "محطات",
+        "system": "عملية",
+        "systems": "عمليات",
+        "part": "معدات",
+        "parts": "معدات",
+        "workOrder": "أمر عمل",
+        "workOrders": "أوامر عمل",
+        "technician": "مشغل",
+        "technicians": "مشغلون",
+        "maintenance": "صيانة"
+      }
+    }
+  },
+  "assistant": {
+    "aiAssistant": "المساعد الذكي",
+    "dockLabel": "المساعد",
+    "feedback": "إرسال ملاحظات"
+  },
+  "shortcuts": {
+    "closeDialogs": "إغلاق مربعات الحوار",
+    "creation": "الإنشاء",
+    "general": "عام",
+    "navigation": "التنقل",
+    "openPalette": "فتح لوحة الأوامر",
+    "showHelp": "إظهار هذه المساعدة",
+    "title": "اختصارات لوحة المفاتيح"
+  },
+  "status": {
+    "APPROVED": "موافق عليه",
+    "CANCELLED": "ملغى",
+    "COMPLETED": "مكتمل",
+    "CRITICAL": "حرج",
+    "DRAFT": "مسودة",
+    "DUE_SOON": "مستحق قريبًا",
+    "HIGH": "مرتفع",
+    "IN_PROGRESS": "قيد التنفيذ",
+    "LOW": "منخفض",
+    "MEDIUM": "متوسط",
+    "OPEN": "مفتوح",
+    "OVERDUE": "متأخر",
+    "PENDING": "قيد الانتظار",
+    "REJECTED": "مرفوض",
+    "UPCOMING": "قادم",
+    "WAITING_CAPACITY": "بانتظار السعة",
+    "WAITING_CUSTOMER_APPROVAL": "بانتظار الموافقة",
+    "WAITING_EXTERNAL_SERVICE": "خدمة خارجية",
+    "WAITING_OTHER": "قيد الانتظار",
+    "WAITING_PART": "بانتظار قطعة الغيار"
+  },
+  "units": {
+    "box": "صندوق",
+    "cm": "سم",
+    "g": "غ",
+    "gal": "غالون",
+    "kg": "كغ",
+    "l": "ل",
+    "lt": "ل",
+    "m": "م",
+    "ml": "مل",
+    "mm": "مم",
+    "pack": "حزمة",
+    "pair": "زوج",
+    "pcs": "قطعة",
+    "roll": "لفة",
+    "set": "طقم"
   }
 }

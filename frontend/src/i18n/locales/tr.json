@@ -663,6 +663,18 @@
     "terminologyTab": {
       "resetToDefault": "Varsayılana Dön",
       "preview": "Önizleme"
+    },
+    "demoData": "Demo Verisi",
+    "demo": {
+      "sectorLabel": "Sektör",
+      "sectorMaritime": "Denizcilik",
+      "sectorManufacturing": "İmalat",
+      "load": "Demo Verisi Yükle",
+      "clear": "Tüm Veriyi Temizle",
+      "loadSuccess": "Demo verisi başarıyla yüklendi",
+      "clearSuccess": "Tüm demo verisi temizlendi",
+      "clearConfirmTitle": "Tüm Veriyi Temizle",
+      "clearConfirmMessage": "Bu işlem şirketteki TÜM tesis, iş emri ve envanter verisini kalıcı olarak siler. Bu işlem geri alınamaz."
     }
   },
   "suppliers": {

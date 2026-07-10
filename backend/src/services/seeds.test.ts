@@ -310,6 +310,7 @@ describe('seedDemoData', () => {
             inventoryItems: 3,
             maintenanceRecords: 3,
             notifications: 3,
+            sector: 'MARITIME',
         });
     });
 
@@ -326,6 +327,138 @@ describe('seedDemoData', () => {
         const result = await seedDemoData(companyId, userId);
 
         expect(result.facilities).toBe(2);
+    });
+
+    it('defaults to MARITIME sector when no sector argument is given', async () => {
+        const result = await seedDemoData(companyId, userId);
+
+        expect(result.sector).toBe('MARITIME');
+    });
+
+    it('sets sector MARITIME on the vessel facility and DEFAULT on the workshop', async () => {
+        await seedDemoData(companyId, userId);
+
+        const calls = mockPrisma.facility.create.mock.calls;
+        expect(calls[0][0].data.sector).toBe('MARITIME');
+        expect(calls[1][0].data.sector).toBe('DEFAULT');
+    });
+
+    it('creates 2 certificates for MARITIME', async () => {
+        await seedDemoData(companyId, userId, 'MARITIME');
+
+        expect(mockPrisma.certificate.create).toHaveBeenCalledTimes(2);
+    });
+});
+
+// ═════════════════════════════════════════════════════════════════
+// DEMO SEED SERVICE — MANUFACTURING SECTOR
+// ═════════════════════════════════════════════════════════════════
+describe('seedDemoData (MANUFACTURING sector)', () => {
+    const companyId = 'company-demo-mfg';
+    const userId = 'user-demo-mfg';
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+
+        mockPrisma.facilityType.findMany.mockResolvedValue([
+            { id: 'ft-1', name: 'Plant', companyId },
+            { id: 'ft-2', name: 'Workshop', companyId },
+        ]);
+        mockPrisma.maintenanceType.findMany.mockResolvedValue([
+            { id: 'mt-1', name: 'Periodic Maintenance', companyId },
+            { id: 'mt-2', name: 'Corrective Maintenance', companyId },
+        ]);
+
+        mockPrisma.facility.create.mockImplementation(async ({ data }: any) => ({
+            id: `fac-${data.name.replace(/\s/g, '-').toLowerCase()}`,
+            ...data,
+        }));
+        mockPrisma.system.create.mockImplementation(async ({ data }: any) => ({
+            id: `sys-${Math.random().toString(36).substring(7)}`,
+            ...data,
+        }));
+        mockPrisma.part.create.mockImplementation(async ({ data }: any) => ({
+            id: `part-${Math.random().toString(36).substring(7)}`,
+            ...data,
+        }));
+        mockPrisma.supplier.create.mockImplementation(async ({ data }: any) => ({
+            id: 'supplier-1',
+            ...data,
+        }));
+        mockPrisma.inventoryItem.create.mockImplementation(async ({ data }: any) => ({
+            id: `inv-${Math.random().toString(36).substring(7)}`,
+            ...data,
+        }));
+        mockPrisma.stockMovement.create.mockResolvedValue({});
+        mockPrisma.maintenanceRecord.create.mockResolvedValue({});
+        mockPrisma.workOrder.create.mockResolvedValue({});
+        mockPrisma.certificate.create.mockResolvedValue({});
+        mockPrisma.survey.create.mockResolvedValue({});
+        mockPrisma.notification.create.mockResolvedValue({});
+    });
+
+    it('creates two facilities', async () => {
+        await seedDemoData(companyId, userId, 'MANUFACTURING');
+
+        expect(mockPrisma.facility.create).toHaveBeenCalledTimes(2);
+    });
+
+    it('sets sector MANUFACTURING on the plant facility and DEFAULT on the workshop', async () => {
+        await seedDemoData(companyId, userId, 'MANUFACTURING');
+
+        const calls = mockPrisma.facility.create.mock.calls;
+        expect(calls[0][0].data.sector).toBe('MANUFACTURING');
+        expect(calls[0][0].data.name).toBe('Demo Plant Alpha');
+        expect(calls[1][0].data.sector).toBe('DEFAULT');
+    });
+
+    it('creates four systems', async () => {
+        await seedDemoData(companyId, userId, 'MANUFACTURING');
+
+        expect(mockPrisma.system.create).toHaveBeenCalledTimes(4);
+    });
+
+    it('creates six parts', async () => {
+        await seedDemoData(companyId, userId, 'MANUFACTURING');
+
+        expect(mockPrisma.part.create).toHaveBeenCalledTimes(6);
+    });
+
+    it('creates a supplier named Industrial Components Co.', async () => {
+        await seedDemoData(companyId, userId, 'MANUFACTURING');
+
+        expect(mockPrisma.supplier.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({ companyId, name: 'Industrial Components Co.' }),
+            })
+        );
+    });
+
+    it('creates three work orders', async () => {
+        await seedDemoData(companyId, userId, 'MANUFACTURING');
+
+        expect(mockPrisma.workOrder.create).toHaveBeenCalledTimes(3);
+    });
+
+    it('does not create certificates for MANUFACTURING (no template certificates)', async () => {
+        await seedDemoData(companyId, userId, 'MANUFACTURING');
+
+        expect(mockPrisma.certificate.create).not.toHaveBeenCalled();
+    });
+
+    it('returns sector in the result summary', async () => {
+        const result = await seedDemoData(companyId, userId, 'MANUFACTURING');
+
+        expect(result).toEqual({
+            facilities: 2,
+            systems: 4,
+            parts: 6,
+            workOrders: 3,
+            inventoryItems: 3,
+            maintenanceRecords: 3,
+            notifications: 3,
+            sector: 'MANUFACTURING',
+        });
     });
 });
 

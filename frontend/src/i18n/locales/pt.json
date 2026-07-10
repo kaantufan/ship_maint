@@ -208,7 +208,8 @@
     "contactAdmin": "Contact your administrator for access",
     "identifierPlaceholder": "user@company.com or username",
     "platformAdminAccess": "PLATFORM ADMIN ACCESS",
-    "platformAdminDesc": "Authorized system administrators only"
+    "platformAdminDesc": "Authorized system administrators only",
+    "maintenanceSystem": "Sistema de manutenção"
   },
   "dashboard": {
     "title": "Painel",
@@ -233,7 +234,12 @@
     "vsLastMonth": "vs last month",
     "totalVessels": "Total Vessels",
     "liveConnection": "Live Connection",
-    "quickActions": "Quick Actions",
+    "quickActions": {
+      "newFacility": "Novo {{facility}}",
+      "newMaintenance": "Nova manutenção",
+      "newPersonnel": "Novo pessoal",
+      "newWO": "Nova ordem de serviço"
+    },
     "needsAttention": "needs attention",
     "overdue": "Overdue",
     "activeWorkOrders": "Active Work Orders",
@@ -253,7 +259,32 @@
       "confidence": "{{percent}}% de confiança",
       "quarterlyForecast": "Previsão trimestral",
       "save": "Economize ${{amount}}"
-    }
+    },
+    "activeJobs": "Tarefas ativas",
+    "activeServiceOrders": "Ordens de serviço ativas",
+    "criticalAlarms": "Alarmes críticos",
+    "entityHealth": "Saúde de {{entity}}",
+    "equipmentReadiness": "Prontidão do equipamento",
+    "expiringCerts": "Certificados a expirar",
+    "fleetReadiness": "Prontidão da frota",
+    "gridUptime": "Disponibilidade da rede",
+    "healthScore": "Pontuação de saúde",
+    "networkUptime": "Disponibilidade da rede",
+    "noEventsThisWeek": "Nenhum trabalho agendado esta semana",
+    "oeeScore": "OEE",
+    "openTickets": "Tickets abertos",
+    "overdueServices": "Serviços atrasados",
+    "overviewTitle": "Visão geral de {{entity}}",
+    "pendingRequests": "Solicitações pendentes",
+    "processUptime": "Disponibilidade do processo",
+    "regulatoryDue": "Prazos regulatórios",
+    "scopeThisFacility": "Escopo: esta instalação",
+    "seasonalTasks": "Tarefas sazonais",
+    "siteRisks": "Riscos do local",
+    "slaBreachRisk": "Risco de violação de SLA",
+    "thisWeek": "Esta semana",
+    "totalEntity": "Total de {{entity}}",
+    "upcomingIn30d": "Próximos (30 dias)"
   },
   "workOrders": {
     "title": "Ordens de trabalho",
@@ -400,7 +431,10 @@
     "loadError": "Could not load {{facilities}}",
     "hint": "Manage all your company's {{facility}}/vessel records here. {{systems}} and {{parts}} are defined under each {{facility}}.",
     "nameRequired": "{{facility}} name is required",
-    "selectCountry": "Select country..."
+    "selectCountry": "Select country...",
+    "allSectors": "Todos os setores",
+    "countRegistered": "{{count}} registrado(s)",
+    "searchPlaceholder": "Pesquisar {{entity}}..."
   },
   "inventory": {
     "title": "Inventario",
@@ -423,7 +457,8 @@
     "number": "Número",
     "supplierPreviouslyFrom": "Anteriormente de: {{name}}",
     "itemAdded": "Item added",
-    "stockMin": "Stock cannot be negative"
+    "stockMin": "Stock cannot be negative",
+    "hint": "Acompanhe aqui seu estoque de {{part}} sobressalentes e consumíveis. Veja rapidamente os itens abaixo do estoque mínimo com o filtro ({{lowStock}}). Registre movimentações de entrada/saída/transferência de estoque."
   },
   "personnel": {
     "title": "Gestao de pessoal",
@@ -471,7 +506,8 @@
     "roleMANAGER": "Gerente",
     "roleTECHNICIAN": "Técnico",
     "roleVIEWER": "Visualizador",
-    "roleREQUESTER": "Solicitante"
+    "roleREQUESTER": "Solicitante",
+    "hint": "Gerencie aqui os usuários do sistema. Atribua uma patente a cada funcionário para definir os níveis de autoridade e limite o escopo de acesso com a atribuição de {{facility}}. Somente {{role}} pode acessar esta página."
   },
   "settings": {
     "title": "Configuracoes",
@@ -571,18 +607,7 @@
       "count": "{{count}} maintenance type(s) defined"
     },
     "terminology": "Terminologia",
-    "newType": "Novo tipo",
-    "editType": "Editar tipo",
-    "newRank": "Nova patente",
-    "editRank": "Editar patente",
-    "newMaintenanceType": "Novo tipo de manutencao",
-    "editMaintenanceType": "Editar tipo de manutencao",
     "approvalAuthority": "Autoridade de aprovacao",
-    "levelHint": "Numero baixo = alta autoridade",
-    "facilityTypeHint": "Defina categorias de instalacoes como Navio, Oficina, Instalacao. Esses tipos sao oferecidos como opcoes ao criar uma nova instalacao.",
-    "rankHint": "Defina patentes do pessoal e niveis de autoridade. Patentes com 'Autoridade de aprovacao' habilitada podem aprovar registros de manutencao.",
-    "maintenanceTypeHint": "Defina categorias de manutencao como Manutencao Periodica, Solucao de Problemas, Revisao. Esses tipos podem ser selecionados ao criar um registro de manutencao.",
-    "usedInCalendar": "Usado no calendario de manutencao",
     "terminologyHint": "A terminologia padrao usa a hierarquia 'Instalacao - Sistema - Peca'. Voce pode altera-la para se adaptar ao seu setor.",
     "customizeConcepts": "Personalize os conceitos basicos para o seu setor",
     "facilitySingular": "Instalacao (singular)",
@@ -596,15 +621,6 @@
     "plural": "Plural",
     "terminologyUpdated": "Terminologia atualizada",
     "configureHint": "Configure as definicoes centrais do sistema usadas em toda a aplicacao.",
-    "typeDefined": "tipo(s) definido(s)",
-    "rankDefined": "patente(s) definida(s)",
-    "maintenanceTypeDefined": "tipo(s) de manutencao definido(s)",
-    "deleteType": "Excluir tipo",
-    "deleteTypeConfirm": "Tem certeza de que deseja excluir este tipo?",
-    "deleteRank": "Excluir patente",
-    "deleteRankConfirm": "Tem certeza de que deseja excluir esta patente?",
-    "deleteMaintenanceType": "Excluir tipo de manutencao",
-    "deleteMaintenanceTypeConfirm": "Tem certeza de que deseja excluir este tipo de manutencao?",
     "terminologyTitle": "Terminologia",
     "terminologySubtitle": "Personalize os conceitos-chave para o seu setor",
     "apiTitle": "API e integrações",
@@ -618,7 +634,23 @@
     "reset": "Redefinir",
     "noApiKeysYet": "Ainda sem chaves de API",
     "createApiKeyHint": "Crie uma chave de API para ERP ou integrações externas",
-    "newKey": "Nova chave"
+    "newKey": "Nova chave",
+    "demoData": "Dados de demonstração",
+    "demo": {
+      "sectorLabel": "Setor",
+      "sectorMaritime": "Marítimo",
+      "sectorManufacturing": "Manufatura",
+      "load": "Carregar dados de demonstração",
+      "clear": "Limpar todos os dados",
+      "loadSuccess": "Dados de demonstração carregados com sucesso",
+      "clearSuccess": "Todos os dados de demonstração foram limpos",
+      "clearConfirmTitle": "Limpar todos os dados",
+      "clearConfirmMessage": "Isso excluirá permanentemente TODOS os dados de instalações, ordens de serviço e inventário desta empresa. Esta ação não pode ser desfeita."
+    },
+    "terminologyTab": {
+      "preview": "Pré-visualização",
+      "resetToDefault": "Redefinir para padrão"
+    }
   },
   "errors": {
     "generic": "Ocorreu um erro inesperado",
@@ -810,7 +842,22 @@
       "title": "Welcome to Neryth CMMS"
     },
     "subtitle": "Let's set up your workspace",
-    "step": "Step"
+    "step": "Step",
+    "setup": {
+      "collapse": "Recolher guia de configuração",
+      "dismiss": "Ocultar guia de configuração",
+      "dismissConfirm": "Ocultar",
+      "duration1m": "1 min",
+      "duration30s": "30 s",
+      "expand": "Expandir guia de configuração",
+      "firstFacility": "Adicione sua primeira {{facility}}",
+      "firstPart": "Adicione sua primeira {{part}}",
+      "firstPersonnel": "Convide seu primeiro membro da equipe",
+      "firstSLA": "Configure seu primeiro SLA",
+      "firstWO": "Crie sua primeira ordem de serviço",
+      "progress": "{{done}}/{{total}} etapas concluídas",
+      "title": "Conclua sua configuração"
+    }
   },
   "photos": {
     "supportedFormats": "JPEG, PNG, WebP up to 10MB",
@@ -1119,7 +1166,8 @@
     "currentPassword": "Current Password",
     "passwordChanged": "Password changed successfully",
     "assignedParts": "Assigned Parts",
-    "noMaintenanceRecords": "No maintenance records found."
+    "noMaintenanceRecords": "No maintenance records found.",
+    "hint": "Veja aqui suas informações de perfil, a lista de {{facility}} atribuídas a você e suas atividades recentes. Você também pode alterar sua senha nesta página."
   },
   "fleet": {
     "compareHealthScores": "Compare facility health scores",
@@ -1175,14 +1223,28 @@
     "maritime": "Maritime",
     "manufacturing": "Manufacturing",
     "transportation": "Transport",
-    "energy": "Energy"
+    "energy": "Energy",
+    "AGRICULTURE": "Agricultura",
+    "AVIATION": "Aviação",
+    "CONSTRUCTION": "Construção",
+    "DEFAULT": "Geral",
+    "ENERGY": "Energia",
+    "FACILITY_MANAGEMENT": "Gestão de instalações",
+    "GENERAL": "Geral",
+    "MANUFACTURING": "Manufatura",
+    "MARITIME": "Marítimo",
+    "TELECOMMUNICATIONS": "Telecom",
+    "TRANSPORTATION": "Transporte",
+    "WATER_WASTEWATER": "Água/Esgoto"
   },
   "commandPalette": {
     "quickActions": "Quick Actions",
     "noResults": "No results found",
     "navigation": "Navigation",
     "title": "Command Palette",
-    "placeholder": "Search commands..."
+    "placeholder": "Search commands...",
+    "createFacility": "Adicionar {{facility}}",
+    "createMaintenance": "Adicionar registro de {{maintenance}}"
   },
   "suppliers": {
     "website": "Website",
@@ -1202,7 +1264,8 @@
     "registered_one": "{{count}} supplier registered",
     "deleteSupplier": "Delete Supplier",
     "create": "New Supplier",
-    "noSuppliers": "No suppliers found"
+    "noSuppliers": "No suppliers found",
+    "hint": "Gerencie aqui seus fornecedores de {{part}} sobressalentes e materiais. Salve as informações deles para associá-los aos seus itens de estoque."
   },
   "notFound": {
     "goBack": "Go Back",
@@ -1301,7 +1364,8 @@
     "responseTimeMin": "Tempo de resposta (min)",
     "resolutionTimeMin": "Tempo de resolução (min)",
     "escalationSettings": "Limites de escalonamento (avançado)",
-    "invalidTimes": "Response and resolution times must be at least 1 minute"
+    "invalidTimes": "Response and resolution times must be at least 1 minute",
+    "namePlaceholder": "ex. SLA Padrão"
   },
   "checklists": {
     "title": "Listas de Verificação",
@@ -1342,7 +1406,16 @@
     "errorLoad": "Não foi possível carregar os dados de conformidade",
     "errorRetry": "Verifique sua conexão e tente novamente.",
     "selectFacility": "Selecione uma instalação",
-    "chooseFacility": "Escolha uma instalação para ver o status de conformidade."
+    "chooseFacility": "Escolha uma instalação para ver o status de conformidade.",
+    "activeFrameworks": "Estruturas ativas",
+    "checksCompliant": "{{compliant}} / {{total}} verificações conformes",
+    "criticalIssues": "Problemas críticos",
+    "emptyHint": "As estruturas de conformidade precisam ser configuradas para sua empresa. Entre em contato com sua conta de administrador.",
+    "emptyTitle": "Nenhuma estrutura de conformidade definida",
+    "frameworkCount": "{{count}} estrutura(s)",
+    "manageFacilitiesCta": "Gerenciar instalações",
+    "overall": "Conformidade geral",
+    "sectionsAndChecks": "{{sections}} seções · {{checks}} verificações"
   },
   "reports": {
     "title": "Relatórios",
@@ -1451,6 +1524,204 @@
     "logOut": "Sair",
     "collapseMenu": "Collapse Menu",
     "expandMenu": "Expand Menu",
-    "maintenanceSystem": "Maintenance Management System"
+    "maintenanceSystem": "Maintenance Management System",
+    "sectors": {
+      "AGRICULTURE": {
+        "facility": "Fazenda",
+        "facilities": "Fazendas",
+        "system": "Seção",
+        "systems": "Seções",
+        "part": "Equipamento",
+        "parts": "Equipamentos",
+        "workOrder": "Ordem de serviço",
+        "workOrders": "Ordens de serviço",
+        "technician": "Operador",
+        "technicians": "Operadores",
+        "maintenance": "Manutenção"
+      },
+      "AVIATION": {
+        "facility": "Aeronave",
+        "facilities": "Frota",
+        "system": "Sistema",
+        "systems": "Sistemas",
+        "part": "Componente",
+        "parts": "Componentes",
+        "workOrder": "Tarefa",
+        "workOrders": "Tarefas",
+        "technician": "Mecânico",
+        "technicians": "Mecânicos",
+        "maintenance": "Manutenção"
+      },
+      "CONSTRUCTION": {
+        "facility": "Canteiro de obras",
+        "facilities": "Canteiros de obras",
+        "system": "Zona",
+        "systems": "Zonas",
+        "part": "Equipamento",
+        "parts": "Equipamentos",
+        "workOrder": "Ordem de serviço",
+        "workOrders": "Ordens de serviço",
+        "technician": "Operador",
+        "technicians": "Operadores",
+        "maintenance": "Manutenção"
+      },
+      "DEFAULT": {
+        "facility": "Instalação",
+        "facilities": "Instalações",
+        "system": "Sistema",
+        "systems": "Sistemas",
+        "part": "Peça",
+        "parts": "Peças",
+        "workOrder": "Ordem de serviço",
+        "workOrders": "Ordens de serviço",
+        "technician": "Técnico",
+        "technicians": "Técnicos",
+        "maintenance": "Manutenção"
+      },
+      "ENERGY": {
+        "facility": "Estação",
+        "facilities": "Estações",
+        "system": "Unidade",
+        "systems": "Unidades",
+        "part": "Equipamento",
+        "parts": "Equipamentos",
+        "workOrder": "Ordem de serviço",
+        "workOrders": "Ordens de serviço",
+        "technician": "Engenheiro de campo",
+        "technicians": "Engenheiros de campo",
+        "maintenance": "Manutenção"
+      },
+      "FACILITY_MANAGEMENT": {
+        "facility": "Propriedade",
+        "facilities": "Propriedades",
+        "system": "Zona",
+        "systems": "Zonas",
+        "part": "Ativo",
+        "parts": "Ativos",
+        "workOrder": "Ordem de serviço",
+        "workOrders": "Ordens de serviço",
+        "technician": "Técnico",
+        "technicians": "Técnicos",
+        "maintenance": "Manutenção"
+      },
+      "MANUFACTURING": {
+        "facility": "Fábrica",
+        "facilities": "Fábricas",
+        "system": "Linha de produção",
+        "systems": "Linhas de produção",
+        "part": "Máquina",
+        "parts": "Máquinas",
+        "workOrder": "Ordem de serviço",
+        "workOrders": "Ordens de serviço",
+        "technician": "Técnico de manutenção",
+        "technicians": "Equipe de manutenção",
+        "maintenance": "Manutenção"
+      },
+      "MARITIME": {
+        "facility": "Navio",
+        "facilities": "Frota",
+        "system": "Sistema",
+        "systems": "Sistemas",
+        "part": "Equipamento",
+        "parts": "Equipamentos",
+        "workOrder": "Serviço",
+        "workOrders": "Serviços",
+        "technician": "Tripulante",
+        "technicians": "Tripulação",
+        "maintenance": "Manutenção"
+      },
+      "TELECOMMUNICATIONS": {
+        "facility": "Site",
+        "facilities": "Sites",
+        "system": "Rede",
+        "systems": "Redes",
+        "part": "Equipamento",
+        "parts": "Equipamentos",
+        "workOrder": "Chamado",
+        "workOrders": "Chamados",
+        "technician": "Técnico de campo",
+        "technicians": "Técnicos de campo",
+        "maintenance": "Manutenção"
+      },
+      "TRANSPORTATION": {
+        "facility": "Veículo",
+        "facilities": "Frota",
+        "system": "Sistema",
+        "systems": "Sistemas",
+        "part": "Peça",
+        "parts": "Peças",
+        "workOrder": "Ordem de serviço",
+        "workOrders": "Ordens de serviço",
+        "technician": "Mecânico",
+        "technicians": "Mecânicos",
+        "maintenance": "Manutenção"
+      },
+      "WATER_WASTEWATER": {
+        "facility": "Estação",
+        "facilities": "Estações",
+        "system": "Processo",
+        "systems": "Processos",
+        "part": "Equipamento",
+        "parts": "Equipamentos",
+        "workOrder": "Ordem de serviço",
+        "workOrders": "Ordens de serviço",
+        "technician": "Operador",
+        "technicians": "Operadores",
+        "maintenance": "Manutenção"
+      }
+    }
+  },
+  "assistant": {
+    "aiAssistant": "Assistente de IA",
+    "dockLabel": "Assistente",
+    "feedback": "Enviar feedback"
+  },
+  "shortcuts": {
+    "closeDialogs": "Fechar caixas de diálogo",
+    "creation": "Criação",
+    "general": "Geral",
+    "navigation": "Navegação",
+    "openPalette": "Abrir paleta de comandos",
+    "showHelp": "Mostrar esta ajuda",
+    "title": "Atalhos de teclado"
+  },
+  "status": {
+    "APPROVED": "Aprovado",
+    "CANCELLED": "Cancelado",
+    "COMPLETED": "Concluído",
+    "CRITICAL": "Crítico",
+    "DRAFT": "Rascunho",
+    "DUE_SOON": "Vencimento próximo",
+    "HIGH": "Alta",
+    "IN_PROGRESS": "Em andamento",
+    "LOW": "Baixa",
+    "MEDIUM": "Média",
+    "OPEN": "Aberto",
+    "OVERDUE": "Atrasado",
+    "PENDING": "Pendente",
+    "REJECTED": "Rejeitado",
+    "UPCOMING": "Próximo",
+    "WAITING_CAPACITY": "Aguardando capacidade",
+    "WAITING_CUSTOMER_APPROVAL": "Aguardando aprovação",
+    "WAITING_EXTERNAL_SERVICE": "Serviço externo",
+    "WAITING_OTHER": "Aguardando",
+    "WAITING_PART": "Aguardando peça"
+  },
+  "units": {
+    "box": "caixa",
+    "cm": "cm",
+    "g": "g",
+    "gal": "gal",
+    "kg": "kg",
+    "l": "l",
+    "lt": "l",
+    "m": "m",
+    "ml": "ml",
+    "mm": "mm",
+    "pack": "pacote",
+    "pair": "par",
+    "pcs": "un.",
+    "roll": "rolo",
+    "set": "conjunto"
   }
 }

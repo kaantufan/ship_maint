@@ -208,7 +208,8 @@
     "contactAdmin": "Contact your administrator for access",
     "identifierPlaceholder": "user@company.com or username",
     "platformAdminAccess": "PLATFORM ADMIN ACCESS",
-    "platformAdminDesc": "Authorized system administrators only"
+    "platformAdminDesc": "Authorized system administrators only",
+    "maintenanceSystem": "Система обслуживания"
   },
   "dashboard": {
     "title": "Панель",
@@ -606,18 +607,7 @@
       "count": "{{count}} maintenance type(s) defined"
     },
     "terminology": "Терминология",
-    "newType": "Новый тип",
-    "editType": "Редактировать тип",
-    "newRank": "Новое звание",
-    "editRank": "Редактировать звание",
-    "newMaintenanceType": "Новый тип ТО",
-    "editMaintenanceType": "Редактировать тип ТО",
     "approvalAuthority": "Право согласования",
-    "levelHint": "Низкое число = высокий уровень",
-    "facilityTypeHint": "Определите категории объектов: Судно, Мастерская, Объект.",
-    "rankHint": "Определите звания персонала и уровни полномочий.",
-    "maintenanceTypeHint": "Определите категории ТО: Периодическое, Устранение неисправностей.",
-    "usedInCalendar": "Используется в календаре ТО",
     "terminologyHint": "Терминология по умолчанию: 'Объект - Система - Деталь'. Можно изменить под вашу отрасль.",
     "customizeConcepts": "Настройте базовые концепции под вашу отрасль",
     "facilitySingular": "Объект (ед. ч.)",
@@ -631,15 +621,6 @@
     "plural": "Множественное число",
     "terminologyUpdated": "Терминология обновлена",
     "configureHint": "Настройте базовые определения системы.",
-    "typeDefined": "тип(ов) определено",
-    "rankDefined": "званий определено",
-    "maintenanceTypeDefined": "тип(ов) ТО определено",
-    "deleteType": "Удалить тип",
-    "deleteTypeConfirm": "Удалить этот тип?",
-    "deleteRank": "Удалить звание",
-    "deleteRankConfirm": "Удалить это звание?",
-    "deleteMaintenanceType": "Удалить тип ТО",
-    "deleteMaintenanceTypeConfirm": "Удалить этот тип ТО?",
     "terminologyTitle": "Терминология",
     "terminologySubtitle": "Настройте ключевые понятия в соответствии с вашей отраслью",
     "apiTitle": "API и интеграции",
@@ -657,6 +638,18 @@
     "terminologyTab": {
       "resetToDefault": "Varsayılana Dön",
       "preview": "Önizleme"
+    },
+    "demoData": "Демо-данные",
+    "demo": {
+      "sectorLabel": "Сектор",
+      "sectorMaritime": "Морской транспорт",
+      "sectorManufacturing": "Производство",
+      "load": "Загрузить демо-данные",
+      "clear": "Очистить все данные",
+      "loadSuccess": "Демо-данные успешно загружены",
+      "clearSuccess": "Все демо-данные очищены",
+      "clearConfirmTitle": "Очистить все данные",
+      "clearConfirmMessage": "Это приведёт к безвозвратному удалению ВСЕХ данных об объектах, нарядах на работу и запасах в этой компании. Это действие нельзя отменить."
     }
   },
   "errors": {

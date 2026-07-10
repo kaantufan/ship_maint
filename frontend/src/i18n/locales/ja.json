@@ -208,7 +208,8 @@
     "contactAdmin": "Contact your administrator for access",
     "identifierPlaceholder": "user@company.com or username",
     "platformAdminAccess": "PLATFORM ADMIN ACCESS",
-    "platformAdminDesc": "Authorized system administrators only"
+    "platformAdminDesc": "Authorized system administrators only",
+    "maintenanceSystem": "メンテナンスOS"
   },
   "dashboard": {
     "title": "ダッシュボード",
@@ -233,7 +234,12 @@
     "vsLastMonth": "vs last month",
     "totalVessels": "Total Vessels",
     "liveConnection": "Live Connection",
-    "quickActions": "Quick Actions",
+    "quickActions": {
+      "newFacility": "新規{{facility}}",
+      "newMaintenance": "新規メンテナンス",
+      "newPersonnel": "新規要員",
+      "newWO": "新規作業指示書"
+    },
     "needsAttention": "needs attention",
     "overdue": "Overdue",
     "activeWorkOrders": "Active Work Orders",
@@ -253,7 +259,32 @@
       "confidence": "信頼度{{percent}}%",
       "quarterlyForecast": "四半期予測",
       "save": "${{amount}}節約"
-    }
+    },
+    "activeJobs": "進行中の作業",
+    "activeServiceOrders": "進行中のサービス注文",
+    "criticalAlarms": "重大アラーム",
+    "entityHealth": "{{entity}}の健全性",
+    "equipmentReadiness": "設備の稼働準備状況",
+    "expiringCerts": "期限切れが近い証明書",
+    "fleetReadiness": "船隊の稼働準備状況",
+    "gridUptime": "系統稼働率",
+    "healthScore": "ヘルススコア",
+    "networkUptime": "ネットワーク稼働率",
+    "noEventsThisWeek": "今週は予定された作業がありません",
+    "oeeScore": "OEE",
+    "openTickets": "オープンチケット",
+    "overdueServices": "期限超過のサービス",
+    "overviewTitle": "{{entity}}の概要",
+    "pendingRequests": "保留中のリクエスト",
+    "processUptime": "プロセス稼働率",
+    "regulatoryDue": "規制対応期限",
+    "scopeThisFacility": "対象範囲：この施設",
+    "seasonalTasks": "季節タスク",
+    "siteRisks": "サイトリスク",
+    "slaBreachRisk": "SLA違反リスク",
+    "thisWeek": "今週",
+    "totalEntity": "合計{{entity}}",
+    "upcomingIn30d": "今後30日間"
   },
   "workOrders": {
     "title": "作業指示書",
@@ -400,7 +431,10 @@
     "loadError": "Could not load {{facilities}}",
     "hint": "Manage all your company's {{facility}}/vessel records here. {{systems}} and {{parts}} are defined under each {{facility}}.",
     "nameRequired": "{{facility}} name is required",
-    "selectCountry": "Select country..."
+    "selectCountry": "Select country...",
+    "allSectors": "すべてのセクター",
+    "countRegistered": "{{count}} 件登録済み",
+    "searchPlaceholder": "{{entity}}を検索..."
   },
   "inventory": {
     "title": "在庫",
@@ -423,7 +457,8 @@
     "number": "番号",
     "supplierPreviouslyFrom": "以前の供給元: {{name}}",
     "itemAdded": "Item added",
-    "stockMin": "Stock cannot be negative"
+    "stockMin": "Stock cannot be negative",
+    "hint": "ここで予備の{{part}}および消耗品の在庫を管理します。({{lowStock}})フィルターで最低在庫レベルを下回るアイテムをすぐに確認できます。入庫・出庫・移動の在庫移動を記録できます。"
   },
   "personnel": {
     "title": "人員管理",
@@ -471,7 +506,8 @@
     "roleMANAGER": "マネージャー",
     "roleTECHNICIAN": "技術者",
     "roleVIEWER": "閲覧者",
-    "roleREQUESTER": "申請者"
+    "roleREQUESTER": "申請者",
+    "hint": "ここでシステムユーザーを管理します。各担当者にランクを割り当てて権限レベルを定義し、{{facility}}割り当てでアクセス範囲を制限します。このページには{{role}}のみアクセスできます。"
   },
   "settings": {
     "title": "設定",
@@ -571,18 +607,7 @@
       "count": "{{count}} maintenance type(s) defined"
     },
     "terminology": "用語",
-    "newType": "新規タイプ",
-    "editType": "タイプを編集",
-    "newRank": "新規階級",
-    "editRank": "階級を編集",
-    "newMaintenanceType": "新規メンテナンスタイプ",
-    "editMaintenanceType": "メンテナンスタイプを編集",
     "approvalAuthority": "承認権限",
-    "levelHint": "低い数字 = 高い権限",
-    "facilityTypeHint": "船舶、工場、施設などの施設カテゴリを定義します。",
-    "rankHint": "人員の階級と権限レベルを定義します。",
-    "maintenanceTypeHint": "定期メンテナンス、トラブルシューティング、オーバーホールなどのメンテナンスカテゴリを定義します。",
-    "usedInCalendar": "メンテナンスカレンダーで使用",
     "terminologyHint": "デフォルトの用語は「施設 - システム - 部品」階層を使用します。業界に合わせて変更できます。",
     "customizeConcepts": "業界に合わせて基本概念をカスタマイズ",
     "facilitySingular": "施設（単数）",
@@ -596,15 +621,6 @@
     "plural": "複数形",
     "terminologyUpdated": "用語が更新されました",
     "configureHint": "アプリケーション全体で使用されるコアシステム定義を構成します。",
-    "typeDefined": "タイプ定義済み",
-    "rankDefined": "階級定義済み",
-    "maintenanceTypeDefined": "メンテナンスタイプ定義済み",
-    "deleteType": "タイプを削除",
-    "deleteTypeConfirm": "このタイプを削除してもよろしいですか？",
-    "deleteRank": "階級を削除",
-    "deleteRankConfirm": "この階級を削除してもよろしいですか？",
-    "deleteMaintenanceType": "メンテナンスタイプを削除",
-    "deleteMaintenanceTypeConfirm": "このメンテナンスタイプを削除してもよろしいですか？",
     "terminologyTitle": "用語",
     "terminologySubtitle": "業界に合わせて主要な概念をカスタマイズ",
     "apiTitle": "API と統合",
@@ -618,7 +634,23 @@
     "reset": "リセット",
     "noApiKeysYet": "まだ API キーがありません",
     "createApiKeyHint": "ERP または外部システム統合用の API キーを作成",
-    "newKey": "新しいキー"
+    "newKey": "新しいキー",
+    "demoData": "デモデータ",
+    "demo": {
+      "sectorLabel": "セクター",
+      "sectorMaritime": "海事",
+      "sectorManufacturing": "製造業",
+      "load": "デモデータを読み込む",
+      "clear": "すべてのデータを消去",
+      "loadSuccess": "デモデータが正常に読み込まれました",
+      "clearSuccess": "すべてのデモデータが消去されました",
+      "clearConfirmTitle": "すべてのデータを消去",
+      "clearConfirmMessage": "この会社のすべての施設、作業指示書、在庫データが完全に削除されます。この操作は元に戻せません。"
+    },
+    "terminologyTab": {
+      "preview": "プレビュー",
+      "resetToDefault": "デフォルトに戻す"
+    }
   },
   "errors": {
     "generic": "予期しないエラーが発生しました",
@@ -810,7 +842,22 @@
       "title": "Welcome to Neryth CMMS"
     },
     "subtitle": "Let's set up your workspace",
-    "step": "Step"
+    "step": "Step",
+    "setup": {
+      "collapse": "セットアップガイドを折りたたむ",
+      "dismiss": "セットアップガイドを非表示",
+      "dismissConfirm": "非表示",
+      "duration1m": "1分",
+      "duration30s": "30秒",
+      "expand": "セットアップガイドを展開",
+      "firstFacility": "最初の{{facility}}を追加",
+      "firstPart": "最初の{{part}}を追加",
+      "firstPersonnel": "最初のチームメンバーを招待",
+      "firstSLA": "最初のSLAを設定",
+      "firstWO": "最初の作業指示書を作成",
+      "progress": "{{done}}/{{total}} ステップ完了",
+      "title": "セットアップを完了する"
+    }
   },
   "photos": {
     "supportedFormats": "JPEG, PNG, WebP up to 10MB",
@@ -1119,7 +1166,8 @@
     "currentPassword": "Current Password",
     "passwordChanged": "Password changed successfully",
     "assignedParts": "Assigned Parts",
-    "noMaintenanceRecords": "No maintenance records found."
+    "noMaintenanceRecords": "No maintenance records found.",
+    "hint": "ここでプロフィール情報、割り当てられた{{facility}}のリスト、最近のアクティビティを確認できます。このページからパスワードを変更することもできます。"
   },
   "fleet": {
     "compareHealthScores": "Compare facility health scores",
@@ -1175,14 +1223,28 @@
     "maritime": "Maritime",
     "manufacturing": "Manufacturing",
     "transportation": "Transport",
-    "energy": "Energy"
+    "energy": "Energy",
+    "AGRICULTURE": "農業",
+    "AVIATION": "航空",
+    "CONSTRUCTION": "建設",
+    "DEFAULT": "一般",
+    "ENERGY": "エネルギー",
+    "FACILITY_MANAGEMENT": "施設管理",
+    "GENERAL": "一般",
+    "MANUFACTURING": "製造業",
+    "MARITIME": "海事",
+    "TELECOMMUNICATIONS": "通信",
+    "TRANSPORTATION": "運輸",
+    "WATER_WASTEWATER": "上下水道"
   },
   "commandPalette": {
     "quickActions": "Quick Actions",
     "noResults": "No results found",
     "navigation": "Navigation",
     "title": "Command Palette",
-    "placeholder": "Search commands..."
+    "placeholder": "Search commands...",
+    "createFacility": "{{facility}}を追加",
+    "createMaintenance": "{{maintenance}}記録を追加"
   },
   "suppliers": {
     "website": "Website",
@@ -1202,7 +1264,8 @@
     "registered_one": "{{count}} supplier registered",
     "deleteSupplier": "Delete Supplier",
     "create": "New Supplier",
-    "noSuppliers": "No suppliers found"
+    "noSuppliers": "No suppliers found",
+    "hint": "ここで予備の{{part}}や資材のサプライヤーを管理します。情報を保存して在庫アイテムと関連付けることができます。"
   },
   "notFound": {
     "goBack": "Go Back",
@@ -1301,7 +1364,8 @@
     "responseTimeMin": "応答時間(分)",
     "resolutionTimeMin": "解決時間(分)",
     "escalationSettings": "エスカレーション闾値(詳細)",
-    "invalidTimes": "Response and resolution times must be at least 1 minute"
+    "invalidTimes": "Response and resolution times must be at least 1 minute",
+    "namePlaceholder": "例：標準SLA"
   },
   "checklists": {
     "title": "チェックリスト",
@@ -1342,7 +1406,16 @@
     "errorLoad": "コンプライアンスデータを読み込めませんでした",
     "errorRetry": "接続を確認して再試行してください。",
     "selectFacility": "施設を選択",
-    "chooseFacility": "施設を選択してコンプライアンス状況を確認してください。"
+    "chooseFacility": "施設を選択してコンプライアンス状況を確認してください。",
+    "activeFrameworks": "アクティブなフレームワーク",
+    "checksCompliant": "{{compliant}} / {{total}} 件のチェックが適合",
+    "criticalIssues": "重大な問題",
+    "emptyHint": "貴社のコンプライアンスフレームワークを設定する必要があります。管理者アカウントにお問い合わせください。",
+    "emptyTitle": "コンプライアンスフレームワークが定義されていません",
+    "frameworkCount": "{{count}} 件のフレームワーク",
+    "manageFacilitiesCta": "施設を管理",
+    "overall": "全体のコンプライアンス",
+    "sectionsAndChecks": "{{sections}} セクション・{{checks}} チェック"
   },
   "reports": {
     "title": "レポート",
@@ -1451,6 +1524,204 @@
     "logOut": "ログアウト",
     "collapseMenu": "Collapse Menu",
     "expandMenu": "Expand Menu",
-    "maintenanceSystem": "Maintenance Management System"
+    "maintenanceSystem": "Maintenance Management System",
+    "sectors": {
+      "AGRICULTURE": {
+        "facility": "農場",
+        "facilities": "農場",
+        "system": "セクション",
+        "systems": "セクション",
+        "part": "設備",
+        "parts": "設備",
+        "workOrder": "作業指示書",
+        "workOrders": "作業指示書",
+        "technician": "オペレーター",
+        "technicians": "オペレーター",
+        "maintenance": "整備"
+      },
+      "AVIATION": {
+        "facility": "航空機",
+        "facilities": "機隊",
+        "system": "システム",
+        "systems": "システム",
+        "part": "部品",
+        "parts": "部品",
+        "workOrder": "タスク",
+        "workOrders": "タスク",
+        "technician": "整備士",
+        "technicians": "整備士",
+        "maintenance": "整備"
+      },
+      "CONSTRUCTION": {
+        "facility": "現場",
+        "facilities": "現場",
+        "system": "ゾーン",
+        "systems": "ゾーン",
+        "part": "設備",
+        "parts": "設備",
+        "workOrder": "作業指示書",
+        "workOrders": "作業指示書",
+        "technician": "オペレーター",
+        "technicians": "オペレーター",
+        "maintenance": "整備"
+      },
+      "DEFAULT": {
+        "facility": "施設",
+        "facilities": "施設",
+        "system": "システム",
+        "systems": "システム",
+        "part": "部品",
+        "parts": "部品",
+        "workOrder": "作業指示書",
+        "workOrders": "作業指示書",
+        "technician": "技術者",
+        "technicians": "技術者",
+        "maintenance": "メンテナンス"
+      },
+      "ENERGY": {
+        "facility": "ステーション",
+        "facilities": "ステーション",
+        "system": "ユニット",
+        "systems": "ユニット",
+        "part": "設備",
+        "parts": "設備",
+        "workOrder": "作業指示書",
+        "workOrders": "作業指示書",
+        "technician": "フィールドエンジニア",
+        "technicians": "フィールドエンジニア",
+        "maintenance": "メンテナンス"
+      },
+      "FACILITY_MANAGEMENT": {
+        "facility": "物件",
+        "facilities": "物件",
+        "system": "ゾーン",
+        "systems": "ゾーン",
+        "part": "資産",
+        "parts": "資産",
+        "workOrder": "作業指示書",
+        "workOrders": "作業指示書",
+        "technician": "技術者",
+        "technicians": "技術者",
+        "maintenance": "メンテナンス"
+      },
+      "MANUFACTURING": {
+        "facility": "工場",
+        "facilities": "工場",
+        "system": "生産ライン",
+        "systems": "生産ライン",
+        "part": "機械",
+        "parts": "機械",
+        "workOrder": "作業指示書",
+        "workOrders": "作業指示書",
+        "technician": "保全担当者",
+        "technicians": "保全チーム",
+        "maintenance": "メンテナンス"
+      },
+      "MARITIME": {
+        "facility": "船舶",
+        "facilities": "船隊",
+        "system": "システム",
+        "systems": "システム",
+        "part": "設備",
+        "parts": "設備",
+        "workOrder": "作業",
+        "workOrders": "作業",
+        "technician": "乗組員",
+        "technicians": "乗組員",
+        "maintenance": "メンテナンス"
+      },
+      "TELECOMMUNICATIONS": {
+        "facility": "サイト",
+        "facilities": "サイト",
+        "system": "ネットワーク",
+        "systems": "ネットワーク",
+        "part": "設備",
+        "parts": "設備",
+        "workOrder": "チケット",
+        "workOrders": "チケット",
+        "technician": "フィールド技術者",
+        "technicians": "フィールド技術者",
+        "maintenance": "メンテナンス"
+      },
+      "TRANSPORTATION": {
+        "facility": "車両",
+        "facilities": "車両",
+        "system": "システム",
+        "systems": "システム",
+        "part": "部品",
+        "parts": "部品",
+        "workOrder": "サービス指示書",
+        "workOrders": "サービス指示書",
+        "technician": "整備士",
+        "technicians": "整備士",
+        "maintenance": "整備"
+      },
+      "WATER_WASTEWATER": {
+        "facility": "処理場",
+        "facilities": "処理場",
+        "system": "工程",
+        "systems": "工程",
+        "part": "設備",
+        "parts": "設備",
+        "workOrder": "作業指示書",
+        "workOrders": "作業指示書",
+        "technician": "オペレーター",
+        "technicians": "オペレーター",
+        "maintenance": "メンテナンス"
+      }
+    }
+  },
+  "assistant": {
+    "aiAssistant": "AIアシスタント",
+    "dockLabel": "アシスタント",
+    "feedback": "フィードバックを送信"
+  },
+  "shortcuts": {
+    "closeDialogs": "ダイアログを閉じる",
+    "creation": "作成",
+    "general": "一般",
+    "navigation": "ナビゲーション",
+    "openPalette": "コマンドパレットを開く",
+    "showHelp": "このヘルプを表示",
+    "title": "キーボードショートカット"
+  },
+  "status": {
+    "APPROVED": "承認済み",
+    "CANCELLED": "キャンセル",
+    "COMPLETED": "完了",
+    "CRITICAL": "重大",
+    "DRAFT": "下書き",
+    "DUE_SOON": "期限間近",
+    "HIGH": "高",
+    "IN_PROGRESS": "進行中",
+    "LOW": "低",
+    "MEDIUM": "中",
+    "OPEN": "オープン",
+    "OVERDUE": "期限超過",
+    "PENDING": "保留中",
+    "REJECTED": "却下",
+    "UPCOMING": "予定",
+    "WAITING_CAPACITY": "対応能力待ち",
+    "WAITING_CUSTOMER_APPROVAL": "承認待ち",
+    "WAITING_EXTERNAL_SERVICE": "外部サービス待ち",
+    "WAITING_OTHER": "待機中",
+    "WAITING_PART": "部品待ち"
+  },
+  "units": {
+    "box": "箱",
+    "cm": "cm",
+    "g": "g",
+    "gal": "ガロン",
+    "kg": "kg",
+    "l": "L",
+    "lt": "L",
+    "m": "m",
+    "ml": "mL",
+    "mm": "mm",
+    "pack": "パック",
+    "pair": "ペア",
+    "pcs": "個",
+    "roll": "ロール",
+    "set": "セット"
   }
 }
