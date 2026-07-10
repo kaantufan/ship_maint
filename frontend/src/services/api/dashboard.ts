@@ -29,35 +29,6 @@ export const dashboardAPI = {
     }
 };
 
-export const dashboardLayoutAPI = {
-    getAll: async (facilityId?: string) => {
-        const { data } = await api.get('/dashboard/layouts', { params: facilityId ? { facilityId } : undefined });
-        return data;
-    },
-    save: async (layout: any) => {
-        const { data } = await api.post('/dashboard/layouts', layout);
-        return data;
-    },
-    delete: async (layoutId: string) => {
-        const { data } = await api.delete(`/dashboard/layouts/${layoutId}`);
-        return data;
-    }
-};
-
-export const slaAPI = {
-    getPerformance: async (facilityId?: string, timeRange?: string) => {
-        const { data } = await api.get('/dashboard/sla-performance', { params: { facilityId, timeRange } });
-        return data;
-    }
-};
-
-export const predictionAPI = {
-    getAll: async (facilityId?: string) => {
-        const { data } = await api.get('/dashboard/predictions', { params: facilityId ? { facilityId } : undefined });
-        return data;
-    }
-};
-
 export const fleetAPI = {
     getOverview: async () => {
         const { data } = await api.get('/fleet/overview');

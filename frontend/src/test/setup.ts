@@ -11,7 +11,7 @@ afterEach(() => {
     cleanup();
 });
 
-// Mock window.matchMedia (used by various libraries like react-grid-layout, MUI)
+// Mock window.matchMedia (used by various libraries, e.g. MUI)
 if (typeof window !== 'undefined') {
     Object.defineProperty(window, 'matchMedia', {
         writable: true,

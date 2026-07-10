@@ -13,13 +13,13 @@
  *   ✗ A route file with `console.log` left in (logger noise)
  *   ✗ A route file with TODO/XXX markers (incomplete work)
  *
- * This is a SAFETY NET test — fast (no runtime), broad (41 routes), and
+ * This is a SAFETY NET test — fast (no runtime), broad (39 routes), and
  * catches the most damaging regressions without requiring every route to
  * have its own test file.
  *
  * Routes covered (39 — admin/personnel/auth/etc. have dedicated tests):
  *   ai, apiKeys, bom, branding, certificates, checklists, compliance,
- *   dashboard, dashboardLayouts, demo, devices, externalApi, facilityTypes,
+ *   dashboard, demo, devices, externalApi, facilityTypes,
  *   feedback, fleet, godDashboard, integrations, inventory, maintenanceTypes,
  *   manuals, notificationPreferences, notificationStream, notifications,
  *   parts, pmThresholds, predictions, predictions_v2, purchaseOrders,
@@ -35,7 +35,7 @@ const ROUTES_DIR = path.resolve(__dirname, '../../routes');
 
 const ROUTERS_TO_TEST: string[] = [
     'ai', 'apiKeys', 'bom', 'branding', 'certificates', 'checklists',
-    'compliance', 'dashboard', 'dashboardLayouts', 'demo', 'devices',
+    'compliance', 'dashboard', 'demo', 'devices',
     'externalApi', 'facilityTypes', 'feedback', 'fleet', 'godDashboard',
     'integrations', 'inventory', 'maintenanceTypes', 'manuals',
     'notificationPreferences', 'notificationStream', 'notifications',

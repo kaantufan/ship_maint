@@ -6,7 +6,7 @@ export { maintenanceAPI, maintenanceTypesAPI } from './maintenance';
 export { workOrdersAPI } from './workOrders';
 export { inventoryAPI, suppliersAPI } from './inventory';
 export { personnelAPI, ranksAPI } from './personnel';
-export { dashboardAPI, dashboardLayoutAPI, slaAPI, predictionAPI, fleetAPI } from './dashboard';
+export { dashboardAPI, fleetAPI } from './dashboard';
 export { notificationsAPI } from './notifications';
 export { documentsAPI, manualsAPI } from './documents';
 export { brandingAPI } from './branding';
