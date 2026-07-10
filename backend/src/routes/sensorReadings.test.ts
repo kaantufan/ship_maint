@@ -234,8 +234,7 @@ describe('Sensor Readings Routes', () => {
 
             mockSensorService.createSensorReading.mockResolvedValue({
                 reading,
-                alerts: [],
-                anomalyResult: { isAnomaly: false }});
+                alerts: []});
 
             const req = createMockReq({
                 body: {
@@ -255,34 +254,6 @@ describe('Sensor Readings Routes', () => {
                 'user-1',
                 expect.objectContaining({ partId: 'part-1' })
             );
-        });
-
-        it('should detect anomalies and include in response', async () => {
-            const reading = {
-                id: 'reading-1',
-                partId: 'part-1',
-                sensorType: 'TEMPERATURE',
-                value: 150.0,
-                unit: '°C'};
-
-            mockSensorService.createSensorReading.mockResolvedValue({
-                reading,
-                alerts: [{ severity: 'CRITICAL', message: 'High temperature detected' }],
-                anomalyResult: { isAnomaly: true, score: 0.9 }});
-
-            const req = createMockReq({
-                body: {
-                    partId: 'part-1',
-                    sensorType: 'TEMPERATURE',
-                    value: 150.0,
-                    unit: '°C'}});
-            const res = createMockRes();
-
-            await handler(req, res);
-
-            expect(res.statusCode).toBe(200);
-            expect(res.body.data.anomalyDetected).toBe(true);
-            expect(res.body.data.anomalyResult.isAnomaly).toBe(true);
         });
 
         it('should return 500 on service error', async () => {

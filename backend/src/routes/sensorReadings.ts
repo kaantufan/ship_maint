@@ -116,7 +116,7 @@ router.post(
             const facilityId = req.facility?.id || null;
             const userId = req.user!.id;
 
-            const { reading, alerts, anomalyResult } = await sensorService.createSensorReading(
+            const { reading, alerts } = await sensorService.createSensorReading(
                 companyId,
                 facilityId,
                 userId,
@@ -125,9 +125,7 @@ router.post(
 
             return successResponse(res, {
                 reading,
-                alertsGenerated: alerts.length,
-                anomalyDetected: anomalyResult?.isAnomaly || false,
-                anomalyResult});
+                alertsGenerated: alerts.length});
         } catch (error) {
             logger.error('Failed to create sensor reading', { error, body: req.body });
             return errorResponse(res, 500, 'Failed to create sensor reading', ErrorCode.INTERNAL_ERROR);

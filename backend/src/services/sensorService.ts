@@ -1,34 +1,12 @@
 import { getTenantPrisma } from '../config/tenantPrisma';
-import logger from '../config/logger';
 import { cache, cacheKey } from '../config/cache';
-import * as anomalyDetector from './prediction/anomalyDetector';
-import * as mtbfCalculator from './prediction/mtbfCalculator';
-import * as weibullAnalysis from './prediction/weibullAnalysis';
-import * as trendAnalysis from './prediction/trendAnalysis';
-import { getIO } from '../socket/socketServer';
 
-// Re-export types
-export type { 
-    SensorReading, 
-    AnomalyResult, 
-    AnomalyConfig,
-    MultiVariateAnomalyResult 
-} from './prediction/anomalyDetector';
-
-export type {
-    FailureRecord,
-    MTBFResult
-} from './prediction/mtbfCalculator';
-
-export type {
-    WeibullParameters,
-    WeibullResult
-} from './prediction/weibullAnalysis';
-
-export type {
-    DataPoint,
-    TrendResult
-} from './prediction/trendAnalysis';
+export interface SensorReadingPoint {
+    timestamp: Date;
+    value: number;
+    sensorId: string;
+    sensorType?: string;
+}
 
 // ============================================
 // Sensor Reading CRUD
@@ -63,7 +41,7 @@ export async function createSensorReading(
     facilityId: string | null,
     userId: string,
     input: CreateSensorReadingInput
-): Promise<{ reading: any; alerts: any[]; anomalyResult?: anomalyDetector.AnomalyResult }> {
+): Promise<{ reading: any; alerts: any[] }> {
     const db = getTenantPrisma(companyId);
     const alerts: any[] = [];
 
@@ -92,90 +70,10 @@ export async function createSensorReading(
     const thresholdAlerts = await checkThresholds(companyId, input.partId, input);
     alerts.push(...thresholdAlerts);
 
-    // Run anomaly detection
-    let anomalyResult: anomalyDetector.AnomalyResult | undefined;
-    try {
-        const history = await getSensorHistory(companyId, input.partId, input.sensorType, 50);
-        const sensorReading: anomalyDetector.SensorReading = {
-            timestamp: reading.recordedAt,
-            value: reading.value,
-            sensorId: `${input.partId}_${input.sensorType}`,
-            sensorType: input.sensorType,
-        };
-        
-        anomalyResult = anomalyDetector.detectAnomaly(
-            sensorReading,
-            history,
-            { 
-                sensitivity: 'medium',
-                zScoreThreshold: anomalyDetector.getRecommendedThreshold(input.sensorType),
-            }
-        );
-
-        // Store anomaly result if detected
-        if (anomalyResult.isAnomaly) {
-            await db.anomalyLog.create({
-                data: {
-                    sensorReadingId: reading.id,
-                    partId: input.partId,
-                    zScore: anomalyResult.zScore,
-                    threshold: anomalyResult.threshold,
-                    severity: anomalyResult.severity,
-                    context: anomalyResult.context,
-                    windowMean: anomalyResult.windowStats.mean,
-                    windowStdDev: anomalyResult.windowStats.stdDev,
-                    companyId,
-                    facilityId,
-                } as any,
-            });
-
-            // Create alert for critical anomalies
-            if (anomalyResult.severity === 'critical') {
-                const part = await db.part.findUnique({ 
-                    where: { id: input.partId },
-                    include: { system: true },
-                });
-
-                await db.notification.create({
-                    data: {
-                        type: 'SYSTEM_ALERT',
-                        title: `Anomaly Detected: ${part?.name || 'Unknown Part'}`,
-                        message: `Abnormal ${input.sensorType.toLowerCase()} reading detected. Value: ${input.value}${input.unit}, Z-score: ${anomalyResult.zScore.toFixed(2)}`,
-                        userId,
-                        companyId,
-                        metadata: {
-                            partId: input.partId,
-                            sensorType: input.sensorType,
-                            value: input.value,
-                            zScore: anomalyResult.zScore,
-                            facilityId,
-                        },
-                    },
-                });
-
-                // Emit real-time alert
-                try {
-                    const io = getIO();
-                    io.to(`company:${companyId}`).emit('anomaly-detected', {
-                        partId: input.partId,
-                        sensorType: input.sensorType,
-                        value: input.value,
-                        severity: anomalyResult.severity,
-                        timestamp: reading.recordedAt,
-                    });
-                } catch {
-                    // Socket.io not initialized, skip real-time notification
-                }
-            }
-        }
-    } catch (error) {
-        logger.warn('Anomaly detection failed', { error, companyId, readingId: reading.id });
-    }
-
     // Invalidate related caches
     cache.invalidate(cacheKey(companyId, 'sensor-readings', input.partId));
 
-    return { reading, alerts, anomalyResult };
+    return { reading, alerts };
 }
 
 /**
@@ -188,9 +86,9 @@ export async function getSensorHistory(
     limit: number = 100,
     startDate?: Date,
     endDate?: Date
-): Promise<anomalyDetector.SensorReading[]> {
+): Promise<SensorReadingPoint[]> {
     const cacheK = cacheKey(companyId, 'sensor-readings', partId, sensorType || 'all', limit.toString());
-    const cached = cache.get<anomalyDetector.SensorReading[]>(cacheK);
+    const cached = cache.get<SensorReadingPoint[]>(cacheK);
     if (cached) return cached;
 
     const db = getTenantPrisma(companyId);
@@ -216,7 +114,7 @@ export async function getSensorHistory(
         take: limit,
     });
 
-    const result: anomalyDetector.SensorReading[] = readings.map((r: any) => ({
+    const result: SensorReadingPoint[] = readings.map((r: any) => ({
         timestamp: r.recordedAt,
         value: r.value,
         sensorId: `${r.partId}_${r.sensorType}`,

@@ -13,16 +13,16 @@
  *   ✗ A route file with `console.log` left in (logger noise)
  *   ✗ A route file with TODO/XXX markers (incomplete work)
  *
- * This is a SAFETY NET test — fast (no runtime), broad (39 routes), and
+ * This is a SAFETY NET test — fast (no runtime), broad (38 routes), and
  * catches the most damaging regressions without requiring every route to
  * have its own test file.
  *
- * Routes covered (39 — admin/personnel/auth/etc. have dedicated tests):
+ * Routes covered (38 — admin/personnel/auth/etc. have dedicated tests):
  *   ai, apiKeys, bom, branding, certificates, checklists, compliance,
  *   dashboard, demo, devices, externalApi, facilityTypes,
  *   feedback, fleet, godDashboard, integrations, inventory, maintenanceTypes,
  *   manuals, notificationPreferences, notificationStream, notifications,
- *   parts, pmThresholds, predictions, predictions_v2, purchaseOrders,
+ *   parts, pmThresholds, predictions, purchaseOrders,
  *   qrCodes, ranks, reports, runningHours, scan, sla, suppliers, surveys,
  *   systems, timeEntries, webhooks, workOrderComments
  */
@@ -39,7 +39,7 @@ const ROUTERS_TO_TEST: string[] = [
     'externalApi', 'facilityTypes', 'feedback', 'fleet', 'godDashboard',
     'integrations', 'inventory', 'maintenanceTypes', 'manuals',
     'notificationPreferences', 'notificationStream', 'notifications',
-    'parts', 'pmThresholds', 'predictions', 'predictions_v2',
+    'parts', 'pmThresholds', 'predictions',
     'purchaseOrders', 'qrCodes', 'ranks', 'reports', 'runningHours',
     'scan', 'sla', 'suppliers', 'surveys', 'systems', 'timeEntries',
     'webhooks', 'workOrderComments',

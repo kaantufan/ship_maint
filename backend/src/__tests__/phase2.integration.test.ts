@@ -58,7 +58,6 @@ const {
         getThresholds: vi.fn(),
         importSensorReadings: vi.fn(),
         checkThresholdsAndAlert: vi.fn(),
-        detectAnomaly: vi.fn(),
     };
 
     const mockEmbeddingService = {
@@ -249,7 +248,6 @@ describe('Phase 2 Integration Tests', () => {
             mockSensorService.createSensorReading.mockResolvedValue({
                 reading,
                 alerts: [alert],
-                anomalyResult: { isAnomaly: false, score: 0.3 },
             });
 
             const result = await sensorService.createSensorReading(
@@ -298,27 +296,6 @@ describe('Phase 2 Integration Tests', () => {
             expect(historyB).not.toContainEqual(expect.objectContaining({ companyId: 'company-a' }));
         });
 
-        it('should detect anomalies and generate alerts', async () => {
-            const anomalyResult = {
-                isAnomaly: true,
-                score: 0.85,
-                threshold: 0.8,
-                method: 'statistical',
-            };
-
-            mockSensorService.detectAnomaly.mockResolvedValue(anomalyResult);
-
-            const result = await mockSensorService.detectAnomaly({
-                partId: 'part-1',
-                sensorType: 'TEMPERATURE',
-                value: 150.0,
-                unit: '°C',
-            });
-
-            expect(result.isAnomaly).toBe(true);
-            expect(result.score).toBeGreaterThan(result.threshold);
-        });
-
         it('should check thresholds and generate alerts', async () => {
             const threshold = createMockThreshold({ warningThreshold: 90, criticalThreshold: 95 });
             const reading = createMockSensorReading({ value: 92 });
@@ -339,93 +316,6 @@ describe('Phase 2 Integration Tests', () => {
 
             expect(result.alert).toBeDefined();
             expect(result.severity).toBe('WARNING');
-        });
-    });
-
-    // ==========================================
-    // Prediction Calculation Pipeline Tests
-    // ==========================================
-    describe('Prediction Calculation Pipeline', () => {
-        it('should calculate MTBF from failure records', async () => {
-            const mockFailures = [
-                { partId: 'part-1', failedAt: new Date('2024-01-01'), operatingHours: 1000 },
-                { partId: 'part-1', failedAt: new Date('2024-02-01'), operatingHours: 2500 },
-                { partId: 'part-1', failedAt: new Date('2024-03-01'), operatingHours: 4000 },
-                { partId: 'part-1', failedAt: new Date('2024-04-01'), operatingHours: 5500 },
-                { partId: 'part-1', failedAt: new Date('2024-05-01'), operatingHours: 7000 },
-            ];
-
-            const mtbfResult = {
-                mtbf: 1500,
-                confidence: 0.85,
-                sampleSize: 5,
-                trend: 'stable',
-                failureProbability7Days: 0.05,
-                failureProbability30Days: 0.15,
-            };
-
-            const { calculateMTBF } = await import('../services/prediction/mtbfCalculator');
-            const result = calculateMTBF(mockFailures, 8500);
-
-            expect(result.mtbf).toBeCloseTo(1500, 0);
-            expect(result.confidence).toBeGreaterThanOrEqual(0.5);
-            expect(result.sampleSize).toBe(5);
-            expect(result.trend).toBeDefined();
-        });
-
-        it('should perform Weibull analysis on failure data', async () => {
-            const failureTimes = [1000, 2500, 4000, 5500, 7000];
-            const currentHours = 8500;
-
-            const { performWeibullAnalysis } = await import('../services/prediction/weibullAnalysis');
-            const result = performWeibullAnalysis(failureTimes, currentHours);
-
-            expect(result.parameters.shape).toBeGreaterThan(0);
-            expect(result.parameters.scale).toBeGreaterThan(0);
-            expect(result.reliability).toBeGreaterThanOrEqual(0);
-            expect(result.reliability).toBeLessThanOrEqual(1);
-            expect(result.predictions.length).toBeGreaterThan(0);
-            expect(result.fitQuality).toBeDefined();
-        });
-
-        it('should perform trend analysis on sensor data', async () => {
-            const readings = [
-                { value: 70, timestamp: new Date('2024-01-01') },
-                { value: 72, timestamp: new Date('2024-01-02') },
-                { value: 74, timestamp: new Date('2024-01-03') },
-                { value: 76, timestamp: new Date('2024-01-04') },
-                { value: 78, timestamp: new Date('2024-01-05') },
-            ];
-
-            const { analyzeTrend } = await import('../services/prediction/trendAnalysis');
-            const result = analyzeTrend(readings);
-
-            expect(result.trendDirection).toBeDefined();
-            expect(['increasing', 'decreasing', 'stable']).toContain(result.trendDirection);
-            expect(result.confidence).toBeGreaterThanOrEqual(0);
-            expect(result.confidence).toBeLessThanOrEqual(1);
-        });
-
-        it('should detect anomalies in time series data', async () => {
-            const reading = {
-                sensorId: 'sensor-1',
-                timestamp: new Date(),
-                value: 100,
-                sensorType: 'TEMPERATURE',
-            };
-            const historicalReadings = [
-                { sensorId: 'sensor-1', timestamp: new Date('2024-01-01'), value: 20 },
-                { sensorId: 'sensor-1', timestamp: new Date('2024-01-02'), value: 21 },
-                { sensorId: 'sensor-1', timestamp: new Date('2024-01-03'), value: 19 },
-                { sensorId: 'sensor-1', timestamp: new Date('2024-01-04'), value: 22 },
-                { sensorId: 'sensor-1', timestamp: new Date('2024-01-05'), value: 20 },
-            ];
-
-            const { detectAnomaly } = await import('../services/prediction/anomalyDetector');
-            const result = detectAnomaly(reading, historicalReadings, { sensitivity: 'medium' });
-
-            expect(result.isAnomaly).toBe(true);
-            expect(result.severity).toBe('critical');
         });
     });
 
