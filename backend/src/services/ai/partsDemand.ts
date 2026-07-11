@@ -28,24 +28,57 @@ const REQUIRED_MONTHS = 6;
  */
 export async function predictPartsDemand(
   companyId: string,
+  facilityId: string,
   inventoryItemId: string
 ): Promise<PartsDemandResult | InsufficientDataResult> {
   try {
+    const db = getTenantPrisma(companyId);
+    const inventoryItem = await db.inventoryItem.findFirst({
+      where: { id: inventoryItemId, companyId, deletedAt: null },
+      select: { currentStock: true },
+    });
+
+    if (!inventoryItem) {
+      return {
+        prediction: null,
+        isSufficient: false,
+        message: 'Inventory item not found.',
+        currentCount: 0,
+        requiredCount: REQUIRED_MONTHS,
+      };
+    }
+
     // Fetch monthly outbound stock movements for the last 12 months
-    const monthlyMovements = await prisma.$queryRawUnsafe<
+    const monthlyMovements = await prisma.$queryRaw<
       Array<{ month: Date; quantity: number }>
-    >(
-      `SELECT DATE_TRUNC('month', created_at) as month, SUM(ABS(quantity)) as quantity
-       FROM stock_movements
-       WHERE company_id = $1
-         AND inventory_item_id = $2
-         AND type = 'OUT'
-         AND created_at >= NOW() - INTERVAL '12 months'
-       GROUP BY month
-       ORDER BY month`,
-      companyId,
-      inventoryItemId
-    );
+    >`
+      SELECT
+        DATE_TRUNC('month', sm."createdAt") AS month,
+        SUM(ABS(sm.quantity))::float AS quantity
+      FROM stock_movements sm
+      LEFT JOIN work_orders wo
+        ON wo.id = sm."workOrderId"
+        AND wo."companyId" = sm."companyId"
+        AND wo."deletedAt" IS NULL
+      LEFT JOIN maintenance_records mr
+        ON mr.id = sm."maintenanceRecordId"
+        AND mr."companyId" = sm."companyId"
+      LEFT JOIN parts p
+        ON p.id = mr."partId"
+        AND p."companyId" = sm."companyId"
+        AND p."deletedAt" IS NULL
+      LEFT JOIN systems s
+        ON s.id = p."systemId"
+        AND s."companyId" = sm."companyId"
+        AND s."deletedAt" IS NULL
+      WHERE sm."companyId" = ${companyId}
+        AND sm."inventoryItemId" = ${inventoryItemId}
+        AND COALESCE(wo."facilityId", s."facilityId") = ${facilityId}
+        AND sm.type = 'OUT'
+        AND sm."createdAt" >= NOW() - INTERVAL '12 months'
+      GROUP BY DATE_TRUNC('month', sm."createdAt")
+      ORDER BY month
+    `;
 
     if (monthlyMovements.length < REQUIRED_MONTHS) {
       return {
@@ -71,13 +104,9 @@ export async function predictPartsDemand(
     // Safety stock at 95% service level (z = 1.645)
     const safetyStock = Math.ceil(1.645 * stdDev);
 
-    // Get current stock level
-    const db = getTenantPrisma(companyId);
-    const inventoryItem = await db.inventoryItem.findFirst({
-      where: { id: inventoryItemId, companyId },
-      select: { currentStock: true },
-    });
-    const currentStock = inventoryItem?.currentStock ?? 0;
+    // Inventory is company-global; demand history above is facility-scoped via
+    // the movement's work order or maintenance record ownership chain.
+    const currentStock = inventoryItem.currentStock;
 
     // Recommended order = expected demand + safety stock - current stock (min 0)
     const recommendedOrder = Math.max(
@@ -101,13 +130,7 @@ export async function predictPartsDemand(
       monthlyHistory,
     };
   } catch (error) {
-    logger.error('Parts demand prediction error', { error, companyId, inventoryItemId });
-    return {
-      prediction: null,
-      isSufficient: false,
-      message: 'An unexpected error occurred during parts demand prediction.',
-      currentCount: 0,
-      requiredCount: REQUIRED_MONTHS,
-    };
+    logger.error('Parts demand prediction error', { error, companyId, facilityId, inventoryItemId });
+    throw error;
   }
 }

@@ -87,8 +87,14 @@ api.interceptors.response.use(
 
         // If 401 and not already retrying
         if (error.response?.status === 401 && !originalRequest._retry) {
-            // Don't retry refresh or login endpoints
-            if (originalRequest.url?.includes('/auth/refresh') || originalRequest.url?.includes('/auth/login')) {
+            // Invalid login credentials are an expected form error. Preserve the current
+            // page so Login can display the backend message instead of reloading it away.
+            if (originalRequest.url?.includes('/auth/login')) {
+                return Promise.reject(error);
+            }
+
+            // A rejected refresh means the existing session is no longer recoverable.
+            if (originalRequest.url?.includes('/auth/refresh')) {
                 useAuthStore.getState().logout();
                 try { localStorage.removeItem('auth-storage'); } catch { /* Storage unavailable. */ }
                 window.location.href = '/login';

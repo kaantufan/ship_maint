@@ -5,7 +5,6 @@
  * Validates environment variables and provides model defaults.
  */
 
-import { ErrorCode, buildErrorResponse } from '../utils/errors';
 import logger from './logger';
 
 /** Supported AI providers */

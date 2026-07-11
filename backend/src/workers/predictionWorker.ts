@@ -1,13 +1,12 @@
 import { Worker, Job } from 'bullmq';
 import { queueConnection, PredictionJobData, QUEUE_NAMES } from '../queues';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { prisma } from '../config/database';
-import { predictFailure } from '../services/ai/failurePrediction';
 import logger from '../config/logger';
+import { getWorkerConcurrency } from './workerConfig';
 
 // Worker configuration
 const WORKER_CONFIG = {
-    concurrency: parseInt(process.env.PREDICTION_WORKER_CONCURRENCY || '2', 10),
+    concurrency: getWorkerConcurrency('prediction'),
     limiter: {
         max: parseInt(process.env.PREDICTION_WORKER_RATE_MAX || '5', 10),
         duration: parseInt(process.env.PREDICTION_WORKER_RATE_DURATION || '60000', 10), // per minute
@@ -295,52 +294,6 @@ async function weibullAnalysis(
 }
 
 /**
- * Save prediction results to database
- */
-async function savePredictionResults(
-    companyId: string,
-    facilityId: string,
-    partId: string,
-    algorithm: string,
-    predictions: Array<{ type: string; value: number | string; confidence: number }>
-): Promise<void> {
-    try {
-        // Use base prisma for prediction results (not tenant-scoped in extension)
-        for (const prediction of predictions) {
-            await prisma.$executeRaw`
-                INSERT INTO prediction_results (
-                    id, company_id, facility_id, part_id, prediction_type, value, algorithm, confidence, calculated_at
-                ) VALUES (
-                    gen_random_uuid(),
-                    ${companyId},
-                    ${facilityId},
-                    ${partId},
-                    ${prediction.type},
-                    ${JSON.stringify({ value: prediction.value, calculatedAt: new Date().toISOString() })}::jsonb,
-                    ${algorithm},
-                    ${prediction.confidence},
-                    NOW()
-                )
-            `;
-        }
-
-        // Clean up old predictions (keep last 30 days)
-        const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-        await prisma.$executeRaw`
-            DELETE FROM prediction_results
-            WHERE company_id = ${companyId}
-              AND facility_id = ${facilityId}
-              AND part_id = ${partId}
-              AND calculated_at < ${thirtyDaysAgo}
-        `;
-
-    } catch (error) {
-        logger.error('Failed to save prediction results', { companyId, partId, error });
-        throw error;
-    }
-}
-
-/**
  * Main prediction processing handler
  */
 async function processPredictionJob(job: Job<PredictionJobData>): Promise<PredictionResult> {
@@ -461,11 +414,6 @@ async function processPredictionJob(job: Job<PredictionJobData>): Promise<Predic
         }
 
         await job.updateProgress(80);
-
-        // Save results to database
-        if (predictions.length > 0) {
-            await savePredictionResults(companyId, facilityId, partId, algorithm, predictions);
-        }
 
         await job.updateProgress(100);
 

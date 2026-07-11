@@ -81,6 +81,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
         const { t } = useTranslation();
         const context = React.useContext(DialogContext);
         if (!context) throw new Error('DialogContent must be used within Dialog');
+        const { open, onOpenChange } = context;
 
         const contentRef = React.useRef<HTMLDivElement>(null);
         const [portalTarget, setPortalTarget] = React.useState<HTMLElement | null>(null);
@@ -99,7 +100,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
 
         // Focus trap
         React.useEffect(() => {
-            if (!context.open) return;
+            if (!open) return;
 
             const content = contentRef.current;
             if (!content) return;
@@ -112,7 +113,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
 
             const handleKeyDown = (e: KeyboardEvent) => {
                 if (e.key === 'Escape') {
-                    context.onOpenChange(false);
+                    onOpenChange(false);
                     return;
                 }
                 if (e.key !== 'Tab') return;
@@ -129,11 +130,11 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
 
             document.addEventListener('keydown', handleKeyDown);
             return () => document.removeEventListener('keydown', handleKeyDown);
-        }, [context.open, context.onOpenChange]);
+        }, [open, onOpenChange]);
 
         // Lock body scroll
         React.useEffect(() => {
-            if (context.open) {
+            if (open) {
                 document.body.style.overflow = 'hidden';
             } else {
                 document.body.style.overflow = '';
@@ -141,16 +142,16 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
             return () => {
                 document.body.style.overflow = '';
             };
-        }, [context.open]);
+        }, [open]);
 
-        if (!context.open || !portalTarget) return null;
+        if (!open || !portalTarget) return null;
 
         return createPortal(
             <>
                 {/* Backdrop */}
                 <div
                     className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm animate-fade-in"
-                    onClick={() => context.onOpenChange(false)}
+                    onClick={() => onOpenChange(false)}
                     aria-hidden="true"
                 />
 
@@ -175,7 +176,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
 
                         {/* Close button */}
                         <button
-                            onClick={() => context.onOpenChange(false)}
+                            onClick={() => onOpenChange(false)}
                             className={cn(
                                 'absolute top-4 right-4',
                                 'p-2 rounded-lg',

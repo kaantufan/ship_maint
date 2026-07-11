@@ -25,7 +25,7 @@ import ProgressRing from './premium/ProgressRing';
 import SectionHeader from './premium/SectionHeader';
 import GoldBadge from './premium/GoldBadge';
 import UserAvatar from './premium/UserAvatar';
-import adminApi from '../../services/adminApi';
+import { analyticsAPI } from '../../services/adminApi';
 
 interface UserDetailModalProps {
     userId: string;
@@ -302,10 +302,7 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
 
     const { data: userDetails, isLoading } = useQuery<UserDetailsResponse>({
         queryKey: ['admin', 'user', userId, 'details'],
-        queryFn: async () => {
-            const { data } = await adminApi.get(`/api/admin/analytics/users/${userId}/details`);
-            return data;
-        },
+        queryFn: () => analyticsAPI.getUserDetails(userId),
         enabled: isOpen && !!userId,
     });
 

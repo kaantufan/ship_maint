@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -112,7 +112,10 @@ export default function SurveyCreate() {
         enabled: isEditMode,
     });
 
-    const facilities = facilitiesData?.data || [];
+    const facilities = useMemo(
+        () => facilitiesData?.data || [],
+        [facilitiesData?.data]
+    );
     const certificates = certificatesData?.data || [];
     const survey: Survey | undefined = surveyData?.data;
 

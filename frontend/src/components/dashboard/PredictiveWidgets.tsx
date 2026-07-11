@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Pulse as Activity, TrendUp as TrendingUp, TrendDown as TrendingDown, GearSix as Settings, Users } from '@phosphor-icons/react';
 import api from '../../services/client';
+import { useFacilityStore } from '../../store/facilityStore';
 
 interface HighRiskPart {
   partId: string;
@@ -215,15 +216,33 @@ function WorkloadCard({ technicians }: { technicians: Technician[] | null }) {
 
 export default function PredictiveWidgets() {
   const { t } = useTranslation();
+  const currentFacilityId = useFacilityStore((state) => state.currentFacilityId);
   const { data, isLoading, isError } = useQuery<DashboardSummary>({
-    queryKey: ['predictions', 'dashboard-summary'],
+    // Predictive data is facility-scoped. Keeping the facility ID in the key
+    // prevents React Query from briefly showing another facility's cached AI
+    // summary after a switch. The shared axios interceptor attaches the same
+    // selected ID as X-Facility-ID when this query runs.
+    queryKey: ['predictions', 'dashboard-summary', currentFacilityId],
     queryFn: async () => {
       const res = await api.get('/predictions/dashboard-summary');
       return res.data.data;
     },
+    enabled: !!currentFacilityId,
     staleTime: 5 * 60 * 1000,
     retry: 1,
   });
+
+  if (!currentFacilityId) {
+    return (
+      <div
+        role="status"
+        className="bg-n-panel border border-n-border rounded-card p-5 shadow-panel flex items-center gap-3"
+      >
+        <Activity className="w-5 h-5 text-n-accent" />
+        <p className="text-sm text-n-muted">{t('facilities.selectFacility')}</p>
+      </div>
+    );
+  }
 
   if (isError) {
     return (

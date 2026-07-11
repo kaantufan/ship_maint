@@ -15,6 +15,7 @@ const {
     mockPrisma,
     mockTenantDb,
     mockEnqueueJob,
+    mockBossWork,
     mockFetch,
 } = vi.hoisted(() => {
     const mockSendMail = vi.fn().mockResolvedValue(true);
@@ -36,6 +37,7 @@ const {
         },
     };
     const mockEnqueueJob = vi.fn().mockResolvedValue('job-1');
+    const mockBossWork = vi.fn().mockResolvedValue('worker-1');
     const mockFetch = vi.fn();
     return {
         mockSendMail,
@@ -47,6 +49,7 @@ const {
         mockPrisma,
         mockTenantDb,
         mockEnqueueJob,
+        mockBossWork,
         mockFetch,
     };
 });
@@ -111,7 +114,7 @@ vi.mock('../config/tenantPrisma', () => ({
 
 vi.mock('./jobQueue', () => ({
     enqueueJob: mockEnqueueJob,
-    boss: null,
+    boss: { work: mockBossWork },
     JOBS: {
         MAINTENANCE_NOTIFICATIONS: 'maintenance-notifications',
         WORK_ORDER_GENERATION: 'work-order-generation',
@@ -616,6 +619,7 @@ describe('webhookService', () => {
         mockPrisma.webhookSubscription.findUnique.mockReset().mockResolvedValue(null);
         mockPrisma.webhookSubscription.update.mockReset().mockResolvedValue({});
         mockEnqueueJob.mockReset().mockResolvedValue('job-1');
+        mockBossWork.mockReset().mockResolvedValue('worker-1');
         mockFetch.mockReset();
     });
 
@@ -855,8 +859,39 @@ describe('webhookService', () => {
     // ── registerWebhookWorker ───────────────────────────────────
 
     describe('registerWebhookWorker', () => {
-        it('does not throw when boss is null', async () => {
-            await expect(registerWebhookWorker()).resolves.toBeUndefined();
+        it('registers five local workers and processes the pg-boss job array', async () => {
+            mockFetch.mockResolvedValue({ status: 204, ok: true });
+
+            await registerWebhookWorker();
+
+            expect(mockBossWork).toHaveBeenCalledWith(
+                'webhook-delivery',
+                { localConcurrency: 5 },
+                expect.any(Function)
+            );
+
+            const handler = mockBossWork.mock.calls[0][2] as (
+                jobs: Array<{ data: Record<string, unknown> }>
+            ) => Promise<void>;
+            await handler([{
+                data: {
+                    subscriptionId: 'sub-worker',
+                    url: 'https://hook.test/worker',
+                    secret: 'legacy-plaintext-secret',
+                    payload: {
+                        event: 'maintenance.created',
+                        timestamp: new Date().toISOString(),
+                        data: { id: 'mr-worker' },
+                    },
+                    attempt: 1,
+                    maxAttempts: 3,
+                },
+            }]);
+
+            expect(mockFetch).toHaveBeenCalledWith(
+                'https://hook.test/worker',
+                expect.objectContaining({ method: 'POST' })
+            );
         });
     });
 });

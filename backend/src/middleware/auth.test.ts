@@ -15,6 +15,10 @@ const { mockPrisma, mockPublish, mockOnRemote, capturedCallback } = vi.hoisted((
         mockPrisma: {
             user: { findUnique: vi.fn() },
             adminUser: { findUnique: vi.fn() },
+            facility: { findFirst: vi.fn() },
+            facilityAssignment: { findUnique: vi.fn() },
+            part: { findFirst: vi.fn() },
+            partAssignment: { findUnique: vi.fn() },
         },
         mockPublish: vi.fn().mockResolvedValue(true),
         mockOnRemote: mockOnRemoteFn,
@@ -42,7 +46,16 @@ vi.mock('../services/cacheInvalidator', () => ({
 }));
 
 // Now import the module under test
-import { authenticate, authenticateAdmin, authorize, hasPermission, _clearUserCacheForTesting, invalidateUserCache } from './auth';
+import {
+    authenticate,
+    authenticateAdmin,
+    authorize,
+    checkFacilityAccess,
+    checkPartAccess,
+    hasPermission,
+    _clearUserCacheForTesting,
+    invalidateUserCache,
+} from './auth';
 
 describe('authenticate middleware', () => {
     beforeEach(() => {
@@ -366,6 +379,48 @@ describe('hasPermission middleware', () => {
         hasPermission('ADMIN_ONLY_PERM')(req, res as any, next);
 
         expect(res.statusCode).toBe(403);
+    });
+});
+
+describe('facility and part access middleware failures', () => {
+    it('returns a stable 500 response when the facility ownership lookup fails', async () => {
+        const databaseError = new Error('facility lookup unavailable');
+        mockPrisma.facility.findFirst.mockRejectedValue(databaseError);
+        const req = createMockReq({
+            user: createMockUser({ role: 'ADMIN' as any }),
+            params: { facilityId: 'facility-a' },
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await checkFacilityAccess(req, res as any, next);
+
+        expect(res.statusCode).toBe(500);
+        expect(res.body).toEqual({ success: false, error: 'Access check failed' });
+        expect(next).not.toHaveBeenCalled();
+        expect(mockPrisma.facility.findFirst).toHaveBeenCalledWith({
+            where: { id: 'facility-a', companyId: 'company-1' },
+        });
+    });
+
+    it('returns a stable 500 response when the part ownership lookup fails', async () => {
+        const databaseError = new Error('part lookup unavailable');
+        mockPrisma.part.findFirst.mockRejectedValue(databaseError);
+        const req = createMockReq({
+            user: createMockUser({ role: 'ADMIN' as any }),
+            params: { partId: 'part-a' },
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await checkPartAccess(req, res as any, next);
+
+        expect(res.statusCode).toBe(500);
+        expect(res.body).toEqual({ success: false, error: 'Access check failed' });
+        expect(next).not.toHaveBeenCalled();
+        expect(mockPrisma.part.findFirst).toHaveBeenCalledWith({
+            where: { id: 'part-a', companyId: 'company-1' },
+        });
     });
 });
 

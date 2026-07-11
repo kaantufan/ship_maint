@@ -27,6 +27,7 @@ const REQUIRED_WO_COUNT = 20;
  */
 export async function predictFailure(
   companyId: string,
+  facilityId: string,
   partId: string
 ): Promise<FailurePredictionResult | InsufficientDataResult> {
   try {
@@ -36,6 +37,7 @@ export async function predictFailure(
     const workOrders = await db.workOrder.findMany({
       where: {
         companyId,
+        facilityId,
         partId,
         status: 'COMPLETED',
         completedDate: { not: null },
@@ -114,13 +116,7 @@ export async function predictFailure(
       dataPoints: workOrders.length,
     };
   } catch (error) {
-    logger.error('Failure prediction error', { error, companyId, partId });
-    return {
-      prediction: null,
-      isSufficient: false,
-      message: 'An unexpected error occurred during failure prediction.',
-      currentCount: 0,
-      requiredCount: REQUIRED_WO_COUNT,
-    };
+    logger.error('Failure prediction error', { error, companyId, facilityId, partId });
+    throw error;
   }
 }

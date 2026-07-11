@@ -49,11 +49,11 @@ export const Slider = React.forwardRef<HTMLDivElement, SliderProps>(
             return ((val - min) / (max - min)) * 100;
         };
 
-        const getValueFromPercentage = (percentage: number) => {
+        const getValueFromPercentage = React.useCallback((percentage: number) => {
             const rawValue = min + (percentage / 100) * (max - min);
             const steppedValue = Math.round(rawValue / step) * step;
             return Math.min(Math.max(steppedValue, min), max);
-        };
+        }, [min, max, step]);
 
         const handleTrackClick = (e: React.MouseEvent<HTMLDivElement>) => {
             if (disabled || !trackRef.current) return;
@@ -124,7 +124,7 @@ export const Slider = React.forwardRef<HTMLDivElement, SliderProps>(
                 document.removeEventListener('mousemove', handleMouseMove);
                 document.removeEventListener('mouseup', handleMouseUp);
             };
-        }, [isDragging, value, min, max, step, isRange, onChange]);
+        }, [isDragging, value, isRange, onChange, getValueFromPercentage]);
 
         const values = isRange ? (value as [number, number]) : [value as number];
 

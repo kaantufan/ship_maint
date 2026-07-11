@@ -1,4 +1,4 @@
-import { Sector, Department, PrismaClient } from '@prisma/client';
+import { Sector, Department } from '@prisma/client';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { sectorPresets } from '../config/sectorPresets';
 import logger from '../config/logger';
@@ -27,7 +27,7 @@ export async function seedFacilityDefaults(
         create: { name: ftName, description: `${preset.name} facility type`, companyId },
       });
       facilityTypesCreated++;
-    } catch (e) {
+    } catch {
       // Skip duplicates silently
     }
   }
@@ -53,7 +53,7 @@ export async function seedFacilityDefaults(
         create: { name: mtName, description: `${preset.name}: ${mtName}`, color, companyId },
       });
       maintenanceTypesCreated++;
-    } catch (e) {
+    } catch {
       // Skip duplicates silently
     }
   }
@@ -68,7 +68,7 @@ export async function seedFacilityDefaults(
         create: { ...rank, companyId },
       });
       ranksCreated++;
-    } catch (e) {
+    } catch {
       // Skip duplicates silently
     }
   }

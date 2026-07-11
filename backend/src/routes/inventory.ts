@@ -67,7 +67,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             return;
         }
         res.json({ success: true, data: item });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch inventory item' });
     }
 });
@@ -165,7 +165,7 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
                 data: { deletedAt: new Date() }
             });
             res.json({ success: true, message: 'Inventory item deleted' });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to delete inventory item' });
         }
     }
@@ -222,7 +222,7 @@ router.get('/:id/movements', authenticate, async (req: Request, res: Response) =
             orderBy: { createdAt: 'desc' }
         });
         res.json({ success: true, data: movements });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch stock movements' });
     }
 });

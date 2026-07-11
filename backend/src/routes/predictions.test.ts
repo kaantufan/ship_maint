@@ -1,0 +1,256 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => {
+  const db = {
+    workOrder: { groupBy: vi.fn() },
+    part: { findMany: vi.fn() },
+    user: { findMany: vi.fn() },
+  };
+
+  return {
+    db,
+    authenticate: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
+    facilityResolver: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
+    requireRole: vi.fn(() => (_req: unknown, _res: unknown, next: () => void) => next()),
+    getAccessiblePartFacilityId: vi.fn(),
+    assertWorkOrderAccess: vi.fn(),
+    predictFailure: vi.fn(),
+    forecastCosts: vi.fn(),
+    predictPartsDemand: vi.fn(),
+    optimizePMInterval: vi.fn(),
+    matchTechnicians: vi.fn(),
+    cacheGet: vi.fn(),
+    cacheSet: vi.fn(),
+    logger: { error: vi.fn() },
+  };
+});
+
+vi.mock('../middleware', () => ({
+  authenticate: mocks.authenticate,
+  facilityResolver: mocks.facilityResolver,
+}));
+
+vi.mock('../middleware/requireRole', () => ({ requireRole: mocks.requireRole }));
+
+vi.mock('../middleware/facilityAccess', () => ({
+  getAccessiblePartFacilityId: mocks.getAccessiblePartFacilityId,
+  assertWorkOrderAccess: mocks.assertWorkOrderAccess,
+}));
+
+vi.mock('../services/ai/failurePrediction', () => ({ predictFailure: mocks.predictFailure }));
+vi.mock('../services/ai/costForecast', () => ({ forecastCosts: mocks.forecastCosts }));
+vi.mock('../services/ai/partsDemand', () => ({ predictPartsDemand: mocks.predictPartsDemand }));
+vi.mock('../services/ai/optimalPM', () => ({ optimizePMInterval: mocks.optimizePMInterval }));
+vi.mock('../services/ai/technicianMatching', () => ({ matchTechnicians: mocks.matchTechnicians }));
+
+vi.mock('../config/cache', () => ({
+  cache: { get: mocks.cacheGet, set: mocks.cacheSet },
+}));
+
+vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn(() => mocks.db) }));
+vi.mock('../config/logger', () => ({ default: mocks.logger }));
+
+import router, { requirePredictionFacility } from './predictions';
+
+function getHandler(method: string, path: string): Function {
+  const layer = (router as any).stack.find((candidate: any) =>
+    candidate.route?.path === path && candidate.route?.methods[method]
+  );
+  if (!layer) throw new Error(`Missing ${method.toUpperCase()} ${path}`);
+  return layer.route.stack[layer.route.stack.length - 1].handle;
+}
+
+function request(overrides: Record<string, unknown> = {}): any {
+  return {
+    user: { id: 'user-a', companyId: 'company-a', role: 'MANAGER' },
+    facility: { id: 'facility-a' },
+    params: {},
+    query: {},
+    body: {},
+    ...overrides,
+  };
+}
+
+function response(): any {
+  return {
+    statusCode: 200,
+    body: undefined,
+    status(code: number) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body: unknown) {
+      this.body = body;
+      return this;
+    },
+  };
+}
+
+describe('prediction route facility isolation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.cacheGet.mockReturnValue(undefined);
+    mocks.getAccessiblePartFacilityId.mockResolvedValue('facility-a');
+    mocks.assertWorkOrderAccess.mockResolvedValue(true);
+    mocks.predictFailure.mockResolvedValue({ prediction: null });
+    mocks.forecastCosts.mockResolvedValue({ prediction: null });
+    mocks.predictPartsDemand.mockResolvedValue({ prediction: null });
+    mocks.optimizePMInterval.mockResolvedValue({ prediction: null });
+    mocks.matchTechnicians.mockResolvedValue([]);
+    mocks.db.workOrder.groupBy.mockResolvedValue([]);
+    mocks.db.part.findMany.mockResolvedValue([]);
+    mocks.db.user.findMany.mockResolvedValue([]);
+  });
+
+  it('registers authenticate then facilityResolver at router scope', () => {
+    const handles = (router as any).stack.map((layer: any) => layer.handle);
+    expect(handles).toContain(mocks.authenticate);
+    expect(handles).toContain(mocks.facilityResolver);
+    expect(handles.indexOf(mocks.authenticate)).toBeLessThan(handles.indexOf(mocks.facilityResolver));
+  });
+
+  it('rejects requests without an authorized facility using the error contract', () => {
+    const req = request({ facility: undefined });
+    const res = response();
+    const next = vi.fn();
+
+    requirePredictionFacility(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({
+      error: {
+        code: 'NO_FACILITY_CONTEXT',
+        message: expect.any(String),
+      },
+    });
+  });
+
+  it('denies a part that belongs to a different selected facility', async () => {
+    mocks.getAccessiblePartFacilityId.mockResolvedValue('facility-b');
+    const handler = getHandler('get', '/failure/:partId');
+    const res = response();
+
+    await handler(request({ params: { partId: 'part-b' } }), res);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body.error.code).toBe('PART_NOT_FOUND');
+    expect(mocks.predictFailure).not.toHaveBeenCalled();
+  });
+
+  it('denies technician matching when work-order ownership is not accessible', async () => {
+    mocks.assertWorkOrderAccess.mockResolvedValue(false);
+    const handler = getHandler('get', '/technician-match/:workOrderId');
+    const res = response();
+
+    await handler(request({ params: { workOrderId: 'wo-b' } }), res);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body.error.code).toBe('WORK_ORDER_NOT_FOUND');
+    expect(mocks.assertWorkOrderAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: 'company-a' }),
+      'wo-b',
+      'facility-a'
+    );
+    expect(mocks.matchTechnicians).not.toHaveBeenCalled();
+  });
+
+  it('separates cost forecast cache keys and service calls by facility', async () => {
+    const handler = getHandler('get', '/cost-forecast');
+
+    await handler(request(), response());
+    await handler(request({ facility: { id: 'facility-b' } }), response());
+
+    expect(mocks.forecastCosts).toHaveBeenNthCalledWith(1, 'company-a', 'facility-a', 3);
+    expect(mocks.forecastCosts).toHaveBeenNthCalledWith(2, 'company-a', 'facility-b', 3);
+    expect(mocks.cacheSet).toHaveBeenNthCalledWith(
+      1,
+      'prediction:cost:company-a:facility-a:3',
+      expect.anything(),
+      86400
+    );
+    expect(mocks.cacheSet).toHaveBeenNthCalledWith(
+      2,
+      'prediction:cost:company-a:facility-b:3',
+      expect.anything(),
+      86400
+    );
+  });
+
+  it('rejects malformed forecast horizons before executing the service', async () => {
+    const handler = getHandler('get', '/cost-forecast');
+    const res = response();
+
+    await handler(request({ query: { horizonMonths: '3months' } }), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_HORIZON');
+    expect(mocks.forecastCosts).not.toHaveBeenCalled();
+  });
+
+  it('returns the structured 500 contract when a direct forecast query fails', async () => {
+    mocks.forecastCosts.mockRejectedValue(new Error('database failed'));
+    const handler = getHandler('get', '/cost-forecast');
+    const res = response();
+
+    await handler(request(), res);
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({
+      error: {
+        code: 'PREDICTION_ERROR',
+        message: 'Could not generate cost forecast',
+      },
+    });
+    expect(mocks.cacheSet).not.toHaveBeenCalled();
+  });
+
+  it('scopes every dashboard query, prediction call, and cache entry to the selected facility', async () => {
+    mocks.db.workOrder.groupBy
+      .mockResolvedValueOnce([{ partId: 'part-a', _count: { partId: 4 } }])
+      .mockResolvedValueOnce([{ assignedToId: 'tech-a', _count: 2 }]);
+    mocks.db.part.findMany.mockResolvedValue([{ id: 'part-a', name: 'Pump' }]);
+    mocks.db.user.findMany.mockResolvedValue([{ id: 'tech-a', name: 'Tech A' }]);
+
+    const handler = getHandler('get', '/dashboard-summary');
+    const res = response();
+    await handler(request(), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(mocks.db.workOrder.groupBy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ where: expect.objectContaining({ facilityId: 'facility-a' }) })
+    );
+    expect(mocks.db.workOrder.groupBy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ where: expect.objectContaining({ facilityId: 'facility-a' }) })
+    );
+    expect(mocks.db.part.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ system: { facilityId: 'facility-a' } }) })
+    );
+    expect(mocks.predictFailure).toHaveBeenCalledWith('company-a', 'facility-a', 'part-a');
+    expect(mocks.forecastCosts).toHaveBeenCalledWith('company-a', 'facility-a', 3);
+    expect(mocks.optimizePMInterval).toHaveBeenCalledWith('company-a', 'facility-a', 'part-a');
+    expect(mocks.cacheSet).toHaveBeenCalledWith(
+      'prediction:dashboard:v3:company-a:facility-a',
+      expect.anything(),
+      3600
+    );
+  });
+
+  it('keeps dashboard degradation isolated when one prediction service fails', async () => {
+    mocks.forecastCosts.mockRejectedValue(new Error('cost forecast unavailable'));
+    const handler = getHandler('get', '/dashboard-summary');
+    const res = response();
+
+    await handler(request(), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.costForecast).toBeNull();
+    expect(mocks.cacheSet).toHaveBeenCalledWith(
+      'prediction:dashboard:v3:company-a:facility-a',
+      expect.objectContaining({ costForecast: null }),
+      3600
+    );
+  });
+});

@@ -8,7 +8,7 @@
 
 | Gereksinim | Kontrol komutu | Yoksa |
 |-----------|----------------|-------|
-| Node.js 20+ | `node -v` | `brew install node` |
+| Node.js 22.13+ | `node -v` | `brew install node` |
 | npm 10+ | `npm -v` | (Node ile gelir) |
 | Git | `git --version` | `xcode-select --install` |
 | Postgres CLI | `psql --version` | `brew install postgresql@16` |

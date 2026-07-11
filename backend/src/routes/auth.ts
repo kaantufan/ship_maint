@@ -11,14 +11,15 @@ import { trackError } from '../middleware/errorTracker';
 import { MaintenanceStatus, UserRole, UserStatus } from '@prisma/client';
 import { authService } from '../services/authService';
 import { parseUserAgent, isSameDevice } from '../utils/deviceParser';
-import { sendNewDeviceAlert, sendVerificationEmail, sendPasswordEmail, sendPasswordResetEmail, sendWelcomeEmailWithDetails } from '../services/emailService';
-import { generateSecurePassword } from '../utils/password';
+import { sendNewDeviceAlert, sendPasswordResetEmail } from '../services/emailService';
 import { generateSecret, generateURI, verifySync } from 'otplib';
 import QRCode from 'qrcode';
 import { verifyTurnstile } from '../services/turnstileService';
 import logger from '../config/logger';
 
 const router = Router();
+const REFRESH_COOKIE_PATH = '/api';
+const LEGACY_REFRESH_COOKIE_PATH = '/api/auth';
 
 /**
  * SECURITY: constant-time login.
@@ -38,23 +39,29 @@ const DUMMY_BCRYPT_HASH =
  * Helper: set auth cookies on response.
  */
 function setAuthCookies(res: Response, accessToken: string, refreshToken: string) {
-    // Access token cookie — short-lived, sent on all /api requests
-    res.cookie('access_token', accessToken, {
+    const baseOpts = {
         httpOnly: true,
         secure: config.cookieSecure,
-        sameSite: 'strict',
+        sameSite: 'strict' as const,
         domain: config.cookieDomain || undefined,
+    };
+
+    // Migrate browsers that still hold the pre-v1 cookie. Leaving both path
+    // variants behind makes cookie selection ambiguous on /api/auth/*.
+    res.clearCookie('refresh_token', { ...baseOpts, path: LEGACY_REFRESH_COOKIE_PATH });
+
+    // Access token cookie — short-lived, sent on all /api requests
+    res.cookie('access_token', accessToken, {
+        ...baseOpts,
         maxAge: 15 * 60 * 1000, // 15 minutes
         path: '/'});
 
-    // Refresh token cookie — long-lived, only sent to /api/auth endpoints
+    // Refresh token cookie — long-lived and shared by legacy /api/auth and
+    // canonical /api/v1/auth routes.
     res.cookie('refresh_token', refreshToken, {
-        httpOnly: true,
-        secure: config.cookieSecure,
-        sameSite: 'strict',
-        domain: config.cookieDomain || undefined,
+        ...baseOpts,
         maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-        path: '/api/auth'});
+        path: REFRESH_COOKIE_PATH});
 }
 
 /**
@@ -72,7 +79,8 @@ function clearAuthCookies(res: Response) {
         sameSite: 'strict' as const,
         domain: config.cookieDomain || undefined};
     res.clearCookie('access_token', { ...baseOpts, path: '/' });
-    res.clearCookie('refresh_token', { ...baseOpts, path: '/api/auth' });
+    res.clearCookie('refresh_token', { ...baseOpts, path: REFRESH_COOKIE_PATH });
+    res.clearCookie('refresh_token', { ...baseOpts, path: LEGACY_REFRESH_COOKIE_PATH });
 }
 
 // ============================================
@@ -442,7 +450,7 @@ router.post('/logout', async (req: Request, res: Response) => {
 
         clearAuthCookies(res);
         res.json({ success: true, message: 'Logged out successfully' });
-    } catch (error) {
+    } catch {
         clearAuthCookies(res);
         res.json({ success: true, message: 'Logged out' });
     }
@@ -459,7 +467,7 @@ router.post('/logout-all', authenticate, async (req: Request, res: Response) => 
         clearAuthCookies(res);
         logger.info('User logged out from all devices', { userId: req.user!.id });
         res.json({ success: true, message: 'Logged out from all devices' });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to logout from all devices' });
     }
 });
@@ -711,7 +719,7 @@ router.get('/branding', async (req: Request, res: Response) => {
         });
 
         res.json({ success: true, data: company });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to get branding' });
     }
 });
@@ -794,7 +802,7 @@ router.get('/me', authenticate, async (req: Request, res: Response) => {
         });
 
         res.json({ success: true, data: user });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to get user info' });
     }
 });
@@ -906,7 +914,7 @@ router.post('/change-password',
             await authService.revokeAllUserTokens(user.id);
 
             res.json({ success: true, message: 'Password changed successfully' });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to change password' });
         }
     }
@@ -1012,7 +1020,7 @@ router.post('/set-password',
             let payload: any;
             try {
                 payload = jwt.verify(setupToken, config.jwtSecret);
-            } catch (e) {
+            } catch {
                 res.status(401).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Setup token is invalid or expired' } });
                 return;
             }

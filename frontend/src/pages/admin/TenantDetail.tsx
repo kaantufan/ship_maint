@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { tenantsAPI } from '../../services/adminApi';
 import { useAdminStore } from '../../store/adminStore';
@@ -42,11 +42,7 @@ export default function TenantDetailPage() {
     const [editForm, setEditForm] = useState<Record<string, any>>({});
     const [newDomain, setNewDomain] = useState('');
 
-    useEffect(() => {
-        loadTenant();
-    }, [id]);
-
-    const loadTenant = async () => {
+    const loadTenant = useCallback(async () => {
         if (!id) return;
         try {
             const result = await tenantsAPI.getById(id);
@@ -65,7 +61,11 @@ export default function TenantDetailPage() {
         } finally {
             setLoading(false);
         }
-    };
+    }, [id]);
+
+    useEffect(() => {
+        loadTenant();
+    }, [loadTenant]);
 
     const handleSave = async () => {
         if (!id) return;

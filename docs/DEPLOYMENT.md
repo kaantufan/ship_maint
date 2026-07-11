@@ -36,7 +36,7 @@ npm run dev
 
 ---
 
-## Production Deployment (Hetzner CPX32)
+## Production Deployment (DataHost)
 
 ### 1. Server Setup
 
@@ -82,9 +82,11 @@ A    *.yourdomain.com    → SERVER_IP
 
 ```bash
 chmod +x scripts/*.sh
-./scripts/deploy.sh --fresh   # First time (includes seed)
-./scripts/deploy.sh           # Subsequent updates
+./scripts/deploy.sh --branch v7.6-cleanup --expected-sha <full-commit-sha>
 ```
+
+The production deploy applies migrations but intentionally never runs the
+development/demo seed. Provision administrators through the platform workflow.
 
 ### 5. Verify
 
@@ -153,8 +155,8 @@ Custom domains are also supported — set `customDomain` in the company record.
 | Layer | Technology |
 |---|---|
 | Frontend | React 18, TypeScript, Vite, TailwindCSS, TanStack Query, Zustand |
-| Backend | Express.js, TypeScript, Prisma ORM, node-cron |
+| Backend | Node 22.13+, Express.js, TypeScript, Prisma ORM, pg-boss + BullMQ |
 | Database | PostgreSQL 16 |
 | Reverse Proxy | Caddy 2 (auto HTTPS, wildcard subdomain) |
 | Container | Docker, Docker Compose |
-| Server | Hetzner CPX32 (4 vCPU, 8GB RAM, Ubuntu) |
+| Server | DataHost VPS (`86.105.4.3`, Ubuntu) |

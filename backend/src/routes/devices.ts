@@ -29,7 +29,6 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         });
 
         // Mark current device
-        const currentUA = req.headers['user-agent'] || '';
         const enriched = sessions.map(s => ({
             ...s,
             isCurrent: false // Will be determined by matching refresh token

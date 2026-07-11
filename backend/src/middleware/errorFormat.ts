@@ -2,9 +2,10 @@ import { Request, Response, NextFunction } from 'express';
 import { ErrorCode } from '../utils/errors';
 
 /**
- * Middleware that intercepts res.json() and transforms legacy error responses
- * from  { success: false, error: "string" }
- * to    { success: false, error: { code: "CODE", message: "string" } }
+ * Middleware that intercepts res.json() and transforms legacy string error
+ * responses (with or without a `success: false` field) into the canonical
+ * `{ error: { code, message } }` contract. A string `error` field in a 2xx
+ * response is left untouched because it is not an HTTP error response.
  *
  * This avoids touching 400+ individual error sites across routes/middleware.
  * New code should use buildErrorResponse() directly.
@@ -13,7 +14,7 @@ export function normalizeErrorResponse(req: Request, res: Response, next: NextFu
     const originalJson = res.json.bind(res);
 
     res.json = function (body: any) {
-        if (body && body.success === false && typeof body.error === 'string') {
+        if (body && typeof body.error === 'string' && (body.success === false || res.statusCode >= 400)) {
             const statusCode = res.statusCode;
             body.error = {
                 code: inferErrorCode(statusCode, body.error, body.code),

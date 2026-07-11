@@ -10,7 +10,7 @@ import { generateSecurePassword } from '../utils/password';
 import { generateUsername } from '../utils/usernameGenerator';
 import { validateEmailComplete } from '../utils/emailValidation';
 import { sendVerificationEmail, sendPasswordEmail } from '../services/emailService';
-import { canManageTargetUser, validatePermissionCascade } from '../utils/permissionCascade';
+import { canManageTargetUser } from '../utils/permissionCascade';
 import { invalidateUserCache } from '../middleware/auth';
 import logger from '../config/logger';
 
@@ -146,7 +146,7 @@ router.get('/:id', authenticate, canManagePersonnelMiddleware, async (req: Reque
         }
 
         res.json({ success: true, data: user });
-    } catch (error) {
+    } catch {
         res.status(500).json({ error: { code: 'PERSONNEL_FETCH_FAILED', message: 'Failed to fetch personnel' } });
     }
 });
@@ -658,7 +658,7 @@ router.delete('/:id', authenticate, canManagePersonnelMiddleware, async (req: Re
         invalidateUserCache(req.params.id);
 
         res.json({ success: true, message: 'Personnel deactivated' });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to deactivate personnel' });
     }
 });
@@ -712,7 +712,7 @@ router.post('/:id/reset-password', authenticate, canManagePersonnelMiddleware, a
             },
             message: 'Password has been reset and sent to the user\'s email.'
         });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to reset password' });
     }
 });

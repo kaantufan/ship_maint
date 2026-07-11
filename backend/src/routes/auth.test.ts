@@ -531,6 +531,15 @@ describe('Auth Routes', () => {
             expect(res.body.data.user.companyName).toBe('Test Corp');
             // Cookies should be set
             expect((res as any).cookie).toHaveBeenCalledTimes(2);
+            expect((res as any).cookie).toHaveBeenCalledWith(
+                'refresh_token',
+                'mock-refresh-token',
+                expect.objectContaining({ path: '/api' })
+            );
+            expect((res as any).clearCookie).toHaveBeenCalledWith(
+                'refresh_token',
+                expect.objectContaining({ path: '/api/auth' })
+            );
             // Successful login recorded
             expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
                 'test@example.com', '127.0.0.1', true, 'company-1', expect.any(String)
@@ -740,6 +749,15 @@ describe('Auth Routes', () => {
             expect(res.body.data.accessToken).toBe('new-access-token');
             expect(res.body.data.refreshToken).toBe('new-refresh-token');
             expect((res as any).cookie).toHaveBeenCalledTimes(2);
+            expect((res as any).cookie).toHaveBeenCalledWith(
+                'refresh_token',
+                'new-refresh-token',
+                expect.objectContaining({ path: '/api' })
+            );
+            expect((res as any).clearCookie).toHaveBeenCalledWith(
+                'refresh_token',
+                expect.objectContaining({ path: '/api/auth' })
+            );
             expect(mockAuthService.refreshTokens).toHaveBeenCalledWith('valid-refresh-token', expect.anything());
         });
 
@@ -774,7 +792,14 @@ describe('Auth Routes', () => {
             expect(res.statusCode).toBe(401);
             expect(res.body.error).toContain('Invalid or expired');
             expect((res as any).clearCookie).toHaveBeenCalledWith('access_token', expect.anything());
-            expect((res as any).clearCookie).toHaveBeenCalledWith('refresh_token', expect.anything());
+            expect((res as any).clearCookie).toHaveBeenCalledWith(
+                'refresh_token',
+                expect.objectContaining({ path: '/api' })
+            );
+            expect((res as any).clearCookie).toHaveBeenCalledWith(
+                'refresh_token',
+                expect.objectContaining({ path: '/api/auth' })
+            );
         });
 
         it('should handle internal error in refresh', async () => {

@@ -11,6 +11,7 @@ export default defineConfig(({ mode }) => ({
     plugins: [
         react(),
         VitePWA({
+            filename: 'sw-network-only-v1.js',
             registerType: 'autoUpdate', // Auto silent update on new deploy (no user prompt)
             includeAssets: ['favicon.svg', 'icons/icon.svg'],
             workbox: {
@@ -19,20 +20,11 @@ export default defineConfig(({ mode }) => ({
                 // Runtime caching strategies
                 runtimeCaching: [
                     {
-                        // API calls: Network-First → stale data offline
+                        // Authenticated API responses must never enter a shared
+                        // URL-only service-worker cache. Tenant, user, and
+                        // facility scope live in cookies/headers, not the URL.
                         urlPattern: /\/api\/.*/i,
-                        handler: 'NetworkFirst',
-                        options: {
-                            cacheName: 'api-cache',
-                            expiration: {
-                                maxEntries: 200,
-                                maxAgeSeconds: 60 * 60 * 24, // 24 hours
-                            },
-                            cacheableResponse: {
-                                statuses: [0, 200],
-                            },
-                            networkTimeoutSeconds: 10,
-                        },
+                        handler: 'NetworkOnly',
                     },
                     {
                         // Google Fonts stylesheets: Stale-While-Revalidate

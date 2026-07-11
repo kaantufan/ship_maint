@@ -74,7 +74,7 @@ export const verifySocketToken = async (token: string): Promise<SocketAuthData |
 };
 
 // Check if user has permission to view work order comments
-export const canViewComments = (user: SocketAuthData): boolean => {
+export const canViewComments = (_user: SocketAuthData): boolean => {
     // All authenticated users can view comments except REQUESTER (who can also view)
     return true;
 };

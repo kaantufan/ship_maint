@@ -184,7 +184,7 @@ function TenantRoutes() {
                 <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
                 <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
                 <Route path="scan/:entityType/:entityId" element={<AnimatedPage><ScanRedirect /></AnimatedPage>} />
-                <Route path="reports" element={<AnimatedPage><Reports /></AnimatedPage>} />
+                <Route path="reports" element={<ViewerRoute><AnimatedPage><Reports /></AnimatedPage></ViewerRoute>} />
                 <Route path="surveys" element={<RequireFeature feature="SURVEYS"><AnimatedPage><Surveys /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/new" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/:id" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyDetail /></AnimatedPage></RequireFeature>} />
@@ -275,7 +275,7 @@ function FullRoutes() {
                 <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
                 <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
                 <Route path="scan/:entityType/:entityId" element={<AnimatedPage><ScanRedirect /></AnimatedPage>} />
-                <Route path="reports" element={<AnimatedPage><Reports /></AnimatedPage>} />
+                <Route path="reports" element={<ViewerRoute><AnimatedPage><Reports /></AnimatedPage></ViewerRoute>} />
                 <Route path="surveys" element={<RequireFeature feature="SURVEYS"><AnimatedPage><Surveys /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/new" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="surveys/:id" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyDetail /></AnimatedPage></RequireFeature>} />

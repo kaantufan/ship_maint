@@ -23,7 +23,7 @@ import { getStorageService, LocalStorageService } from './services/storageServic
 import { initSocketServer } from './socket/socketServer';
 import { initializeWorkers, gracefulShutdown as shutdownWorkers } from './workers';
 import { mountBullBoardRoutes } from './utils/bullboard';
-import { checkRedisAvailability, initializeRedisConnection, initializeQueues } from './queues';
+import { checkRedisAvailability, closeQueues, initializeRedisConnection, initializeQueues } from './queues';
 import { initCacheInvalidator, closeCacheInvalidator } from './services/cacheInvalidator';
 
 // Validate configuration
@@ -507,12 +507,16 @@ const startServer = async () => {
         if (redisOk) {
             initializeRedisConnection();
             initializeQueues();
-            await initializeWorkers();
+            if (process.env.RUN_BULLMQ_WORKERS !== 'false') {
+                await initializeWorkers();
+            } else {
+                logger.info('BullMQ job consumers delegated to the dedicated worker service');
+            }
             // R3 hardening (V7.2): initialize Redis pub/sub for cross-instance
             // user-cache invalidation. Failure is non-fatal — falls back to local
             // invalidation with 10-second TTL.
             await initCacheInvalidator();
-            logger.info('Redis + BullMQ workers + cache invalidator initialized');
+            logger.info('Redis + BullMQ queues + cache invalidator initialized');
         } else {
             logger.warn('Redis is not running — async job processing (email, PDF, predictions, documents) is disabled. Core API will still function normally.');
         }
@@ -560,25 +564,31 @@ const startServer = async () => {
 startServer();
 
 // Graceful shutdown
-process.on('SIGTERM', async () => {
-    logger.info('SIGTERM received, shutting down...');
-    await shutdownWorkers();
-    await stopJobQueue();
-    await closeCacheInvalidator();
-    await flushSentry();
-    await prisma.$disconnect();
-    process.exit(0);
-});
+let shutdownStarted = false;
+const shutdownServer = async (signal: 'SIGTERM' | 'SIGINT'): Promise<void> => {
+    if (shutdownStarted) {
+        logger.warn('Server shutdown already in progress', { signal });
+        return;
+    }
+    shutdownStarted = true;
+    logger.info(`${signal} received, shutting down...`);
 
-process.on('SIGINT', async () => {
-    logger.info('SIGINT received, shutting down...');
-    await shutdownWorkers();
-    await stopJobQueue();
-    await closeCacheInvalidator();
-    await flushSentry();
-    await prisma.$disconnect();
-    process.exit(0);
-});
+    try {
+        await shutdownWorkers();
+        await closeQueues();
+        await stopJobQueue();
+        await closeCacheInvalidator();
+        await flushSentry();
+        await prisma.$disconnect();
+        process.exit(0);
+    } catch (error) {
+        logger.error('Server shutdown failed', { error, signal });
+        process.exit(1);
+    }
+};
+
+process.on('SIGTERM', () => { void shutdownServer('SIGTERM'); });
+process.on('SIGINT', () => { void shutdownServer('SIGINT'); });
 
 
 export default app;

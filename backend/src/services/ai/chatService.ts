@@ -14,15 +14,14 @@
  */
 
 import { HumanMessage, SystemMessage, AIMessage, BaseMessage } from '@langchain/core/messages';
-import { getTenantPrisma, TenantPrismaClient } from '../../config/tenantPrisma';
+import { getTenantPrisma } from '../../config/tenantPrisma';
 import { createChatModel, getSystemPrompt, withRateLimit, AIProviderError, checkProviderHealth } from './aiProviderService';
 import { retrieveContext, RAGContext } from './ragPipeline';
-import { ChatbotType, getAIConfig, getModelInfo, CHATBOT_SYSTEM_PROMPTS } from '../../config/aiConfig';
+import { ChatbotType, getModelInfo } from '../../config/aiConfig';
 import { logAiCost } from './costTracker';
 import { sanitizeUserInput, sanitizeContext } from './ragService';
 import { ErrorCode } from '../../utils/errors';
 import logger from '../../config/logger';
-import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 
 /** Chat message format for storage */
 export interface ChatMessage {
@@ -794,7 +793,6 @@ export async function checkChatHealth(): Promise<{
     chatModel: string;
     error?: string;
 }> {
-    const config = getAIConfig();
     const providerHealth = await checkProviderHealth();
 
     return {

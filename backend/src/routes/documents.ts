@@ -1,15 +1,12 @@
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
-import path from 'path';
-import fs from 'fs';
-import { v4 as uuidv4 } from 'uuid';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware/auth';
 import { assertFacilityAccess } from '../middleware/facilityAccess';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
-import { getStorageService, LocalStorageService } from '../services/storageService';
+import { getStorageService } from '../services/storageService';
 
 const router = Router();
 const storageService = getStorageService();

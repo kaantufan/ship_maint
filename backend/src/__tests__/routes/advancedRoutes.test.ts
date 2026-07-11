@@ -279,6 +279,7 @@ beforeEach(() => {
     if (globalPrisma.company) {
         globalPrisma.company.findUnique = vi.fn().mockResolvedValue(null);
         globalPrisma.company.update = vi.fn().mockResolvedValue({});
+        mockPrisma.company = globalPrisma.company;
     }
 });
 
@@ -750,6 +751,86 @@ describe('Branding Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Could not update branding');
+        });
+    });
+
+    describe('POST /logo', () => {
+        const handler = getRouteHandler(brandingRouter, 'post', '/logo');
+
+        it('reads and updates logo state through the authenticated tenant company delegate', async () => {
+            const tenantCompany = {
+                findUnique: vi.fn().mockResolvedValue({ logoUrl: null }),
+                update: vi.fn().mockResolvedValue({}),
+            };
+            mockPrisma.company = tenantCompany;
+            const globalCompany = (prisma as any).company;
+            const req = createMockReq({
+                user: createMockUser({ companyId: 'company-1' }),
+                file: {
+                    fieldname: 'file',
+                    originalname: 'logo.png',
+                    encoding: '7bit',
+                    mimetype: 'image/png',
+                    size: 3,
+                    buffer: Buffer.from('png'),
+                },
+            } as any);
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(getTenantPrisma).toHaveBeenCalledWith('company-1');
+            expect(tenantCompany.findUnique).toHaveBeenCalledWith({
+                where: { id: 'company-1' },
+                select: { logoUrl: true },
+            });
+            expect(tenantCompany.update).toHaveBeenCalledWith({
+                where: { id: 'company-1' },
+                data: { logoUrl: 'branding/logo.png' },
+            });
+            expect(globalCompany.findUnique).not.toHaveBeenCalled();
+            expect(globalCompany.update).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('POST /favicon', () => {
+        const handler = getRouteHandler(brandingRouter, 'post', '/favicon');
+
+        it('reads and updates favicon state through the authenticated tenant company delegate', async () => {
+            const tenantCompany = {
+                findUnique: vi.fn().mockResolvedValue({ faviconUrl: null }),
+                update: vi.fn().mockResolvedValue({}),
+            };
+            mockPrisma.company = tenantCompany;
+            const globalCompany = (prisma as any).company;
+            const req = createMockReq({
+                user: createMockUser({ companyId: 'company-1' }),
+                file: {
+                    fieldname: 'file',
+                    originalname: 'favicon.ico',
+                    encoding: '7bit',
+                    mimetype: 'image/x-icon',
+                    size: 3,
+                    buffer: Buffer.from('ico'),
+                },
+            } as any);
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(getTenantPrisma).toHaveBeenCalledWith('company-1');
+            expect(tenantCompany.findUnique).toHaveBeenCalledWith({
+                where: { id: 'company-1' },
+                select: { faviconUrl: true },
+            });
+            expect(tenantCompany.update).toHaveBeenCalledWith({
+                where: { id: 'company-1' },
+                data: { faviconUrl: 'branding/logo.png' },
+            });
+            expect(globalCompany.findUnique).not.toHaveBeenCalled();
+            expect(globalCompany.update).not.toHaveBeenCalled();
         });
     });
 

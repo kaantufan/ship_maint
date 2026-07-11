@@ -1,16 +1,16 @@
 import { Worker, Job } from 'bullmq';
 import fs from 'fs';
-import path from 'path';
 import { queueConnection, DocumentJobData, QUEUE_NAMES } from '../queues';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { extractText, chunkText } from '../services/ai/documentProcessor';
 import { generateEmbedding } from '../services/ai/embeddingService';
 import { getStorageService } from '../services/storageService';
 import logger from '../config/logger';
+import { getWorkerConcurrency } from './workerConfig';
 
 // Worker configuration
 const WORKER_CONFIG = {
-    concurrency: parseInt(process.env.DOCUMENT_WORKER_CONCURRENCY || '3', 10),
+    concurrency: getWorkerConcurrency('document'),
     limiter: {
         max: parseInt(process.env.DOCUMENT_WORKER_RATE_MAX || '10', 10),
         duration: parseInt(process.env.DOCUMENT_WORKER_RATE_DURATION || '60000', 10), // per minute

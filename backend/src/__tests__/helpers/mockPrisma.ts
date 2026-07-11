@@ -4,21 +4,6 @@
  */
 import { vi } from 'vitest';
 
-// Create a chainable mock that returns itself for any property access
-function createChainableMock(): any {
-    const mock: any = vi.fn().mockResolvedValue(null);
-    return new Proxy(mock, {
-        get(target, prop) {
-            if (prop in target) return target[prop];
-            if (typeof prop === 'string' || typeof prop === 'symbol') {
-                target[prop] = createChainableMock();
-                return target[prop];
-            }
-            return undefined;
-        },
-    });
-}
-
 // Models used in the application
 const MODELS = [
     'user', 'company', 'facility', 'system', 'part',

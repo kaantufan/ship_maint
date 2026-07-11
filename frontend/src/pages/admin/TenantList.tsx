@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { tenantsAPI } from '../../services/adminApi';
 
@@ -23,11 +23,7 @@ export default function TenantList() {
     const [page, setPage] = useState(1);
     const [total, setTotal] = useState(0);
 
-    useEffect(() => {
-        loadTenants();
-    }, [page, search, planFilter]);
-
-    const loadTenants = async () => {
+    const loadTenants = useCallback(async () => {
         setLoading(true);
         try {
             const params: any = { page };
@@ -44,7 +40,11 @@ export default function TenantList() {
         } finally {
             setLoading(false);
         }
-    };
+    }, [page, search, planFilter]);
+
+    useEffect(() => {
+        loadTenants();
+    }, [loadTenants]);
 
     const handleSuspend = async (id: string, name: string) => {
         const reason = prompt(`Reason for suspending "${name}":`);

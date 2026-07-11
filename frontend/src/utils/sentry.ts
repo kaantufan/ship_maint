@@ -1,11 +1,22 @@
 // B-16: Frontend Sentry bootstrap (activated when VITE_SENTRY_DSN set).
 // Requires: npm install @sentry/react @sentry/browser
-import * as Sentry from '@sentry/react';
 
-export function initSentry(): void {
-    const dsn = (import.meta as any).env?.VITE_SENTRY_DSN;
+export interface FrontendTelemetryEnvironment {
+    VITE_SENTRY_DSN?: string;
+    PROD?: boolean;
+    MODE?: string;
+}
+
+function runtimeEnvironment(): FrontendTelemetryEnvironment {
+    return (import.meta as any).env || {};
+}
+
+export async function initSentry(
+    runtime: FrontendTelemetryEnvironment = runtimeEnvironment()
+): Promise<void> {
+    const dsn = runtime.VITE_SENTRY_DSN;
     if (!dsn) {
-        if ((import.meta as any).env?.PROD) {
+        if (runtime.PROD) {
             console.warn(
                 '[PROD WARNING] VITE_SENTRY_DSN not set — frontend errors not reported to Sentry.'
             );
@@ -13,9 +24,13 @@ export function initSentry(): void {
         return;
     }
 
+    // Keep monitoring out of the application shell. main.tsx intentionally starts this
+    // import after scheduling React's first render so telemetry can never block the UI.
+    const Sentry = await import('@sentry/react');
+
     Sentry.init({
         dsn,
-        environment: (import.meta as any).env?.MODE || 'production',
+        environment: runtime.MODE || 'production',
         integrations: [
             Sentry.browserTracingIntegration(),
             Sentry.replayIntegration({ maskAllText: true, blockAllMedia: true }),
@@ -45,8 +60,13 @@ export function initSentry(): void {
     });
 }
 
-export function captureFrontendError(error: Error, context?: Record<string, any>): void {
-    if ((import.meta as any).env?.VITE_SENTRY_DSN) {
+export async function captureFrontendError(
+    error: Error,
+    context?: Record<string, any>,
+    runtime: FrontendTelemetryEnvironment = runtimeEnvironment()
+): Promise<void> {
+    if (runtime.VITE_SENTRY_DSN) {
+        const Sentry = await import('@sentry/react');
         Sentry.captureException(error, { extra: context });
     } else {
         console.error('[ErrorTracking]', error.message, context);

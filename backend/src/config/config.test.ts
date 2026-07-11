@@ -158,11 +158,52 @@ describe('validateConfig', () => {
 
     it('defaults MAX_FILE_SIZE to 10MB', async () => {
         delete process.env.MAX_FILE_SIZE;
+        delete process.env.MAX_FILE_SIZE_MB;
         process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
         process.env.JWT_SECRET = 'a-valid-secret-key-1234';
 
         const { config } = await import('./index');
         expect(config.maxFileSize).toBe(10485760);
+    });
+
+    it('reads MAX_FILE_SIZE_MB and converts it to bytes', async () => {
+        process.env.MAX_FILE_SIZE = '';
+        process.env.MAX_FILE_SIZE_MB = '52';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-valid-secret-key-1234';
+
+        const { config } = await import('./index');
+        expect(config.maxFileSize).toBe(52 * 1024 * 1024);
+    });
+
+    it('prefers byte-based MAX_FILE_SIZE over MAX_FILE_SIZE_MB', async () => {
+        process.env.MAX_FILE_SIZE = '5242880';
+        process.env.MAX_FILE_SIZE_MB = '52';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-valid-secret-key-1234';
+
+        const { config } = await import('./index');
+        expect(config.maxFileSize).toBe(5242880);
+    });
+
+    it('rejects invalid or non-positive file-size values safely', async () => {
+        process.env.MAX_FILE_SIZE = '-1';
+        process.env.MAX_FILE_SIZE_MB = 'not-a-number';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-valid-secret-key-1234';
+
+        const { config } = await import('./index');
+        expect(config.maxFileSize).toBe(10485760);
+    });
+
+    it('falls back to MAX_FILE_SIZE_MB when MAX_FILE_SIZE is invalid', async () => {
+        process.env.MAX_FILE_SIZE = 'invalid';
+        process.env.MAX_FILE_SIZE_MB = '1.5';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-valid-secret-key-1234';
+
+        const { config } = await import('./index');
+        expect(config.maxFileSize).toBe(1.5 * 1024 * 1024);
     });
 
     it('reads S3 config from env', async () => {
@@ -180,6 +221,32 @@ describe('validateConfig', () => {
         expect(config.s3.endpoint).toBe('https://s3.example.com');
         expect(config.s3.accessKeyId).toBe('AKID');
         expect(config.s3.secretAccessKey).toBe('SECRET');
+    });
+
+    it('supports production S3 credential aliases', async () => {
+        delete process.env.S3_ACCESS_KEY_ID;
+        delete process.env.S3_SECRET_ACCESS_KEY;
+        process.env.S3_ACCESS_KEY = 'LEGACY_AKID';
+        process.env.S3_SECRET_KEY = 'LEGACY_SECRET';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-valid-secret-key-1234';
+
+        const { config } = await import('./index');
+        expect(config.s3.accessKeyId).toBe('LEGACY_AKID');
+        expect(config.s3.secretAccessKey).toBe('LEGACY_SECRET');
+    });
+
+    it('prefers standard S3 credential names over aliases', async () => {
+        process.env.S3_ACCESS_KEY_ID = 'STANDARD_AKID';
+        process.env.S3_SECRET_ACCESS_KEY = 'STANDARD_SECRET';
+        process.env.S3_ACCESS_KEY = 'LEGACY_AKID';
+        process.env.S3_SECRET_KEY = 'LEGACY_SECRET';
+        process.env.DATABASE_URL = 'postgresql://localhost:5432/test';
+        process.env.JWT_SECRET = 'a-valid-secret-key-1234';
+
+        const { config } = await import('./index');
+        expect(config.s3.accessKeyId).toBe('STANDARD_AKID');
+        expect(config.s3.secretAccessKey).toBe('STANDARD_SECRET');
     });
 
     it('sets cookieSecure true in production', async () => {

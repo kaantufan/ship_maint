@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -46,7 +46,10 @@ export default function PhotoUploader({
     const fileInputRef = useRef<HTMLInputElement>(null);
     const cameraInputRef = useRef<HTMLInputElement>(null);
 
-    const queryKey = ['maintenance', recordId, 'photos'];
+    const queryKey = useMemo(
+        () => ['maintenance', recordId, 'photos'] as const,
+        [recordId]
+    );
 
     const { data: photosData, isLoading } = useQuery({
         queryKey,
@@ -102,7 +105,7 @@ export default function PhotoUploader({
         } finally {
             setUploading(false);
         }
-    }, [recordId, photos.length, maxPhotos, queryClient, queryKey]);
+    }, [recordId, photos.length, maxPhotos, queryClient, queryKey, t]);
 
     const handleCameraCapture = useCallback(async (file: File) => {
         setIsCameraOpen(false);

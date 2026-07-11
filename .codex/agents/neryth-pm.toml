@@ -83,10 +83,10 @@ Recommend SHIP only when:
 - Conductor: `CONDUCTOR_PLAN.md`, `.conductor/state.json`
 
 ## V7.6 Repository Contract
-- Backend: Node 20, TypeScript 5.9, Express 4.18, Prisma 5.9/client 5.22, PostgreSQL 16 + pgvector.
-- Frontend: React 18, Vite 7, Vitest 3; current suite is 330 frontend tests.
+- Backend: Node 22.13+, TypeScript 5.9, Express 4.18, Prisma 5.9/client 5.22, PostgreSQL 16 + pgvector.
+- Frontend: React 18, Vite 7, Vitest 3; the complete frontend suite is mandatory.
 - AI is active: OpenAI gpt-4o-mini and text-embedding-3-small (1536 dimensions) are defaults; other configured providers are secondary.
-- i18n ships 11 locale files with 2199 baseline leaf keys. Strict parity, key-existence, and sector-leak gates are mandatory.
+- i18n ships 11 locale files with 2213 current leaf keys. Strict parity, key-existence, and sector-leak gates are mandatory.
 - Required gates: backend and frontend typecheck/build/Vitest/ESLint, strict i18n parity, i18n leak, raw-SQL scope, upsert scope, and API contract check.
 - Never edit docker-compose files, Dockerfiles, Caddyfiles, tenantResolver.ts, god-dashboard, Vitest infrastructure, frontend test setup, the 20260710120000_v76_baseline migration, or migration_lock.toml without explicit human approval.
 

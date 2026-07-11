@@ -8,25 +8,31 @@ import { verifyTurnstile } from '../services/turnstileService';
 import logger from '../config/logger';
 
 const router = Router();
+const REFRESH_COOKIE_PATH = '/api';
+const LEGACY_REFRESH_COOKIE_PATH = '/api/auth';
 
 /**
  * Helper: set auth cookies on response (same as auth.ts).
  */
-function setAuthCookies(res: Response, accessToken: string, refreshToken: string) {
-    res.cookie('access_token', accessToken, {
+export function setRegistrationAuthCookies(res: Response, accessToken: string, refreshToken: string) {
+    const baseOpts = {
         httpOnly: true,
         secure: config.cookieSecure,
-        sameSite: 'strict',
+        sameSite: 'strict' as const,
         domain: config.cookieDomain || undefined,
+    };
+
+    // Remove the legacy narrow cookie before issuing the v1-compatible one.
+    res.clearCookie('refresh_token', { ...baseOpts, path: LEGACY_REFRESH_COOKIE_PATH });
+
+    res.cookie('access_token', accessToken, {
+        ...baseOpts,
         maxAge: 15 * 60 * 1000,
         path: '/'});
     res.cookie('refresh_token', refreshToken, {
-        httpOnly: true,
-        secure: config.cookieSecure,
-        sameSite: 'strict',
-        domain: config.cookieDomain || undefined,
+        ...baseOpts,
         maxAge: 7 * 24 * 60 * 60 * 1000,
-        path: '/api/auth'});
+        path: REFRESH_COOKIE_PATH});
 }
 
 /**
@@ -45,7 +51,7 @@ async function seedCompanyDefaults(companyId: string) {
         try {
             await prisma.facilityType.create({
                 data: { ...ft, companyId }});
-        } catch (e) {
+        } catch {
             // Skip if already exists
         }
     }
@@ -91,7 +97,7 @@ async function seedCompanyDefaults(companyId: string) {
         try {
             await prisma.rank.create({
                 data: { ...rank, companyId }});
-        } catch (e) {
+        } catch {
             // Skip if already exists
         }
     }
@@ -106,7 +112,7 @@ async function seedCompanyDefaults(companyId: string) {
         try {
             await prisma.maintenanceType.create({
                 data: { ...mt, companyId }});
-        } catch (e) {
+        } catch {
             // Skip if already exists
         }
     }
@@ -284,7 +290,7 @@ router.post('/', async (req: Request, res: Response) => {
         );
 
         // Set cookies
-        setAuthCookies(res, accessToken, refreshToken);
+        setRegistrationAuthCookies(res, accessToken, refreshToken);
 
         logger.info('New company registered', {
             companyId: result.company.id,

@@ -3,12 +3,11 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
-import { body, param, query, validationResult } from 'express-validator';
+import { body, param, validationResult } from 'express-validator';
 import dns from 'dns';
 import { promisify } from 'util';
 import { prisma } from '../config/database';
 import { config } from '../config';
-import { authenticateAdmin } from '../middleware/auth';
 import logger from '../config/logger';
 
 const resolveCname = promisify(dns.resolveCname);
@@ -405,7 +404,7 @@ router.post('/tenants/:id/suspend',
             });
 
             res.json({ success: true, data: tenant });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to suspend tenant' });
         }
     }
@@ -435,7 +434,7 @@ router.post('/tenants/:id/activate', async (req: Request, res: Response) => {
         });
 
         res.json({ success: true, data: tenant });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to activate tenant' });
     }
 });
@@ -714,7 +713,7 @@ router.post('/tenants/:id/domains/:domainId/verify', async (req: Request, res: R
                 });
                 return;
             }
-        } catch (dnsError) {
+        } catch {
             res.status(400).json({
                 success: false,
                 error: 'DNS lookup failed. Make sure the CNAME record is properly configured.',
@@ -778,7 +777,7 @@ router.delete('/tenants/:id/domains/:domainId', async (req: Request, res: Respon
         });
 
         res.json({ success: true, message: 'Domain deleted' });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to delete domain' });
     }
 });
@@ -819,7 +818,7 @@ router.get('/audit-logs', async (req: Request, res: Response) => {
             pageSize,
             totalPages: Math.ceil(total / pageSize)
         });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to get audit logs' });
     }
 });
@@ -861,7 +860,7 @@ export const checkDomainHandler = async (req: Request, res: Response) => {
         }
 
         res.status(404).send('Domain not found');
-    } catch (error) {
+    } catch {
         res.status(500).send('Error');
     }
 };

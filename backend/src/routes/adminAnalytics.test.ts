@@ -58,7 +58,6 @@ const {
 
     return { mockPrisma, mockLogger, mockAuthMiddleware };
 });
-
 // ============================================
 // Module mocks
 // ============================================

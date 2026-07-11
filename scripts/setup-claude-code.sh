@@ -53,14 +53,15 @@ check_cmd() {
 
 # Node — assume present (project requirement)
 if command -v node >/dev/null 2>&1; then
-  NODE_VER=$(node -v | sed 's/v//' | cut -d. -f1)
-  if [ "$NODE_VER" -ge 20 ]; then
-    ok "node: v$(node -v | sed 's/v//')"
+  NODE_VER=$(node -v | sed 's/v//')
+  if node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 13) ? 0 : 1)'; then
+    ok "node: v$NODE_VER"
   else
-    warn "node v$NODE_VER — recommend v20+. Continuing..."
+    err "node v$NODE_VER is unsupported. Install Node 22.13 or newer."
+    exit 1
   fi
 else
-  err "Node.js not found. Install Node 20+: brew install node"
+  err "Node.js not found. Install Node 22.13+: brew install node"
   exit 1
 fi
 

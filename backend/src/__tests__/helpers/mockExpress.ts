@@ -1,7 +1,7 @@
 /**
  * Mock Express req/res/next helpers for unit testing middleware and routes.
  */
-import { Request, Response, NextFunction } from 'express';
+import { Request, NextFunction } from 'express';
 import { vi } from 'vitest';
 
 export interface MockRequest extends Partial<Request> {

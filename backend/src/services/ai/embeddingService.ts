@@ -435,9 +435,6 @@ export async function getChunkingStats(
     avgChunkSize: number;
     totalLength: number;
 }> {
-    const chunks = await chunkDocument('preview', undefined, options);
-    // We don't actually need to chunk, just estimate
-
     const config = getAIConfig();
     const chunkSize = options.chunkSize || config.embeddings.chunkSize;
     const chunkOverlap = options.chunkOverlap || config.embeddings.chunkOverlap;

@@ -81,10 +81,6 @@ function handleValidationErrors(req: Request, res: Response): boolean {
     return false;
 }
 
-function isValidPeriod(period: string): period is PeriodType {
-    return ['7d', '30d', '90d'].includes(period);
-}
-
 // ============================================
 // 1. GET /api/admin/analytics/overview
 // ============================================
@@ -533,7 +529,15 @@ router.get('/system-health',
         const [security] = await prisma.$queryRawUnsafe<Array<{ failed_24h: number; locked_now: number }>>(`
             SELECT
                 (SELECT COUNT(*)::int FROM login_attempts WHERE success = false AND "createdAt" >= NOW() - INTERVAL '24 hours') AS failed_24h,
-                (SELECT COUNT(DISTINCT email)::int FROM login_attempts WHERE success = false AND "createdAt" >= NOW() - INTERVAL '15 minutes' GROUP BY email HAVING COUNT(*) >= 5) AS locked_now
+                (SELECT COUNT(*)::int
+                   FROM (
+                       SELECT email
+                       FROM login_attempts
+                       WHERE success = false
+                         AND "createdAt" >= NOW() - INTERVAL '15 minutes'
+                       GROUP BY email
+                       HAVING COUNT(*) >= 5
+                   ) AS locked_accounts) AS locked_now
         `).catch(() => [{ failed_24h: 0, locked_now: 0 }] as any);
 
         const status = dbLatencyMs < 100 ? 'healthy' : dbLatencyMs < 500 ? 'degraded' : 'unhealthy';

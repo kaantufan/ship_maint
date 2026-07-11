@@ -10,11 +10,6 @@ export interface PDFOptions {
   footerText?: string;
 }
 
-const FORMAT_SIZES: Record<string, { width: string; height: string }> = {
-  A4: { width: '210mm', height: '297mm' },
-  Letter: { width: '215.9mm', height: '279.4mm' },
-};
-
 /**
  * Generate a PDF from HTML content using Puppeteer with @sparticuz/chromium.
  * Supports Turkish characters (UTF-8) and includes header/footer with page numbers.

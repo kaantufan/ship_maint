@@ -33,7 +33,7 @@ export const checkUserLimit = async (
         }
 
         next();
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Plan check failed' });
     }
 };
@@ -65,7 +65,7 @@ export const checkFacilityLimit = async (
         }
 
         next();
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Plan check failed' });
     }
 };
@@ -94,7 +94,7 @@ export const checkFeature = (feature: string) => {
             }
 
             next();
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Feature check failed' });
         }
     };

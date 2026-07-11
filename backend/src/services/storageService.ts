@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, ListObjectsV2Command, HeadObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { config } from '../config';
 import path from 'path';
@@ -103,7 +103,7 @@ export class LocalStorageService implements IStorageService {
         }
     }
 
-    async upload(tenantId: string, category: string, filename: string, buffer: Buffer, contentType: string): Promise<string> {
+    async upload(tenantId: string, category: string, filename: string, buffer: Buffer, _contentType: string): Promise<string> {
         const ext = path.extname(filename);
         const uniqueName = `${crypto.randomUUID()}${ext}`;
         const key = `${tenantId}/${category}/${uniqueName}`;

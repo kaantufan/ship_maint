@@ -1,6 +1,10 @@
-import { Router, Request, Response } from 'express';
-import { authenticate } from '../middleware';
+import { Router, Request, Response, NextFunction } from 'express';
+import { authenticate, facilityResolver } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
+import {
+  assertWorkOrderAccess,
+  getAccessiblePartFacilityId,
+} from '../middleware/facilityAccess';
 import { predictFailure } from '../services/ai/failurePrediction';
 import { forecastCosts } from '../services/ai/costForecast';
 import { predictPartsDemand } from '../services/ai/partsDemand';
@@ -15,19 +19,55 @@ const router = Router();
 const TTL_24H = 86400;
 const TTL_1H = 3600;
 
+export function requirePredictionFacility(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void {
+  if (!req.facility) {
+    res.status(400).json({
+      error: {
+        code: 'NO_FACILITY_CONTEXT',
+        message: 'Facility context is required for prediction endpoints. Provide facilityId query param or X-Facility-ID header.',
+      },
+    });
+    return;
+  }
+
+  next();
+}
+
+router.use(authenticate, facilityResolver, requirePredictionFacility);
+
+function sendScopedNotFound(res: Response, resource: 'part' | 'work order') {
+  const label = resource === 'part' ? 'Part' : 'Work order';
+  return res.status(404).json({
+    error: {
+      code: resource === 'part' ? 'PART_NOT_FOUND' : 'WORK_ORDER_NOT_FOUND',
+      message: `${label} not found in the selected facility`,
+    },
+  });
+}
+
 // GET /failure/:partId — Predict failure probability for a part
-router.get('/failure/:partId', authenticate, requireRole('VIEWER'), async (req: Request, res: Response) => {
+router.get('/failure/:partId', requireRole('VIEWER'), async (req: Request, res: Response) => {
   try {
     const { partId } = req.params;
     const companyId = req.user!.companyId;
-    const cacheKey = `prediction:failure:${companyId}:${partId}`;
+    const facilityId = req.facility!.id;
+    const partFacilityId = await getAccessiblePartFacilityId(req.user!, partId);
+    if (partFacilityId !== facilityId) {
+      return sendScopedNotFound(res, 'part');
+    }
+
+    const cacheKey = `prediction:failure:${companyId}:${facilityId}:${partId}`;
 
     const cached = cache.get<any>(cacheKey);
     if (cached) {
       return res.json({ success: true, data: cached });
     }
 
-    const result = await predictFailure(companyId, partId);
+    const result = await predictFailure(companyId, facilityId, partId);
     cache.set(cacheKey, result, TTL_24H);
 
     res.json({ success: true, data: result });
@@ -39,18 +79,29 @@ router.get('/failure/:partId', authenticate, requireRole('VIEWER'), async (req: 
 });
 
 // GET /cost-forecast?horizonMonths=3 — Forecast maintenance costs
-router.get('/cost-forecast', authenticate, requireRole('MANAGER'), async (req: Request, res: Response) => {
+router.get('/cost-forecast', requireRole('MANAGER'), async (req: Request, res: Response) => {
   try {
     const companyId = req.user!.companyId;
-    const horizonMonths = parseInt(req.query.horizonMonths as string) || 3;
-    const cacheKey = `prediction:cost:${companyId}:${horizonMonths}`;
+    const facilityId = req.facility!.id;
+    const rawHorizon = req.query.horizonMonths;
+    const horizonMonths = rawHorizon === undefined ? 3 : Number(rawHorizon);
+    if (!Number.isInteger(horizonMonths) || horizonMonths < 1 || horizonMonths > 12) {
+      return res.status(400).json({
+        error: {
+          code: 'INVALID_HORIZON',
+          message: 'horizonMonths must be an integer between 1 and 12',
+        },
+      });
+    }
+
+    const cacheKey = `prediction:cost:${companyId}:${facilityId}:${horizonMonths}`;
 
     const cached = cache.get<any>(cacheKey);
     if (cached) {
       return res.json({ success: true, data: cached });
     }
 
-    const result = await forecastCosts(companyId, horizonMonths);
+    const result = await forecastCosts(companyId, facilityId, horizonMonths);
     cache.set(cacheKey, result, TTL_24H);
 
     res.json({ success: true, data: result });
@@ -62,18 +113,19 @@ router.get('/cost-forecast', authenticate, requireRole('MANAGER'), async (req: R
 });
 
 // GET /parts-demand/:inventoryItemId — Predict parts demand
-router.get('/parts-demand/:inventoryItemId', authenticate, requireRole('VIEWER'), async (req: Request, res: Response) => {
+router.get('/parts-demand/:inventoryItemId', requireRole('VIEWER'), async (req: Request, res: Response) => {
   try {
     const { inventoryItemId } = req.params;
     const companyId = req.user!.companyId;
-    const cacheKey = `prediction:parts:${companyId}:${inventoryItemId}`;
+    const facilityId = req.facility!.id;
+    const cacheKey = `prediction:parts:${companyId}:${facilityId}:${inventoryItemId}`;
 
     const cached = cache.get<any>(cacheKey);
     if (cached) {
       return res.json({ success: true, data: cached });
     }
 
-    const result = await predictPartsDemand(companyId, inventoryItemId);
+    const result = await predictPartsDemand(companyId, facilityId, inventoryItemId);
     cache.set(cacheKey, result, TTL_24H);
 
     res.json({ success: true, data: result });
@@ -85,18 +137,24 @@ router.get('/parts-demand/:inventoryItemId', authenticate, requireRole('VIEWER')
 });
 
 // GET /optimal-pm/:partId — Optimize PM interval for a part
-router.get('/optimal-pm/:partId', authenticate, requireRole('MANAGER'), async (req: Request, res: Response) => {
+router.get('/optimal-pm/:partId', requireRole('MANAGER'), async (req: Request, res: Response) => {
   try {
     const { partId } = req.params;
     const companyId = req.user!.companyId;
-    const cacheKey = `prediction:pm:${companyId}:${partId}`;
+    const facilityId = req.facility!.id;
+    const partFacilityId = await getAccessiblePartFacilityId(req.user!, partId);
+    if (partFacilityId !== facilityId) {
+      return sendScopedNotFound(res, 'part');
+    }
+
+    const cacheKey = `prediction:pm:${companyId}:${facilityId}:${partId}`;
 
     const cached = cache.get<any>(cacheKey);
     if (cached) {
       return res.json({ success: true, data: cached });
     }
 
-    const result = await optimizePMInterval(companyId, partId);
+    const result = await optimizePMInterval(companyId, facilityId, partId);
     cache.set(cacheKey, result, TTL_24H);
 
     res.json({ success: true, data: result });
@@ -108,12 +166,17 @@ router.get('/optimal-pm/:partId', authenticate, requireRole('MANAGER'), async (r
 });
 
 // GET /technician-match/:workOrderId — Match technicians to work order (no cache — real-time)
-router.get('/technician-match/:workOrderId', authenticate, requireRole('MANAGER'), async (req: Request, res: Response) => {
+router.get('/technician-match/:workOrderId', requireRole('MANAGER'), async (req: Request, res: Response) => {
   try {
     const { workOrderId } = req.params;
     const companyId = req.user!.companyId;
+    const facilityId = req.facility!.id;
 
-    const result = await matchTechnicians(companyId, workOrderId);
+    if (!(await assertWorkOrderAccess(req.user!, workOrderId, facilityId))) {
+      return sendScopedNotFound(res, 'work order');
+    }
+
+    const result = await matchTechnicians(companyId, facilityId, workOrderId);
 
     res.json({ success: true, data: result });
   } catch (error) {
@@ -124,10 +187,11 @@ router.get('/technician-match/:workOrderId', authenticate, requireRole('MANAGER'
 });
 
 // GET /dashboard-summary — Aggregated predictions for the dashboard
-router.get('/dashboard-summary', authenticate, requireRole('VIEWER'), async (req: Request, res: Response) => {
+router.get('/dashboard-summary', requireRole('VIEWER'), async (req: Request, res: Response) => {
   try {
     const companyId = req.user!.companyId;
-    const cacheKey = `prediction:dashboard:v2:${companyId}`;
+    const facilityId = req.facility!.id;
+    const cacheKey = `prediction:dashboard:v3:${companyId}:${facilityId}`;
 
     const cached = cache.get<any>(cacheKey);
     if (cached) {
@@ -139,7 +203,7 @@ router.get('/dashboard-summary', authenticate, requireRole('VIEWER'), async (req
     // Candidate parts: top-10 parts by completed work order volume
     const candidateGroups = await db.workOrder.groupBy({
       by: ['partId'],
-      where: { status: 'COMPLETED', partId: { not: null } },
+      where: { facilityId, status: 'COMPLETED', partId: { not: null } },
       _count: { partId: true },
       orderBy: { _count: { partId: 'desc' } },
       take: 10,
@@ -152,7 +216,7 @@ router.get('/dashboard-summary', authenticate, requireRole('VIEWER'), async (req
     // Fetch part names once for all candidates
     const parts = candidatePartIds.length > 0
       ? await db.part.findMany({
-          where: { id: { in: candidatePartIds } },
+          where: { id: { in: candidatePartIds }, system: { facilityId } },
           select: { id: true, name: true },
         })
       : [];
@@ -161,14 +225,18 @@ router.get('/dashboard-summary', authenticate, requireRole('VIEWER'), async (req
     // Fetch technician workload assignees' names
     const workloadGroupsPromise = db.workOrder.groupBy({
       by: ['assignedToId'],
-      where: { status: { in: ['OPEN', 'IN_PROGRESS'] }, assignedToId: { not: null } },
+      where: {
+        facilityId,
+        status: { in: ['OPEN', 'IN_PROGRESS'] },
+        assignedToId: { not: null },
+      },
       _count: true,
     }) as Promise<Array<{ assignedToId: string | null; _count: number }>>;
 
     const [failureSettled, costSettled, pmSettled, workloadGroups] = await Promise.all([
-      Promise.allSettled(candidatePartIds.map((partId) => predictFailure(companyId, partId))),
-      Promise.allSettled([forecastCosts(companyId, 3)]),
-      Promise.allSettled(candidatePartIds.map((partId) => optimizePMInterval(companyId, partId))),
+      Promise.allSettled(candidatePartIds.map((partId) => predictFailure(companyId, facilityId, partId))),
+      Promise.allSettled([forecastCosts(companyId, facilityId, 3)]),
+      Promise.allSettled(candidatePartIds.map((partId) => optimizePMInterval(companyId, facilityId, partId))),
       workloadGroupsPromise,
     ]);
 

@@ -27,7 +27,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             orderBy: { level: 'asc' }
         });
         res.json({ success: true, data: ranks });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch ranks' });
     }
 });
@@ -176,7 +176,7 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
             }
             await db.rank.delete({ where: { id: req.params.id } });
             res.json({ success: true, message: 'Rank deleted' });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to delete rank' });
         }
     }

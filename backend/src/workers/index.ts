@@ -1,5 +1,13 @@
 import { Worker } from 'bullmq';
-import { queueConnection, closeQueues, QUEUE_NAMES, isRedisAvailable } from '../queues';
+import fs from 'fs';
+import {
+    checkRedisAvailability,
+    closeQueues,
+    initializeQueues,
+    initializeRedisConnection,
+    QUEUE_NAMES,
+    isRedisAvailable,
+} from '../queues';
 import { createDocumentWorker } from './documentWorker';
 import { createPredictionWorker } from './predictionWorker';
 import { createEmailWorker } from './emailWorker';
@@ -8,6 +16,13 @@ import logger from '../config/logger';
 
 // Worker registry
 const workers: Map<string, Worker<any>> = new Map();
+export const WORKER_READY_FILE = '/tmp/neryth-worker-ready';
+
+export function clearWorkerReadiness(
+    unlinkFile: (path: string) => void = (path) => fs.unlinkSync(path)
+): void {
+    try { unlinkFile(WORKER_READY_FILE); } catch { /* already absent */ }
+}
 
 // Graceful shutdown state
 let isShuttingDown = false;
@@ -43,9 +58,6 @@ export async function initializeWorkers(): Promise<void> {
             worker.run();
             logger.info(`Worker started: ${name}`);
         }
-
-        // Setup graceful shutdown handlers
-        setupGracefulShutdown();
 
         logger.info('All BullMQ workers initialized successfully', {
             workerCount: workers.size,
@@ -103,7 +115,11 @@ function setupGracefulShutdown(): void {
 /**
  * Gracefully shutdown all workers
  */
-export async function gracefulShutdown(timeoutMs: number = 30000): Promise<void> {
+export async function gracefulShutdown(
+    timeoutMs: number = 30000,
+    clearReadiness: () => void = clearWorkerReadiness
+): Promise<void> {
+    clearReadiness();
     logger.info('Shutting down BullMQ workers...');
 
     const shutdownPromises: Promise<void>[] = [];
@@ -225,6 +241,143 @@ export function areWorkersInitialized(): boolean {
     return workers.size > 0;
 }
 
+export interface WorkerBootstrapDependencies {
+    checkRedisAvailability: () => Promise<boolean>;
+    initializeRedisConnection: () => void;
+    initializeQueues: () => void;
+    initializeWorkers: () => Promise<void>;
+    areWorkersInitialized: () => boolean;
+    getWorkersHealth: () => Promise<WorkerHealth[]>;
+}
+
+const defaultBootstrapDependencies: WorkerBootstrapDependencies = {
+    checkRedisAvailability,
+    initializeRedisConnection,
+    initializeQueues,
+    initializeWorkers,
+    areWorkersInitialized,
+    getWorkersHealth,
+};
+
+/**
+ * Start the dedicated worker process only after Redis is reachable, and fail
+ * closed unless every declared BullMQ worker is actually running.
+ */
+export async function bootstrapWorkerContainer(
+    dependencies: WorkerBootstrapDependencies = defaultBootstrapDependencies
+): Promise<void> {
+    if (!(await dependencies.checkRedisAvailability())) {
+        throw new Error('Redis is unavailable; refusing to start an idle worker container');
+    }
+
+    dependencies.initializeRedisConnection();
+    dependencies.initializeQueues();
+    await dependencies.initializeWorkers();
+
+    const health = await dependencies.getWorkersHealth();
+    const expectedWorkerCount = Object.keys(QUEUE_NAMES).length;
+    if (
+        !dependencies.areWorkersInitialized() ||
+        health.length !== expectedWorkerCount ||
+        health.some((worker) => !worker.isRunning)
+    ) {
+        throw new Error(
+            `Worker readiness failed: ${health.filter((worker) => worker.isRunning).length}/${expectedWorkerCount} running`
+        );
+    }
+}
+
+export interface WorkerReadinessDependencies {
+    getWorkersHealth: () => Promise<WorkerHealth[]>;
+    areWorkersInitialized: () => boolean;
+    clearReadiness: () => void;
+    writeReadyFile: (path: string, value: string, options: { mode: number }) => void;
+    now: () => number;
+}
+
+const defaultReadinessDependencies: WorkerReadinessDependencies = {
+    getWorkersHealth,
+    areWorkersInitialized,
+    clearReadiness: clearWorkerReadiness,
+    writeReadyFile: (path, value, options) => fs.writeFileSync(path, value, options),
+    now: Date.now,
+};
+
+export async function refreshWorkerReadiness(
+    dependencies: WorkerReadinessDependencies = defaultReadinessDependencies
+): Promise<void> {
+    const health = await dependencies.getWorkersHealth();
+    const expectedWorkerCount = Object.keys(QUEUE_NAMES).length;
+    if (
+        !dependencies.areWorkersInitialized() ||
+        health.length !== expectedWorkerCount ||
+        health.some((worker) => !worker.isRunning)
+    ) {
+        dependencies.clearReadiness();
+        throw new Error(
+            `Worker heartbeat failed: ${health.filter((worker) => worker.isRunning).length}/${expectedWorkerCount} running`
+        );
+    }
+    dependencies.writeReadyFile(WORKER_READY_FILE, String(dependencies.now()), { mode: 0o600 });
+}
+
+export interface WorkerProcessDependencies {
+    bootstrap: () => Promise<void>;
+    refreshReadiness: () => Promise<void>;
+    clearReadiness: () => void;
+    registerShutdownHandlers: () => void;
+    scheduleHeartbeat: (callback: () => Promise<void>, intervalMs: number) => unknown;
+    logInfo: (message: string) => void;
+    logDebug: (message: string, metadata: Record<string, unknown>) => void;
+    logError: (message: string, metadata: Record<string, unknown>) => void;
+    exit: (code: number) => never;
+}
+
+const defaultProcessDependencies: WorkerProcessDependencies = {
+    bootstrap: bootstrapWorkerContainer,
+    refreshReadiness: refreshWorkerReadiness,
+    clearReadiness: clearWorkerReadiness,
+    registerShutdownHandlers: setupGracefulShutdown,
+    scheduleHeartbeat: (callback, intervalMs) => setInterval(() => { void callback(); }, intervalMs),
+    logInfo: (message) => logger.info(message),
+    logDebug: (message, metadata) => logger.debug(message, metadata),
+    logError: (message, metadata) => logger.error(message, metadata),
+    exit: (code) => process.exit(code),
+};
+
+export async function runWorkerHeartbeat(dependencies: WorkerProcessDependencies): Promise<void> {
+    try {
+        await dependencies.refreshReadiness();
+        dependencies.logDebug('Worker heartbeat', { initialized: true });
+    } catch (error) {
+        dependencies.clearReadiness();
+        dependencies.logError('Worker heartbeat failed', { error });
+        dependencies.exit(1);
+    }
+}
+
+export async function startWorkerContainerProcess(
+    dependencies: WorkerProcessDependencies = defaultProcessDependencies
+): Promise<void> {
+    // Docker can restart a process inside the same writable container layer.
+    // Remove any heartbeat left by the previous process before probing Redis.
+    dependencies.clearReadiness();
+    // Process-level signal ownership belongs only to the dedicated worker entry
+    // point. The API process has its own coordinated shutdown sequence.
+    dependencies.registerShutdownHandlers();
+
+    try {
+        await dependencies.bootstrap();
+        await dependencies.refreshReadiness();
+        dependencies.logInfo('🔧 Worker container bootstrapped — listening on BullMQ queues');
+        dependencies.scheduleHeartbeat(() => runWorkerHeartbeat(dependencies), 30 * 1000);
+    } catch (error) {
+        dependencies.clearReadiness();
+        dependencies.logError('💥 Worker bootstrap failed', { error });
+        dependencies.exit(1);
+    }
+}
+
 // Export all worker creators for individual use
 export {
     createDocumentWorker,
@@ -247,25 +400,6 @@ export { QUEUE_NAMES } from '../queues';
 // `initializeWorkers()` call from index.ts, so this block is dead code there.
 // ───────────────────────────────────────────────────────────────────────────
 if (require.main === module) {
-    (async () => {
-        try {
-            const queuesMod = await import('../queues');
-            queuesMod.initializeRedisConnection();
-            queuesMod.initializeQueues();
-
-            await initializeWorkers();
-            logger.info('🔧 Worker container bootstrapped — listening on BullMQ queues');
-
-            // Keep-alive heartbeat (every 5min) so even if BullMQ internals
-            // ever release the event-loop ref the process won't quietly exit.
-            setInterval(() => {
-                logger.debug('Worker heartbeat', { initialized: areWorkersInitialized() });
-            }, 5 * 60 * 1000);
-        } catch (err) {
-            logger.error('💥 Worker bootstrap failed', { error: err });
-            // Exit non-zero so Docker / orchestrator surfaces the failure
-            // (otherwise restart policy would silently mask it).
-            process.exit(1);
-        }
-    })();
+    // Failures exit non-zero so Docker surfaces and restarts an unhealthy worker.
+    void startWorkerContainerProcess();
 }

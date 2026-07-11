@@ -234,7 +234,7 @@ export class AuthService {
      * Check if an account is locked due to too many failed attempts.
      * Returns { locked: boolean, retryAfterMs?: number }
      */
-    async checkAccountLock(email: string, ipAddress: string): Promise<{ locked: boolean; retryAfterMs?: number }> {
+    async checkAccountLock(email: string, _ipAddress: string): Promise<{ locked: boolean; retryAfterMs?: number }> {
         const fifteenMinAgo = new Date(Date.now() - 15 * 60 * 1000);
         const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
 

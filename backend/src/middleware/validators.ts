@@ -1,4 +1,4 @@
-﻿import { body, param, query, ValidationChain } from 'express-validator';
+﻿import { body, param, query } from 'express-validator';
 
 // Common validation chains
 export const validateUUID = (field: string, location: 'param' | 'body' | 'query' = 'param') => {

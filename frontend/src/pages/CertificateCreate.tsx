@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -71,7 +71,10 @@ export default function CertificateCreate() {
     queryFn: () => facilitiesAPI.getAll(),
   });
 
-  const facilities = facilitiesData?.data || [];
+  const facilities = useMemo(
+    () => facilitiesData?.data || [],
+    [facilitiesData?.data]
+  );
 
   // Fetch certificate data for edit mode
   const { data: certificateData, isLoading: loadingCertificate } = useQuery({

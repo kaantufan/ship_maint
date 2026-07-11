@@ -2,6 +2,29 @@ import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 
+const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024;
+const BYTES_PER_MEBIBYTE = 1024 * 1024;
+
+function parsePositiveInteger(value: string | undefined): number | undefined {
+    if (!value || !/^\d+$/.test(value.trim())) return undefined;
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function parsePositiveMegabytes(value: string | undefined): number | undefined {
+    if (!value || !/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value.trim())) return undefined;
+    const bytes = Math.floor(Number(value) * BYTES_PER_MEBIBYTE);
+    return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined;
+}
+
+function resolveMaxFileSize(): number {
+    return (
+        parsePositiveInteger(process.env.MAX_FILE_SIZE) ??
+        parsePositiveMegabytes(process.env.MAX_FILE_SIZE_MB) ??
+        DEFAULT_MAX_FILE_SIZE
+    );
+}
+
 // Load .env file if exists (not required — Docker injects env vars directly)
 const envPath = path.resolve(process.cwd(), '.env');
 if (fs.existsSync(envPath)) {
@@ -27,15 +50,15 @@ export const config = {
 
     // File Upload
     uploadDir: process.env.UPLOAD_DIR || './uploads',
-    maxFileSize: parseInt(process.env.MAX_FILE_SIZE || '10485760', 10), // 10MB default
+    maxFileSize: resolveMaxFileSize(),
 
     // S3-compatible object storage (AWS S3, Hetzner Object Storage, MinIO, etc.)
     s3: {
         bucket: process.env.S3_BUCKET || '',
         region: process.env.S3_REGION || 'eu-central-1',
         endpoint: process.env.S3_ENDPOINT || '',         // e.g. https://fsn1.your-objectstorage.com for Hetzner
-        accessKeyId: process.env.S3_ACCESS_KEY_ID || '',
-        secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || '',
+        accessKeyId: process.env.S3_ACCESS_KEY_ID || process.env.S3_ACCESS_KEY || '',
+        secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || process.env.S3_SECRET_KEY || '',
     },
 
     // Sentry

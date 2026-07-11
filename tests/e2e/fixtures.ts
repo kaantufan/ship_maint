@@ -10,12 +10,12 @@ export type TestUser = {
 export const TEST_USERS: Record<string, TestUser> = {
     admin: {
         email: process.env.E2E_ADMIN_EMAIL || 'ops.admin@demo.com',
-        password: process.env.E2E_ADMIN_PASSWORD || 'Admin123!',
+        password: process.env.E2E_ADMIN_PASSWORD || 'DemoAdmin!2026',
         role: 'ADMIN',
     },
     technician: {
-        email: process.env.E2E_TECH_EMAIL || 'tech@demo.com',
-        password: process.env.E2E_TECH_PASSWORD || 'Tech123!',
+        email: process.env.E2E_TECH_EMAIL || 'second.eng@demo.com',
+        password: process.env.E2E_TECH_PASSWORD || 'SecondDemo!2026',
         role: 'TECHNICIAN',
     },
 };

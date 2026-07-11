@@ -436,7 +436,7 @@ export const checkFacilityAccess = async (
         }
 
         next();
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Access check failed' });
     }
 };
@@ -494,7 +494,7 @@ export const checkPartAccess = async (
         }
 
         next();
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Access check failed' });
     }
 };

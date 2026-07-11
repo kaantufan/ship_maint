@@ -65,6 +65,25 @@ describe('DropdownMenu — open/close', () => {
         fireEvent.click(trigger); // close
         expect(screen.queryByText('Item 1')).toBeNull();
     });
+
+    it('clicking outside closes an open menu', () => {
+        render(
+            <div>
+                <button>Outside</button>
+                <DropdownMenu>
+                    <DropdownMenuTrigger>Open</DropdownMenuTrigger>
+                    <DropdownMenuContent>
+                        <DropdownMenuItem>Item 1</DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            </div>
+        );
+
+        fireEvent.click(screen.getByText('Open'));
+        expect(screen.getByText('Item 1')).toBeVisible();
+        fireEvent.mouseDown(screen.getByText('Outside'));
+        expect(screen.queryByText('Item 1')).toBeNull();
+    });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -121,6 +140,32 @@ describe('DropdownMenu — keyboard', () => {
 
         fireEvent.keyDown(document, { key: 'Escape' });
         expect(screen.queryByText('Item')).toBeNull();
+    });
+
+    it('moves focus down and up through menu items without leaving the bounds', () => {
+        render(
+            <DropdownMenu>
+                <DropdownMenuTrigger>Open</DropdownMenuTrigger>
+                <DropdownMenuContent>
+                    <DropdownMenuItem>First</DropdownMenuItem>
+                    <DropdownMenuItem>Second</DropdownMenuItem>
+                </DropdownMenuContent>
+            </DropdownMenu>
+        );
+        fireEvent.click(screen.getByText('Open'));
+        const first = screen.getByRole('menuitem', { name: 'First' });
+        const second = screen.getByRole('menuitem', { name: 'Second' });
+
+        fireEvent.keyDown(document, { key: 'ArrowDown' });
+        expect(first).toHaveFocus();
+        fireEvent.keyDown(document, { key: 'ArrowDown' });
+        expect(second).toHaveFocus();
+        fireEvent.keyDown(document, { key: 'ArrowDown' });
+        expect(second).toHaveFocus();
+        fireEvent.keyDown(document, { key: 'ArrowUp' });
+        expect(first).toHaveFocus();
+        fireEvent.keyDown(document, { key: 'ArrowUp' });
+        expect(first).toHaveFocus();
     });
 });
 

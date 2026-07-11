@@ -1,5 +1,32 @@
-import api from '../client';
-import { API_BASE_URL } from '../client';
+import api, { API_BASE_URL } from '../client';
+
+export class DownloadWindowBlockedError extends Error {
+    constructor() {
+        super('Download window was blocked');
+        this.name = 'DownloadWindowBlockedError';
+    }
+}
+
+/**
+ * Open the popup while the click still has user activation, then preflight the
+ * session through the shared axios client. The final navigation remains a
+ * normal browser request so both signed storage redirects and local
+ * Content-Disposition downloads work without requiring storage CORS.
+ */
+export function openAuthenticatedDownload(downloadUrl: string): Promise<void> {
+    const popup = window.open('about:blank', '_blank');
+    if (!popup) return Promise.reject(new DownloadWindowBlockedError());
+
+    popup.opener = null;
+    return api.get('/auth/me', { headers: { 'Cache-Control': 'no-cache' } })
+        .then(() => {
+            popup.location.replace(downloadUrl);
+        })
+        .catch((error) => {
+            popup.close();
+            throw error;
+        });
+}
 
 export const documentsAPI = {
     upload: async (entityIdOrFormData: string | FormData, file?: File) => {
@@ -30,7 +57,8 @@ export const documentsAPI = {
         });
         return data;
     },
-    getDownloadUrl: (id: string) => `${API_BASE_URL}/documents/${id}/download`
+    getDownloadUrl: (id: string) => `${API_BASE_URL}/documents/${encodeURIComponent(id)}/download`,
+    openDownload: (id: string) => openAuthenticatedDownload(documentsAPI.getDownloadUrl(id))
 };
 
 export const manualsAPI = {
@@ -52,5 +80,6 @@ export const manualsAPI = {
         const { data } = await api.delete(`/manuals/${id}`);
         return data;
     },
-    getDownloadUrl: (id: string) => `${API_BASE_URL}/manuals/${id}/download`
+    getDownloadUrl: (id: string) => `${API_BASE_URL}/manuals/${encodeURIComponent(id)}/download`,
+    openDownload: (id: string) => openAuthenticatedDownload(manualsAPI.getDownloadUrl(id))
 };

@@ -216,7 +216,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         }
 
         res.json({ success: true, data: record });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch maintenance record' });
     }
 });

@@ -13,7 +13,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         const thresholds = await pmTriggerService.listPMThresholds(companyId, partId);
         res.json({ success: true, data: thresholds });
-    } catch (err) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch PM thresholds' });
     }
 });
@@ -29,7 +29,7 @@ router.post(
             const companyId = req.user!.companyId;
             const threshold = await pmTriggerService.createPMThreshold(companyId, req.body);
             res.status(201).json({ success: true, data: threshold });
-        } catch (err) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to create PM threshold' });
         }
     }
@@ -51,7 +51,7 @@ router.put(
             }
 
             res.json({ success: true, data: threshold });
-        } catch (err) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to update PM threshold' });
         }
     }
@@ -73,7 +73,7 @@ router.delete(
             }
 
             res.json({ success: true, data: result });
-        } catch (err) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to disable PM threshold' });
         }
     }
@@ -101,7 +101,7 @@ router.post('/check', authenticate, async (req: Request, res: Response) => {
         }
 
         res.json({ success: true, data: { breached: breached.length, triggered } });
-    } catch (err) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to check PM thresholds' });
     }
 });

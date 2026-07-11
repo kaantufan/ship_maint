@@ -137,8 +137,6 @@ router.get(
 
             const { id: workOrderId } = req.params;
             const companyId = req.user!.companyId;
-            const includeUser = req.query.includeUser !== 'false';
-
             const prisma = getTenantPrisma(companyId);
 
             const timeEntries = await timeEntryService.getTimeEntriesByWorkOrder(

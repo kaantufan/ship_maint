@@ -4,10 +4,11 @@ import { generatePDF, buildReportHtml, PDFOptions } from '../services/reporting/
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { getStorageService } from '../services/storageService';
 import logger from '../config/logger';
+import { getWorkerConcurrency } from './workerConfig';
 
 // Worker configuration
 const WORKER_CONFIG = {
-    concurrency: parseInt(process.env.PDF_WORKER_CONCURRENCY || '2', 10),
+    concurrency: getWorkerConcurrency('pdf'),
     limiter: {
         max: parseInt(process.env.PDF_WORKER_RATE_MAX || '5', 10),
         duration: parseInt(process.env.PDF_WORKER_RATE_DURATION || '60000', 10), // 5 PDFs per minute
@@ -35,7 +36,7 @@ async function generateReportContent(
     jobData: PDFJobData,
     db: ReturnType<typeof getTenantPrisma>
 ): Promise<string> {
-    const { reportType, filters, options } = jobData;
+    const { reportType } = jobData;
 
     switch (reportType) {
         case 'work-order': {
@@ -268,13 +269,27 @@ async function generateInventoryReport(
 ): Promise<string> {
     const { companyId, filters } = jobData;
 
-    const where: any = { companyId };
-    if (filters?.lowStock) {
-        where.currentStock = { lte: db.$queryRaw`minimum_stock` };
-    }
+    // Prisma cannot express a column-to-column comparison in a normal `where`
+    // clause. Resolve a bounded, tenant-scoped ID set in SQL first so healthy
+    // rows cannot consume the 1,000-row report limit before filtering.
+    const lowStockRows = filters?.lowStock
+        ? await db.$queryRaw<Array<{ id: string }>>`
+            SELECT id
+            FROM inventory_items
+            WHERE "companyId" = ${companyId}
+              AND "deletedAt" IS NULL
+              AND "currentStock" <= "minimumStock"
+            ORDER BY name ASC
+            LIMIT 1000
+        `
+        : null;
 
     const inventoryItems = await db.inventoryItem.findMany({
-        where,
+        where: {
+            companyId,
+            deletedAt: null,
+            ...(lowStockRows ? { id: { in: lowStockRows.map(row => row.id) } } : {}),
+        },
         include: {
             supplier: { select: { name: true } },
         },

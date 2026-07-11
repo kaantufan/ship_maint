@@ -128,7 +128,8 @@ export function getTenantPrisma(companyId: string) {
                         if (!(args.where as any)?._includeDeleted) {
                             args.where = { ...args.where, deletedAt: null } as any;
                         } else {
-                            const { _includeDeleted, ...rest } = args.where as any;
+                            const rest = { ...(args.where as any) };
+                            delete rest._includeDeleted;
                             args.where = rest;
                         }
                     }
@@ -143,7 +144,8 @@ export function getTenantPrisma(companyId: string) {
                         if (!(args.where as any)?._includeDeleted) {
                             args.where = { ...args.where, deletedAt: null } as any;
                         } else {
-                            const { _includeDeleted, ...rest } = args.where as any;
+                            const rest = { ...(args.where as any) };
+                            delete rest._includeDeleted;
                             args.where = rest;
                         }
                     }

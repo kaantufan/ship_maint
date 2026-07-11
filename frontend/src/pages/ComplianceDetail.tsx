@@ -108,7 +108,10 @@ export default function ComplianceDetail() {
     enabled: !!frameworkId && !!facilityId
   });
 
-  const sections: ComplianceNode[] = sectionsData?.data || [];
+  const sections = useMemo<ComplianceNode[]>(
+    () => sectionsData?.data || [],
+    [sectionsData?.data]
+  );
   const stats = statsData?.data;
 
   // Flatten and filter checks

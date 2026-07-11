@@ -68,7 +68,7 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
     // Memoized steps to prevent re-renders from t function reference changes
     const steps = useMemo<Step[]>(() => {
         if (!isReady) return [];
-        return tourSteps(t).map(({ id, ...step }) => step);
+        return tourSteps(t).map(({ id: _id, ...step }) => step);
     }, [isReady, t]);
 
     // Unified run control effect with priority: runProp > auto-run > false

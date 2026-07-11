@@ -46,6 +46,8 @@ async function sanitizeSvgBuffer(buf: Buffer): Promise<{ ok: true; buffer: Buffe
 const router = Router();
 const storageService = getStorageService();
 
+const getTenantCompany = (companyId: string) => getTenantPrisma(companyId).company;
+
 // Rate limiter for branding uploads (10 per 15 minutes)
 const brandingUploadLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -162,7 +164,7 @@ router.get('/public', async (req: Request, res: Response) => {
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-        const company = await prisma.company.findUnique({
+        const company = await getTenantCompany(user.companyId).findUnique({
             where: { id: user.companyId },
             select: {
                 name: true,
@@ -268,7 +270,7 @@ router.put('/', authenticate, requireRole('ADMIN'), async (req: Request, res: Re
             return res.status(400).json({ success: false, error: 'No fields to update' });
         }
 
-        const updated = await prisma.company.update({
+        const updated = await getTenantCompany(user.companyId).update({
             where: { id: user.companyId },
             data: updates,
             select: {
@@ -308,14 +310,14 @@ router.post('/logo', brandingUploadLimiter, authenticate, requireRole('ADMIN'), 
         }
 
         // Delete existing logo if any
-        const existing = await prisma.company.findUnique({ where: { id: user.companyId }, select: { logoUrl: true } });
+        const existing = await getTenantCompany(user.companyId).findUnique({ where: { id: user.companyId }, select: { logoUrl: true } });
         if (existing?.logoUrl) {
             try { await storageService.delete(existing.logoUrl); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
         }
 
         const key = await storageService.upload(user.companyId, 'branding', `logo${getExtension(file.originalname)}`, file.buffer, file.mimetype);
 
-        await prisma.company.update({
+        await getTenantCompany(user.companyId).update({
             where: { id: user.companyId },
             data: { logoUrl: key }});
 
@@ -349,14 +351,14 @@ router.post('/favicon', brandingUploadLimiter, authenticate, requireRole('ADMIN'
             file = { ...file, buffer: result.buffer, size: result.buffer.length } as typeof file;
         }
 
-        const existing = await prisma.company.findUnique({ where: { id: user.companyId }, select: { faviconUrl: true } });
+        const existing = await getTenantCompany(user.companyId).findUnique({ where: { id: user.companyId }, select: { faviconUrl: true } });
         if (existing?.faviconUrl) {
             try { await storageService.delete(existing.faviconUrl); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
         }
 
         const key = await storageService.upload(user.companyId, 'branding', `favicon${getExtension(file.originalname)}`, file.buffer, file.mimetype);
 
-        await prisma.company.update({
+        await getTenantCompany(user.companyId).update({
             where: { id: user.companyId },
             data: { faviconUrl: key }});
 
@@ -388,14 +390,14 @@ router.post('/login-bg', brandingUploadLimiter, authenticate, requireRole('ADMIN
             file = { ...file, buffer: result.buffer, size: result.buffer.length } as typeof file;
         }
 
-        const existing = await prisma.company.findUnique({ where: { id: user.companyId }, select: { loginBgImage: true } });
+        const existing = await getTenantCompany(user.companyId).findUnique({ where: { id: user.companyId }, select: { loginBgImage: true } });
         if (existing?.loginBgImage) {
             try { await storageService.delete(existing.loginBgImage); } catch (e) { logger.warn("Storage operation failed", { error: e }); }
         }
 
         const key = await storageService.upload(user.companyId, 'branding', `login-bg${getExtension(file.originalname)}`, file.buffer, file.mimetype);
 
-        await prisma.company.update({
+        await getTenantCompany(user.companyId).update({
             where: { id: user.companyId },
             data: { loginBgImage: key }});
 
@@ -414,11 +416,11 @@ router.post('/login-bg', brandingUploadLimiter, authenticate, requireRole('ADMIN
 router.delete('/logo', authenticate, requireRole('ADMIN'), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-        const existing = await prisma.company.findUnique({ where: { id: user.companyId }, select: { logoUrl: true } });
+        const existing = await getTenantCompany(user.companyId).findUnique({ where: { id: user.companyId }, select: { logoUrl: true } });
         if (existing?.logoUrl) {
             await storageService.delete(existing.logoUrl);
         }
-        await prisma.company.update({ where: { id: user.companyId }, data: { logoUrl: null } });
+        await getTenantCompany(user.companyId).update({ where: { id: user.companyId }, data: { logoUrl: null } });
         res.json({ success: true, message: 'Logo deleted' });
     } catch (error) {
         logger.error('Error deleting logo:', error);
@@ -435,7 +437,7 @@ router.put('/reset', authenticate, requireRole('ADMIN'), async (req: Request, re
         const user = req.user!;
 
         // Delete stored files
-        const existing = await prisma.company.findUnique({
+        const existing = await getTenantCompany(user.companyId).findUnique({
             where: { id: user.companyId },
             select: { logoUrl: true, faviconUrl: true, loginBgImage: true, emailLogoUrl: true }});
         if (existing) {
@@ -445,7 +447,7 @@ router.put('/reset', authenticate, requireRole('ADMIN'), async (req: Request, re
             }
         }
 
-        await prisma.company.update({
+        await getTenantCompany(user.companyId).update({
             where: { id: user.companyId },
             data: {
                 primaryColor: DEFAULT_BRANDING.primaryColor,

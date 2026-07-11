@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import api from '../services/client';
+import { isAdmin, useAuthStore } from '../store/authStore';
+import { useFacilityStore } from '../store/facilityStore';
 import {
     FileText,
     DownloadSimple as Download,
@@ -49,22 +51,175 @@ interface SavedReport {
     id: string;
     reportType: string;
     title: string;
-    createdAt: string;
-    format: string;
-    fileSize: number;
+    createdAt?: string | null;
+    generatedAt?: string | null;
+    format?: string | null;
+    fileSize?: number | null;
 }
 
-interface GeneratedResult {
+export interface GeneratedResult {
     title: string;
+    summary: Record<string, unknown>;
+    reportData: unknown;
     metrics: { label: string; value: string | number }[];
     rows: Record<string, unknown>[];
     columns: string[];
 }
 
-function formatFileSize(bytes: number): string {
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function sanitizeReportValue(value: unknown): unknown {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (typeof value === 'string') return value.trim() ? value : null;
+    if (typeof value === 'boolean' || value === null) return value;
+    if (Array.isArray(value)) return value.map(sanitizeReportValue);
+    if (isPlainRecord(value)) {
+        return Object.fromEntries(
+            Object.entries(value).map(([key, child]) => [key, sanitizeReportValue(child)])
+        );
+    }
+    return null;
+}
+
+function sanitizeReportRecord(value: Record<string, unknown>): Record<string, unknown> {
+    return sanitizeReportValue(value) as Record<string, unknown>;
+}
+
+function formatReportValue(value: unknown): string {
+    const sanitized = sanitizeReportValue(value);
+    if (sanitized === null) return '—';
+    if (typeof sanitized === 'string') return sanitized;
+    if (typeof sanitized === 'number' || typeof sanitized === 'boolean') return String(sanitized);
+    try {
+        return JSON.stringify(sanitized) || '—';
+    } catch {
+        return '—';
+    }
+}
+
+function deriveRows(reportData: unknown): Record<string, unknown>[] {
+    if (Array.isArray(reportData)) {
+        return reportData.filter(isPlainRecord).map(sanitizeReportRecord);
+    }
+    if (!isPlainRecord(reportData)) return [];
+
+    const arrayCandidates = Object.values(reportData).filter(Array.isArray);
+    const selectedArray = arrayCandidates.find((candidate) => candidate.length > 0)
+        ?? arrayCandidates[0];
+    if (selectedArray) {
+        const rows = selectedArray.filter(isPlainRecord).map(sanitizeReportRecord);
+        if (rows.length > 0) return rows;
+    }
+
+    const groupedData = Object.values(reportData).find((value) => (
+        isPlainRecord(value) && Object.keys(value).length > 0
+    ));
+    if (!isPlainRecord(groupedData)) return [];
+    return Object.entries(groupedData).map(([category, value]) => ({
+        category,
+        value: sanitizeReportValue(value),
+    }));
+}
+
+export function normalizeGeneratedReport(
+    rawValue: unknown,
+    fallbackTitle = 'Report'
+): GeneratedResult {
+    const raw = isPlainRecord(rawValue) ? rawValue : {};
+    const title = typeof raw.title === 'string' && raw.title.trim()
+        ? raw.title
+        : fallbackTitle;
+    const summary = isPlainRecord(raw.summary) ? sanitizeReportRecord(raw.summary) : {};
+    const canonicalData = raw.reportData ?? raw.data ?? {};
+    const reportData = sanitizeReportValue(canonicalData);
+
+    const compatibilityMetrics: GeneratedResult['metrics'] = Array.isArray(raw.metrics)
+        ? raw.metrics.reduce<GeneratedResult['metrics']>((result, metric) => {
+            if (!isPlainRecord(metric) || typeof metric.label !== 'string' || !metric.label.trim()) {
+                return result;
+            }
+            const value = typeof metric.value === 'number' && Number.isFinite(metric.value)
+                ? metric.value
+                : formatReportValue(metric.value);
+            result.push({ label: metric.label, value });
+            return result;
+        }, [])
+        : [];
+    const summaryMetrics = Object.entries(summary).reduce<GeneratedResult['metrics']>(
+        (result, [label, value]) => {
+            if (typeof value === 'number' && Number.isFinite(value)) {
+                result.push({ label, value });
+            } else if (typeof value === 'string' && value.trim()) {
+                result.push({ label, value });
+            } else if (typeof value === 'boolean') {
+                result.push({ label, value: String(value) });
+            }
+            return result;
+        },
+        []
+    );
+    const metrics = compatibilityMetrics.length > 0 ? compatibilityMetrics : summaryMetrics;
+
+    const compatibilityRows = Array.isArray(raw.rows)
+        ? raw.rows.filter(isPlainRecord).map(sanitizeReportRecord)
+        : [];
+    const rows = compatibilityRows.length > 0 ? compatibilityRows : deriveRows(reportData);
+    const derivedColumns = Array.from(new Set(rows.flatMap((row) => Object.keys(row))));
+    const compatibilityColumns = Array.isArray(raw.columns)
+        ? raw.columns.filter((column): column is string => (
+            typeof column === 'string' && column.trim().length > 0 && derivedColumns.includes(column)
+        ))
+        : [];
+    const columns = [
+        ...new Set([...compatibilityColumns, ...derivedColumns]),
+    ];
+
+    return { title, summary, reportData, metrics, rows, columns };
+}
+
+function escapeCSVCell(value: unknown): string {
+    return `"${formatReportValue(value).replace(/"/g, '""')}"`;
+}
+
+export function serializeGeneratedReport(
+    result: GeneratedResult,
+    format: 'csv' | 'json'
+): string {
+    if (format === 'json') {
+        return JSON.stringify(result, null, 2);
+    }
+
+    const columns = result.columns.length > 0
+        ? result.columns
+        : result.metrics.length > 0
+            ? ['label', 'value']
+            : ['title'];
+    const rows: Record<string, unknown>[] = result.rows.length > 0
+        ? result.rows
+        : result.metrics.length > 0
+            ? result.metrics
+            : [{ title: result.title }];
+
+    return [
+        columns.map(escapeCSVCell).join(','),
+        ...rows.map((row) => columns.map((column) => escapeCSVCell(row[column])).join(',')),
+    ].join('\n');
+}
+
+export function formatFileSize(bytes?: number | null): string {
+    if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '—';
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function formatSavedReportDate(report: Pick<SavedReport, 'generatedAt' | 'createdAt'>): string {
+    const rawDate = report.generatedAt ?? report.createdAt;
+    if (!rawDate) return '—';
+    const date = new Date(rawDate);
+    return Number.isFinite(date.getTime()) ? date.toLocaleDateString() : '—';
 }
 
 function getPresetRange(preset: 'last30d' | 'last90d' | 'ytd' | 'lastYear'): { from: string; to: string } {
@@ -95,7 +250,15 @@ function getPresetRange(preset: 'last30d' | 'last90d' | 'ytd' | 'lastYear'): { f
 export default function Reports() {
     const { t } = useTranslation();
     const queryClient = useQueryClient();
-    const [activeTab, setActiveTab] = useState<TabKey>('generate');
+    const user = useAuthStore((state) => state.user);
+    const currentFacilityId = useFacilityStore((state) => state.currentFacilityId);
+    const isAdminUser = isAdmin(user);
+    const canGenerateReports = user?.role === 'MANAGER'
+        || user?.role === 'ADMIN'
+        || user?.role === 'SUPER_ADMIN';
+    const [activeTab, setActiveTab] = useState<TabKey>(() => (
+        canGenerateReports ? 'generate' : 'saved'
+    ));
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [generatedResult, setGeneratedResult] = useState<GeneratedResult | null>(null);
 
@@ -103,8 +266,27 @@ export default function Reports() {
         reportType: 'woSummary',
         dateFrom: '',
         dateTo: '',
-        facilityId: '',
+        facilityId: currentFacilityId ?? '',
     });
+
+    useEffect(() => {
+        const nextFacilityId = currentFacilityId ?? '';
+        setForm((previous) => previous.facilityId === nextFacilityId
+            ? previous
+            : { ...previous, facilityId: nextFacilityId });
+    }, [currentFacilityId]);
+
+    useEffect(() => {
+        if (!canGenerateReports && activeTab === 'generate') {
+            setActiveTab('saved');
+        }
+    }, [activeTab, canGenerateReports]);
+
+    useEffect(() => {
+        if (!isAdminUser && form.reportType === 'inventoryStatus') {
+            setForm((previous) => ({ ...previous, reportType: 'woSummary' }));
+        }
+    }, [form.reportType, isAdminUser]);
 
     // Fetch facilities for filter
     const { data: facilitiesData } = useQuery({
@@ -119,7 +301,7 @@ export default function Reports() {
 
     // Fetch saved reports
     const { data: savedReportsData, isLoading: savedLoading } = useQuery({
-        queryKey: ['reports'],
+        queryKey: ['reports', currentFacilityId ?? 'all'],
         queryFn: async () => {
             const res = await api.get('/reports');
             return res.data;
@@ -136,7 +318,7 @@ export default function Reports() {
             return res.data;
         },
         onSuccess: (data) => {
-            setGeneratedResult(data.data || data);
+            setGeneratedResult(normalizeGeneratedReport(data.data || data, t('report.title')));
             toast.success(t('report.generateSuccess'));
         },
         onError: (error: any) => {
@@ -150,7 +332,9 @@ export default function Reports() {
             await api.delete(`/reports/${id}`);
         },
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['reports'] });
+            queryClient.invalidateQueries({
+                queryKey: ['reports', currentFacilityId ?? 'all'],
+            });
             toast.success(t('report.deleted'));
             setDeleteId(null);
         },
@@ -160,10 +344,21 @@ export default function Reports() {
     });
 
     const handleGenerate = () => {
+        if (!canGenerateReports) return;
+        if (!isAdminUser && !form.facilityId) {
+            toast.error(t('facilities.selectFacility'));
+            return;
+        }
+        if (!isAdminUser && form.reportType === 'inventoryStatus') return;
+
         const filters: Record<string, unknown> = {};
         if (form.dateFrom) filters.dateFrom = form.dateFrom;
         if (form.dateTo) filters.dateTo = form.dateTo;
-        if (form.facilityId) filters.facilityId = form.facilityId;
+        // Inventory is currently company-global and the backend deliberately
+        // rejects facilityId for that admin-only report type.
+        if (form.reportType !== 'inventoryStatus' && form.facilityId) {
+            filters.facilityId = form.facilityId;
+        }
 
         generateMutation.mutate({
             reportType: REPORT_TYPE_API_MAP[form.reportType],
@@ -178,14 +373,7 @@ export default function Reports() {
 
     const handleExport = (format: 'csv' | 'json') => {
         if (!generatedResult) return;
-        const dataStr = format === 'json'
-            ? JSON.stringify(generatedResult, null, 2)
-            : [
-                generatedResult.columns.join(','),
-                ...generatedResult.rows.map((row) =>
-                    generatedResult.columns.map((col) => `"${row[col] ?? ''}"`).join(',')
-                ),
-            ].join('\n');
+        const dataStr = serializeGeneratedReport(generatedResult, format);
 
         const blob = new Blob([dataStr], { type: format === 'json' ? 'application/json' : 'text/csv' });
         const url = URL.createObjectURL(blob);
@@ -211,10 +399,16 @@ export default function Reports() {
     };
 
     const tabs: { key: TabKey; label: string; icon: React.ReactNode }[] = [
-        { key: 'generate', label: t('report.generate'), icon: <BarChart3 size={16} /> },
+        ...(canGenerateReports
+            ? [{ key: 'generate' as const, label: t('report.generate'), icon: <BarChart3 size={16} /> }]
+            : []),
         { key: 'saved', label: t('report.saved'), icon: <FileText size={16} /> },
         { key: 'scheduled', label: t('report.scheduled'), icon: <Clock size={16} /> },
     ];
+
+    const availableReportTypes = isAdminUser
+        ? REPORT_TYPES
+        : REPORT_TYPES.filter((type) => type !== 'inventoryStatus');
 
     return (
         <div className="space-y-6">
@@ -258,10 +452,19 @@ export default function Reports() {
                             </label>
                             <select
                                 value={form.reportType}
-                                onChange={(e) => setForm((prev) => ({ ...prev, reportType: e.target.value as ReportType }))}
+                                onChange={(e) => {
+                                    const reportType = e.target.value as ReportType;
+                                    setForm((previous) => ({
+                                        ...previous,
+                                        reportType,
+                                        facilityId: reportType === 'inventoryStatus'
+                                            ? ''
+                                            : previous.facilityId || currentFacilityId || '',
+                                    }));
+                                }}
                                 className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-n-text text-sm focus:ring-2 focus:ring-n-accent/30 focus:border-n-accent outline-none"
                             >
-                                {REPORT_TYPES.map((type) => (
+                                {availableReportTypes.map((type) => (
                                     <option key={type} value={type}>
                                         {t(`report.${type}`)}
                                     </option>
@@ -310,9 +513,14 @@ export default function Reports() {
                             <select
                                 value={form.facilityId}
                                 onChange={(e) => setForm((prev) => ({ ...prev, facilityId: e.target.value }))}
+                                disabled={form.reportType === 'inventoryStatus'}
                                 className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-n-text text-sm focus:ring-2 focus:ring-n-accent/30 focus:border-n-accent outline-none"
                             >
-                                <option value="">{t('reports.allFacilities') || 'All Facilities'}</option>
+                                {isAdminUser ? (
+                                    <option value="">{t('reports.allFacilities')}</option>
+                                ) : !form.facilityId ? (
+                                    <option value="" disabled>{t('facilities.selectFacility')}</option>
+                                ) : null}
                                 {Array.isArray(facilities) && facilities.map((f: any) => (
                                     <option key={f.id} value={f.id}>
                                         {f.name}
@@ -324,7 +532,7 @@ export default function Reports() {
                         {/* Generate Button */}
                         <button
                             onClick={handleGenerate}
-                            disabled={generateMutation.isPending}
+                            disabled={generateMutation.isPending || (!isAdminUser && !form.facilityId)}
                             className="btn-accent flex items-center gap-2 px-6 py-2.5"
                         >
                             {generateMutation.isPending ? (
@@ -353,7 +561,7 @@ export default function Reports() {
                                             className="bg-n-panel rounded-card border border-n-border p-4"
                                         >
                                             <p className="text-xs text-n-muted mb-1">{metric.label}</p>
-                                            <p className="text-xl font-bold text-n-text">{metric.value}</p>
+                                            <p className="text-xl font-bold text-n-text">{formatReportValue(metric.value)}</p>
                                         </div>
                                     ))}
                                 </div>
@@ -381,7 +589,7 @@ export default function Reports() {
                                                     <tr key={idx} className="hover:bg-n-accent/[0.09] transition-colors">
                                                         {generatedResult.columns.map((col) => (
                                                             <td key={col} className="px-4 py-3 text-n-text">
-                                                                {String(row[col] ?? '')}
+                                                                {formatReportValue(row[col])}
                                                             </td>
                                                         ))}
                                                     </tr>
@@ -444,11 +652,11 @@ export default function Reports() {
                                             <td className="px-4 py-3 text-n-text">{report.reportType}</td>
                                             <td className="px-4 py-3 text-n-text font-medium">{report.title}</td>
                                             <td className="px-4 py-3 text-n-muted">
-                                                {new Date(report.createdAt).toLocaleDateString()}
+                                                {formatSavedReportDate(report)}
                                             </td>
                                             <td className="px-4 py-3">
                                                 <span className="px-2 py-0.5 bg-n-panel-alt rounded text-xs text-n-muted uppercase">
-                                                    {report.format}
+                                                    {report.format || '—'}
                                                 </span>
                                             </td>
                                             <td className="px-4 py-3 text-n-muted">{formatFileSize(report.fileSize)}</td>
@@ -461,13 +669,15 @@ export default function Reports() {
                                                     >
                                                         <Download size={16} />
                                                     </button>
-                                                    <button
-                                                        onClick={() => setDeleteId(report.id)}
-                                                        className="p-1.5 rounded-lg hover:bg-red-500/10 text-n-muted hover:text-red-500 transition-colors"
-                                                        title={t('common.delete')}
-                                                    >
-                                                        <Trash2 size={16} />
-                                                    </button>
+                                                    {isAdminUser && (
+                                                        <button
+                                                            onClick={() => setDeleteId(report.id)}
+                                                            className="p-1.5 rounded-lg hover:bg-red-500/10 text-n-muted hover:text-red-500 transition-colors"
+                                                            title={t('common.delete')}
+                                                        >
+                                                            <Trash2 size={16} />
+                                                        </button>
+                                                    )}
                                                 </div>
                                             </td>
                                         </tr>
@@ -498,16 +708,18 @@ export default function Reports() {
             )}
 
             {/* Delete Confirmation */}
-            <ConfirmDialog
-                isOpen={!!deleteId}
-                onClose={() => setDeleteId(null)}
-                onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title={t('report.deleteTitle')}
-                message={t('report.deleteConfirm')}
-                confirmText={t('common.delete')}
-                variant="danger"
-                isLoading={deleteMutation.isPending}
-            />
+            {isAdminUser && (
+                <ConfirmDialog
+                    isOpen={!!deleteId}
+                    onClose={() => setDeleteId(null)}
+                    onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
+                    title={t('report.deleteTitle')}
+                    message={t('report.deleteConfirm')}
+                    confirmText={t('common.delete')}
+                    variant="danger"
+                    isLoading={deleteMutation.isPending}
+                />
+            )}
         </div>
     );
 }

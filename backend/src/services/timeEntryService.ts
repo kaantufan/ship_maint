@@ -1,6 +1,5 @@
-import { getTenantPrisma, TenantPrismaClient } from '../config/tenantPrisma';
+import { TenantPrismaClient } from '../config/tenantPrisma';
 import logger from '../config/logger';
-import { successResponse, errorResponse, ErrorCode } from '../utils/errors';
 
 // ============================================
 // Types & Interfaces

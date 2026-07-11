@@ -12,7 +12,7 @@
 import crypto from 'crypto';
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { enqueueJob, boss, JOBS } from './jobQueue';
+import { enqueueJob, boss } from './jobQueue';
 import { validatePublicUrlEx } from '../utils/urlValidator';
 import { decryptSecret } from '../utils/encryption';
 import logger from '../config/logger';
@@ -64,6 +64,15 @@ interface DeliveryResult {
     statusCode?: number;
     error?: string;
     duration?: number;
+}
+
+interface WebhookDeliveryJob {
+    subscriptionId: string;
+    url: string;
+    secret: string;
+    payload: WebhookPayload;
+    attempt: number;
+    maxAttempts: number;
 }
 
 /**
@@ -143,14 +152,7 @@ export async function dispatchWebhook(
 /**
  * Deliver a single webhook — called by pg-boss worker.
  */
-async function deliverWebhook(job: {
-    subscriptionId: string;
-    url: string;
-    secret: string;
-    payload: WebhookPayload;
-    attempt: number;
-    maxAttempts: number;
-}): Promise<DeliveryResult> {
+async function deliverWebhook(job: WebhookDeliveryJob): Promise<DeliveryResult> {
     const { subscriptionId, url, secret, payload, attempt, maxAttempts } = job;
     const bodyStr = JSON.stringify(payload);
     // M6 — the job carries the secret encrypted-at-rest; decrypt only here to sign.
@@ -337,7 +339,7 @@ export async function registerWebhookWorker(): Promise<void> {
         return;
     }
 
-    await boss.work(WEBHOOK_JOB, { localConcurrency: 5 }, async (job: any) => {
+    await boss.work<WebhookDeliveryJob>(WEBHOOK_JOB, { localConcurrency: 5 }, async ([job]) => {
         const data = job.data;
         if (!data.payload) {
             logger.warn('Webhook job missing payload, skipping', { subscriptionId: data.subscriptionId });

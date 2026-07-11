@@ -153,6 +153,7 @@ router.post('/error-report', errorReportLimiter, async (req, res) => {
 const v1 = Router();
 
 v1.use('/auth', authRoutes);
+v1.use('/register', registrationRoutes);
 v1.use('/admin', authenticateAdmin, adminRoutes);
 v1.use('/admin/analytics', authenticateAdmin, adminAnalyticsRoutes);
 v1.use('/admin/god', authenticateAdmin, godDashboardRoutes);

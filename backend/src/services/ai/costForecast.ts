@@ -29,23 +29,28 @@ const REQUIRED_MONTHS = 12;
  */
 export async function forecastCosts(
   companyId: string,
+  facilityId: string,
   horizonMonths: number = 3
 ): Promise<CostForecastResult | InsufficientDataResult> {
   try {
     // Aggregate monthly costs via raw SQL
-    const monthlyCosts = await prisma.$queryRawUnsafe<
+    const monthlyCosts = await prisma.$queryRaw<
       Array<{ month: Date; total: number }>
-    >(
-      `SELECT DATE_TRUNC('month', completed_date) as month, SUM(COALESCE(total_cost, 0)) as total
-       FROM work_orders
-       WHERE company_id = $1
-         AND completed_date IS NOT NULL
-         AND total_cost IS NOT NULL
-         AND completed_date >= NOW() - INTERVAL '24 months'
-       GROUP BY month
-       ORDER BY month`,
-      companyId
-    );
+    >`
+      SELECT
+        DATE_TRUNC('month', "completedDate") AS month,
+        SUM(COALESCE("totalCost", 0))::float AS total
+      FROM work_orders
+      WHERE "companyId" = ${companyId}
+        AND "facilityId" = ${facilityId}
+        AND "deletedAt" IS NULL
+        AND status = 'COMPLETED'
+        AND "completedDate" IS NOT NULL
+        AND "totalCost" IS NOT NULL
+        AND "completedDate" >= NOW() - INTERVAL '24 months'
+      GROUP BY DATE_TRUNC('month', "completedDate")
+      ORDER BY month
+    `;
 
     if (monthlyCosts.length < REQUIRED_MONTHS) {
       return {
@@ -123,13 +128,7 @@ export async function forecastCosts(
       monthlyForecasts,
     };
   } catch (error) {
-    logger.error('Cost forecast error', { error, companyId });
-    return {
-      prediction: null,
-      isSufficient: false,
-      message: 'An unexpected error occurred during cost forecasting.',
-      currentCount: 0,
-      requiredCount: REQUIRED_MONTHS,
-    };
+    logger.error('Cost forecast error', { error, companyId, facilityId });
+    throw error;
   }
 }

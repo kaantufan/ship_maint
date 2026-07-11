@@ -616,12 +616,16 @@ async function main() {
     // ============================================
     // GOD USER (Platform Owner)
     // ============================================
+    const platformOwnerPassword = process.env.SEED_PLATFORM_OWNER_PASSWORD;
+    if (!platformOwnerPassword || platformOwnerPassword.length < 16) {
+        throw new Error('SEED_PLATFORM_OWNER_PASSWORD must be set to at least 16 characters');
+    }
     const godUser = await prisma.adminUser.upsert({
         where: { email: 'kaantufan48@gmail.com' },
         update: {},
         create: {
             email: 'kaantufan48@gmail.com',
-            passwordHash: await bcrypt.hash('Foqu_438KaanBerk', 10),
+            passwordHash: await bcrypt.hash(platformOwnerPassword, 12),
             name: 'Kaan.Dobra',
             role: 'PLATFORM_ADMIN',
             isActive: true,
@@ -635,7 +639,7 @@ async function main() {
 
 God User (Platform Owner):
 - Email: kaantufan48@gmail.com
-- Password: Foqu_438KaanBerk
+- Password: supplied through SEED_PLATFORM_OWNER_PASSWORD (never printed)
 
 Demo Users:
 Platform Admin: platform.admin@neryth.com / NerythSuper!2026

@@ -31,6 +31,24 @@ describe('normalizeErrorResponse middleware', () => {
         });
     });
 
+    it('normalizes a bare string error returned by a legacy route', () => {
+        normalizeErrorResponse(req, res as any, next);
+        res.status(404);
+        res.json({ error: 'Facility not found' });
+
+        expect(res.body).toEqual({
+            error: { code: 'NOT_FOUND', message: 'Facility not found' },
+        });
+    });
+
+    it('leaves a string error field untouched in a successful response', () => {
+        normalizeErrorResponse(req, res as any, next);
+        res.status(200);
+        res.json({ data: null, error: 'non-fatal provider warning' });
+
+        expect(res.body).toEqual({ data: null, error: 'non-fatal provider warning' });
+    });
+
     it('does not modify success responses', () => {
         normalizeErrorResponse(req, res as any, next);
         res.json({ success: true, data: { id: '1' } });

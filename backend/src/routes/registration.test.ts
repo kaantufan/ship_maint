@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { createMockReq, createMockRes } from '../__tests__/helpers';
 
 // ============================================
@@ -72,7 +74,7 @@ vi.mock('@prisma/client', () => ({
 // ============================================
 // Import the router under test
 // ============================================
-import router from './registration';
+import router, { setRegistrationAuthCookies } from './registration';
 
 // ============================================
 // Helper: extract a route handler from the Express router
@@ -94,6 +96,7 @@ function getHandler(method: string, path: string): Function {
 function buildRes(): any {
     const res = createMockRes();
     (res as any).cookie = vi.fn();
+    (res as any).clearCookie = vi.fn();
     return res;
 }
 
@@ -146,6 +149,29 @@ describe('Registration Routes', () => {
         mockAuthService.generateTokenPair.mockResolvedValue({
             accessToken: 'mock-access-token',
             refreshToken: 'mock-refresh-token'});
+    });
+
+    it('is mounted at both the legacy and canonical v1 API prefixes', () => {
+        const routesIndex = readFileSync(path.resolve(__dirname, 'index.ts'), 'utf8');
+
+        expect(routesIndex).toContain("router.use('/register', registrationRoutes);");
+        expect(routesIndex).toContain("v1.use('/register', registrationRoutes);");
+    });
+
+    it('issues the v1-compatible refresh cookie and expires the legacy path', () => {
+        const res = buildRes();
+
+        setRegistrationAuthCookies(res, 'access-token', 'refresh-token');
+
+        expect(res.cookie).toHaveBeenCalledWith(
+            'refresh_token',
+            'refresh-token',
+            expect.objectContaining({ path: '/api' })
+        );
+        expect(res.clearCookie).toHaveBeenCalledWith(
+            'refresh_token',
+            expect.objectContaining({ path: '/api/auth' })
+        );
     });
 
     // ==========================================
@@ -369,7 +395,11 @@ describe('Registration Routes', () => {
                 'mock-refresh-token',
                 expect.objectContaining({
                     httpOnly: true,
-                    path: '/api/auth'})
+                    path: '/api'})
+            );
+            expect(res.clearCookie).toHaveBeenCalledWith(
+                'refresh_token',
+                expect.objectContaining({ path: '/api/auth' })
             );
         });
 

@@ -39,13 +39,13 @@ export function BottomSheet({
     const [isClosing, setIsClosing] = React.useState(false);
     const contentRef = React.useRef<HTMLDivElement>(null);
 
-    const handleClose = () => {
+    const handleClose = React.useCallback(() => {
         setIsClosing(true);
         setTimeout(() => {
             setIsClosing(false);
             onClose();
         }, 200);
-    };
+    }, [onClose]);
 
     const handleBackdropClick = () => {
         if (hideOnBackdropClick) {
@@ -75,7 +75,7 @@ export function BottomSheet({
 
         document.addEventListener('keydown', handleKeyDown);
         return () => document.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen]);
+    }, [isOpen, handleClose]);
 
     return (
         <AnimatePresence>

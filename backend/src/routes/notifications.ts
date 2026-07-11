@@ -63,7 +63,7 @@ router.get('/unread-count', authenticate, async (req: Request, res: Response) =>
             where: { userId: req.user!.id, isRead: false }
         });
         res.json({ success: true, data: { count } });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to get unread count' });
     }
 });
@@ -87,7 +87,7 @@ router.patch('/:id/read', authenticate, async (req: Request, res: Response) => {
         });
 
         res.json({ success: true, message: 'Notification marked as read' });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to update notification' });
     }
 });
@@ -102,7 +102,7 @@ router.patch('/read-all', authenticate, async (req: Request, res: Response) => {
         });
 
         res.json({ success: true, message: 'All notifications marked as read' });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to update notifications' });
     }
 });
@@ -123,7 +123,7 @@ router.delete('/:id', authenticate, async (req: Request, res: Response) => {
         await db.notification.delete({ where: { id: req.params.id } });
 
         res.json({ success: true, message: 'Notification deleted' });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to delete notification' });
     }
 });

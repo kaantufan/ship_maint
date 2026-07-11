@@ -5,7 +5,6 @@ import { authenticate } from '../middleware';
 import { generateQRPng, generateQRSvg, batchGenerateQR, QREntityType, buildScanUrl } from '../services/qrCodeService';
 import archiver from 'archiver';
 import logger from '../config/logger';
-import { config } from '../config';
 
 const router = Router();
 
@@ -60,6 +59,10 @@ async function resolveEntityName(db: any, entityType: QREntityType, entityId: st
 // ==============================
 // Single QR Code — PNG
 // ==============================
+
+// Keep the static two-segment route ahead of /:entityType/:entityId so Express
+// cannot interpret "labels" as an entity type.
+router.get('/labels/:facilityId', authenticate, getFacilityLabels);
 
 // GET /:entityType/:entityId — Returns QR as PNG image
 router.get('/:entityType/:entityId', authenticate, async (req: Request, res: Response) => {
@@ -209,7 +212,7 @@ router.post('/batch', qrBatchLimiter, authenticate, async (req: Request, res: Re
 // ==============================
 
 // GET /labels/:facilityId — Print-ready QR labels for all parts/systems of a facility
-router.get('/labels/:facilityId', authenticate, async (req: Request, res: Response) => {
+async function getFacilityLabels(req: Request, res: Response) {
     try {
         const user = req.user!;
         const { facilityId } = req.params;
@@ -276,7 +279,7 @@ router.get('/labels/:facilityId', authenticate, async (req: Request, res: Respon
         logger.error('Failed to generate QR labels', { error });
         res.status(500).json({ error: 'Failed to generate QR labels' });
     }
-});
+}
 
 // ==============================
 // QR Info — returns data URL + metadata

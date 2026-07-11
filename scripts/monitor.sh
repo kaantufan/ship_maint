@@ -16,6 +16,7 @@ if [ -f "${PROJECT_DIR}/.env" ]; then
 fi
 
 APP_DOMAIN="${APP_DOMAIN:-localhost}"
+APP_URL="${APP_URL:-https://app.${APP_DOMAIN}}"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S')
 
@@ -26,33 +27,91 @@ log() {
 # Check container status
 check_containers() {
     local unhealthy=0
+    local state
+    local health
+    local status
 
-    for service in db backend frontend; do
-        status=$(docker compose -f "$COMPOSE_FILE" ps "$service" --format '{{.Status}}' 2>/dev/null || echo "NOT RUNNING")
+    for service in db redis backend worker frontend; do
+        status=$(docker compose -f "$COMPOSE_FILE" ps "$service" --format '{{.State}}|{{.Health}}' 2>/dev/null || true)
+        status="${status:-not-running|}"
+        state="${status%%|*}"
+        health="${status#*|}"
 
-        if echo "$status" | grep -qi "up"; then
-            log "✅ ${service}: ${status}"
-        else
-            log "❌ ${service}: ${status}"
+        if [ "$state" != "running" ]; then
+            log "❌ ${service}: state=${state}, health=${health:-n/a}"
             unhealthy=1
+        elif [[ "$service" =~ ^(db|redis|backend|worker)$ ]] && [ "$health" != "healthy" ]; then
+            log "❌ ${service}: state=${state}, health=${health:-missing}"
+            unhealthy=1
+        elif [ "$health" = "unhealthy" ] || [ "$health" = "starting" ]; then
+            log "❌ ${service}: state=${state}, health=${health}"
+            unhealthy=1
+        else
+            log "✅ ${service}: state=${state}, health=${health:-n/a}"
         fi
     done
 
     return $unhealthy
 }
 
+# Check that Caddy serves the SPA shell and its current entry asset. API health
+# alone can pass while the frontend image or static asset routing is broken.
+check_frontend() {
+    local url="${APP_URL%/}/"
+    local html
+    local asset_path
+    local asset_response
+    local asset_status
+    local asset_content_type
+
+    html=$(curl --silent --show-error --location --fail --max-time 10 "$url" 2>/dev/null || true)
+    if ! grep -Fq 'id="root"' <<<"$html"; then
+        log "❌ Frontend shell: FAILED (missing SPA root)"
+        return 1
+    fi
+
+    asset_path=$(grep -oE 'src="/assets/[^"]+\.js"' <<<"$html" | head -n 1 | cut -d'"' -f2 || true)
+    if [ -z "$asset_path" ]; then
+        log "❌ Frontend shell: FAILED (missing entry asset)"
+        return 1
+    fi
+
+    asset_response=$(curl --silent --show-error --location --output /dev/null \
+        --write-out "%{http_code}|%{content_type}" --max-time 10 "${APP_URL%/}${asset_path}" 2>/dev/null || true)
+    asset_status="${asset_response%%|*}"
+    asset_content_type="${asset_response#*|}"
+    if [ "$asset_status" != "200" ] || [[ ! "$asset_content_type" =~ (javascript|ecmascript) ]]; then
+        log "❌ Frontend asset: FAILED (HTTP ${asset_status:-000}, type=${asset_content_type:-missing})"
+        return 1
+    fi
+
+    log "✅ Frontend shell and entry asset: OK"
+    return 0
+}
+
 # Check API health endpoint
 check_api() {
-    local url="http://localhost:3001/api/health"
+    local url="${APP_URL%/}/api/health"
     local response
+    local body
+    local metadata
+    local status
+    local content_type
 
-    response=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$url" 2>/dev/null || echo "000")
+    response=$(curl --silent --show-error --location --fail \
+        --write-out $'\n%{http_code}|%{content_type}' --max-time 10 "$url" 2>/dev/null || true)
+    metadata="${response##*$'\n'}"
+    body="${response%$'\n'*}"
+    status="${metadata%%|*}"
+    content_type="${metadata#*|}"
 
-    if [ "$response" = "200" ]; then
-        log "✅ API health: OK (HTTP ${response})"
+    if [ "$status" = "200" ] \
+        && [[ "$content_type" =~ (application|problem)/json ]] \
+        && grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' <<<"$body"; then
+        log "✅ API health: OK (HTTP ${status})"
         return 0
     else
-        log "❌ API health: FAILED (HTTP ${response})"
+        log "❌ API health: FAILED (HTTP ${status:-000}, type=${content_type:-missing}, invalid body)"
         return 1
     fi
 }
@@ -95,10 +154,11 @@ check_memory() {
 log "=== Health Check ==="
 
 errors=0
-check_containers || ((errors++))
-check_api || ((errors++))
-check_disk || ((errors++))
-check_memory || ((errors++))
+check_containers || errors=$((errors + 1))
+check_api || errors=$((errors + 1))
+check_frontend || errors=$((errors + 1))
+check_disk || errors=$((errors + 1))
+check_memory || errors=$((errors + 1))
 
 if [ $errors -gt 0 ]; then
     log "⚠️  ${errors} issue(s) detected!"

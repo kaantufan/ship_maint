@@ -24,7 +24,7 @@ Neryth is a **multi-tenant, multi-sector CMMS** (Computerized Maintenance Manage
 
 ## 2. Tech stack (verified versions)
 
-**Backend** (`backend/`, package `@neryth/backend`, Node ≥18 / CI on Node 20):
+**Backend** (`backend/`, package `@neryth/backend`, Node ≥22.13 / CI on Node 22.13):
 - TypeScript 5.9, Express 4.18, Prisma 5.9 / `@prisma/client` 5.22, PostgreSQL 16 + **pgvector**
 - Redis 7 via ioredis; queues via **BullMQ 5** + pg-boss; realtime via socket.io 4
 - AI/RAG: LangChain (`langchain` + `@langchain/openai|anthropic|ollama|core`); **default provider OpenAI** (`gpt-4o-mini` chat + `text-embedding-3-small`, **1536-dim**), configurable in `backend/src/config/aiConfig.ts`
@@ -184,7 +184,7 @@ These are ship-blockers. A change that breaks any of them is wrong even if it co
 
 ## 9. i18n workflow (11 languages — kept at full parity)
 
-- Locales: `frontend/src/i18n/locales/{en,tr,de,es,fr,ja,ko,pt,ru,zh,ar}.json` — **all at the same key set (currently 2199 leaf keys).**
+- Locales: `frontend/src/i18n/locales/{en,tr,de,es,fr,ja,ko,pt,ru,zh,ar}.json` — **all at the same key set (currently 2213 leaf keys).**
 - Config: `frontend/src/i18n/index.ts`. `SUPPORTED_LANGUAGES` registers **10** (ar is present/translated but excluded from the picker pending RTL layout work). `en` is the base/fallback; `tr` is the owner's language (translation quality is critical).
 - **Adding/changing a key:**
   1. Add it to `en.json` (base) with real English copy — never a key-name echo like `"Delete Title"`.
@@ -213,18 +213,19 @@ If a change genuinely requires touching one of these, call it out explicitly and
 
 ---
 
-## 11. CI gates (`.github/workflows/ci.yml`, Node 20)
+## 11. CI gates (`.github/workflows/ci.yml`, Node 22.13)
 
 Jobs that must pass on PR → `main`:
 - **lint-and-typecheck** — eslint + `tsc --noEmit` (both apps).
 - **test-backend** — prisma migrate + schema sync + `vitest run` + coverage.
-- **frontend-test** — `vitest run` (currently **330 tests**).
+- **frontend-test** — the complete `vitest run` suite.
 - **build** — full build.
 - **docker** — docker image build.
 - **security-scan** — `npm audit` (high+), Trivy, raw-SQL tenant-scope lint.
 - **i18n-parity** — `node scripts/check-i18n-parity.js --strict` (fails on missing/extra/empty).
 
 E2E (Playwright, `tests/e2e/`) and load (k6, `stress-test/`) are run out-of-band for release validation.
+Run the canonical E2E gate from the repository root with `npm run test:e2e`; the root `playwright.config.ts` limits collection to `tests/e2e/`.
 
 ---
 
@@ -238,11 +239,12 @@ E2E (Playwright, `tests/e2e/`) and load (k6, `stress-test/`) are run out-of-band
 
 **Deploy** (`scripts/deploy.sh`, runs **on the server**):
 1. Requires `.env` (from `.env.production.example`).
-2. `git pull origin main` → `docker compose -f docker-compose.prod.yml build --no-cache` → `down` → `up -d`.
-3. `prisma migrate deploy` (add `--fresh` to also seed).
-4. Health check via `monitor.sh`; installs backup/monitor cron jobs if absent.
+2. Requires `--expected-sha <full-commit-sha>`; fetches the requested `--branch` (default: current branch), verifies the remote SHA, and fast-forwards only.
+3. Takes and validates a pre-deploy backup unless `--skip-backup` is explicitly used after a verified backup.
+4. Builds images without cache, applies `prisma migrate deploy` through a one-off owner-credential container, and **never runs the development/demo seed**.
+5. Replaces services without a full-stack `down`, verifies health with `monitor.sh`, records the deployed SHA, reconciles cron jobs, and automatically rolls back to the prior image set on failure.
 
-> ⚠️ **Branch note:** `deploy.sh` pulls **`main`**. Current cleanup work lives on `v7.6-cleanup` (and the server was last on `v7.5-design`). Before any production deploy, the intended branch must be merged/fast-forwarded into `main` — resolve the branch strategy first, don't assume.
+> Deploy only a commit that passed the release gates, using its exact branch and immutable SHA. `main` is not implicitly selected or required by the script.
 
 ---
 

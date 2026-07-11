@@ -1,10 +1,10 @@
 import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
-import { getTenantPrisma, TenantPrismaClient } from '../config/tenantPrisma';
+import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, hasPermission } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
 import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
-import { UserRole, WorkOrderStatus } from '@prisma/client';
+import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
 import {
     createWorkOrder,
@@ -284,7 +284,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         }
 
         res.json({ success: true, data: workOrder });
-    } catch (error) {
+    } catch {
         res.status(500).json({ error: { code: 'WORK_ORDER_FETCH_FAILED', message: 'Failed to fetch work order' } });
     }
 });
@@ -315,7 +315,7 @@ router.post('/',
                     repeatIssueAlert = await findRepeatIssueAlert(
                         db, user.companyId, req.body.partId, req.body.title
                     );
-                } catch (_e) { /* non-critical, ignore */ }
+                } catch { /* non-critical, ignore */ }
             }
 
             res.status(201).json({ success: true, data: workOrder, repeatIssueAlert });
@@ -501,7 +501,7 @@ router.post('/:id/checklist',
             });
 
             res.status(201).json({ success: true, data: item });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to add checklist item' });
         }
     }
@@ -557,7 +557,7 @@ router.patch('/:id/checklist/:checklistId',
             });
 
             res.json({ success: true, data: updated });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to update checklist item' });
         }
     }
@@ -588,7 +588,7 @@ router.delete('/:id/checklist/:checklistId',
             });
 
             res.json({ success: true, message: 'Checklist item deleted' });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to delete checklist item' });
         }
     }
@@ -629,7 +629,7 @@ router.delete('/:id',
                 data: { deletedAt: new Date() }
             });
             res.json({ success: true, message: 'Work order deleted' });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to delete work order' });
         }
     }
@@ -663,7 +663,7 @@ router.get('/stats/summary', authenticate, async (req: Request, res: Response) =
         }
         const stats = await getWorkOrderStats(db, statsScope);
         res.json({ success: true, data: stats });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch work order stats' });
     }
 });

@@ -13,17 +13,15 @@
  */
 
 import { prisma } from '../../config/database';
-import { getTenantPrisma, TenantPrismaClient } from '../../config/tenantPrisma';
-import { loadDocument, LoadedDocument, DocumentLoaderError } from './documentLoader';
+import { getTenantPrisma } from '../../config/tenantPrisma';
+import { loadDocument, DocumentLoaderError } from './documentLoader';
 import {
     processDocuments,
-    embedChunks,
     generateEmbedding,
     EmbeddedChunk,
     ChunkingOptions,
     ProgressCallback,
 } from './embeddingService';
-import { getAIConfig } from '../../config/aiConfig';
 import { ErrorCode } from '../../utils/errors';
 import logger from '../../config/logger';
 

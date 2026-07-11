@@ -52,8 +52,6 @@ const rateLimitState: RateLimitState = {
  */
 function resetRateLimitsIfNeeded(): void {
     const now = new Date();
-    const config = getAIConfig();
-
     // Reset minute counter
     const minuteDiff = now.getTime() - rateLimitState.lastMinuteReset.getTime();
     if (minuteDiff >= 60000) {
@@ -268,7 +266,6 @@ export function getSystemPrompt(chatbotType: ChatbotType): string {
  * Check if the current provider supports streaming.
  */
 export function supportsStreaming(): boolean {
-    const config = getAIConfig();
     // All current providers support streaming
     return true;
 }

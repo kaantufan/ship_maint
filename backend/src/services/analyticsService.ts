@@ -125,8 +125,6 @@ export async function getOverviewStats(): Promise<OverviewStats> {
 
 export async function getUsersAnalytics(period: PeriodType): Promise<UserAnalyticsData> {
     const { startDate, endDate } = getDateRange(period);
-    const days = period === '7d' ? 7 : period === '30d' ? 30 : 90;
-
     // Daily Active Users (DAU) - last 30 days regardless of period
     // NOTE: Column names are camelCase in DB (no @map in Prisma schema), so must be double-quoted
     const dauStartDate = new Date(endDate.getTime() - 30 * 24 * 60 * 60 * 1000);

@@ -23,7 +23,7 @@
   <img src="https://img.shields.io/badge/branch-v7.1-blueviolet" alt="Branch" />
   <img src="https://img.shields.io/badge/status-beta_live-success" alt="Status" />
   <img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Node-20-339933?logo=node.js&logoColor=white" alt="Node 20" />
+  <img src="https://img.shields.io/badge/Node-22.13+-339933?logo=node.js&logoColor=white" alt="Node 22.13 or newer" />
   <img src="https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black" alt="React 18" />
   <img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL" />
   <img src="https://img.shields.io/badge/Prisma-ORM-2D3748?logo=prisma&logoColor=white" alt="Prisma" />
@@ -100,7 +100,7 @@ Rate-limited per user: 5 req/min (anti-burst) + 100/day (anti-abuse).
 |------------|---------|
 | **Multi-tenancy** | Subdomain isolation, Prisma tenant client extension, Row-Level Security |
 | **Facility isolation** | Non-admin users only access assigned facilities |
-| **i18n** | 6 active UI languages (en/tr/es/zh/de/ru) + 5 inactive bundles (ar/fr/ja/ko/pt) |
+| **i18n** | 10 active LTR UI languages + Arabic bundle pending RTL layout support |
 | **Auto HTTPS** | Caddy 2.10+, wildcard cert, Cloudflare-aware (`CF-Connecting-IP`) |
 | **Rate limiting** | Auth: 20/15min, AI: 5/min + 100/day, per-tenant + per-user keys |
 | **Audit logging** | Every mutating request logged (IP, user, diff) |
@@ -110,20 +110,20 @@ Rate-limited per user: 5 req/min (anti-burst) + 100/day (anti-abuse).
 
 ## Tech Stack
 
-**Backend** — Node 20, Express 4, Prisma 5, PostgreSQL 16 (+ pgvector), Redis 7, BullMQ 5, JWT + bcrypt, Winston
+**Backend** — Node 22.13+, Express 4, Prisma 5, PostgreSQL 16 (+ pgvector), Redis 7, BullMQ 5, JWT + bcrypt, Winston
 
-**Frontend** — React 18, Vite 5, TypeScript strict, Zustand, TanStack Query, Tailwind CSS, react-i18next
+**Frontend** — React 18, Vite 7, TypeScript strict, Zustand, TanStack Query, Tailwind CSS, react-i18next
 
 **AI** — LangChain (OpenAI provider, Anthropic + Ollama factories available), pgvector embeddings (text-embedding-3-small)
 
-**Infra** — Docker Compose, Caddy 2.10+, Hetzner deployment, Cloudflare DNS + proxy
+**Infra** — Docker Compose, Caddy 2.10+, DataHost deployment, Cloudflare DNS + proxy
 
 ---
 
 ## Quick Start
 
 ### Prerequisites
-- Node 20+, npm 10+
+- Node 22.13+, npm 10+
 - Docker + Docker Compose
 - PostgreSQL 16 with pgvector (auto via docker-compose)
 
@@ -190,7 +190,7 @@ neryth/
 │   │   ├── components/          # Shared UI + dashboard widgets
 │   │   ├── config/              # dashboardWidgetRegistry, sectorPresets
 │   │   ├── hooks/               # useFacilityFeatures, etc.
-│   │   ├── i18n/locales/        # 11 locale files (6 active + 5 inactive bundles)
+│   │   ├── i18n/locales/        # 11 locale files (10 active LTR + Arabic RTL-pending)
 │   │   ├── services/            # API clients (TanStack Query)
 │   │   └── stores/              # Zustand state
 │   ├── public/                  # Static assets (icons, manifest, sw.js)
@@ -299,7 +299,7 @@ cd backend && npx vitest run
 # Full build
 npm run build
 
-# i18n CI (strict — 0 missing/empty across 6 active langs)
+# i18n CI (strict — 0 missing/extra/empty across all 11 locale bundles)
 cd frontend && node scripts/i18n-strict-check.js
 ```
 
@@ -307,15 +307,15 @@ cd frontend && node scripts/i18n-strict-check.js
 
 ## Deployment
 
-### Production (Hetzner + Cloudflare)
+### Production (DataHost + Cloudflare)
 
 ```bash
-# First-time setup
-./scripts/deploy.sh --fresh
-
-# Subsequent updates
-./scripts/deploy.sh
+# Deploy only an exact commit that passed the release gates
+./scripts/deploy.sh --branch v7.6-cleanup --expected-sha <full-commit-sha>
 ```
+
+Production deploys apply migrations but never run the development/demo seed.
+Provision production administrators through the authenticated platform workflow.
 
 ### DNS Setup
 

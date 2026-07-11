@@ -5,7 +5,6 @@ import { authenticate, validateRunningHoursLog } from '../middleware';
 import { UserRole, NotificationType } from '@prisma/client';
 import logger from '../config/logger';
 import { createBulkNotifications } from '../utils/notifications';
-import { BusinessRuleError } from '../services/workOrderService';
 
 const router = Router();
 

@@ -107,7 +107,7 @@ export default function WorkOrderDetail() {
         } catch (error: any) {
             toast.error(error.response?.data?.error?.message || i18t('workOrders.comment.updateFailed'));
         }
-    }, [id]);
+    }, [id, i18t]);
 
     const handleCommentDelete = async (commentId: string) => {
         if (!id) return;
@@ -520,14 +520,17 @@ export default function WorkOrderDetail() {
                                                 </p>
                                             </div>
                                         </div>
-                                        <a
-                                            href={documentsAPI.getDownloadUrl(doc.id)}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
+                                        <button
+                                            type="button"
+                                            aria-label={i18t('manuals.download')}
+                                            onClick={() => {
+                                                void documentsAPI.openDownload(doc.id)
+                                                    .catch(() => toast.error(i18t('common.downloadFailed')));
+                                            }}
                                             className="btn-secondary btn-sm flex-shrink-0"
                                         >
                                             <Download size={14} />
-                                        </a>
+                                        </button>
                                     </div>
                                 ))}
                             </div>

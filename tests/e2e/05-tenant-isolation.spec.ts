@@ -2,22 +2,33 @@ import { test, expect } from './fixtures';
 
 test.describe('Tenant / Facility Isolation (A-05)', () => {
     test('X-Facility-ID header sent on API calls after facility switch', async ({ loggedInAdmin }) => {
-        const headerRequests: Array<{ url: string; header: string | null }> = [];
-        loggedInAdmin.on('request', (req) => {
-            if (req.url().includes('/api/') && !req.url().includes('/health')) {
-                headerRequests.push({
-                    url: req.url(),
-                    header: req.headers()['x-facility-id'] || null,
-                });
-            }
-        });
-
+        // Start on a non-dashboard route so the first-run greeting/tour cannot
+        // cover the global facility switcher. Those overlays are unrelated to
+        // the facility-scoping contract this test exercises.
         await loggedInAdmin.goto('/work-orders');
-        await loggedInAdmin.waitForLoadState('networkidle');
+        await loggedInAdmin.getByRole('button', { name: /select facility/i }).click();
 
-        // Expect at least one API call after facility context set
-        const facilityScopedCalls = headerRequests.filter((r) => r.header !== null);
-        console.log(`${facilityScopedCalls.length}/${headerRequests.length} API calls had X-Facility-ID`);
-        // Soft assertion — needs facility selected in store; if store empty, header absent is OK
+        const facilityOption = loggedInAdmin.getByRole('button', {
+            name: /^MV Marmara Star (General|Maritime)$/i,
+        });
+        await expect(facilityOption).toBeVisible();
+        await facilityOption.click();
+
+        const selectedFacilityId = await loggedInAdmin.evaluate(() => {
+            const stored = localStorage.getItem('facility-storage');
+            if (!stored) return null;
+            return JSON.parse(stored).state?.currentFacilityId as string | null;
+        });
+        expect(selectedFacilityId).toBeTruthy();
+
+        const scopedRequestPromise = loggedInAdmin.waitForRequest((request) => (
+            request.url().includes('/api/work-orders')
+            && request.headers()['x-facility-id'] === selectedFacilityId
+        ));
+
+        await loggedInAdmin.reload();
+        const scopedRequest = await scopedRequestPromise;
+
+        expect(scopedRequest.headers()['x-facility-id']).toBe(selectedFacilityId);
     });
 });

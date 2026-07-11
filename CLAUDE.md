@@ -4,8 +4,8 @@
 Neryth is a **multi-tenant, multi-sector CMMS SaaS platform** supporting 11 industry sectors with **facility-level sector assignment**. Each facility within a company can belong to a different sector. Software-only — no hardware/sensor dependencies. All physical measurements (running hours, mileage, temperature) are entered manually by technicians. AI-powered chatbots and predictive maintenance features provide intelligent assistance.
 
 **Tech Stack (V7.2):**
-- Backend: Node 20 / Express 4 / Prisma 5 / PostgreSQL 16 (+ pgvector) / Redis 7 / BullMQ 5
-- Frontend: React 18 / Vite 5 / TypeScript / Zustand / TanStack Query / Tailwind CSS
+- Backend: Node 22.13+ / Express 4 / Prisma 5 / PostgreSQL 16 (+ pgvector) / Redis 7 / BullMQ 5
+- Frontend: React 18 / Vite 7 / TypeScript / Zustand / TanStack Query / Tailwind CSS
 - Auth: JWT + refresh tokens, bcrypt, RBAC middleware, TOTP 2FA (V7.1)
 - i18n: react-i18next (11 languages)
 - AI/RAG: **OpenAI** (`gpt-4o-mini` + `text-embedding-3-small`, **1536 dim**) / pgvector / LangChain

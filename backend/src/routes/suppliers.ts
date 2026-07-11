@@ -18,7 +18,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             orderBy: { name: 'asc' }
         });
         res.json({ success: true, data: suppliers });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch suppliers' });
     }
 });
@@ -40,7 +40,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             return;
         }
         res.json({ success: true, data: supplier });
-    } catch (error) {
+    } catch {
         res.status(500).json({ error: { code: 'SUPPLIER_FETCH_FAILED', message: 'Failed to fetch supplier' } });
     }
 });
@@ -99,7 +99,7 @@ router.put('/:id', authenticate, requireRole('ADMIN'), validateSupplierUpdate,
                 data: { name, contactInfo, email, phone, address }
             });
             res.json({ success: true, data: supplier });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to update supplier' });
         }
     }
@@ -124,7 +124,7 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
                 data: { deletedAt: new Date() }
             });
             res.json({ success: true, message: 'Supplier deleted' });
-        } catch (error) {
+        } catch {
             res.status(500).json({ error: { code: 'SUPPLIER_DELETE_FAILED', message: 'Failed to delete supplier' } });
         }
     }

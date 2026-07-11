@@ -138,7 +138,7 @@ function WorkOrderCreateModal({
             try {
                 const res = await workOrdersAPI.checkRepeatIssue(form.partId, form.title.trim());
                 if (res.data?.hasRepeat) setRepeatAlert(res.data);
-            } catch (_e) { /* ignore */ }
+            } catch { /* ignore */ }
         }, 500);
         return () => clearTimeout(timer);
     }, [form.type, form.partId, form.title]);
@@ -157,7 +157,7 @@ function WorkOrderCreateModal({
                     limit: 3
                 });
                 setTechSuggestions(res.data || []);
-            } catch (_e) { /* ignore */ }
+            } catch { /* ignore */ }
         }, 300);
         return () => clearTimeout(timer);
     }, [canAssign, form.facilityId, form.systemId, form.partId]);

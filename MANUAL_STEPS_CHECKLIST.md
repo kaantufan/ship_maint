@@ -1,5 +1,7 @@
 # Neryth — Canlıya Çıkış Rehberi (Adım Adım)
 
+> ⚠️ **LEGACY İLK-KURULUM BELGESİ:** Bu dosyadaki Hetzner adımları tarihsel/alternatif sağlayıcı akışıdır ve mevcut canlı ortam için kullanılmamalıdır. Güncel production DataHost üzerindedir; deploy kaynağı `AGENTS.md`, `docs/DEPLOYMENT.md` ve `scripts/deploy.sh` dosyalarıdır.
+
 > **Bu doküman yapacaklarını tek tek anlatır — her adım kopyala-yapıştır hazır.**
 > **Sırayla git. Atlama.** Her adımın sonunda ✅ işaretle.
 > **Sorun çıkarsa:** her bölümün altında "Sorun çıkarsa" kısmı var.
@@ -31,13 +33,13 @@
 ### Ne kurman gerekiyor (yoksa)
 
 - [ ] **Windows'ta:**
-  - Node.js 20.x — [nodejs.org/en/download](https://nodejs.org/en/download/) → LTS "20.x" indir, kur
+  - Node.js 22.13+ — [nodejs.org/en/download](https://nodejs.org/en/download/) → LTS "22.x" indir, kur
   - Git — [git-scm.com/download/win](https://git-scm.com/download/win) → default ayarlarla kur
   - Windows Terminal (opsiyonel ama tavsiye edilir) — Microsoft Store'dan "Windows Terminal"
 
 - [ ] **Test et:**
   ```powershell
-  node --version   # v20.x.x göstermeli
+  node --version   # v22.13.0 veya daha yeni göstermeli
   npm --version    # 10.x.x
   git --version    # 2.x
   ```

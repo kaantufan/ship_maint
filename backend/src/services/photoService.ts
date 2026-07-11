@@ -5,7 +5,6 @@ import { v4 as uuidv4 } from 'uuid';
 import logger from '../config/logger';
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || './uploads/photos';
-const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 const MAX_WIDTH = 1920; // Max width for resize
 const JPEG_QUALITY = 80; // Compression quality
 
@@ -33,7 +32,6 @@ export class PhotoService {
 
   async processImage(buffer: Buffer, originalName: string): Promise<ProcessedPhoto> {
     const originalSize = buffer.length;
-    const ext = path.extname(originalName).toLowerCase();
     const fileName = `${uuidv4()}.jpg`; // Always convert to JPEG for consistency
     const filePath = path.join(UPLOAD_DIR, fileName);
 

@@ -11,7 +11,7 @@
  *  (7) Does not connect when not authenticated
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { renderHook, act, waitFor, cleanup } from '@testing-library/react';
 import { useSocket } from './useSocket';
 import { useAuthStore } from '../store/authStore';
 
@@ -65,6 +65,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    cleanup();
     useAuthStore.setState({
         token: null,
         refreshToken: null,

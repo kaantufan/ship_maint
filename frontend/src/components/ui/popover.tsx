@@ -44,12 +44,12 @@ export function Popover({
     const isOpen = controlledOpen !== undefined ? controlledOpen : internalOpen;
     const containerRef = React.useRef<HTMLDivElement>(null);
 
-    const handleOpenChange = (newOpen: boolean) => {
+    const handleOpenChange = React.useCallback((newOpen: boolean) => {
         if (controlledOpen === undefined) {
             setInternalOpen(newOpen);
         }
         onOpenChange?.(newOpen);
-    };
+    }, [controlledOpen, onOpenChange]);
 
     React.useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
@@ -65,7 +65,7 @@ export function Popover({
         return () => {
             document.removeEventListener('mousedown', handleClickOutside);
         };
-    }, [isOpen]);
+    }, [isOpen, handleOpenChange]);
 
     return (
         <div ref={containerRef} className={cn('relative inline-block', triggerClassName)}>

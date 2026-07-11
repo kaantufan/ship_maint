@@ -77,7 +77,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         }
 
         res.json({ success: true, data: system });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch system' });
     }
 });
@@ -161,7 +161,7 @@ router.put('/:id',
             });
 
             res.json({ success: true, data: system });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to update system' });
         }
     }
@@ -189,7 +189,7 @@ router.delete('/:id',
             });
 
             res.json({ success: true, message: 'System deleted successfully' });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to delete system' });
         }
     }

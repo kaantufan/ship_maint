@@ -144,9 +144,9 @@ export default function Dashboard() {
     });
 
     const recentActions = recentActionsData?.data || [];
-    const upcoming = upcomingData?.data || [];
-    const overdue = overdueData?.data || [];
-    const activities = activityData?.data || [];
+    const upcoming = useMemo(() => upcomingData?.data || [], [upcomingData?.data]);
+    const overdue = useMemo(() => overdueData?.data || [], [overdueData?.data]);
+    const activities = useMemo(() => activityData?.data || [], [activityData?.data]);
     const stats = statsData?.data || {};
 
     // V7.4: Sektörel KPI çözümleyiciler

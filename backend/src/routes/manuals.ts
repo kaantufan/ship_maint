@@ -133,7 +133,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             return;
         }
         res.json({ success: true, data: doc });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch document' });
     }
 });
@@ -287,7 +287,7 @@ router.put('/:id', authenticate, checkFacilityAccess,
                 }
             });
             res.json({ success: true, data: doc });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to update document' });
         }
     }
@@ -318,7 +318,7 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
 
             await db.document.delete({ where: { id: req.params.id } });
             res.json({ success: true, message: 'Document deleted' });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to delete document' });
         }
     }
@@ -358,7 +358,7 @@ router.get('/:id/download', authenticate, async (req: Request, res: Response) =>
                 res.status(500).json({ success: false, error: 'Failed to download document' });
             }
         });
-    } catch (error) {
+    } catch {
         if (!res.headersSent) {
             res.status(500).json({ success: false, error: 'Failed to download document' });
         }

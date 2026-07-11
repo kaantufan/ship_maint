@@ -3,8 +3,6 @@ import { authenticate } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
 import { assertFacilityAccess } from '../middleware/facilityAccess';
 import { chat, streamChat as streamChatSvc, checkChatHealth } from '../services/ai/chatService';
-import { processDocument } from '../services/ai/documentProcessor';
-import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { scheduleDocumentProcessing } from '../queues';
 import rateLimit from 'express-rate-limit';
@@ -174,7 +172,7 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
 
 router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimitBurst, aiRateLimitDaily, async (req: Request, res: Response) => {
   try {
-    const { documentId, facilityId } = req.body;
+    const { documentId } = req.body;
 
     if (!documentId || typeof documentId !== 'string') {
       return res.status(400).json({

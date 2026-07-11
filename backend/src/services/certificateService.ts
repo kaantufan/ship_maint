@@ -1,5 +1,5 @@
 import { CertificateStatus, ClassSociety, Prisma } from '@prisma/client';
-import { getTenantPrisma, TenantPrismaClient } from '../config/tenantPrisma';
+import { TenantPrismaClient } from '../config/tenantPrisma';
 import logger from '../config/logger';
 
 // Business errors

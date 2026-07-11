@@ -11,7 +11,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         const companyId = req.user!.companyId;
         const configs = await slaService.listSLAConfigs(companyId);
         res.json({ success: true, data: configs });
-    } catch (err) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch SLA configs' });
     }
 });
@@ -23,7 +23,7 @@ router.get('/breaches', authenticate, async (req: Request, res: Response) => {
         const companyId = req.user!.companyId;
         const breaches = await slaService.checkSLABreaches(companyId);
         res.json({ success: true, data: breaches });
-    } catch (err) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to check SLA breaches' });
     }
 });
@@ -40,7 +40,7 @@ router.get('/work-orders/:woId', authenticate, async (req: Request, res: Respons
         }
 
         res.json({ success: true, data: tracking });
-    } catch (err) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch SLA tracking' });
     }
 });
@@ -57,7 +57,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         }
 
         res.json({ success: true, data: config });
-    } catch (err) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch SLA config' });
     }
 });
@@ -73,7 +73,7 @@ router.post(
             const companyId = req.user!.companyId;
             const config = await slaService.createSLAConfig(companyId, req.body);
             res.status(201).json({ success: true, data: config });
-        } catch (err) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to create SLA config' });
         }
     }
@@ -95,7 +95,7 @@ router.put(
             }
 
             res.json({ success: true, data: config });
-        } catch (err) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to update SLA config' });
         }
     }
@@ -114,7 +114,7 @@ router.post('/attach', authenticate, requireRole('MANAGER'), async (req: Request
 
         const tracking = await slaService.attachSLAToWorkOrder(companyId, workOrderId, slaConfigId);
         res.status(201).json({ success: true, data: tracking });
-    } catch (err) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to attach SLA to work order' });
     }
 });

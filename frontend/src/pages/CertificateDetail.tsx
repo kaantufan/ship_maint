@@ -99,7 +99,7 @@ export default function CertificateDetail() {
       toast.success(i18t('certificates.deleted'));
       queryClient.invalidateQueries({ queryKey: ['certificates'] });
       navigate('/certificates');
-    } catch (error) {
+    } catch {
       toast.error(i18t('certificates.deleteFailed'));
     } finally {
       setDeleting(false);

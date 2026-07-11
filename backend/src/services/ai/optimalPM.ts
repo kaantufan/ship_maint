@@ -27,6 +27,7 @@ const REQUIRED_RECORDS = 30;
  */
 export async function optimizePMInterval(
   companyId: string,
+  facilityId: string,
   partId: string
 ): Promise<OptimalPMResult | InsufficientDataResult> {
   try {
@@ -36,6 +37,7 @@ export async function optimizePMInterval(
     const workOrders = await db.workOrder.findMany({
       where: {
         companyId,
+        facilityId,
         partId,
         status: 'COMPLETED',
         completedDate: { not: null },
@@ -60,7 +62,7 @@ export async function optimizePMInterval(
 
     // Get current PM interval from the part
     const part = await db.part.findFirst({
-      where: { id: partId, companyId },
+      where: { id: partId, companyId, system: { facilityId } },
       select: { maintenanceIntervalDays: true },
     });
     const currentInterval = part?.maintenanceIntervalDays ?? 90;
@@ -155,13 +157,7 @@ export async function optimizePMInterval(
       confidence: Math.round(confidence * 1000) / 1000,
     };
   } catch (error) {
-    logger.error('Optimal PM interval error', { error, companyId, partId });
-    return {
-      prediction: null,
-      isSufficient: false,
-      message: 'An unexpected error occurred during PM interval optimization.',
-      currentCount: 0,
-      requiredCount: REQUIRED_RECORDS,
-    };
+    logger.error('Optimal PM interval error', { error, companyId, facilityId, partId });
+    throw error;
   }
 }

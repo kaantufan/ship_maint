@@ -91,7 +91,7 @@ router.get('/:id/features', authenticate, async (req: Request, res: Response) =>
                 sectorIcon: preset.icon,
                 features,
                 terminology: preset.terminology}});
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch facility features' });
     }
 });
@@ -110,7 +110,7 @@ router.get('/meta/sectors', authenticate, async (_req: Request, res: Response) =
             terminology: p.terminology,
             defaultFacilityTypes: p.defaultFacilityTypes}));
         res.json({ success: true, data: sectors });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch sectors' });
     }
 });
@@ -165,7 +165,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         }
 
         res.json({ success: true, data: facility });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch facility' });
     }
 });

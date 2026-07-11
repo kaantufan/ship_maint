@@ -1,7 +1,8 @@
+import { Prisma, UserRole } from '@prisma/client';
 import { Router, Request, Response } from 'express';
 import { authenticate } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
-import { assertFacilityAccess } from '../middleware/facilityAccess';
+import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { generateReport, ReportType, ReportFilters } from '../services/reporting/reportEngine';
 import { exportToCSV, exportToJSON, exportToPDF } from '../services/reporting/reportExporter';
@@ -9,30 +10,384 @@ import logger from '../config/logger';
 
 const router = Router();
 
-const VALID_REPORT_TYPES: ReportType[] = ['WO_SUMMARY', 'MAINTENANCE_COST', 'INVENTORY_STATUS', 'SLA_PERFORMANCE', 'EQUIPMENT_HEALTH'];
+const VALID_REPORT_TYPES: readonly ReportType[] = [
+  'WO_SUMMARY',
+  'MAINTENANCE_COST',
+  'INVENTORY_STATUS',
+  'SLA_PERFORMANCE',
+  'EQUIPMENT_HEALTH',
+];
+
+const VALID_EXPORT_FORMATS = ['csv', 'json', 'pdf'] as const;
+type ExportFormat = typeof VALID_EXPORT_FORMATS[number];
+type AuthenticatedUser = NonNullable<Request['user']>;
+
+type FilterParseResult =
+  | { ok: true; filters: ReportFilters }
+  | { ok: false; message: string };
+
+type ScopeCheckResult =
+  | { ok: true }
+  | { ok: false; status: number; code: string; message: string };
+
+type SavedReportResolution =
+  | {
+    ok: true;
+    report: {
+      id: string;
+      reportType: string;
+      title: string;
+      generatedAt: Date;
+      filters: Prisma.JsonValue | null;
+    };
+    reportType: ReportType;
+    filters: ReportFilters;
+  }
+  | { ok: false; status: number; code: string; message: string };
+
+function sendError(
+  res: Response,
+  status: number,
+  code: string,
+  message: string,
+): Response {
+  return res.status(status).json({ error: { code, message } });
+}
+
+function isAdminRole(role: UserRole): boolean {
+  return role === UserRole.ADMIN || role === UserRole.SUPER_ADMIN;
+}
+
+function isReportType(value: unknown): value is ReportType {
+  return typeof value === 'string' && VALID_REPORT_TYPES.includes(value as ReportType);
+}
+
+function isExportFormat(value: string): value is ExportFormat {
+  return VALID_EXPORT_FORMATS.includes(value as ExportFormat);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function parsePositiveInteger(value: unknown, fallback: number, maximum: number): number {
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return fallback;
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) return fallback;
+  return Math.min(parsed, maximum);
+}
+
+function parseOptionalString(
+  raw: Record<string, unknown>,
+  key: 'facilityId' | 'equipmentType' | 'technicianId',
+): { ok: true; value?: string } | { ok: false; message: string } {
+  const value = raw[key];
+  if (value === undefined || value === null || value === '') return { ok: true };
+  if (typeof value !== 'string' || !value.trim() || value.length > 255) {
+    return { ok: false, message: `${key} must be a non-empty string` };
+  }
+  return { ok: true, value: value.trim() };
+}
+
+function parseOptionalDate(
+  raw: Record<string, unknown>,
+  key: 'dateFrom' | 'dateTo',
+): { ok: true; value?: Date } | { ok: false; message: string } {
+  const value = raw[key];
+  if (value === undefined || value === null || value === '') return { ok: true };
+  if (typeof value !== 'string' && !(value instanceof Date)) {
+    return { ok: false, message: `${key} must be an ISO date string` };
+  }
+
+  let parsed: Date;
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    parsed = new Date(`${value}T00:00:00.000Z`);
+    if (parsed.toISOString().slice(0, 10) !== value) {
+      return { ok: false, message: `${key} must be a valid date` };
+    }
+    // HTML date inputs represent an inclusive reporting range. Without this,
+    // a dateTo such as 2026-07-11 would exclude the entire day after midnight.
+    if (key === 'dateTo') parsed.setUTCHours(23, 59, 59, 999);
+  } else {
+    parsed = value instanceof Date ? new Date(value.getTime()) : new Date(value);
+  }
+  if (!Number.isFinite(parsed.getTime())) {
+    return { ok: false, message: `${key} must be a valid date` };
+  }
+  return { ok: true, value: parsed };
+}
+
+function parseReportFilters(
+  rawValue: unknown,
+  companyId: string,
+  allowStoredCompanyId = false,
+): FilterParseResult {
+  if (rawValue !== undefined && rawValue !== null && !isPlainObject(rawValue)) {
+    return { ok: false, message: 'filters must be an object' };
+  }
+  const raw = isPlainObject(rawValue) ? rawValue : {};
+  const allowedKeys = new Set([
+    'facilityId',
+    'dateFrom',
+    'dateTo',
+    'equipmentType',
+    'technicianId',
+    ...(allowStoredCompanyId ? ['companyId'] : []),
+  ]);
+  const unsupportedKeys = Object.keys(raw).filter((key) => !allowedKeys.has(key));
+  if (unsupportedKeys.length > 0) {
+    return { ok: false, message: `Unsupported filter keys: ${unsupportedKeys.join(', ')}` };
+  }
+  if (
+    allowStoredCompanyId
+    && raw.companyId !== undefined
+    && raw.companyId !== companyId
+  ) {
+    return { ok: false, message: 'Stored companyId does not match the report tenant' };
+  }
+
+  const facilityId = parseOptionalString(raw, 'facilityId');
+  if (!facilityId.ok) return facilityId;
+  const equipmentType = parseOptionalString(raw, 'equipmentType');
+  if (!equipmentType.ok) return equipmentType;
+  const technicianId = parseOptionalString(raw, 'technicianId');
+  if (!technicianId.ok) return technicianId;
+  const dateFrom = parseOptionalDate(raw, 'dateFrom');
+  if (!dateFrom.ok) return dateFrom;
+  const dateTo = parseOptionalDate(raw, 'dateTo');
+  if (!dateTo.ok) return dateTo;
+
+  if (dateFrom.value && dateTo.value && dateFrom.value > dateTo.value) {
+    return { ok: false, message: 'dateFrom must be before or equal to dateTo' };
+  }
+
+  return {
+    ok: true,
+    filters: {
+      companyId,
+      facilityId: facilityId.value,
+      dateFrom: dateFrom.value,
+      dateTo: dateTo.value,
+      equipmentType: equipmentType.value,
+      technicianId: technicianId.value,
+    },
+  };
+}
+
+function serializeReportFilters(filters: ReportFilters): Prisma.InputJsonObject {
+  return {
+    ...(filters.facilityId ? { facilityId: filters.facilityId } : {}),
+    ...(filters.dateFrom ? { dateFrom: filters.dateFrom.toISOString() } : {}),
+    ...(filters.dateTo ? { dateTo: filters.dateTo.toISOString() } : {}),
+    ...(filters.equipmentType ? { equipmentType: filters.equipmentType } : {}),
+    ...(filters.technicianId ? { technicianId: filters.technicianId } : {}),
+  };
+}
+
+function buildPresentationAliases(result: Awaited<ReturnType<typeof generateReport>>): {
+  metrics: Array<{ label: string; value: string | number }>;
+  rows: Array<Record<string, unknown>>;
+  columns: string[];
+} {
+  const metrics = Object.entries(result.summary)
+    .filter((entry): entry is [string, string | number] => (
+      typeof entry[1] === 'string' || typeof entry[1] === 'number'
+    ))
+    .map(([label, value]) => ({ label, value }));
+
+  const reportData = isPlainObject(result.data) ? result.data : {};
+  const arrayCandidates = Object.values(reportData).filter(Array.isArray);
+  const selectedArray = arrayCandidates.find((candidate) => candidate.length > 0)
+    ?? arrayCandidates[0];
+
+  let rows = (selectedArray ?? []).filter(isPlainObject);
+  if (rows.length === 0) {
+    const groupedData = Object.values(reportData).find((value) => (
+      isPlainObject(value) && Object.keys(value).length > 0
+    ));
+    if (isPlainObject(groupedData)) {
+      rows = Object.entries(groupedData).map(([category, value]) => ({ category, value }));
+    }
+  }
+
+  const columns = Array.from(new Set(rows.flatMap((row) => Object.keys(row))));
+  return { metrics, rows, columns };
+}
+
+function getUnsupportedFilterMessage(
+  reportType: ReportType,
+  filters: ReportFilters,
+): string | null {
+  if (filters.equipmentType) {
+    return 'equipmentType is not supported because equipment has no type field';
+  }
+  if (filters.technicianId && reportType !== 'WO_SUMMARY') {
+    return `technicianId is not supported for ${reportType}`;
+  }
+  if (filters.facilityId && reportType === 'INVENTORY_STATUS') {
+    return 'facilityId is not supported for INVENTORY_STATUS because inventory is company-wide';
+  }
+  return null;
+}
+
+async function checkReportScope(
+  user: AuthenticatedUser,
+  reportType: ReportType,
+  filters: ReportFilters,
+  savedReport: boolean,
+): Promise<ScopeCheckResult> {
+  // InventoryItem and StockMovement are company-global in the current schema.
+  // Until the schema has a real facility relation, only admins may run or open
+  // this report. Treating an arbitrary facilityId as a scope would be deceptive.
+  if (reportType === 'INVENTORY_STATUS') {
+    if (!isAdminRole(user.role)) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'COMPANY_WIDE_REPORT_FORBIDDEN',
+        message: 'This company-wide report requires an administrator role',
+      };
+    }
+    return { ok: true };
+  }
+
+  if (!filters.facilityId && !isAdminRole(user.role)) {
+    return {
+      ok: false,
+      status: savedReport ? 403 : 400,
+      code: 'FACILITY_SCOPE_REQUIRED',
+      message: 'A facilityId is required for non-administrator reports',
+    };
+  }
+
+  if (filters.facilityId && !(await assertFacilityAccess(user, filters.facilityId))) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'FACILITY_ACCESS_DENIED',
+      message: 'No access to this facility',
+    };
+  }
+
+  return { ok: true };
+}
+
+async function resolveSavedReport(
+  user: AuthenticatedUser,
+  reportId: string,
+): Promise<SavedReportResolution> {
+  const report = await getTenantPrisma(user.companyId).report.findFirst({
+    where: { id: reportId, companyId: user.companyId },
+    select: {
+      id: true,
+      reportType: true,
+      title: true,
+      generatedAt: true,
+      filters: true,
+    },
+  });
+
+  if (!report) {
+    return { ok: false, status: 404, code: 'REPORT_NOT_FOUND', message: 'Report not found' };
+  }
+  if (!isReportType(report.reportType)) {
+    return {
+      ok: false,
+      status: 422,
+      code: 'REPORT_DATA_INVALID',
+      message: 'The saved report has an unsupported report type',
+    };
+  }
+
+  const parsed = parseReportFilters(report.filters, user.companyId, true);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      status: 422,
+      code: 'REPORT_DATA_INVALID',
+      message: `The saved report filters are invalid: ${parsed.message}`,
+    };
+  }
+
+  const scope = await checkReportScope(user, report.reportType, parsed.filters, true);
+  if (!scope.ok) return scope;
+
+  const unsupportedFilter = getUnsupportedFilterMessage(report.reportType, parsed.filters);
+  if (unsupportedFilter) {
+    return {
+      ok: false,
+      status: 422,
+      code: 'REPORT_DATA_INVALID',
+      message: `The saved report filters are invalid: ${unsupportedFilter}`,
+    };
+  }
+
+  return {
+    ok: true,
+    report,
+    reportType: report.reportType,
+    filters: parsed.filters,
+  };
+}
 
 // ─── List saved reports ─────────────────────────────────────────────────
 router.get('/', authenticate, requireRole('VIEWER'), async (req: Request, res: Response) => {
   try {
     const user = req.user!;
-    const { page = '1', limit = '20' } = req.query;
-    const take = Math.min(Number(limit) || 20, 100);
-    const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
-    const where = { companyId: user.companyId };
+    const page = parsePositiveInteger(req.query.page, 1, 1_000_000);
+    const take = parsePositiveInteger(req.query.limit, 20, 100);
+    const skip = (page - 1) * take;
+    const db = getTenantPrisma(user.companyId);
+
+    let where: Prisma.ReportWhereInput = { companyId: user.companyId };
+    if (!isAdminRole(user.role)) {
+      const facilityIds = await getAssignedFacilityIds(user);
+      where = facilityIds.length === 0
+        ? { companyId: user.companyId, id: { in: [] } }
+        : {
+          companyId: user.companyId,
+          reportType: { not: 'INVENTORY_STATUS' },
+          OR: facilityIds.map((facilityId) => ({
+            filters: { path: ['facilityId'], equals: facilityId },
+          })),
+        };
+    }
 
     const [reports, total] = await Promise.all([
-      getTenantPrisma(user.companyId).report.findMany({
+      db.report.findMany({
         where,
+        select: {
+          id: true,
+          reportType: true,
+          title: true,
+          format: true,
+          fileSize: true,
+          generatedAt: true,
+          expiresAt: true,
+        },
         orderBy: { generatedAt: 'desc' },
         skip,
-        take}),
-      getTenantPrisma(user.companyId).report.count({ where }),
+        take,
+      }),
+      db.report.count({ where }),
     ]);
 
-    res.json({ success: true, data: reports, pagination: { page: Number(page) || 1, limit: take, total } });
+    res.json({
+      success: true,
+      data: reports.map((report) => ({
+        ...report,
+        fileSize: report.fileSize ?? 0,
+        // The frontend historically consumed createdAt while the Report model
+        // calls the field generatedAt. Keep both during contract convergence.
+        createdAt: report.generatedAt,
+      })),
+      pagination: { page, limit: take, total },
+    });
   } catch (error) {
     logger.error('Failed to list reports', { error });
-    res.status(500).json({ success: false, error: 'Failed to list reports' });
+    sendError(res, 500, 'REPORT_LIST_FAILED', 'Failed to list reports');
   }
 });
 
@@ -40,38 +395,45 @@ router.get('/', authenticate, requireRole('VIEWER'), async (req: Request, res: R
 router.post('/generate', authenticate, requireRole('MANAGER'), async (req: Request, res: Response) => {
   try {
     const user = req.user!;
-    const { reportType, filters: rawFilters } = req.body;
+    const { reportType, filters: rawFilters } = isPlainObject(req.body) ? req.body : {};
 
-    if (!reportType || !VALID_REPORT_TYPES.includes(reportType)) {
-      return res.status(400).json({ success: false, error: `Invalid reportType. Must be one of: ${VALID_REPORT_TYPES.join(', ')}` });
+    if (!isReportType(reportType)) {
+      return sendError(
+        res,
+        400,
+        'INVALID_REPORT_TYPE',
+        `Invalid reportType. Must be one of: ${VALID_REPORT_TYPES.join(', ')}`,
+      );
     }
 
-    const filters: ReportFilters = {
-      companyId: user.companyId,
-      facilityId: rawFilters?.facilityId,
-      dateFrom: rawFilters?.dateFrom ? new Date(rawFilters.dateFrom) : undefined,
-      dateTo: rawFilters?.dateTo ? new Date(rawFilters.dateTo) : undefined,
-      equipmentType: rawFilters?.equipmentType,
-      technicianId: rawFilters?.technicianId};
-
-    // H3 fix — facility isolation: a non-admin (e.g. MANAGER) may only generate a
-    // report for a facility they are assigned to. No facilityId = company-wide,
-    // which the report engine already scopes to the caller's companyId.
-    if (filters.facilityId && !(await assertFacilityAccess(user, filters.facilityId))) {
-      return res.status(403).json({ success: false, error: 'No access to this facility' });
+    const parsed = parseReportFilters(rawFilters, user.companyId);
+    if (!parsed.ok) {
+      return sendError(res, 400, 'INVALID_REPORT_FILTERS', parsed.message);
     }
 
-    const result = await generateReport(reportType, filters);
+    const scope = await checkReportScope(user, reportType, parsed.filters, false);
+    if (!scope.ok) {
+      return sendError(res, scope.status, scope.code, scope.message);
+    }
 
-    // Save report metadata
+    const unsupportedFilter = getUnsupportedFilterMessage(reportType, parsed.filters);
+    if (unsupportedFilter) {
+      return sendError(res, 400, 'INVALID_REPORT_FILTERS', unsupportedFilter);
+    }
+
+    const result = await generateReport(reportType, parsed.filters);
+    const presentation = buildPresentationAliases(result);
     const savedReport = await getTenantPrisma(user.companyId).report.create({
       data: {
         reportType,
         title: result.title,
         format: 'json',
-        filters: filters as any,
+        filters: serializeReportFilters(parsed.filters),
         generatedById: user.id,
-        companyId: user.companyId}});
+        companyId: user.companyId,
+      },
+      select: { id: true },
+    });
 
     res.json({
       success: true,
@@ -82,82 +444,68 @@ router.post('/generate', authenticate, requireRole('MANAGER'), async (req: Reque
         generatedAt: result.generatedAt,
         filters: result.filters,
         summary: result.summary,
-        reportData: result.data}});
+        reportData: result.data,
+        ...presentation,
+      },
+    });
   } catch (error) {
     logger.error('Failed to generate report', { error });
-    res.status(500).json({ success: false, error: 'Failed to generate report' });
+    sendError(res, 500, 'REPORT_GENERATION_FAILED', 'Failed to generate report');
   }
 });
 
 // ─── Get a saved report ─────────────────────────────────────────────────
-router.get('/:id', authenticate, async (req: Request, res: Response) => {
+router.get('/:id', authenticate, requireRole('VIEWER'), async (req: Request, res: Response) => {
   try {
     const user = req.user!;
-    const report = await getTenantPrisma(user.companyId).report.findFirst({
-      where: { id: req.params.id, companyId: user.companyId }});
-
-    if (!report) {
-      return res.status(404).json({ success: false, error: 'Report not found' });
+    const resolved = await resolveSavedReport(user, req.params.id);
+    if (!resolved.ok) {
+      return sendError(res, resolved.status, resolved.code, resolved.message);
     }
 
-    // Re-generate report data from saved filters
-    const filters = report.filters as any as ReportFilters;
-    filters.companyId = user.companyId;
-    if (filters.dateFrom) filters.dateFrom = new Date(filters.dateFrom as any);
-    if (filters.dateTo) filters.dateTo = new Date(filters.dateTo as any);
-
-    // H3 fix — re-generating a saved report must also enforce facility access for non-admins.
-    if (filters.facilityId && !(await assertFacilityAccess(user, filters.facilityId))) {
-      return res.status(403).json({ success: false, error: 'No access to this facility' });
-    }
-
-    const result = await generateReport(report.reportType as ReportType, filters);
-
+    const result = await generateReport(resolved.reportType, resolved.filters);
+    const presentation = buildPresentationAliases(result);
     res.json({
       success: true,
       data: {
-        id: report.id,
-        reportType: report.reportType,
-        title: report.title,
-        generatedAt: report.generatedAt,
+        id: resolved.report.id,
+        reportType: resolved.reportType,
+        title: resolved.report.title,
+        generatedAt: resolved.report.generatedAt,
         filters: result.filters,
         summary: result.summary,
-        reportData: result.data}});
+        reportData: result.data,
+        ...presentation,
+      },
+    });
   } catch (error) {
     logger.error('Failed to get report', { error });
-    res.status(500).json({ success: false, error: 'Failed to get report' });
+    sendError(res, 500, 'REPORT_RETRIEVAL_FAILED', 'Failed to get report');
   }
 });
 
 // ─── Export a report ────────────────────────────────────────────────────
-router.get('/:id/export/:format', authenticate, async (req: Request, res: Response) => {
+router.get('/:id/export/:format', authenticate, requireRole('VIEWER'), async (req: Request, res: Response) => {
   try {
     const user = req.user!;
     const { format } = req.params;
 
-    if (!['csv', 'json', 'pdf'].includes(format)) {
-      return res.status(400).json({ success: false, error: 'Supported formats: csv, json, pdf' });
+    if (!isExportFormat(format)) {
+      return sendError(
+        res,
+        400,
+        'INVALID_EXPORT_FORMAT',
+        `Supported formats: ${VALID_EXPORT_FORMATS.join(', ')}`,
+      );
     }
 
-    const report = await getTenantPrisma(user.companyId).report.findFirst({
-      where: { id: req.params.id, companyId: user.companyId }});
-
-    if (!report) {
-      return res.status(404).json({ success: false, error: 'Report not found' });
+    const resolved = await resolveSavedReport(user, req.params.id);
+    if (!resolved.ok) {
+      return sendError(res, resolved.status, resolved.code, resolved.message);
     }
 
-    const filters = report.filters as any as ReportFilters;
-    filters.companyId = user.companyId;
-    if (filters.dateFrom) filters.dateFrom = new Date(filters.dateFrom as any);
-    if (filters.dateTo) filters.dateTo = new Date(filters.dateTo as any);
-
-    // H3 fix — re-generating a saved report must also enforce facility access for non-admins.
-    if (filters.facilityId && !(await assertFacilityAccess(user, filters.facilityId))) {
-      return res.status(403).json({ success: false, error: 'No access to this facility' });
-    }
-
-    const result = await generateReport(report.reportType as ReportType, filters);
-    const filenameBase = `${report.reportType}_${new Date().toISOString().slice(0, 10)}`;
+    const result = await generateReport(resolved.reportType, resolved.filters);
+    const filenameBase = `${resolved.reportType}_${new Date().toISOString().slice(0, 10)}`;
 
     if (format === 'csv') {
       const csv = exportToCSV(result);
@@ -169,7 +517,8 @@ router.get('/:id/export/:format', authenticate, async (req: Request, res: Respon
     if (format === 'pdf') {
       const pdfBuffer = await exportToPDF(result, {
         headerText: `${result.title} - ${new Date().toLocaleDateString('tr-TR')}`,
-        format: 'A4'});
+        format: 'A4',
+      });
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.pdf"`);
       return res.send(pdfBuffer);
@@ -181,7 +530,7 @@ router.get('/:id/export/:format', authenticate, async (req: Request, res: Respon
     return res.send(json);
   } catch (error) {
     logger.error('Failed to export report', { error });
-    res.status(500).json({ success: false, error: 'Failed to export report' });
+    return sendError(res, 500, 'REPORT_EXPORT_FAILED', 'Failed to export report');
   }
 });
 
@@ -189,20 +538,21 @@ router.get('/:id/export/:format', authenticate, async (req: Request, res: Respon
 router.delete('/:id', authenticate, requireRole('ADMIN'), async (req: Request, res: Response) => {
   try {
     const user = req.user!;
-
-    const report = await getTenantPrisma(user.companyId).report.findFirst({
-      where: { id: req.params.id, companyId: user.companyId }});
+    const db = getTenantPrisma(user.companyId);
+    const report = await db.report.findFirst({
+      where: { id: req.params.id, companyId: user.companyId },
+      select: { id: true },
+    });
 
     if (!report) {
-      return res.status(404).json({ success: false, error: 'Report not found' });
+      return sendError(res, 404, 'REPORT_NOT_FOUND', 'Report not found');
     }
 
-    await getTenantPrisma(user.companyId).report.delete({ where: { id: report.id } });
-
-    res.json({ success: true, message: 'Report deleted' });
+    await db.report.delete({ where: { id: report.id } });
+    return res.json({ success: true, message: 'Report deleted' });
   } catch (error) {
     logger.error('Failed to delete report', { error });
-    res.status(500).json({ success: false, error: 'Failed to delete report' });
+    return sendError(res, 500, 'REPORT_DELETE_FAILED', 'Failed to delete report');
   }
 });
 

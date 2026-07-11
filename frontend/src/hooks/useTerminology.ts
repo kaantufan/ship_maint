@@ -82,7 +82,7 @@ const SECTOR_TERMINOLOGY: Partial<Record<Sector, Partial<Terminology>>> = {
  *        <h1>{t.facilities}</h1>
  */
 export function useTerminology(): Terminology {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const user = useAuthStore((s) => s.user);
   const currentFacility = useFacilityStore((s) => s.currentFacility);
 
@@ -135,5 +135,5 @@ export function useTerminology(): Terminology {
       ...sectorOverrides,
       ...(user?.terminology || {}),
     };
-  }, [t, i18n.language, user?.terminology, currentFacility?.sector]);
+  }, [t, user?.terminology, currentFacility?.sector]);
 }

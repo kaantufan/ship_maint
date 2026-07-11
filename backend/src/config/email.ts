@@ -6,12 +6,12 @@ import logger from './logger';
  * Uses SMTP env vars. In dev mode (no SMTP_HOST), logs emails to console.
  * 
  * Required env vars for production:
- *   SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM
+ *   SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, EMAIL_FROM
  * 
  * Optional:
  *   SMTP_SECURE (default: true for port 465, false otherwise)
  * 
- * Production: Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM
+ * Production: Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, EMAIL_FROM
  * Recommended providers: Resend, SendGrid, AWS SES
  */
 
@@ -42,7 +42,7 @@ if (isDevMode) {
     logger.info(`📧 Email: SMTP transport configured (${process.env.SMTP_HOST}:${port})`);
 }
 
-export const emailFrom = process.env.SMTP_FROM || 'Neryth <noreply@neryth.io>';
+export const emailFrom = process.env.EMAIL_FROM || process.env.SMTP_FROM || 'Neryth <noreply@neryth.io>';
 
 export async function sendMail(options: {
     to: string;

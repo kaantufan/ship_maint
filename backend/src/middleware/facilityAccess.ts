@@ -67,14 +67,22 @@ export async function getAssignedFacilityIds(user: FacilityUser): Promise<string
     return rows.map((r) => r.facilityId);
 }
 
-/** Verify that a work order belongs to a facility visible to the user. */
+/**
+ * Verify that a work order belongs to a facility visible to the user. When a
+ * selected facility is supplied, the work order must belong to that exact
+ * facility as well as being visible to the caller.
+ */
 export async function assertWorkOrderAccess(
     user: FacilityUser,
-    workOrderId: string
+    workOrderId: string,
+    selectedFacilityId?: string
 ): Promise<boolean> {
     const db = getTenantPrisma(user.companyId);
     const workOrder = await db.workOrder.findFirst({
-        where: { id: workOrderId },
+        where: {
+            id: workOrderId,
+            ...(selectedFacilityId ? { facilityId: selectedFacilityId } : {}),
+        },
         select: { facilityId: true },
     });
 

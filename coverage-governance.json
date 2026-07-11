@@ -1,0 +1,151 @@
+{
+  "version": 1,
+  "roundingDecimals": 2,
+  "minimumLongTermTarget": 80,
+  "projects": {
+    "backend": {
+      "root": "backend",
+      "sourceRoot": "backend/src",
+      "lcov": "backend/coverage/lcov.info",
+      "extensions": [".ts"],
+      "excludedSource": [
+        {
+          "regex": "^backend/src/(?:__tests__|test)/",
+          "reason": "Test support is not production source; anti-gaming checks still apply."
+        },
+        {
+          "regex": "\\.(?:test|spec)\\.ts$",
+          "reason": "Tests are excluded from production coverage; anti-gaming checks still apply."
+        },
+        {
+          "regex": "^backend/src/index\\.ts$",
+          "reason": "The process entry point is exercised through build, smoke, and E2E gates."
+        }
+      ],
+      "newSourceFilesMustAppearInLcov": true,
+      "ratchetMetrics": ["lines"],
+      "baseline": {
+        "lines": 49.99,
+        "functions": 64.15,
+        "branches": 78.58
+      },
+      "target": {
+        "lines": 80,
+        "functions": 80,
+        "branches": 80
+      },
+      "patch": {
+        "lines": 80,
+        "newFiles": 90,
+        "changedFiles": {
+          "minimumInstrumentedLines": 10,
+          "lines": 70
+        },
+        "critical": [
+          {
+            "regex": "^backend/src/(?:config/tenantPrisma|middleware/(?:auth|csrf|facilityResolver|tenantResolver)|workers/(?:index|workerConfig))(?:/|\\.|$)",
+            "lines": 90,
+            "reason": "tenant, facility, authentication, and queue bootstrap/configuration boundaries"
+          }
+        ]
+      }
+    },
+    "frontend": {
+      "root": "frontend",
+      "sourceRoot": "frontend/src",
+      "lcov": "frontend/coverage/lcov.info",
+      "extensions": [".ts", ".tsx"],
+      "excludedSource": [
+        {
+          "regex": "^frontend/src/(?:__tests__|test)/",
+          "reason": "Test support is not production source; anti-gaming checks still apply."
+        },
+        {
+          "regex": "\\.test\\.(?:ts|tsx)$",
+          "reason": "Tests are excluded from production coverage; anti-gaming checks still apply."
+        },
+        {
+          "regex": "\\.d\\.ts$",
+          "reason": "Type declarations contain no executable statements."
+        },
+        {
+          "regex": "^frontend/src/main\\.tsx$",
+          "reason": "The browser entry point is exercised through build and E2E gates."
+        }
+      ],
+      "newSourceFilesMustAppearInLcov": true,
+      "ratchetMetrics": ["lines"],
+      "baseline": {
+        "lines": 14.07,
+        "functions": 37.97,
+        "branches": 64.56
+      },
+      "target": {
+        "lines": 80,
+        "functions": 80,
+        "branches": 80
+      },
+      "patch": {
+        "lines": 80,
+        "newFiles": 90,
+        "changedFiles": {
+          "minimumInstrumentedLines": 10,
+          "lines": 70
+        },
+        "critical": [
+          {
+            "regex": "^frontend/src/(?:i18n|services/client|utils/(?:sentry|cacheSecurity))(?:/|\\.|$)",
+            "lines": 90,
+            "reason": "startup, localization fallback, telemetry, and API transport boundaries"
+          }
+        ]
+      }
+    }
+  },
+  "changePolicy": {
+    "failOnUnclassifiedExecutablePaths": true,
+    "executableExtensions": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
+    "antiGaming": {
+      "scanRoots": ["backend/src", "frontend/src", "tests"],
+      "extensions": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
+      "testFileRegex": "(?:^|/)(?:__tests__|test|tests)(?:/|$)|\\.(?:test|spec)\\.[cm]?[jt]sx?$"
+    },
+    "coverageExemptPaths": [
+      {
+        "regex": "^(?:scripts|\\.github)/",
+        "classification": "operations/CI",
+        "reason": "Not instrumented by app Vitest suites; shell/Node self-checks and CI execution are required."
+      },
+      {
+        "regex": "^(?:tests|stress-test)/",
+        "classification": "E2E/load test",
+        "reason": "Outside unit LCOV; executed by dedicated release gates, with anti-gaming scanning on E2E test code."
+      },
+      {
+        "regex": "^(?:\\.agents|\\.claude|\\.codex)/",
+        "classification": "agent governance",
+        "reason": "Instruction and orchestration metadata contains no shipped application executable source."
+      },
+      {
+        "regex": "^(?:(?:backend|frontend)/(?:prisma|scripts)/|(?:backend|frontend)/(?:eslint|postcss|tailwind|vite)\\.config\\.|playwright\\.config\\.)",
+        "classification": "build/database/test tooling",
+        "reason": "Outside app LCOV and validated by its dedicated build, schema, or test command."
+      },
+      {
+        "regex": "^(?:Dockerfile(?:\\..*)?|docker-compose(?:\\..*)?\\.ya?ml|Caddyfile(?:\\..*)?|\\.env(?:\\..*)?)$",
+        "classification": "deployment configuration",
+        "reason": "Not executable application source; validated by build, render, and deployment gates."
+      },
+      {
+        "regex": "^(?:shared|landing_page|mobile|zapier-integration|promotional-site)/",
+        "classification": "non-instrumented package",
+        "reason": "Outside the backend/frontend Vitest LCOV scopes and validated by package-specific gates."
+      },
+      {
+        "regex": "^(?:docs|reports|memory|backups)/",
+        "classification": "documentation/artifact",
+        "reason": "Contains no backend/frontend production executable source."
+      }
+    ]
+  }
+}

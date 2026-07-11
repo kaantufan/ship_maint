@@ -4,10 +4,11 @@ import { sendMail } from '../config/email';
 import * as emailService from '../services/emailService';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import logger from '../config/logger';
+import { getWorkerConcurrency } from './workerConfig';
 
 // Worker configuration
 const WORKER_CONFIG = {
-    concurrency: parseInt(process.env.EMAIL_WORKER_CONCURRENCY || '5', 10),
+    concurrency: getWorkerConcurrency('email'),
     limiter: {
         max: parseInt(process.env.EMAIL_WORKER_RATE_MAX || '50', 10),
         duration: parseInt(process.env.EMAIL_WORKER_RATE_DURATION || '60000', 10), // 50 emails per minute
@@ -310,7 +311,7 @@ async function recordEmailDelivery(
  * Main email processing handler
  */
 async function processEmailJob(job: Job<EmailJobData>): Promise<EmailSendingResult> {
-    const { to, templateName, templateData, subject, from, metadata } = job.data;
+    const { to, templateName, templateData, subject, metadata } = job.data;
 
     logger.info('Processing email job', {
         jobId: job.id,
@@ -401,7 +402,7 @@ async function processEmailJob(job: Job<EmailJobData>): Promise<EmailSendingResu
             // Record bounce for tracking
             if (metadata?.companyId) {
                 try {
-                    const db = getTenantPrisma(metadata.companyId);
+                    getTenantPrisma(metadata.companyId);
                     // Could update user record with bounce info
                 } catch {
                     // Ignore recording errors

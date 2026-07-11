@@ -24,14 +24,19 @@
     "check:i18n-leak": "node scripts/i18n-leak-check.cjs",
     "check:raw-sql": "node backend/scripts/check-raw-sql-scope.cjs",
     "check:upsert": "node backend/scripts/check-upsert-scope.cjs",
-    "check:api-contract": "node scripts/check-api-contract.cjs"
+    "check:api-contract": "node scripts/check-api-contract.cjs",
+    "check:ops-security": "bash -n scripts/deploy.sh scripts/backup.sh scripts/monitor.sh && node scripts/check-ops-security.cjs",
+    "check:coverage": "node scripts/check-coverage.cjs",
+    "check:coverage:measure": "node scripts/check-coverage.cjs --measure",
+    "test:coverage-governance": "node --test scripts/check-coverage.test.cjs",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",
     "concurrently": "^8.2.2"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.13.0"
   },
   "dependencies": {
     "@bull-board/api": "^6.21.0",
@@ -40,5 +45,8 @@
     "ioredis": "^5.10.1",
     "mathjs": "^15.2.0",
     "simple-statistics": "^7.8.9"
+  },
+  "overrides": {
+    "shell-quote": "1.10.0"
   }
 }

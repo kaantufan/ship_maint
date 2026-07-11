@@ -109,7 +109,7 @@ export async function facilityResolver(
 
     req.facility = facility;
     next();
-  } catch (error) {
+  } catch {
     res.status(500).json({ error: { code: 'FACILITY_RESOLVE_FAILED', message: 'Failed to resolve facility context' } });
   }
 }

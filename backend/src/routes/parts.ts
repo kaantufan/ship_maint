@@ -147,7 +147,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         }
 
         res.json({ success: true, data: part });
-    } catch (error) {
+    } catch {
         res.status(500).json({ error: { code: 'PART_FETCH_FAILED', message: 'Failed to fetch part' } });
     }
 });
@@ -272,7 +272,7 @@ router.put('/:id',
             });
 
             res.json({ success: true, data: part });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to update part' });
         }
     }
@@ -299,7 +299,7 @@ router.delete('/:id',
                 data: { deletedAt: new Date() }
             });
             res.json({ success: true, message: 'Part deleted successfully' });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to delete part' });
         }
     }

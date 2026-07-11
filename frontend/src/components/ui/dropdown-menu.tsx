@@ -74,6 +74,7 @@ export const DropdownMenuContent = React.forwardRef<HTMLDivElement, DropdownMenu
     ({ children, className, align = 'center', sideOffset = 4, ...props }, ref) => {
         const context = React.useContext(DropdownMenuContext);
         if (!context) throw new Error('DropdownMenuContent must be used within DropdownMenu');
+        const { open, setOpen, activeIndex, setActiveIndex } = context;
 
         const contentRef = React.useRef<HTMLDivElement>(null);
         React.useImperativeHandle(ref, () => contentRef.current!);
@@ -82,49 +83,49 @@ export const DropdownMenuContent = React.forwardRef<HTMLDivElement, DropdownMenu
         React.useEffect(() => {
             const handleClickOutside = (event: MouseEvent) => {
                 if (contentRef.current && !contentRef.current.contains(event.target as Node)) {
-                    context.setOpen(false);
+                    setOpen(false);
                 }
             };
 
-            if (context.open) {
+            if (open) {
                 document.addEventListener('mousedown', handleClickOutside);
             }
 
             return () => {
                 document.removeEventListener('mousedown', handleClickOutside);
             };
-        }, [context.open, context.setOpen]);
+        }, [open, setOpen]);
 
         // Keyboard navigation
         React.useEffect(() => {
             const handleKeyDown = (e: KeyboardEvent) => {
-                if (!context.open) return;
+                if (!open) return;
 
                 const items = contentRef.current?.querySelectorAll('[role="menuitem"]');
                 if (!items) return;
 
                 switch (e.key) {
                     case 'Escape':
-                        context.setOpen(false);
+                        setOpen(false);
                         break;
                     case 'ArrowDown':
                         e.preventDefault();
-                        context.setActiveIndex(Math.min(context.activeIndex + 1, items.length - 1));
-                        (items[Math.min(context.activeIndex + 1, items.length - 1)] as HTMLElement)?.focus();
+                        setActiveIndex(Math.min(activeIndex + 1, items.length - 1));
+                        (items[Math.min(activeIndex + 1, items.length - 1)] as HTMLElement)?.focus();
                         break;
                     case 'ArrowUp':
                         e.preventDefault();
-                        context.setActiveIndex(Math.max(context.activeIndex - 1, 0));
-                        (items[Math.max(context.activeIndex - 1, 0)] as HTMLElement)?.focus();
+                        setActiveIndex(Math.max(activeIndex - 1, 0));
+                        (items[Math.max(activeIndex - 1, 0)] as HTMLElement)?.focus();
                         break;
                 }
             };
 
             document.addEventListener('keydown', handleKeyDown);
             return () => document.removeEventListener('keydown', handleKeyDown);
-        }, [context.open, context.activeIndex, context.setOpen, context.setActiveIndex]);
+        }, [open, activeIndex, setOpen, setActiveIndex]);
 
-        if (!context.open) return null;
+        if (!open) return null;
 
         const alignStyles = {
             start: 'left-0',

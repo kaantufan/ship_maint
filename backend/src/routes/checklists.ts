@@ -13,7 +13,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         const templates = await checklistService.listTemplates(companyId, facilityId);
         res.json({ success: true, data: templates });
-    } catch (err) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch checklist templates' });
     }
 });
@@ -30,7 +30,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         }
 
         res.json({ success: true, data: template });
-    } catch (err) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch checklist template' });
     }
 });
@@ -46,7 +46,7 @@ router.post(
             const companyId = req.user!.companyId;
             const template = await checklistService.createTemplate(companyId, req.body);
             res.status(201).json({ success: true, data: template });
-        } catch (err) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to create checklist template' });
         }
     }
@@ -68,7 +68,7 @@ router.put(
             }
 
             res.json({ success: true, data: template });
-        } catch (err) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to update checklist template' });
         }
     }
@@ -90,7 +90,7 @@ router.post(
             }
 
             res.status(201).json({ success: true, data: cloned });
-        } catch (err) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to clone checklist template' });
         }
     }
@@ -108,7 +108,7 @@ router.post(
             const userId = req.user!.id;
             const response = await checklistService.submitResponse(companyId, { ...req.body, templateId: req.params.id, submittedById: userId });
             res.status(201).json({ success: true, data: response });
-        } catch (err) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to submit checklist response' });
         }
     }
@@ -124,7 +124,7 @@ router.get(
             const companyId = req.user!.companyId;
             const responses = await checklistService.getResponses(companyId, req.params.woId);
             res.json({ success: true, data: responses });
-        } catch (err) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to fetch checklist responses' });
         }
     }

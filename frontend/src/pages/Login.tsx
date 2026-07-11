@@ -181,8 +181,11 @@ export default function Login() {
                         {/* S0-T2: autoComplete=off on form + new-password on pwd to block browser autofill leak */}
                         <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" autoComplete="off">
                             <div>
-                                <label className="label">{t('auth.emailOrUsername')}</label>
+                                <label className="label" htmlFor="login-identifier">
+                                    {t('auth.emailOrUsername')}
+                                </label>
                                 <input
+                                    id="login-identifier"
                                     type="text"
                                     {...register('identifier', {
                                         required: t('auth.emailOrUsernameRequired'),
@@ -201,9 +204,12 @@ export default function Login() {
                             </div>
 
                             <div>
-                                <label className="label">{t('auth.password')}</label>
+                                <label className="label" htmlFor="login-password">
+                                    {t('auth.password')}
+                                </label>
                                 <div className="relative">
                                     <input
+                                        id="login-password"
                                         type={showPassword ? 'text' : 'password'}
                                         {...register('password', {
                                             required: t('auth.passwordRequired'),

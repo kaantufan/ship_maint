@@ -199,14 +199,17 @@ export default function Manuals() {
                                 <span>{manual.createdAt && format(new Date(manual.createdAt), 'dd MMM yyyy', { locale: enUS })}</span>
                             </div>
                             <div className="mt-3 flex justify-end gap-2 border-t border-n-border pt-3">
-                                <a
-                                    href={manualsAPI.getDownloadUrl(manual.id)}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
+                                <button
+                                    type="button"
+                                    aria-label={t('manuals.download')}
+                                    onClick={() => {
+                                        void manualsAPI.openDownload(manual.id)
+                                            .catch(() => toast.error(t('common.downloadFailed')));
+                                    }}
                                     className="btn-secondary btn-sm"
                                 >
                                     <Download className="w-3.5 h-3.5 mr-1" /> {t('manuals.download')}
-                                </a>
+                                </button>
                                 <button
                                     onClick={() => setDeleteId(manual.id)}
                                     className="btn-sm text-n-crit hover:bg-n-crit/10 rounded-lg transition-colors duration-200 ease-maritime"

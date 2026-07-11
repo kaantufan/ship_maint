@@ -47,4 +47,5 @@ reports/conductor/
 
 # Test artifacts
 test-results/
+playwright-report/
 tests/e2e/playwright-report/

@@ -14,12 +14,13 @@
  * nock setup. We test the pure helper functions and contract rather than
  * exercising the full refresh loop.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 
 // ─── getCookie ────────────────────────────────────────────────────────────────
 
 // Import after potential side-effects (authStore import)
 import { getCookie, API_BASE_URL } from './client';
+import { useAuthStore } from '../store/authStore';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // getCookie()
@@ -123,6 +124,26 @@ describe('axios client instance', () => {
         const handlers = (api.interceptors.response as any).handlers;
         expect(Array.isArray(handlers)).toBe(true);
         expect(handlers.filter(Boolean).length).toBeGreaterThan(0);
+    });
+
+    it('preserves the login page when invalid credentials return 401', async () => {
+        const client = await import('./client');
+        const handlers = (client.default.interceptors.response as any).handlers;
+        const rejected = handlers.find(Boolean)?.rejected as (error: unknown) => Promise<never>;
+        const logoutSpy = vi.spyOn(useAuthStore.getState(), 'logout');
+        const locationBefore = window.location.href;
+        const error = {
+            config: { url: '/auth/login' },
+            response: { status: 401 },
+        };
+
+        try {
+            await expect(rejected(error)).rejects.toBe(error);
+            expect(logoutSpy).not.toHaveBeenCalled();
+            expect(window.location.href).toBe(locationBefore);
+        } finally {
+            logoutSpy.mockRestore();
+        }
     });
 });
 

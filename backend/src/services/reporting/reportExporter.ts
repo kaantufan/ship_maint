@@ -1,4 +1,4 @@
-import { ReportResult, ReportType } from './reportEngine';
+import { ReportResult } from './reportEngine';
 import { generatePDF, buildReportHtml, PDFOptions } from './pdfGenerator';
 
 /**

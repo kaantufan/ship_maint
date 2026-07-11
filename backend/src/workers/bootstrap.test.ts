@@ -1,0 +1,249 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+    bootstrapWorkerContainer,
+    clearWorkerReadiness,
+    gracefulShutdown,
+    refreshWorkerReadiness,
+    startWorkerContainerProcess,
+    WORKER_READY_FILE,
+    type WorkerBootstrapDependencies,
+    type WorkerHealth,
+    type WorkerProcessDependencies,
+    type WorkerReadinessDependencies,
+} from './index';
+
+function health(isRunning = true): WorkerHealth[] {
+    return ['document-processing', 'prediction-calculation', 'email-notification', 'pdf-generation']
+        .map((name) => ({ name, isRunning, concurrency: 1, processed: 0, failed: 0 }));
+}
+
+function dependencies(overrides: Partial<WorkerBootstrapDependencies> = {}): WorkerBootstrapDependencies {
+    return {
+        checkRedisAvailability: vi.fn().mockResolvedValue(true),
+        initializeRedisConnection: vi.fn(),
+        initializeQueues: vi.fn(),
+        initializeWorkers: vi.fn().mockResolvedValue(undefined),
+        areWorkersInitialized: vi.fn().mockReturnValue(true),
+        getWorkersHealth: vi.fn().mockResolvedValue(health()),
+        ...overrides,
+    };
+}
+
+function readinessDependencies(
+    overrides: Partial<WorkerReadinessDependencies> = {}
+): WorkerReadinessDependencies {
+    return {
+        getWorkersHealth: vi.fn().mockResolvedValue(health()),
+        areWorkersInitialized: vi.fn().mockReturnValue(true),
+        clearReadiness: vi.fn(),
+        writeReadyFile: vi.fn(),
+        now: vi.fn().mockReturnValue(1_725_000_000_000),
+        ...overrides,
+    };
+}
+
+function processDependencies(
+    overrides: Partial<WorkerProcessDependencies> = {}
+): WorkerProcessDependencies {
+    return {
+        bootstrap: vi.fn().mockResolvedValue(undefined),
+        refreshReadiness: vi.fn().mockResolvedValue(undefined),
+        clearReadiness: vi.fn(),
+        registerShutdownHandlers: vi.fn(),
+        scheduleHeartbeat: vi.fn(),
+        logInfo: vi.fn(),
+        logDebug: vi.fn(),
+        logError: vi.fn(),
+        exit: vi.fn((code: number): never => {
+            throw new Error(`process-exit:${code}`);
+        }),
+        ...overrides,
+    };
+}
+
+describe('dedicated worker bootstrap', () => {
+    it('initializes queues and all workers only after Redis is reachable', async () => {
+        const deps = dependencies();
+
+        await expect(bootstrapWorkerContainer(deps)).resolves.toBeUndefined();
+
+        expect(deps.checkRedisAvailability).toHaveBeenCalledOnce();
+        expect(deps.initializeRedisConnection).toHaveBeenCalledOnce();
+        expect(deps.initializeQueues).toHaveBeenCalledOnce();
+        expect(deps.initializeWorkers).toHaveBeenCalledOnce();
+        expect(deps.getWorkersHealth).toHaveBeenCalledOnce();
+        expect(deps.checkRedisAvailability).toHaveBeenCalledBefore(
+            deps.initializeRedisConnection as ReturnType<typeof vi.fn>
+        );
+        expect(deps.initializeQueues).toHaveBeenCalledBefore(
+            deps.initializeWorkers as ReturnType<typeof vi.fn>
+        );
+    });
+
+    it('fails closed without creating an idle container when Redis is unavailable', async () => {
+        const deps = dependencies({
+            checkRedisAvailability: vi.fn().mockResolvedValue(false),
+        });
+
+        await expect(bootstrapWorkerContainer(deps)).rejects.toThrow('Redis is unavailable');
+        expect(deps.initializeRedisConnection).not.toHaveBeenCalled();
+        expect(deps.initializeQueues).not.toHaveBeenCalled();
+        expect(deps.initializeWorkers).not.toHaveBeenCalled();
+    });
+
+    it('fails closed unless every declared worker is running', async () => {
+        const partialHealth = health();
+        partialHealth[2].isRunning = false;
+        const deps = dependencies({
+            getWorkersHealth: vi.fn().mockResolvedValue(partialHealth),
+        });
+
+        await expect(bootstrapWorkerContainer(deps)).rejects.toThrow('3/4 running');
+    });
+
+    it('fails closed when the worker registry was not initialized', async () => {
+        const deps = dependencies({
+            areWorkersInitialized: vi.fn().mockReturnValue(false),
+        });
+
+        await expect(bootstrapWorkerContainer(deps)).rejects.toThrow('Worker readiness failed');
+    });
+
+    it('fails closed when a declared worker is missing from health results', async () => {
+        const deps = dependencies({
+            getWorkersHealth: vi.fn().mockResolvedValue(health().slice(0, 3)),
+        });
+
+        await expect(bootstrapWorkerContainer(deps)).rejects.toThrow('3/4 running');
+    });
+});
+
+describe('worker readiness heartbeat', () => {
+    it('removes the exact readiness file and tolerates an already-missing file', () => {
+        const unlinkFile = vi.fn();
+        clearWorkerReadiness(unlinkFile);
+
+        expect(unlinkFile).toHaveBeenCalledWith(WORKER_READY_FILE);
+        expect(() => clearWorkerReadiness(() => {
+            throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+        })).not.toThrow();
+    });
+
+    it('removes readiness before graceful shutdown completes', async () => {
+        const clearReadiness = vi.fn();
+
+        await gracefulShutdown(10, clearReadiness);
+
+        expect(clearReadiness).toHaveBeenCalledOnce();
+    });
+
+    it('writes a mode-0600 timestamp only when all four workers are running', async () => {
+        const deps = readinessDependencies();
+
+        await expect(refreshWorkerReadiness(deps)).resolves.toBeUndefined();
+
+        expect(deps.clearReadiness).not.toHaveBeenCalled();
+        expect(deps.writeReadyFile).toHaveBeenCalledWith(
+            WORKER_READY_FILE,
+            '1725000000000',
+            { mode: 0o600 }
+        );
+    });
+
+    it.each([
+        {
+            name: 'registry is empty',
+            overrides: { areWorkersInitialized: vi.fn().mockReturnValue(false) },
+            message: '4/4 running',
+        },
+        {
+            name: 'one worker is absent',
+            overrides: { getWorkersHealth: vi.fn().mockResolvedValue(health().slice(0, 3)) },
+            message: '3/4 running',
+        },
+        {
+            name: 'one worker stopped',
+            overrides: {
+                getWorkersHealth: vi.fn().mockResolvedValue(
+                    health().map((worker, index) => ({ ...worker, isRunning: index !== 1 }))
+                ),
+            },
+            message: '3/4 running',
+        },
+    ])('clears readiness and fails closed when $name', async ({ overrides, message }) => {
+        const deps = readinessDependencies(overrides);
+
+        await expect(refreshWorkerReadiness(deps)).rejects.toThrow(message);
+
+        expect(deps.clearReadiness).toHaveBeenCalledOnce();
+        expect(deps.writeReadyFile).not.toHaveBeenCalled();
+    });
+});
+
+describe('dedicated worker process lifecycle', () => {
+    it('clears stale readiness, bootstraps, and schedules a successful heartbeat', async () => {
+        let heartbeat: (() => Promise<void>) | undefined;
+        const deps = processDependencies({
+            scheduleHeartbeat: vi.fn((callback: () => Promise<void>) => {
+                heartbeat = callback;
+                return 1;
+            }),
+        });
+
+        await expect(startWorkerContainerProcess(deps)).resolves.toBeUndefined();
+
+        expect(deps.clearReadiness).toHaveBeenCalledOnce();
+        expect(deps.registerShutdownHandlers).toHaveBeenCalledOnce();
+        expect(deps.bootstrap).toHaveBeenCalledOnce();
+        expect(deps.refreshReadiness).toHaveBeenCalledOnce();
+        expect(deps.logInfo).toHaveBeenCalledWith(
+            '🔧 Worker container bootstrapped — listening on BullMQ queues'
+        );
+        expect(deps.scheduleHeartbeat).toHaveBeenCalledWith(expect.any(Function), 30_000);
+        expect(deps.exit).not.toHaveBeenCalled();
+
+        await expect(heartbeat?.()).resolves.toBeUndefined();
+        expect(deps.refreshReadiness).toHaveBeenCalledTimes(2);
+        expect(deps.logDebug).toHaveBeenCalledWith('Worker heartbeat', { initialized: true });
+    });
+
+    it('clears readiness and exits non-zero when initial bootstrap fails', async () => {
+        const bootstrapError = new Error('redis unavailable');
+        const deps = processDependencies({
+            bootstrap: vi.fn().mockRejectedValue(bootstrapError),
+        });
+
+        await expect(startWorkerContainerProcess(deps)).rejects.toThrow('process-exit:1');
+
+        expect(deps.clearReadiness).toHaveBeenCalledTimes(2);
+        expect(deps.refreshReadiness).not.toHaveBeenCalled();
+        expect(deps.logError).toHaveBeenCalledWith('💥 Worker bootstrap failed', {
+            error: bootstrapError,
+        });
+        expect(deps.exit).toHaveBeenCalledWith(1);
+    });
+
+    it('clears readiness and exits non-zero when a scheduled heartbeat fails', async () => {
+        let heartbeat: (() => Promise<void>) | undefined;
+        const heartbeatError = new Error('worker stopped');
+        const refreshReadiness = vi.fn()
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(heartbeatError);
+        const deps = processDependencies({
+            refreshReadiness,
+            scheduleHeartbeat: vi.fn((callback: () => Promise<void>) => {
+                heartbeat = callback;
+                return 1;
+            }),
+        });
+
+        await startWorkerContainerProcess(deps);
+        await expect(heartbeat?.()).rejects.toThrow('process-exit:1');
+
+        expect(deps.clearReadiness).toHaveBeenCalledTimes(2);
+        expect(deps.logError).toHaveBeenCalledWith('Worker heartbeat failed', {
+            error: heartbeatError,
+        });
+        expect(deps.exit).toHaveBeenCalledWith(1);
+    });
+});

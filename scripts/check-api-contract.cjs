@@ -3,11 +3,12 @@
 /**
  * Static frontend/backend API contract gate.
  *
- * It verifies literal/template axios calls made through the shared `api` client
- * against the Express routes mounted in backend/src/routes/index.ts. A literal
- * client segment never matches a backend `:param` segment; this is intentional
- * and catches mistakes such as `/purchase-orders/stats` falling through to
- * `/:id` when the real static endpoint is missing.
+ * It verifies literal/template axios calls made through the shared tenant and
+ * platform-admin API clients against the Express routes mounted in
+ * backend/src/routes/index.ts. A literal client segment never matches a backend
+ * `:param` segment; this is intentional and catches mistakes such as
+ * `/purchase-orders/stats` falling through to `/:id` when the real static
+ * endpoint is missing.
  */
 const fs = require('fs');
 const path = require('path');
@@ -55,11 +56,13 @@ for (const match of indexSource.matchAll(/router\.use\(\s*['"]([^'"]+)['"]\s*,\s
 const backendRoutes = [];
 const collectRoutes = (source, prefix, file) => {
   const routeRegex = /router\.(get|post|put|patch|delete)\s*\(\s*(['"`])([^'"`]+)\2/g;
+  let order = 0;
   for (const match of source.matchAll(routeRegex)) {
     backendRoutes.push({
       method: match[1].toUpperCase(),
       path: normalize(`${prefix}/${match[3]}`),
       file,
+      order: order++,
     });
   }
 };
@@ -68,7 +71,7 @@ for (const mount of mounts) collectRoutes(read(mount.file), mount.prefix, mount.
 collectRoutes(indexSource, '', indexFile);
 
 const frontendCalls = [];
-const callRegex = /\bapi\.(get|post|put|patch|delete)\s*(?:<[^>]+>)?\s*\(\s*(['"`])([^'"`]+)\2/g;
+const callRegex = /\b(?:api|adminApi)\.(get|post|put|patch|delete)\s*(?:<[^>]+>)?\s*\(\s*(['"`])([^'"`]+)\2/g;
 const fetchRegex = /\bfetch\s*\(\s*(['"`])([^'"`]+)\1/g;
 for (const base of frontendRoots) {
   for (const file of walk(base).filter((name) => /\.(ts|tsx)$/.test(name))) {
@@ -108,15 +111,76 @@ const routeMatches = (clientPath, serverPath) => {
   });
 };
 
+// Express evaluates routes in registration order. This deliberately looser
+// matcher models whether an earlier parameterized route can consume a request
+// that has a later, exact contract match. Client-side dynamic segments do not
+// match server literals here because their runtime value is unknowable.
+const expressRouteMatches = (clientPath, serverPath) => {
+  const client = clientPath.split('/').filter(Boolean);
+  const server = serverPath.split('/').filter(Boolean);
+  if (client.length !== server.length) return false;
+  return client.every((segment, index) => {
+    const target = server[index];
+    if (target.startsWith(':')) return true;
+    return !segment.startsWith(':') && segment === target;
+  });
+};
+
 const missing = frontendCalls.filter((call) => !backendRoutes.some((route) =>
   route.method === call.method && routeMatches(call.path, route.path)
 ));
+
+const shadowed = frontendCalls.flatMap((call) => {
+  const exactRoutes = backendRoutes.filter((route) =>
+    route.method === call.method && routeMatches(call.path, route.path)
+  );
+  return exactRoutes.flatMap((exact) => backendRoutes
+    .filter((candidate) =>
+      candidate.file === exact.file
+      && candidate.method === exact.method
+      && candidate.order < exact.order
+      && expressRouteMatches(call.path, candidate.path)
+    )
+    .map((candidate) => ({ call, exact, candidate }))
+  );
+});
 
 if (missing.length) {
   console.error('Frontend API calls without an exact backend route contract:');
   for (const item of missing) {
     console.error(`- ${item.method} ${item.path} (${path.relative(root, item.file)})`);
   }
+  process.exit(1);
+}
+
+if (shadowed.length) {
+  console.error('Frontend API calls shadowed by an earlier Express route:');
+  for (const item of shadowed) {
+    console.error(
+      `- ${item.call.method} ${item.call.path} (${path.relative(root, item.call.file)})`
+      + ` is consumed by ${item.candidate.path} before ${item.exact.path}`
+    );
+  }
+  process.exit(1);
+}
+
+const viteConfig = read(path.join(root, 'frontend/vite.config.ts'));
+const apiNetworkOnlyRule = /urlPattern:\s*\/\\\/api\\\/\.\*\/i[\s\S]{0,300}?handler:\s*['"]NetworkOnly['"]/;
+if (!apiNetworkOnlyRule.test(viteConfig) || /cacheName:\s*['"]api-cache['"]/.test(viteConfig)) {
+  console.error('Authenticated /api GET responses must use Workbox NetworkOnly and must not use a shared api-cache.');
+  process.exit(1);
+}
+
+const currentServiceWorker = 'sw-network-only-v1.js';
+const cacheSecurity = read(path.join(root, 'frontend/src/utils/cacheSecurity.ts'));
+const versionedWorkerConfigured = new RegExp(
+  `filename:\\s*['"]${currentServiceWorker.replace('.', '\\.')}['"]`
+).test(viteConfig);
+const versionedWorkerAttested = cacheSecurity.includes(`CURRENT_SW_PATH = '/${currentServiceWorker}'`)
+  && cacheSecurity.includes('registrations.every(isCurrentRegistration)')
+  && !cacheSecurity.includes('neryth:security:api-cache-migration');
+if (!versionedWorkerConfigured || !versionedWorkerAttested) {
+  console.error('The PWA must positively attest the versioned NetworkOnly worker across rollback/redeploy cycles.');
   process.exit(1);
 }
 

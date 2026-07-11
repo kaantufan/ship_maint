@@ -110,7 +110,7 @@ export default function Certificates() {
     try {
       const result = await certificatesAPI.checkExpiry();
       toast.success(i18t('certificates.expiryUpdated', { count: result.updatedCount }));
-    } catch (error) {
+    } catch {
       toast.error(i18t('certificates.checkExpiryFailed'));
     }
   };

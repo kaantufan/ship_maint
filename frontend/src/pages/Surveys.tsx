@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { surveysAPI, SurveyFilters, Survey, SurveyFinding, SurveyStatus, SurveyType } from '../services/api/surveys';
+import { facilitiesAPI } from '../services/api/facilities';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isManager } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
@@ -84,7 +85,7 @@ export default function Surveys() {
     // Fetch facilities for dropdown
     const { data: facilitiesData } = useQuery({
         queryKey: queryKeys.facilities.all(),
-        queryFn: () => fetch('/api/v1/facilities').then(r => r.json()),
+        queryFn: () => facilitiesAPI.getAll(),
         enabled: isModalOpen,
     });
 

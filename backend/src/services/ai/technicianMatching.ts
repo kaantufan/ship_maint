@@ -31,6 +31,7 @@ const TOP_N = 5;
  */
 export async function matchTechnicians(
   companyId: string,
+  facilityId: string,
   workOrderId: string
 ): Promise<TechnicianMatch[] | InsufficientDataResult> {
   try {
@@ -38,7 +39,7 @@ export async function matchTechnicians(
 
     // Fetch the target work order with equipment context
     const workOrder = await db.workOrder.findFirst({
-      where: { id: workOrderId, companyId },
+      where: { id: workOrderId, companyId, facilityId },
       select: {
         id: true,
         type: true,
@@ -65,21 +66,15 @@ export async function matchTechnicians(
     }
 
     const equipmentType = workOrder.part?.system?.name ?? null;
-    const facilityId = workOrder.facilityId;
-
     // Fetch active technicians assigned to the facility
     const technicians = await db.user.findMany({
       where: {
         companyId,
         role: { in: ['TECHNICIAN', 'MANAGER'] },
         isActive: true,
-        ...(facilityId
-          ? {
-              facilityAssignments: {
-                some: { facilityId },
-              },
-            }
-          : {}),
+        facilityAssignments: {
+          some: { facilityId },
+        },
       },
       select: {
         id: true,
@@ -109,6 +104,7 @@ export async function matchTechnicians(
       const techWOs = await db.workOrder.findMany({
         where: {
           companyId,
+          facilityId,
           assignedToId: tech.id,
         },
         select: {
@@ -214,13 +210,7 @@ export async function matchTechnicians(
     results.sort((a, b) => b.score - a.score);
     return results.slice(0, TOP_N);
   } catch (error) {
-    logger.error('Technician matching error', { error, companyId, workOrderId });
-    return {
-      prediction: null,
-      isSufficient: false,
-      message: 'An unexpected error occurred during technician matching.',
-      currentCount: 0,
-      requiredCount: 1,
-    };
+    logger.error('Technician matching error', { error, companyId, facilityId, workOrderId });
+    throw error;
   }
 }

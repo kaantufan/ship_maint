@@ -17,7 +17,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             orderBy: { name: 'asc' }
         });
         res.json({ success: true, data: types });
-    } catch (error) {
+    } catch {
         res.status(500).json({ success: false, error: 'Failed to fetch facility types' });
     }
 });
@@ -100,7 +100,7 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
             }
             await db.facilityType.delete({ where: { id: req.params.id } });
             res.json({ success: true, message: 'Facility type deleted' });
-        } catch (error) {
+        } catch {
             res.status(500).json({ success: false, error: 'Failed to delete facility type' });
         }
     }

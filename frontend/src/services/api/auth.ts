@@ -1,5 +1,17 @@
 import api from '../client';
 
+export interface VerifyEmailResponse {
+    success: boolean;
+    message?: string;
+    setupToken?: string;
+    expiresIn?: number;
+}
+
+export interface SetPasswordResponse {
+    success: boolean;
+    message?: string;
+}
+
 export const authAPI = {
     login: async (identifier: string, password: string, turnstileToken?: string) => {
         const { data } = await api.post('/auth/login', {
@@ -47,8 +59,12 @@ export const authAPI = {
         const { data } = await api.put('/auth/terminology', terminology);
         return data;
     },
-    verifyEmail: async (token: string) => {
-        const { data } = await api.post('/auth/verify-email', { token });
+    verifyEmail: async (token: string): Promise<VerifyEmailResponse> => {
+        const { data } = await api.post<VerifyEmailResponse>('/auth/verify-email', { token });
+        return data;
+    },
+    setPassword: async (setupToken: string, password: string): Promise<SetPasswordResponse> => {
+        const { data } = await api.post<SetPasswordResponse>('/auth/set-password', { setupToken, password });
         return data;
     },
     forgotPassword: async (email: string) => {

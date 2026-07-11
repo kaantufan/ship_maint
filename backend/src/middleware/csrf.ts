@@ -13,19 +13,36 @@ const CSRF_COOKIE_NAME = 'csrf-token';
 const CSRF_HEADER_NAME = 'x-csrf-token';
 const CSRF_TOKEN_LENGTH = 32;
 
-// Paths that skip CSRF validation (public endpoints)
-const CSRF_EXEMPT_PATHS = [
-    '/api/v1/auth/login',
-    '/api/v1/auth/admin/login',
-    '/api/v1/auth/refresh',
-    '/api/register',
-    '/api/scan',
-    '/api/health',
-    '/api/v1/branding/public',
-    '/api/internal/check-domain',
-];
+// Public POST endpoints cannot rely on a pre-existing CSRF cookie: users reach
+// them from a fresh browser session or directly from an email link. Match the
+// method and the complete normalized path so similarly prefixed protected
+// routes (for example /api/auth/login-audit) never inherit an exemption.
+const CSRF_EXEMPT_ROUTES = new Set([
+    'POST /api/auth/login',
+    'POST /api/v1/auth/login',
+    'POST /api/auth/admin/login',
+    'POST /api/v1/auth/admin/login',
+    'POST /api/auth/refresh',
+    'POST /api/v1/auth/refresh',
+    'POST /api/auth/verify-email',
+    'POST /api/v1/auth/verify-email',
+    'POST /api/auth/set-password',
+    'POST /api/v1/auth/set-password',
+    'POST /api/auth/forgot-password',
+    'POST /api/v1/auth/forgot-password',
+    'POST /api/auth/reset-password',
+    'POST /api/v1/auth/reset-password',
+    'POST /api/register',
+    'POST /api/v1/register',
+    'POST /api/error-report',
+]);
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+function normalizePath(value: string): string {
+    const normalized = value.toLowerCase().replace(/\/+$/, '');
+    return normalized || '/';
+}
 
 /**
  * Set CSRF token cookie on every response.
@@ -49,14 +66,17 @@ export function csrfTokenSetter(req: Request, res: Response, next: NextFunction)
  * Validate CSRF token on state-changing requests.
  */
 export function csrfProtection(req: Request, res: Response, next: NextFunction): void {
+    const method = req.method.toUpperCase();
+
     // Skip safe methods
-    if (SAFE_METHODS.has(req.method)) {
+    if (SAFE_METHODS.has(method)) {
         return next();
     }
 
-    // Skip exempt paths
-    const path = req.path.toLowerCase();
-    if (CSRF_EXEMPT_PATHS.some(exempt => path.startsWith(exempt.toLowerCase()))) {
+    // Skip exact public method/path pairs. Express accepts a trailing slash by
+    // default, so normalize only that suffix without weakening segment checks.
+    const routeKey = `${method} ${normalizePath(req.path)}`;
+    if (CSRF_EXEMPT_ROUTES.has(routeKey)) {
         return next();
     }
 
