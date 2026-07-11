@@ -156,6 +156,17 @@ export default defineConfig(({ mode }) => ({
     },
     server: {
         port: 5173,
+        // Generated test artifacts can be rewritten hundreds of times during a
+        // coverage/E2E run. Watching them causes full-page reload storms that
+        // destroy in-progress forms and make manual user testing unreliable.
+        watch: {
+            ignored: [
+                '**/coverage/**',
+                '**/playwright-report/**',
+                '**/test-results/**',
+                '**/.playwright-cli/**',
+            ],
+        },
         proxy: {
             '/api': {
                 target: 'http://localhost:3001',

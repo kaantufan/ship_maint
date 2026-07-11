@@ -191,7 +191,7 @@ router.get('/dashboard-summary', requireRole('VIEWER'), async (req: Request, res
   try {
     const companyId = req.user!.companyId;
     const facilityId = req.facility!.id;
-    const cacheKey = `prediction:dashboard:v3:${companyId}:${facilityId}`;
+    const cacheKey = `prediction:dashboard:v4:${companyId}:${facilityId}`;
 
     const cached = cache.get<any>(cacheKey);
     if (cached) {
@@ -251,15 +251,22 @@ router.get('/dashboard-summary', requireRole('VIEWER'), async (req: Request, res
           partId,
           partName: partNameById.get(partId) ?? 'Unknown',
           riskPercent: Math.round(value.failureRisk),
+          confidence: Math.round(value.confidence * 100),
+          provenance: { method: 'WEIBULL', sampleSize: value.dataPoints },
         };
       })
-      .filter((v): v is { partId: string; partName: string; riskPercent: number } => v !== null)
+      .filter((v): v is NonNullable<typeof v> => v !== null)
       .sort((a, b) => b.riskPercent - a.riskPercent)
       .slice(0, 5);
 
     // (iii) costForecast
     const costSettledResult = costSettled[0];
-    let costForecast: { forecastedCost: number; trend: string; confidence: number } | null = null;
+    let costForecast: {
+      forecastedCost: number;
+      trend: string;
+      confidence: number;
+      provenance: { method: string; sampleSize: number };
+    } | null = null;
     if (costSettledResult.status === 'fulfilled') {
       const value = costSettledResult.value;
       if (value && 'forecastedCost' in value) {
@@ -267,6 +274,7 @@ router.get('/dashboard-summary', requireRole('VIEWER'), async (req: Request, res
           forecastedCost: value.forecastedCost,
           trend: value.trend,
           confidence: Math.round(value.confidence * 100),
+          provenance: { method: 'LINEAR_REGRESSION', sampleSize: value.sampleSize },
         };
       }
     }
@@ -284,9 +292,11 @@ router.get('/dashboard-summary', requireRole('VIEWER'), async (req: Request, res
           currentIntervalDays: value.currentInterval,
           optimalIntervalDays: value.optimalInterval,
           potentialSavings: Math.round(value.costSavings),
+          confidence: Math.round(value.confidence * 100),
+          provenance: { method: 'COST_OPTIMIZATION', sampleSize: value.sampleSize },
         };
       })
-      .filter((v): v is { partId: string; partName: string; currentIntervalDays: number; optimalIntervalDays: number; potentialSavings: number } => v !== null)
+      .filter((v): v is NonNullable<typeof v> => v !== null)
       .sort((a, b) => b.potentialSavings - a.potentialSavings)
       .slice(0, 3);
 

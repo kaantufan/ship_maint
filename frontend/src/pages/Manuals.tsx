@@ -130,7 +130,7 @@ export default function Manuals() {
                     </div>
                     <p className="page-subtitle">{t('manuals.subtitle')}</p>
                 </div>
-                <button className="btn-primary" onClick={() => setIsModalOpen(true)}>
+                <button className="btn-primary min-h-11" onClick={() => setIsModalOpen(true)}>
                     <Upload size={16} className="mr-2" /> {t('manuals.upload')}
                 </button>
             </div>
@@ -138,13 +138,13 @@ export default function Manuals() {
             {/* Filters */}
             <div className="flex flex-wrap gap-3">
                 <SearchInput value={search} onChange={setSearch} placeholder={t('manuals.searchPlaceholder')} className="flex-1 min-w-[200px]" />
-                <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="select min-w-[160px]">
+                <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="select min-h-11 min-w-[160px]" aria-label={t('manuals.filterByCategory')}>
                     <option value="">{t('manuals.all')}</option>
                     <option value="TECHNICAL_MANUAL">{t('manuals.categories.TECHNICAL_MANUAL')}</option>
                     <option value="USER_GUIDE">{t('manuals.categories.USER_GUIDE')}</option>
                     <option value="GENERAL">{t('manuals.general')}</option>
                 </select>
-                <select value={facilityFilter} onChange={e => setFacilityFilter(e.target.value)} className="select min-w-[160px]">
+                <select value={facilityFilter} onChange={e => setFacilityFilter(e.target.value)} className="select min-h-11 min-w-[160px]" aria-label={t('manuals.allFacilities')}>
                     <option value="">{t('manuals.allFacilities')}</option>
                     {facilities.map((f: any) => (
                         <option key={f.id} value={f.id}>{f.name}</option>

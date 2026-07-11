@@ -118,6 +118,15 @@ function getRouteHandler(r: any, method: string, path: string) {
     throw new Error(`Route ${method} ${path} not found`);
 }
 
+function getRouteMiddleware(r: any, method: string, path: string, index: number) {
+    for (const layer of r.stack) {
+        if (layer.route && layer.route.path === path && layer.route.methods[method]) {
+            return layer.route.stack[index].handle;
+        }
+    }
+    throw new Error(`Route ${method} ${path} not found`);
+}
+
 // ─── Shared state ─────────────────────────────────────────────────────
 let mockPrisma: ReturnType<typeof createMockPrisma>;
 
@@ -316,6 +325,25 @@ describe('GET /:id - get work order detail', () => {
 describe('POST / - create work order', () => {
     const handler = getRouteHandler(router, 'post', '/');
 
+    it('blocks VIEWER before permission middleware even if a rank grants create', () => {
+        const roleGuard = getRouteMiddleware(router, 'post', '/', 1);
+        const req = createMockReq({
+            user: {
+                ...createMockUser(),
+                role: 'VIEWER',
+                rank: { permissions: ['WORK_ORDER_CREATE'] },
+            } as any,
+        });
+        const res = createMockRes();
+        const next = vi.fn();
+
+        roleGuard(req, res, next);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('INSUFFICIENT_ROLE');
+        expect(next).not.toHaveBeenCalled();
+    });
+
     it('should create a work order successfully', async () => {
         const wo = buildWorkOrder({ id: 'new-wo', title: 'Fix pump' });
         (createWorkOrder as any).mockResolvedValue(wo);
@@ -433,6 +461,25 @@ describe('POST / - create work order', () => {
 // =====================================================================
 describe('PUT /:id - update work order', () => {
     const handler = getRouteHandler(router, 'put', '/:id');
+
+    it('blocks a technician from mutating a work order in another facility', async () => {
+        const accessGuard = getRouteMiddleware(router, 'put', '/:id', 2);
+        const personnel = createMockPersonnel();
+        mockPrisma.workOrder.findFirst.mockResolvedValue(buildWorkOrder({
+            id: 'wo-foreign',
+            facilityId: 'facility-foreign',
+        }));
+        mockPrisma.facilityAssignment.findFirst.mockResolvedValue(null);
+        const req = createMockReq({ user: personnel, params: { id: 'wo-foreign' } });
+        const res = createMockRes();
+        const next = vi.fn();
+
+        await accessGuard(req, res, next);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('WORK_ORDER_FORBIDDEN');
+        expect(next).not.toHaveBeenCalled();
+    });
 
     it('should update work order successfully', async () => {
         const updated = buildWorkOrder({ id: 'wo-1', title: 'Updated' });
@@ -865,6 +912,42 @@ describe('PATCH /:id/checklist/:checklistId - toggle checklist item', () => {
 
         expect(res.statusCode).toBe(404);
         expect(res.body.error).toBe('Checklist item not found');
+    });
+});
+
+describe('DELETE /:id/checklist/:checklistId - delete checklist item', () => {
+    const handler = getRouteHandler(router, 'delete', '/:id/checklist/:checklistId');
+
+    it('binds the child item to the authorized parent work order', async () => {
+        mockPrisma.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ id: 'wo-1' }));
+        mockPrisma.workOrderChecklist.deleteMany.mockResolvedValue({ count: 1 });
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1', checklistId: 'cl-1' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(mockPrisma.workOrderChecklist.deleteMany).toHaveBeenCalledWith({
+            where: { id: 'cl-1', workOrderId: 'wo-1' },
+        });
+        expect(res.statusCode).toBe(200);
+    });
+
+    it('does not delete a checklist item from another work order', async () => {
+        mockPrisma.workOrder.findFirst.mockResolvedValue(buildWorkOrder({ id: 'wo-1' }));
+        mockPrisma.workOrderChecklist.deleteMany.mockResolvedValue({ count: 0 });
+        const req = createMockReq({
+            user: createMockUser(),
+            params: { id: 'wo-1', checklistId: 'cl-from-other-wo' },
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error.code).toBe('CHECKLIST_ITEM_NOT_FOUND');
     });
 });
 

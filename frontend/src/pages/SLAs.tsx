@@ -43,7 +43,7 @@ export default function SLAs() {
   const createMut = useMutation({
     mutationFn: slaAPI.create,
     onSuccess: () => {
-      toast.success(t('sla.created') || 'SLA created');
+      toast.success(t('sla.created'));
       queryClient.invalidateQueries({ queryKey: ['sla'] });
       closeModal();
     },
@@ -54,7 +54,7 @@ export default function SLAs() {
     mutationFn: ({ id, input }: { id: string; input: Partial<CreateSLAInput & { isActive: boolean }> }) =>
       slaAPI.update(id, input),
     onSuccess: () => {
-      toast.success(t('sla.updated') || 'SLA updated');
+      toast.success(t('sla.updated'));
       queryClient.invalidateQueries({ queryKey: ['sla'] });
       closeModal();
     },
@@ -90,7 +90,7 @@ export default function SLAs() {
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!form.name.trim()) {
-      toast.error(t('sla.nameRequired') || 'Name is required');
+      toast.error(t('sla.nameRequired'));
       return;
     }
     // v7.3 B9: explicit guard — negative/zero minutes could slip past native
@@ -112,7 +112,7 @@ export default function SLAs() {
   }
 
   function fmtMinutes(min: number) {
-    if (min < 60) return `${min} ${t('common.minutes') || 'min'}`;
+    if (min < 60) return `${min} ${t('common.minutes')}`;
     const h = Math.floor(min / 60);
     const rem = min % 60;
     return rem === 0 ? `${h}h` : `${h}h ${rem}m`;
@@ -126,10 +126,10 @@ export default function SLAs() {
         <div>
           <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
             <Clock className="text-n-accent" size={28} />
-            {t('sla.title') || 'SLA Configurations'}
+            {t('sla.title')}
           </h1>
           <p className="text-n-muted mt-1">
-            {t('sla.subtitle') || 'Define response & resolution targets for work orders.'}
+            {t('sla.subtitle')}
           </p>
         </div>
         {canEdit && (
@@ -139,7 +139,7 @@ export default function SLAs() {
             data-testid="sla-create-btn"
           >
             <Plus size={18} />
-            {t('sla.create') || 'New SLA'}
+            {t('sla.create')}
           </button>
         )}
       </div>
@@ -150,10 +150,10 @@ export default function SLAs() {
           <Warning size={22} className="text-n-crit" />
           <div>
             <div className="font-semibold text-n-crit">
-              {breaches.length} {t('sla.activeBreaches') || 'active SLA breaches'}
+              {breaches.length} {t('sla.activeBreaches')}
             </div>
             <div className="text-sm text-n-crit/80">
-              {t('sla.breachesHint') || 'Work orders exceeding their response or resolution targets.'}
+              {t('sla.breachesHint')}
             </div>
           </div>
         </div>
@@ -163,19 +163,19 @@ export default function SLAs() {
       {isLoading && <div className="text-center p-8 text-n-muted">{t('common.loading')}</div>}
       {isError && (
         <div className="text-center p-8 text-n-crit">
-          {t('common.loadingError') || 'Failed to load SLAs'}
+          {t('common.loadingError')}
         </div>
       )}
       {!isLoading && !isError && slas.length === 0 && (
         <div className="rounded-[var(--n-radius-card)] border border-n-border bg-n-panel p-8 text-center">
           <Clock className="mx-auto mb-4 text-n-muted" size={48} />
-          <h3 className="text-lg font-semibold mb-2">{t('sla.empty') || 'No SLAs defined yet'}</h3>
+          <h3 className="text-lg font-semibold mb-2">{t('sla.empty')}</h3>
           <p className="text-n-muted mb-4">
-            {t('sla.emptyHint') || 'Create your first SLA to track work order response and resolution times.'}
+            {t('sla.emptyHint')}
           </p>
           {canEdit && (
             <button onClick={openCreate} className="btn btn-primary">
-              {t('sla.createFirst') || 'Create First SLA'}
+              {t('sla.createFirst')}
             </button>
           )}
         </div>
@@ -199,20 +199,20 @@ export default function SLAs() {
                       : 'bg-n-muted/20 text-n-muted'
                   }`}
                 >
-                  {sla.isActive ? t('common.active') || 'Active' : t('common.inactive') || 'Inactive'}
+                  {sla.isActive ? t('common.active') : t('common.inactive')}
                 </span>
               </div>
               <dl className="space-y-2 text-sm">
                 <div className="flex justify-between">
-                  <dt className="text-n-muted">{t('sla.responseTime') || 'Response Target'}</dt>
+                  <dt className="text-n-muted">{t('sla.responseTime')}</dt>
                   <dd className="font-medium">{fmtMinutes(sla.responseTimeMin)}</dd>
                 </div>
                 <div className="flex justify-between">
-                  <dt className="text-n-muted">{t('sla.resolutionTime') || 'Resolution Target'}</dt>
+                  <dt className="text-n-muted">{t('sla.resolutionTime')}</dt>
                   <dd className="font-medium">{fmtMinutes(sla.resolutionTimeMin)}</dd>
                 </div>
                 <div className="flex justify-between">
-                  <dt className="text-n-muted">{t('sla.escalation') || 'Escalation'}</dt>
+                  <dt className="text-n-muted">{t('sla.escalation')}</dt>
                   <dd className="font-medium">
                     {sla.escalation1Pct}% / {sla.escalation2Pct}% / {sla.escalation3Pct}%
                   </dd>
@@ -224,7 +224,7 @@ export default function SLAs() {
                     onClick={() => openEdit(sla)}
                     className="btn btn-sm btn-secondary flex items-center gap-1 flex-1"
                   >
-                    <PencilSimple size={14} /> {t('common.edit') || 'Edit'}
+                    <PencilSimple size={14} /> {t('common.edit')}
                   </button>
                   <button
                     onClick={() => toggleActive(sla)}
@@ -242,34 +242,41 @@ export default function SLAs() {
 
       {/* Create/Edit Modal — S0-T5: portal'e taşındı (parent transform/filter fix:fixed bozulmasın) + i18n placeholder */}
       {showModal && createPortal(
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+        <div
+          className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sla-form-title"
+        >
           <form
             onSubmit={submit}
             className="bg-n-panel border border-n-border rounded-xl p-6 w-full max-w-lg"
           >
-            <h2 className="text-xl font-semibold mb-4">
-              {editingId ? t('sla.editTitle') || 'Edit SLA' : t('sla.createTitle') || 'Create SLA'}
+            <h2 id="sla-form-title" className="text-xl font-semibold mb-4">
+              {editingId ? t('sla.editTitle') : t('sla.createTitle')}
             </h2>
             <div className="space-y-4">
               <div>
-                <label className="block text-sm font-medium mb-1">
-                  {t('sla.name') || 'Name'} *
+                <label htmlFor="sla-name" className="block text-sm font-medium mb-1">
+                  {t('sla.name')} *
                 </label>
                 <input
+                  id="sla-name"
                   type="text"
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   className="input w-full"
-                  placeholder={t('sla.namePlaceholder') || 'e.g. Standard SLA'}
+                  placeholder={t('sla.namePlaceholder')}
                   required
                 />
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium mb-1">
-                    {t('sla.responseTimeMin') || 'Response Time (min)'} *
+                  <label htmlFor="sla-response-time" className="block text-sm font-medium mb-1">
+                    {t('sla.responseTimeMin')} *
                   </label>
                   <input
+                    id="sla-response-time"
                     type="number"
                     min={1}
                     value={form.responseTimeMin}
@@ -281,10 +288,11 @@ export default function SLAs() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium mb-1">
-                    {t('sla.resolutionTimeMin') || 'Resolution Time (min)'} *
+                  <label htmlFor="sla-resolution-time" className="block text-sm font-medium mb-1">
+                    {t('sla.resolutionTimeMin')} *
                   </label>
                   <input
+                    id="sla-resolution-time"
                     type="number"
                     min={1}
                     value={form.resolutionTimeMin}
@@ -298,12 +306,13 @@ export default function SLAs() {
               </div>
               <details className="text-sm">
                 <summary className="cursor-pointer text-n-muted hover:text-n-text">
-                  {t('sla.escalationSettings') || 'Escalation thresholds (advanced)'}
+                  {t('sla.escalationSettings')}
                 </summary>
-                <div className="grid grid-cols-3 gap-3 mt-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
                   <div>
-                    <label className="block text-xs font-medium mb-1">L1 %</label>
+                    <label htmlFor="sla-escalation-l1" className="block text-xs font-medium mb-1">L1 %</label>
                     <input
+                      id="sla-escalation-l1"
                       type="number"
                       min={1}
                       max={300}
@@ -315,8 +324,9 @@ export default function SLAs() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium mb-1">L2 %</label>
+                    <label htmlFor="sla-escalation-l2" className="block text-xs font-medium mb-1">L2 %</label>
                     <input
+                      id="sla-escalation-l2"
                       type="number"
                       min={1}
                       max={300}
@@ -328,8 +338,9 @@ export default function SLAs() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium mb-1">L3 %</label>
+                    <label htmlFor="sla-escalation-l3" className="block text-xs font-medium mb-1">L3 %</label>
                     <input
+                      id="sla-escalation-l3"
                       type="number"
                       min={1}
                       max={300}
@@ -345,7 +356,7 @@ export default function SLAs() {
             </div>
             <div className="flex gap-2 mt-6 justify-end">
               <button type="button" onClick={closeModal} className="btn btn-secondary">
-                {t('common.cancel') || 'Cancel'}
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
@@ -353,8 +364,8 @@ export default function SLAs() {
                 disabled={createMut.isPending || updateMut.isPending}
               >
                 {editingId
-                  ? t('common.save') || 'Save'
-                  : t('common.create') || 'Create'}
+                  ? t('common.save')
+                  : t('common.create')}
               </button>
             </div>
           </form>

@@ -8,12 +8,20 @@ interface HighRiskPart {
   partId: string;
   partName: string;
   riskPercent: number;
+  confidence?: number;
+  provenance?: PredictionProvenance;
+}
+
+interface PredictionProvenance {
+  method: string;
+  sampleSize: number;
 }
 
 interface CostForecast {
   forecastedCost: number;
   trend: 'up' | 'down' | 'stable';
   confidence: number;
+  provenance?: PredictionProvenance;
 }
 
 interface PMRecommendation {
@@ -22,6 +30,8 @@ interface PMRecommendation {
   currentIntervalDays: number;
   optimalIntervalDays: number;
   potentialSavings: number;
+  confidence?: number;
+  provenance?: PredictionProvenance;
 }
 
 interface Technician {
@@ -54,7 +64,7 @@ function CardShell({ icon: Icon, title, children, badge }: {
   badge?: React.ReactNode;
 }) {
   return (
-    <div className="bg-n-panel border border-n-border rounded-card p-5 shadow-panel">
+    <div className="bg-n-panel border border-n-border rounded-card p-5">
       <div className="flex items-center gap-2 mb-4">
         <Icon className="w-5 h-5 text-n-accent" />
         <h3 className="text-sm font-semibold text-n-text">{title}</h3>
@@ -63,6 +73,38 @@ function CardShell({ icon: Icon, title, children, badge }: {
       {children}
     </div>
   );
+}
+
+function Evidence({ confidence, provenance }: {
+  confidence: number;
+  provenance: PredictionProvenance;
+}) {
+  const { t } = useTranslation();
+  return (
+    <p className="mt-3 border-t border-n-border pt-2 text-xs text-n-muted">
+      {t('dashboard.predictive.confidence', { percent: confidence })}
+      <span aria-hidden="true"> · </span>
+      {t('dashboard.predictive.evidence', { count: provenance.sampleSize })}
+    </p>
+  );
+}
+
+function hasTrustMetadata(value: {
+  confidence?: number;
+  provenance?: PredictionProvenance;
+} | null | undefined): value is {
+  confidence: number;
+  provenance: PredictionProvenance;
+} {
+  return !!value
+    && typeof value.confidence === 'number'
+    && Number.isFinite(value.confidence)
+    && value.confidence >= 0
+    && value.confidence <= 100
+    && typeof value.provenance?.method === 'string'
+    && value.provenance.method.length > 0
+    && typeof value.provenance.sampleSize === 'number'
+    && value.provenance.sampleSize > 0;
 }
 
 function RiskBadge({ percent }: { percent: number }) {
@@ -79,16 +121,8 @@ function RiskBadge({ percent }: { percent: number }) {
   );
 }
 
-function EquipmentHealthCard({ parts }: { parts: HighRiskPart[] | null }) {
+function EquipmentHealthCard({ parts }: { parts: Array<HighRiskPart & { confidence: number; provenance: PredictionProvenance }> }) {
   const { t } = useTranslation();
-
-  if (!Array.isArray(parts) || parts.length === 0) {
-    return (
-      <CardShell icon={Activity} title={t('dashboard.predictive.equipmentHealth')}>
-        <p className="text-sm text-n-muted">{t('dashboard.predictive.insufficientData')}</p>
-      </CardShell>
-    );
-  }
 
   const top3 = parts.slice(0, 3);
 
@@ -102,20 +136,13 @@ function EquipmentHealthCard({ parts }: { parts: HighRiskPart[] | null }) {
           </li>
         ))}
       </ul>
+      <Evidence confidence={top3[0].confidence} provenance={top3[0].provenance} />
     </CardShell>
   );
 }
 
-function CostForecastCard({ forecast }: { forecast: CostForecast | null }) {
+function CostForecastCard({ forecast }: { forecast: CostForecast & { provenance: PredictionProvenance } }) {
   const { t } = useTranslation();
-
-  if (!forecast || typeof forecast?.forecastedCost !== 'number') {
-    return (
-      <CardShell icon={TrendingUp} title={t('dashboard.predictive.costForecast')}>
-        <p className="text-sm text-n-muted">{t('dashboard.predictive.needCostHistory')}</p>
-      </CardShell>
-    );
-  }
 
   const TrendIcon = forecast.trend === 'up' ? TrendingUp : TrendingDown;
   const trendColor = forecast.trend === 'up' ? 'text-n-crit' : 'text-n-ok';
@@ -124,11 +151,6 @@ function CostForecastCard({ forecast }: { forecast: CostForecast | null }) {
     <CardShell
       icon={TrendingUp}
       title={t('dashboard.predictive.costForecast')}
-      badge={
-        <span className="text-xs text-n-muted font-medium">
-          {t('dashboard.predictive.confidence', { percent: forecast.confidence })}
-        </span>
-      }
     >
       <div className="flex items-center gap-2">
         <span className="text-2xl font-bold text-n-text">
@@ -137,20 +159,15 @@ function CostForecastCard({ forecast }: { forecast: CostForecast | null }) {
         <TrendIcon className={`w-5 h-5 ${trendColor}`} />
       </div>
       <p className="text-xs text-n-muted mt-1">{t('dashboard.predictive.quarterlyForecast')}</p>
+      <Evidence confidence={forecast.confidence} provenance={forecast.provenance} />
     </CardShell>
   );
 }
 
-function PMOptimizationCard({ recommendations }: { recommendations: PMRecommendation[] | null }) {
+function PMOptimizationCard({ recommendations }: {
+  recommendations: Array<PMRecommendation & { confidence: number; provenance: PredictionProvenance }>;
+}) {
   const { t } = useTranslation();
-
-  if (!Array.isArray(recommendations) || recommendations.length === 0) {
-    return (
-      <CardShell icon={Settings} title={t('dashboard.predictive.pmOptimization')}>
-        <p className="text-sm text-n-muted">{t('dashboard.predictive.needMaintenanceHistory')}</p>
-      </CardShell>
-    );
-  }
 
   const top3 = recommendations.slice(0, 3);
 
@@ -171,6 +188,7 @@ function PMOptimizationCard({ recommendations }: { recommendations: PMRecommenda
           </li>
         ))}
       </ul>
+      <Evidence confidence={top3[0].confidence} provenance={top3[0].provenance} />
     </CardShell>
   );
 }
@@ -214,6 +232,26 @@ function WorkloadCard({ technicians }: { technicians: Technician[] | null }) {
   );
 }
 
+function PrerequisiteState() {
+  const { t } = useTranslation();
+  return (
+    <div role="status" className="rounded-card border border-n-border bg-n-panel p-5">
+      <div className="flex items-start gap-3">
+        <Activity className="mt-0.5 h-5 w-5 shrink-0 text-n-accent" aria-hidden="true" />
+        <div>
+          <h3 className="text-sm font-semibold text-n-text">{t('dashboard.predictive.prerequisiteTitle')}</h3>
+          <p className="mt-1 text-sm text-n-muted">{t('dashboard.predictive.prerequisiteHint')}</p>
+          <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-n-muted">
+            <li>{t('dashboard.predictive.failurePrerequisite')}</li>
+            <li>{t('dashboard.predictive.costPrerequisite')}</li>
+            <li>{t('dashboard.predictive.pmPrerequisite')}</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function PredictiveWidgets() {
   const { t } = useTranslation();
   const currentFacilityId = useFacilityStore((state) => state.currentFacilityId);
@@ -246,42 +284,52 @@ export default function PredictiveWidgets() {
 
   if (isError) {
     return (
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {[Activity, TrendingUp, Settings, Users].map((Icon, i) => (
-          <div key={i} className="bg-n-panel border border-n-border rounded-card p-5 shadow-panel">
-            <div className="flex items-center gap-2 mb-4">
-              <Icon className="w-5 h-5 text-n-accent" />
-            </div>
-            <p className="text-sm text-n-crit">{t('dashboard.predictive.loadError')}</p>
-          </div>
-        ))}
+      <div role="alert" className="rounded-card border border-n-crit/25 bg-n-panel p-5 text-sm text-n-crit">
+        {t('dashboard.predictive.loadError')}
       </div>
     );
   }
 
   if (isLoading) {
     return (
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {[
-          { key: 'equipmentHealth', icon: Activity },
-          { key: 'costForecast', icon: TrendingUp },
-          { key: 'pmOptimization', icon: Settings },
-          { key: 'teamWorkload', icon: Users },
-        ].map(({ key, icon: Icon }) => (
-          <CardShell key={key} icon={Icon} title={t(`dashboard.predictive.${key}`)}>
-            <Skeleton />
-          </CardShell>
-        ))}
+      <div className="rounded-card border border-n-border bg-n-panel p-5" aria-label={t('common.loading')}>
+        <Skeleton />
       </div>
     );
   }
 
+  const trustedParts = Array.isArray(data?.highRiskParts)
+    ? data.highRiskParts.filter((part): part is HighRiskPart & { confidence: number; provenance: PredictionProvenance } =>
+        hasTrustMetadata(part)
+        && Number.isFinite(part.riskPercent)
+        && part.riskPercent >= 0
+        && part.riskPercent <= 100
+      )
+    : [];
+  const trustedForecast = data?.costForecast
+    && typeof data.costForecast.forecastedCost === 'number'
+    && Number.isFinite(data.costForecast.forecastedCost)
+    && data.costForecast.forecastedCost >= 0
+    && hasTrustMetadata(data.costForecast)
+      ? data.costForecast as CostForecast & { provenance: PredictionProvenance }
+      : null;
+  const trustedRecommendations = Array.isArray(data?.pmRecommendations)
+    ? data.pmRecommendations.filter((recommendation): recommendation is PMRecommendation & { confidence: number; provenance: PredictionProvenance } =>
+        hasTrustMetadata(recommendation)
+      )
+    : [];
+  const technicians = Array.isArray(data?.technicianWorkload) ? data.technicianWorkload : [];
+  const hasMissingPredictions = trustedParts.length === 0
+    || !trustedForecast
+    || trustedRecommendations.length === 0;
+
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <EquipmentHealthCard parts={Array.isArray(data?.highRiskParts) ? data.highRiskParts : null} />
-      <CostForecastCard forecast={data?.costForecast ?? null} />
-      <PMOptimizationCard recommendations={Array.isArray(data?.pmRecommendations) ? data.pmRecommendations : null} />
-      <WorkloadCard technicians={Array.isArray(data?.technicianWorkload) ? data.technicianWorkload : null} />
+      {trustedParts.length > 0 && <EquipmentHealthCard parts={trustedParts} />}
+      {trustedForecast && <CostForecastCard forecast={trustedForecast} />}
+      {trustedRecommendations.length > 0 && <PMOptimizationCard recommendations={trustedRecommendations} />}
+      {technicians.length > 0 && <WorkloadCard technicians={technicians} />}
+      {hasMissingPredictions && <PrerequisiteState />}
     </div>
   );
 }

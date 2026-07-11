@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'VIEWER' | 'REQUESTER';
+export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'VIEWER' | 'REQUESTER';
 
 interface RankInfo {
     id: string;
@@ -76,7 +76,7 @@ export const DEFAULT_TERMINOLOGY: Terminology = {
     maintenanceSystem: 'Maintenance Management System',
 };
 
-interface User {
+export interface User {
     id: string;
     email: string;
     username?: string | null;
@@ -161,6 +161,25 @@ export const useAuthStore = create<AuthState>()(
 );
 
 // Helper functions
+const ROLE_HIERARCHY: UserRole[] = [
+    'REQUESTER',
+    'VIEWER',
+    'TECHNICIAN',
+    'MANAGER',
+    'ADMIN',
+    'SUPER_ADMIN',
+];
+
+/**
+ * Frontend mirror of backend/config/rbac.ts `isRoleAtLeast`.
+ * Keep hierarchy checks centralized so role-gated UI does not grow scattered
+ * `role !== ...` conditionals that drift from the API contract.
+ */
+export const isRoleAtLeast = (user: User | null, minimumRole: UserRole): boolean => {
+    if (!user) return false;
+    return ROLE_HIERARCHY.indexOf(user.role) >= ROLE_HIERARCHY.indexOf(minimumRole);
+};
+
 export const isAdmin = (user: User | null): boolean => {
     return user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
 };
@@ -190,9 +209,19 @@ export const hasPermission = (user: User | null, permission: string): boolean =>
     return false;
 };
 
+/**
+ * Fine-grained write permission with the global RBAC write floor applied.
+ * REQUESTER writes are intentionally limited to their dedicated request flow;
+ * VIEWER never gains write access through a misconfigured rank.
+ */
+export const canWriteWithPermission = (user: User | null, permission: string): boolean => {
+    return isRoleAtLeast(user, 'TECHNICIAN') && hasPermission(user, permission);
+};
+
 export const canManagePersonnel = (user: User | null): boolean => {
     if (!user) return false;
     if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') return true;
+    if (!isRoleAtLeast(user, 'TECHNICIAN')) return false;
     if (user.rank?.canManagePersonnel) return true;
     return false;
 };

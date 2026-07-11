@@ -1,0 +1,72 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import QuickActionsBar from './QuickActionsBar';
+import { useAuthStore, type User, type UserRole } from '../store/authStore';
+
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+vi.mock('../hooks/useTerminology', () => ({
+    useTerminology: () => ({ facility: 'Facility' }),
+}));
+
+const makeUser = (role: UserRole, rank: User['rank'] = null): User => ({
+    id: `user-${role}`,
+    email: `${role.toLowerCase()}@example.com`,
+    name: role,
+    role,
+    rank,
+    companyId: 'company-1',
+    companyName: 'Neryth',
+});
+
+function renderFor(user: User) {
+    useAuthStore.setState({ user, isAuthenticated: true });
+    return render(
+        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <QuickActionsBar />
+        </MemoryRouter>,
+    );
+}
+
+beforeEach(() => {
+    useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
+});
+
+describe('QuickActionsBar RBAC visibility', () => {
+    it.each(['VIEWER', 'REQUESTER'] as const)('renders no write actions for %s', (role) => {
+        renderFor(makeUser(role, {
+            id: 'misconfigured-rank',
+            name: 'Misconfigured',
+            level: 1,
+            canApprove: false,
+            permissions: ['WORK_ORDER_CREATE', 'MAINTENANCE_CREATE'],
+            canManagePersonnel: true,
+        }));
+
+        expect(document.querySelector('a')).toBeNull();
+    });
+
+    it('shows only permission-backed actions to a technician', () => {
+        renderFor(makeUser('TECHNICIAN', {
+            id: 'technician-rank',
+            name: 'Senior Technician',
+            level: 2,
+            canApprove: false,
+            permissions: ['WORK_ORDER_CREATE', 'MAINTENANCE_CREATE'],
+        }));
+
+        expect(document.querySelector('[href="/work-orders?create=true"]')).not.toBeNull();
+        expect(document.querySelector('[href="/maintenance?create=true"]')).not.toBeNull();
+        expect(document.querySelector('[href="/facilities?create=true"]')).toBeNull();
+        expect(document.querySelector('[href="/personnel?create=true"]')).toBeNull();
+    });
+
+    it('shows all tenant setup actions to an admin', () => {
+        renderFor(makeUser('ADMIN'));
+
+        expect(document.querySelectorAll('a')).toHaveLength(4);
+    });
+});

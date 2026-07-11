@@ -3,6 +3,7 @@ import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, hasPermission, requireRole } from '../middleware';
 import { UserRole } from '@prisma/client';
+import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import logger from '../config/logger';
 import {
     validateCertificateCreate,
@@ -20,6 +21,9 @@ import {
     BusinessRuleError} from '../services/certificateService';
 
 const router = Router();
+
+const isAdminRole = (role: UserRole): boolean =>
+    role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN;
 
 // Error handler helper
 function handleServiceError(res: Response, error: unknown, fallbackMessage: string) {
@@ -50,12 +54,9 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             limit = '20'} = req.query;
 
         // Non-admin users can only see their assigned facilities
-        let effectiveFacilityId = facilityId as string | undefined;
-        if (user.role === UserRole.TECHNICIAN || user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
-            const assignments = await prisma.facilityAssignment.findMany({
-                where: { userId: user.id },
-                select: { facilityId: true }});
-            const assignedFacilityIds = assignments.map(a => a.facilityId);
+        let effectiveFacilityId: string | string[] | undefined = facilityId as string | undefined;
+        if (!isAdminRole(user.role)) {
+            const assignedFacilityIds = await getAssignedFacilityIds(user);
 
             if (assignedFacilityIds.length === 0) {
                 return res.json({
@@ -71,11 +72,9 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                     error: 'You do not have access to this facility'});
             }
 
-            // If no facility filter, restrict to assigned facilities
+            // If no facility filter, restrict to every assigned facility.
             if (!effectiveFacilityId) {
-                // Will be handled by filtering in service, but we need to pass the list
-                // For now, use the first one or implement more complex logic
-                effectiveFacilityId = assignedFacilityIds[0];
+                effectiveFacilityId = assignedFacilityIds;
             }
         }
 
@@ -110,12 +109,8 @@ router.get('/stats/summary', authenticate, async (req: Request, res: Response) =
         // Non-admin roles (TECHNICIAN/VIEWER/REQUESTER) are restricted to their
         // assigned facilities; supplying an unassigned facilityId is rejected.
         let effectiveFacilityId: string | string[] | undefined = facilityId as string | undefined;
-        if (user.role === UserRole.TECHNICIAN || user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
-            const assignments = await prisma.facilityAssignment.findMany({
-                where: { userId: user.id },
-                select: { facilityId: true }
-            });
-            const assignedFacilityIds = assignments.map(a => a.facilityId);
+        if (!isAdminRole(user.role)) {
+            const assignedFacilityIds = await getAssignedFacilityIds(user);
             if (effectiveFacilityId && !assignedFacilityIds.includes(effectiveFacilityId as string)) {
                 return res.status(403).json({ success: false, error: 'You do not have access to this facility' });
             }
@@ -140,7 +135,7 @@ router.get('/stats/summary', authenticate, async (req: Request, res: Response) =
 // ============================================
 // TRIGGER expiry status check
 // ============================================
-router.post('/check-expiry', authenticate, requireRole(UserRole.MANAGER), async (req: Request, res: Response) => {
+router.post('/check-expiry', authenticate, requireRole(UserRole.ADMIN), async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const prisma = getTenantPrisma(user.companyId);
@@ -174,13 +169,8 @@ router.get('/:id', authenticate, validateUUID('id'), async (req: Request, res: R
         const certificate = await getCertificateById(prisma, req.params.id, user.companyId);
 
         // Check facility access for non-admin users
-        if (user.role === UserRole.TECHNICIAN || user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
-            const hasAccess = await prisma.facilityAssignment.findFirst({
-                where: {
-                    userId: user.id,
-                    facilityId: certificate.facilityId}});
-
-            if (!hasAccess) {
+        if (!isAdminRole(user.role)) {
+            if (!(await assertFacilityAccess(user, certificate.facilityId))) {
                 res.status(403).json({ success: false, error: 'You do not have access to this certificate' });
                 return;
             }
@@ -197,6 +187,7 @@ router.get('/:id', authenticate, validateUUID('id'), async (req: Request, res: R
 // ============================================
 router.post('/',
     authenticate,
+    requireRole(UserRole.TECHNICIAN),
     hasPermission('CERTIFICATE_CREATE'),
     validateCertificateCreate,
     async (req: Request, res: Response) => {
@@ -210,9 +201,8 @@ router.post('/',
             const user = req.user!;
             const prisma = getTenantPrisma(user.companyId);
 
-            // REQUESTER cannot create certificates
-            if (user.role === UserRole.REQUESTER) {
-                res.status(403).json({ success: false, error: 'You do not have permission to create certificates' });
+            if (!(await assertFacilityAccess(user, req.body.facilityId))) {
+                res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
                 return;
             }
 
@@ -235,6 +225,7 @@ router.post('/',
 // ============================================
 router.put('/:id',
     authenticate,
+    requireRole(UserRole.TECHNICIAN),
     hasPermission('CERTIFICATE_UPDATE'),
     validateCertificateUpdate,
     async (req: Request, res: Response) => {
@@ -247,6 +238,15 @@ router.put('/:id',
 
             const user = req.user!;
             const prisma = getTenantPrisma(user.companyId);
+            const existing = await getCertificateById(prisma, req.params.id, user.companyId);
+            if (!(await assertFacilityAccess(user, existing.facilityId))) {
+                res.status(403).json({ error: { code: 'CERTIFICATE_FORBIDDEN', message: 'No access to this certificate' } });
+                return;
+            }
+            if (req.body.facilityId && !(await assertFacilityAccess(user, req.body.facilityId))) {
+                res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to the target facility' } });
+                return;
+            }
 
             const updateData: any = { ...req.body };
 
@@ -278,6 +278,7 @@ router.put('/:id',
 // ============================================
 router.delete('/:id',
     authenticate,
+    requireRole(UserRole.TECHNICIAN),
     hasPermission('CERTIFICATE_DELETE'),
     validateUUID('id'),
     async (req: Request, res: Response) => {
@@ -290,6 +291,11 @@ router.delete('/:id',
 
             const user = req.user!;
             const prisma = getTenantPrisma(user.companyId);
+            const existing = await getCertificateById(prisma, req.params.id, user.companyId);
+            if (!(await assertFacilityAccess(user, existing.facilityId))) {
+                res.status(403).json({ error: { code: 'CERTIFICATE_FORBIDDEN', message: 'No access to this certificate' } });
+                return;
+            }
 
             await deleteCertificate(prisma, req.params.id, user.companyId);
 

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { WorkOrderStatus, WorkOrderType, WorkOrderPriority } from '@prisma/client';
+import { WorkOrderStatus, WorkOrderType, WorkOrderPriority, UserRole } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
 import { createNotification } from '../utils/notifications';
 import logger from '../config/logger';
@@ -66,6 +66,86 @@ export class BusinessRuleError extends Error {
     }
 }
 
+type WorkOrderActor = { id: string; companyId: string; role: UserRole };
+
+const isAdminRole = (role: UserRole): boolean =>
+    role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN;
+
+/**
+ * Validate both authorization and referential consistency for client-supplied
+ * work-order relations. Tenant scoping alone is insufficient: a non-admin who
+ * learns another facility UUID must never be able to create/move work there.
+ */
+async function validateWorkOrderRelations(
+    db: TenantPrismaClient,
+    input: Pick<CreateWorkOrderInput, 'facilityId' | 'systemId' | 'partId' | 'assignedToId'>,
+    user: WorkOrderActor
+): Promise<void> {
+    const facilityId = input.facilityId || null;
+
+    if (!facilityId && !isAdminRole(user.role)) {
+        throw new BusinessRuleError('Facility access denied');
+    }
+
+    if (facilityId) {
+        const facility = await db.facility.findFirst({
+            where: { id: facilityId, deletedAt: null },
+            select: { id: true }
+        });
+        if (!facility) throw new BusinessRuleError('Facility not found');
+
+        if (!isAdminRole(user.role)) {
+            const assignment = await db.facilityAssignment.findFirst({
+                where: { userId: user.id, facilityId },
+                select: { id: true }
+            });
+            if (!assignment) throw new BusinessRuleError('Facility access denied');
+        }
+    }
+
+    if (input.systemId) {
+        const system = await db.system.findFirst({
+            where: { id: input.systemId, deletedAt: null },
+            select: { facilityId: true }
+        });
+        if (!system) throw new BusinessRuleError('System not found');
+        if (!facilityId || system.facilityId !== facilityId) {
+            throw new BusinessRuleError('System must belong to the selected facility');
+        }
+    }
+
+    if (input.partId) {
+        const part = await db.part.findFirst({
+            where: { id: input.partId, deletedAt: null },
+            select: { systemId: true, system: { select: { facilityId: true } } }
+        });
+        if (!part) throw new BusinessRuleError('Part not found');
+        if (!facilityId || part.system.facilityId !== facilityId) {
+            throw new BusinessRuleError('Part must belong to the selected facility');
+        }
+        if (input.systemId && part.systemId !== input.systemId) {
+            throw new BusinessRuleError('Part must belong to the selected system');
+        }
+    }
+
+    if (input.assignedToId) {
+        const assignee = await db.user.findFirst({
+            where: {
+                id: input.assignedToId,
+                deletedAt: null,
+                isActive: true,
+                ...(facilityId ? {
+                    facilityAssignments: { some: { facilityId } }
+                } : {})
+            },
+            select: { id: true }
+        });
+        if (!assignee) {
+            throw new BusinessRuleError('Assignee must be active and assigned to the selected facility');
+        }
+    }
+}
+
 // ─── Status Transition Matrix ──────────────────────────────────────────
 
 const VALID_TRANSITIONS: Record<string, string[]> = {
@@ -120,17 +200,9 @@ export async function generateWorkOrderNumber(
 export async function createWorkOrder(
     db: TenantPrismaClient,
     input: CreateWorkOrderInput,
-    user: { id: string; companyId: string }
+    user: WorkOrderActor
 ) {
-    // Verify facility if provided
-    if (input.facilityId) {
-        const facility = await db.facility.findFirst({
-            where: { id: input.facilityId, deletedAt: null }
-        });
-        if (!facility) {
-            throw new BusinessRuleError('Facility not found');
-        }
-    }
+    await validateWorkOrderRelations(db, input, user);
 
     const workOrderNumber = await generateWorkOrderNumber(db, user.companyId);
 
@@ -204,7 +276,7 @@ export async function updateWorkOrder(
     db: TenantPrismaClient,
     id: string,
     input: UpdateWorkOrderInput,
-    user: { id: string; companyId: string }
+    user: WorkOrderActor
 ) {
     const existing = await db.workOrder.findFirst({
         where: { id, deletedAt: null }
@@ -222,6 +294,13 @@ export async function updateWorkOrder(
     if (input.version !== (existing as any).version) {
         throw new OptimisticLockError();
     }
+
+    await validateWorkOrderRelations(db, {
+        facilityId: input.facilityId === undefined ? (existing.facilityId || undefined) : (input.facilityId || undefined),
+        systemId: input.systemId === undefined ? (existing.systemId || undefined) : (input.systemId || undefined),
+        partId: input.partId === undefined ? (existing.partId || undefined) : (input.partId || undefined),
+        assignedToId: input.assignedToId === undefined ? (existing.assignedToId || undefined) : (input.assignedToId || undefined),
+    }, user);
 
     const updateData: any = { version: { increment: 1 } };
     if (input.type !== undefined) updateData.type = input.type;
@@ -449,8 +528,21 @@ export async function assignWorkOrder(
 
     let assignedToNameSnapshot: string | null = null;
     if (assignedToId) {
-        const assignee = await db.user.findFirst({ where: { id: assignedToId }, select: { name: true } });
-        assignedToNameSnapshot = assignee?.name ?? null;
+        const assignee = await db.user.findFirst({
+            where: {
+                id: assignedToId,
+                deletedAt: null,
+                isActive: true,
+                ...(existing.facilityId ? {
+                    facilityAssignments: { some: { facilityId: existing.facilityId } }
+                } : {})
+            },
+            select: { name: true }
+        });
+        if (!assignee) {
+            throw new BusinessRuleError('Assignee must be active and assigned to the work order facility');
+        }
+        assignedToNameSnapshot = assignee.name;
     }
 
     const updated = await db.workOrder.update({

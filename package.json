@@ -29,7 +29,8 @@
     "check:coverage": "node scripts/check-coverage.cjs",
     "check:coverage:measure": "node scripts/check-coverage.cjs --measure",
     "test:coverage-governance": "node --test scripts/check-coverage.test.cjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:user-audit": "bash scripts/run-user-testing-audit.sh"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",

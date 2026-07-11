@@ -82,7 +82,7 @@ const SECTOR_TERMINOLOGY: Partial<Record<Sector, Partial<Terminology>>> = {
  *        <h1>{t.facilities}</h1>
  */
 export function useTerminology(): Terminology {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const user = useAuthStore((s) => s.user);
   const currentFacility = useFacilityStore((s) => s.currentFacility);
 
@@ -123,7 +123,10 @@ export function useTerminology(): Terminology {
       for (const key of Object.keys(enFallback) as (keyof Terminology)[]) {
         const localeKey = `terminology.sectors.${sector}.${key}`;
         const fallback = (enFallback as any)[key];
-        const localized = t(localeKey, fallback);
+        // Only ask i18next for keys that exist. Passing a fallback still emits
+        // missing-key warnings, which flooded the console for partial sector
+        // overrides such as MARITIME.fleet.
+        const localized = i18n.exists(localeKey) ? t(localeKey) : fallback;
         if (localized && localized !== localeKey) {
           (sectorOverrides as any)[key] = localized;
         }
@@ -135,5 +138,5 @@ export function useTerminology(): Terminology {
       ...sectorOverrides,
       ...(user?.terminology || {}),
     };
-  }, [t, user?.terminology, currentFacility?.sector]);
+  }, [t, i18n, user?.terminology, currentFacility?.sector]);
 }

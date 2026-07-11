@@ -380,6 +380,29 @@ describe('hasPermission middleware', () => {
 
         expect(res.statusCode).toBe(403);
     });
+
+    it('never lets a VIEWER rank elevate into a write permission', () => {
+        const req = createMockReq({
+            user: createMockUser({
+                role: 'VIEWER' as any,
+                rank: {
+                    id: 'r-viewer', name: 'Misconfigured viewer', level: 3,
+                    canApprove: false, department: 'General',
+                    permissions: ['CERTIFICATE_CREATE'],
+                    canManagePersonnel: false, maxManageableLevel: null,
+                    canAssignPermissions: false, canCreateRanks: false,
+                },
+            }),
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        hasPermission('CERTIFICATE_CREATE')(req, res as any, next);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('INSUFFICIENT_ROLE');
+        expect(next).not.toHaveBeenCalled();
+    });
 });
 
 describe('facility and part access middleware failures', () => {

@@ -99,6 +99,7 @@ describe('useTerminology — runtime resolution', () => {
         const { result } = renderHook(() => useTerminology());
         expect(result.current.facility).toBe('Vessel');
         expect(result.current.facilities).toBe('Fleet');
+        expect(result.current.fleet).toBe('Fleet');
     });
 
     it('Manufacturing TR locale: term.facility = "Fabrika"', async () => {

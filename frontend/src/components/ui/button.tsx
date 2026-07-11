@@ -119,7 +119,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         };
 
         const sizes = {
-            sm: 'h-8 px-3 py-1.5 text-xs rounded-btn',
+            sm: 'h-10 px-3 py-1.5 text-xs rounded-btn [@media(pointer:coarse)]:h-11',
             default: 'h-11 px-5 py-2.5 text-sm',
             lg: 'h-13 px-6 py-3 text-base',
             xl: 'h-14 px-8 py-4 text-lg',

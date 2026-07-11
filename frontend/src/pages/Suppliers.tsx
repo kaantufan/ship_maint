@@ -131,7 +131,7 @@ export default function Suppliers() {
                     <p className="page-subtitle">{i18n('suppliers.registered', { count: suppliers.length })}</p>
                 </div>
                 {canManage && (
-                    <button className="btn-primary" onClick={() => openModal()}>
+                    <button className="btn-primary min-h-11" onClick={() => openModal()}>
                         <Plus className="w-5 h-5 mr-2" />
                         {i18n('suppliers.create')}
                     </button>
@@ -153,7 +153,7 @@ export default function Suppliers() {
                     <p className="text-base font-semibold text-n-text">{i18n('suppliers.noSuppliers')}</p>
                     <p className="text-sm text-n-muted mt-1 mb-6">{i18n('suppliers.noSuppliersDesc')}</p>
                     {canManage && (
-                        <button className="btn-primary mt-4" onClick={() => openModal()}>
+                        <button className="btn-primary mt-4 min-h-11" onClick={() => openModal()}>
                             <Plus className="w-4 h-4 mr-2" />
                             {i18n('suppliers.create')}
                         </button>

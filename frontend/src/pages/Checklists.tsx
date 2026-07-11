@@ -1,7 +1,7 @@
 // A-08: Checklist Template Builder & Management
 // Admin/Manager create reusable checklist templates with multiple field types.
 // Technicians fill these on work orders.
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -22,14 +22,21 @@ import {
   type CreateTemplateInput,
 } from '../services/api/checklists';
 import { useAuthStore, isAdmin } from '../store/authStore';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../components/ui/dialog';
 
-const FIELD_TYPES: { value: ChecklistFieldType; label: string }[] = [
-  { value: 'TEXT', label: 'Text' },
-  { value: 'NUMBER', label: 'Number' },
-  { value: 'YES_NO', label: 'Yes / No' },
-  { value: 'DROPDOWN', label: 'Dropdown' },
-  { value: 'PHOTO', label: 'Photo' },
-  { value: 'SIGNATURE', label: 'Signature' },
+const FIELD_TYPES: ChecklistFieldType[] = [
+  'TEXT',
+  'NUMBER',
+  'YES_NO',
+  'DROPDOWN',
+  'PHOTO',
+  'SIGNATURE',
 ];
 
 function newField(): ChecklistFieldDef {
@@ -47,6 +54,8 @@ export default function Checklists() {
   const queryClient = useQueryClient();
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [cloneTarget, setCloneTarget] = useState<ChecklistTemplate | null>(null);
+  const [cloneName, setCloneName] = useState('');
   const [form, setForm] = useState<CreateTemplateInput>({
     name: '',
     description: '',
@@ -54,6 +63,20 @@ export default function Checklists() {
   });
 
   const canEdit = isAdmin(user);
+
+  const handleBuilderOpenChange = useCallback((open: boolean) => {
+    if (!open) {
+      setShowModal(false);
+      setEditingId(null);
+    }
+  }, []);
+
+  const handleCloneOpenChange = useCallback((open: boolean) => {
+    if (!open) {
+      setCloneTarget(null);
+      setCloneName('');
+    }
+  }, []);
 
   const { data: templates = [], isLoading } = useQuery<ChecklistTemplate[]>({
     queryKey: ['checklists', 'list'],
@@ -87,6 +110,7 @@ export default function Checklists() {
     onSuccess: () => {
       toast.success(t('checklists.cloned'));
       queryClient.invalidateQueries({ queryKey: ['checklists'] });
+      closeCloneModal();
     },
     onError: (e: any) => toast.error(e?.response?.data?.error || t('checklists.cloneFailed')),
   });
@@ -113,39 +137,51 @@ export default function Checklists() {
     setEditingId(null);
   }
 
+  function closeCloneModal() {
+    setCloneTarget(null);
+    setCloneName('');
+  }
+
   function addField() {
-    setForm({ ...form, fields: [...form.fields, newField()] });
+    setForm((current) => ({ ...current, fields: [...current.fields, newField()] }));
   }
 
   function removeField(id: string) {
-    setForm({ ...form, fields: form.fields.filter((f) => f.id !== id) });
+    setForm((current) => ({
+      ...current,
+      fields: current.fields.filter((field) => field.id !== id),
+    }));
   }
 
   function updateField(id: string, patch: Partial<ChecklistFieldDef>) {
-    setForm({
-      ...form,
-      fields: form.fields.map((f) => (f.id === id ? { ...f, ...patch } : f)),
-    });
+    setForm((current) => ({
+      ...current,
+      fields: current.fields.map((field) =>
+        field.id === id ? { ...field, ...patch } : field,
+      ),
+    }));
   }
 
   function moveField(id: string, dir: -1 | 1) {
-    const idx = form.fields.findIndex((f) => f.id === id);
-    if (idx < 0) return;
-    const newIdx = idx + dir;
-    if (newIdx < 0 || newIdx >= form.fields.length) return;
-    const newFields = [...form.fields];
-    [newFields[idx], newFields[newIdx]] = [newFields[newIdx], newFields[idx]];
-    setForm({ ...form, fields: newFields });
+    setForm((current) => {
+      const idx = current.fields.findIndex((field) => field.id === id);
+      if (idx < 0) return current;
+      const newIdx = idx + dir;
+      if (newIdx < 0 || newIdx >= current.fields.length) return current;
+      const newFields = [...current.fields];
+      [newFields[idx], newFields[newIdx]] = [newFields[newIdx], newFields[idx]];
+      return { ...current, fields: newFields };
+    });
   }
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!form.name.trim()) {
-      toast.error(t('checklists.nameRequired') || 'Name is required');
+      toast.error(t('checklists.nameRequired'));
       return;
     }
     if (form.fields.length === 0 || form.fields.some((f) => !f.label.trim())) {
-      toast.error(t('checklists.fieldsRequired') || 'All fields must have a label');
+      toast.error(t('checklists.fieldsRequired'));
       return;
     }
     if (editingId) {
@@ -156,8 +192,15 @@ export default function Checklists() {
   }
 
   function handleClone(tpl: ChecklistTemplate) {
-    const name = prompt(t('checklists.cloneName') || 'New name:', `${tpl.name} (copy)`);
-    if (name) cloneMut.mutate({ id: tpl.id, name });
+    setCloneTarget(tpl);
+    setCloneName(t('checklists.copyName', { name: tpl.name }));
+  }
+
+  function submitClone(e: React.FormEvent) {
+    e.preventDefault();
+    const name = cloneName.trim();
+    if (!cloneTarget || !name) return;
+    cloneMut.mutate({ id: cloneTarget.id, name });
   }
 
   return (
@@ -167,16 +210,16 @@ export default function Checklists() {
         <div>
           <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
             <ClipboardCheck className="text-n-accent" size={28} />
-            {t('checklists.title') || 'Checklist Templates'}
+            {t('checklists.title')}
           </h1>
           <p className="text-n-muted mt-1">
-            {t('checklists.subtitle') || 'Reusable inspection and completion forms for work orders.'}
+            {t('checklists.subtitle')}
           </p>
         </div>
         {canEdit && (
           <button onClick={openCreate} className="btn btn-primary flex items-center gap-2">
             <Plus size={18} />
-            {t('checklists.create') || 'New Template'}
+            {t('checklists.create')}
           </button>
         )}
       </div>
@@ -187,15 +230,14 @@ export default function Checklists() {
         <div className="rounded-[var(--n-radius-card)] border border-n-border bg-n-panel p-8 text-center">
           <ClipboardCheck className="mx-auto mb-4 text-n-muted" size={48} />
           <h3 className="text-lg font-semibold mb-2">
-            {t('checklists.empty') || 'No checklist templates'}
+            {t('checklists.empty')}
           </h3>
           <p className="text-n-muted mb-4">
-            {t('checklists.emptyHint') ||
-              'Build your first template — define fields once, use them on many work orders.'}
+            {t('checklists.emptyHint')}
           </p>
           {canEdit && (
             <button onClick={openCreate} className="btn btn-primary">
-              {t('checklists.createFirst') || 'Create First Template'}
+              {t('checklists.createFirst')}
             </button>
           )}
         </div>
@@ -217,14 +259,14 @@ export default function Checklists() {
                       : 'bg-n-muted/20 text-n-muted'
                   }`}
                 >
-                  {tpl.isActive ? t('common.active') || 'Active' : t('common.inactive') || 'Inactive'}
+                  {tpl.isActive ? t('common.active') : t('common.inactive')}
                 </span>
               </div>
               {tpl.description && (
                 <p className="text-sm text-n-muted mb-3 line-clamp-2">{tpl.description}</p>
               )}
               <div className="text-sm text-n-muted">
-                {tpl.fields.length} {t('checklists.fields') || 'field(s)'}
+                {tpl.fields.length} {t('checklists.fields')}
               </div>
               {canEdit && (
                 <div className="flex gap-2 mt-4 pt-4 border-t border-n-border">
@@ -232,14 +274,14 @@ export default function Checklists() {
                     onClick={() => openEdit(tpl)}
                     className="btn btn-sm btn-secondary flex items-center gap-1 flex-1"
                   >
-                    <PencilSimple size={14} /> {t('common.edit') || 'Edit'}
+                    <PencilSimple size={14} /> {t('common.edit')}
                   </button>
                   <button
                     onClick={() => handleClone(tpl)}
-                    className="btn btn-sm btn-ghost"
-                    title={t('checklists.clone') || 'Clone'}
+                    className="btn btn-sm btn-ghost min-h-[44px] min-w-[44px]"
+                    aria-label={t('checklists.cloneTemplate', { name: tpl.name })}
                   >
-                    <Copy size={14} />
+                    <Copy size={16} aria-hidden="true" />
                   </button>
                 </div>
               )}
@@ -249,42 +291,50 @@ export default function Checklists() {
       )}
 
       {/* Create/Edit Modal — Field Builder */}
-      {showModal && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+      <Dialog
+        open={showModal}
+        onOpenChange={handleBuilderOpenChange}
+      >
+        <DialogContent
+          className="max-w-3xl max-h-[90vh] overflow-hidden"
+          aria-labelledby="checklist-builder-title"
+        >
           <form
             onSubmit={submit}
-            className="bg-n-panel border border-n-border rounded-xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col"
+            className="flex max-h-[90vh] flex-col"
           >
-            <div className="p-6 border-b border-n-border">
-              <h2 className="text-xl font-semibold">
+            <DialogHeader className="border-b border-n-border pr-16 pb-4">
+              <DialogTitle id="checklist-builder-title">
                 {editingId
-                  ? t('checklists.editTitle') || 'Edit Template'
-                  : t('checklists.createTitle') || 'Create Template'}
-              </h2>
-            </div>
+                  ? t('checklists.editTitle')
+                  : t('checklists.createTitle')}
+              </DialogTitle>
+            </DialogHeader>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
               <div>
-                <label className="block text-sm font-medium mb-1">
-                  {t('checklists.name') || 'Name'} *
+                <label htmlFor="checklist-template-name" className="block text-sm font-medium mb-1">
+                  {t('checklists.name')} *
                 </label>
                 <input
+                  id="checklist-template-name"
                   type="text"
                   value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  onChange={(e) => setForm((current) => ({ ...current, name: e.target.value }))}
                   className="input w-full"
-                  placeholder={t('checklists.namePlaceholder') || 'e.g. Daily Equipment Inspection'}
+                  placeholder={t('checklists.namePlaceholder')}
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium mb-1">
-                  {t('checklists.description') || 'Description'}
+                <label htmlFor="checklist-template-description" className="block text-sm font-medium mb-1">
+                  {t('checklists.description')}
                 </label>
                 <textarea
+                  id="checklist-template-description"
                   value={form.description}
-                  onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  onChange={(e) => setForm((current) => ({ ...current, description: e.target.value }))}
                   className="input w-full"
                   rows={2}
                 />
@@ -292,121 +342,194 @@ export default function Checklists() {
 
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-sm font-medium">
-                    {t('checklists.fieldsLabel') || 'Fields'}
-                  </label>
+                  <h3 className="text-sm font-medium">
+                    {t('checklists.fieldsLabel')}
+                  </h3>
                   <button
                     type="button"
                     onClick={addField}
                     className="btn btn-sm btn-secondary flex items-center gap-1"
                   >
-                    <Plus size={14} /> {t('checklists.addField') || 'Add field'}
+                    <Plus size={14} /> {t('checklists.addField')}
                   </button>
                 </div>
 
                 <div className="space-y-3">
                   {form.fields.map((field, idx) => (
-                    <div
+                    <fieldset
                       key={field.id}
                       className="rounded-lg border border-n-border bg-n-bg p-3"
                     >
-                      <div className="flex items-center gap-2 mb-2">
-                        <span className="text-xs text-n-muted w-6">{idx + 1}.</span>
-                        <input
-                          type="text"
-                          value={field.label}
-                          onChange={(e) => updateField(field.id, { label: e.target.value })}
-                          className="input flex-1"
-                          placeholder={t('checklists.fieldLabelPlaceholder') || 'Field label'}
-                          required
-                        />
-                        <select
-                          value={field.type}
-                          onChange={(e) =>
-                            updateField(field.id, {
-                              type: e.target.value as ChecklistFieldType,
-                            })
-                          }
-                          className="input w-32"
-                        >
-                          {FIELD_TYPES.map((ft) => (
-                            <option key={ft.value} value={ft.value}>
-                              {t(`checklists.fieldTypes.${ft.value}`, ft.label)}
-                            </option>
-                          ))}
-                        </select>
-                        <label className="flex items-center gap-1 text-xs text-n-muted">
+                      <legend className="sr-only">
+                        {t('checklists.fieldGroup', { position: idx + 1 })}
+                      </legend>
+                      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_10rem_auto]">
+                        <div>
+                          <label
+                            htmlFor={`checklist-field-label-${field.id}`}
+                            className="mb-1 block text-xs font-medium text-n-muted"
+                          >
+                            {t('checklists.fieldLabel')}
+                          </label>
+                          <input
+                            id={`checklist-field-label-${field.id}`}
+                            type="text"
+                            value={field.label}
+                            onChange={(e) => updateField(field.id, { label: e.target.value })}
+                            className="input w-full"
+                            placeholder={t('checklists.fieldLabelPlaceholder')}
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`checklist-field-type-${field.id}`}
+                            className="mb-1 block text-xs font-medium text-n-muted"
+                          >
+                            {t('checklists.fieldType')}
+                          </label>
+                          <select
+                            id={`checklist-field-type-${field.id}`}
+                            value={field.type}
+                            onChange={(e) =>
+                              updateField(field.id, {
+                                type: e.target.value as ChecklistFieldType,
+                              })
+                            }
+                            className="input w-full"
+                          >
+                            {FIELD_TYPES.map((fieldType) => (
+                              <option key={fieldType} value={fieldType}>
+                                {t(`checklists.fieldTypes.${fieldType}`)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <label className="flex min-h-[44px] items-center gap-2 self-end text-sm text-n-muted">
                           <input
                             type="checkbox"
                             checked={field.required}
                             onChange={(e) =>
                               updateField(field.id, { required: e.target.checked })
                             }
+                            aria-label={t('checklists.requiredField', { position: idx + 1 })}
                           />
-                          {t('checklists.required') || 'Req'}
+                          {t('checklists.required')}
                         </label>
+                      </div>
+                      <div className="mt-3 flex justify-end gap-1 border-t border-n-border pt-3">
                         <button
                           type="button"
                           onClick={() => moveField(field.id, -1)}
                           disabled={idx === 0}
-                          className="btn btn-xs btn-ghost disabled:opacity-30"
+                          className="btn btn-ghost min-h-[44px] min-w-[44px] p-0 disabled:opacity-30"
+                          aria-label={t('checklists.moveFieldUp', { position: idx + 1 })}
                         >
-                          <ArrowUp size={12} />
+                          <ArrowUp size={16} aria-hidden="true" />
                         </button>
                         <button
                           type="button"
                           onClick={() => moveField(field.id, 1)}
                           disabled={idx === form.fields.length - 1}
-                          className="btn btn-xs btn-ghost disabled:opacity-30"
+                          className="btn btn-ghost min-h-[44px] min-w-[44px] p-0 disabled:opacity-30"
+                          aria-label={t('checklists.moveFieldDown', { position: idx + 1 })}
                         >
-                          <ArrowDown size={12} />
+                          <ArrowDown size={16} aria-hidden="true" />
                         </button>
                         <button
                           type="button"
                           onClick={() => removeField(field.id)}
-                          className="btn btn-xs btn-ghost text-n-crit"
+                          className="btn btn-ghost min-h-[44px] min-w-[44px] p-0 text-n-crit"
                           disabled={form.fields.length === 1}
+                          aria-label={t('checklists.removeField', { position: idx + 1 })}
                         >
-                          <Trash size={12} />
+                          <Trash size={16} aria-hidden="true" />
                         </button>
                       </div>
                       {field.type === 'DROPDOWN' && (
-                        <input
-                          type="text"
-                          value={(field.options || []).join(', ')}
-                          onChange={(e) =>
-                            updateField(field.id, {
-                              options: e.target.value
-                                .split(',')
-                                .map((s) => s.trim())
-                                .filter(Boolean),
-                            })
-                          }
-                          className="input w-full text-xs"
-                          placeholder={t('checklists.optionsPlaceholder') || 'Options (comma-separated): OK, Needs attention, Critical'}
-                        />
+                        <div className="mt-3">
+                          <label
+                            htmlFor={`checklist-field-options-${field.id}`}
+                            className="mb-1 block text-xs font-medium text-n-muted"
+                          >
+                            {t('checklists.options')}
+                          </label>
+                          <input
+                            id={`checklist-field-options-${field.id}`}
+                            type="text"
+                            value={(field.options || []).join(', ')}
+                            onChange={(e) =>
+                              updateField(field.id, {
+                                options: e.target.value
+                                  .split(',')
+                                  .map((s) => s.trim())
+                                  .filter(Boolean),
+                              })
+                            }
+                            className="input w-full text-sm"
+                            placeholder={t('checklists.optionsPlaceholder')}
+                          />
+                        </div>
                       )}
-                    </div>
+                    </fieldset>
                   ))}
                 </div>
               </div>
             </div>
 
-            <div className="p-6 border-t border-n-border flex gap-2 justify-end">
+            <DialogFooter className="border-t border-n-border px-6 py-4">
               <button type="button" onClick={closeModal} className="btn btn-secondary">
-                {t('common.cancel') || 'Cancel'}
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 className="btn btn-primary"
                 disabled={createMut.isPending || updateMut.isPending}
               >
-                {editingId ? t('common.save') || 'Save' : t('common.create') || 'Create'}
+                {editingId ? t('common.save') : t('common.create')}
               </button>
-            </div>
+            </DialogFooter>
           </form>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={cloneTarget !== null}
+        onOpenChange={handleCloneOpenChange}
+      >
+        <DialogContent aria-labelledby="checklist-clone-title">
+          <form onSubmit={submitClone}>
+            <DialogHeader className="pr-16">
+              <DialogTitle id="checklist-clone-title">{t('checklists.clone')}</DialogTitle>
+            </DialogHeader>
+            <div className="px-6 py-4">
+              <label htmlFor="checklist-clone-name" className="mb-1 block text-sm font-medium">
+                {t('checklists.cloneName')}
+              </label>
+              <input
+                id="checklist-clone-name"
+                type="text"
+                value={cloneName}
+                onChange={(e) => setCloneName(e.target.value)}
+                className="input w-full"
+                required
+              />
+            </div>
+            <DialogFooter>
+              <button type="button" onClick={closeCloneModal} className="btn btn-secondary">
+                {t('common.cancel')}
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={cloneMut.isPending || !cloneName.trim()}
+              >
+                {t('checklists.clone')}
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

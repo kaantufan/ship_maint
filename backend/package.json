@@ -14,7 +14,10 @@
         "db:migrate": "prisma migrate dev",
         "db:migrate:deploy": "prisma migrate deploy",
         "db:generate": "prisma generate",
-        "db:seed": "ts-node prisma/seed.ts",
+    "db:seed": "ts-node prisma/seed.ts",
+    "test:fixture:fingerprint": "ts-node prisma/user-testing-fixture.ts fingerprint",
+    "test:fixture:create": "ts-node prisma/user-testing-fixture.ts create",
+    "test:fixture:cleanup": "ts-node prisma/user-testing-fixture.ts cleanup",
         "verify:security": "ts-node scripts/security-verification.ts",
         "verify:security:verbose": "VERBOSE=1 ts-node scripts/security-verification.ts"
     },

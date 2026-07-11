@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { UserRole } from '@prisma/client';
 import {
     createWorkOrder,
     updateWorkOrder,
@@ -43,6 +44,12 @@ function createMockDb() {
         facility: {
             findFirst: vi.fn().mockResolvedValue(null),
         },
+        facilityAssignment: {
+            findFirst: vi.fn().mockResolvedValue(null),
+        },
+        system: {
+            findFirst: vi.fn().mockResolvedValue(null),
+        },
         maintenanceRecord: {
             create: vi.fn().mockResolvedValue({ id: 'mr-1' }),
         },
@@ -61,7 +68,7 @@ function createMockDb() {
     return db;
 }
 
-const testUser = { id: 'user-1', companyId: 'company-1' };
+const testUser = { id: 'user-1', companyId: 'company-1', role: UserRole.ADMIN };
 
 // ─────────────────────────────────────────────────────────────────────
 // generateWorkOrderNumber
@@ -200,6 +207,33 @@ describe('createWorkOrder', () => {
         ).resolves.toBeDefined();
     });
 
+    it('rejects a technician creating work in an unassigned facility', async () => {
+        db.facility.findFirst.mockResolvedValue({ id: 'f-2' });
+        db.facilityAssignment.findFirst.mockResolvedValue(null);
+
+        await expect(createWorkOrder(
+            db,
+            { title: 'Cross-facility attempt', facilityId: 'f-2' },
+            { ...testUser, role: UserRole.TECHNICIAN }
+        )).rejects.toThrow('Facility access denied');
+
+        expect(db.workOrder.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a related part from another facility', async () => {
+        db.facility.findFirst.mockResolvedValue({ id: 'f-1' });
+        db.part.findFirst.mockResolvedValue({
+            systemId: 'sys-2',
+            system: { facilityId: 'f-2' },
+        });
+
+        await expect(createWorkOrder(
+            db,
+            { title: 'Mismatched asset', facilityId: 'f-1', partId: 'part-2' },
+            testUser
+        )).rejects.toThrow('Part must belong to the selected facility');
+    });
+
     it('creates checklist items when provided', async () => {
         db.workOrder.findFirst.mockResolvedValue(null);
         db.workOrder.create.mockResolvedValue(buildWorkOrder());
@@ -282,6 +316,7 @@ describe('updateWorkOrder', () => {
     it('updates work order and increments version', async () => {
         const existing = buildWorkOrder({ status: 'OPEN', version: 1 });
         db.workOrder.findFirst.mockResolvedValue(existing);
+        db.facility.findFirst.mockResolvedValue({ id: existing.facilityId });
         db.workOrder.update.mockResolvedValue({ ...existing, title: 'Updated', version: 2 });
 
         const result = await updateWorkOrder(
@@ -307,6 +342,7 @@ describe('updateWorkOrder', () => {
     it('clears nullable fields when set to null', async () => {
         const existing = buildWorkOrder({ status: 'DRAFT', version: 0, scheduledDate: new Date(), estimatedHours: 5 });
         db.workOrder.findFirst.mockResolvedValue(existing);
+        db.facility.findFirst.mockResolvedValue({ id: existing.facilityId });
         db.workOrder.update.mockResolvedValue({ ...existing, scheduledDate: null, estimatedHours: null });
 
         await updateWorkOrder(
@@ -599,6 +635,7 @@ describe('assignWorkOrder', () => {
     it('auto-promotes DRAFT to OPEN when assignee is set', async () => {
         const existing = buildWorkOrder({ status: 'DRAFT', version: 0 });
         db.workOrder.findFirst.mockResolvedValue(existing);
+        db.user.findFirst.mockResolvedValue({ name: 'Assigned Tech' });
         db.workOrder.update.mockResolvedValue({ ...existing, status: 'OPEN', assignedToId: 'user-2' });
 
         await assignWorkOrder(db, existing.id, 'user-2', 0, testUser);
@@ -611,12 +648,30 @@ describe('assignWorkOrder', () => {
     it('keeps current status when assigning in non-DRAFT state', async () => {
         const existing = buildWorkOrder({ status: 'IN_PROGRESS', version: 1 });
         db.workOrder.findFirst.mockResolvedValue(existing);
+        db.user.findFirst.mockResolvedValue({ name: 'Assigned Tech' });
         db.workOrder.update.mockResolvedValue({ ...existing, assignedToId: 'user-3' });
 
         await assignWorkOrder(db, existing.id, 'user-3', 1, testUser);
 
         const updateCall = db.workOrder.update.mock.calls[0][0];
         expect(updateCall.data.status).toBe('IN_PROGRESS');
+    });
+
+    it('rejects an assignee who is not assigned to the work order facility', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1, facilityId: 'facility-a' });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+        db.user.findFirst.mockResolvedValue(null);
+
+        await expect(assignWorkOrder(db, existing.id, 'user-other', 1, testUser))
+            .rejects.toThrow('Assignee must be active and assigned to the work order facility');
+
+        expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: 'user-other',
+                facilityAssignments: { some: { facilityId: 'facility-a' } },
+            }),
+        }));
+        expect(db.workOrder.update).not.toHaveBeenCalled();
     });
 
     it('can unassign by passing null', async () => {

@@ -2,17 +2,21 @@ import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { useForm } from 'react-hook-form';
+import { FieldErrors, useForm } from 'react-hook-form';
 import { ArrowLeft, FloppyDisk as Save, FileText, Buildings as Building2, Calendar, CurrencyDollar as DollarSign, Warning as AlertTriangle } from '@phosphor-icons/react';
 import { surveysAPI, SurveyType, ClassSociety, SurveyFinding, Survey } from '../services/api/surveys';
 import { certificatesAPI } from '../services/api/certificates';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isManager } from '../store/authStore';
+import { useFacilityStore } from '../store/facilityStore';
 import { useTerminology } from '../hooks/useTerminology';
 import toast from 'react-hot-toast';
 import { FindingsList } from '../components/surveys/FindingsList';
 import { motion } from 'framer-motion';
+import ConfirmDialog from '../components/ConfirmDialog';
+import FormErrorSummary from '../components/FormErrorSummary';
+import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 
 // Survey type values — labels resolved via i18n (surveys.types.*)
 const SURVEY_TYPES = Object.values(SurveyType);
@@ -54,12 +58,15 @@ export default function SurveyCreate() {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { user } = useAuthStore();
+    const currentFacility = useFacilityStore((state) => state.currentFacility);
     const t = useTerminology();
     const { t: i18t } = useTranslation();
     const isEditMode = !!id;
 
     const [submitting, setSubmitting] = useState(false);
     const [findings, setFindings] = useState<SurveyFinding[]>([]);
+    const [findingsDirty, setFindingsDirty] = useState(false);
+    const [submitErrors, setSubmitErrors] = useState<string[]>([]);
 
     // RBAC check
     const canManage = isManager(user);
@@ -67,8 +74,9 @@ export default function SurveyCreate() {
     const {
         register,
         handleSubmit,
-        formState: { errors },
+        formState: { errors, isDirty: formIsDirty },
         setValue,
+        setError,
         watch,
         reset,
     } = useForm<SurveyFormData>({
@@ -89,6 +97,7 @@ export default function SurveyCreate() {
             certificateId: '',
         },
     });
+    const unsavedGuard = useUnsavedChangesGuard(formIsDirty || findingsDirty);
 
     const facilityId = watch('facilityId');
 
@@ -139,13 +148,16 @@ export default function SurveyCreate() {
                 certificateId: (survey as any).certificateId || '',
             });
             setFindings(survey.findings || []);
+            setFindingsDirty(false);
         }
     }, [isEditMode, survey, reset]);
 
     // Set default facility for create mode
     useEffect(() => {
         if (!isEditMode && facilities.length > 0 && !facilityId) {
-            const preferredFacility = (user as any)?.primaryFacilityId || localStorage.getItem('preferredFacility');
+            const preferredFacility = currentFacility?.id
+                || (user as any)?.primaryFacilityId
+                || localStorage.getItem('preferredFacility');
             const defaultFacility = preferredFacility && facilities.find((f: any) => f.id === preferredFacility)
                 ? preferredFacility
                 : facilities[0]?.id;
@@ -153,7 +165,7 @@ export default function SurveyCreate() {
                 setValue('facilityId', defaultFacility);
             }
         }
-    }, [facilities, isEditMode, setValue, facilityId, user]);
+    }, [currentFacility?.id, facilities, isEditMode, setValue, facilityId, user]);
 
     // Create/Update mutation
     const mutation = useMutation({
@@ -166,10 +178,13 @@ export default function SurveyCreate() {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['surveys'] });
             toast.success(isEditMode ? i18t('surveys.updated') || 'Survey updated successfully' : i18t('surveys.created') || 'Survey created successfully');
+            unsavedGuard.markSaved();
             navigate('/surveys');
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || (isEditMode ? i18t('surveys.updateFailed') : i18t('surveys.createFailed')));
+            const message = error.response?.data?.error?.message || (isEditMode ? i18t('surveys.updateFailed') : i18t('surveys.createFailed'));
+            setSubmitErrors([message]);
+            toast.error(message);
         },
     });
 
@@ -180,6 +195,7 @@ export default function SurveyCreate() {
         }
 
         try {
+            setSubmitErrors([]);
             setSubmitting(true);
 
             // Validate required fields
@@ -212,7 +228,10 @@ export default function SurveyCreate() {
                 const windowStart = new Date(data.windowStart);
                 const windowEnd = new Date(data.windowEnd);
                 if (windowEnd < windowStart) {
-                    toast.error(i18t('surveys.windowInvalid'));
+                    const message = i18t('surveys.windowInvalid');
+                    setError('windowEnd', { type: 'validate', message });
+                    setSubmitErrors([message]);
+                    toast.error(message);
                     setSubmitting(false);
                     return;
                 }
@@ -237,10 +256,21 @@ export default function SurveyCreate() {
             };
 
             await mutation.mutateAsync(payload);
+        } catch {
+            // Mutation onError owns the user-facing summary and toast.
         } finally {
             setSubmitting(false);
         }
     };
+
+    const onInvalid = (invalidErrors: FieldErrors<SurveyFormData>) => {
+        const messages = Object.values(invalidErrors)
+            .map((error) => error?.message)
+            .filter((message): message is string => typeof message === 'string');
+        setSubmitErrors(messages.length > 0 ? messages : [i18t('common.validationErrorSummary')]);
+    };
+
+    const leaveForm = () => unsavedGuard.requestNavigation(() => navigate('/surveys'));
 
     // Redirect if user doesn't have permission
     if (!canManage) {
@@ -272,7 +302,8 @@ export default function SurveyCreate() {
             {/* Header */}
             <div className="flex items-center gap-3">
                 <button
-                    onClick={() => navigate('/surveys')}
+                    onClick={leaveForm}
+                    aria-label={i18t('common.back')}
                     className="p-2 rounded-lg hover:bg-n-panel-alt transition-colors"
                 >
                     <ArrowLeft size={20} className="text-n-muted" />
@@ -289,7 +320,8 @@ export default function SurveyCreate() {
                 </div>
             </div>
 
-            <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+            <form onSubmit={handleSubmit(onSubmit, onInvalid)} noValidate className="space-y-6">
+                <FormErrorSummary title={i18t('common.validationErrorSummary')} errors={submitErrors} />
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                     {/* Main Form */}
                     <div className="lg:col-span-2 space-y-6">
@@ -310,7 +342,7 @@ export default function SurveyCreate() {
                                         {i18t('surveys.type') || 'Survey Type'} <span className="text-n-crit">*</span>
                                     </label>
                                     <select
-                                        {...register('surveyType', { required: true })}
+                                        {...register('surveyType', { required: i18t('surveys.typeRequired') })}
                                         className="input w-full"
                                     >
                                         {SURVEY_TYPES.map((value) => (
@@ -326,7 +358,7 @@ export default function SurveyCreate() {
                                         {i18t('surveys.classSociety') || 'Class Society'} <span className="text-n-crit">*</span>
                                     </label>
                                     <select
-                                        {...register('classSociety', { required: true })}
+                                        {...register('classSociety', { required: i18t('surveys.classSocietyRequired') })}
                                         className="input w-full"
                                     >
                                         {Object.entries(classSocietyLabels).map(([value, label]) => (
@@ -369,7 +401,7 @@ export default function SurveyCreate() {
                                     </label>
                                     <input
                                         type="date"
-                                        {...register('dueDate', { required: true })}
+                                        {...register('dueDate', { required: i18t('surveys.dueDateRequired') })}
                                         className="input w-full"
                                     />
                                     {errors.dueDate && (
@@ -515,7 +547,13 @@ export default function SurveyCreate() {
                                     </span>
                                 )}
                             </div>
-                            <FindingsList findings={findings} onChange={setFindings} />
+                            <FindingsList
+                                findings={findings}
+                                onChange={(nextFindings) => {
+                                    setFindings(nextFindings);
+                                    setFindingsDirty(true);
+                                }}
+                            />
                         </motion.div>
                     </div>
 
@@ -539,7 +577,7 @@ export default function SurveyCreate() {
                                     <div className="h-10 bg-n-panel-alt rounded animate-pulse" />
                                 ) : (
                                     <select
-                                        {...register('facilityId', { required: true })}
+                                        {...register('facilityId', { required: i18t('surveys.facilityRequired', { facility: t.facility }) })}
                                         className="input w-full"
                                     >
                                         <option value="">{i18t('common.select') || 'Select...'}</option>
@@ -597,7 +635,7 @@ export default function SurveyCreate() {
                         >
                             <button
                                 type="button"
-                                onClick={() => navigate('/surveys')}
+                                onClick={leaveForm}
                                 className="btn-secondary w-full"
                             >
                                 {i18t('common.cancel') || 'Cancel'}
@@ -616,6 +654,16 @@ export default function SurveyCreate() {
                     </div>
                 </div>
             </form>
+            <ConfirmDialog
+                isOpen={unsavedGuard.isConfirmOpen}
+                onClose={unsavedGuard.cancelDiscard}
+                onConfirm={unsavedGuard.confirmDiscard}
+                title={i18t('common.unsavedChangesTitle')}
+                message={i18t('common.unsavedChangesMessage')}
+                confirmText={i18t('common.discardChanges')}
+                cancelText={i18t('common.stayOnPage')}
+                isDestructive
+            />
         </div>
     );
 }

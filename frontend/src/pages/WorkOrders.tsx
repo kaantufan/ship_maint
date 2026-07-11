@@ -1,17 +1,18 @@
-import { useState, useCallback } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useState, useCallback, useEffect } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { motion } from 'framer-motion';
 import {
     ClipboardText as ClipboardList, Plus, Calendar, Clock,
     CaretRight as ChevronRight,
+    CaretDown,
+    Funnel as Filter,
     User, Buildings as Building2, Wrench, ListDashes as LayoutList, Kanban
 } from '@phosphor-icons/react';
 import SearchInput from '../components/SearchInput';
 import { workOrdersAPI, facilitiesAPI, personnelAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
-import { useAuthStore, isAdmin, hasPermission } from '../store/authStore';
+import { useAuthStore, isAdmin, canWriteWithPermission } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { useTerminology } from '../hooks/useTerminology';
 import WorkOrderCreateModal from '../components/WorkOrderCreateModal';
@@ -76,16 +77,25 @@ export default function WorkOrders() {
     const { currentFacility } = useFacilityStore();
     const t = useTerminology();
     const { t: i18t } = useTranslation();
-    const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
+    const [filtersOpen, setFiltersOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState('');
     const [typeFilter, setTypeFilter] = useState('');
     const [priorityFilter, setPriorityFilter] = useState('');
     const [facilityFilter, setFacilityFilter] = useState(currentFacility?.id || '');
+    const canCreate = canWriteWithPermission(user, 'WORK_ORDER_CREATE');
     // Open create modal immediately when URL has ?create=true (e.g. dashboard quick-action)
-    const [showCreateModal, setShowCreateModal] = useState(() => searchParams.get('create') === 'true');
+    const [showCreateModal, setShowCreateModal] = useState(
+        () => canCreate && searchParams.get('create') === 'true',
+    );
+
+    // The header facility selector is the application-wide scope. Keep this
+    // page's local filter aligned when users switch facilities after mount.
+    useEffect(() => {
+        setFacilityFilter(currentFacility?.id || '');
+    }, [currentFacility?.id]);
 
     // Stable close handler — clears the ?create=true URL param so that
     // refreshing the page does not unexpectedly re-open the modal (B8).
@@ -93,12 +103,22 @@ export default function WorkOrders() {
     const closeCreateModal = useCallback(() => {
         setShowCreateModal(false);
         if (searchParams.get('create')) {
-            searchParams.delete('create');
-            setSearchParams(searchParams, { replace: true });
+            const nextParams = new URLSearchParams(searchParams);
+            nextParams.delete('create');
+            setSearchParams(nextParams, { replace: true });
         }
     }, [searchParams, setSearchParams]);
 
-    const canCreate = hasPermission(user, 'WORK_ORDER_CREATE') || isAdmin(user);
+    // Direct navigation must obey the same guard as the visible create button.
+    // Clear a stale/deep-linked query param instead of presenting a form the API
+    // will reject. `isOpen` below also keeps this flash-free on first render.
+    useEffect(() => {
+        if (canCreate || searchParams.get('create') !== 'true') return;
+        setShowCreateModal(false);
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.delete('create');
+        setSearchParams(nextParams, { replace: true });
+    }, [canCreate, searchParams, setSearchParams]);
 
     // React Query: fetch work orders
     const workOrderParams = {
@@ -131,6 +151,21 @@ export default function WorkOrders() {
         queryFn: () => facilitiesAPI.getAll(),
     });
     const facilities = facilitiesData?.data || [];
+
+    const defaultFacilityFilter = currentFacility?.id || '';
+    const activeFilterCount = [
+        statusFilter,
+        typeFilter,
+        priorityFilter,
+        facilityFilter !== defaultFacilityFilter ? facilityFilter : '',
+    ].filter(Boolean).length;
+
+    const clearFilters = () => {
+        setStatusFilter('');
+        setTypeFilter('');
+        setPriorityFilter('');
+        setFacilityFilter(defaultFacilityFilter);
+    };
 
     // React Query: fetch personnel (admin only)
     const { data: personnelData } = useQuery({
@@ -177,25 +212,27 @@ export default function WorkOrders() {
                         style={{ background: 'rgb(var(--n-panel-alt))', border: '1px solid rgb(var(--n-border))' }}>
                         <button
                             onClick={() => setViewMode('list')}
-                            className="p-2 rounded-lg transition-all duration-180"
+                            className="min-h-[44px] min-w-[44px] p-2 rounded-btn transition-colors duration-120"
                             style={viewMode === 'list' ? {
                                 background: 'rgb(var(--n-accent) / 0.14)',
                                 color: 'rgb(var(--n-accent))',
                             } : { color: 'rgb(var(--n-muted))' }}
                             title={i18t('workOrders.listView')}
                             aria-label={i18t('workOrders.listView')}
+                            aria-pressed={viewMode === 'list'}
                         >
                             <LayoutList size={17} />
                         </button>
                         <button
                             onClick={() => setViewMode('kanban')}
-                            className="p-2 rounded-lg transition-all duration-180"
+                            className="min-h-[44px] min-w-[44px] p-2 rounded-btn transition-colors duration-120"
                             style={viewMode === 'kanban' ? {
                                 background: 'rgb(var(--n-accent) / 0.14)',
                                 color: 'rgb(var(--n-accent))',
                             } : { color: 'rgb(var(--n-muted))' }}
                             title={i18t('workOrders.kanbanView')}
                             aria-label={i18t('workOrders.kanbanView')}
+                            aria-pressed={viewMode === 'kanban'}
                         >
                             <Kanban size={17} />
                         </button>
@@ -203,10 +240,10 @@ export default function WorkOrders() {
                     {canCreate && (
                         <button
                             onClick={() => setShowCreateModal(true)}
-                            className="btn-primary flex items-center gap-2"
+                            className="btn-primary min-h-[44px] whitespace-nowrap"
                         >
                             <Plus size={18} />
-                            <span className="hidden sm:inline">{i18t('workOrders.create')}</span>
+                            <span>{i18t('workOrders.create')}</span>
                         </button>
                     )}
                 </div>
@@ -216,13 +253,16 @@ export default function WorkOrders() {
             {stats && (
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                     {[
-                        { label: i18t('workOrders.draft'), value: stats.draft, color: 'text-n-accent' },
-                        { label: i18t('workOrders.open'), value: stats.open, color: 'text-n-accent' },
-                        { label: i18t('workOrders.inProgress'), value: stats.inProgress, color: 'text-n-warn' },
-                        { label: i18t('workOrders.completedLast30'), value: stats.completed, color: 'text-n-ok' },
-                        { label: i18t('workOrders.overdue'), value: stats.overdue, color: 'text-n-crit' },
+                        { label: i18t('workOrders.overdue'), value: stats.overdue, color: 'text-n-crit', critical: Number(stats.overdue) > 0 },
+                        { label: i18t('workOrders.open'), value: stats.open, color: 'text-n-accent', critical: false },
+                        { label: i18t('workOrders.inProgress'), value: stats.inProgress, color: 'text-n-warn', critical: false },
+                        { label: i18t('workOrders.draft'), value: stats.draft, color: 'text-n-muted', critical: false },
+                        { label: i18t('workOrders.completedLast30'), value: stats.completed, color: 'text-n-ok', critical: false },
                     ].map((s) => (
-                        <div key={s.label} className="card !p-3 text-center">
+                        <div
+                            key={s.label}
+                            className={`card !p-3 text-center ${s.critical ? 'col-span-2 sm:col-span-1 !border-n-crit/30 bg-n-crit/5' : ''}`}
+                        >
                             <p className={`text-2xl font-bold tabular-nums ${s.color}`}>{s.value}</p>
                             <p className="font-mono text-[9px] uppercase tracking-[0.08em] text-n-muted mt-1">{s.label}</p>
                         </div>
@@ -231,32 +271,67 @@ export default function WorkOrders() {
             )}
 
             {/* Filters */}
-            <div className="flex flex-col sm:flex-row flex-wrap gap-3">
-                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={i18t('workOrders.searchPlaceholder')} className="flex-1 w-full sm:w-auto min-w-[200px]" />
-                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="input w-full sm:w-auto min-w-[130px]">
-                    <option value="">{i18t('workOrders.allStatuses')}</option>
-                    {Object.entries(STATUS_KEYS).map(([k, key]) => (
-                        <option key={k} value={k}>{i18t(key)}</option>
-                    ))}
-                </select>
-                <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="input w-full sm:w-auto min-w-[120px]">
-                    <option value="">{i18t('workOrders.allTypes')}</option>
-                    {Object.entries(TYPE_KEYS).map(([k, v]) => (
-                        <option key={k} value={k}>{i18t(v.key)}</option>
-                    ))}
-                </select>
-                <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="input w-full sm:w-auto min-w-[120px]">
-                    <option value="">{i18t('workOrders.allPriorities')}</option>
-                    {Object.entries(PRIORITY_KEYS).map(([k, key]) => (
-                        <option key={k} value={k}>{i18t(key)}</option>
-                    ))}
-                </select>
-                <select value={facilityFilter} onChange={(e) => setFacilityFilter(e.target.value)} className="input w-full sm:w-auto min-w-[140px]">
-                    {isAdmin(user) && <option value="">{i18t('common.all')} {t.facilities}</option>}
-                    {facilities.map((f: any) => (
-                        <option key={f.id} value={f.id}>{f.name}</option>
-                    ))}
-                </select>
+            <div className="space-y-3">
+                <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={i18t('workOrders.searchPlaceholder')} className="w-full" />
+                <div className="flex items-center justify-between gap-3 sm:hidden">
+                    <button
+                        type="button"
+                        className="btn-secondary flex-1 justify-between"
+                        aria-expanded={filtersOpen}
+                        aria-controls="work-order-filters"
+                        onClick={() => setFiltersOpen((open) => !open)}
+                    >
+                        <span className="flex items-center gap-2">
+                            <Filter size={18} />
+                            {i18t('common.filter')}
+                            {activeFilterCount > 0 && (
+                                <span className="inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-n-accent text-white dark:text-n-bg text-[11px] font-semibold tabular-nums">
+                                    {activeFilterCount}
+                                </span>
+                            )}
+                        </span>
+                        <CaretDown size={16} className={`transition-transform duration-120 ${filtersOpen ? 'rotate-180' : ''}`} />
+                    </button>
+                    {activeFilterCount > 0 && (
+                        <button type="button" className="btn-ghost px-3" onClick={clearFilters}>
+                            {i18t('common.clearFilters')}
+                        </button>
+                    )}
+                </div>
+                <div
+                    id="work-order-filters"
+                    className={`${filtersOpen ? 'grid' : 'hidden'} grid-cols-1 gap-3 sm:flex sm:flex-wrap`}
+                >
+                    <select aria-label={i18t('workOrders.status')} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="select w-full sm:w-auto sm:min-w-[150px]">
+                        <option value="">{i18t('workOrders.allStatuses')}</option>
+                        {Object.entries(STATUS_KEYS).map(([k, key]) => (
+                            <option key={k} value={k}>{i18t(key)}</option>
+                        ))}
+                    </select>
+                    <select aria-label={i18t('common.type')} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="select w-full sm:w-auto sm:min-w-[140px]">
+                        <option value="">{i18t('workOrders.allTypes')}</option>
+                        {Object.entries(TYPE_KEYS).map(([k, v]) => (
+                            <option key={k} value={k}>{i18t(v.key)}</option>
+                        ))}
+                    </select>
+                    <select aria-label={i18t('workOrders.priority')} value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="select w-full sm:w-auto sm:min-w-[140px]">
+                        <option value="">{i18t('workOrders.allPriorities')}</option>
+                        {Object.entries(PRIORITY_KEYS).map(([k, key]) => (
+                            <option key={k} value={k}>{i18t(key)}</option>
+                        ))}
+                    </select>
+                    <select aria-label={i18t('common.facility')} value={facilityFilter} onChange={(e) => setFacilityFilter(e.target.value)} className="select w-full sm:w-auto sm:min-w-[160px]">
+                        {isAdmin(user) && <option value="">{i18t('common.all')} {t.facilities}</option>}
+                        {facilities.map((f: any) => (
+                            <option key={f.id} value={f.id}>{f.name}</option>
+                        ))}
+                    </select>
+                    {activeFilterCount > 0 && (
+                        <button type="button" className="btn-ghost hidden sm:inline-flex" onClick={clearFilters}>
+                            {i18t('common.clearFilters')}
+                        </button>
+                    )}
+                </div>
             </div>
 
             {/* Content */}
@@ -277,11 +352,10 @@ export default function WorkOrders() {
                         const progress = getChecklistProgress(wo.checklist);
                         const overdue = isOverdue(wo);
                         return (
-                            <motion.div
+                            <Link
                                 key={wo.id}
-                                initial={{ opacity: 0, y: 8 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                className="card p-4 cursor-pointer border-l-[3px]"
+                                to={`/work-orders/${wo.id}`}
+                                className="card block p-4 border-l-[3px] hover:shadow-panel-hover transition-shadow duration-120 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-n-bg"
                                 style={{
                                     borderLeftColor: overdue
                                         ? 'rgb(var(--n-crit))'
@@ -296,7 +370,6 @@ export default function WorkOrders() {
                                         background: 'rgb(var(--n-crit) / 0.03)',
                                     } : {}),
                                 }}
-                                onClick={() => navigate(`/work-orders/${wo.id}`)}
                             >
                                 <div className="flex items-start gap-4">
                                     <div className="flex-1 min-w-0">
@@ -311,7 +384,7 @@ export default function WorkOrders() {
                                             {wo.waitReasonCode && <StatusBadge status={wo.waitReasonCode} />}
                                         </div>
                                         <h3 className="text-sm font-semibold text-n-text mt-1.5">{wo.title}</h3>
-                                        <div className="flex items-center gap-4 mt-2 text-xs text-n-muted">
+                                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs text-n-muted">
                                             {wo.facility && (
                                                 <span className="flex items-center gap-1">
                                                     <Building2 size={12} /> {wo.facility.name}
@@ -352,7 +425,7 @@ export default function WorkOrders() {
                                     )}
                                     <ChevronRight size={18} className="text-n-muted flex-shrink-0 mt-1" />
                                 </div>
-                            </motion.div>
+                            </Link>
                         );
                     })}
                 </div>
@@ -372,12 +445,10 @@ export default function WorkOrders() {
                                         const overdue = isOverdue(wo);
                                         const progress = getChecklistProgress(wo.checklist);
                                         return (
-                                            <motion.div
+                                            <Link
                                                 key={wo.id}
-                                                initial={{ opacity: 0 }}
-                                                animate={{ opacity: 1 }}
-                                                className={`card ${overdue ? '!border-n-crit' : ''} p-3 cursor-pointer hover:shadow-panel-hover transition-shadow duration-200 ease-maritime`}
-                                                onClick={() => navigate(`/work-orders/${wo.id}`)}
+                                                to={`/work-orders/${wo.id}`}
+                                                className={`card block ${overdue ? '!border-n-crit' : ''} p-3 hover:shadow-panel-hover transition-shadow duration-120 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-n-bg`}
                                             >
                                                 <div className="flex items-center gap-2 mb-1.5">
                                                     <span className="text-[10px] font-mono text-n-muted">{wo.workOrderNumber}</span>
@@ -406,7 +477,7 @@ export default function WorkOrders() {
                                                         <div className="h-full bg-n-accent rounded-full" style={{ width: `${progress.percent}%` }} />
                                                     </div>
                                                 )}
-                                            </motion.div>
+                                            </Link>
                                         );
                                     })}
                                     {colWOs.length === 0 && (
@@ -423,7 +494,7 @@ export default function WorkOrders() {
 
             {/* CREATE MODAL — v7.3: isolated component (B1 focus fix, B3 facility required, B7 state reset) */}
             <WorkOrderCreateModal
-                isOpen={showCreateModal}
+                isOpen={canCreate && showCreateModal}
                 onClose={closeCreateModal}
                 facilities={facilities}
                 personnel={personnel}

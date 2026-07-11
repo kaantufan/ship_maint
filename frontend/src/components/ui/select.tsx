@@ -26,7 +26,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
                         ref={ref}
                         className={cn(
                             // Base
-                            'flex h-10 w-full appearance-none rounded-lg',
+                            'flex h-11 w-full appearance-none rounded-lg',
                             'bg-[rgb(var(--n-panel-alt))]',
                             'pl-3 pr-10 py-2 text-sm',
                             

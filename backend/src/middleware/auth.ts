@@ -346,6 +346,19 @@ export const hasPermission = (...requiredPermissions: string[]) => {
             return;
         }
 
+        // Ranks may customize technician/manager capabilities, but they must
+        // never elevate the two read-only roles into writers. All current
+        // hasPermission call sites protect mutation endpoints.
+        if (req.user.role === UserRole.VIEWER || req.user.role === UserRole.REQUESTER) {
+            res.status(403).json({
+                error: {
+                    code: 'INSUFFICIENT_ROLE',
+                    message: 'This action requires at least TECHNICIAN role',
+                },
+            });
+            return;
+        }
+
         // Check if user's rank has any of the required permissions
         const userPermissions = req.user.rank?.permissions || [];
         const hasAny = requiredPermissions.some(p => userPermissions.includes(p));

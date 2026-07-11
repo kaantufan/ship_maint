@@ -146,11 +146,18 @@ const tenantKeyGenerator = (req: express.Request): string => {
 
 const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 500,
+    // A single SPA route may fan out into several scoped API requests. The old
+    // 500-request ceiling could lock every user behind the same tenant/IP out
+    // during legitimate multi-page sessions and accessibility audits. Keep a
+    // production abuse ceiling while allowing deterministic local/E2E runs.
+    max: config.nodeEnv === 'production' ? 500 : 10_000,
     message: { success: false, error: 'Too many requests, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: tenantKeyGenerator,
+    // Authentication endpoints have dedicated, substantially tighter limiters
+    // below. Do not double-count them against the ordinary SPA request budget.
+    skip: (req) => /^\/api(?:\/v1)?\/auth\/(?:login|admin\/login|forgot-password|reset-password|refresh|admin\/2fa(?:\/|$)|verify-email|set-password)(?:\/|\?|$)/.test(req.originalUrl),
     validate: false,
 });
 

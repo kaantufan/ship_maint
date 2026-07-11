@@ -23,7 +23,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
                     type={type}
                     className={cn(
                         // Base
-                        'flex h-10 w-full rounded-lg',
+                        'flex h-11 w-full rounded-lg',
                         'bg-[rgb(var(--n-panel-alt))]',
                         'px-3 py-2 text-sm',
                         

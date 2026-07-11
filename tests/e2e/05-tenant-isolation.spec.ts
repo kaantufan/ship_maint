@@ -8,9 +8,7 @@ test.describe('Tenant / Facility Isolation (A-05)', () => {
         await loggedInAdmin.goto('/work-orders');
         await loggedInAdmin.getByRole('button', { name: /select facility/i }).click();
 
-        const facilityOption = loggedInAdmin.getByRole('button', {
-            name: /^MV Marmara Star (General|Maritime)$/i,
-        });
+        const facilityOption = loggedInAdmin.locator('[data-facility-id]').first();
         await expect(facilityOption).toBeVisible();
         await facilityOption.click();
 

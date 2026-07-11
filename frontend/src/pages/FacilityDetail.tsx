@@ -304,25 +304,31 @@ export default function FacilityDetail() {
     return (
         <div className="space-y-6">
             {/* Header */}
-            <div className="flex items-center gap-4">
-                <button onClick={() => navigate('/facilities')} className="p-2 rounded-lg hover:bg-n-panel-alt transition-colors duration-200 ease-maritime">
-                    <ArrowLeft size={20} />
-                </button>
-                <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-lg bg-n-panel-alt flex items-center justify-center">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                    <button
+                        onClick={() => navigate('/facilities')}
+                        className="inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center rounded-[var(--n-radius-btn)] text-n-muted transition-colors duration-150 hover:bg-n-panel-alt hover:text-n-text"
+                        aria-label={i18t('facilities.backToList', { facilities: t.facilities })}
+                    >
+                        <ArrowLeft size={20} />
+                    </button>
+                    <div className="hidden h-12 w-12 flex-shrink-0 items-center justify-center rounded-[var(--n-radius-card)] bg-n-panel-alt sm:flex">
                         <Building2 size={24} className="text-n-muted" />
                     </div>
-                    <div>
-                        <h1 className="page-title">{f.name}</h1>
-                        <p className="page-subtitle">
+                    <div className="min-w-0 pt-0.5">
+                        <h1 className="page-title break-words">{f.name}</h1>
+                        <p className="page-subtitle break-words">
                             {f.facilityType?.name || i18t('sectors.default')}
                             {f.identifier && ` • ${f.identifier}`}
                             {f.flag && ` • ${f.flag}`}
                         </p>
                     </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pl-14 sm:flex-shrink-0 sm:justify-end sm:pl-0">
                     <QRCodeButton entityType="facility" entityId={f.id} entityName={f.name} />
                     {canManage && (
-                        <button onClick={() => setQrSheetOpen(true)} className="btn-secondary btn-sm">
+                        <button onClick={() => setQrSheetOpen(true)} className="btn-secondary btn-sm min-h-11">
                             <Printer className="w-4 h-4 mr-1" />
                             {i18t('qrPrint.printLabels')}
                         </button>
@@ -332,14 +338,14 @@ export default function FacilityDetail() {
 
             {/* Systems - 2 level hierarchy: System -> Part */}
             <div className="card overflow-hidden">
-                <div className="px-5 py-4 border-b border-n-border flex items-center justify-between">
-                    <h2 className="font-semibold text-n-text flex items-center gap-2">
+                <div className="flex flex-col gap-3 border-b border-n-border px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                    <h2 className="flex min-w-0 items-center gap-2 font-semibold text-n-text">
                         <Settings size={18} />
-                        {t.systems} ({f.systems?.length || 0})
+                        <span className="break-words">{t.systems} ({f.systems?.length || 0})</span>
                         <HintButton hint={`Manage the technical ${t.systems.toLowerCase()} (Main Engine, Generator, etc.) and ${t.parts.toLowerCase()} of each ${t.system.toLowerCase()} belonging to this ${t.facility.toLowerCase()} from here. You can start automatic maintenance tracking by defining maintenance intervals and criticality levels for ${t.parts.toLowerCase()}.`} />
                     </h2>
                     {canManage && (
-                        <button onClick={() => openSystemModal()} className="btn-primary btn-sm">
+                        <button onClick={() => openSystemModal()} className="btn-primary btn-sm min-h-11 self-start sm:self-auto">
                             <Plus className="w-4 h-4 mr-1" />
                             {i18t('facilities.addSystem', { system: t.system })}
                         </button>
@@ -356,30 +362,32 @@ export default function FacilityDetail() {
                         </div>
                     ) : (
                         f.systems.map((system: any) => (
-                            <div key={system.id} className="px-5 py-4">
+                            <div key={system.id} className="px-4 py-4 sm:px-5">
                                 {/* System Row */}
-                                <div className="flex items-center justify-between">
+                                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                                     <button
                                         onClick={() => toggleSystem(system.id)}
-                                        className="flex items-center gap-2 text-left flex-1 group"
+                                        className="group flex min-h-11 min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
+                                        aria-expanded={expandedSystems.has(system.id)}
+                                        aria-controls={`system-parts-${system.id}`}
                                     >
                                         {expandedSystems.has(system.id) ? (
                                             <ChevronDown size={18} className="text-n-muted group-hover:text-n-text-sub transition-colors duration-200 ease-maritime" />
                                         ) : (
                                             <ChevronRight size={18} className="text-n-muted group-hover:text-n-text-sub transition-colors duration-200 ease-maritime" />
                                         )}
-                                        <span className="font-medium text-n-text">{system.name}</span>
-                                        <span className="text-xs text-n-muted bg-n-panel-alt px-2.5 py-1 rounded-lg font-bold">({system.parts?.length || 0} {t.part.toLowerCase()})</span>
+                                        <span className="min-w-0 break-words font-medium text-n-text">{system.name}</span>
+                                        <span className="flex-shrink-0 rounded-[var(--n-radius-btn)] bg-n-panel-alt px-2.5 py-1 text-xs font-bold text-n-muted">({system.parts?.length || 0} {t.part.toLowerCase()})</span>
                                     </button>
                                     {canManage && (
-                                        <div className="flex gap-1">
-                                            <button onClick={() => openPartModal(system.id)} className="p-1.5 rounded-lg text-n-muted hover:text-n-accent-light hover:bg-n-accent/10 transition-colors duration-200 ease-maritime" title={i18t('facilities.addPart', { part: t.part })}>
+                                        <div className="ml-7 flex flex-wrap gap-1 sm:ml-0 sm:flex-shrink-0">
+                                            <button onClick={() => openPartModal(system.id)} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-muted transition-colors duration-150 hover:bg-n-accent/10 hover:text-n-accent" title={i18t('facilities.addPart', { part: t.part })} aria-label={`${i18t('facilities.addPart', { part: t.part })}: ${system.name}`}>
                                                 <Plus size={16} />
                                             </button>
-                                            <button onClick={() => openSystemModal(system)} className="p-1.5 rounded-lg text-n-muted hover:text-n-text-sub hover:bg-n-panel-alt transition-colors duration-200 ease-maritime" title={i18t('common.edit')}>
+                                            <button onClick={() => openSystemModal(system)} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-muted transition-colors duration-150 hover:bg-n-panel-alt hover:text-n-text-sub" title={i18t('common.edit')} aria-label={`${i18t('common.edit')}: ${system.name}`}>
                                                 <Edit size={16} />
                                             </button>
-                                            <button onClick={() => setDeleteDialog({ isOpen: true, type: 'system', id: system.id })} className="p-1.5 rounded-lg text-n-muted hover:text-n-crit hover:bg-n-crit/10 transition-colors duration-200 ease-maritime" title={i18t('common.delete')}>
+                                            <button onClick={() => setDeleteDialog({ isOpen: true, type: 'system', id: system.id })} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-muted transition-colors duration-150 hover:bg-n-crit/10 hover:text-n-crit" title={i18t('common.delete')} aria-label={`${i18t('common.delete')}: ${system.name}`}>
                                                 <Trash2 size={16} />
                                             </button>
                                         </div>
@@ -388,13 +396,13 @@ export default function FacilityDetail() {
 
                                 {/* Parts (expanded) - directly under system */}
                                 {expandedSystems.has(system.id) && system.parts && (
-                                    <div className="mt-3 ml-7 space-y-1">
+                                    <div id={`system-parts-${system.id}`} className="mt-3 space-y-1 sm:ml-7">
                                         {system.parts.length === 0 ? (
                                             <p className="text-sm text-n-muted py-2">{i18t('facilities.noParts', { part: t.part.toLowerCase() })}</p>
                                         ) : (
                                             system.parts.map((part: any) => (
-                                                <div key={part.id} className="flex items-center justify-between py-2 px-3 bg-n-panel-alt rounded-lg">
-                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                <div key={part.id} className="flex flex-col gap-2 rounded-[var(--n-radius-card)] bg-n-panel-alt px-3 py-2 sm:flex-row sm:items-start sm:justify-between">
+                                                    <div className="flex min-w-0 flex-wrap items-center gap-2 py-1.5">
                                                         <Wrench className="w-4 h-4 text-n-ok" />
                                                         <span className={`w-2 h-2 rounded-full ${
                                                             part.criticality === 'CRITICAL' ? 'bg-n-accent' :
@@ -402,7 +410,7 @@ export default function FacilityDetail() {
                                                             part.criticality === 'MEDIUM' ? 'bg-n-warn' :
                                                                 'bg-n-ok'
                                                             }`} />
-                                                        <span className="text-sm text-n-text">{part.name}</span>
+                                                        <span className="min-w-0 break-words text-sm text-n-text">{part.name}</span>
                                                         {part.partNumber && (
                                                             <span className="text-xs text-n-muted">#{part.partNumber}</span>
                                                         )}
@@ -418,7 +426,7 @@ export default function FacilityDetail() {
                                                         )}
                                                         {/* Running Hours Badge */}
                                                         {part.runningHoursEnabled && (
-                                                            <span className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-n-accent/15 text-n-accent-light font-bold">
+                                                            <span className="inline-flex items-center gap-1 rounded-[var(--n-radius-btn)] bg-n-accent/15 px-2.5 py-1 text-xs font-bold text-n-accent">
                                                                 <Gauge className="w-3 h-3" />
                                                                 {Math.round(part.currentRunningHours || 0)}h
                                                                 {part.nextMaintenanceHours != null && (
@@ -433,14 +441,15 @@ export default function FacilityDetail() {
                                                             </span>
                                                         )}
                                                     </div>
-                                                    <div className="flex gap-1 items-center">
+                                                    <div className="flex w-full flex-wrap items-center justify-end gap-1 sm:w-auto sm:flex-shrink-0">
                                                         {/* QR Code */}
                                                         <QRCodeButton entityType="part" entityId={part.id} entityName={part.name} variant="icon" />
                                                         {/* Manual Measurement Button */}
                                                         <button
                                                             onClick={() => setMeasurementModal({ isOpen: true, part })}
-                                                            className="p-1.5 rounded-lg text-n-accent-light hover:text-n-accent-light hover:bg-n-accent/10 transition-colors duration-200 ease-maritime"
+                                                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-accent transition-colors duration-150 hover:bg-n-accent/10"
                                                             title={i18t('measurements.addButton')}
+                                                            aria-label={`${i18t('measurements.addButton')}: ${part.name}`}
                                                         >
                                                             <Thermometer className="w-3.5 h-3.5" />
                                                         </button>
@@ -448,8 +457,9 @@ export default function FacilityDetail() {
                                                         {canManage && (
                                                             <button
                                                                 onClick={() => { setBomModal({ isOpen: true, part }); setBomNewItemId(''); setBomNewQty('1'); setBomNewNotes(''); }}
-                                                                className="p-1.5 rounded-lg text-n-ok hover:text-n-ok hover:bg-n-ok/10 transition-colors duration-200 ease-maritime"
+                                                                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-ok transition-colors duration-150 hover:bg-n-ok/10"
                                                                 title={i18t('bom.title')}
+                                                                aria-label={`${i18t('bom.title')}: ${part.name}`}
                                                             >
                                                                 <Package className="w-3.5 h-3.5" />
                                                             </button>
@@ -458,19 +468,20 @@ export default function FacilityDetail() {
                                                         {part.runningHoursEnabled && (
                                                             <button
                                                                 onClick={() => { setRunningHoursModal({ isOpen: true, part }); setRhReading(''); setRhNotes(''); }}
-                                                                className="p-1.5 rounded-lg text-n-accent-light hover:text-n-accent-light hover:bg-n-accent/10 transition-colors duration-200 ease-maritime"
+                                                                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-accent transition-colors duration-150 hover:bg-n-accent/10"
                                                                 title={i18t('runningHours.updateCounter')}
+                                                                aria-label={`${i18t('runningHours.updateCounter')}: ${part.name}`}
                                                             >
                                                                 <Clock className="w-3.5 h-3.5" />
                                                             </button>
                                                         )}
                                                         {canManage && (
                                                             <>
-                                                                <button onClick={() => openPartModal(system.id, part)} className="text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime">
-                                                                    <Edit className="w-3 h-3" />
+                                                                <button onClick={() => openPartModal(system.id, part)} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-muted transition-colors duration-150 hover:bg-n-panel hover:text-n-text-sub" aria-label={`${i18t('common.edit')}: ${part.name}`}>
+                                                                    <Edit className="w-4 h-4" />
                                                                 </button>
-                                                                <button onClick={() => setDeleteDialog({ isOpen: true, type: 'part', id: part.id })} className="text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime">
-                                                                    <Trash2 className="w-3 h-3" />
+                                                                <button onClick={() => setDeleteDialog({ isOpen: true, type: 'part', id: part.id })} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-muted transition-colors duration-150 hover:bg-n-crit/10 hover:text-n-crit" aria-label={`${i18t('common.delete')}: ${part.name}`}>
+                                                                    <Trash2 className="w-4 h-4" />
                                                                 </button>
                                                             </>
                                                         )}

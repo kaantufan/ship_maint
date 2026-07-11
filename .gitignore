@@ -49,3 +49,5 @@ reports/conductor/
 test-results/
 playwright-report/
 tests/e2e/playwright-report/
+output/
+.playwright-cli/

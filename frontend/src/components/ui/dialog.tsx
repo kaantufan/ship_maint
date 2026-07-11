@@ -33,12 +33,12 @@ export function Dialog({
     const [internalOpen, setInternalOpen] = React.useState(false);
     const isOpen = controlledOpen !== undefined ? controlledOpen : internalOpen;
 
-    const handleOpenChange = (newOpen: boolean) => {
+    const handleOpenChange = React.useCallback((newOpen: boolean) => {
         if (controlledOpen === undefined) {
             setInternalOpen(newOpen);
         }
         onOpenChange?.(newOpen);
-    };
+    }, [controlledOpen, onOpenChange]);
 
     return (
         <DialogContext.Provider value={{ open: isOpen, onOpenChange: handleOpenChange }}>

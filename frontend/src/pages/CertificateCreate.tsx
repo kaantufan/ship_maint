@@ -2,14 +2,18 @@ import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { useForm } from 'react-hook-form';
+import { FieldErrors, useForm } from 'react-hook-form';
 import { ArrowLeft, FloppyDisk as Save, FileText, UploadSimple as Upload, X } from '@phosphor-icons/react';
 import { certificatesAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore } from '../store/authStore';
+import { useFacilityStore } from '../store/facilityStore';
 import { useTerminology } from '../hooks/useTerminology';
 import toast from 'react-hot-toast';
 import { ClassSocietySelect } from '../components/certificates/ClassSocietySelector';
+import ConfirmDialog from '../components/ConfirmDialog';
+import FormErrorSummary from '../components/FormErrorSummary';
+import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 
 interface CertificateFormData {
   name: string;
@@ -31,18 +35,21 @@ export default function CertificateCreate() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
+  const currentFacility = useFacilityStore((state) => state.currentFacility);
   const t = useTerminology();
   const { t: i18t } = useTranslation();
   const isEditMode = !!id;
 
   const [submitting, setSubmitting] = useState(false);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [submitErrors, setSubmitErrors] = useState<string[]>([]);
 
   const {
     register,
     handleSubmit,
-    formState: { errors },
+    formState: { errors, isDirty },
     setValue,
+    setError,
     watch,
     reset,
   } = useForm<CertificateFormData>({
@@ -61,6 +68,7 @@ export default function CertificateCreate() {
       documentUrl: '',
     },
   });
+  const unsavedGuard = useUnsavedChangesGuard(isDirty);
 
   const classSociety = watch('classSociety');
   const facilityId = watch('facilityId');
@@ -107,7 +115,9 @@ export default function CertificateCreate() {
   // Set default facility
   useEffect(() => {
     if (!isEditMode && facilities.length > 0 && !facilityId) {
-      const preferredFacility = (user as any)?.primaryFacilityId || localStorage.getItem('preferredFacility');
+      const preferredFacility = currentFacility?.id
+        || (user as any)?.primaryFacilityId
+        || localStorage.getItem('preferredFacility');
       const defaultFacility = preferredFacility && facilities.find((f: any) => f.id === preferredFacility)
         ? preferredFacility
         : facilities[0]?.id;
@@ -115,10 +125,11 @@ export default function CertificateCreate() {
         setValue('facilityId', defaultFacility);
       }
     }
-  }, [facilities, isEditMode, setValue, facilityId, user]);
+  }, [currentFacility?.id, facilities, isEditMode, setValue, facilityId, user]);
 
   const onSubmit = async (data: CertificateFormData) => {
     try {
+      setSubmitErrors([]);
       setSubmitting(true);
 
       // Validate dates
@@ -126,26 +137,10 @@ export default function CertificateCreate() {
       const expiryDate = new Date(data.expiryDate);
 
       if (expiryDate <= issuedDate) {
-        toast.error(i18t('certificates.expiryBeforeIssue'));
-        setSubmitting(false);
-        return;
-      }
-
-      // Validate required fields manually
-      if (!data.name.trim()) {
-        toast.error(i18t('certificates.nameRequired'));
-        setSubmitting(false);
-        return;
-      }
-
-      if (!data.issuedBy.trim()) {
-        toast.error(i18t('certificates.issuedByRequired'));
-        setSubmitting(false);
-        return;
-      }
-
-      if (!data.facilityId) {
-        toast.error(i18t('certificates.facilityRequired'));
+        const message = i18t('certificates.expiryBeforeIssue');
+        setError('expiryDate', { type: 'validate', message });
+        setSubmitErrors([message]);
+        toast.error(message);
         setSubmitting(false);
         return;
       }
@@ -166,25 +161,39 @@ export default function CertificateCreate() {
       }
 
       queryClient.invalidateQueries({ queryKey: ['certificates'] });
+      unsavedGuard.markSaved();
       navigate('/certificates');
     } catch (error: any) {
-      toast.error(error.response?.data?.error || (isEditMode ? i18t('certificates.updateFailed') : i18t('certificates.createFailed')));
+      const message = error.response?.data?.error?.message
+        || error.response?.data?.error
+        || (isEditMode ? i18t('certificates.updateFailed') : i18t('certificates.createFailed'));
+      setSubmitErrors([message]);
+      toast.error(message);
     } finally {
       setSubmitting(false);
     }
   };
 
+  const onInvalid = (invalidErrors: FieldErrors<CertificateFormData>) => {
+    const messages = Object.values(invalidErrors)
+      .map((error) => error?.message)
+      .filter((message): message is string => typeof message === 'string');
+    setSubmitErrors(messages.length > 0 ? messages : [i18t('common.validationErrorSummary')]);
+  };
+
+  const leaveForm = () => unsavedGuard.requestNavigation(() => navigate('/certificates'));
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       setUploadedFile(file);
-      setValue('documentUrl', `uploads/${file.name}`);
+      setValue('documentUrl', `uploads/${file.name}`, { shouldDirty: true });
     }
   };
 
   const clearFile = () => {
     setUploadedFile(null);
-    setValue('documentUrl', '');
+    setValue('documentUrl', '', { shouldDirty: true });
   };
 
   if (isEditMode && loadingCertificate) {
@@ -200,7 +209,8 @@ export default function CertificateCreate() {
       {/* Header */}
       <div className="flex items-center gap-3">
         <button
-          onClick={() => navigate('/certificates')}
+          onClick={leaveForm}
+          aria-label={i18t('common.back')}
           className="p-2 rounded-lg hover:bg-n-panel-alt transition-colors"
         >
           <ArrowLeft size={20} className="text-n-muted" />
@@ -215,7 +225,8 @@ export default function CertificateCreate() {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+      <form onSubmit={handleSubmit(onSubmit, onInvalid)} noValidate className="space-y-6">
+        <FormErrorSummary title={i18t('common.validationErrorSummary')} errors={submitErrors} />
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Main Form */}
           <div className="lg:col-span-2 space-y-6">
@@ -232,7 +243,7 @@ export default function CertificateCreate() {
                 </label>
                 <input
                   type="text"
-                  {...register('name')}
+                  {...register('name', { required: i18t('certificates.nameRequired') })}
                   className="input w-full"
                   placeholder={i18t('certificates.namePlaceholder')}
                 />
@@ -271,7 +282,7 @@ export default function CertificateCreate() {
                   </label>
                   <input
                     type="text"
-                    {...register('issuedBy')}
+                    {...register('issuedBy', { required: i18t('certificates.issuedByRequired') })}
                     className="input w-full"
                     placeholder={i18t('certificates.issuedByPlaceholder')}
                   />
@@ -283,7 +294,7 @@ export default function CertificateCreate() {
                   <label className="label">{i18t('certificates.classSociety')}</label>
                   <ClassSocietySelect
                     value={classSociety || null}
-                    onChange={(value) => setValue('classSociety', value)}
+                    onChange={(value) => setValue('classSociety', value, { shouldDirty: true })}
                   />
                 </div>
               </div>
@@ -301,7 +312,7 @@ export default function CertificateCreate() {
                   <label className="label">
                     {i18t('certificates.issuedDate')} <span className="text-n-crit">*</span>
                   </label>
-                  <input type="date" {...register('issuedDate')} className="input w-full" />
+                  <input type="date" {...register('issuedDate', { required: i18t('certificates.issuedDate') })} className="input w-full" />
                   {errors.issuedDate && (
                     <p className="text-sm text-n-crit mt-1">{errors.issuedDate.message}</p>
                   )}
@@ -310,7 +321,7 @@ export default function CertificateCreate() {
                   <label className="label">
                     {i18t('certificates.expiryDate')} <span className="text-n-crit">*</span>
                   </label>
-                  <input type="date" {...register('expiryDate')} className="input w-full" />
+                  <input type="date" {...register('expiryDate', { required: i18t('certificates.expiryDate') })} className="input w-full" />
                   {errors.expiryDate && (
                     <p className="text-sm text-n-crit mt-1">{errors.expiryDate.message}</p>
                   )}
@@ -360,7 +371,7 @@ export default function CertificateCreate() {
                 <label className="label">
                   {t.facility} <span className="text-n-crit">*</span>
                 </label>
-                <select {...register('facilityId')} className="input w-full">
+                <select {...register('facilityId', { required: i18t('certificates.facilityRequired') })} className="input w-full">
                   <option value="">{i18t('common.select')}</option>
                   {facilities.map((f: any) => (
                     <option key={f.id} value={f.id}>
@@ -415,7 +426,7 @@ export default function CertificateCreate() {
             <div className="flex gap-3">
               <button
                 type="button"
-                onClick={() => navigate('/certificates')}
+                onClick={leaveForm}
                 className="btn-secondary flex-1"
               >
                 {i18t('common.cancel')}
@@ -432,6 +443,16 @@ export default function CertificateCreate() {
           </div>
         </div>
       </form>
+      <ConfirmDialog
+        isOpen={unsavedGuard.isConfirmOpen}
+        onClose={unsavedGuard.cancelDiscard}
+        onConfirm={unsavedGuard.confirmDiscard}
+        title={i18t('common.unsavedChangesTitle')}
+        message={i18t('common.unsavedChangesMessage')}
+        confirmText={i18t('common.discardChanges')}
+        cancelText={i18t('common.stayOnPage')}
+        isDestructive
+      />
     </div>
   );
 }

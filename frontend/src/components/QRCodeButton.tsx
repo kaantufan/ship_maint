@@ -91,9 +91,10 @@ export default function QRCodeButton({
             {variant === 'button' ? (
                 <button
                     onClick={() => setOpen(true)}
-                    className={`inline-flex items-center gap-1.5 border border-n-border rounded-lg hover:bg-n-panel-alt transition-colors duration-200 ${
+                    className={`inline-flex min-h-11 items-center gap-1.5 rounded-[var(--n-radius-btn)] border border-n-border transition-colors duration-150 hover:bg-n-panel-alt ${
                         size === 'sm' ? 'text-xs px-2.5 py-1.5' : 'text-sm px-3 py-2'
                     }`}
+                    aria-label={entityName ? `${t('qr.title')}: ${entityName}` : t('qr.title')}
                 >
                     <QrCode className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
                     {t('qr.title')}
@@ -101,8 +102,9 @@ export default function QRCodeButton({
             ) : (
                 <button
                     onClick={() => setOpen(true)}
-                    className="p-1.5 rounded-lg hover:bg-n-panel-alt text-n-muted transition-colors duration-200"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-muted transition-colors duration-150 hover:bg-n-panel-alt"
                     title={t('qr.title')}
+                    aria-label={entityName ? `${t('qr.title')}: ${entityName}` : t('qr.title')}
                 >
                     <QrCode className="h-4 w-4" />
                 </button>

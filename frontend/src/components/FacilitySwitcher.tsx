@@ -107,6 +107,8 @@ export default function FacilitySwitcher() {
       {/* Trigger button */}
       <button
         onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-haspopup="listbox"
         className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-sm transition-all duration-200 hover:bg-n-panel-alt/50"
         style={{ background: open ? 'rgb(var(--n-accent) / 0.12)' : 'transparent' }}
       >
@@ -152,7 +154,11 @@ export default function FacilitySwitcher() {
             )}
 
             {/* Facility list */}
-            <div className="max-h-80 overflow-y-auto p-1.5">
+            <div
+              role="listbox"
+              aria-label={i18t('facilities.selectFacility')}
+              className="max-h-80 overflow-y-auto p-1.5"
+            >
               {visibleFacilities.length === 0 && (
                 <p className="px-3 py-4 text-sm text-n-muted text-center">
                   {i18t('facilities.noResults')}
@@ -163,6 +169,9 @@ export default function FacilitySwitcher() {
                 return (
                   <button
                     key={facility.id}
+                    data-facility-id={facility.id}
+                    role="option"
+                    aria-selected={isSelected}
                     onClick={() => handleSelect(facility)}
                     className={`
                       w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors duration-150

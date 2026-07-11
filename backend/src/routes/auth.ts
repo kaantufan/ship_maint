@@ -133,7 +133,20 @@ router.post('/login',
             const companySelect = { id: true, name: true, isActive: true, logoUrl: true, terminology: true };
             const userInclude = {
                 company: { select: companySelect },
-                rank: { select: { id: true, name: true, level: true, canApprove: true } }
+                rank: {
+                    select: {
+                        id: true,
+                        name: true,
+                        level: true,
+                        canApprove: true,
+                        permissions: true,
+                        canManagePersonnel: true,
+                        maxManageableLevel: true,
+                        canAssignPermissions: true,
+                        canCreateRanks: true,
+                        department: true,
+                    }
+                }
             };
             let user;
 
@@ -785,7 +798,20 @@ router.get('/me', authenticate, async (req: Request, res: Response) => {
                 role: true,
                 emailVerified: true,
                 rankId: true,
-                rank: { select: { id: true, name: true, level: true, canApprove: true } },
+                rank: {
+                    select: {
+                        id: true,
+                        name: true,
+                        level: true,
+                        canApprove: true,
+                        permissions: true,
+                        canManagePersonnel: true,
+                        maxManageableLevel: true,
+                        canAssignPermissions: true,
+                        canCreateRanks: true,
+                        department: true,
+                    }
+                },
                 companyId: true,
                 company: { select: { name: true, terminology: true, status: true, plan: true, trialEndsAt: true } },
                 facilityAssignments: {

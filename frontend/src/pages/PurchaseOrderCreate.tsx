@@ -21,6 +21,9 @@ import {
   MagnifyingGlass as Search,
   Package
 } from '@phosphor-icons/react';
+import ConfirmDialog from '../components/ConfirmDialog';
+import FormErrorSummary from '../components/FormErrorSummary';
+import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 
 interface POItem {
   id: string;
@@ -43,6 +46,18 @@ export default function PurchaseOrderCreate() {
   ]);
   const [searchPartQuery, setSearchPartQuery] = useState('');
   const [selectedItemIndex, setSelectedItemIndex] = useState<number | null>(null);
+  const [submitErrors, setSubmitErrors] = useState<string[]>([]);
+
+  const initialFacilityId = currentFacility?.id || '';
+  const isDirty = facilityId !== initialFacilityId
+    || supplierId !== ''
+    || notes.trim() !== ''
+    || items.length !== 1
+    || items.some((item) => item.partId
+      || item.description.trim() !== ''
+      || item.quantity !== 1
+      || item.unitPrice !== 0);
+  const unsavedGuard = useUnsavedChangesGuard(isDirty);
 
   const { data: suppliersData } = useQuery({
     queryKey: ['suppliers'],
@@ -63,6 +78,7 @@ export default function PurchaseOrderCreate() {
   const createMutation = useMutation({
     mutationFn: purchaseOrdersAPI.create,
     onSuccess: (data) => {
+      unsavedGuard.markSaved();
       navigate(`/purchase-orders/${data.data.id}`);
     }
   });
@@ -106,35 +122,62 @@ export default function PurchaseOrderCreate() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
-    if (!facilityId || !supplierId || items.length === 0) return;
+    setSubmitErrors([]);
+
+    const validationErrors: string[] = [];
+    if (!facilityId) validationErrors.push(t('purchaseOrders.selectFacility'));
+    if (!supplierId) validationErrors.push(t('purchaseOrders.selectSupplier'));
+    if (items.length === 0 || items.some((item) => !item.description.trim())) {
+      validationErrors.push(t('purchaseOrders.item.description'));
+    }
+    if (items.some((item) => item.quantity <= 0)) validationErrors.push(t('purchaseOrders.item.quantity'));
+    if (items.some((item) => item.unitPrice < 0)) validationErrors.push(t('purchaseOrders.item.unitPrice'));
+    if (validationErrors.length > 0) {
+      setSubmitErrors(validationErrors);
+      return;
+    }
+
     const supplier = suppliers.find((candidate: any) => candidate.id === supplierId);
-    if (!supplier) return;
-    
-    await createMutation.mutateAsync({
-      facilityId,
-      vendorName: supplier.name,
-      vendorEmail: supplier.email || undefined,
-      vendorPhone: supplier.phone || undefined,
-      notes,
-      items: items.map(item => ({
-        partId: item.partId,
-        description: item.description,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice
-      }))
-    });
+    if (!supplier) {
+      setSubmitErrors([t('purchaseOrders.selectSupplier')]);
+      return;
+    }
+
+    try {
+      await createMutation.mutateAsync({
+        facilityId,
+        vendorName: supplier.name,
+        vendorEmail: supplier.email || undefined,
+        vendorPhone: supplier.phone || undefined,
+        notes,
+        items: items.map(item => ({
+          partId: item.partId,
+          description: item.description,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice
+        }))
+      });
+    } catch (error: any) {
+      setSubmitErrors([
+        error.response?.data?.error?.message
+          || error.response?.data?.error
+          || t('common.operationFailed'),
+      ]);
+    }
   };
 
-  const isValid = facilityId && supplierId && items.every(item => 
-    item.description && item.quantity > 0 && item.unitPrice >= 0
-  );
+  const leaveForm = () => unsavedGuard.requestNavigation(() => navigate('/purchase-orders'));
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       {/* Header */}
       <div className="flex items-center gap-4">
-        <Button variant="ghost" size="sm" onClick={() => navigate('/purchase-orders')}>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={t('common.back')}
+          onClick={leaveForm}
+        >
           <ArrowLeft className="w-4 h-4" />
         </Button>
         <h1 className="text-2xl font-bold text-n-text">
@@ -142,17 +185,20 @@ export default function PurchaseOrderCreate() {
         </h1>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} noValidate className="space-y-6">
+        <FormErrorSummary title={t('common.validationErrorSummary')} errors={submitErrors} />
         {/* Basic Info */}
         <Card variant="elevated">
           <CardHeader title={t('purchaseOrders.create.basicInfo')} />
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-n-text mb-1">
+                <label htmlFor="purchase-order-facility" className="block text-sm font-medium text-n-text mb-1">
                   {t('purchaseOrders.facility')} *
                 </label>
                 <Select
+                  id="purchase-order-facility"
+                  className="h-11"
                   value={facilityId}
                   onChange={(e) => setFacilityId(e.target.value)}
                   required
@@ -166,10 +212,12 @@ export default function PurchaseOrderCreate() {
                 </Select>
               </div>
               <div>
-                <label className="block text-sm font-medium text-n-text mb-1">
+                <label htmlFor="purchase-order-supplier" className="block text-sm font-medium text-n-text mb-1">
                   {t('purchaseOrders.supplier')} *
                 </label>
                 <Select
+                  id="purchase-order-supplier"
+                  className="h-11"
                   value={supplierId}
                   onChange={(e) => setSupplierId(e.target.value)}
                   required
@@ -184,10 +232,11 @@ export default function PurchaseOrderCreate() {
               </div>
             </div>
             <div>
-              <label className="block text-sm font-medium text-n-text mb-1">
+              <label htmlFor="purchase-order-notes" className="block text-sm font-medium text-n-text mb-1">
                 {t('purchaseOrders.notes')}
               </label>
               <Textarea
+                id="purchase-order-notes"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder={t('purchaseOrders.notesPlaceholder')}
@@ -220,12 +269,13 @@ export default function PurchaseOrderCreate() {
                   <div className="flex-1 space-y-4">
                     {/* Part Search */}
                     <div className="relative">
-                      <label className="block text-xs font-medium text-n-muted mb-1">
+                      <label htmlFor={`purchase-order-part-search-${item.id}`} className="block text-xs font-medium text-n-muted mb-1">
                         {t('purchaseOrders.searchPart')}
                       </label>
                       <div className="relative">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-n-muted" />
                         <input
+                          id={`purchase-order-part-search-${item.id}`}
                           type="text"
                           value={selectedItemIndex === index ? searchPartQuery : ''}
                           onChange={(e) => {
@@ -234,7 +284,7 @@ export default function PurchaseOrderCreate() {
                           }}
                           onFocus={() => setSelectedItemIndex(index)}
                           placeholder={t('purchaseOrders.searchPartPlaceholder')}
-                          className="input w-full pl-10"
+                          className="input w-full min-h-11 pl-10"
                         />
                       </div>
                       
@@ -261,10 +311,12 @@ export default function PurchaseOrderCreate() {
 
                     {/* Description */}
                     <div>
-                      <label className="block text-xs font-medium text-n-muted mb-1">
+                      <label htmlFor={`purchase-order-description-${item.id}`} className="block text-xs font-medium text-n-muted mb-1">
                         {t('purchaseOrders.item.description')} *
                       </label>
                       <Input
+                        id={`purchase-order-description-${item.id}`}
+                        className="h-11"
                         value={item.description}
                         onChange={(e) => updateItem(index, { description: e.target.value })}
                         placeholder={t('purchaseOrders.item.descriptionPlaceholder')}
@@ -275,10 +327,12 @@ export default function PurchaseOrderCreate() {
                     {/* Quantity & Price */}
                     <div className="grid grid-cols-3 gap-4">
                       <div>
-                        <label className="block text-xs font-medium text-n-muted mb-1">
+                        <label htmlFor={`purchase-order-quantity-${item.id}`} className="block text-xs font-medium text-n-muted mb-1">
                           {t('purchaseOrders.item.quantity')} *
                         </label>
                         <Input
+                          id={`purchase-order-quantity-${item.id}`}
+                          className="h-11"
                           type="number"
                           min="1"
                           value={item.quantity}
@@ -287,10 +341,12 @@ export default function PurchaseOrderCreate() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-n-muted mb-1">
+                        <label htmlFor={`purchase-order-unit-price-${item.id}`} className="block text-xs font-medium text-n-muted mb-1">
                           {t('purchaseOrders.item.unitPrice')} *
                         </label>
                         <Input
+                          id={`purchase-order-unit-price-${item.id}`}
+                          className="h-11"
                           type="number"
                           min="0"
                           step="0.01"
@@ -314,7 +370,8 @@ export default function PurchaseOrderCreate() {
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
+                      size="icon"
+                      aria-label={`${t('common.remove')}: ${item.description || index + 1}`}
                       className="text-n-crit"
                       onClick={() => removeItem(index)}
                     >
@@ -345,14 +402,14 @@ export default function PurchaseOrderCreate() {
           <Button
             type="button"
             variant="secondary"
-            onClick={() => navigate('/purchase-orders')}
+            onClick={leaveForm}
           >
             {t('common.cancel')}
           </Button>
           <Button
             type="submit"
             variant="premium"
-            disabled={!isValid || createMutation.isPending}
+            disabled={createMutation.isPending}
           >
             {createMutation.isPending ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -365,6 +422,16 @@ export default function PurchaseOrderCreate() {
           </Button>
         </div>
       </form>
+      <ConfirmDialog
+        isOpen={unsavedGuard.isConfirmOpen}
+        onClose={unsavedGuard.cancelDiscard}
+        onConfirm={unsavedGuard.confirmDiscard}
+        title={t('common.unsavedChangesTitle')}
+        message={t('common.unsavedChangesMessage')}
+        confirmText={t('common.discardChanges')}
+        cancelText={t('common.stayOnPage')}
+        isDestructive
+      />
     </div>
   );
 }

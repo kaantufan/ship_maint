@@ -7,6 +7,7 @@ interface OptimalPMResult {
   costSavings: number;      // estimated $ savings
   failureRiskReduction: number; // percent
   confidence: number;
+  sampleSize: number;
 }
 
 interface InsufficientDataResult {
@@ -155,6 +156,7 @@ export async function optimizePMInterval(
       costSavings: Math.round(costSavings * 100) / 100,
       failureRiskReduction: Math.round(failureRiskReduction * 100) / 100,
       confidence: Math.round(confidence * 1000) / 1000,
+      sampleSize: workOrders.length,
     };
   } catch (error) {
     logger.error('Optimal PM interval error', { error, companyId, facilityId, partId });

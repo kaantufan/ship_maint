@@ -18,6 +18,7 @@ import {
     BookOpenText,
 } from '@phosphor-icons/react';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useScrollDirection } from '../hooks/useScrollDirection';
 import { useTerminology } from '../hooks/useTerminology';
 import { hapticFeedback } from '../utils/pwa';
@@ -29,6 +30,7 @@ interface NavItem {
 }
 
 export default function BottomNav() {
+    const { t: translate } = useTranslation();
     const scrollDirection = useScrollDirection({ threshold: 15 });
     const location = useLocation();
     const [moreOpen, setMoreOpen] = useState(false);
@@ -105,7 +107,7 @@ export default function BottomNav() {
 
             {/* Bottom Navigation Bar — Glass */}
             <motion.nav
-                aria-label="Mobile bottom navigation"
+                aria-label={translate('nav.mobileNavAria')}
                 className="fixed bottom-0 left-0 right-0 z-30 md:hidden bottom-nav-glass"
                 style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
                 initial={false}
@@ -156,6 +158,8 @@ export default function BottomNav() {
 
                     {/* More button */}
                     <button
+                        aria-label={translate('nav.more')}
+                        aria-expanded={moreOpen}
                         onClick={() => {
                             hapticFeedback('tap');
                             setMoreOpen(!moreOpen);
@@ -170,7 +174,7 @@ export default function BottomNav() {
                         <MoreHorizontal className={`w-5 h-5 transition-transform ${moreOpen ? 'rotate-90 scale-110' : ''}`} />
                         <span className={`text-[10px] leading-tight font-medium
                             ${isMoreActive || moreOpen ? 'text-n-accent-light' : ''}`}>
-                            More
+                            {translate('nav.more')}
                         </span>
                     </button>
                 </div>

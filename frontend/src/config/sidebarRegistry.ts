@@ -24,6 +24,12 @@ import {
     GearSix as Settings,
 } from '@phosphor-icons/react';
 import type { Sector } from '../store/facilityStore';
+import {
+    canManagePersonnel,
+    isRoleAtLeast,
+    type User,
+    type UserRole,
+} from '../store/authStore';
 
 export type SidebarGroup =
     | 'OPERATIONS'      // Ana operasyon: Panel, İş Emirleri, Bakım, SLA, Kontrol Listeleri
@@ -47,6 +53,10 @@ export interface SidebarItemDef {
     group: SidebarGroup;
     /** Sektörel gizleme için kullanılır */
     requiresFleet?: boolean;
+    /** Route/API contract ile aynı minimum rol. */
+    minimumRole?: UserRole;
+    /** PersonnelManagerRoute ile aynı dinamik rank yetkisi. */
+    requiresPersonnelManagement?: boolean;
     dataTour?: string;
 }
 
@@ -95,6 +105,7 @@ export const SIDEBAR_ITEMS: SidebarItemDef[] = [
         visibleFor: ALL,
         pinnedFor: ['TELECOMMUNICATIONS'],
         group: 'OPERATIONS',
+        requiresPersonnelManagement: true,
     },
     {
         id: 'checklists',
@@ -103,6 +114,7 @@ export const SIDEBAR_ITEMS: SidebarItemDef[] = [
         labelSource: { type: 'i18n', key: 'checklists.title', fallback: 'Checklists' },
         visibleFor: ALL,
         group: 'OPERATIONS',
+        requiresPersonnelManagement: true,
     },
 
     // ASSETS — Filo (sadece fleet sektörleri)
@@ -149,6 +161,7 @@ export const SIDEBAR_ITEMS: SidebarItemDef[] = [
         labelSource: { type: 'i18n', key: 'purchaseOrders.title', fallback: 'Purchase Orders' },
         visibleFor: ALL,
         group: 'ASSETS',
+        minimumRole: 'VIEWER',
     },
 
     // REFERENCE
@@ -197,6 +210,7 @@ export const SIDEBAR_ITEMS: SidebarItemDef[] = [
         labelSource: { type: 'i18n', key: 'reports.title', fallback: 'Reports' },
         visibleFor: ALL,
         group: 'INSIGHTS',
+        minimumRole: 'VIEWER',
     },
 
     // MANAGEMENT
@@ -222,9 +236,19 @@ export const SIDEBAR_ITEMS: SidebarItemDef[] = [
  * Belirli bir sektör için item set'ini filter + sıralama uygular.
  * Pinned item'lar üste alınır (group içinde).
  */
-export function getSidebarItemsForSector(sector: Sector | undefined, group: SidebarGroup): SidebarItemDef[] {
+export function getSidebarItemsForSector(
+    sector: Sector | undefined,
+    group: SidebarGroup,
+    user?: User | null,
+): SidebarItemDef[] {
     const items = SIDEBAR_ITEMS.filter((it) => {
         if (it.group !== group) return false;
+        // Callers that render user-facing navigation pass the authenticated
+        // user. Keeping user optional preserves sector-only inventory tooling.
+        if (user !== undefined) {
+            if (it.minimumRole && !isRoleAtLeast(user, it.minimumRole)) return false;
+            if (it.requiresPersonnelManagement && !canManagePersonnel(user)) return false;
+        }
         if (it.visibleFor === 'ALL') return true;
         if (!sector) return it.visibleFor.includes('DEFAULT');
         return it.visibleFor.includes(sector);

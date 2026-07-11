@@ -367,7 +367,6 @@ select option {
 
     .card-interactive:hover {
         box-shadow: var(--n-shadow-panel-hover);
-        transform: translateY(-2px);
     }
 
     /* ── Elevated Panel (modals, dropdowns) ── */
@@ -445,6 +444,7 @@ select option {
     /* ── Buttons — v7.5 A dili: keskin, parlamasız, fiziksel ── */
     .btn {
         @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 font-medium text-sm select-none disabled:opacity-50 disabled:cursor-not-allowed;
+        min-height: 2.75rem;
         border-radius: var(--n-radius-btn);
         border: 1px solid transparent;
         transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 80ms ease;
@@ -494,7 +494,6 @@ select option {
 
     .btn-danger:hover:not(:disabled) {
         background-color: rgb(var(--n-crit));
-        box-shadow: 0 0 16px rgba(var(--n-crit) / 0.3);
     }
 
     .btn-ghost {
@@ -514,7 +513,7 @@ select option {
     }
 
     .btn-success:hover:not(:disabled) {
-        box-shadow: 0 0 16px rgba(var(--n-ok) / 0.3);
+        background-color: rgb(var(--n-ok) / 0.9);
     }
 
     /* ── Form Elements — v7.5 C dili: içe gömük dokunsal alanlar ── */
@@ -601,7 +600,6 @@ select option {
     /* ── Sidebar Nav Pill (active state) ── */
     .nav-pill-active {
         background-color: rgb(var(--n-accent) / 0.14);
-        box-shadow: 0 0 16px rgb(var(--n-accent) / 0.18);
     }
 
     /* ── v7.5 Nordic sidebar nav (A-language: flat, 2px left-border accent) ── */
@@ -799,15 +797,14 @@ select option {
     bottom: 0.75rem;
     width: 3px;
     border-radius: 0 3px 3px 0;
-    background: linear-gradient(180deg, rgb(var(--n-accent-light)), rgb(var(--n-accent)));
+    background: rgb(var(--n-accent));
 }
 
 /* ============================================
    OVERDUE ACCENT BAR (amber left accent)
    ============================================ */
 .card-accent-warn::before {
-    background: linear-gradient(180deg, rgb(var(--n-warn) / 0.8), rgb(var(--n-warn)));
-    box-shadow: 0 0 8px rgb(var(--n-warn) / 0.35);
+    background: rgb(var(--n-warn));
 }
 
 /* ============================================
@@ -862,27 +859,26 @@ select option {
 .glow-dot {
     @apply w-2 h-2 rounded-full;
     background-color: rgb(var(--n-ok));
-    box-shadow: 0 0 6px rgb(var(--n-ok) / 0.5);
 }
 
 /* ============================================
    STEEL-BLUE GLOW UTILITIES (replaces purple)
    ============================================ */
 .glow-accent-sm {
-    box-shadow: 0 0 16px rgb(var(--n-accent) / 0.25);
+    box-shadow: var(--n-shadow-panel);
 }
 
 .glow-accent {
-    box-shadow: 0 0 32px rgb(var(--n-accent) / 0.28);
+    box-shadow: var(--n-shadow-panel);
 }
 
 /* Legacy aliases — kept for compat */
 .glow-cyan-sm {
-    box-shadow: 0 0 16px rgb(var(--n-accent) / 0.20);
+    box-shadow: var(--n-shadow-panel);
 }
 
 .glow-purple {
-    box-shadow: 0 0 32px rgb(var(--n-accent) / 0.20);
+    box-shadow: var(--n-shadow-panel);
 }
 
 /* ============================================

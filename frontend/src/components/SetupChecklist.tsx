@@ -3,6 +3,12 @@ import { Link } from "react-router-dom";
 import { CheckCircle, Circle, ArrowRight, CaretDown, X } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useTerminology } from "../hooks/useTerminology";
+import {
+    canManagePersonnel,
+    canWriteWithPermission,
+    isAdmin,
+    useAuthStore,
+} from "../store/authStore";
 
 /**
  * SetupChecklist — Onboarding progress widget for new tenants (Audit S3-T27).
@@ -23,23 +29,31 @@ const DISMISSED_KEY = "neryth-setup-dismissed";
 export default function SetupChecklist({ facilityCount, personnelCount, partsCount, workOrderCount, slaCount }: SetupChecklistProps) {
     const { t } = useTranslation();
     const term = useTerminology();
+    const user = useAuthStore((state) => state.user);
     const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === "true");
     const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED_KEY) === "true");
     const [confirmingDismiss, setConfirmingDismiss] = useState(false);
+    const [completedExpanded, setCompletedExpanded] = useState(false);
 
-    const steps = useMemo(() => [
-        { key: "facility", done: facilityCount > 0, label: t("onboarding.setup.firstFacility", { defaultValue: "Add your first {{facility}}", facility: term.facility }), to: "/facilities", duration: t("onboarding.setup.duration1m", "1 min") },
-        { key: "personnel", done: personnelCount > 0, label: t("onboarding.setup.firstPersonnel", "Invite your first team member"), to: "/personnel", duration: t("onboarding.setup.duration30s", "30 sec") },
-        { key: "parts", done: partsCount > 0, label: t("onboarding.setup.firstPart", { defaultValue: "Add your first {{part}}", part: term.part }), to: "/inventory", duration: t("onboarding.setup.duration30s", "30 sec") },
-        { key: "wo", done: workOrderCount > 0, label: t("onboarding.setup.firstWO", "Create your first work order"), to: "/work-orders?create=true", duration: t("onboarding.setup.duration1m", "1 min") },
-        { key: "sla", done: slaCount > 0, label: t("onboarding.setup.firstSLA", "Configure your first SLA"), to: "/slas", duration: t("onboarding.setup.duration1m", "1 min") },
-    ], [t, term.facility, term.part, facilityCount, personnelCount, partsCount, workOrderCount, slaCount]);
+    const steps = useMemo(() => {
+        const canCreateWorkOrder = canWriteWithPermission(user, "WORK_ORDER_CREATE");
+
+        return [
+            ...(isAdmin(user) ? [{ key: "facility", done: facilityCount > 0, label: t("onboarding.setup.firstFacility", { defaultValue: "Add your first {{facility}}", facility: term.facility }), to: "/facilities", duration: t("onboarding.setup.duration1m", "1 min") }] : []),
+            ...(canManagePersonnel(user) ? [{ key: "personnel", done: personnelCount > 0, label: t("onboarding.setup.firstPersonnel", "Invite your first team member"), to: "/personnel", duration: t("onboarding.setup.duration30s", "30 sec") }] : []),
+            ...(isAdmin(user) ? [{ key: "parts", done: partsCount > 0, label: t("onboarding.setup.firstPart", { defaultValue: "Add your first {{part}}", part: term.part }), to: "/inventory", duration: t("onboarding.setup.duration30s", "30 sec") }] : []),
+            ...(canCreateWorkOrder ? [{ key: "wo", done: workOrderCount > 0, label: t("onboarding.setup.firstWO", "Create your first work order"), to: "/work-orders?create=true", duration: t("onboarding.setup.duration1m", "1 min") }] : []),
+            ...(isAdmin(user) ? [{ key: "sla", done: slaCount > 0, label: t("onboarding.setup.firstSLA", "Configure your first SLA"), to: "/slas", duration: t("onboarding.setup.duration1m", "1 min") }] : []),
+        ];
+    }, [t, term.facility, term.part, user, facilityCount, personnelCount, partsCount, workOrderCount, slaCount]);
 
     const completedCount = steps.filter((s) => s.done).length;
     const total = steps.length;
-    const progress = Math.round((completedCount / total) * 100);
+    const progress = total > 0 ? Math.round((completedCount / total) * 100) : 0;
+    const nextStep = steps.find((step) => !step.done);
+    const completedSteps = steps.filter((step) => step.done);
 
-    if (dismissed || completedCount === total) return null;
+    if (dismissed || total === 0 || completedCount === total) return null;
 
     const toggleCollapsed = () => {
         setCollapsed((prev) => {
@@ -66,16 +80,16 @@ export default function SetupChecklist({ facilityCount, personnelCount, partsCou
                         onClick={toggleCollapsed}
                         aria-label={collapsed ? t("onboarding.setup.expand", "Expand setup guide") : t("onboarding.setup.collapse", "Collapse setup guide")}
                         aria-expanded={!collapsed}
-                        className="p-2 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt transition-colors"
+                        className="min-h-[44px] min-w-[44px] p-2 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt transition-colors"
                     >
                         <CaretDown className={`w-4 h-4 transition-transform ${collapsed ? "" : "rotate-180"}`} />
                     </button>
                     {confirmingDismiss ? (
                         <span className="flex items-center gap-1.5 text-xs">
-                            <button onClick={dismiss} className="px-2 py-1.5 rounded-lg bg-n-crit/10 text-n-crit font-medium hover:bg-n-crit/20 transition-colors">
+                            <button onClick={dismiss} className="min-h-[44px] px-3 py-2 rounded-lg bg-n-crit/10 text-n-crit font-medium hover:bg-n-crit/20 transition-colors">
                                 {t("onboarding.setup.dismissConfirm", "Hide")}
                             </button>
-                            <button onClick={() => setConfirmingDismiss(false)} className="px-2 py-1.5 rounded-lg text-n-muted hover:bg-n-panel-alt transition-colors">
+                            <button onClick={() => setConfirmingDismiss(false)} className="min-h-[44px] px-3 py-2 rounded-lg text-n-muted hover:bg-n-panel-alt transition-colors">
                                 {t("common.cancel", "Cancel")}
                             </button>
                         </span>
@@ -83,7 +97,7 @@ export default function SetupChecklist({ facilityCount, personnelCount, partsCou
                         <button
                             onClick={() => setConfirmingDismiss(true)}
                             aria-label={t("onboarding.setup.dismiss", "Hide setup guide")}
-                            className="p-2 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt transition-colors"
+                            className="min-h-[44px] min-w-[44px] p-2 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt transition-colors"
                         >
                             <X className="w-4 h-4" />
                         </button>
@@ -94,21 +108,44 @@ export default function SetupChecklist({ facilityCount, personnelCount, partsCou
                 <div className="h-full bg-n-accent transition-all duration-300" style={{ width: `${progress}%` }} />
             </div>
             {!collapsed && (
-                <ul className="space-y-2 mt-4">
-                    {steps.map((s) => (
-                        <li key={s.key}>
-                            <Link
-                                to={s.to}
-                                className={`flex items-center gap-3 px-3 py-2 rounded-lg transition-colors min-h-[44px] ${s.done ? "" : "hover:bg-n-panel-alt"}`}
+                <div className="mt-4 space-y-3">
+                    {nextStep && (
+                        <Link
+                            to={nextStep.to}
+                            className="flex min-h-[52px] items-center gap-3 rounded-lg border border-n-accent/30 bg-n-accent/5 px-3 py-2 transition-colors hover:bg-n-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent"
+                        >
+                            <Circle className="w-5 h-5 text-n-accent flex-shrink-0" />
+                            <span className="flex-1 text-sm font-medium text-n-text">{nextStep.label}</span>
+                            <span className="text-xs text-n-muted">{nextStep.duration}</span>
+                            <ArrowRight className="w-4 h-4 text-n-accent flex-shrink-0" />
+                        </Link>
+                    )}
+                    {completedSteps.length > 0 && (
+                        <div className="border-t border-n-border pt-2">
+                            <button
+                                type="button"
+                                onClick={() => setCompletedExpanded((current) => !current)}
+                                aria-expanded={completedExpanded}
+                                className="flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2 text-sm text-n-muted transition-colors hover:bg-n-panel-alt hover:text-n-text"
                             >
-                                {s.done ? <CheckCircle weight="fill" className="w-5 h-5 text-n-ok flex-shrink-0" /> : <Circle className="w-5 h-5 text-n-muted flex-shrink-0" />}
-                                <span className={`flex-1 text-sm ${s.done ? "text-n-muted" : "text-n-text"}`}>{s.label}</span>
-                                {!s.done && <span className="text-xs text-n-muted">{s.duration}</span>}
-                                {!s.done && <ArrowRight className="w-4 h-4 text-n-muted flex-shrink-0" />}
-                            </Link>
-                        </li>
-                    ))}
-                </ul>
+                                <CaretDown className={`h-4 w-4 transition-transform ${completedExpanded ? "rotate-180" : ""}`} />
+                                {completedExpanded
+                                    ? t("onboarding.setup.hideCompleted")
+                                    : t("onboarding.setup.showCompleted", { count: completedSteps.length })}
+                            </button>
+                            {completedExpanded && (
+                                <ul className="mt-1 space-y-1">
+                                    {completedSteps.map((step) => (
+                                        <li key={step.key} className="flex min-h-[44px] items-center gap-3 px-3 py-2">
+                                            <CheckCircle weight="fill" className="w-5 h-5 text-n-ok flex-shrink-0" />
+                                            <span className="flex-1 text-sm text-n-muted">{step.label}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </div>
+                    )}
+                </div>
             )}
         </div>
     );

@@ -1,0 +1,168 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { UserRole } from '@prisma/client';
+import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
+
+const db = {
+    facilityAssignment: {
+        findMany: vi.fn(),
+        findFirst: vi.fn(),
+    },
+    facility: { findFirst: vi.fn() },
+};
+
+vi.mock('../config/tenantPrisma', () => ({
+    getTenantPrisma: vi.fn(() => db),
+}));
+
+vi.mock('../config/logger', () => ({
+    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
+
+vi.mock('../middleware', async () => {
+    const { requireRole } = await import('../middleware/requireRole');
+    return {
+        authenticate: (_req: unknown, _res: unknown, next: () => void) => next(),
+        hasPermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+        requireRole,
+    };
+});
+
+vi.mock('../services/certificateService', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../services/certificateService')>();
+    return {
+        ...actual,
+        listCertificates: vi.fn(),
+        getCertificateById: vi.fn(),
+        createCertificate: vi.fn(),
+        updateCertificate: vi.fn(),
+        deleteCertificate: vi.fn(),
+        checkExpiryStatus: vi.fn(),
+        getCertificateStats: vi.fn(),
+    };
+});
+
+import router from './certificates';
+import {
+    createCertificate,
+    deleteCertificate,
+    getCertificateById,
+    listCertificates,
+    updateCertificate,
+} from '../services/certificateService';
+
+function routeStack(method: string, path: string) {
+    for (const layer of (router as any).stack) {
+        if (layer.route?.path === path && layer.route.methods[method]) {
+            return layer.route.stack.map((entry: any) => entry.handle);
+        }
+    }
+    throw new Error(`Route ${method} ${path} not found`);
+}
+
+function handler(method: string, path: string) {
+    return routeStack(method, path).at(-1);
+}
+
+const technician = () => createMockUser({ role: UserRole.TECHNICIAN });
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    db.facilityAssignment.findMany.mockResolvedValue([]);
+    db.facilityAssignment.findFirst.mockResolvedValue(null);
+});
+
+describe('certificate facility isolation', () => {
+    it('scopes MANAGER list queries to every assigned facility', async () => {
+        db.facilityAssignment.findMany.mockResolvedValue([
+            { facilityId: 'facility-a' },
+            { facilityId: 'facility-b' },
+        ]);
+        (listCertificates as any).mockResolvedValue({
+            certificates: [],
+            pagination: { page: 1, limit: 20, total: 0, pages: 0 },
+        });
+        const req = createMockReq({ user: createMockUser({ role: UserRole.MANAGER }), query: {} });
+        const res = createMockRes();
+
+        await handler('get', '/')(req, res);
+
+        expect(listCertificates).toHaveBeenCalledWith(db, req.user!.companyId, expect.objectContaining({
+            facilityId: ['facility-a', 'facility-b'],
+        }));
+    });
+
+    it('blocks certificate creation in an unassigned facility', async () => {
+        const req = createMockReq({
+            user: technician(),
+            body: {
+                name: 'Foreign certificate',
+                facilityId: 'facility-other',
+                issuedDate: '2026-01-01',
+                expiryDate: '2027-01-01',
+            },
+        });
+        const res = createMockRes();
+
+        await handler('post', '/')(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('FACILITY_FORBIDDEN');
+        expect(createCertificate).not.toHaveBeenCalled();
+    });
+
+    it('blocks updating a certificate from an unassigned facility', async () => {
+        (getCertificateById as any).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-other' });
+        const req = createMockReq({
+            user: technician(),
+            params: { id: 'cert-1' },
+            body: { name: 'Changed' },
+        });
+        const res = createMockRes();
+
+        await handler('put', '/:id')(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('CERTIFICATE_FORBIDDEN');
+        expect(updateCertificate).not.toHaveBeenCalled();
+    });
+
+    it('blocks deleting a certificate from an unassigned facility', async () => {
+        (getCertificateById as any).mockResolvedValue({ id: 'cert-1', facilityId: 'facility-other' });
+        const req = createMockReq({ user: technician(), params: { id: 'cert-1' } });
+        const res = createMockRes();
+
+        await handler('delete', '/:id')(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('CERTIFICATE_FORBIDDEN');
+        expect(deleteCertificate).not.toHaveBeenCalled();
+    });
+});
+
+describe('certificate role floor', () => {
+    it('blocks a VIEWER before the create handler', () => {
+        const roleGuard = routeStack('post', '/')[1];
+        const req = createMockReq({ user: createMockUser({ role: UserRole.VIEWER }) });
+        const res = createMockRes();
+        const next = vi.fn();
+
+        roleGuard(req, res, next);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('INSUFFICIENT_ROLE');
+        expect(next).not.toHaveBeenCalled();
+    });
+
+    it('keeps the company-wide expiry reconciliation ADMIN-only', () => {
+        const roleGuard = routeStack('post', '/check-expiry')[1];
+        const req = createMockReq({ user: createMockUser({ role: UserRole.MANAGER }) });
+        const res = createMockRes();
+        const next = vi.fn();
+
+        roleGuard(req, res, next);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('INSUFFICIENT_ROLE');
+        expect(next).not.toHaveBeenCalled();
+    });
+});

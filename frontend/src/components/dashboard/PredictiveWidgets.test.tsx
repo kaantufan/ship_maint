@@ -58,13 +58,13 @@ describe('PredictiveWidgets facility scoping', () => {
 
   it('uses separate cache keys and starts a new request after a facility switch', async () => {
     const firstSummary = {
-      highRiskParts: [{ partId: 'part-a', partName: 'Facility A Pump', riskPercent: 72 }],
+      highRiskParts: [{ partId: 'part-a', partName: 'Facility A Pump', riskPercent: 72, confidence: 80, provenance: { method: 'WEIBULL', sampleSize: 25 } }],
       costForecast: null,
       pmRecommendations: null,
       technicianWorkload: null,
     };
     const secondSummary = {
-      highRiskParts: [{ partId: 'part-b', partName: 'Facility B Pump', riskPercent: 65 }],
+      highRiskParts: [{ partId: 'part-b', partName: 'Facility B Pump', riskPercent: 65, confidence: 75, provenance: { method: 'WEIBULL', sampleSize: 22 } }],
       costForecast: null,
       pmRecommendations: null,
       technicianWorkload: null,
@@ -105,5 +105,25 @@ describe('PredictiveWidgets facility scoping', () => {
       'dashboard-summary',
       'facility-b',
     ])).toEqual(secondSummary);
+  });
+
+  it('shows one prerequisite state instead of untrusted prediction placeholders', async () => {
+    mockFacilityState.currentFacilityId = 'facility-a';
+    mockApi.get.mockResolvedValue({
+      data: {
+        data: {
+          highRiskParts: [{ partId: 'part-a', partName: 'Untrusted Pump', riskPercent: 90 }],
+          costForecast: { forecastedCost: 1000, trend: 'up', confidence: 80 },
+          pmRecommendations: [],
+          technicianWorkload: [],
+        },
+      },
+    });
+
+    renderWidgets(makeQueryClient());
+
+    expect(await screen.findByRole('status')).toHaveTextContent('dashboard.predictive.prerequisiteTitle');
+    expect(screen.queryByText('Untrusted Pump')).not.toBeInTheDocument();
+    expect(screen.queryByText('$1,000')).not.toBeInTheDocument();
   });
 });

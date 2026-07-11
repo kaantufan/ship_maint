@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { maintenanceAPI, facilitiesAPI, systemsAPI, partsAPI, maintenanceTypesAPI } from '../services/api';
@@ -31,6 +31,7 @@ import { enUS } from 'date-fns/locale';
 import { motion } from 'framer-motion';
 import StatusBadge from '../components/StatusBadge';
 import PhotoUploader from '../components/PhotoUploader';
+import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
 
 interface MaintenanceForm {
     partId: string;
@@ -59,7 +60,6 @@ export default function Maintenance() {
     const { user } = useAuthStore();
     const t = useTerminology();
     const { t: i18t } = useTranslation();
-    const [isCreateOpen, setIsCreateOpen] = useState(false);
     const [isEditOpen, setIsEditOpen] = useState(false);
     const [editingRecord, setEditingRecord] = useState<any>(null);
     const [viewingRecord, setViewingRecord] = useState<any>(null);
@@ -90,6 +90,20 @@ export default function Maintenance() {
     } = useForm<RejectForm>();
 
     const watchedPartId = watch('partId');
+
+    const resetCreateForm = useCallback(() => {
+        setSelectedFacilityId('');
+        setSelectedSystemId('');
+        reset();
+    }, [reset]);
+    const {
+        isOpen: isCreateOpen,
+        open: openCreate,
+        close: closeCreate,
+    } = useCreateQueryModal({
+        onOpen: resetCreateForm,
+        onClose: resetCreateForm,
+    });
 
     useEffect(() => {
         setPage(1);
@@ -172,13 +186,6 @@ export default function Maintenance() {
         },
         onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotDelete'))
     });
-
-    const closeCreate = () => {
-        setIsCreateOpen(false);
-        setSelectedFacilityId('');
-        setSelectedSystemId('');
-        reset();
-    };
 
     const openEdit = (record: any) => {
         setEditingRecord(record);
@@ -289,8 +296,8 @@ export default function Maintenance() {
                 </div>
                 <motion.button
                     whileTap={{ scale: 0.98 }}
-                    className="btn-primary"
-                    onClick={() => setIsCreateOpen(true)}
+                    className="btn-primary min-h-11"
+                    onClick={openCreate}
                 >
                     <Plus size={16} className="mr-2" /> {i18t('maintenance.create')}
                 </motion.button>
@@ -300,12 +307,13 @@ export default function Maintenance() {
             <div className="card p-4">
                 <div className="flex flex-col md:flex-row gap-3">
                     <SearchInput value={search} onChange={setSearch} placeholder={i18t('maintenance.searchPlaceholder')} className="flex-1" />
-                    <div className="flex gap-2">
-                        <div className="relative">
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                        <div className="relative w-full sm:w-auto">
                             <select
                                 value={statusFilter}
                                 onChange={e => setStatusFilter(e.target.value)}
-                                className="select min-w-[160px]"
+                                className="select min-h-11 w-full sm:min-w-[160px]"
+                                aria-label={i18t('maintenance.allStatuses')}
                             >
                                 <option value="">{i18t('maintenance.allStatuses')} ({statusCounts.all})</option>
                                 <option value="PENDING">{i18t('maintenance.pending')} ({statusCounts.PENDING})</option>
@@ -316,7 +324,8 @@ export default function Maintenance() {
                         <select
                             value={facilityFilter}
                             onChange={e => setFacilityFilter(e.target.value)}
-                            className="select min-w-[160px]"
+                            className="select min-h-11 w-full sm:min-w-[160px]"
+                            aria-label={`${i18t('common.all')} ${t.facilities}`}
                         >
                             <option value="">{`${i18t('common.all')} ${t.facilities}`}</option>
                             {facilities.map((f: any) => (
@@ -350,7 +359,7 @@ export default function Maintenance() {
                     </div>
                     <p className="text-base font-semibold text-n-text">{i18t('maintenance.noRecords')}</p>
                     <p className="text-sm text-n-muted mt-1 mb-6">{i18t('maintenance.noRecordsDesc')}</p>
-                    <button className="btn-primary btn-sm" onClick={() => setIsCreateOpen(true)}>
+                    <button className="btn-primary btn-sm" onClick={openCreate}>
                         <Plus size={14} className="mr-1.5" /> {i18t('maintenance.addFirstRecord')}
                     </button>
                 </div>

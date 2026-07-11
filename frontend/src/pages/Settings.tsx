@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
@@ -39,20 +39,13 @@ import DemoDataSettings from '../components/DemoDataSettings';
 type ActiveTab = 'facilityTypes' | 'ranks' | 'maintenanceTypes' | 'terminology' | 'branding' | 'apiIntegrations' | 'language' | 'feedback' | 'demoData';
 
 export default function SettingsPage() {
-    const [searchParams] = useSearchParams();
-    const initialTab = (searchParams.get('tab') as ActiveTab) || 'facilityTypes';
-    const [activeTab, setActiveTab] = useState<ActiveTab>(initialTab);
+    const [searchParams, setSearchParams] = useSearchParams();
     const { t: i18t } = useTranslation();
     const { user } = useAuthStore();
     const isAdminUser = user && checkIsAdmin(user);
     const brandingEnabled = import.meta.env.VITE_ENABLE_BRANDING === 'true';
 
-    useEffect(() => {
-        const tab = searchParams.get('tab') as ActiveTab;
-        if (tab) setActiveTab(tab);
-    }, [searchParams]);
-
-    const tabs = [
+    const tabs = useMemo(() => [
         { id: 'facilityTypes' as ActiveTab, label: i18t('settings.facilityTypes.title', 'Facility Types'), icon: Building2 },
         { id: 'ranks' as ActiveTab, label: i18t('settings.ranks.title', 'Ranks'), icon: Shield },
         { id: 'maintenanceTypes' as ActiveTab, label: i18t('settings.maintenanceTypes.title', 'Maintenance Types'), icon: Wrench },
@@ -62,7 +55,29 @@ export default function SettingsPage() {
         ...(isAdminUser ? [{ id: 'apiIntegrations' as ActiveTab, label: i18t('settings.apiKeys'), icon: Zap }] : []),
         ...(isAdminUser ? [{ id: 'feedback' as ActiveTab, label: i18t('settings.feedback'), icon: MessageSquare }] : []),
         ...(isAdminUser ? [{ id: 'demoData' as ActiveTab, label: i18t('settings.demoData'), icon: Database }] : []),
-    ];
+    ], [brandingEnabled, i18t, isAdminUser]);
+
+    const requestedTab = searchParams.get('tab') as ActiveTab | null;
+    const activeTab = requestedTab && tabs.some(tab => tab.id === requestedTab)
+        ? requestedTab
+        : 'facilityTypes';
+
+    useEffect(() => {
+        // Never leave an unavailable/unknown section in the address bar: it can
+        // otherwise render an empty settings page after a copied deep link.
+        if (requestedTab && activeTab !== requestedTab) {
+            const nextParams = new URLSearchParams(searchParams);
+            nextParams.delete('tab');
+            setSearchParams(nextParams, { replace: true });
+        }
+    }, [activeTab, requestedTab, searchParams, setSearchParams]);
+
+    const selectTab = (tab: ActiveTab) => {
+        const nextParams = new URLSearchParams(searchParams);
+        if (tab === 'facilityTypes') nextParams.delete('tab');
+        else nextParams.set('tab', tab);
+        setSearchParams(nextParams);
+    };
 
     return (
         <div className="space-y-6">
@@ -74,24 +89,44 @@ export default function SettingsPage() {
                 <p className="page-subtitle">{i18t('settings.subtitle')}</p>
             </div>
 
-            {/* Tabs */}
+            {/* Mobile section picker — native select keeps every destination
+                discoverable without relying on a clipped horizontal scroller. */}
+            <div className="md:hidden">
+                <label htmlFor="settings-section" className="sr-only">
+                    {i18t('settings.title')}
+                </label>
+                <select
+                    id="settings-section"
+                    className="select w-full"
+                    value={activeTab}
+                    onChange={(event) => selectTab(event.target.value as ActiveTab)}
+                >
+                    {tabs.map(tab => (
+                        <option key={tab.id} value={tab.id}>{tab.label}</option>
+                    ))}
+                </select>
+            </div>
+
+            {/* Desktop tabs */}
             <div
-                className="flex gap-1 bg-n-panel-alt rounded-lg p-1 border border-n-border"
+                className="hidden md:flex gap-1 bg-n-panel-alt rounded-[var(--n-radius-card)] p-1 border border-n-border"
                 role="tablist"
                 onKeyDown={(e) => {
                     const idx = tabs.findIndex(t => t.id === activeTab);
-                    if (e.key === 'ArrowRight') { e.preventDefault(); setActiveTab(tabs[(idx + 1) % tabs.length].id); }
-                    if (e.key === 'ArrowLeft') { e.preventDefault(); setActiveTab(tabs[(idx - 1 + tabs.length) % tabs.length].id); }
+                    if (e.key === 'ArrowRight') { e.preventDefault(); selectTab(tabs[(idx + 1) % tabs.length].id); }
+                    if (e.key === 'ArrowLeft') { e.preventDefault(); selectTab(tabs[(idx - 1 + tabs.length) % tabs.length].id); }
                 }}
             >
                 {tabs.map(tab => (
                     <button
                         key={tab.id}
-                        onClick={() => setActiveTab(tab.id)}
+                        id={`settings-tab-${tab.id}`}
+                        onClick={() => selectTab(tab.id)}
                         role="tab"
+                        aria-controls={`settings-panel-${tab.id}`}
                         aria-selected={activeTab === tab.id}
                         tabIndex={activeTab === tab.id ? 0 : -1}
-                        className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ease-maritime flex-1 justify-center ${
+                        className={`flex min-h-11 items-center gap-2 px-4 py-2.5 rounded-[var(--n-radius-btn)] text-sm font-medium transition-colors duration-150 flex-1 justify-center ${
                             activeTab === tab.id
                                 ? 'bg-n-panel text-n-text shadow-panel ring-1 ring-n-border'
                                 : 'text-n-muted hover:text-n-text-sub'
@@ -104,15 +139,21 @@ export default function SettingsPage() {
             </div>
 
             {/* Tab Content */}
-            {activeTab === 'facilityTypes' && <FacilityTypesTab />}
-            {activeTab === 'ranks' && <RanksTab />}
-            {activeTab === 'maintenanceTypes' && <MaintenanceTypesTab />}
-            {activeTab === 'terminology' && <TerminologyTab />}
-            {activeTab === 'language' && <LanguageTab />}
-            {activeTab === 'branding' && isAdminUser && brandingEnabled && <BrandingSettings />}
-            {activeTab === 'apiIntegrations' && isAdminUser && <ApiIntegrationsSettings />}
-            {activeTab === 'feedback' && isAdminUser && <FeedbackTab />}
-            {activeTab === 'demoData' && isAdminUser && <DemoDataSettings />}
+            <div
+                id={`settings-panel-${activeTab}`}
+                role="tabpanel"
+                aria-labelledby={`settings-tab-${activeTab}`}
+            >
+                {activeTab === 'facilityTypes' && <FacilityTypesTab />}
+                {activeTab === 'ranks' && <RanksTab />}
+                {activeTab === 'maintenanceTypes' && <MaintenanceTypesTab />}
+                {activeTab === 'terminology' && <TerminologyTab />}
+                {activeTab === 'language' && <LanguageTab />}
+                {activeTab === 'branding' && isAdminUser && brandingEnabled && <BrandingSettings />}
+                {activeTab === 'apiIntegrations' && isAdminUser && <ApiIntegrationsSettings />}
+                {activeTab === 'feedback' && isAdminUser && <FeedbackTab />}
+                {activeTab === 'demoData' && isAdminUser && <DemoDataSettings />}
+            </div>
         </div>
     );
 }

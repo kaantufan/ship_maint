@@ -7,15 +7,23 @@ import cache, { cacheKey } from '../config/cache';
 
 const router = Router();
 
+const isAdminRole = (role: UserRole): boolean =>
+    role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN;
+
+const assignedFacilityFilter = (userId: string) => ({
+    assignments: { some: { userId } }
+});
+
 // Dashboard summary stats (company-scoped via extension, optional facility filter)
 router.get('/stats', authenticate, checkFacilityAccess, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const isPersonnel = user.role === UserRole.TECHNICIAN;
+        const isAdmin = isAdminRole(user.role);
         const facilityId = req.query.facilityId as string | undefined;
 
         // Cache key includes role and facilityId
-        const ck = cacheKey(user.companyId, 'dashboard', 'stats', isPersonnel ? user.id : 'admin', facilityId || 'all');
+        const ck = cacheKey(user.companyId, 'dashboard', 'stats', isAdmin ? 'admin' : user.id, facilityId || 'all');
         const cached = cache.get<any>(ck);
         if (cached) {
             res.json({ success: true, data: cached });
@@ -29,10 +37,18 @@ router.get('/stats', authenticate, checkFacilityAccess, async (req: Request, res
         const partWhere: any = { deletedAt: null };
         const recordWhere: any = {};
 
-        if (isPersonnel) {
+        if (!isAdmin) {
             facilityWhere.assignments = { some: { userId: user.id } };
+            partWhere.system = { facility: assignedFacilityFilter(user.id) };
+            recordWhere.part = { system: { facility: assignedFacilityFilter(user.id) } };
+        }
+
+        if (isPersonnel) {
             partWhere.assignments = { some: { userId: user.id } };
-            recordWhere.part = { assignments: { some: { userId: user.id } } };
+            recordWhere.part = {
+                ...recordWhere.part,
+                assignments: { some: { userId: user.id } }
+            };
         }
 
         // Facility-level filtering
@@ -68,44 +84,49 @@ router.get('/stats', authenticate, checkFacilityAccess, async (req: Request, res
                     nextMaintenanceDate: { gte: now, lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000) }
                 }
             }),
-            // Low stock count — inventory is company-wide (no facilityId column)
-            db.$queryRaw<[{ count: bigint }]>`
+            // Inventory has no facility relation. Exposing its company-wide total to
+            // a facility-scoped user would leak data, so only admins receive it.
+            isAdmin ? db.$queryRaw<[{ count: bigint }]>`
                 SELECT COUNT(*) as count FROM inventory_items
                 WHERE "currentStock" <= "minimumStock"
                 AND "deletedAt" IS NULL
                 AND "companyId" = ${user.companyId}
-            `.then((result: any) => Number(result[0]?.count || 0)),
+            `.then((result: any) => Number(result[0]?.count || 0)) : Promise.resolve(0),
             // Open work orders count
             db.workOrder.count({
                 where: {
                     status: { in: ['OPEN', 'IN_PROGRESS'] },
                     deletedAt: null,
-                    ...(facilityId ? { facilityId } : {})
+                    ...(facilityId
+                        ? { facilityId }
+                        : (!isAdmin ? { facility: assignedFacilityFilter(user.id) } : {}))
                 }
             }),
             // V7.1 — Sertifika expiry (sektörel KPI: MARITIME/AVIATION/ENERGY/WATER)
             db.certificate.count({
                 where: {
                     expiryDate: { gte: now, lte: certExpiryWindow },
-                    ...(facilityId ? { facilityId } : {})
+                    ...(facilityId
+                        ? { facilityId }
+                        : (!isAdmin ? { facility: assignedFacilityFilter(user.id) } : {}))
                 }
             }).catch((err: any) => { logger.warn('certificate count failed', { err: String(err) }); return 0; }),
             // v7.4 A10 — SetupChecklist real counts (company-wide; tenant extension scopes companyId).
             // Promise.resolve wrapper: tolerates partial prisma mocks in tests.
-            Promise.resolve()
+            isAdmin ? Promise.resolve()
                 .then(() => db.user.count({ where: { deletedAt: null } }))
                 .then((n: any) => Number(n) || 0)
-                .catch((err: any) => { logger.warn('user count failed', { err: String(err) }); return 0; }),
-            Promise.resolve()
+                .catch((err: any) => { logger.warn('user count failed', { err: String(err) }); return 0; }) : Promise.resolve(0),
+            isAdmin ? Promise.resolve()
                 .then(() => db.sLAConfig.count({ where: { isActive: true } }))
                 .then((n: any) => Number(n) || 0)
-                .catch((err: any) => { logger.warn('sla count failed', { err: String(err) }); return 0; })
+                .catch((err: any) => { logger.warn('sla count failed', { err: String(err) }); return 0; }) : Promise.resolve(0)
         ]);
 
         // V7.1 — Basit healthScore: (1 - overdueOrani) * 100
         const healthScore = partCount > 0
             ? Math.max(0, Math.min(100, Math.round((1 - overdueCount / partCount) * 100)))
-            : 100;
+            : null;
 
         // V7.1 — Sektör-aware response (Dashboard.tsx getHealthKpi/getCriticalKpi/getActiveWorkKpi resolverleri buna bakar)
         const data = {
@@ -129,10 +150,12 @@ router.get('/stats', authenticate, checkFacilityAccess, async (req: Request, res
             sector,
             expiringCerts: expiringCertsCount,
             criticalAlarms: overdueCount,
-            slaBreachRisk: 0,
-            regulatoryDue: 0,
-            seasonalTasks: 0,
-            siteRisks: 0,
+            // No source query exists for these sector KPIs yet. Null prevents
+            // the UI from presenting an unmeasured metric as a real zero.
+            slaBreachRisk: null as number | null,
+            regulatoryDue: null as number | null,
+            seasonalTasks: null as number | null,
+            siteRisks: null as number | null,
             pendingRequests: pendingCount,
             overdueServices: overdueCount,
 
@@ -169,6 +192,10 @@ router.get('/upcoming', authenticate, checkFacilityAccess, async (req: Request, 
             deletedAt: null,
             nextMaintenanceDate: { gte: now, lte: futureDate }
         };
+
+        if (!isAdminRole(user.role)) {
+            partWhere.system = { facility: assignedFacilityFilter(user.id) };
+        }
 
         if (user.role === UserRole.TECHNICIAN) {
             partWhere.assignments = { some: { userId: user.id } };
@@ -229,6 +256,10 @@ router.get('/overdue', authenticate, checkFacilityAccess, async (req: Request, r
             nextMaintenanceDate: { lt: now }
         };
 
+        if (!isAdminRole(user.role)) {
+            partWhere.system = { facility: assignedFacilityFilter(user.id) };
+        }
+
         if (user.role === UserRole.TECHNICIAN) {
             partWhere.assignments = { some: { userId: user.id } };
         }
@@ -284,8 +315,15 @@ router.get('/activity', authenticate, checkFacilityAccess, async (req: Request, 
 
         const recordWhere: any = {};
 
+        if (!isAdminRole(user.role)) {
+            recordWhere.part = {
+                system: { facility: assignedFacilityFilter(user.id) }
+            };
+        }
+
         if (user.role === UserRole.TECHNICIAN) {
             recordWhere.part = {
+                ...recordWhere.part,
                 assignments: { some: { userId: user.id } }
             };
         }
@@ -338,9 +376,10 @@ router.get('/recent-actions', authenticate, checkFacilityAccess, async (req: Req
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
         const isPersonnel = user.role === UserRole.TECHNICIAN;
+        const isAdmin = isAdminRole(user.role);
         const facilityId = req.query.facilityId as string | undefined;
 
-        const ck = cacheKey(user.companyId, 'dashboard', 'recent-actions', isPersonnel ? user.id : 'admin', facilityId || 'all');
+        const ck = cacheKey(user.companyId, 'dashboard', 'recent-actions', isAdmin ? 'admin' : user.id, facilityId || 'all');
         const cached = cache.get<any>(ck);
         if (cached) {
             res.json({ success: true, data: cached });
@@ -351,7 +390,7 @@ router.get('/recent-actions', authenticate, checkFacilityAccess, async (req: Req
         const maintenanceWhere: any = {};
         const workOrderWhere: any = { deletedAt: null };
 
-        if (isPersonnel) {
+        if (!isAdmin) {
             maintenanceWhere.part = {
                 system: {
                     facility: {
@@ -360,6 +399,13 @@ router.get('/recent-actions', authenticate, checkFacilityAccess, async (req: Req
                 }
             };
             workOrderWhere.facility = {
+                assignments: { some: { userId: user.id } }
+            };
+        }
+
+        if (isPersonnel) {
+            maintenanceWhere.part = {
+                ...maintenanceWhere.part,
                 assignments: { some: { userId: user.id } }
             };
         }

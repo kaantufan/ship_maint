@@ -544,6 +544,19 @@ describe('Auth Routes', () => {
             expect(mockAuthService.recordLoginAttempt).toHaveBeenCalledWith(
                 'test@example.com', '127.0.0.1', true, 'company-1', expect.any(String)
             );
+            expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+                include: expect.objectContaining({
+                    rank: {
+                        select: expect.objectContaining({
+                            permissions: true,
+                            canManagePersonnel: true,
+                            canAssignPermissions: true,
+                            canCreateRanks: true,
+                            department: true,
+                        }),
+                    },
+                }),
+            }));
         });
 
         it('should login via username lookup (non-email identifier)', async () => {
@@ -1238,7 +1251,19 @@ describe('Auth Routes', () => {
             expect(res.body.data.company.name).toBe('Test Corp');
             expect(mockPrisma.user.findUnique).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { id: 'user-1' }})
+                    where: { id: 'user-1' },
+                    select: expect.objectContaining({
+                        rank: {
+                            select: expect.objectContaining({
+                                permissions: true,
+                                canManagePersonnel: true,
+                                canAssignPermissions: true,
+                                canCreateRanks: true,
+                                department: true,
+                            }),
+                        },
+                    }),
+                })
             );
         });
 

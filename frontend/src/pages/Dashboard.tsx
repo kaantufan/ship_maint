@@ -5,22 +5,26 @@ import { dashboardAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import PersonalAssistant from '../components/PersonalAssistant';
 import { useFacilityStore, type Sector } from '../store/facilityStore';
+import {
+    canApprove,
+    canWriteWithPermission,
+    isRoleAtLeast,
+    useAuthStore,
+} from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
 import {
     Warning as AlertTriangle,
     CaretRight as ChevronRight,
     Clock,
-    Plus,
     Tray as Inbox,
-    ClipboardText as ClipboardList,
-    CheckCircle as CheckCircle2,
+    Plus,
     Wrench,
     Pulse as Activity,
     Lightning as Zap,
     Calendar,
     ShieldCheck,
 } from '@phosphor-icons/react';
-import { formatDistanceToNow, format } from 'date-fns';
+import { format } from 'date-fns';
 import { getDateLocale } from '../lib/dateLocale';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -31,16 +35,15 @@ import {
     CardHeader,
     CardContent,
     StatCard,
-    Badge,
     SpotlightCard,
 } from '../components/ui';
 
 // Legacy Components
 import DashboardCalendar from '../components/DashboardCalendar';
 import LastActions from '../components/LastActions';
-import StatusBadge, { DaysBadge } from '../components/StatusBadge';
 import QuickActionsBar from "../components/QuickActionsBar";
 import SetupChecklist from "../components/SetupChecklist";
+import DashboardToday from '../components/dashboard/DashboardToday';
 import { getWidgetsForSector } from "../config/dashboardWidgetRegistry";
 
 const PredictiveWidgets = lazy(() => import('../components/dashboard/PredictiveWidgets'));
@@ -79,15 +82,15 @@ function getCriticalKpi(sector: Sector | undefined, t: (k: string) => string, st
         case 'AVIATION':
             return { label: t('dashboard.expiringCerts'), value: stats.expiringCerts ?? 0, icon: <ShieldCheck size={18} /> };
         case 'TELECOMMUNICATIONS':
-            return { label: t('dashboard.slaBreachRisk'), value: stats.slaBreachRisk ?? 0, icon: <AlertTriangle size={18} /> };
+            return { label: t('dashboard.slaBreachRisk'), value: stats.slaBreachRisk ?? '—', icon: <AlertTriangle size={18} /> };
         case 'ENERGY':
             return { label: t('dashboard.criticalAlarms'), value: stats.criticalAlarms ?? overdueLen, icon: <AlertTriangle size={18} /> };
         case 'WATER_WASTEWATER':
-            return { label: t('dashboard.regulatoryDue'), value: stats.regulatoryDue ?? 0, icon: <ShieldCheck size={18} /> };
+            return { label: t('dashboard.regulatoryDue'), value: stats.regulatoryDue ?? '—', icon: <ShieldCheck size={18} /> };
         case 'AGRICULTURE':
-            return { label: t('dashboard.seasonalTasks'), value: stats.seasonalTasks ?? 0, icon: <Calendar size={18} /> };
+            return { label: t('dashboard.seasonalTasks'), value: stats.seasonalTasks ?? '—', icon: <Calendar size={18} /> };
         case 'CONSTRUCTION':
-            return { label: t('dashboard.siteRisks'), value: stats.siteRisks ?? 0, icon: <AlertTriangle size={18} /> };
+            return { label: t('dashboard.siteRisks'), value: stats.siteRisks ?? '—', icon: <AlertTriangle size={18} /> };
         case 'TRANSPORTATION':
             return { label: t('dashboard.overdueServices'), value: stats.overdueServices ?? overdueLen, icon: <AlertTriangle size={18} /> };
         case 'FACILITY_MANAGEMENT':
@@ -117,6 +120,7 @@ export default function Dashboard() {
     const navigate = useNavigate();
     const { t } = useTranslation();
     const term = useTerminology();
+    const user = useAuthStore((state) => state.user);
     const currentFacility = useFacilityStore((s) => s.currentFacility);
     const sector = currentFacility?.sector;
 
@@ -152,8 +156,11 @@ export default function Dashboard() {
     // V7.4: Sektörel KPI çözümleyiciler
     const healthKpi = getHealthKpi(sector, t, stats);
     const criticalKpi = getCriticalKpi(sector, t, stats, overdue.length);
+    const criticalValue = Number(criticalKpi.value);
+    const hasCriticalValue = Number.isFinite(criticalValue);
     const activeWorkKpi = getActiveWorkKpi(sector, t, stats);
     const sectorWidgets = getWidgetsForSector(sector);
+    const canCreateWorkOrder = canWriteWithPermission(user, 'WORK_ORDER_CREATE');
 
     const calendarUpcoming = useMemo(() => upcoming.map((item: any) => ({
         id: item.id, title: item.title || item.name, date: item.date,
@@ -167,9 +174,21 @@ export default function Dashboard() {
         daysOverdue: item.daysOverdue,
     })), [overdue]);
 
-    const unhandledActivities = useMemo(
-        () => activities.filter((a: any) => a.status === 'PENDING' || a.status === 'REJECTED'),
-        [activities]
+    const showActionQueue = isRoleAtLeast(user, 'TECHNICIAN');
+    const actionableActivities = useMemo(() => {
+        if (!showActionQueue) return [];
+        if (canApprove(user)) {
+            return activities.filter((activity: any) =>
+                activity.status === 'PENDING' || activity.status === 'REJECTED'
+            );
+        }
+        return activities.filter((activity: any) => activity.status === 'REJECTED');
+    }, [activities, showActionQueue, user]);
+    const approaching = useMemo(
+        () => upcoming.filter((item: any) =>
+            typeof item.daysRemaining === 'number' && item.daysRemaining >= 0 && item.daysRemaining <= 30
+        ),
+        [upcoming]
     );
 
     // ============================================
@@ -196,15 +215,6 @@ export default function Dashboard() {
         <div className="space-y-8 animate-fade-in">
             {/* V6: Personal Assistant Greeting (first visit of session) */}
             <PersonalAssistant />
-            <QuickActionsBar />
-            {/* v7.4 A10: real counts from stats (was hard-coded) */}
-            <SetupChecklist
-                facilityCount={stats.facilities ?? 0}
-                personnelCount={stats.personnel ?? 0}
-                partsCount={stats.parts ?? 0}
-                workOrderCount={stats.openWorkOrders ?? 0}
-                slaCount={stats.slas ?? 0}
-            />
 
             {/* ==========================================
                PAGE HEADER — Sector-aware
@@ -235,28 +245,48 @@ export default function Dashboard() {
                         </span>
                     </p>
                 </div>
-                <div className="flex items-center gap-3">
-                    <Button
-                        data-tour="new-workorder"
-                        variant="default"
-                        size="lg"
-                        leftIcon={<Plus size={18} />}
-                        onClick={() => navigate('/work-orders?create=true')}
-                    >
-                        {t('dashboard.newWorkOrder')}
-                    </Button>
-                </div>
+                {canCreateWorkOrder && (
+                    <div className="flex items-center gap-3">
+                        <Button
+                            data-tour="new-workorder"
+                            variant="default"
+                            size="lg"
+                            leftIcon={<Plus size={18} />}
+                            onClick={() => navigate('/work-orders?create=true')}
+                        >
+                            {t('dashboard.newWorkOrder')}
+                        </Button>
+                    </div>
+                )}
             </div>
+
+            <QuickActionsBar />
+
+            <DashboardToday
+                overdue={overdue}
+                actionItems={actionableActivities}
+                upcoming={approaching}
+                showActionQueue={showActionQueue}
+            />
+
+            {/* Real counts only; the guide exposes one next-best action at a time. */}
+            <SetupChecklist
+                facilityCount={stats.facilities ?? 0}
+                personnelCount={stats.personnel ?? 0}
+                partsCount={stats.parts ?? 0}
+                workOrderCount={stats.openWorkOrders ?? 0}
+                slaCount={stats.slas ?? 0}
+            />
 
             {/* ==========================================
                KPI STATS ROW — Sector-aware, facility-scoped (v7.4 A6)
                ========================================== */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <StatCard
-                    title={t('dashboard.upcomingIn30d')}
-                    value={upcoming.filter((i: any) => (i.daysRemaining ?? 0) <= 30).length}
-                    icon={<Calendar size={18} />}
-                    iconColor="default"
+                    title={criticalKpi.label}
+                    value={criticalKpi.value}
+                    icon={criticalKpi.icon}
+                    iconColor={!hasCriticalValue ? 'default' : criticalValue > 0 ? 'danger' : 'success'}
                 />
                 <StatCard
                     title={activeWorkKpi.label}
@@ -266,18 +296,17 @@ export default function Dashboard() {
                     iconColor="warning"
                 />
                 <StatCard
-                    title={criticalKpi.label}
-                    value={criticalKpi.value}
-                    trend={Number(criticalKpi.value) > 0 ? { value: 1, label: t('dashboard.needsAttention') } : undefined}
-                    icon={criticalKpi.icon}
-                    iconColor={Number(criticalKpi.value) > 0 ? 'danger' : 'success'}
+                    title={t('dashboard.upcomingIn30d')}
+                    value={approaching.length}
+                    icon={<Calendar size={18} />}
+                    iconColor="default"
                 />
                 <StatCard
                     title={healthKpi.label}
                     value={healthKpi.value}
                     trend={stats.healthTrend ? { value: stats.healthTrend, label: t('dashboard.vsLastMonth') } : undefined}
                     icon={healthKpi.icon}
-                    iconColor="success"
+                    iconColor={healthKpi.value === '—' ? 'default' : 'success'}
                 />
             </div>
 
@@ -319,136 +348,6 @@ export default function Dashboard() {
             </div>
 
             {/* ==========================================
-               ACTION CENTER & CRITICAL STATUS
-               ========================================== */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <Card variant="elevated" className="flex flex-col">
-                    <CardHeader
-                        title={t('dashboard.actionCenter')}
-                        icon={<Inbox size={16} className="text-[rgb(var(--n-muted))]" />}
-                        action={
-                            unhandledActivities.length > 0 && (
-                                <Badge variant="default" dot>
-                                    {unhandledActivities.length} {t('dashboard.pending')}
-                                </Badge>
-                            )
-                        }
-                    />
-                    <CardContent className="flex-1">
-                        {unhandledActivities.length === 0 ? (
-                            <div className="flex flex-col items-center justify-center py-12 text-center">
-                                <div className="w-12 h-12 rounded-full bg-[rgb(var(--n-ok))]/10 flex items-center justify-center mb-3">
-                                    <CheckCircle2 size={24} className="text-[rgb(var(--n-ok))]" />
-                                </div>
-                                <p className="text-sm font-medium text-[rgb(var(--n-text-0))]">
-                                    {t('dashboard.inboxZero')}
-                                </p>
-                                <p className="text-xs text-[rgb(var(--n-muted))] mt-1">
-                                    {t('dashboard.noPendingApprovals')}
-                                </p>
-                            </div>
-                        ) : (
-                            <div className="space-y-2">
-                                {unhandledActivities.slice(0, 5).map((activity: any) => (
-                                    <div
-                                        key={activity.id}
-                                        className="flex items-center justify-between p-3 rounded-lg bg-[rgb(var(--n-panel-alt))]/50 hover:bg-[rgb(var(--n-panel-alt))] transition-colors cursor-pointer group"
-                                        onClick={() => navigate(`/work-orders/${activity.id}`)}
-                                    >
-                                        <div className="flex-1 min-w-0">
-                                            <p className="text-sm font-medium text-[rgb(var(--n-text-0))] truncate">
-                                                {activity.description}
-                                            </p>
-                                            <p className="text-xs text-[rgb(var(--n-muted))] mt-0.5">
-                                                {activity.facility}
-                                                {activity.date && (
-                                                    <>
-                                                        <span className="mx-1">·</span>
-                                                        {formatDistanceToNow(new Date(activity.date), { addSuffix: true, locale: getDateLocale() })}
-                                                    </>
-                                                )}
-                                            </p>
-                                        </div>
-                                        <StatusBadge status={activity.status} size="sm" />
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
-
-                <Card
-                    variant="elevated"
-                    className="flex flex-col"
-                    accent={overdue.length > 0 ? 'danger' : 'default'}
-                >
-                    <CardHeader
-                        title={overdue.length > 0 ? t('dashboard.criticalAttention') : t('dashboard.upcomingTasks')}
-                        icon={
-                            overdue.length > 0
-                                ? <AlertTriangle size={16} className="text-[rgb(var(--n-crit))]" />
-                                : <Clock size={16} className="text-[rgb(var(--n-muted))]" />
-                        }
-                    />
-                    <CardContent className="flex-1">
-                        {overdue.length > 0 ? (
-                            <div className="space-y-2">
-                                {overdue.slice(0, 5).map((item: any) => (
-                                    <div
-                                        key={item.id}
-                                        className="flex items-center justify-between p-3 rounded-lg bg-[rgb(var(--n-crit))]/5 border border-[rgb(var(--n-crit))]/10 hover:bg-[rgb(var(--n-crit))]/10 transition-colors cursor-pointer"
-                                        onClick={() => navigate('/maintenance')}
-                                    >
-                                        <div className="flex-1 min-w-0">
-                                            <p className="text-sm font-medium text-[rgb(var(--n-text-0))] truncate">
-                                                {item.name}
-                                            </p>
-                                            <p className="text-xs text-[rgb(var(--n-muted))] mt-0.5">
-                                                {item.facility} · {item.system}
-                                            </p>
-                                        </div>
-                                        <DaysBadge days={-item.daysOverdue} />
-                                    </div>
-                                ))}
-                            </div>
-                        ) : upcoming.length > 0 ? (
-                            <div className="space-y-2">
-                                {upcoming.slice(0, 5).map((item: any) => (
-                                    <div
-                                        key={item.id}
-                                        className="flex items-center justify-between p-3 rounded-lg bg-[rgb(var(--n-panel-alt))]/50 hover:bg-[rgb(var(--n-panel-alt))] transition-colors cursor-pointer group"
-                                        onClick={() => navigate('/maintenance')}
-                                    >
-                                        <div className="flex-1 min-w-0">
-                                            <p className="text-sm font-medium text-[rgb(var(--n-text-0))] truncate">
-                                                {item.name || item.title}
-                                            </p>
-                                            <p className="text-xs text-[rgb(var(--n-muted))] mt-0.5">
-                                                {item.facility} · {item.system}
-                                            </p>
-                                        </div>
-                                        <DaysBadge days={item.daysRemaining} />
-                                    </div>
-                                ))}
-                            </div>
-                        ) : (
-                            <div className="flex flex-col items-center justify-center py-12 text-center">
-                                <div className="w-12 h-12 rounded-full bg-[rgb(var(--n-accent))]/10 flex items-center justify-center mb-3">
-                                    <ClipboardList size={24} className="text-[rgb(var(--n-accent))]" />
-                                </div>
-                                <p className="text-sm font-medium text-[rgb(var(--n-text-0))]">
-                                    {t('dashboard.allClear')}
-                                </p>
-                                <p className="text-xs text-[rgb(var(--n-muted))] mt-1">
-                                    {t('dashboard.noUpcomingOrOverdue')}
-                                </p>
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
-            </div>
-
-            {/* ==========================================
                SECTOR-SPECIFIC WIDGETS (V7.1)
                ========================================== */}
             {sectorWidgets.length > 0 && (
@@ -476,14 +375,14 @@ export default function Dashboard() {
             {/* ==========================================
                PREDICTIVE AI WIDGETS (V7.6 — universal, all sectors)
                ========================================== */}
-            <div className="space-y-4">
+            {isRoleAtLeast(user, 'VIEWER') && <div className="space-y-4">
                 <h2 className="text-lg font-semibold text-[rgb(var(--n-text-0))]">
                     {t('dashboard.predictive.sectionTitle')}
                 </h2>
                 <Suspense fallback={<div className="h-64 skeleton rounded-card" />}>
                     <PredictiveWidgets />
                 </Suspense>
-            </div>
+            </div>}
         </div>
     );
 }

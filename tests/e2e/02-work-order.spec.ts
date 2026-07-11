@@ -14,7 +14,10 @@ test.describe('Work Order CRUD', () => {
         await expect.poll(async () => {
             const hasRows = await loggedInAdmin.locator('tbody tr').count() > 0;
             const hasCards = await loggedInAdmin.getByText(/^WO-\d{4}-\d+$/).count() > 0;
-            const hasEmpty = await loggedInAdmin.locator('text=/no.*work orders|henüz.*iş emri/i').isVisible();
+            const emptyHeading = loggedInAdmin.getByRole('heading', {
+                name: /no.*work orders|henüz.*iş emri/i,
+            });
+            const hasEmpty = await emptyHeading.count() > 0 && await emptyHeading.first().isVisible();
             return hasRows || hasCards || hasEmpty;
         }).toBe(true);
     });

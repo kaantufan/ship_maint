@@ -117,7 +117,7 @@ vi.mock('@prisma/client', () => ({
 
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { validationResult } from 'express-validator';
-import cache from '../config/cache';
+import cache, { cacheKey } from '../config/cache';
 
 import facilitiesRouter from './facilities';
 import dashboardRouter from './dashboard';
@@ -806,7 +806,13 @@ describe('Dashboard Routes', () => {
                 expect.objectContaining({
                     where: expect.objectContaining({
                         part: {
-                            assignments: { some: { userId: personnel.id } }}})})
+                            assignments: { some: { userId: personnel.id } },
+                            system: {
+                                facility: {
+                                    assignments: { some: { userId: personnel.id } },
+                                },
+                            },
+                        }})})
             );
         });
 
@@ -820,6 +826,67 @@ describe('Dashboard Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Failed to fetch activity');
+        });
+    });
+
+    describe('non-admin facility isolation', () => {
+        it('scopes VIEWER stats and suppresses company-wide inventory/setup totals', async () => {
+            mockPrisma.facility.count.mockResolvedValue(1);
+            mockPrisma.part.count.mockResolvedValue(0);
+            mockPrisma.maintenanceRecord.count.mockResolvedValue(0);
+            mockPrisma.workOrder.count.mockResolvedValue(0);
+            mockPrisma.certificate.count.mockResolvedValue(0);
+            const viewer = createMockUser({ id: 'viewer-1', role: 'VIEWER' as any });
+            const req = createMockReq({ user: viewer, query: {} });
+            const res = createMockRes();
+
+            await getRouteHandler(dashboardRouter, 'get', '/stats')(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(mockPrisma.facility.count).toHaveBeenCalledWith({
+                where: {
+                    deletedAt: null,
+                    assignments: { some: { userId: viewer.id } },
+                },
+            });
+            expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+            expect(res.body.data.lowStockItems).toBe(0);
+            expect(res.body.data.personnel).toBe(0);
+            expect(res.body.data.slas).toBe(0);
+        });
+
+        it('scopes MANAGER recent actions and uses a user-specific cache key', async () => {
+            mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
+            mockPrisma.workOrder.findMany.mockResolvedValue([]);
+            const manager = createMockUser({ id: 'manager-1', role: 'MANAGER' as any });
+            const req = createMockReq({ user: manager, query: {} });
+            const res = createMockRes();
+
+            await getRouteHandler(dashboardRouter, 'get', '/recent-actions')(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(mockPrisma.maintenanceRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: {
+                    part: {
+                        system: {
+                            facility: { assignments: { some: { userId: manager.id } } },
+                        },
+                    },
+                },
+            }));
+            expect(mockPrisma.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: {
+                    deletedAt: null,
+                    facility: { assignments: { some: { userId: manager.id } } },
+                },
+            }));
+            expect(cacheKey).toHaveBeenCalledWith(
+                manager.companyId,
+                'dashboard',
+                'recent-actions',
+                manager.id,
+                'all',
+            );
         });
     });
 });

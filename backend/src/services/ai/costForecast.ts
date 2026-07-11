@@ -8,6 +8,7 @@ interface CostForecastResult {
   trend: 'up' | 'down' | 'stable';
   trendPercent: number;
   confidence: number;
+  sampleSize: number;
   monthlyForecasts: Array<{ month: string; cost: number }>;
 }
 
@@ -125,6 +126,7 @@ export async function forecastCosts(
       trend,
       trendPercent: Math.round(trendPercent * 100) / 100,
       confidence: Math.round(confidence * 1000) / 1000,
+      sampleSize: n,
       monthlyForecasts,
     };
   } catch (error) {

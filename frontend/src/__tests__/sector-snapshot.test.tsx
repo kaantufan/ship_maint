@@ -10,6 +10,7 @@ import { describe, it, expect } from 'vitest';
 import { getSidebarItemsForSector } from '../config/sidebarRegistry';
 import { getWidgetsForSector } from '../config/dashboardWidgetRegistry';
 import type { Sector } from '../store/facilityStore';
+import type { User, UserRole } from '../store/authStore';
 
 const SECTORS: Sector[] = [
     'DEFAULT', 'MARITIME', 'AVIATION', 'MANUFACTURING', 'FACILITY_MANAGEMENT',
@@ -19,6 +20,16 @@ const SECTORS: Sector[] = [
 
 const GROUPS = ['OPERATIONS', 'ASSETS', 'REFERENCE', 'INSIGHTS', 'MANAGEMENT'] as const;
 
+const makeUser = (role: UserRole, rank: User['rank'] = null): User => ({
+    id: `user-${role}`,
+    email: `${role.toLowerCase()}@example.com`,
+    name: role,
+    role,
+    rank,
+    companyId: 'company-1',
+    companyName: 'Neryth',
+});
+
 describe('Sidebar registry — sector-aware items', () => {
     it.each(SECTORS)('sector %s: sidebar item ids snapshot', (sector) => {
         const snapshot: Record<string, string[]> = {};
@@ -26,6 +37,50 @@ describe('Sidebar registry — sector-aware items', () => {
             snapshot[group] = getSidebarItemsForSector(sector, group).map((it) => it.id);
         }
         expect(snapshot).toMatchSnapshot();
+    });
+});
+
+describe('Sidebar registry — RBAC-aware items', () => {
+    it('removes reports, purchase orders, SLA and checklists for REQUESTER', () => {
+        const user = makeUser('REQUESTER');
+        const ids = GROUPS.flatMap((group) =>
+            getSidebarItemsForSector('DEFAULT', group, user).map((item) => item.id),
+        );
+
+        expect(ids).not.toContain('reports');
+        expect(ids).not.toContain('purchase-orders');
+        expect(ids).not.toContain('sla');
+        expect(ids).not.toContain('checklists');
+    });
+
+    it('keeps read-only report and purchase-order navigation for VIEWER', () => {
+        const user = makeUser('VIEWER');
+        const ids = GROUPS.flatMap((group) =>
+            getSidebarItemsForSector('DEFAULT', group, user).map((item) => item.id),
+        );
+
+        expect(ids).toContain('reports');
+        expect(ids).toContain('purchase-orders');
+        expect(ids).not.toContain('sla');
+        expect(ids).not.toContain('checklists');
+    });
+
+    it('shows personnel-managed modules only with the matching rank capability', () => {
+        const withoutCapability = getSidebarItemsForSector('DEFAULT', 'OPERATIONS', makeUser('MANAGER'));
+        const withCapability = getSidebarItemsForSector(
+            'DEFAULT',
+            'OPERATIONS',
+            makeUser('MANAGER', {
+                id: 'rank-1',
+                name: 'Maintenance Manager',
+                level: 1,
+                canApprove: true,
+                canManagePersonnel: true,
+            }),
+        );
+
+        expect(withoutCapability.map((item) => item.id)).not.toEqual(expect.arrayContaining(['sla', 'checklists']));
+        expect(withCapability.map((item) => item.id)).toEqual(expect.arrayContaining(['sla', 'checklists']));
     });
 });
 

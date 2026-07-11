@@ -207,7 +207,7 @@ export default function Inventory() {
                     <p className="page-subtitle">{t('inventory.subtitle')}</p>
                 </div>
                 {canManage && (
-                    <button className="btn-primary" onClick={() => openModal()}>
+                    <button className="btn-primary min-h-11" onClick={() => openModal()}>
                         <Plus className="w-5 h-5 mr-2" />
                         {t('common.newItem')}
                     </button>
@@ -219,14 +219,14 @@ export default function Inventory() {
                 <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={t('inventory.searchPlaceholder')} className="flex-1 min-w-[200px]" />
                 <button
                     onClick={() => setShowLowStock(!showLowStock)}
-                    className={`px-3.5 py-2 rounded-btn text-sm font-medium transition-all duration-180 flex items-center gap-1.5 border ${showLowStock ? 'bg-n-warn/10 border-n-warn/30 text-n-warn' : 'bg-n-panel-alt border-n-border text-n-text-sub'}`}
+                    className={`flex min-h-11 items-center gap-1.5 rounded-[var(--n-radius-btn)] border px-3.5 py-2 text-sm font-medium transition-colors duration-150 ${showLowStock ? 'bg-n-warn/10 border-n-warn/30 text-n-warn' : 'bg-n-panel-alt border-n-border text-n-text-sub'}`}
                 >
                     <AlertTriangle className="w-4 h-4" />
                     {t('inventory.lowStock')}
                 </button>
                 <button
                     onClick={() => setShowShortageOnly(!showShortageOnly)}
-                    className={`px-3.5 py-2 rounded-btn text-sm font-medium transition-all duration-180 flex items-center gap-1.5 border ${showShortageOnly ? 'bg-n-warn/10 border-n-warn/40 text-n-warn' : 'bg-n-panel-alt border-n-border text-n-text-sub'}`}
+                    className={`flex min-h-11 items-center gap-1.5 rounded-[var(--n-radius-btn)] border px-3.5 py-2 text-sm font-medium transition-colors duration-150 ${showShortageOnly ? 'bg-n-warn/10 border-n-warn/40 text-n-warn' : 'bg-n-panel-alt border-n-border text-n-text-sub'}`}
                 >
                     <AlertTriangle className="w-4 h-4" />
                     {t('inventory.shortageOnly')}

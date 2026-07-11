@@ -18,6 +18,8 @@ import {
     hasPermission,
     canManageRank,
     getRankDisplayName,
+    isRoleAtLeast,
+    canWriteWithPermission,
 } from './authStore';
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -218,6 +220,12 @@ describe('canManagePersonnel()', () => {
         expect(canManagePersonnel(makeUser('REQUESTER'))).toBe(false);
     });
 
+    it('does not let a VIEWER or REQUESTER bypass the role floor through a misconfigured rank', () => {
+        const rank = { id: 'r1', name: 'Invalid Lead', level: 1, canApprove: false, canManagePersonnel: true };
+        expect(canManagePersonnel(makeUser('VIEWER', { rank }))).toBe(false);
+        expect(canManagePersonnel(makeUser('REQUESTER', { rank }))).toBe(false);
+    });
+
     it('returns false for null', () => {
         expect(canManagePersonnel(null)).toBe(false);
     });
@@ -277,6 +285,43 @@ describe('hasPermission()', () => {
 
     it('returns false for null user', () => {
         expect(hasPermission(null, 'ANYTHING')).toBe(false);
+    });
+});
+
+describe('isRoleAtLeast()', () => {
+    it('mirrors the six-role backend hierarchy', () => {
+        expect(isRoleAtLeast(makeUser('SUPER_ADMIN'), 'ADMIN')).toBe(true);
+        expect(isRoleAtLeast(makeUser('MANAGER'), 'TECHNICIAN')).toBe(true);
+        expect(isRoleAtLeast(makeUser('TECHNICIAN'), 'TECHNICIAN')).toBe(true);
+        expect(isRoleAtLeast(makeUser('VIEWER'), 'TECHNICIAN')).toBe(false);
+        expect(isRoleAtLeast(makeUser('REQUESTER'), 'VIEWER')).toBe(false);
+    });
+
+    it('denies when no authenticated user exists', () => {
+        expect(isRoleAtLeast(null, 'REQUESTER')).toBe(false);
+    });
+});
+
+describe('canWriteWithPermission()', () => {
+    const rank = {
+        id: 'r1',
+        name: 'Writer',
+        level: 1,
+        canApprove: false,
+        permissions: ['WORK_ORDER_CREATE'],
+    };
+
+    it('allows a technician with the requested permission', () => {
+        expect(canWriteWithPermission(makeUser('TECHNICIAN', { rank }), 'WORK_ORDER_CREATE')).toBe(true);
+    });
+
+    it('denies missing permissions', () => {
+        expect(canWriteWithPermission(makeUser('TECHNICIAN', { rank }), 'MAINTENANCE_CREATE')).toBe(false);
+    });
+
+    it('enforces the VIEWER and REQUESTER write floor even with a misconfigured rank', () => {
+        expect(canWriteWithPermission(makeUser('VIEWER', { rank }), 'WORK_ORDER_CREATE')).toBe(false);
+        expect(canWriteWithPermission(makeUser('REQUESTER', { rank }), 'WORK_ORDER_CREATE')).toBe(false);
     });
 });
 

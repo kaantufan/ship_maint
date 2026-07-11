@@ -31,6 +31,7 @@ import InlineEdit from '../components/InlineEdit';
 import { useForm } from 'react-hook-form';
 import { cn } from '../lib/utils';
 import { useSelectionStore } from '../store/selectionStore';
+import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
 
 interface PersonnelForm {
     name: string;
@@ -45,7 +46,6 @@ export default function Personnel() {
     const { t: i18t } = useTranslation();
     const queryClient = useQueryClient();
     const { showUndo } = useUndoToast();
-    const [isModalOpen, setIsModalOpen] = useState(false);
     const [editing, setEditing] = useState<any>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [search, setSearch] = useState('');
@@ -61,6 +61,20 @@ export default function Personnel() {
 
     const { register, handleSubmit, reset, setValue, watch } = useForm<PersonnelForm>();
     const selectedRankId = watch('rankId');
+
+    const resetModalForm = useCallback(() => {
+        setEditing(null);
+        setSelectedFacilities([]);
+        reset({ name: '', email: '', rankId: '', role: 'TECHNICIAN', facilityIds: [] });
+    }, [reset]);
+    const {
+        isOpen: isModalOpen,
+        open: openModalState,
+        close: closeModal,
+    } = useCreateQueryModal({
+        onOpen: resetModalForm,
+        onClose: resetModalForm,
+    });
 
     const { data: personnelData, isLoading } = useQuery({
         queryKey: queryKeys.personnel.all(),
@@ -197,7 +211,7 @@ export default function Personnel() {
         });
     };
 
-    const openModal = (person?: any) => {
+    const openModal = useCallback((person?: any) => {
         if (person) {
             setEditing(person);
             reset({
@@ -209,19 +223,10 @@ export default function Personnel() {
             const fIds = (person.facilityAssignments || []).map((fa: any) => fa.facilityId || fa.facility?.id).filter(Boolean);
             setSelectedFacilities(fIds);
         } else {
-            setEditing(null);
-            reset({ name: '', email: '', rankId: '', role: 'TECHNICIAN' });
-            setSelectedFacilities([]);
+            resetModalForm();
         }
-        setIsModalOpen(true);
-    };
-
-    const closeModal = useCallback(() => {
-        setIsModalOpen(false);
-        setEditing(null);
-        setSelectedFacilities([]);
-        reset();
-    }, [reset]);
+        openModalState();
+    }, [openModalState, reset, resetModalForm]);
 
     const closeDeleteDialog = useCallback(() => setDeleteId(null), []);
     const closeBulkDeleteDialog = useCallback(() => setBulkDeleteOpen(false), []);
@@ -365,7 +370,7 @@ export default function Personnel() {
                                         <p className="text-xs text-n-muted font-mono">{person.username || person.email}</p>
                                     </div>
                                 </div>
-                                <div className="flex items-center gap-1">
+                                <div className="flex flex-wrap items-center justify-end gap-1">
                                     {person.status === 'PENDING' && (
                                         <span className="px-1.5 py-0.5 text-[10px] font-medium bg-n-warn/15 text-n-warn rounded-md flex items-center gap-1">
                                             <Clock size={10} /> {i18t('personnel.pending')}
@@ -381,10 +386,11 @@ export default function Personnel() {
                                             {i18t('personnel.unverified')}
                                         </span>
                                     )}
-                                    <button onClick={() => !isPendingDelete && openModal(person)} disabled={isPendingDelete} className="p-1.5 text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime disabled:opacity-50 disabled:cursor-not-allowed" aria-label={i18t('common.edit')}>
+                                    <button onClick={() => !isPendingDelete && openModal(person)} disabled={isPendingDelete} className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[var(--n-radius-btn)] text-n-muted transition-colors duration-150 hover:bg-n-panel-alt hover:text-n-text-sub disabled:cursor-not-allowed disabled:opacity-50 [@media(pointer:coarse)]:w-auto [@media(pointer:coarse)]:px-3" aria-label={`${i18t('common.edit')}: ${person.name}`}>
                                         <Edit className="w-4 h-4" />
+                                        <span className="hidden text-xs font-medium [@media(pointer:coarse)]:inline">{i18t('common.edit')}</span>
                                     </button>
-                                    <button onClick={() => !isPendingDelete && setDeleteId(person.id)} disabled={isPendingDelete} className="p-1.5 text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime disabled:opacity-50 disabled:cursor-not-allowed" aria-label={i18t('common.delete')}>
+                                    <button onClick={() => !isPendingDelete && setDeleteId(person.id)} disabled={isPendingDelete} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-muted transition-colors duration-150 hover:bg-n-crit/10 hover:text-n-crit disabled:cursor-not-allowed disabled:opacity-50" aria-label={`${i18t('common.delete')}: ${person.name}`}>
                                         <Trash2 className="w-4 h-4" />
                                     </button>
                                 </div>

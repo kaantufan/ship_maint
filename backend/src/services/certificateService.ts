@@ -21,7 +21,7 @@ export class BusinessRuleError extends Error {
 export interface CertificateFilters {
     classSociety?: string;
     status?: string;
-    facilityId?: string;
+    facilityId?: string | string[];
     search?: string;
     page?: number;
     limit?: number;
@@ -107,7 +107,7 @@ export async function listCertificates(
     }
 
     if (facilityId) {
-        whereClause.facilityId = facilityId;
+        whereClause.facilityId = Array.isArray(facilityId) ? { in: facilityId } : facilityId;
     }
 
     if (search) {

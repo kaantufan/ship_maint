@@ -428,7 +428,7 @@ export default function Reports() {
                     <button
                         key={tab.key}
                         onClick={() => setActiveTab(tab.key)}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-colors ${
+                        className={`flex min-h-11 items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-colors ${
                             activeTab === tab.key
                                 ? 'bg-n-panel text-n-accent shadow-dropdown'
                                 : 'text-n-muted hover:text-n-text'
@@ -447,10 +447,11 @@ export default function Reports() {
                     <div className="bg-n-panel rounded-card border border-n-border p-6 space-y-5">
                         {/* Report Type */}
                         <div>
-                            <label className="block text-sm font-medium text-n-text mb-1.5">
+                            <label htmlFor="report-type" className="block text-sm font-medium text-n-text mb-1.5">
                                 {t('report.generate')}
                             </label>
                             <select
+                                id="report-type"
                                 value={form.reportType}
                                 onChange={(e) => {
                                     const reportType = e.target.value as ReportType;
@@ -462,7 +463,7 @@ export default function Reports() {
                                             : previous.facilityId || currentFacilityId || '',
                                     }));
                                 }}
-                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-n-text text-sm focus:ring-2 focus:ring-n-accent/30 focus:border-n-accent outline-none"
+                                className="min-h-11 w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-n-text text-sm focus:ring-2 focus:ring-n-accent/30 focus:border-n-accent outline-none"
                             >
                                 {availableReportTypes.map((type) => (
                                     <option key={type} value={type}>
@@ -473,48 +474,57 @@ export default function Reports() {
                         </div>
 
                         {/* Date Range */}
-                        <div>
-                            <label className="block text-sm font-medium text-n-text mb-1.5">
+                        <fieldset>
+                            <legend className="block text-sm font-medium text-n-text mb-1.5">
                                 {t('report.dateRange')}
-                            </label>
+                            </legend>
                             <div className="flex flex-wrap gap-2 mb-3">
                                 {(['last30d', 'last90d', 'ytd', 'lastYear'] as const).map((preset) => (
                                     <button
                                         key={preset}
                                         type="button"
                                         onClick={() => handlePreset(preset)}
-                                        className="btn-outline text-xs px-3 py-1.5"
+                                        className="btn-outline min-h-11 text-xs px-3 py-1.5"
                                     >
                                         {t(`report.${preset}`)}
                                     </button>
                                 ))}
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <input
+                                <div>
+                                  <label htmlFor="report-date-from" className="sr-only">{t('report.dateFrom')}</label>
+                                  <input
+                                    id="report-date-from"
                                     type="date"
                                     value={form.dateFrom}
                                     onChange={(e) => setForm((prev) => ({ ...prev, dateFrom: e.target.value }))}
-                                    className="px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-n-text text-sm focus:ring-2 focus:ring-n-accent/30 focus:border-n-accent outline-none"
-                                />
-                                <input
+                                    className="min-h-11 w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-n-text text-sm focus:ring-2 focus:ring-n-accent/30 focus:border-n-accent outline-none"
+                                  />
+                                </div>
+                                <div>
+                                  <label htmlFor="report-date-to" className="sr-only">{t('report.dateTo')}</label>
+                                  <input
+                                    id="report-date-to"
                                     type="date"
                                     value={form.dateTo}
                                     onChange={(e) => setForm((prev) => ({ ...prev, dateTo: e.target.value }))}
-                                    className="px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-n-text text-sm focus:ring-2 focus:ring-n-accent/30 focus:border-n-accent outline-none"
-                                />
+                                    className="min-h-11 w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-n-text text-sm focus:ring-2 focus:ring-n-accent/30 focus:border-n-accent outline-none"
+                                  />
+                                </div>
                             </div>
-                        </div>
+                        </fieldset>
 
                         {/* Facility Filter */}
                         <div>
-                            <label className="block text-sm font-medium text-n-text mb-1.5">
+                            <label htmlFor="report-facility" className="block text-sm font-medium text-n-text mb-1.5">
                                 {t('report.facility')}
                             </label>
                             <select
+                                id="report-facility"
                                 value={form.facilityId}
                                 onChange={(e) => setForm((prev) => ({ ...prev, facilityId: e.target.value }))}
                                 disabled={form.reportType === 'inventoryStatus'}
-                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-n-text text-sm focus:ring-2 focus:ring-n-accent/30 focus:border-n-accent outline-none"
+                                className="min-h-11 w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-n-text text-sm focus:ring-2 focus:ring-n-accent/30 focus:border-n-accent outline-none"
                             >
                                 {isAdminUser ? (
                                     <option value="">{t('reports.allFacilities')}</option>
@@ -533,7 +543,7 @@ export default function Reports() {
                         <button
                             onClick={handleGenerate}
                             disabled={generateMutation.isPending || (!isAdminUser && !form.facilityId)}
-                            className="btn-accent flex items-center gap-2 px-6 py-2.5"
+                            className="btn-accent flex min-h-11 items-center gap-2 px-6 py-2.5"
                         >
                             {generateMutation.isPending ? (
                                 <>

@@ -33,6 +33,7 @@ import CountrySelect from '../components/CountrySelect';
 import { useForm } from 'react-hook-form';
 import { cn } from '../lib/utils';
 import SectorBadge from "../components/SectorBadge";
+import { useCreateQueryModal } from '../hooks/useCreateQueryModal';
 
 // ==========================================
 // FACILITY CATEGORIES - Predefined List (8-10 categories)
@@ -64,13 +65,26 @@ export default function Facilities() {
     const queryClient = useQueryClient();
     const canManage = isAdmin(user);
 
-    const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingFacility, setEditingFacility] = useState<any>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
 
     const { register, handleSubmit, reset, setValue, watch, formState: { errors } } = useForm<FacilityForm>();
     const flagValue = watch('flag') || '';
     const categoryId = watch('categoryId') || '';
+
+    const resetModalForm = useCallback(() => {
+        setEditingFacility(null);
+        reset({ name: '', identifier: '', flag: '', categoryId: '' });
+    }, [reset]);
+    const {
+        isOpen: isModalOpen,
+        open: openModalState,
+        close: closeModal,
+    } = useCreateQueryModal({
+        enabled: canManage,
+        onOpen: resetModalForm,
+        onClose: resetModalForm,
+    });
 
     const { data, isLoading, isError } = useQuery({
         queryKey: queryKeys.facilities.all(),
@@ -113,7 +127,7 @@ export default function Facilities() {
         }
     });
 
-    const openModal = (facility?: any) => {
+    const openModal = useCallback((facility?: any) => {
         if (facility) {
             setEditingFacility(facility);
             reset({
@@ -123,17 +137,10 @@ export default function Facilities() {
                 categoryId: facility.categoryId || ''
             });
         } else {
-            setEditingFacility(null);
-            reset({ name: '', identifier: '', flag: '', categoryId: '' });
+            resetModalForm();
         }
-        setIsModalOpen(true);
-    };
-
-    const closeModal = useCallback(() => {
-        setIsModalOpen(false);
-        setEditingFacility(null);
-        reset();
-    }, [reset]);
+        openModalState();
+    }, [openModalState, reset, resetModalForm]);
 
     const closeDeleteDialog = useCallback(() => setDeleteId(null), []);
 
@@ -222,7 +229,7 @@ export default function Facilities() {
                     <p className="page-subtitle">{i18t('facilities.registeredCount', '{{count}} {{facility}} registered', { count: facilities.length, facility: t.facility.toLowerCase() })}</p>
                 </div>
                 {canManage && (
-                    <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }} className="btn-primary" onClick={() => openModal()}>
+                    <motion.button whileTap={{ y: 1 }} className="btn-primary" onClick={() => openModal()}>
                         <Plus size={16} className="mr-2" />
                         {i18t('facilities.new', 'New {{facility}}', { facility: t.facility })}
                     </motion.button>

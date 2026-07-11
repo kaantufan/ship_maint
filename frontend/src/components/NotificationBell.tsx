@@ -147,7 +147,9 @@ export default function NotificationBell() {
             <button
                 ref={buttonRef}
                 onClick={togglePanel}
-                aria-label={unreadCount > 0 ? `${unreadCount} unread notifications` : 'Open notifications'}
+                aria-label={unreadCount > 0
+                    ? `${unreadCount} ${t('notifications.unread')}`
+                    : t('notifications.title')}
                 aria-expanded={isOpen}
                 aria-haspopup="dialog"
                 className="relative p-2 text-n-muted hover:text-n-text-sub hover:bg-n-panel-alt rounded-lg transition-colors duration-200"

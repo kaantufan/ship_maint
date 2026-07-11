@@ -1,9 +1,9 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, hasPermission } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
-import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
+import { assertFacilityAccess, assertWorkOrderAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
 import {
@@ -53,6 +53,22 @@ function handleServiceError(res: Response, error: unknown, fallbackMessage: stri
     } else {
         logger.error(fallbackMessage, { error });
         res.status(500).json({ success: false, error: fallbackMessage });
+    }
+}
+
+async function requireWorkOrderFacilityAccess(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+        if (!req.user) {
+            res.status(401).json({ error: { code: 'NOT_AUTHENTICATED', message: 'Authentication required' } });
+            return;
+        }
+        if (!(await assertWorkOrderAccess(req.user, req.params.id))) {
+            res.status(403).json({ error: { code: 'WORK_ORDER_FORBIDDEN', message: 'No access to this work order' } });
+            return;
+        }
+        next();
+    } catch {
+        res.status(500).json({ error: { code: 'WORK_ORDER_ACCESS_FAILED', message: 'Failed to verify work order access' } });
     }
 }
 
@@ -294,6 +310,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
 // ============================================
 router.post('/',
     authenticate,
+    requireRole('TECHNICIAN'),
     hasPermission('WORK_ORDER_CREATE'),
     validateWorkOrderCreate,
     async (req: Request, res: Response) => {
@@ -330,6 +347,8 @@ router.post('/',
 // ============================================
 router.put('/:id',
     authenticate,
+    requireRole('TECHNICIAN'),
+    requireWorkOrderFacilityAccess,
     hasPermission('WORK_ORDER_CREATE', 'WORK_ORDER_MANAGE'),
     validateWorkOrderUpdate,
     async (req: Request, res: Response) => {
@@ -356,6 +375,7 @@ router.put('/:id',
 router.patch('/:id/status',
     authenticate,
     requireRole('TECHNICIAN'),
+    requireWorkOrderFacilityAccess,
     validateWorkOrderStatusChange,
     async (req: Request, res: Response) => {
         try {
@@ -382,6 +402,7 @@ router.patch('/:id/status',
 router.post('/:id/complete',
     authenticate,
     requireRole('TECHNICIAN'),
+    requireWorkOrderFacilityAccess,
     validateWorkOrderComplete,
     async (req: Request, res: Response) => {
         try {
@@ -400,6 +421,8 @@ router.post('/:id/complete',
 // ============================================
 router.patch('/:id/assign',
     authenticate,
+    requireRole('TECHNICIAN'),
+    requireWorkOrderFacilityAccess,
     hasPermission('WORK_ORDER_MANAGE'),
     validateWorkOrderAssign,
     async (req: Request, res: Response) => {
@@ -420,6 +443,8 @@ router.patch('/:id/assign',
 // ============================================
 router.patch('/:id/waiting-reason',
     authenticate,
+    requireRole('TECHNICIAN'),
+    requireWorkOrderFacilityAccess,
     validateWaitingReason,
     async (req: Request, res: Response) => {
         try {
@@ -462,6 +487,7 @@ router.patch('/:id/waiting-reason',
 router.post('/:id/checklist',
     authenticate,
     requireRole('TECHNICIAN'),
+    requireWorkOrderFacilityAccess,
     validateChecklistItem,
     async (req: Request, res: Response) => {
         try {
@@ -513,6 +539,7 @@ router.post('/:id/checklist',
 router.patch('/:id/checklist/:checklistId',
     authenticate,
     requireRole('TECHNICIAN'),
+    requireWorkOrderFacilityAccess,
     async (req: Request, res: Response) => {
         try {
             const user = req.user!;
@@ -569,6 +596,7 @@ router.patch('/:id/checklist/:checklistId',
 router.delete('/:id/checklist/:checklistId',
     authenticate,
     requireRole('TECHNICIAN'),
+    requireWorkOrderFacilityAccess,
     async (req: Request, res: Response) => {
         try {
             const user = req.user!;
@@ -583,9 +611,17 @@ router.delete('/:id/checklist/:checklistId',
                 return;
             }
 
-            await db.workOrderChecklist.delete({
-                where: { id: req.params.checklistId }
+            const deleted = await db.workOrderChecklist.deleteMany({
+                where: {
+                    id: req.params.checklistId,
+                    workOrderId: req.params.id,
+                }
             });
+
+            if (deleted.count === 0) {
+                res.status(404).json({ error: { code: 'CHECKLIST_ITEM_NOT_FOUND', message: 'Checklist item not found' } });
+                return;
+            }
 
             res.json({ success: true, message: 'Checklist item deleted' });
         } catch {
@@ -599,6 +635,8 @@ router.delete('/:id/checklist/:checklistId',
 // ============================================
 router.delete('/:id',
     authenticate,
+    requireRole('TECHNICIAN'),
+    requireWorkOrderFacilityAccess,
     hasPermission('WORK_ORDER_MANAGE'),
     async (req: Request, res: Response) => {
         try {

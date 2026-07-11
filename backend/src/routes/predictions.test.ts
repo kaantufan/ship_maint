@@ -211,6 +211,20 @@ describe('prediction route facility isolation', () => {
       .mockResolvedValueOnce([{ assignedToId: 'tech-a', _count: 2 }]);
     mocks.db.part.findMany.mockResolvedValue([{ id: 'part-a', name: 'Pump' }]);
     mocks.db.user.findMany.mockResolvedValue([{ id: 'tech-a', name: 'Tech A' }]);
+    mocks.predictFailure.mockResolvedValue({ failureRisk: 72, confidence: 0.8, dataPoints: 25 });
+    mocks.forecastCosts.mockResolvedValue({
+      forecastedCost: 1200,
+      trend: 'up',
+      confidence: 0.75,
+      sampleSize: 14,
+    });
+    mocks.optimizePMInterval.mockResolvedValue({
+      optimalInterval: 60,
+      currentInterval: 90,
+      costSavings: 400,
+      confidence: 0.7,
+      sampleSize: 35,
+    });
 
     const handler = getHandler('get', '/dashboard-summary');
     const res = response();
@@ -231,8 +245,20 @@ describe('prediction route facility isolation', () => {
     expect(mocks.predictFailure).toHaveBeenCalledWith('company-a', 'facility-a', 'part-a');
     expect(mocks.forecastCosts).toHaveBeenCalledWith('company-a', 'facility-a', 3);
     expect(mocks.optimizePMInterval).toHaveBeenCalledWith('company-a', 'facility-a', 'part-a');
+    expect(res.body.data.highRiskParts[0]).toMatchObject({
+      confidence: 80,
+      provenance: { method: 'WEIBULL', sampleSize: 25 },
+    });
+    expect(res.body.data.costForecast).toMatchObject({
+      confidence: 75,
+      provenance: { method: 'LINEAR_REGRESSION', sampleSize: 14 },
+    });
+    expect(res.body.data.pmRecommendations[0]).toMatchObject({
+      confidence: 70,
+      provenance: { method: 'COST_OPTIMIZATION', sampleSize: 35 },
+    });
     expect(mocks.cacheSet).toHaveBeenCalledWith(
-      'prediction:dashboard:v3:company-a:facility-a',
+      'prediction:dashboard:v4:company-a:facility-a',
       expect.anything(),
       3600
     );
@@ -248,7 +274,7 @@ describe('prediction route facility isolation', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body.data.costForecast).toBeNull();
     expect(mocks.cacheSet).toHaveBeenCalledWith(
-      'prediction:dashboard:v3:company-a:facility-a',
+      'prediction:dashboard:v4:company-a:facility-a',
       expect.objectContaining({ costForecast: null }),
       3600
     );

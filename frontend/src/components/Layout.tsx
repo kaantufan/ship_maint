@@ -47,6 +47,8 @@ import HelpButton from './onboarding/HelpButton';
 import QRScanButton from "./QRScanButton";
 import { getSidebarItemsForSector, type SidebarItemDef } from "../config/sidebarRegistry";
 
+const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
+
 /* ── Navigation sections ── */
 const personnelNavigation = [
     { name: 'personnel', href: '/personnel', icon: Users },
@@ -80,17 +82,25 @@ export default function Layout() {
         icon: it.icon,
         dataTour: it.dataTour,
     }));
-    const operationsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'OPERATIONS'));
-    const assetsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'ASSETS'));
-    const referenceNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'REFERENCE'));
-    const insightsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'INSIGHTS'));
+    const operationsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'OPERATIONS', user));
+    const assetsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'ASSETS', user));
+    const referenceNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'REFERENCE', user));
+    const insightsNav: NavItemType[] = itemsToNav(getSidebarItemsForSector(sector, 'INSIGHTS', user));
 
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [isDesktop, setIsDesktop] = useState(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+        return window.matchMedia(DESKTOP_MEDIA_QUERY).matches;
+    });
     const [collapsed, setCollapsed] = useState(() => {
         return localStorage.getItem('sidebar-collapsed') === 'true';
     });
     const [profileOpen, setProfileOpen] = useState(false);
     const profileRef = useRef<HTMLDivElement>(null);
+    const sidebarRef = useRef<HTMLElement>(null);
+    const sidebarTriggerRef = useRef<HTMLButtonElement>(null);
+    const sidebarCloseRef = useRef<HTMLButtonElement>(null);
+    const wasSidebarOpenRef = useRef(false);
 
     const { data: meData } = useQuery({
         queryKey: queryKeys.auth.me(),
@@ -107,6 +117,57 @@ export default function Layout() {
     useEffect(() => {
         localStorage.setItem('sidebar-collapsed', String(collapsed));
     }, [collapsed]);
+
+    useEffect(() => {
+        if (typeof window.matchMedia !== 'function') return;
+
+        const mediaQuery = window.matchMedia(DESKTOP_MEDIA_QUERY);
+        const handleViewportChange = (event: MediaQueryListEvent | MediaQueryList) => {
+            setIsDesktop(event.matches);
+            if (event.matches) setSidebarOpen(false);
+        };
+
+        handleViewportChange(mediaQuery);
+        mediaQuery.addEventListener('change', handleViewportChange);
+        return () => mediaQuery.removeEventListener('change', handleViewportChange);
+    }, []);
+
+    useEffect(() => {
+        const sidebar = sidebarRef.current;
+        if (!sidebar) return;
+
+        // CSS moves the closed mobile drawer off-canvas, but it remains in the
+        // accessibility tree unless it is explicitly made non-interactive.
+        sidebar.toggleAttribute('inert', !isDesktop && !sidebarOpen);
+    }, [isDesktop, sidebarOpen]);
+
+    useEffect(() => {
+        if (isDesktop) {
+            wasSidebarOpenRef.current = false;
+            return;
+        }
+
+        if (sidebarOpen) {
+            sidebarCloseRef.current?.focus({ preventScroll: true });
+        } else if (wasSidebarOpenRef.current) {
+            sidebarTriggerRef.current?.focus({ preventScroll: true });
+        }
+
+        wasSidebarOpenRef.current = sidebarOpen;
+    }, [isDesktop, sidebarOpen]);
+
+    useEffect(() => {
+        if (isDesktop || !sidebarOpen) return;
+
+        const handleEscape = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            setSidebarOpen(false);
+        };
+
+        document.addEventListener('keydown', handleEscape);
+        return () => document.removeEventListener('keydown', handleEscape);
+    }, [isDesktop, sidebarOpen]);
 
     useEffect(() => {
         const handler = (e: MouseEvent) => {
@@ -204,8 +265,7 @@ export default function Layout() {
 
             {/* ===== Impersonation banner ===== */}
             {impersonation.isImpersonating && (
-                <div className="fixed top-0 left-0 right-0 z-[60] text-white text-center py-2 text-sm font-medium"
-                    style={{ background: 'linear-gradient(135deg, rgb(var(--n-accent-light)), rgb(var(--n-accent)))' }}>
+                <div className="fixed top-0 left-0 right-0 z-[60] bg-n-accent text-white text-center py-2 text-sm font-medium">
                     {i18t('layout.impersonating', { name: impersonation.impersonatedCompanyName })}
                     <button
                         onClick={() => { stopImpersonation(); logout(); navigate('/admin'); }}
@@ -227,12 +287,16 @@ export default function Layout() {
                         className="fixed inset-0 z-40 md:hidden"
                         style={{ background: 'rgb(var(--n-bg-0) / 0.80)' }}
                         onClick={() => setSidebarOpen(false)}
+                        aria-hidden="true"
                     />
                 )}
             </AnimatePresence>
 
             {/* ===== SIDEBAR — Deep Navy + Steel-blue Wave ===== */}
             <aside
+                ref={sidebarRef}
+                id="primary-navigation-drawer"
+                aria-hidden={isDesktop ? undefined : !sidebarOpen}
                 className={`
                     fixed top-0 left-0 z-50 h-full flex flex-col
                     bg-n-panel/95 dark:bg-n-panel/96
@@ -277,6 +341,7 @@ export default function Layout() {
                         </div>
                     )}
                     <button
+                        ref={sidebarCloseRef}
                         className="text-n-muted p-1.5 rounded-lg md:hidden ml-2 hover:text-n-accent hover:bg-n-panel-alt/50 transition-colors"
                         onClick={() => setSidebarOpen(false)}
                         aria-label={i18t('common.close')}
@@ -403,9 +468,12 @@ export default function Layout() {
                     <div className="h-full flex items-center px-4 lg:px-6 gap-4">
                         {/* Mobile menu */}
                         <button
+                            ref={sidebarTriggerRef}
                             className="p-2 -ml-1 text-n-muted hover:text-n-text hover:bg-n-panel/50 rounded-xl md:hidden transition-all duration-200"
                             onClick={() => setSidebarOpen(true)}
                             aria-label={i18t('nav.operations')}
+                            aria-controls="primary-navigation-drawer"
+                            aria-expanded={sidebarOpen}
                         >
                             <Menu className="w-5 h-5" />
                         </button>

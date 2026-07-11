@@ -10,7 +10,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAuthStore } from '../store/authStore';
@@ -155,10 +155,6 @@ vi.mock('./NerythLogo', () => ({
     ),
 }));
 
-vi.mock('../config/sidebarRegistry', () => ({
-    getSidebarItemsForSector: () => [],
-}));
-
 vi.mock('../utils/pwa', () => ({
     requestPersistentStorage: vi.fn(),
 }));
@@ -188,10 +184,95 @@ function renderLayout(role: string) {
     );
 }
 
+function mockViewport(isDesktop: boolean) {
+    Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: vi.fn().mockImplementation((query: string) => ({
+            matches: isDesktop,
+            media: query,
+            onchange: null,
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            addListener: vi.fn(),
+            removeListener: vi.fn(),
+            dispatchEvent: vi.fn(),
+        })),
+    });
+}
+
 // ─── Reset ────────────────────────────────────────────────────────────────────
 
 beforeEach(() => {
+    mockViewport(true);
     useAuthStore.setState({ token: null, user: null, isAuthenticated: false, refreshToken: null });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Mobile off-canvas navigation accessibility
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('Layout — mobile sidebar focus management', () => {
+    it('keeps the closed drawer out of the accessibility tree and tab order', () => {
+        mockViewport(false);
+        renderLayout('ADMIN');
+
+        const drawer = document.querySelector('#primary-navigation-drawer') as HTMLElement;
+        expect(drawer.getAttribute('aria-hidden')).toBe('true');
+        expect(drawer.hasAttribute('inert')).toBe(true);
+
+        const trigger = screen.getByRole('button', { name: 'nav.operations' });
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+        expect(trigger.getAttribute('aria-controls')).toBe(drawer.id);
+    });
+
+    it('exposes the drawer and moves focus to its close control when opened', async () => {
+        mockViewport(false);
+        renderLayout('ADMIN');
+
+        fireEvent.click(screen.getByRole('button', { name: 'nav.operations' }));
+
+        const drawer = document.querySelector('#primary-navigation-drawer') as HTMLElement;
+        const closeButton = screen.getByRole('button', { name: 'common.close' });
+        await waitFor(() => expect(document.activeElement).toBe(closeButton));
+        expect(drawer.hasAttribute('inert')).toBe(false);
+        expect(drawer.getAttribute('aria-hidden')).toBe('false');
+        expect(screen.getByRole('button', { name: 'nav.operations' }).getAttribute('aria-expanded')).toBe('true');
+    });
+
+    it('closes on Escape and restores focus to the menu trigger', async () => {
+        mockViewport(false);
+        renderLayout('ADMIN');
+
+        const trigger = screen.getByRole('button', { name: 'nav.operations' });
+        fireEvent.click(trigger);
+        fireEvent.keyDown(document, { key: 'Escape' });
+
+        await waitFor(() => expect(document.activeElement).toBe(trigger));
+        const drawer = document.querySelector('#primary-navigation-drawer') as HTMLElement;
+        expect(drawer.hasAttribute('inert')).toBe(true);
+        expect(drawer.getAttribute('aria-hidden')).toBe('true');
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('restores focus when the explicit close control is used', async () => {
+        mockViewport(false);
+        renderLayout('ADMIN');
+
+        const trigger = screen.getByRole('button', { name: 'nav.operations' });
+        fireEvent.click(trigger);
+        fireEvent.click(screen.getByRole('button', { name: 'common.close' }));
+
+        await waitFor(() => expect(document.activeElement).toBe(trigger));
+    });
+
+    it('does not hide or inert the persistent desktop sidebar', () => {
+        renderLayout('ADMIN');
+
+        const drawer = document.querySelector('#primary-navigation-drawer') as HTMLElement;
+        expect(drawer.hasAttribute('aria-hidden')).toBe(false);
+        expect(drawer.hasAttribute('inert')).toBe(false);
+    });
 });
 
 // ───���─────────────────────────────────────────────────────────────────────���───
@@ -260,5 +341,25 @@ describe('Layout — settings nav link visibility (admin-only)', () => {
         renderLayout('MANAGER');
         const settingsLink = document.querySelector('[href="/settings"]') as HTMLAnchorElement | null;
         expect(settingsLink).toBeNull();
+    });
+});
+
+describe('Layout — route-aligned sidebar visibility', () => {
+    it('does not offer denied modules to REQUESTER', () => {
+        renderLayout('REQUESTER');
+
+        expect(document.querySelector('[href="/reports"]')).toBeNull();
+        expect(document.querySelector('[href="/purchase-orders"]')).toBeNull();
+        expect(document.querySelector('[href="/slas"]')).toBeNull();
+        expect(document.querySelector('[href="/checklists"]')).toBeNull();
+    });
+
+    it('keeps VIEWER read-only report and purchase-order links', () => {
+        renderLayout('VIEWER');
+
+        expect(document.querySelector('[href="/reports"]')).not.toBeNull();
+        expect(document.querySelector('[href="/purchase-orders"]')).not.toBeNull();
+        expect(document.querySelector('[href="/slas"]')).toBeNull();
+        expect(document.querySelector('[href="/checklists"]')).toBeNull();
     });
 });
