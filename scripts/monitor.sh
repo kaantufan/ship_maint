@@ -17,7 +17,8 @@ fi
 
 APP_DOMAIN="${APP_DOMAIN:-localhost}"
 APP_URL="${APP_URL:-https://app.${APP_DOMAIN}}"
-SERVICE_WORKER_PATH="${SERVICE_WORKER_PATH:-/sw-network-only-v2.js}"
+SERVICE_WORKER_PATH="${SERVICE_WORKER_PATH:-/sw-network-only-v3.js}"
+CHECK_SERVICE_WORKER="${CHECK_SERVICE_WORKER:-true}"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S')
 
@@ -206,7 +207,11 @@ errors=0
 check_containers || errors=$((errors + 1))
 check_api || errors=$((errors + 1))
 check_frontend || errors=$((errors + 1))
-check_service_worker || errors=$((errors + 1))
+if [ "$CHECK_SERVICE_WORKER" = "true" ]; then
+    check_service_worker || errors=$((errors + 1))
+else
+    log "ℹ️  Service worker cache policy: skipped for rollback compatibility"
+fi
 check_disk || errors=$((errors + 1))
 check_memory || errors=$((errors + 1))
 

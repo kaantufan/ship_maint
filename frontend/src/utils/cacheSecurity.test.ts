@@ -51,7 +51,7 @@ describe('purgeLegacyApiCache', () => {
         const workerContainer = {
             getRegistrations: vi.fn().mockResolvedValue([{
                 unregister,
-                active: { scriptURL: 'https://app.neryth.com/sw-network-only-v2.js?revision=1' },
+                active: { scriptURL: 'https://app.neryth.com/sw-network-only-v3.js?revision=1' },
             }]),
         };
 
@@ -69,7 +69,7 @@ describe('purgeLegacyApiCache', () => {
             getRegistrations: vi.fn().mockResolvedValue([{
                 unregister,
                 active: { scriptURL: 'https://app.neryth.com/sw.js' },
-                waiting: { scriptURL: 'https://app.neryth.com/sw-network-only-v2.js' },
+                waiting: { scriptURL: 'https://app.neryth.com/sw-network-only-v3.js' },
             }]),
         };
 
@@ -131,7 +131,7 @@ describe('purgeLegacyApiCache', () => {
         const workerContainer = {
             getRegistrations: vi.fn().mockResolvedValue([{
                 unregister,
-                active: { scriptURL: '/sw-network-only-v2.js' },
+                active: { scriptURL: '/sw-network-only-v3.js' },
             }]),
         };
 

@@ -57,7 +57,7 @@ describe('useServiceWorkerUpdate', () => {
         const update = vi.fn();
         const { unmount } = renderHook(() => useServiceWorkerUpdate());
 
-        callbacks.onRegisteredSW('/sw-network-only-v2.js', { update } as unknown as ServiceWorkerRegistration);
+        callbacks.onRegisteredSW('/sw-network-only-v3.js', { update } as unknown as ServiceWorkerRegistration);
         vi.advanceTimersByTime(60 * 60 * 1000);
         expect(update).toHaveBeenCalledOnce();
 

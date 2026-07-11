@@ -1,5 +1,5 @@
 const LEGACY_API_CACHE = 'api-cache';
-const CURRENT_SW_PATH = '/sw-network-only-v2.js';
+const CURRENT_SW_PATH = '/sw-network-only-v3.js';
 
 type CacheStore = Pick<CacheStorage, 'delete'>;
 type WorkerIdentity = { scriptURL: string };

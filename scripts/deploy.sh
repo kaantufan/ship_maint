@@ -91,10 +91,11 @@ current_service_image() {
 wait_for_health() {
     local label="$1"
     local attempts="${2:-12}"
+    local check_service_worker="${3:-true}"
     local attempt
 
     for attempt in $(seq 1 "$attempts"); do
-        if "${SCRIPT_DIR}/monitor.sh"; then
+        if CHECK_SERVICE_WORKER="$check_service_worker" "${SCRIPT_DIR}/monitor.sh"; then
             return 0
         fi
         echo "   ${label} not healthy yet (${attempt}/${attempts})..."
@@ -150,6 +151,7 @@ purge_cloudflare_service_worker_cache() {
         ($base + "/sw.js"),
         ($base + "/sw-network-only-v1.js"),
         ($base + "/sw-network-only-v2.js"),
+        ($base + "/sw-network-only-v3.js"),
         ($base + "/registerSW.js")
     ] }')
     purge_response=$(printf '%s' "$purge_payload" | curl --silent --show-error --max-time 15 \
@@ -265,7 +267,7 @@ deployment_failed() {
                    [ "$worker_rollback_id" != "$WORKER_IMAGE_ID" ] || \
                    [ "$frontend_rollback_id" != "$FRONTEND_IMAGE_ID" ]; then
                     echo "❌ CRITICAL: rollback containers do not match the snapshotted image IDs."
-                elif wait_for_health "Rollback" 12; then
+                elif wait_for_health "Rollback" 12 false; then
                     echo "✅ Application image rollback is healthy."
                 else
                     echo "❌ Rollback containers started but did not pass health checks."
@@ -503,8 +505,8 @@ echo "🚀 Starting application services..."
 APP_REPLACEMENT_ATTEMPTED=true
 docker compose -f "$COMPOSE_FILE" up -d --remove-orphans
 
-# Remove the old fixed worker URL from the edge before the first health probe.
-# The v2 URL is also purged so an accidental prior edge object cannot survive.
+# Remove known fixed worker URLs from the edge before the first health probe.
+# This also covers URLs accidentally requested before their release existed.
 purge_cloudflare_service_worker_cache
 
 # Health check — never mask a failed deployment.

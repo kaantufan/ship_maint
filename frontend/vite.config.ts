@@ -13,7 +13,7 @@ export default defineConfig(({ mode }) => ({
         VitePWA({
             // Bump the worker URL when its cache contract changes. This also
             // escapes any stale CDN object left behind by the previous v1 URL.
-            filename: 'sw-network-only-v2.js',
+            filename: 'sw-network-only-v3.js',
             registerType: 'autoUpdate', // Auto silent update on new deploy (no user prompt)
             includeAssets: ['favicon.svg', 'icons/icon.svg'],
             workbox: {
