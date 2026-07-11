@@ -1,0 +1,36 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/Users/kaantufan/Desktop/neryth/.codex/hooks/pre-tool-use.sh'"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/Users/kaantufan/Desktop/neryth/.codex/hooks/post-tool-use.sh'"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/Users/kaantufan/Desktop/neryth/.codex/hooks/session-start.sh'"
+          }
+        ]
+      }
+    ]
+  }
+}
