@@ -136,9 +136,10 @@ Disallow: /
 
     # Service Worker — never cache (so emergency SW updates propagate immediately
     # instead of waiting up to max-age, which used to be 4h).
-    @sw path /sw.js /workbox-*.js /registerSW.js
+    @sw path /sw.js /sw-network-only-v*.js /workbox-*.js /registerSW.js
     handle @sw {
-        header Cache-Control "no-cache, no-store, must-revalidate"
+        header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+        header CDN-Cache-Control "no-store"
         file_server
     }
 
@@ -208,9 +209,10 @@ Disallow: /
     # P1 fix (12 May 2026): bot-scan deny before SPA fallback
     import bot_scan_deny
 
-    @sw path /sw.js /workbox-*.js /registerSW.js
+    @sw path /sw.js /sw-network-only-v*.js /workbox-*.js /registerSW.js
     handle @sw {
-        header Cache-Control "no-cache, no-store, must-revalidate"
+        header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+        header CDN-Cache-Control "no-store"
         file_server
     }
     handle /api/* {
@@ -262,9 +264,10 @@ Disallow: /
     # P1 fix (12 May 2026): bot-scan deny before SPA fallback
     import bot_scan_deny
 
-    @sw path /sw.js /workbox-*.js /registerSW.js
+    @sw path /sw.js /sw-network-only-v*.js /workbox-*.js /registerSW.js
     handle @sw {
-        header Cache-Control "no-cache, no-store, must-revalidate"
+        header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+        header CDN-Cache-Control "no-store"
         file_server
     }
     handle /api/* {

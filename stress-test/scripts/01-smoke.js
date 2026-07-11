@@ -1,7 +1,14 @@
 import http from 'k6/http';
 import { check, sleep, group } from 'k6';
-import { BASE_URL, LANDING_URL, HAS_TOKEN, commonHeaders, isRateLimited } from './lib/config.js';
+import { Counter } from 'k6/metrics';
+import {
+  BASE_URL, LANDING_URL, HAS_TOKEN, RATE_LIMIT_ABORT_THRESHOLD, SUMMARY_TREND_STATS,
+  commonHeaders, hasExpectedStatus, isRateLimited,
+} from './lib/config.js';
 import { PUBLIC_ENDPOINTS, AUTH_ENDPOINTS, validateToken } from './lib/auth.js';
+import { standardTextSummary } from './lib/summary.js';
+
+var rateLimited = new Counter('rate_limited');
 
 export var options = {
   vus: 1,
@@ -10,8 +17,10 @@ export var options = {
     http_req_failed: ['rate<0.01'],
     http_req_duration: ['p(95)<2000'],
     'http_req_duration{endpoint:health}': ['p(99)<800'],
-    checks: ['rate>0.95']
+    checks: ['rate>0.95'],
+    rate_limited: RATE_LIMIT_ABORT_THRESHOLD,
   },
+  summaryTrendStats: SUMMARY_TREND_STATS,
   tags: { test: 'smoke' }
 };
 
@@ -30,9 +39,11 @@ export default function (data) {
         headers: commonHeaders(),
         tags: { endpoint: ep.tag, stage: 'smoke' }
       });
+      var limited = isRateLimited(res);
+      if (limited) rateLimited.add(1);
       var checks = {};
-      checks[ep.tag + ' status<400'] = function (r) { return r.status < 400; };
-      checks[ep.tag + ' not rate-limited'] = function (r) { return !isRateLimited(r); };
+      checks[ep.tag + ' expected status'] = function (r) { return hasExpectedStatus(r, ep.expectedStatuses); };
+      checks[ep.tag + ' not rate-limited'] = function () { return !limited; };
       check(res, checks);
     }
   });
@@ -53,8 +64,11 @@ export default function (data) {
           headers: commonHeaders(),
           tags: { endpoint: ep.tag, stage: 'smoke' }
         });
+        var limited = isRateLimited(res);
+        if (limited) rateLimited.add(1);
         var checks = {};
-        checks[ep.tag + ' status<500'] = function (r) { return r.status < 500; };
+        checks[ep.tag + ' expected status'] = function (r) { return hasExpectedStatus(r, ep.expectedStatuses); };
+        checks[ep.tag + ' not rate-limited'] = function () { return !limited; };
         check(res, checks);
       }
     });
@@ -63,23 +77,8 @@ export default function (data) {
 }
 
 export function handleSummary(data) {
-  var m = data.metrics;
-  var rate = (m.http_req_failed.values.rate * 100).toFixed(2);
-  var p50 = m.http_req_duration.values['p(50)'].toFixed(0);
-  var p95 = m.http_req_duration.values['p(95)'].toFixed(0);
-  var p99 = m.http_req_duration.values['p(99)'].toFixed(0);
-  var iter = m.iterations.values.count;
-  var reqs = m.http_reqs.values.count;
-  var checks = (m.checks.values.rate * 100).toFixed(1);
-  var summary = '\n=== SMOKE TEST SUMMARY ===\n' +
-    'Iterations: ' + iter + '\n' +
-    'HTTP Reqs: ' + reqs + '\n' +
-    'Failed: ' + rate + '%\n' +
-    'p50/p95/p99: ' + p50 + 'ms / ' + p95 + 'ms / ' + p99 + 'ms\n' +
-    'Checks pass: ' + checks + '%\n' +
-    '==========================\n';
   return {
     'stress-test/reports/01-smoke.json': JSON.stringify(data, null, 2),
-    stdout: summary
+    stdout: standardTextSummary(data, 'SMOKE', true)
   };
 }

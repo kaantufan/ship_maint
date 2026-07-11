@@ -207,6 +207,17 @@ describe('createWorkOrder', () => {
         ).resolves.toBeDefined();
     });
 
+    it('rejects assigning a technician before a facility is selected', async () => {
+        await expect(createWorkOrder(
+            db,
+            { title: 'Facilityless assignment', assignedToId: 'tech-2' },
+            testUser
+        )).rejects.toThrow('Select a facility before assigning a technician');
+
+        expect(db.user.findFirst).not.toHaveBeenCalled();
+        expect(db.workOrder.create).not.toHaveBeenCalled();
+    });
+
     it('rejects a technician creating work in an unassigned facility', async () => {
         db.facility.findFirst.mockResolvedValue({ id: 'f-2' });
         db.facilityAssignment.findFirst.mockResolvedValue(null);
@@ -262,7 +273,8 @@ describe('createWorkOrder', () => {
         expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
                 id: 'tech-2',
-                facilityAssignments: { some: { facilityId: 'f-1' } },
+                role: UserRole.TECHNICIAN,
+                facilityAssignments: { some: { facilityId: 'f-1', companyId: 'company-1' } },
             }),
         }));
         expect(db.workOrder.create).toHaveBeenCalled();
@@ -702,9 +714,23 @@ describe('assignWorkOrder', () => {
         expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
                 id: 'user-other',
-                facilityAssignments: { some: { facilityId: 'facility-a' } },
+                role: UserRole.TECHNICIAN,
+                facilityAssignments: {
+                    some: { facilityId: 'facility-a', companyId: 'company-1' },
+                },
             }),
         }));
+        expect(db.workOrder.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects assigning a legacy work order that has no facility', async () => {
+        const existing = buildWorkOrder({ status: 'OPEN', version: 1, facilityId: null });
+        db.workOrder.findFirst.mockResolvedValue(existing);
+
+        await expect(assignWorkOrder(db, existing.id, 'user-2', 1, testUser))
+            .rejects.toThrow('Select a facility before assigning a technician');
+
+        expect(db.user.findFirst).not.toHaveBeenCalled();
         expect(db.workOrder.update).not.toHaveBeenCalled();
     });
 

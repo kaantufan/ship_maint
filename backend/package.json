@@ -19,7 +19,8 @@
     "test:fixture:create": "ts-node prisma/user-testing-fixture.ts create",
     "test:fixture:cleanup": "ts-node prisma/user-testing-fixture.ts cleanup",
         "verify:security": "ts-node scripts/security-verification.ts",
-        "verify:security:verbose": "VERBOSE=1 ts-node scripts/security-verification.ts"
+        "verify:security:verbose": "VERBOSE=1 ts-node scripts/security-verification.ts",
+        "audit:work-order-assignees": "ts-node scripts/audit-work-order-assignees.ts"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.990.0",

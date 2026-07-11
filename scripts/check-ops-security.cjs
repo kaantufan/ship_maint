@@ -28,6 +28,12 @@ requireMatch(/flock is required for concurrency-safe production deployments/.tes
 requireMatch(/DIRECT_URL="\$MIGRATION_DATABASE_URL"[\s\S]{0,160}?-e DIRECT_URL/.test(deploy), 'Migration owner URL must be passed through environment, not argv');
 requireMatch(!/-e\s+["']DIRECT_URL=/.test(deploy), 'Migration database credentials must not appear in process argv');
 requireMatch(deploy.indexOf('if [ -f "$DEPLOYED_SHA_FILE" ]') < deploy.indexOf('elif [ -n "${PREVIOUS_RELEASE_SHA:-}" ]'), 'Durable deployed marker must take precedence over bootstrap environment state');
+requireMatch(deploy.includes('purge_cloudflare_service_worker_cache'), 'Deploy must purge fixed service-worker URLs from Cloudflare');
+requireMatch(deploy.includes('--header "@${CLOUDFLARE_AUTH_FILE}"'), 'Cloudflare bearer credentials must be passed from an owner-only file, not process argv');
+requireMatch(!/--header\s+["']Authorization: Bearer/.test(deploy), 'Cloudflare bearer credentials must not appear in process argv');
+const purgeFunction = deploy.slice(deploy.indexOf('purge_cloudflare_service_worker_cache()'), deploy.indexOf('\nreconcile_cron()'));
+requireMatch(purgeFunction.includes('jq -r') && !purgeFunction.includes('node -e'), 'Cloudflare purge must use host-available jq rather than Node.js');
+requireMatch(purgeFunction.includes('($base + "/sw.js")'), 'Cloudflare purge must evict the unversioned legacy service worker');
 
 const backup = read('scripts/backup.sh');
 const lockIndex = backup.indexOf('flock -n 8');
@@ -51,6 +57,16 @@ requireMatch(!/bcrypt\.hash\(\s*['"]/.test(ownerSeed), 'Platform-owner seed must
 
 const monitor = read('scripts/monitor.sh');
 requireMatch(/"status".*"ok"/.test(monitor), 'Health monitor must validate the API JSON body, not only HTTP 200');
+requireMatch(monitor.includes('SERVICE_WORKER_PATH="${SERVICE_WORKER_PATH:-/sw-network-only-v2.js}"'), 'Health monitor must probe the configured current service worker');
+requireMatch(monitor.includes('check_service_worker || errors='), 'Service-worker cache policy must be a health gate');
+requireMatch(monitor.includes('HIT|STALE|UPDATING'), 'Health monitor must reject Cloudflare states that prove a service worker was served from cache');
+
+const caddy = read('Caddyfile');
+const workerMatchers = caddy.match(/@sw path \/sw\.js \/sw-network-only-v\*\.js \/workbox-\*\.js \/registerSW\.js/g) || [];
+const workerNoStoreHeaders = caddy.match(/header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"/g) || [];
+const workerCdnNoStoreHeaders = caddy.match(/header CDN-Cache-Control "no-store"/g) || [];
+requireMatch(workerMatchers.length === 3, 'Every app, wildcard, and custom-domain block must match versioned service workers');
+requireMatch(workerNoStoreHeaders.length === 3 && workerCdnNoStoreHeaders.length === 3, 'Every service-worker handler must disable browser and CDN storage');
 
 if (failures.length) {
   console.error('Operational security contract failed:');

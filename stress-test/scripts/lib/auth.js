@@ -16,7 +16,7 @@ export function validateToken() {
     '[validate] response has user.id': function (r) {
       try {
         var b = JSON.parse(r.body);
-        var u = b && b.user ? b.user : b;
+        var u = b && (b.data || b.user) ? (b.data || b.user) : b;
         return u && u.id != null;
       } catch (e) { return false; }
     }
@@ -29,18 +29,18 @@ export function validateToken() {
 }
 
 export var PUBLIC_ENDPOINTS = [
-  { path: '/api/health', tag: 'health' },
-  { path: '/api/health/live', tag: 'health-live' },
-  { path: '/api/health/ready', tag: 'health-ready' },
-  { path: '/api/auth/branding', tag: 'branding' }
+  { path: '/api/health', tag: 'health', expectedStatuses: [200] },
+  { path: '/api/health/live', tag: 'health-live', expectedStatuses: [200] },
+  { path: '/api/health/ready', tag: 'health-ready', expectedStatuses: [200] },
+  { path: '/api/auth/branding', tag: 'branding', expectedStatuses: [200] }
 ];
 
 export var AUTH_ENDPOINTS = [
-  { path: '/api/auth/me', tag: 'auth-me' },
-  { path: '/api/facilities', tag: 'facilities-list' },
-  { path: '/api/facilities/meta/sectors', tag: 'sectors' },
-  { path: '/api/personnel', tag: 'personnel-list' },
-  { path: '/api/workOrders?limit=20', tag: 'wo-list' },
-  { path: '/api/maintenance?limit=20', tag: 'maint-list' },
-  { path: '/api/dashboard/stats', tag: 'dashboard' }
+  { path: '/api/auth/me', tag: 'auth-me', expectedStatuses: [200] },
+  { path: '/api/facilities', tag: 'facilities-list', expectedStatuses: [200] },
+  { path: '/api/facilities/meta/sectors', tag: 'sectors', expectedStatuses: [200] },
+  { path: '/api/personnel', tag: 'personnel-list', expectedStatuses: [200] },
+  { path: '/api/work-orders?limit=20', tag: 'wo-list', expectedStatuses: [200] },
+  { path: '/api/maintenance?limit=20', tag: 'maint-list', expectedStatuses: [200] },
+  { path: '/api/dashboard/stats', tag: 'dashboard', expectedStatuses: [200] }
 ];

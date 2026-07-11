@@ -3,8 +3,15 @@
 
 import http from 'k6/http';
 import { check, sleep } from 'k6';
-import { BASE_URL, HAS_TOKEN, commonHeaders, isRateLimited } from './lib/config.js';
+import { Counter } from 'k6/metrics';
+import {
+  BASE_URL, HAS_TOKEN, RATE_LIMIT_ABORT_THRESHOLD, SUMMARY_TREND_STATS,
+  commonHeaders, hasExpectedStatus, isRateLimited,
+} from './lib/config.js';
 import { PUBLIC_ENDPOINTS, AUTH_ENDPOINTS } from './lib/auth.js';
+import { standardTextSummary } from './lib/summary.js';
+
+const rateLimited = new Counter('rate_limited');
 
 export const options = {
   scenarios: {
@@ -30,7 +37,9 @@ export const options = {
     http_req_failed: ['rate<0.10'],            // %10 üstü = abort
     http_req_duration: ['p(95)<3000'],         // 3sn üstü = abort
     checks: ['rate>0.85'],
+    rate_limited: RATE_LIMIT_ABORT_THRESHOLD,
   },
+  summaryTrendStats: SUMMARY_TREND_STATS,
 };
 
 export default function () {
@@ -44,9 +53,12 @@ export default function () {
     tags: { endpoint: ep.tag, stage: 'stress' },
   });
 
+  const limited = isRateLimited(res);
+  if (limited) rateLimited.add(1);
+
   check(res, {
-    [`${ep.tag} not rate-limited`]: (r) => !isRateLimited(r),
-    [`${ep.tag} status<500`]: (r) => r.status < 500,
+    [`${ep.tag} not rate-limited`]: () => !limited,
+    [`${ep.tag} expected status`]: (r) => hasExpectedStatus(r, ep.expectedStatuses),
   });
 
   sleep(0.2 + Math.random() * 0.6);
@@ -55,20 +67,7 @@ export default function () {
 export function handleSummary(data) {
   return {
     'stress-test/reports/03-stress.json': JSON.stringify(data, null, 2),
-    stdout: textSummary(data, 'STRESS'),
+    stdout: standardTextSummary(data, 'STRESS', true) +
+      'NOT: VU breakdown icin raw JSON raporuna bak (reports/03-stress.json).\n',
   };
-}
-
-function textSummary(data, label) {
-  const m = data.metrics;
-  return `
-=== ${label} TEST SUMMARY ===
-Duration: ${(data.state.testRunDurationMs / 1000).toFixed(1)}s
-HTTP Reqs: ${m.http_reqs.values.count} (${(m.http_reqs.values.rate).toFixed(1)} req/s)
-Failed: ${(m.http_req_failed.values.rate * 100).toFixed(2)}%
-p50/p95/p99: ${m.http_req_duration.values['p(50)'].toFixed(0)}ms / ${m.http_req_duration.values['p(95)'].toFixed(0)}ms / ${m.http_req_duration.values['p(99)'].toFixed(0)}ms
-VUs max: ${m.vus_max.values.max}
-==============================
-NOT: VU breakdown için raw JSON'a bak (reports/03-stress.json).
-`;
 }

@@ -5,7 +5,11 @@
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { Trend, Counter } from 'k6/metrics';
-import { BASE_URL, HAS_TOKEN, commonHeaders, isRateLimited } from './lib/config.js';
+import {
+  BASE_URL, HAS_TOKEN, RATE_LIMIT_ABORT_THRESHOLD, SUMMARY_TREND_STATS,
+  commonHeaders, isRateLimited,
+} from './lib/config.js';
+import { metricFixed, metricValue } from './lib/summary.js';
 
 const chatDuration = new Trend('chat_duration_ms');
 const chatErrors = new Counter('chat_errors');
@@ -39,7 +43,9 @@ export const options = {
     http_req_failed: ['rate<0.10'],
     chat_duration_ms: ['p(95)<15000', 'p(99)<30000'],   // Ollama yavaş, gerçekçi olalım
     'http_req_duration{endpoint:rag-chat}': ['p(95)<15000'],
+    chat_rate_limited: RATE_LIMIT_ABORT_THRESHOLD,
   },
+  summaryTrendStats: SUMMARY_TREND_STATS,
 };
 
 export function setup() {
@@ -99,11 +105,11 @@ export function handleSummary(data) {
     'stress-test/reports/05-rag-chat.json': JSON.stringify(data, null, 2),
     stdout: `
 === RAG CHAT STRESS SUMMARY ===
-Total chats: ${data.metrics.iterations.values.count}
-Failed: ${(data.metrics.http_req_failed.values.rate * 100).toFixed(2)}%
-Chat p50/p95/p99: ${data.metrics.chat_duration_ms.values['p(50)'].toFixed(0)}ms / ${data.metrics.chat_duration_ms.values['p(95)'].toFixed(0)}ms / ${data.metrics.chat_duration_ms.values['p(99)'].toFixed(0)}ms
-Chat errors: ${data.metrics.chat_errors.values.count || 0}
-Rate-limited: ${data.metrics.chat_rate_limited.values.count || 0}
+Total chats: ${metricFixed(data, 'iterations', 'count', 0)}
+Failed: ${(metricValue(data, 'http_req_failed', 'rate') * 100).toFixed(2)}%
+Chat p50/p95/p99: ${metricFixed(data, 'chat_duration_ms', 'p(50)', 0)}ms / ${metricFixed(data, 'chat_duration_ms', 'p(95)', 0)}ms / ${metricFixed(data, 'chat_duration_ms', 'p(99)', 0)}ms
+Chat errors: ${metricFixed(data, 'chat_errors', 'count', 0)}
+Rate-limited: ${metricFixed(data, 'chat_rate_limited', 'count', 0)}
 ================================
 `,
   };

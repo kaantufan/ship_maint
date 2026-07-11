@@ -2,9 +2,16 @@
 // 50 VU, 5 dakika sabit. Beta için kapasite doğrulama.
 
 import http from 'k6/http';
-import { check, sleep, group } from 'k6';
-import { BASE_URL, HAS_TOKEN, commonHeaders, isRateLimited } from './lib/config.js';
+import { check, sleep } from 'k6';
+import { Counter } from 'k6/metrics';
+import {
+  BASE_URL, HAS_TOKEN, RATE_LIMIT_ABORT_THRESHOLD, SUMMARY_TREND_STATS,
+  commonHeaders, hasExpectedStatus, isRateLimited,
+} from './lib/config.js';
 import { PUBLIC_ENDPOINTS, AUTH_ENDPOINTS } from './lib/auth.js';
+import { standardTextSummary } from './lib/summary.js';
+
+const rateLimited = new Counter('rate_limited');
 
 export const options = {
   scenarios: {
@@ -20,7 +27,9 @@ export const options = {
     http_req_duration: ['p(95)<1500', 'p(99)<3000'],
     'http_req_duration{endpoint:health}': ['p(95)<300'],
     checks: ['rate>0.95'],
+    rate_limited: RATE_LIMIT_ABORT_THRESHOLD,
   },
+  summaryTrendStats: SUMMARY_TREND_STATS,
 };
 
 export default function () {
@@ -36,9 +45,12 @@ export default function () {
     tags: { endpoint: ep.tag, stage: 'load' },
   });
 
+  const limited = isRateLimited(res);
+  if (limited) rateLimited.add(1);
+
   check(res, {
-    [`${ep.tag} status<500`]: (r) => r.status < 500,
-    [`${ep.tag} no rate-limit`]: (r) => !isRateLimited(r),
+    [`${ep.tag} expected status`]: (r) => hasExpectedStatus(r, ep.expectedStatuses),
+    [`${ep.tag} no rate-limit`]: () => !limited,
     [`${ep.tag} response<3s`]: (r) => r.timings.duration < 3000,
   });
 
@@ -49,21 +61,6 @@ export default function () {
 export function handleSummary(data) {
   return {
     'stress-test/reports/02-load.json': JSON.stringify(data, null, 2),
-    stdout: textSummary(data, 'LOAD'),
+    stdout: standardTextSummary(data, 'LOAD', true),
   };
-}
-
-function textSummary(data, label) {
-  const m = data.metrics;
-  return `
-=== ${label} TEST SUMMARY ===
-Duration: ${(data.state.testRunDurationMs / 1000).toFixed(1)}s
-Iterations: ${m.iterations.values.count}
-HTTP Reqs: ${m.http_reqs.values.count} (${(m.http_reqs.values.rate).toFixed(1)} req/s)
-Failed: ${(m.http_req_failed.values.rate * 100).toFixed(2)}%
-p50/p95/p99: ${m.http_req_duration.values['p(50)'].toFixed(0)}ms / ${m.http_req_duration.values['p(95)'].toFixed(0)}ms / ${m.http_req_duration.values['p(99)'].toFixed(0)}ms
-VUs max: ${m.vus_max.values.max}
-Checks pass: ${(m.checks.values.rate * 100).toFixed(1)}%
-==============================
-`;
 }

@@ -11,14 +11,34 @@ export default defineConfig(({ mode }) => ({
     plugins: [
         react(),
         VitePWA({
-            filename: 'sw-network-only-v1.js',
+            // Bump the worker URL when its cache contract changes. This also
+            // escapes any stale CDN object left behind by the previous v1 URL.
+            filename: 'sw-network-only-v2.js',
             registerType: 'autoUpdate', // Auto silent update on new deploy (no user prompt)
             includeAssets: ['favicon.svg', 'icons/icon.svg'],
             workbox: {
-                // Precache: app shell (HTML, CSS, JS, fonts)
-                globPatterns: ['**/*.{js,css,html,svg,png,woff,woff2}'],
+                // Hashed assets are safe to precache. HTML deliberately stays
+                // out: an online refresh must always ask the network for the
+                // current entry-asset map instead of reviving an old shell.
+                globPatterns: ['**/*.{js,css,svg,png,woff,woff2}'],
                 // Runtime caching strategies
                 runtimeCaching: [
+                    {
+                        // Prefer the current SPA shell whenever the network is
+                        // available; use the last visited shell only offline.
+                        urlPattern: ({ request }) => request.mode === 'navigate',
+                        handler: 'NetworkFirst',
+                        options: {
+                            cacheName: 'navigation-shell-v2',
+                            cacheableResponse: {
+                                statuses: [200],
+                            },
+                            expiration: {
+                                maxEntries: 20,
+                                maxAgeSeconds: 60 * 60 * 24,
+                            },
+                        },
+                    },
                     {
                         // Authenticated API responses must never enter a shared
                         // URL-only service-worker cache. Tenant, user, and
@@ -85,9 +105,9 @@ export default defineConfig(({ mode }) => ({
                 cleanupOutdatedCaches: true,
                 skipWaiting: true,
                 clientsClaim: true,
-                // Fallback for navigation requests when offline
-                navigateFallback: 'index.html',
-                navigateFallbackDenylist: [/^\/api\//, /^\/scan\//],
+                // vite-plugin-pwa otherwise installs an index.html precache
+                // fallback even when HTML is excluded from globPatterns.
+                navigateFallback: null,
             },
             manifest: {
                 name: 'Neryth — Maintenance Management Platform',

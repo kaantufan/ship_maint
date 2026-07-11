@@ -27,6 +27,7 @@ FRONTEND_IMAGE_REF=""
 RUNNING_RELEASE_SHA="unknown"
 STATE_DIR="${NERYTH_STATE_DIR:-${HOME}/.local/state/neryth}"
 DEPLOYED_SHA_FILE="${STATE_DIR}/deployed-sha"
+CLOUDFLARE_AUTH_FILE=""
 
 usage() {
     sed -n '2,7p' "$0" | sed 's/^# //'
@@ -102,6 +103,71 @@ wait_for_health() {
     return 1
 }
 
+purge_cloudflare_service_worker_cache() {
+    local provider="${DNS_PROVIDER:-cloudflare}"
+    local token="${DNS_API_TOKEN:-}"
+    local required="${CLOUDFLARE_PURGE_REQUIRED:-false}"
+    local zone_response
+    local zone_id
+    local purge_payload
+    local purge_response
+
+    if [ "$provider" != "cloudflare" ]; then
+        echo "ℹ️  Cloudflare service-worker purge skipped (DNS_PROVIDER=${provider})."
+        return 0
+    fi
+    if [ -z "$token" ]; then
+        echo "⚠️  Cloudflare service-worker purge skipped: DNS_API_TOKEN is unavailable."
+        [ "$required" != "true" ] || return 1
+        return 0
+    fi
+    if ! command -v jq >/dev/null 2>&1; then
+        echo "⚠️  Cloudflare service-worker purge skipped: jq is unavailable on the deploy host."
+        [ "$required" != "true" ] || return 1
+        return 0
+    fi
+
+    CLOUDFLARE_AUTH_FILE="$(mktemp)"
+    chmod 600 "$CLOUDFLARE_AUTH_FILE"
+    printf 'Authorization: Bearer %s\nContent-Type: application/json\n' "$token" > "$CLOUDFLARE_AUTH_FILE"
+
+    zone_response=$(curl --silent --show-error --max-time 15 \
+        --header "@${CLOUDFLARE_AUTH_FILE}" \
+        "https://api.cloudflare.com/client/v4/zones?name=${APP_DOMAIN}" 2>/dev/null || true)
+    zone_id=$(printf '%s' "$zone_response" | jq -r \
+        'if .success == true and (.result | length) == 1 then .result[0].id else empty end' \
+        2>/dev/null || true)
+
+    if [ -z "$zone_id" ]; then
+        rm -f "$CLOUDFLARE_AUTH_FILE"
+        CLOUDFLARE_AUTH_FILE=""
+        echo "⚠️  Cloudflare service-worker purge failed: zone lookup was not authorized."
+        [ "$required" != "true" ] || return 1
+        return 0
+    fi
+
+    purge_payload=$(jq -cn --arg base "${PUBLIC_APP_URL%/}" '{ files: [
+        ($base + "/sw.js"),
+        ($base + "/sw-network-only-v1.js"),
+        ($base + "/sw-network-only-v2.js"),
+        ($base + "/registerSW.js")
+    ] }')
+    purge_response=$(printf '%s' "$purge_payload" | curl --silent --show-error --max-time 15 \
+        --request POST --header "@${CLOUDFLARE_AUTH_FILE}" --data-binary @- \
+        "https://api.cloudflare.com/client/v4/zones/${zone_id}/purge_cache" 2>/dev/null || true)
+    rm -f "$CLOUDFLARE_AUTH_FILE"
+    CLOUDFLARE_AUTH_FILE=""
+
+    if jq -e '.success == true' >/dev/null 2>&1 <<<"$purge_response"; then
+        echo "✅ Cloudflare service-worker cache purged."
+        return 0
+    fi
+
+    echo "⚠️  Cloudflare service-worker purge was rejected; ensure the token has Cache Purge permission."
+    [ "$required" != "true" ] || return 1
+    return 0
+}
+
 reconcile_cron() {
     local current_crontab
     local updated_crontab
@@ -163,6 +229,10 @@ deployment_failed() {
     local frontend_rollback_id
     trap - ERR INT TERM HUP
     set +e
+    if [ -n "$CLOUDFLARE_AUTH_FILE" ]; then
+        rm -f "$CLOUDFLARE_AUTH_FILE"
+        CLOUDFLARE_AUTH_FILE=""
+    fi
 
     if [ -f "$DEPLOYED_SHA_FILE" ]; then
         marker_sha="$(tr -d '[:space:]' < "$DEPLOYED_SHA_FILE")"
@@ -432,6 +502,10 @@ DIRECT_URL="$MIGRATION_DATABASE_URL" docker compose -f "$COMPOSE_FILE" run --rm 
 echo "🚀 Starting application services..."
 APP_REPLACEMENT_ATTEMPTED=true
 docker compose -f "$COMPOSE_FILE" up -d --remove-orphans
+
+# Remove the old fixed worker URL from the edge before the first health probe.
+# The v2 URL is also purged so an accidental prior edge object cannot survive.
+purge_cloudflare_service_worker_cache
 
 # Health check — never mask a failed deployment.
 echo "🔍 Running health check..."

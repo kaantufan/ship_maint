@@ -17,6 +17,7 @@ fi
 
 APP_DOMAIN="${APP_DOMAIN:-localhost}"
 APP_URL="${APP_URL:-https://app.${APP_DOMAIN}}"
+SERVICE_WORKER_PATH="${SERVICE_WORKER_PATH:-/sw-network-only-v2.js}"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S')
 
@@ -89,6 +90,54 @@ check_frontend() {
     return 0
 }
 
+# A cached service-worker script can keep serving an obsolete SPA even while
+# every container is healthy. Treat cacheability as a production health issue.
+check_service_worker() {
+    local url="${APP_URL%/}${SERVICE_WORKER_PATH}"
+    local response
+    local metadata
+    local headers
+    local status
+    local content_type
+    local cache_control
+    local cdn_cache_control
+    local cf_cache_status
+
+    response=$(curl --silent --show-error --dump-header - --output /dev/null \
+        --write-out $'\n%{http_code}|%{content_type}' --max-time 10 "$url" 2>/dev/null || true)
+    metadata="${response##*$'\n'}"
+    headers="${response%$'\n'*}"
+    status="${metadata%%|*}"
+    content_type="${metadata#*|}"
+    cache_control=$(grep -i '^cache-control:' <<<"$headers" | tail -n 1 | cut -d: -f2- | tr -d '\r' | xargs || true)
+    cdn_cache_control=$(grep -i '^cdn-cache-control:' <<<"$headers" | tail -n 1 | cut -d: -f2- | tr -d '\r' | xargs || true)
+    cf_cache_status=$(grep -i '^cf-cache-status:' <<<"$headers" | tail -n 1 | cut -d: -f2- | tr -d '\r' | xargs | tr '[:lower:]' '[:upper:]' || true)
+
+    if [ "$status" != "200" ] || [[ ! "$content_type" =~ (javascript|ecmascript) ]]; then
+        log "❌ Service worker: FAILED (HTTP ${status:-000}, type=${content_type:-missing})"
+        return 1
+    fi
+    if [[ ! ",${cache_control// /}," =~ ,[^,]*no-store[^,]*, ]]; then
+        log "❌ Service worker: cacheable (Cache-Control=${cache_control:-missing})"
+        return 1
+    fi
+    if [[ ! ",${cdn_cache_control// /}," =~ ,[^,]*no-store[^,]*, ]]; then
+        log "❌ Service worker: CDN-cacheable (CDN-Cache-Control=${cdn_cache_control:-missing})"
+        return 1
+    fi
+
+    case "$cf_cache_status" in
+        HIT|STALE|UPDATING)
+            log "❌ Service worker: Cloudflare cache status ${cf_cache_status} proves a cached response"
+            return 1
+            ;;
+        *)
+            log "✅ Service worker cache policy: OK (CF=${cf_cache_status:-not-present})"
+            return 0
+            ;;
+    esac
+}
+
 # Check API health endpoint
 check_api() {
     local url="${APP_URL%/}/api/health"
@@ -157,6 +206,7 @@ errors=0
 check_containers || errors=$((errors + 1))
 check_api || errors=$((errors + 1))
 check_frontend || errors=$((errors + 1))
+check_service_worker || errors=$((errors + 1))
 check_disk || errors=$((errors + 1))
 check_memory || errors=$((errors + 1))
 

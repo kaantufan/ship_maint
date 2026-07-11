@@ -51,3 +51,5 @@ playwright-report/
 tests/e2e/playwright-report/
 output/
 .playwright-cli/
+stress-test/reports/*
+!stress-test/reports/README.md

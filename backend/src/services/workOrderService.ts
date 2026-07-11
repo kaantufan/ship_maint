@@ -86,6 +86,9 @@ async function validateWorkOrderRelations(
     if (!facilityId && !isAdminRole(user.role)) {
         throw new BusinessRuleError('Facility access denied');
     }
+    if (input.assignedToId && !facilityId) {
+        throw new BusinessRuleError('Select a facility before assigning a technician');
+    }
 
     if (facilityId) {
         const facility = await db.facility.findFirst({
@@ -132,11 +135,12 @@ async function validateWorkOrderRelations(
         const assignee = await db.user.findFirst({
             where: {
                 id: input.assignedToId,
+                role: UserRole.TECHNICIAN,
                 deletedAt: null,
                 isActive: true,
-                ...(facilityId ? {
-                    facilityAssignments: { some: { facilityId } }
-                } : {})
+                facilityAssignments: {
+                    some: { facilityId: facilityId!, companyId: user.companyId }
+                }
             },
             select: { id: true }
         });
@@ -528,14 +532,18 @@ export async function assignWorkOrder(
 
     let assignedToNameSnapshot: string | null = null;
     if (assignedToId) {
+        if (!existing.facilityId) {
+            throw new BusinessRuleError('Select a facility before assigning a technician');
+        }
         const assignee = await db.user.findFirst({
             where: {
                 id: assignedToId,
+                role: UserRole.TECHNICIAN,
                 deletedAt: null,
                 isActive: true,
-                ...(existing.facilityId ? {
-                    facilityAssignments: { some: { facilityId: existing.facilityId } }
-                } : {})
+                facilityAssignments: {
+                    some: { facilityId: existing.facilityId, companyId: user.companyId }
+                }
             },
             select: { name: true }
         });
