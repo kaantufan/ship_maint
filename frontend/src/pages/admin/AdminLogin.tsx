@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
-import { ShieldStar, CircleNotch as Loader2, Eye, EyeSlash as EyeOff } from '@phosphor-icons/react';
+import { ShieldCheck, CircleNotch as Loader2, Eye, EyeSlash as EyeOff } from '@phosphor-icons/react';
 import { useAdminStore } from '../../store/adminStore';
 import { adminAuthAPI } from '../../services/adminApi';
 import NerythLogo from '../../components/NerythLogo';
@@ -77,116 +77,35 @@ export default function AdminLogin() {
     };
 
     return (
-        <div
-            className="dark min-h-screen flex items-center justify-center p-6 relative overflow-hidden"
-            style={{
-                backgroundColor: '#06090D',
-                backgroundImage: 'radial-gradient(ellipse at 50% 0%, rgba(212, 168, 83, 0.10) 0%, transparent 60%), linear-gradient(180deg, #06090D 0%, #0A0E16 100%)',
-            }}
-        >
-            <div className="absolute inset-0 compass-pattern opacity-30 pointer-events-none" />
-            <div className="absolute -top-20 -right-20 w-64 h-64 rounded-full bg-[#D4A853]/[0.05] pointer-events-none" />
-            <div className="absolute -bottom-32 -left-16 w-80 h-80 rounded-full bg-[#D4A853]/[0.03] pointer-events-none" />
-
-            <div className="absolute top-6 right-6 z-10">
+        <div className="min-h-screen bg-n-bg text-n-text">
+            <div className="absolute right-6 top-6 z-10">
                 <LanguageSelector variant="compact" />
             </div>
 
-            <motion.div
-                initial={false}
-                animate={{ opacity: 1, y: 0 }}
-                className="w-full max-w-md relative z-10"
-                style={{ opacity: 1 }}
-            >
-                <div className="flex justify-center mb-5">
-                    <div
-                        className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[11px] font-bold tracking-wider uppercase border"
-                        style={{
-                            background: 'linear-gradient(135deg, rgba(212,168,83,0.12), rgba(212,168,83,0.06))',
-                            borderColor: 'rgba(212,168,83,0.45)',
-                            color: '#D4A853',
-                        }}
-                    >
-                        <ShieldStar size={14} weight="fill" />
-                        {t('auth.platformAdminAccess')}
+            <main className="mx-auto grid min-h-screen w-full max-w-6xl items-center gap-10 px-6 py-20 lg:grid-cols-[minmax(0,1fr)_420px] lg:px-12">
+                <section className="hidden max-w-xl lg:block">
+                    <div className="mb-8 flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-btn bg-n-accent text-white"><NerythLogo size={25} /></span><span className="text-xl font-semibold">Neryth</span></div>
+                    <p className="nav-section mb-4">{t('auth.platformAdminAccess')}</p>
+                    <h1 className="max-w-lg text-5xl font-semibold leading-[1.05] tracking-tight text-n-text">{t('admin.login.title')}</h1>
+                    <p className="mt-5 max-w-md text-base leading-7 text-n-muted">{t('auth.platformAdminDesc')}</p>
+                    <div className="mt-10 grid max-w-md grid-cols-2 gap-3"><div className="card p-4"><ShieldCheck size={20} className="text-n-accent" /><p className="mt-3 text-sm font-semibold text-n-text">{t('admin.layout.brandSubtitle')}</p><p className="mt-1 text-xs text-n-muted">{t('admin.dashboard.systemHealthDesc')}</p></div><div className="card p-4"><Eye size={20} className="text-n-accent" /><p className="mt-3 text-sm font-semibold text-n-text">{t('admin.dashboard.liveActivity')}</p><p className="mt-1 text-xs text-n-muted">{t('admin.dashboard.liveActivityDesc')}</p></div></div>
+                </section>
+
+                <motion.div initial={false} animate={{ opacity: 1, y: 0 }} className="w-full">
+                    <div className="mb-6 flex items-center gap-3 lg:hidden"><span className="flex h-10 w-10 items-center justify-center rounded-btn bg-n-accent text-white"><NerythLogo size={25} /></span><span className="text-xl font-semibold">Neryth</span></div>
+                    <div className="card p-6 sm:p-8">
+                        <div className="mb-6"><p className="nav-section mb-2">{t('auth.platformAdminAccess')}</p><h2 className="text-2xl font-semibold text-n-text">{t('admin.login.title')}</h2><p className="mt-1 text-sm text-n-muted">{t('auth.platformAdminDesc')}</p></div>
+                        {error && <div className="mb-5 rounded-btn border border-n-crit/30 bg-n-crit/10 p-3 text-sm text-n-crit" role="alert">{error}</div>}
+                        <form onSubmit={handleLogin} className="space-y-5">
+                            <div><label className="label" htmlFor="admin-email">{t('auth.email')}</label><input id="admin-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required className="input mt-2" autoComplete="username" /></div>
+                            <div><label className="label" htmlFor="admin-password">{t('auth.password')}</label><div className="relative mt-2"><input id="admin-password" type={showPassword ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} required className="input pr-11" autoComplete="current-password" /><button type="button" onClick={() => setShowPassword((visible) => !visible)} className="icon-button absolute right-1 top-1/2 -translate-y-1/2" aria-label={showPassword ? t('common.hide') : t('common.show')}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div></div>
+                            {TURNSTILE_SITE_KEY && <div className="flex justify-center"><div ref={turnstileRef} /></div>}
+                            <button type="submit" disabled={loading} className="btn btn-primary h-11 w-full">{loading ? <span className="flex items-center justify-center gap-2"><Loader2 size={16} className="animate-spin" />{t('auth.signingIn')}</span> : t('auth.signIn')}</button>
+                        </form>
                     </div>
-                </div>
-
-                <div className="flex items-center justify-center gap-2 mb-6">
-                    <div
-                        className="w-11 h-11 rounded-xl flex items-center justify-center"
-                        style={{ background: 'linear-gradient(135deg, #B8893A, #D4A853)', boxShadow: '0 0 14px rgba(212,168,83,0.45)' }}
-                    >
-                        <NerythLogo size={26} />
-                    </div>
-                    <span className="text-xl font-semibold text-n-text">Neryth</span>
-                </div>
-
-                <div className="card p-7" style={{ borderColor: 'rgba(212,168,83,0.18)' }}>
-                    <div className="text-center mb-5">
-                        <h1 className="text-xl font-bold text-n-text">{t('admin.login.title')}</h1>
-                        <p className="text-xs text-n-muted mt-1">{t('auth.platformAdminDesc')}</p>
-                    </div>
-
-                    {error && (
-                        <div className="mb-4 p-3 bg-n-crit/10 border border-n-crit/30 rounded-lg text-n-crit text-sm">
-                            {error}
-                        </div>
-                    )}
-
-                    <form onSubmit={handleLogin} className="space-y-4">
-                        <div>
-                            <label className="label">{t('auth.email')}</label>
-                            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required
-                                className="input"
-                                placeholder="admin@platform.com"
-                                autoComplete="username"
-                            />
-                        </div>
-
-                        <div>
-                            <label className="label">{t('auth.password')}</label>
-                            <div className="relative">
-                                <input type={showPassword ? 'text' : 'password'} value={password}
-                                    onChange={(e) => setPassword(e.target.value)} required
-                                    className="input pr-10"
-                                    placeholder="••••••••"
-                                    autoComplete="current-password"
-                                />
-                                <button type="button" onClick={() => setShowPassword(!showPassword)}
-                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-n-muted hover:text-[#D4A853] transition-colors duration-200"
-                                >
-                                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                                </button>
-                            </div>
-                        </div>
-
-                        {TURNSTILE_SITE_KEY && (
-                            <div className="flex justify-center">
-                                <div ref={turnstileRef} />
-                            </div>
-                        )}
-
-                        <button type="submit" disabled={loading}
-                            className="w-full py-2.5 disabled:opacity-50 text-white rounded-lg font-medium transition-all duration-200"
-                            style={{ background: 'linear-gradient(135deg, #B8893A, #D4A853)', boxShadow: '0 0 14px rgba(212,168,83,0.30)' }}
-                        >
-                            {loading ? (
-                                <span className="flex items-center justify-center gap-2">
-                                    <Loader2 size={16} className="animate-spin" />
-                                    {t('auth.signingIn')}
-                                </span>
-                            ) : (
-                                t('auth.signIn')
-                            )}
-                        </button>
-                    </form>
-                </div>
-
-                <p className="text-center text-n-muted/40 text-xs mt-6">
-                    © {new Date().getFullYear()} Neryth · {t('admin.login.footerTagline')}
-                </p>
-            </motion.div>
+                    <p className="mt-6 text-center text-xs text-n-muted">© {new Date().getFullYear()} Neryth · {t('admin.login.footerTagline')}</p>
+                </motion.div>
+            </main>
         </div>
     );
 }

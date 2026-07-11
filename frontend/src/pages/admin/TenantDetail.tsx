@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { tenantsAPI } from '../../services/adminApi';
 import { useAdminStore } from '../../store/adminStore';
 import { useAuthStore } from '../../store/authStore';
@@ -25,12 +26,14 @@ interface TenantDetail {
     domains: Array<{
         id: string;
         domain: string;
-        isVerified: boolean;
+        isVerified?: boolean;
+        verified?: boolean;
         verifiedAt: string | null;
     }>;
 }
 
 export default function TenantDetailPage() {
+    const { t } = useTranslation();
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
     const { startImpersonation } = useAdminStore();
@@ -102,9 +105,11 @@ export default function TenantDetailPage() {
 
     const handleImpersonate = async () => {
         if (!id || !tenant) return;
-        if (!confirm(`Impersonate tenant "${tenant.name}"? You will be logged in as their admin.`)) return;
+        if (!window.confirm(t('admin.tenants.detail.impersonateConfirm', { name: tenant.name }))) return;
+        const confirmPassword = window.prompt(t('auth.password'));
+        if (!confirmPassword) return;
         try {
-            const result = await tenantsAPI.impersonate(id);
+            const result = await tenantsAPI.impersonate(id, { confirmPassword });
             if (result.success) {
                 startImpersonation(result.data.token, tenant.name);
                 authLogin(result.data.token, result.data.refreshToken || '', result.data.user);
@@ -131,17 +136,18 @@ export default function TenantDetailPage() {
         try {
             const result = await tenantsAPI.verifyDomain(id, domainId);
             if (result.success) {
-                alert('Domain verified successfully!');
+                window.alert(t('admin.tenants.detail.domainVerified'));
                 loadTenant();
             }
         } catch (err: any) {
-            alert(err.response?.data?.error || 'Domain verification failed');
+            const apiError = err.response?.data?.error;
+            window.alert(typeof apiError === 'string' ? apiError : apiError?.message || t('admin.tenants.detail.domainVerifyFailed'));
         }
     };
 
     const handleRemoveDomain = async (domainId: string) => {
         if (!id) return;
-        if (!confirm('Remove this domain?')) return;
+        if (!window.confirm(t('admin.tenants.detail.removeDomainConfirm'))) return;
         try {
             await tenantsAPI.removeDomain(id, domainId);
             loadTenant();
@@ -158,7 +164,7 @@ export default function TenantDetailPage() {
         );
     }
 
-    if (!tenant) return <div className="text-n-crit p-4">Tenant not found</div>;
+    if (!tenant) return <div className="card p-4 text-n-crit">{t('admin.tenants.detail.notFound')}</div>;
 
     return (
         <div className="space-y-6 max-w-4xl">

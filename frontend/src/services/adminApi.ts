@@ -131,7 +131,7 @@ export const analyticsAPI = {
 // TENANT MANAGEMENT
 // ============================================
 export const tenantsAPI = {
-    getAll: async (params?: { page?: number; search?: string; plan?: string; status?: string }) => {
+    getAll: async (params?: { page?: number; pageSize?: number; search?: string; plan?: string; status?: string }) => {
         const { data } = await adminApi.get('/admin/tenants', { params });
         return data;
     },
@@ -173,8 +173,8 @@ export const tenantsAPI = {
         const { data } = await adminApi.post(`/admin/tenants/${id}/activate`);
         return data;
     },
-    impersonate: async (id: string) => {
-        const { data } = await adminApi.post(`/admin/tenants/${id}/impersonate`);
+    impersonate: async (id: string, payload: { confirmPassword: string; targetUserId?: string }) => {
+        const { data } = await adminApi.post(`/admin/tenants/${id}/impersonate`, payload);
         return data;
     },
     // Domain management

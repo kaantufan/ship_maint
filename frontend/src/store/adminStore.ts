@@ -93,12 +93,11 @@ export const useAdminStore = create<AdminState>()(
                     sessionStorage.removeItem(name);
                 },
             },
-            partialize: (state) => ({
-                adminToken: state.adminToken,
-                adminUser: state.adminUser,
-                isAdminAuthenticated: state.isAdminAuthenticated,
-                // Do NOT persist impersonation state — it should only live in memory
-            } as unknown as AdminState)
+            // The admin access token is intentionally memory-only. Persisting a
+            // bearer credential in sessionStorage still exposes it to every
+            // script running in the origin and also creates stale-session drift.
+            // A full page refresh must require a fresh platform-admin login.
+            partialize: () => ({} as unknown as AdminState)
         }
     )
 );

@@ -189,6 +189,7 @@ router.post('/tenants',
     body('maxUsers').optional().isInt({ min: 1 }),
     body('maxFacilities').optional().isInt({ min: 1 }),
     async (req: Request, res: Response) => {
+        if (!requireTenantManager(req, res)) return;
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
@@ -346,6 +347,7 @@ router.patch('/tenants/:id',
     body('maxFacilities').optional().isInt({ min: 1 }),
     body('status').optional().isIn(['active', 'suspended', 'trial']),
     async (req: Request, res: Response) => {
+        if (!requireTenantManager(req, res)) return;
         try {
             const allowed = ['name', 'plan', 'maxUsers', 'maxFacilities', 'status', 'logoUrl', 'billingEmail', 'subscriptionStartDate', 'subscriptionEndDate', 'trialEndsAt', 'features'];
             const data: any = {};
@@ -381,6 +383,7 @@ router.patch('/tenants/:id',
 router.post('/tenants/:id/suspend',
     body('reason').optional().isString(),
     async (req: Request, res: Response) => {
+        if (!requireTenantManager(req, res)) return;
         try {
             const tenant = await prisma.company.update({
                 where: { id: req.params.id },
@@ -412,6 +415,7 @@ router.post('/tenants/:id/suspend',
 
 // Activate tenant
 router.post('/tenants/:id/activate', async (req: Request, res: Response) => {
+    if (!requireTenantManager(req, res)) return;
     try {
         const tenant = await prisma.company.update({
             where: { id: req.params.id },
@@ -602,6 +606,7 @@ router.post('/tenants/:id/domains',
             res.status(404).json({ success: false, error: 'Not found' });
             return;
         }
+        if (!requireTenantManager(req, res)) return;
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
@@ -675,6 +680,7 @@ router.post('/tenants/:id/domains/:domainId/verify', async (req: Request, res: R
         res.status(404).json({ success: false, error: 'Not found' });
         return;
     }
+    if (!requireTenantManager(req, res)) return;
     try {
         const tenantDomain = await prisma.tenantDomain.findUnique({
             where: { id: req.params.domainId },
@@ -754,6 +760,7 @@ router.delete('/tenants/:id/domains/:domainId', async (req: Request, res: Respon
         res.status(404).json({ success: false, error: 'Not found' });
         return;
     }
+    if (!requireTenantManager(req, res)) return;
     try {
         const tenantDomain = await prisma.tenantDomain.findUnique({
             where: { id: req.params.domainId }
@@ -881,6 +888,19 @@ function requireSuperAdmin(req: Request, res: Response): boolean {
     }
     if (req.adminUser.role !== 'SUPER_ADMIN') {
         res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'SUPER_ADMIN role required' } });
+        return false;
+    }
+    return true;
+}
+
+/** Tenant lifecycle mutations are unavailable to the read-only support tier. */
+function requireTenantManager(req: Request, res: Response): boolean {
+    if (!req.adminUser) {
+        res.status(401).json({ success: false, error: { code: 'UNAUTHENTICATED', message: 'Not authenticated' } });
+        return false;
+    }
+    if (req.adminUser.role !== 'SUPER_ADMIN' && req.adminUser.role !== 'PLATFORM_ADMIN') {
+        res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Platform admin role required' } });
         return false;
     }
     return true;

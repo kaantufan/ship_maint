@@ -38,10 +38,12 @@ export default function TenantCreate() {
         try {
             const result = await tenantsAPI.create(form);
             if (result.success) {
-                navigate(`/admin/tenants/${result.data.id}`);
+                const companyId = result.data?.company?.id || result.data?.id;
+                if (companyId) navigate(`/admin/tenants/${companyId}`);
             }
         } catch (err: any) {
-            setError(err.response?.data?.error || t('admin.tenants.create.error'));
+            const apiError = err.response?.data?.error;
+            setError(typeof apiError === 'string' ? apiError : apiError?.message || t('admin.tenants.create.error'));
         } finally {
             setLoading(false);
         }
