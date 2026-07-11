@@ -1,0 +1,171 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import Dashboard from './Dashboard';
+import { useAuthStore, type User, type UserRole } from '../store/authStore';
+import { useFacilityStore, type Sector } from '../store/facilityStore';
+
+const queryState = vi.hoisted(() => ({
+    stats: undefined as any,
+    upcoming: undefined as any,
+    overdue: undefined as any,
+    activity: undefined as any,
+    recentActions: undefined as any,
+}));
+
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@tanstack/react-query')>();
+    return {
+        ...actual,
+        useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => ({
+            data: queryState[String(queryKey[1]) === 'recent-actions' ? 'recentActions' : String(queryKey[1]) as keyof typeof queryState],
+            isLoading: false,
+        }),
+    };
+});
+vi.mock('../services/api', () => ({
+    dashboardAPI: {
+        getStats: vi.fn(), getUpcoming: vi.fn(), getOverdue: vi.fn(), getActivity: vi.fn(), getRecentActions: vi.fn(),
+    },
+}));
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({ t: (key: string) => key }),
+}));
+vi.mock('../hooks/useTerminology', () => ({ useTerminology: () => ({ facilities: 'Facilities' }) }));
+vi.mock('../lib/dateLocale', () => ({ getDateLocale: () => undefined }));
+vi.mock('../config/dashboardWidgetRegistry', () => ({ getWidgetsForSector: () => [] }));
+
+vi.mock('../components/PersonalAssistant', () => ({ default: () => <div data-testid="assistant" /> }));
+vi.mock('../components/QuickActionsBar', () => ({ default: () => <div data-testid="quick-actions" /> }));
+vi.mock('../components/SetupChecklist', () => ({
+    default: (props: Record<string, number>) => <output data-testid="setup-counts">{JSON.stringify(props)}</output>,
+}));
+vi.mock('../components/DashboardCalendar', () => ({ default: () => <div data-testid="calendar" /> }));
+vi.mock('../components/LastActions', () => ({ default: () => <div data-testid="last-actions" /> }));
+vi.mock('../components/dashboard/PredictiveWidgets', () => ({ default: () => <div data-testid="predictive-widgets" /> }));
+vi.mock('../components/dashboard/DashboardToday', () => ({
+    default: ({ overdue, actionItems, upcoming, showActionQueue }: {
+        overdue: Array<{ id: string }>;
+        actionItems: Array<{ id: string }>;
+        upcoming: Array<{ id: string }>;
+        showActionQueue: boolean;
+    }) => (
+        <section data-testid="dashboard-today" data-action-queue={String(showActionQueue)}>
+            <output data-testid="today-overdue">{overdue.map((item) => item.id).join(',')}</output>
+            <output data-testid="today-actions">{actionItems.map((item) => item.id).join(',')}</output>
+            <output data-testid="today-upcoming">{upcoming.map((item) => item.id).join(',')}</output>
+        </section>
+    ),
+}));
+vi.mock('../components/ui', () => ({
+    Button: ({ children, onClick, leftIcon: _leftIcon, rightIcon: _rightIcon, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { leftIcon?: React.ReactNode; rightIcon?: React.ReactNode }) => (
+        <button onClick={onClick} {...props}>{children}</button>
+    ),
+    Card: ({ children }: { children: React.ReactNode }) => <section>{children}</section>,
+    SpotlightCard: ({ children }: { children: React.ReactNode }) => <section>{children}</section>,
+    CardHeader: ({ title, action }: { title: string; action?: React.ReactNode }) => <header>{title}{action}</header>,
+    CardContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+    StatCard: ({ title, value, iconColor }: { title: string; value: string | number; iconColor: string }) => (
+        <article data-testid={`stat-${title}`} data-icon-color={iconColor}>
+            <span>{title}</span><strong>{String(value)}</strong>
+        </article>
+    ),
+}));
+
+const makeUser = (role: UserRole, permissions: string[] = [], canApprove = false): User => ({
+    id: `user-${role}`,
+    email: `${role.toLowerCase()}@neryth.test`,
+    name: role,
+    role,
+    rank: { id: `rank-${role}`, name: role, level: 1, canApprove, permissions },
+    companyId: 'company-1',
+    companyName: 'Neryth',
+});
+
+function LocationProbe() {
+    const location = useLocation();
+    return <output data-testid="location">{location.pathname}{location.search}</output>;
+}
+
+function renderPage(user: User, sector: Sector = 'MANUFACTURING') {
+    useAuthStore.setState({ user, isAuthenticated: true });
+    useFacilityStore.setState({
+        currentFacilityId: 'facility-1',
+        currentFacility: { id: 'facility-1', name: 'North Plant', sector },
+    });
+    return render(
+        <MemoryRouter initialEntries={['/']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <Routes>
+                <Route path="/" element={<><Dashboard /><LocationProbe /></>} />
+                <Route path="/work-orders" element={<LocationProbe />} />
+            </Routes>
+        </MemoryRouter>,
+    );
+}
+
+describe('Dashboard exception-first IA and role gates', () => {
+    beforeEach(() => {
+        queryState.stats = { data: { facilities: 2, personnel: 3, parts: 4, openWorkOrders: 5, slas: 6, criticalAlerts: 2 } };
+        queryState.upcoming = { data: [
+            { id: 'past', daysRemaining: -1 },
+            { id: 'today', daysRemaining: 0 },
+            { id: 'month-edge', daysRemaining: 30 },
+            { id: 'later', daysRemaining: 31 },
+            { id: 'unknown' },
+        ] };
+        queryState.overdue = { data: [{ id: 'overdue-1', daysOverdue: 4 }] };
+        queryState.activity = { data: [
+            { id: 'pending', status: 'PENDING' },
+            { id: 'rejected', status: 'REJECTED' },
+            { id: 'approved', status: 'APPROVED' },
+        ] };
+        queryState.recentActions = { data: [] };
+        useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
+        useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
+    });
+
+    it('shows prioritized Today data and navigable create action to an approving manager', async () => {
+        renderPage(makeUser('MANAGER', ['WORK_ORDER_CREATE'], true));
+
+        expect(screen.getByTestId('today-overdue')).toHaveTextContent('overdue-1');
+        expect(screen.getByTestId('today-actions')).toHaveTextContent('pending,rejected');
+        expect(screen.getByTestId('today-upcoming')).toHaveTextContent('today,month-edge');
+        expect(screen.getByTestId('dashboard-today')).toHaveAttribute('data-action-queue', 'true');
+        expect(screen.getByTestId('setup-counts')).toHaveTextContent('"facilityCount":2');
+        await screen.findByTestId('predictive-widgets');
+
+        fireEvent.click(screen.getByRole('button', { name: 'dashboard.newWorkOrder' }));
+        expect(screen.getByTestId('location')).toHaveTextContent('/work-orders?create=true');
+    });
+
+    it('limits a technician action queue to rejected work and hides create without permission', () => {
+        renderPage(makeUser('TECHNICIAN'));
+
+        expect(screen.getByTestId('today-actions')).toHaveTextContent(/^rejected$/);
+        expect(screen.queryByRole('button', { name: 'dashboard.newWorkOrder' })).not.toBeInTheDocument();
+        expect(screen.getByTestId('predictive-widgets')).toBeInTheDocument();
+    });
+
+    it('removes the action queue for viewers and the predictive surface for requesters', () => {
+        const view = renderPage(makeUser('VIEWER'));
+        expect(screen.getByTestId('dashboard-today')).toHaveAttribute('data-action-queue', 'false');
+        expect(screen.getByTestId('today-actions')).toBeEmptyDOMElement();
+        expect(screen.getByTestId('predictive-widgets')).toBeInTheDocument();
+
+        view.unmount();
+        renderPage(makeUser('REQUESTER'));
+        expect(screen.queryByTestId('predictive-widgets')).not.toBeInTheDocument();
+    });
+
+    it('renders unmeasured telecom KPIs as neutral instead of inventing a zero', () => {
+        queryState.stats = { data: {} };
+        renderPage(makeUser('VIEWER'), 'TELECOMMUNICATIONS');
+
+        const critical = screen.getByTestId('stat-dashboard.slaBreachRisk');
+        expect(within(critical).getByText('—')).toBeInTheDocument();
+        expect(critical).toHaveAttribute('data-icon-color', 'default');
+        const health = screen.getByTestId('stat-dashboard.networkUptime');
+        expect(within(health).getByText('—')).toBeInTheDocument();
+        expect(health).toHaveAttribute('data-icon-color', 'default');
+    });
+});

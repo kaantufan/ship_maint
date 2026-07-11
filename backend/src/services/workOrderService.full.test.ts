@@ -234,6 +234,40 @@ describe('createWorkOrder', () => {
         )).rejects.toThrow('Part must belong to the selected facility');
     });
 
+    it('validates system, part, and assignee against the selected facility', async () => {
+        db.facility.findFirst.mockResolvedValue({ id: 'f-1' });
+        db.system.findFirst.mockResolvedValue({ facilityId: 'f-1' });
+        db.part.findFirst.mockResolvedValue({
+            systemId: 'sys-1',
+            system: { facilityId: 'f-1' },
+        });
+        db.user.findFirst
+            .mockResolvedValueOnce({ name: 'Creator' })
+            .mockResolvedValueOnce({ id: 'tech-2', name: 'Assigned Tech' })
+            .mockResolvedValueOnce({ name: 'Facility' })
+            .mockResolvedValueOnce({ name: 'Part' });
+        db.workOrder.create.mockResolvedValue(buildWorkOrder());
+
+        await createWorkOrder(db, {
+            title: 'Scoped relations',
+            facilityId: 'f-1',
+            systemId: 'sys-1',
+            partId: 'part-1',
+            assignedToId: 'tech-2',
+        }, testUser);
+
+        expect(db.system.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: { id: 'sys-1', deletedAt: null },
+        }));
+        expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                id: 'tech-2',
+                facilityAssignments: { some: { facilityId: 'f-1' } },
+            }),
+        }));
+        expect(db.workOrder.create).toHaveBeenCalled();
+    });
+
     it('creates checklist items when provided', async () => {
         db.workOrder.findFirst.mockResolvedValue(null);
         db.workOrder.create.mockResolvedValue(buildWorkOrder());

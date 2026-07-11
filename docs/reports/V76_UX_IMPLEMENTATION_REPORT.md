@@ -2,7 +2,7 @@
 
 **Branch:** `codex/user-testing-ux-audit`  
 **Başlangıç HEAD:** `8dd324f`  
-**Durum:** Security re-review PASS; hardened post-fix user-test regression ve final immutable release gate devam ediyor; henüz deploy edilmedi.
+**Durum:** Security re-review ve hardened post-fix user-test regression PASS; final immutable release gate devam ediyor; henüz deploy edilmedi.
 
 ## Uygulanan workflow'lar
 
@@ -53,12 +53,12 @@
 7. Playwright E2E'yi audit tenant üzerinde çalıştırır.
 8. Success/failure/signal durumunda yalnız ownership nonce eşleşen fixture'ı temizler; audit loglarını silmez.
 
-Son tam koşu: **15/15 E2E geçti**, cleanup sonrası `fixture_remaining=0`.
+Son hardened koşu: **15/15 E2E geçti** (17.7 sn, exit 0); iki fixture için cleanup `companies=0`, `users=0`, `facilities=0`.
 
 ## Doğrulama özeti
 
-- Frontend: **47 dosya / 459 test geçti**.
-- Backend: **68 dosya / 2030 aktif test geçti**, 36 mevcut koşullu skip.
+- Frontend: **54 dosya / 487 test geçti**.
+- Backend: **68 dosya / 2031 aktif test geçti**, 36 mevcut koşullu skip.
 - Frontend/backend lint: geçti.
 - Frontend/backend production build: geçti.
 - Strict i18n: **11/11 locale, 2238 key, missing/extra/empty 0**.

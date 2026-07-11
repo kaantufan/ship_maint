@@ -183,4 +183,4 @@ Ek olarak `More`, tooltip, title ve aria-label gibi görünür olmayan copy de i
 - Faz 3: uygulandı — semantic Work Orders, mobile filters, exception-first KPI.
 - Faz 4: kısmen tamamlandı — shared hit-area, dialog, dirty guard ve error summary; kalan secondary surfaces regresyon turunda izleniyor.
 - Faz 5: kısmen tamamlandı — lift/glow cleanup ve Nordic form/button kontratı; tüm route motion sweep henüz release-gate incelemesinde.
-- Faz 6: devam ediyor — disposable audit E2E 15/15; hardened simulator regression sonucu bekleniyor.
+- Faz 6: tamamlandı — hardened disposable audit E2E 15/15; 1440/390, light/dark, rol, keyboard, facility scope ve create-form regresyonu PASS; fixture cleanup 0/0/0.

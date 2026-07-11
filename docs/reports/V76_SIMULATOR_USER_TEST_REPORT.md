@@ -269,3 +269,25 @@ Bu alanlar raporda başarı olarak gösterilmez; uygulama planında önce test a
 - Checklist child UUID'si parent work order'a bağlanmadan silinebiliyordu; composite `id + workOrderId` koşulu eklendi.
 - Certificate create/update/delete ve company-wide expiry mutasyonunda facility/rol sınırı eksikti; current/target facility kontrolleri ve ADMIN-only reconciliation uygulandı.
 - Disposable audit wrapper'ı kendi güvenlik opt-in'ini set ediyordu; dışarıdan açık acknowledgement ve read-only DB fingerprint zorunlu hale getirildi.
+
+## Final post-fix kullanıcı testi sonucu
+
+**Sonuç: PASS**
+
+- Hardened disposable workflow: **15/15 E2E**, 17.7 saniye, exit 0.
+- TECHNICIAN rank permissions ve Work Order create deep-link canlı geçti.
+- Global facility değişimi Work Orders filtresine anında yansıdı.
+- Certificate/Survey create, seçili MARITIME facility ile açıldı; yanlış-facility 403 oluşmadı.
+- MARITIME terminology missing-key warning: **0**; console error: **0**.
+- 1440/390, light/dark, keyboard/focus restore, Settings mobile nav, Facility Detail clipping, form label ve dirty-guard matrisi geçti.
+- İki nonce-owned disposable tenant cleanup sonucu: `companies=0`, `users=0`, `facilities=0`.
+- Production verisine dokunulmadı.
+
+Bilinen non-blocking çıktı: test ortamında iki React Router v7 future warning devam ediyor (UT-09).
+
+### UT-30 — P1 — Maintenance create deep-link düşük rollerde açılabiliyor — KAPATILDI
+
+- **Bulgu kaynağı:** Immutable patch coverage için eklenen davranış testi.
+- **Gerçek:** Maintenance CTA ve `?create=true` hook'u `MAINTENANCE_CREATE` permission guard'ı kullanmıyordu; VIEWER/REQUESTER modalı açabiliyordu.
+- **Düzeltme:** CTA, empty-state CTA, query hook ve modal aynı `canWriteWithPermission(user, 'MAINTENANCE_CREATE')` kararına bağlandı.
+- **Kanıt:** REQUESTER, VIEWER ve izinsiz TECHNICIAN negatif testleri dahil Maintenance 5/5 PASS.
