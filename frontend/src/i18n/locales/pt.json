@@ -407,6 +407,8 @@
     "critical": "Critica",
     "estimatedDuration": "Duracao estimada (horas)",
     "assignedPerson": "Pessoa atribuida",
+    "selectFacilityBeforeAssignee": "Selecione uma instalação primeiro",
+    "noAssignablePersonnel": "Nenhum funcionário está atribuído a esta instalação",
     "checklist": "Lista de verificacao",
     "addNewStep": "Adicionar novo passo...",
     "repeatIssueDetected": "Problema recorrente detectado",

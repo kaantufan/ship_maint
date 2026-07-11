@@ -432,6 +432,8 @@
     "critical": "Kritik",
     "estimatedDuration": "Tahmini Süre (saat)",
     "assignedPerson": "Atanan Kişi",
+    "selectFacilityBeforeAssignee": "Önce bir tesis seçin",
+    "noAssignablePersonnel": "Bu tesise atanmış çalışan yok",
     "checklist": "Kontrol Listesi",
     "addNewStep": "Yeni adım ekle...",
     "repeatIssueDetected": "Tekrarlayan Sorun Tespit Edildi",

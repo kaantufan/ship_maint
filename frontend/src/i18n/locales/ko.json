@@ -407,6 +407,8 @@
     "critical": "긴급",
     "estimatedDuration": "예상 소요 시간(시간)",
     "assignedPerson": "담당자",
+    "selectFacilityBeforeAssignee": "먼저 시설을 선택하세요",
+    "noAssignablePersonnel": "이 시설에 배정된 직원이 없습니다",
     "checklist": "체크리스트",
     "addNewStep": "새 단계 추가...",
     "repeatIssueDetected": "반복 문제 발견",

@@ -1,10 +1,11 @@
 import { memo, useEffect, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Plus, Warning as AlertTriangle, XCircle } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
 import Modal from './Modal';
 import { workOrdersAPI } from '../services/api';
+import { queryKeys } from '../services/queryKeys';
 import { useTerminology } from '../hooks/useTerminology';
 
 /**
@@ -41,7 +42,6 @@ interface WorkOrderCreateModalProps {
     isOpen: boolean;
     onClose: () => void;
     facilities: Array<{ id: string; name: string }>;
-    personnel: Array<{ id: string; name: string; rank?: { name: string } }>;
     canAssign: boolean;
     currentFacilityId: string | null;
     defaultFacilityId?: string;
@@ -67,7 +67,6 @@ function WorkOrderCreateModal({
     isOpen,
     onClose,
     facilities,
-    personnel,
     canAssign,
     currentFacilityId,
     defaultFacilityId,
@@ -92,6 +91,13 @@ function WorkOrderCreateModal({
     const [submitting, setSubmitting] = useState(false);
     const [repeatAlert, setRepeatAlert] = useState<{ hasRepeat: boolean; count: number; lastSeenAt: string | null } | null>(null);
     const [techSuggestions, setTechSuggestions] = useState<Array<{ id: string; name: string; score: number; reasons: string[] }>>([]);
+
+    const { data: personnelData, isLoading: personnelLoading } = useQuery({
+        queryKey: queryKeys.workOrders.assignablePersonnel(form.facilityId || undefined),
+        queryFn: () => workOrdersAPI.getAssignablePersonnel(form.facilityId),
+        enabled: isOpen && canAssign && Boolean(form.facilityId),
+    });
+    const personnel: Array<{ id: string; name: string; rank?: { name: string } | null }> = personnelData?.data || [];
 
     // B7: reset the form each time the modal opens (fresh state, current facility default)
     useEffect(() => {
@@ -147,7 +153,8 @@ function WorkOrderCreateModal({
     useEffect(() => {
         setTechSuggestions([]);
         if (!canAssign) return;
-        if (!form.facilityId && !form.systemId && !form.partId) return;
+        if (!form.facilityId) return;
+        let cancelled = false;
         const timer = setTimeout(async () => {
             try {
                 const res = await workOrdersAPI.getTechnicianSuggestions({
@@ -156,11 +163,17 @@ function WorkOrderCreateModal({
                     partId: form.partId || undefined,
                     limit: 3
                 });
-                setTechSuggestions(res.data || []);
+                if (!cancelled) setTechSuggestions(res.data || []);
             } catch { /* ignore */ }
         }, 300);
-        return () => clearTimeout(timer);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
     }, [canAssign, form.facilityId, form.systemId, form.partId]);
+
+    const assignablePersonnelIds = new Set(personnel.map((person) => person.id));
+    const scopedTechSuggestions = techSuggestions.filter((tech) => assignablePersonnelIds.has(tech.id));
 
     const handleCreate = async () => {
         if (!form.title.trim()) return;
@@ -273,10 +286,11 @@ function WorkOrderCreateModal({
                 {/* Facility -> System -> Part cascade */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                        <label className="label">{t.facility} *</label>
+                        <label className="label" htmlFor="work-order-facility">{t.facility} *</label>
                         <select
+                            id="work-order-facility"
                             value={form.facilityId}
-                            onChange={(e) => setForm({ ...form, facilityId: e.target.value, systemId: '', partId: '' })}
+                            onChange={(e) => setForm({ ...form, facilityId: e.target.value, systemId: '', partId: '', assignedToId: '' })}
                             className="input w-full"
                         >
                             <option value="">{i18t('common.select')}</option>
@@ -334,9 +348,23 @@ function WorkOrderCreateModal({
                 {/* Assigned To */}
                 {canAssign && (
                     <div>
-                        <label className="label">{i18t('workOrders.assignedPerson')}</label>
-                        <select value={form.assignedToId} onChange={(e) => setForm({ ...form, assignedToId: e.target.value })} className="input w-full">
-                            <option value="">{i18t('common.unassigned')}</option>
+                        <label className="label" htmlFor="work-order-assignee">{i18t('workOrders.assignedPerson')}</label>
+                        <select
+                            id="work-order-assignee"
+                            value={form.assignedToId}
+                            onChange={(e) => setForm({ ...form, assignedToId: e.target.value })}
+                            className="input w-full"
+                            disabled={!form.facilityId || personnelLoading}
+                        >
+                            <option value="">
+                                {!form.facilityId
+                                    ? i18t('workOrders.selectFacilityBeforeAssignee')
+                                    : personnelLoading
+                                        ? i18t('common.loading')
+                                        : personnel.length === 0
+                                            ? i18t('workOrders.noAssignablePersonnel')
+                                            : i18t('common.unassigned')}
+                            </option>
                             {personnel.map((p: any) => (
                                 <option key={p.id} value={p.id}>{p.name} {p.rank ? `(${p.rank.name})` : ''}</option>
                             ))}
@@ -345,11 +373,11 @@ function WorkOrderCreateModal({
                 )}
 
                 {/* Technician Suggestions */}
-                {canAssign && techSuggestions.length > 0 && (
+                {canAssign && scopedTechSuggestions.length > 0 && (
                     <div className="p-3 rounded-lg bg-n-accent/5 border border-n-accent/10">
                         <p className="text-xs font-semibold text-n-text-sub mb-2">{i18t('workOrders.suggestedTechnicians')}</p>
                         <div className="space-y-1.5">
-                            {techSuggestions.map((tech) => (
+                            {scopedTechSuggestions.map((tech) => (
                                 <div key={tech.id} className="flex items-center justify-between py-1.5 px-2 rounded-lg bg-n-panel-alt">
                                     <div className="min-w-0">
                                         <p className="text-sm font-medium text-n-text">{tech.name}</p>

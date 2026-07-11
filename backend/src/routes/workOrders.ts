@@ -206,6 +206,60 @@ router.get('/repeat-check',
 );
 
 // ============================================
+// ASSIGNABLE PERSONNEL (must be before /:id)
+// ============================================
+router.get('/assignable-personnel',
+    authenticate,
+    requireRole('TECHNICIAN'),
+    hasPermission('WORK_ORDER_MANAGE'),
+    async (req: Request, res: Response) => {
+        try {
+            const facilityId = typeof req.query.facilityId === 'string'
+                ? req.query.facilityId.trim()
+                : '';
+
+            if (!facilityId) {
+                res.status(400).json({
+                    error: { code: 'FACILITY_REQUIRED', message: 'facilityId is required' }
+                });
+                return;
+            }
+
+            const user = req.user!;
+            if (!(await assertFacilityAccess(user, facilityId))) {
+                res.status(403).json({
+                    error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' }
+                });
+                return;
+            }
+
+            const db = getTenantPrisma(user.companyId);
+            const personnel = await db.user.findMany({
+                where: {
+                    role: UserRole.TECHNICIAN,
+                    isActive: true,
+                    deletedAt: null,
+                    facilityAssignments: { some: { facilityId } }
+                },
+                select: {
+                    id: true,
+                    name: true,
+                    rank: { select: { name: true } }
+                },
+                orderBy: { name: 'asc' }
+            });
+
+            res.json({ success: true, data: personnel });
+        } catch (error) {
+            logger.error('Error fetching assignable personnel', { error });
+            res.status(500).json({
+                error: { code: 'ASSIGNABLE_PERSONNEL_FETCH_FAILED', message: 'Failed to fetch assignable personnel' }
+            });
+        }
+    }
+);
+
+// ============================================
 // TECHNICIAN SUGGESTIONS (must be before /:id)
 // ============================================
 router.get('/technician-suggestions',
@@ -216,13 +270,22 @@ router.get('/technician-suggestions',
             const db = getTenantPrisma(user.companyId);
             const { facilityId, systemId, partId, limit } = req.query;
 
-            if (!facilityId && !systemId && !partId) {
-                res.status(400).json({ success: false, error: 'At least one filter (facilityId, systemId, partId) is required' });
+            if (typeof facilityId !== 'string' || !facilityId.trim()) {
+                res.status(400).json({
+                    error: { code: 'FACILITY_REQUIRED', message: 'facilityId is required' }
+                });
+                return;
+            }
+
+            if (!(await assertFacilityAccess(user, facilityId))) {
+                res.status(403).json({
+                    error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' }
+                });
                 return;
             }
 
             const suggestions = await getTechnicianSuggestions(db, user.companyId, {
-                facilityId: facilityId as string | undefined,
+                facilityId,
                 systemId: systemId as string | undefined,
                 partId: partId as string | undefined,
                 limit: limit ? Number(limit) : 3

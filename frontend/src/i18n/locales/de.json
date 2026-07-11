@@ -407,6 +407,8 @@
     "critical": "Kritisch",
     "estimatedDuration": "Geschatzte Dauer (Stunden)",
     "assignedPerson": "Zugewiesene Person",
+    "selectFacilityBeforeAssignee": "Wählen Sie zuerst eine Anlage aus",
+    "noAssignablePersonnel": "Dieser Anlage sind keine Mitarbeiter zugewiesen",
     "checklist": "Checkliste",
     "addNewStep": "Neuen Schritt hinzufugen...",
     "repeatIssueDetected": "Wiederkehrendes Problem erkannt",

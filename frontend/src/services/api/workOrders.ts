@@ -68,6 +68,12 @@ export const workOrdersAPI = {
         const { data } = await api.get('/work-orders/technician-suggestions', { params });
         return data;
     },
+    getAssignablePersonnel: async (facilityId: string) => {
+        const { data } = await api.get('/work-orders/assignable-personnel', {
+            params: { facilityId }
+        });
+        return data;
+    },
 
     // Comments
     getComments: async (workOrderId: string, params?: { limit?: number; offset?: number }) => {

@@ -432,6 +432,8 @@
     "critical": "Critical",
     "estimatedDuration": "Estimated Duration (hours)",
     "assignedPerson": "Assigned Person",
+    "selectFacilityBeforeAssignee": "Select a facility first",
+    "noAssignablePersonnel": "No employees are assigned to this facility",
     "checklist": "Checklist",
     "addNewStep": "Add new step...",
     "repeatIssueDetected": "Repeat Issue Detected",

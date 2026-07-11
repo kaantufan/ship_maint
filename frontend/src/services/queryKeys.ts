@@ -59,6 +59,7 @@ export const queryKeys = {
     workOrders: {
         all: (params?: Record<string, any>) => ['workOrders', params] as const,
         detail: (id: string) => ['workOrder', id] as const,
+        assignablePersonnel: (facilityId?: string) => ['workOrders', 'assignable-personnel', facilityId] as const,
     },
 
     // Inventory

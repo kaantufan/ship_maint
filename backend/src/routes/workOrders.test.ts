@@ -269,6 +269,104 @@ describe('GET / - list work orders', () => {
 });
 
 // =====================================================================
+// GET /assignable-personnel - Facility-scoped assignment candidates
+// =====================================================================
+describe('GET /assignable-personnel', () => {
+    const handler = getRouteHandler(router, 'get', '/assignable-personnel');
+
+    it('requires a facility before loading personnel', async () => {
+        const req = createMockReq({ user: createMockUser(), query: {} });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('FACILITY_REQUIRED');
+        expect(mockPrisma.user.findMany).not.toHaveBeenCalled();
+    });
+
+    it('returns only active technicians assigned to the selected facility', async () => {
+        const facilityId = 'facility-1';
+        const personnel = [{ id: 'tech-1', name: 'Ada Tech', rank: { name: 'Senior' } }];
+        mockPrisma.facility.findFirst.mockResolvedValue({ id: facilityId });
+        mockPrisma.user.findMany.mockResolvedValue(personnel);
+        const req = createMockReq({ user: createMockUser(), query: { facilityId } });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data).toEqual(personnel);
+        expect(mockPrisma.user.findMany).toHaveBeenCalledWith({
+            where: {
+                role: 'TECHNICIAN',
+                isActive: true,
+                deletedAt: null,
+                facilityAssignments: { some: { facilityId } }
+            },
+            select: {
+                id: true,
+                name: true,
+                rank: { select: { name: true } }
+            },
+            orderBy: { name: 'asc' }
+        });
+    });
+
+    it('rejects a facility outside the caller access scope', async () => {
+        const req = createMockReq({
+            user: createMockPersonnel(),
+            query: { facilityId: 'facility-outside-scope' }
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('FACILITY_FORBIDDEN');
+        expect(mockPrisma.user.findMany).not.toHaveBeenCalled();
+    });
+});
+
+// =====================================================================
+// GET /technician-suggestions - Facility-scoped suggestions
+// =====================================================================
+describe('GET /technician-suggestions', () => {
+    const handler = getRouteHandler(router, 'get', '/technician-suggestions');
+
+    it('requires a facility even when another suggestion filter is supplied', async () => {
+        const req = createMockReq({ user: createMockUser(), query: { partId: 'part-1' } });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error.code).toBe('FACILITY_REQUIRED');
+        expect(getTechnicianSuggestions).not.toHaveBeenCalled();
+    });
+
+    it('passes the authorized facility into suggestion scoring', async () => {
+        mockPrisma.facility.findFirst.mockResolvedValue({ id: 'facility-1' });
+        (getTechnicianSuggestions as any).mockResolvedValue([]);
+        const req = createMockReq({
+            user: createMockUser(),
+            query: { facilityId: 'facility-1', systemId: 'system-1', limit: '2' }
+        });
+        const res = createMockRes();
+
+        await handler(req, res);
+
+        expect(res.statusCode).toBe(200);
+        expect(getTechnicianSuggestions).toHaveBeenCalledWith(mockPrisma, 'company-1', {
+            facilityId: 'facility-1',
+            systemId: 'system-1',
+            partId: undefined,
+            limit: 2
+        });
+    });
+});
+
+// =====================================================================
 // GET /:id - Get single work order
 // =====================================================================
 describe('GET /:id - get work order detail', () => {

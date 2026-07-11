@@ -407,6 +407,8 @@
     "critical": "حرج",
     "estimatedDuration": "المدة التقديرية (ساعات)",
     "assignedPerson": "الشخص المعيّن",
+    "selectFacilityBeforeAssignee": "اختر منشأة أولاً",
+    "noAssignablePersonnel": "لا يوجد موظفون معيّنون لهذه المنشأة",
     "checklist": "قائمة المراجعة",
     "addNewStep": "إضافة خطوة جديدة...",
     "repeatIssueDetected": "تم اكتشاف مشكلة متكررة",

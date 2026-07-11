@@ -718,12 +718,17 @@ export async function getTechnicianSuggestions(
     const ninetyDaysAgo = new Date();
     ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
 
-    // Get all active TECHNICIAN users
+    // Only technicians assigned to the selected facility are eligible. The
+    // create form always supplies facilityId; keeping the condition optional
+    // preserves this service's use in non-assignment scoring contexts.
     const personnel = await db.user.findMany({
         where: {
             role: 'TECHNICIAN',
             isActive: true,
-            deletedAt: null
+            deletedAt: null,
+            ...(params.facilityId ? {
+                facilityAssignments: { some: { facilityId: params.facilityId } }
+            } : {})
         },
         select: { id: true, name: true }
     });
@@ -736,7 +741,8 @@ export async function getTechnicianSuggestions(
             status: 'COMPLETED',
             deletedAt: null,
             assignedToId: { not: null },
-            completedDate: { gte: ninetyDaysAgo }
+            completedDate: { gte: ninetyDaysAgo },
+            ...(params.facilityId ? { facilityId: params.facilityId } : {})
         },
         select: {
             assignedToId: true,

@@ -10,7 +10,7 @@ import {
     User, Buildings as Building2, Wrench, ListDashes as LayoutList, Kanban
 } from '@phosphor-icons/react';
 import SearchInput from '../components/SearchInput';
-import { workOrdersAPI, facilitiesAPI, personnelAPI } from '../services/api';
+import { workOrdersAPI, facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isAdmin, canWriteWithPermission } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
@@ -166,14 +166,6 @@ export default function WorkOrders() {
         setPriorityFilter('');
         setFacilityFilter(defaultFacilityFilter);
     };
-
-    // React Query: fetch personnel (admin only)
-    const { data: personnelData } = useQuery({
-        queryKey: queryKeys.personnel.all(),
-        queryFn: () => personnelAPI.getAll(),
-        enabled: isAdmin(user),
-    });
-    const personnel = personnelData?.data || [];
 
     const isOverdue = (wo: WorkOrder) => {
         if (!wo.dueDate) return false;
@@ -497,7 +489,6 @@ export default function WorkOrders() {
                 isOpen={canCreate && showCreateModal}
                 onClose={closeCreateModal}
                 facilities={facilities}
-                personnel={personnel}
                 canAssign={isAdmin(user)}
                 currentFacilityId={currentFacility?.id || null}
                 defaultFacilityId={(user as any)?.primaryFacilityId}

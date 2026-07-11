@@ -1010,6 +1010,14 @@ describe('getTechnicianSuggestions', () => {
 
         const result = await getTechnicianSuggestions(db, 'company-1', { facilityId: 'f1' });
 
+        expect(db.user.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                facilityAssignments: { some: { facilityId: 'f1' } }
+            })
+        }));
+        expect(db.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ facilityId: 'f1' })
+        }));
         // 1 facility * 2 = 2, plus 1 recent = 1, total = 3
         expect(result[0].score).toBe(3);
     });

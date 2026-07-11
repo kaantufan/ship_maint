@@ -407,6 +407,8 @@
     "critical": "Критический",
     "estimatedDuration": "Оценочная длительность (часы)",
     "assignedPerson": "Назначенный",
+    "selectFacilityBeforeAssignee": "Сначала выберите объект",
+    "noAssignablePersonnel": "К этому объекту не назначены сотрудники",
     "checklist": "Чек-лист",
     "addNewStep": "Добавить шаг...",
     "repeatIssueDetected": "Обнаружена повторяющаяся проблема",
