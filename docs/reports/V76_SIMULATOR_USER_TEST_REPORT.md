@@ -1,9 +1,9 @@
 # Neryth V7.6 — Simülatör Kullanıcı Testi Raporu
 
-**Tarih:** 2026-07-11  
-**Branch:** `codex/user-testing-ux-audit`  
-**Test edilen kaynak:** `8dd324f` tabanlı yerel güncel HEAD  
-**Persona:** Tenant ADMIN — `Demo Operations Admin`  
+**Tarih:** 2026-07-11
+**Branch:** `codex/user-testing-ux-audit`
+**Test edilen kaynak:** `8dd324f` tabanlı yerel güncel HEAD
+**Persona:** Tenant ADMIN — `Demo Operations Admin`
 **Yüzey:** Yerel frontend + backend, seed tenant ve disposable `Codex UX Audit` tenant, Codex in-app browser simülasyonu
 
 > **Kapsamlı tur güncellemesi:** İlk 14-route smoke turundan sonra disposable tenant üzerinde 41 route/redirect yüzeyi, 5 canlı tenant rolü, 11 sektör fixture'ı, desktop/mobile, light/dark ve keyboard matrisi çalıştırıldı. Aşağıdaki “Kapsamlı Tur” bölümü ilk turdaki sınırlı sonuçların yerine geçer.

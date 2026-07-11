@@ -1,7 +1,7 @@
 # Neryth V7.6 — User Testing / Premium UX Uygulama Raporu
 
-**Branch:** `codex/user-testing-ux-audit`  
-**Başlangıç HEAD:** `8dd324f`  
+**Branch:** `codex/user-testing-ux-audit`
+**Başlangıç HEAD:** `8dd324f`
 **Durum:** Security re-review ve hardened post-fix user-test regression PASS; final immutable release gate devam ediyor; henüz deploy edilmedi.
 
 ## Uygulanan workflow'lar
