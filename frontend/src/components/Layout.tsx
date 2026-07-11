@@ -306,7 +306,6 @@ export default function Layout() {
                     ${sidebarWidth}
                     ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}
                     md:translate-x-0
-                    shadow-sidebar
                 `}
             >
                 {/* Wave layer removed for video background */}
