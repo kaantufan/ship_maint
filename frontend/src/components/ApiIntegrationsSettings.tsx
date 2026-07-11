@@ -117,7 +117,7 @@ export default function ApiIntegrationsSettings() {
                     }`}
                 >
                     <Key size={16} />
-                    API Keys
+                    {t('settings.api.keysTab')}
                 </button>
                 <button
                     onClick={() => setSection('webhooks')}
@@ -128,7 +128,7 @@ export default function ApiIntegrationsSettings() {
                     }`}
                 >
                     <Webhook size={16} />
-                    Webhooks
+                    {t('settings.webhooks')}
                 </button>
             </div>
 
@@ -158,15 +158,15 @@ function ApiKeysSection() {
         mutationFn: (id: string) => apiKeysAPI.revoke(id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.integrations.apiKeys() });
-            toast.success('API key revoked');
+            toast.success(t('settings.api.revokedToast'));
             setRevokeId(null);
         },
-        onError: () => toast.error('Could not revoke'),
+        onError: () => toast.error(t('settings.api.couldNotRevoke')),
     });
 
     const copyToClipboard = async (text: string, id?: string) => {
         await navigator.clipboard.writeText(text);
-        toast.success('Copied');
+        toast.success(t('common.copied'));
         if (id) {
             setCopiedKeyId(id);
             setTimeout(() => setCopiedKeyId(null), 2000);
@@ -185,7 +185,7 @@ function ApiKeysSection() {
         <div className="space-y-4">
             <div className="flex items-center justify-between">
                 <p className="text-sm text-n-muted">
-                    {keys?.length || 0} key(s)
+                    {t('settings.api.keyCount', { count: keys?.length || 0 })}
                 </p>
                 <button
                     onClick={() => setShowCreate(true)}
@@ -201,10 +201,10 @@ function ApiKeysSection() {
                         <AlertTriangle size={18} className="text-n-warn mt-0.5 flex-shrink-0" />
                         <div>
                             <p className="text-sm font-semibold text-n-text">
-                                Your API Key Has Been Created
+                                {t('settings.api.keyCreatedTitle')}
                             </p>
                             <p className="text-xs text-n-warn mt-0.5">
-                                This key will not be shown again. Store it in a safe place.
+                                {t('settings.api.keyCreatedWarn')}
                             </p>
                         </div>
                     </div>
@@ -223,7 +223,7 @@ function ApiKeysSection() {
                         onClick={() => setNewKey(null)}
                         className="text-xs text-n-warn hover:text-n-warn/80 font-medium"
                     >
-                        Got it, close
+                        {t('settings.api.gotItClose')}
                     </button>
                 </div>
             )}
@@ -256,21 +256,21 @@ function ApiKeysSection() {
                                 </div>
                                 <div className="flex items-center gap-2">
                                     {!key.isActive && (
-                                        <span className="badge badge-red text-xs">Revoked</span>
+                                        <span className="badge badge-red text-xs">{t('settings.api.revoked')}</span>
                                     )}
                                     {key.expiresAt && new Date(key.expiresAt) < new Date() && (
-                                        <span className="badge badge-red text-xs">Expired</span>
+                                        <span className="badge badge-red text-xs">{t('certificates.expired')}</span>
                                     )}
                                     <span className="text-xs text-n-muted">
                                         {key.lastUsedAt
-                                            ? `Last: ${new Date(key.lastUsedAt).toLocaleDateString('en-US')}`
-                                            : 'Never used'}
+                                            ? t('settings.api.lastUsed', { date: new Date(key.lastUsedAt).toLocaleDateString('en-US') })
+                                            : t('settings.api.neverUsed')}
                                     </span>
                                     {key.isActive && (
                                         <button
                                             onClick={() => setRevokeId(key.id)}
                                             className="p-1.5 text-n-crit hover:text-n-crit hover:bg-n-crit/10 rounded-lg transition-all"
-                                            title="Revoke"
+                                            title={t('settings.api.revoke')}
                                         >
                                             <Trash size={14} />
                                         </button>
@@ -287,7 +287,7 @@ function ApiKeysSection() {
                                 ))}
                                 {(key.permissions?.length || 0) > 6 && (
                                     <span className="px-2 py-0.5 text-[10px] font-medium text-n-muted">
-                                        +{key.permissions.length - 6} more
+                                        {t('common.plusMore', { count: key.permissions.length - 6 })}
                                     </span>
                                 )}
                             </div>
@@ -319,9 +319,9 @@ function ApiKeysSection() {
                 isOpen={!!revokeId}
                 onClose={() => setRevokeId(null)}
                 onConfirm={() => revokeId && revokeMutation.mutate(revokeId)}
-                title="Revoke API Key"
-                message="This API key will be revoked and can no longer be used. This action cannot be undone."
-                confirmText="Revoke"
+                title={t('settings.api.revokeTitle')}
+                message={t('settings.api.revokeMessage')}
+                confirmText={t('settings.api.revoke')}
                 variant="danger"
                 isLoading={revokeMutation.isPending}
             />
@@ -337,6 +337,7 @@ function CreateApiKeyModal({
     onClose: () => void;
     onCreated: (key: string) => void;
 }) {
+    const { t } = useTranslation();
     const [name, setName] = useState('');
     const [selectedPerms, setSelectedPerms] = useState<string[]>([...ALL_PERMISSIONS]);
     const [rateLimit, setRateLimit] = useState(1000);
@@ -353,7 +354,7 @@ function CreateApiKeyModal({
 
     const handleCreate = async () => {
         if (!name.trim()) {
-            toast.error('Key name is required');
+            toast.error(t('settings.api.keyNameRequired'));
             return;
         }
         setIsCreating(true);
@@ -364,26 +365,26 @@ function CreateApiKeyModal({
                 rateLimit,
             });
             onCreated(result.data.key);
-            toast.success('API key created');
+            toast.success(t('settings.api.keyCreated'));
         } catch {
-            toast.error('Could not create');
+            toast.error(t('common.couldNotCreate'));
         } finally {
             setIsCreating(false);
         }
     };
 
     return (
-        <Modal isOpen onClose={onClose} title="New API Key" size="lg">
+        <Modal isOpen onClose={onClose} title={t('settings.api.newKeyTitle')} size="lg">
             <div className="space-y-5">
                 {/* Name */}
                 <div>
-                    <label className="label">Key Name</label>
+                    <label className="label">{t('settings.api.keyName')}</label>
                     <input
                         type="text"
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         className="input"
-                        placeholder="ERP Integration, BI Dashboard..."
+                        placeholder={t('settings.api.keyNamePlaceholder') as string}
                         maxLength={100}
                         autoFocus
                     />
@@ -393,7 +394,7 @@ function CreateApiKeyModal({
                 <div>
                     <label className="label flex items-center gap-1.5">
                         <Clock size={14} />
-                        Hourly Request Limit
+                        {t('settings.api.rateLimit')}
                     </label>
                     <input
                         type="number"
@@ -410,11 +411,11 @@ function CreateApiKeyModal({
                     <div className="flex items-center justify-between mb-2">
                         <label className="label flex items-center gap-1.5 mb-0">
                             <Shield size={14} />
-                            Permissions
+                            {t('common.permissions')}
                         </label>
                         <div className="flex items-center gap-2 text-xs">
                             <button onClick={selectAll} className="text-n-accent hover:text-n-accent-light font-medium">
-                                Select All
+                                {t('common.selectAll')}
                             </button>
                             <span className="text-n-muted/40">|</span>
                             <button onClick={deselectAll} className="text-n-muted hover:text-n-text-sub font-medium">
@@ -444,14 +445,14 @@ function CreateApiKeyModal({
 
                 {/* Actions */}
                 <div className="flex justify-end gap-2 pt-2">
-                    <button onClick={onClose} className="btn-secondary text-sm">Cancel</button>
+                    <button onClick={onClose} className="btn-secondary text-sm">{t('common.cancel')}</button>
                     <button
                         onClick={handleCreate}
                         disabled={isCreating || !name.trim() || selectedPerms.length === 0}
                         className="btn-primary text-sm gap-1.5"
                     >
                         {isCreating ? <Loader2 size={14} className="animate-spin" weight="fill" /> : <Key size={14} />}
-                        Create
+                        {t('common.create')}
                     </button>
                 </div>
             </div>
@@ -463,6 +464,7 @@ function CreateApiKeyModal({
 // Webhooks Section
 // ═══════════════════════════════════════════════════════════════════
 function WebhooksSection() {
+    const { t } = useTranslation();
     const queryClient = useQueryClient();
     const [showCreate, setShowCreate] = useState(false);
     const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -499,9 +501,9 @@ function WebhooksSection() {
         try {
             const result = await webhooksAPI.test(id);
             if (result.success && result.data?.statusCode && result.data.statusCode < 300) {
-                toast.success(`Test successful (${result.data.statusCode}) — ${result.data.duration}ms`);
+                toast.success(t('settings.webhook.testOk', { code: result.data.statusCode, ms: result.data.duration }));
             } else {
-                toast.error(`Test failed: ${result.data?.error || `HTTP ${result.data?.statusCode}`}`);
+                toast.error(t('settings.webhook.testFail', { error: result.data?.error || `HTTP ${result.data?.statusCode}` }));
             }
         } catch {
             toast.error('Could not send test');
@@ -522,14 +524,14 @@ function WebhooksSection() {
         <div className="space-y-4">
             <div className="flex items-center justify-between">
                 <p className="text-sm text-n-muted">
-                    {subscriptions.length} subscription(s)
+                    {t('settings.webhook.subCount', { count: subscriptions.length })}
                 </p>
                 <button
                     onClick={() => setShowCreate(true)}
                     className="btn-primary text-sm gap-1.5"
                 >
                     <Plus size={14} />
-                    New Webhook
+                    {t('settings.webhook.newTitle')}
                 </button>
             </div>
 
@@ -540,10 +542,10 @@ function WebhooksSection() {
                         <AlertTriangle size={18} className="text-n-warn mt-0.5 flex-shrink-0" />
                         <div>
                             <p className="text-sm font-semibold text-n-text">
-                                Webhook Secret Created
+                                {t('settings.webhook.secretTitle')}
                             </p>
                             <p className="text-xs text-n-warn mt-0.5">
-                                This secret will be used for HMAC verification. Store it in a safe place.
+                                {t('settings.webhook.secretWarn')}
                             </p>
                         </div>
                     </div>
@@ -554,7 +556,7 @@ function WebhooksSection() {
                         <button
                             onClick={async () => {
                                 await navigator.clipboard.writeText(newSecret);
-                                toast.success('Copied');
+                                toast.success(t('common.copied'));
                             }}
                             className="p-2 text-n-warn hover:bg-n-warn/10 rounded-lg transition-colors duration-200"
                         >
@@ -565,7 +567,7 @@ function WebhooksSection() {
                         onClick={() => setNewSecret(null)}
                         className="text-xs text-n-warn hover:text-n-warn/80 font-medium"
                     >
-                        Got it, close
+                        {t('settings.api.gotItClose')}
                     </button>
                 </div>
             )}
@@ -587,12 +589,12 @@ function WebhooksSection() {
                                         <p className="text-sm font-mono text-n-text-sub truncate">{sub.url}</p>
                                         <div className="flex items-center gap-2 mt-0.5">
                                             {!sub.isActive && (
-                                                <span className="badge badge-red text-[10px]">Disabled</span>
+                                                <span className="badge badge-red text-[10px]">{t('settings.webhook.disabled')}</span>
                                             )}
                                             {sub.failCount > 0 && (
                                                 <span className="text-[10px] text-n-warn flex items-center gap-0.5">
                                                     <AlertTriangle size={10} />
-                                                    {sub.failCount} error(s)
+                                                    {t('settings.webhook.errorCount', { count: sub.failCount })}
                                                 </span>
                                             )}
                                             {sub.lastError && (
@@ -608,7 +610,7 @@ function WebhooksSection() {
                                     <button
                                         onClick={() => toggleMutation.mutate({ id: sub.id, isActive: !sub.isActive })}
                                         className="p-1.5 text-n-muted hover:text-n-text-sub transition-colors duration-200"
-                                        title={sub.isActive ? 'Disable' : 'Enable'}
+                                        title={sub.isActive ? t('common.disable') : t('common.enable')}
                                     >
                                         {sub.isActive ? <ToggleRight size={18} className="text-n-accent" /> : <ToggleLeft size={18} />}
                                     </button>
@@ -617,7 +619,7 @@ function WebhooksSection() {
                                         onClick={() => handleTest(sub.id)}
                                         disabled={testingId === sub.id}
                                         className="p-1.5 text-n-muted hover:text-n-accent hover:bg-n-accent/10 rounded-lg transition-all"
-                                        title="Send Test"
+                                        title={t('settings.webhook.sendTest') as string}
                                     >
                                         {testingId === sub.id ? <Loader2 size={14} className="animate-spin" weight="fill" /> : <Send size={14} />}
                                     </button>
@@ -625,7 +627,7 @@ function WebhooksSection() {
                                     <button
                                         onClick={() => setDeleteId(sub.id)}
                                         className="p-1.5 text-n-crit hover:text-n-crit hover:bg-n-crit/10 rounded-lg transition-all"
-                                        title="Delete"
+                                        title={t('common.delete') as string}
                                     >
                                         <Trash size={14} />
                                     </button>
@@ -646,8 +648,8 @@ function WebhooksSection() {
             ) : (
                 <div className="card p-8 text-center">
                     <Webhook size={32} className="mx-auto text-n-muted mb-3" />
-                    <p className="text-sm text-n-muted">No webhook subscriptions yet</p>
-                    <p className="text-xs text-n-muted mt-1">Notify external systems about maintenance, work order, and inventory events</p>
+                    <p className="text-sm text-n-muted">{t('settings.webhook.empty')}</p>
+                    <p className="text-xs text-n-muted mt-1">{t('settings.webhook.emptyHint')}</p>
                 </div>
             )}
 
@@ -668,9 +670,9 @@ function WebhooksSection() {
                 isOpen={!!deleteId}
                 onClose={() => setDeleteId(null)}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title="Delete Webhook"
-                message="This webhook subscription will be permanently deleted. This action cannot be undone."
-                confirmText="Delete"
+                title={t('settings.webhook.deleteTitle')}
+                message={t('settings.webhook.deleteMessage')}
+                confirmText={t('common.delete')}
                 variant="danger"
                 isLoading={deleteMutation.isPending}
             />
@@ -686,6 +688,7 @@ function CreateWebhookModal({
     onClose: () => void;
     onCreated: (secret: string) => void;
 }) {
+    const { t } = useTranslation();
     const [url, setUrl] = useState('');
     const [selectedEvents, setSelectedEvents] = useState<string[]>([]);
     const [isCreating, setIsCreating] = useState(false);
@@ -731,11 +734,11 @@ function CreateWebhookModal({
     };
 
     return (
-        <Modal isOpen onClose={onClose} title="New Webhook" size="lg">
+        <Modal isOpen onClose={onClose} title={t('settings.webhook.newTitle')} size="lg">
             <div className="space-y-5">
                 {/* URL */}
                 <div>
-                    <label className="label">Webhook URL</label>
+                    <label className="label">{t('settings.webhook.urlLabel')}</label>
                     <input
                         type="url"
                         value={url}
@@ -745,13 +748,13 @@ function CreateWebhookModal({
                         autoFocus
                     />
                     <p className="text-xs text-n-muted mt-1">
-                        HMAC-SHA256 signed POST requests will be sent to this URL
+                        {t('settings.webhook.urlHint')}
                     </p>
                 </div>
 
                 {/* Events */}
                 <div>
-                    <label className="label mb-2">Events</label>
+                    <label className="label mb-2">{t('settings.webhook.events')}</label>
                     <div className="space-y-4">
                         {WEBHOOK_EVENT_GROUPS.map(group => (
                             <div key={group.label}>
@@ -784,14 +787,14 @@ function CreateWebhookModal({
 
                 {/* Actions */}
                 <div className="flex justify-end gap-2 pt-2">
-                    <button onClick={onClose} className="btn-secondary text-sm">Cancel</button>
+                    <button onClick={onClose} className="btn-secondary text-sm">{t('common.cancel')}</button>
                     <button
                         onClick={handleCreate}
                         disabled={isCreating || !url.trim() || selectedEvents.length === 0}
                         className="btn-primary text-sm gap-1.5"
                     >
                         {isCreating ? <Loader2 size={14} className="animate-spin" weight="fill" /> : <Webhook size={14} />}
-                        Create
+                        {t('common.create')}
                     </button>
                 </div>
             </div>

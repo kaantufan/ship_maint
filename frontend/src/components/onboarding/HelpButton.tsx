@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Question as HelpCircle } from '@phosphor-icons/react';
 import { useOnboarding } from '../../hooks/useOnboarding';
 
@@ -7,6 +8,7 @@ interface HelpButtonProps {
 }
 
 export default function HelpButton({ variant = 'floating' }: HelpButtonProps) {
+    const { t } = useTranslation();
     const { restartTour } = useOnboarding();
 
     const handleClick = useCallback(() => {
@@ -18,11 +20,11 @@ export default function HelpButton({ variant = 'floating' }: HelpButtonProps) {
             <button
                 onClick={handleClick}
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt/50 transition-all duration-200"
-                title="Restart tour"
-                aria-label="Restart tour"
+                title={t('onboarding.restartTour')}
+                aria-label={t('onboarding.restartTour')}
             >
                 <HelpCircle className="w-4 h-4" />
-                <span className="text-xs font-medium hidden lg:inline">Help</span>
+                <span className="text-xs font-medium hidden lg:inline">{t('chat.tabHelp')}</span>
             </button>
         );
     }
@@ -35,8 +37,8 @@ export default function HelpButton({ variant = 'floating' }: HelpButtonProps) {
                 background: 'rgb(var(--n-accent))',
                 boxShadow: 'var(--n-shadow-panel)',
             }}
-            title="Restart tour"
-            aria-label="Restart tour"
+            title={t('onboarding.restartTour')}
+            aria-label={t('onboarding.restartTour')}
         >
             <HelpCircle className="w-5 h-5 text-white" />
         </button>

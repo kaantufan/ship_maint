@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
@@ -55,11 +56,13 @@ interface SectorCardProps {
 }
 
 function SectorCard({ sector, isSelected, onSelect, apiDescription }: SectorCardProps) {
+  const { t } = useTranslation();
   const [showTooltip, setShowTooltip] = useState(false);
 
   const meta = SECTOR_META[sector] ?? { icon: Building2, description: '' };
   const Icon = meta.icon;
   const description = apiDescription || meta.description;
+  const sectorLabel = t(`sectors.${sector}`, formatSectorName(sector));
 
   return (
     <button
@@ -80,7 +83,7 @@ function SectorCard({ sector, isSelected, onSelect, apiDescription }: SectorCard
       {showTooltip && description && (
         <div className="absolute bottom-full left-0 right-0 mb-2 z-20">
           <div className="bg-n-text text-n-panel text-xs rounded-lg py-2 px-3 shadow-lg">
-            <p className="font-medium">{formatSectorName(sector)}</p>
+            <p className="font-medium">{sectorLabel}</p>
             <p className="text-n-muted/80 mt-0.5">{description}</p>
             <div className="absolute top-full left-6 -mt-1 w-2 h-2 bg-n-text rotate-45" />
           </div>
@@ -105,7 +108,7 @@ function SectorCard({ sector, isSelected, onSelect, apiDescription }: SectorCard
             isSelected ? 'text-[rgb(var(--n-accent))]' : 'text-n-text'
           )}
         >
-          {formatSectorName(sector)}
+          {sectorLabel}
         </p>
         <p className="text-xs text-n-muted mt-0.5 line-clamp-2">{description}</p>
       </div>
@@ -127,6 +130,7 @@ function formatSectorName(key: unknown): string {
 }
 
 export default function SectorPicker({ selectedSector, onSelect }: SectorPickerProps) {
+  const { t } = useTranslation();
   const { data, isLoading, isError } = useQuery({
     queryKey: queryKeys.facilities.sectors(),
     queryFn: () => facilitiesAPI.getSectors(),
@@ -143,7 +147,7 @@ export default function SectorPicker({ selectedSector, onSelect }: SectorPickerP
   if (isError) {
     return (
       <div className="text-center py-12">
-        <p className="text-n-crit text-sm">Failed to load sectors. Please try again.</p>
+        <p className="text-n-crit text-sm">{t('facilitySetup.sectorPickerError')}</p>
       </div>
     );
   }

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Outlet, Link, useLocation, Navigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAdminStore } from '../../store/adminStore';
 import { adminAuthAPI } from '../../services/adminApi';
 import {
@@ -11,6 +12,7 @@ import {
 } from '@phosphor-icons/react';
 
 export default function AdminLayout() {
+    const { t } = useTranslation();
     const { isAdminAuthenticated, adminUser, adminLogout, impersonation } = useAdminStore();
     const location = useLocation();
 
@@ -45,10 +47,10 @@ export default function AdminLayout() {
     }, []);
 
     const navItems = [
-        { to: '/admin', label: 'Dashboard', Icon: DashboardIcon },
-        { to: '/admin/analytics', label: 'Analytics', Icon: AnalyticsIcon },
-        { to: '/admin/tenants', label: 'Tenants', Icon: TenantsIcon },
-        { to: '/admin/users', label: 'God Users', Icon: GodUsersIcon },
+        { to: '/admin', label: t('nav.dashboard'), Icon: DashboardIcon },
+        { to: '/admin/analytics', label: t('modules.analytics'), Icon: AnalyticsIcon },
+        { to: '/admin/tenants', label: t('admin.nav.tenants'), Icon: TenantsIcon },
+        { to: '/admin/users', label: t('admin.nav.godUsers'), Icon: GodUsersIcon },
     ];
 
     const isActive = (path: string) => {
@@ -74,8 +76,8 @@ export default function AdminLayout() {
                                     </svg>
                                 </div>
                                 <div className="leading-tight">
-                                    <span className="block text-sm font-semibold text-zinc-100">Platform Admin</span>
-                                    <span className="block text-[10px] uppercase tracking-[0.16em] text-zinc-500">Neryth Operations</span>
+                                    <span className="block text-sm font-semibold text-zinc-100">{t('admin.login.title')}</span>
+                                    <span className="block text-[10px] uppercase tracking-[0.16em] text-zinc-500">{t('admin.layout.brandSubtitle')}</span>
                                 </div>
                             </Link>
 
@@ -104,7 +106,7 @@ export default function AdminLayout() {
                             {impersonation.isImpersonating && (
                                 <div className="flex items-center gap-2 px-3 py-1 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs">
                                     <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" />
-                                    Impersonating: {impersonation.impersonatedCompanyName}
+                                    {t('admin.layout.impersonating', { company: impersonation.impersonatedCompanyName })}
                                 </div>
                             )}
 
@@ -121,7 +123,7 @@ export default function AdminLayout() {
                             <button
                                 onClick={adminLogout}
                                 className="p-2 text-zinc-500 hover:text-zinc-100 rounded-md hover:bg-white/5"
-                                title="Çıkış"
+                                title={t('nav.logOut')}
                             >
                                 <LogoutIcon size={16} />
                             </button>

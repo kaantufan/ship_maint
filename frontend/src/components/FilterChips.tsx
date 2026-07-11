@@ -1,4 +1,5 @@
 import { X } from "@phosphor-icons/react";
+import { useTranslation } from "react-i18next";
 
 /**
  * FilterChips — Active filter display + remove + clear-all (Audit S2-T22).
@@ -16,8 +17,11 @@ interface FilterChipsProps {
     clearAllLabel?: string; // i18n
 }
 
-export default function FilterChips({ chips, onClearAll, clearAllLabel = "Tümünü Temizle" }: FilterChipsProps) {
+export default function FilterChips({ chips, onClearAll, clearAllLabel }: FilterChipsProps) {
+    const { t } = useTranslation();
     if (chips.length === 0) return null;
+
+    const resolvedClearAllLabel = clearAllLabel ?? t('common.clearAll');
 
     return (
         <div className="flex flex-wrap items-center gap-2 py-2">
@@ -30,7 +34,7 @@ export default function FilterChips({ chips, onClearAll, clearAllLabel = "Tümü
                     <button
                         type="button"
                         onClick={chip.onRemove}
-                        aria-label={`Remove filter ${chip.label}`}
+                        aria-label={t('filterChips.removeAria', { label: chip.label })}
                         className="text-n-muted hover:text-n-crit transition-colors min-w-[16px] min-h-[16px] flex items-center justify-center"
                     >
                         <X className="w-3 h-3" />
@@ -43,7 +47,7 @@ export default function FilterChips({ chips, onClearAll, clearAllLabel = "Tümü
                     onClick={onClearAll}
                     className="text-xs text-n-accent hover:text-n-accent-light underline-offset-2 hover:underline transition-colors"
                 >
-                    {clearAllLabel}
+                    {resolvedClearAllLabel}
                 </button>
             )}
         </div>

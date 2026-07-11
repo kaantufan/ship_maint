@@ -122,6 +122,7 @@ interface DaysBadgeProps {
 }
 
 export function DaysBadge({ days, unit = 'days', className = '' }: DaysBadgeProps) {
+    const { t } = useTranslation();
     const isOverdue = days < 0;
     const isSoon    = days >= 0 && days <= 7;
     const abs = Math.abs(Math.round(days));
@@ -133,10 +134,10 @@ export function DaysBadge({ days, unit = 'days', className = '' }: DaysBadgeProp
 
     if (isOverdue) {
         tone = 'crit'; bar = true;
-        text = `${abs}${unitLabel} overdue`;
+        text = `${abs}${unitLabel} ${t('common.overdue')}`;
     } else if (isSoon) {
         tone = 'warn'; bar = true;
-        text = `${abs}${unitLabel} left`;
+        text = `${abs}${unitLabel} ${t('common.left')}`;
     } else {
         tone = 'accent';
         text = `${abs}${unitLabel}`;

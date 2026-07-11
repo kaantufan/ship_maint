@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { tenantsAPI } from '../../services/adminApi';
 
 export default function TenantCreate() {
+    const { t } = useTranslation();
     const navigate = useNavigate();
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
@@ -39,7 +41,7 @@ export default function TenantCreate() {
                 navigate(`/admin/tenants/${result.data.id}`);
             }
         } catch (err: any) {
-            setError(err.response?.data?.error || 'Failed to create tenant');
+            setError(err.response?.data?.error || t('admin.tenants.create.error'));
         } finally {
             setLoading(false);
         }
@@ -47,7 +49,7 @@ export default function TenantCreate() {
 
     return (
         <div className="max-w-2xl mx-auto space-y-6">
-            <h1 className="text-2xl font-bold text-n-text">Create New Tenant</h1>
+            <h1 className="text-2xl font-bold text-n-text">{t('admin.tenants.create.title')}</h1>
 
             {error && (
                 <div className="p-3 bg-n-crit/10 border border-n-crit/30 rounded-lg text-n-crit text-sm">
@@ -58,26 +60,26 @@ export default function TenantCreate() {
             <form onSubmit={handleSubmit} className="space-y-6">
                 {/* Company Info */}
                 <div className="bg-n-panel rounded-lg border border-n-border shadow-panel p-6 space-y-4">
-                    <h2 className="text-lg font-semibold text-n-text">Company Information</h2>
+                    <h2 className="text-lg font-semibold text-n-text">{t('onboarding.companyInfo')}</h2>
 
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">Company Name *</label>
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.create.companyName')}</label>
                             <input name="name" value={form.name} onChange={handleChange} required
                                 className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">Subdomain (opsiyonel)</label>
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.create.subdomain')}</label>
                             <input name="subdomain" value={form.subdomain} onChange={handleChange}
                                 pattern="^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
-                                placeholder="Boş bırak — otomatik oluşturulur"
+                                placeholder={t('admin.tenants.create.subdomainPlaceholder')}
                                 className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                            <p className="text-xs text-n-muted mt-1">{form.subdomain ? form.subdomain + '.neryth.com' : 'Boş bırakırsan şirket adından otomatik üretilir (Cloudflare DNS gerekmez)'}</p>
+                            <p className="text-xs text-n-muted mt-1">{form.subdomain ? form.subdomain + '.neryth.com' : t('admin.tenants.create.subdomainHint')}</p>
                         </div>
                     </div>
 
                     <div>
-                        <label className="block text-sm font-medium text-n-text-sub mb-1">Billing Email</label>
+                        <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.billingEmail')}</label>
                         <input name="billingEmail" type="email" value={form.billingEmail} onChange={handleChange}
                             className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                     </div>
@@ -85,57 +87,57 @@ export default function TenantCreate() {
 
                 {/* Plan */}
                 <div className="bg-n-panel rounded-lg border border-n-border shadow-panel p-6 space-y-4">
-                    <h2 className="text-lg font-semibold text-n-text">Plan & Limits</h2>
+                    <h2 className="text-lg font-semibold text-n-text">{t('admin.tenants.create.planLimits')}</h2>
 
                     <div className="grid grid-cols-3 gap-4">
                         <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">Plan</label>
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.plan')}</label>
                             <select name="plan" value={form.plan} onChange={handleChange}
                                 className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime">
-                                <option value="basic">Basic</option>
-                                <option value="pro">Pro</option>
-                                <option value="enterprise">Enterprise</option>
+                                <option value="basic">{t('admin.plans.basic')}</option>
+                                <option value="pro">{t('admin.plans.pro')}</option>
+                                <option value="enterprise">{t('admin.plans.enterprise')}</option>
                             </select>
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">Max Users</label>
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.maxUsers')}</label>
                             <input name="maxUsers" type="number" min={1} value={form.maxUsers} onChange={handleChange}
                                 className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">Max Facilities</label>
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.maxFacilities')}</label>
                             <input name="maxFacilities" type="number" min={1} value={form.maxFacilities} onChange={handleChange}
                                 className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                         </div>
                     </div>
 
                     <div>
-                        <label className="block text-sm font-medium text-n-text-sub mb-1">Trial Days</label>
+                        <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.create.trialDays')}</label>
                         <input name="trialDays" type="number" min={0} value={form.trialDays} onChange={handleChange}
                             className="w-full max-w-xs px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                        <p className="text-xs text-n-muted mt-1">Set to 0 for no trial period</p>
+                        <p className="text-xs text-n-muted mt-1">{t('admin.tenants.create.trialDaysHint')}</p>
                     </div>
                 </div>
 
                 {/* Initial Admin */}
                 <div className="bg-n-panel rounded-lg border border-n-border shadow-panel p-6 space-y-4">
-                    <h2 className="text-lg font-semibold text-n-text">Initial Admin User (optional)</h2>
-                    <p className="text-sm text-n-muted">Create an admin user for this tenant during provisioning.</p>
+                    <h2 className="text-lg font-semibold text-n-text">{t('admin.tenants.create.initialAdmin')}</h2>
+                    <p className="text-sm text-n-muted">{t('admin.tenants.create.initialAdminDesc')}</p>
 
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">Admin Email</label>
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.create.adminEmail')}</label>
                             <input name="adminEmail" type="email" value={form.adminEmail} onChange={handleChange}
                                 className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">Admin Name</label>
+                            <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.create.adminName')}</label>
                             <input name="adminName" value={form.adminName} onChange={handleChange}
                                 className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                         </div>
                     </div>
                     <div>
-                        <label className="block text-sm font-medium text-n-text-sub mb-1">Admin Password</label>
+                        <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.create.adminPassword')}</label>
                         <input name="adminPassword" type="password" value={form.adminPassword} onChange={handleChange}
                             className="w-full max-w-sm px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
                     </div>
@@ -148,14 +150,14 @@ export default function TenantCreate() {
                         onClick={() => navigate('/admin/tenants')}
                         className="px-4 py-2 border border-n-border rounded-lg text-sm text-n-text-sub hover:bg-n-panel-alt transition-colors duration-200 ease-maritime"
                     >
-                        Cancel
+                        {t('common.cancel')}
                     </button>
                     <button
                         type="submit"
                         disabled={loading}
                         className="px-6 py-2 bg-n-accent hover:bg-n-accent/80 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors duration-200 ease-maritime"
                     >
-                        {loading ? 'Creating...' : 'Create Tenant'}
+                        {loading ? t('workOrders.creating') : t('admin.tenants.create.submit')}
                     </button>
                 </div>
             </form>

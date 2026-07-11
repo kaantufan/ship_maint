@@ -44,14 +44,14 @@ export default function OEEDashboard({ oee, availability, performance, quality }
                     </div>
                     <div className="text-xs text-[rgb(var(--n-muted))] mt-1">
                         {oee >= 85 ? <TrendUp size={12} className="inline" /> : <TrendDown size={12} className="inline" />}
-                        {' '}{oee >= 85 ? 'World-class' : oee >= 60 ? 'Acceptable' : 'Below target'}
+                        {' '}{oee >= 85 ? t('dashboard.oeeWorldClass') : oee >= 60 ? t('dashboard.oeeAcceptable') : t('dashboard.oeeBelowTarget')}
                     </div>
                 </div>
                 <div className="grid grid-cols-3 gap-3">
                     {[
-                        { label: 'Availability', value: availability ?? 0 },
-                        { label: 'Performance', value: performance ?? 0 },
-                        { label: 'Quality', value: quality ?? 0 },
+                        { label: t('dashboard.oeeAvailability'), value: availability ?? 0 },
+                        { label: t('dashboard.oeePerformance'), value: performance ?? 0 },
+                        { label: t('dashboard.oeeQuality'), value: quality ?? 0 },
                     ].map((m) => (
                         <div key={m.label} className="text-center p-2 rounded-[var(--n-radius-card)] bg-[rgb(var(--n-panel-alt))]/50">
                             <div className="text-lg font-semibold tabular-nums">{m.value}%</div>

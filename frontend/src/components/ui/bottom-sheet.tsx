@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { X } from '@phosphor-icons/react';
 
@@ -278,9 +279,11 @@ export function ConfirmSheet({
     destructive = false,
     isOpen,
     onClose,
-    title = 'Are you sure?',
+    title,
     ...props
 }: ConfirmSheetProps) {
+    const { t } = useTranslation();
+    const resolvedTitle = title ?? t('common.areYouSure');
     const handleConfirm = () => {
         onConfirm();
         onClose();
@@ -295,7 +298,7 @@ export function ConfirmSheet({
         <BottomSheet
             isOpen={isOpen}
             onClose={handleCancel}
-            title={title}
+            title={resolvedTitle}
             showHandle
             hideOnBackdropClick={false}
             {...props}

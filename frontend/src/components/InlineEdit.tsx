@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, KeyboardEvent } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 import { CircleNotch as Loader2, Check, X } from '@phosphor-icons/react';
 
 interface InlineEditProps {
@@ -19,6 +20,7 @@ export default function InlineEdit({
   className = '',
   disabled = false
 }: InlineEditProps) {
+  const { t } = useTranslation();
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState(value);
   const [isSaving, setIsSaving] = useState(false);
@@ -64,7 +66,7 @@ export default function InlineEdit({
       await onSave(editValue.trim());
       setIsEditing(false);
     } catch (err: any) {
-      setError(err.message || 'Failed to save');
+      setError(err.message || t('inlineEdit.saveFailed'));
     } finally {
       setIsSaving(false);
     }
@@ -111,7 +113,7 @@ export default function InlineEdit({
               onClick={handleSave}
               disabled={isSaving}
               className="p-1 rounded bg-n-ok/20 text-n-ok hover:bg-n-ok/30"
-              aria-label="Save"
+              aria-label={t('common.save')}
             >
               {isSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
             </button>
@@ -119,7 +121,7 @@ export default function InlineEdit({
               onClick={handleCancel}
               disabled={isSaving}
               className="p-1 rounded bg-n-crit/20 text-n-crit hover:bg-n-crit/30"
-              aria-label="Cancel"
+              aria-label={t('common.cancel')}
             >
               <X size={14} />
             </button>
@@ -132,7 +134,7 @@ export default function InlineEdit({
             exit={{ opacity: 0 }}
             onDoubleClick={handleDoubleClick}
             className={`hover:bg-n-panel-alt/50 rounded px-1 py-0.5 transition-colors group ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
-            title={disabled ? 'Editing disabled' : 'Double-click to edit'}
+            title={disabled ? t('inlineEdit.disabledHint', 'Editing disabled') : t('inlineEdit.hint')}
           >
             <span className="text-n-text">{value}</span>
             <span className="ml-2 text-n-muted opacity-0 group-hover:opacity-100 text-xs">

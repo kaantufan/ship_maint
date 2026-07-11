@@ -18,7 +18,7 @@ export default function ProjectMilestones({ milestones }: Props) {
         return (
             <Card variant="elevated" className="flex flex-col">
                 <CardHeader
-                    title="Project Milestones"
+                    title={t('dashboard.projectMilestones')}
                     icon={<ChartLine size={16} className="text-[rgb(var(--n-accent))]" />}
                 />
                 <CardContent className="flex-1 flex items-center justify-center py-8">
@@ -33,7 +33,7 @@ export default function ProjectMilestones({ milestones }: Props) {
     return (
         <Card variant="elevated" className="flex flex-col">
             <CardHeader
-                title="Project Milestones"
+                title={t('dashboard.projectMilestones')}
                 icon={<ChartLine size={16} className="text-[rgb(var(--n-accent))]" />}
             />
             <CardContent className="flex-1 space-y-3">

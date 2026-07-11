@@ -1,7 +1,9 @@
 import { Moon, Sun } from '@phosphor-icons/react';
+import { useTranslation } from 'react-i18next';
 import { useTheme } from '../hooks/useTheme';
 
 export default function ThemeToggle({ collapsed = false }: { collapsed?: boolean }) {
+    const { t } = useTranslation();
     const { resolvedTheme, toggleTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
 
@@ -17,14 +19,14 @@ export default function ThemeToggle({ collapsed = false }: { collapsed?: boolean
                     ? 'bg-n-panel-alt text-n-accent-light hover:bg-n-border/50'
                     : 'bg-n-panel-alt text-n-accent hover:bg-n-border/30'
             }`}
-            title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={isDark ? t('settings.switchToLightTheme') : t('settings.switchToDarkTheme')}
         >
             <div className="transition-transform duration-200 ease-maritime">
                 {isDark ? <Moon size={18} /> : <Sun size={18} />}
             </div>
             {!collapsed && (
                 <span className="text-sm font-medium">
-                    {isDark ? 'Dark Theme' : 'Light Theme'}
+                    {isDark ? t('settings.themeDark') : t('settings.themeLight')}
                 </span>
             )}
         </button>

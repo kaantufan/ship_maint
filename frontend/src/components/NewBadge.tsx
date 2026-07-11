@@ -12,7 +12,7 @@ export default function NewBadge({ className = "" }: NewBadgeProps) {
     const { t } = useTranslation();
     return (
         <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-n-accent/15 text-n-accent ${className}`}>
-            {t("common.new", "Yeni")}
+            {t("common.new")}
         </span>
     );
 }

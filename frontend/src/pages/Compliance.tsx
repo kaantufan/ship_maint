@@ -91,8 +91,8 @@ export default function Compliance() {
         <div className="w-16 h-16 rounded-lg bg-rose-500/10 flex items-center justify-center mb-4">
           <AlertCircle className="w-8 h-8 text-rose-500" />
         </div>
-        <p className="text-lg font-semibold text-[rgb(var(--n-text))]">{t('compliance.errorLoad', 'Could not load compliance data')}</p>
-        <p className="text-[rgb(var(--n-muted))] mt-1 text-sm">{t('compliance.errorRetry', 'Check your connection and try again.')}</p>
+        <p className="text-lg font-semibold text-[rgb(var(--n-text))]">{t('compliance.errorLoad')}</p>
+        <p className="text-[rgb(var(--n-muted))] mt-1 text-sm">{t('compliance.errorRetry')}</p>
       </div>
     );
   }
@@ -104,21 +104,21 @@ export default function Compliance() {
         <div>
           <h1 className="page-title flex items-center gap-2">
             <Shield className="w-5 h-5" />
-            {t('compliance.title', 'Uyumluluk Durumu')}
+            {t('compliance.title')}
           </h1>
         </div>
         <div className="card flex flex-col items-center py-16 text-center">
           <div className="w-16 h-16 rounded-lg bg-[rgb(var(--n-panel-alt))] flex items-center justify-center mb-4">
             <Ship className="w-8 h-8 text-[rgb(var(--n-muted))]" />
           </div>
-          <p className="text-lg font-semibold text-[rgb(var(--n-text))]">{t('compliance.selectFacility', 'Select a facility')}</p>
-          <p className="text-[rgb(var(--n-muted))] mt-1 text-sm max-w-md">{t('compliance.chooseFacility', 'Choose a facility to view compliance status.')}</p>
+          <p className="text-lg font-semibold text-[rgb(var(--n-text))]">{t('compliance.selectFacility')}</p>
+          <p className="text-[rgb(var(--n-muted))] mt-1 text-sm max-w-md">{t('compliance.chooseFacility')}</p>
           <Link
             to="/facilities"
             className="btn-primary mt-6 inline-flex items-center gap-2"
           >
             <Ship className="w-4 h-4" />
-            {t('compliance.manageFacilitiesCta', 'Tesisleri Yönet')}
+            {t('compliance.manageFacilitiesCta')}
           </Link>
         </div>
       </div>
@@ -132,9 +132,9 @@ export default function Compliance() {
         <div>
           <h1 className="page-title flex items-center gap-2">
             <Shield className="w-5 h-5" />
-            {t('compliance.title', 'Uyumluluk Durumu')}
+            {t('compliance.title')}
           </h1>
-          <p className="page-subtitle">{currentFacility.name} — {t('compliance.frameworkCount', '{{count}} çerçeve', { count: frameworks.length })}</p>
+          <p className="page-subtitle">{currentFacility.name} — {t('compliance.frameworkCount', { count: frameworks.length })}</p>
         </div>
       </div>
 
@@ -142,12 +142,12 @@ export default function Compliance() {
       <div className="card p-6">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div>
-            <p className="text-sm text-[rgb(var(--n-muted))]">{t("compliance.overall", "Genel Uyumluluk")}</p>
+            <p className="text-sm text-[rgb(var(--n-muted))]">{t("compliance.overall")}</p>
             <div className="mt-2">
               <ComplianceProgressBar percentage={overallPercentage} size="lg" />
             </div>
             <p className="text-xs text-[rgb(var(--n-muted))] mt-2">
-              {t("compliance.checksCompliant", "{{compliant}} / {{total}} kontrol uyumlu", { compliant: Math.round(totalCompliant), total: totalChecks })}
+              {t("compliance.checksCompliant", { compliant: Math.round(totalCompliant), total: totalChecks })}
             </p>
           </div>
 
@@ -157,7 +157,7 @@ export default function Compliance() {
             </div>
             <div>
               <p className="text-2xl font-bold text-[rgb(var(--n-text))]">{frameworks.length}</p>
-              <p className="text-sm text-[rgb(var(--n-muted))]">{t("compliance.activeFrameworks", "Aktif Çerçeveler")}</p>
+              <p className="text-sm text-[rgb(var(--n-muted))]">{t("compliance.activeFrameworks")}</p>
             </div>
           </div>
 
@@ -179,7 +179,7 @@ export default function Compliance() {
               )}>
                 {criticalFrameworks}
               </p>
-              <p className="text-sm text-[rgb(var(--n-muted))]">{t("compliance.criticalIssues", "Kritik Sorunlar")}</p>
+              <p className="text-sm text-[rgb(var(--n-muted))]">{t("compliance.criticalIssues")}</p>
             </div>
           </div>
         </div>
@@ -191,9 +191,9 @@ export default function Compliance() {
           <div className="p-4 rounded-lg bg-[rgb(var(--n-panel-alt))] mb-4">
             <Scale className="w-8 h-8 text-[rgb(var(--n-muted))]" />
           </div>
-          <p className="text-base font-semibold text-[rgb(var(--n-text))]">{t("compliance.emptyTitle", "Uyumluluk çerçevesi tanımlı değil")}</p>
+          <p className="text-base font-semibold text-[rgb(var(--n-text))]">{t("compliance.emptyTitle")}</p>
           <p className="text-sm text-[rgb(var(--n-muted))] mt-1 mb-6">
-            {t("compliance.emptyHint", "Şirketiniz için uyumluluk çerçeveleri yapılandırılmalı. Yönetici hesabınızla iletişime geçin.")}
+            {t("compliance.emptyHint")}
           </p>
         </div>
       ) : (
@@ -244,7 +244,7 @@ export default function Compliance() {
                     <div className="mt-4 pt-4 border-t border-[rgb(var(--n-stroke-soft))]">
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-xs text-[rgb(var(--n-muted))]">
-                          {t("compliance.sectionsAndChecks", "{{sections}} bölüm · {{checks}} kontrol", { sections: framework.totalSections, checks: framework.totalChecks })}
+                          {t("compliance.sectionsAndChecks", { sections: framework.totalSections, checks: framework.totalChecks })}
                         </span>
                         <ComplianceBadge percentage={framework.compliancePercentage} size="sm" />
                       </div>
@@ -256,7 +256,7 @@ export default function Compliance() {
                   {isLowCompliance && (
                     <div className="absolute top-2 right-2">
                       <span className="px-2 py-1 bg-rose-500 text-white text-xs font-medium rounded-full">
-                        Action Required
+                        {t('compliance.actionRequired')}
                       </span>
                     </div>
                   )}
@@ -271,18 +271,18 @@ export default function Compliance() {
       <Modal
         isOpen={!!selectedFramework}
         onClose={() => setSelectedFramework(null)}
-        title={selectedFramework?.code || 'Framework'}
+        title={selectedFramework?.code || t('compliance.framework')}
       >
         {selectedFramework && (
           <div className="space-y-4">
             <p className="text-sm text-[rgb(var(--n-muted))]">{selectedFramework.description}</p>
             <div className="grid grid-cols-2 gap-4">
               <div className="p-3 rounded-lg bg-[rgb(var(--n-panel-alt))]">
-                <p className="text-xs text-[rgb(var(--n-muted))]">Version</p>
+                <p className="text-xs text-[rgb(var(--n-muted))]">{t('compliance.version')}</p>
                 <p className="text-sm font-medium text-[rgb(var(--n-text))]">{selectedFramework.version}</p>
               </div>
               <div className="p-3 rounded-lg bg-[rgb(var(--n-panel-alt))]">
-                <p className="text-xs text-[rgb(var(--n-muted))]">Last Updated</p>
+                <p className="text-xs text-[rgb(var(--n-muted))]">{t('compliance.lastUpdated')}</p>
                 <p className="text-sm font-medium text-[rgb(var(--n-text))]">
                   {new Date(selectedFramework.updatedAt).toLocaleDateString()}
                 </p>
@@ -293,7 +293,7 @@ export default function Compliance() {
               className="btn-primary w-full justify-center"
               onClick={() => setSelectedFramework(null)}
             >
-              View Details
+              {t('compliance.viewDetails')}
             </Link>
           </div>
         )}

@@ -90,31 +90,31 @@ export default function Personnel() {
                     email: data.email || '',
                 });
             } else {
-                toast.success('Personnel added! A verification email has been sent.', { duration: 5000 });
+                toast.success(i18t('personnel.verificationEmailSent'), { duration: 5000 });
             }
             closeModal();
         },
-        onError: (err: any) => toast.error(err.response?.data?.error || 'Could not add')
+        onError: (err: any) => toast.error(err.response?.data?.error || i18t('common.couldNotAdd'))
     });
 
     const updateMutation = useMutation({
         mutationFn: ({ id, data }: { id: string; data: any }) => personnelAPI.update(id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.personnel.all() });
-            toast.success('Updated');
+            toast.success(i18t('common.updated'));
             closeModal();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not update')
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotUpdate'))
     });
 
     const deleteMutation = useMutation({
         mutationFn: (id: string) => personnelAPI.delete(id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.personnel.all() });
-            toast.success('Deleted');
+            toast.success(i18t('common.deleted'));
             setDeleteId(null);
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not delete')
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotDelete'))
     });
 
     const resetPasswordMutation = useMutation({
@@ -130,10 +130,10 @@ export default function Personnel() {
                     email: person?.email || '',
                 });
             } else {
-                toast.success('Password has been reset and sent to the user\'s email.', { duration: 5000 });
+                toast.success(i18t('personnel.passwordResetSent'), { duration: 5000 });
             }
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Could not reset password')
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('personnel.resetPasswordFailed'))
     });
 
     const bulkDeleteMutation = useMutation({
@@ -152,8 +152,8 @@ export default function Personnel() {
 
     const resendConfirmationMutation = useMutation({
         mutationFn: (id: string) => personnelAPI.resendConfirmation(id),
-        onSuccess: () => toast.success('Confirmation email resent'),
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Failed')
+        onSuccess: () => toast.success(i18t('personnel.resendSuccess')),
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.operationFailed'))
     });
 
     const approveMutation = useMutation({
@@ -170,9 +170,9 @@ export default function Personnel() {
                     email: person?.email || '',
                 });
             }
-            toast.success(i18t('personnel.approvedSuccess') || 'Personnel approved successfully');
+            toast.success(i18t('personnel.approvedSuccess'));
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Failed to approve')
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('personnel.approveFailed'))
     });
 
     const handleBulkDelete = () => {
@@ -435,7 +435,7 @@ export default function Personnel() {
                                         disabled={approveMutation.isPending || isPendingDelete}
                                         className="text-xs text-n-ok hover:text-n-ok/80 font-medium flex items-center gap-1 transition-colors duration-200 ease-maritime disabled:opacity-50 disabled:cursor-not-allowed"
                                     >
-                                        <Check className="w-3 h-3" /> {i18t('personnel.approve') || 'Onayla'}
+                                        <Check className="w-3 h-3" /> {i18t('personnel.approve')}
                                     </button>
                                 )}
                                 {person.status === 'PENDING' && (
@@ -459,7 +459,7 @@ export default function Personnel() {
                 <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                     <div>
                         <label className="label">{i18t('personnel.fullName')} *</label>
-                        <input {...register('name', { required: true })} className="input" placeholder="John Doe" />
+                        <input {...register('name', { required: true })} className="input" placeholder={i18t('register.fullNamePlaceholder')} />
                     </div>
                     <div>
                         <label className="label">{i18t('common.email')} *</label>

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 import {
   Buildings as Building2,
   Plus,
@@ -12,18 +13,17 @@ import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { useFacilityStore } from '../store/facilityStore';
 import { useAuthStore, isAdmin } from '../store/authStore';
+import { useTerminology } from '../hooks/useTerminology';
 import { cn } from '../lib/utils';
 
-function formatSectorName(key: string | undefined): string {
-  if (!key) return 'Default';
-  return key
-    .replace(/_/g, ' ')
-    .toLowerCase()
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+function formatSectorName(i18t: (key: string) => string, key: string | undefined): string {
+  return i18t(`sector.${key || 'DEFAULT'}`);
 }
 
 export default function MyFacilities() {
   const navigate = useNavigate();
+  const { t: i18t } = useTranslation();
+  const t = useTerminology();
   const user = useAuthStore((s) => s.user);
   const setCurrentFacility = useFacilityStore((s) => s.setCurrentFacility);
   const canCreate = isAdmin(user);
@@ -61,8 +61,8 @@ export default function MyFacilities() {
         <div className="w-16 h-16 rounded-lg bg-n-crit/10 flex items-center justify-center mb-4">
           <Building2 className="w-8 h-8 text-n-crit" />
         </div>
-        <p className="text-lg font-semibold text-n-text">Could not load facilities</p>
-        <p className="text-n-muted mt-1 text-sm">Check your connection and try again.</p>
+        <p className="text-lg font-semibold text-n-text">{i18t('facilities.loadError', { facilities: t.facilities })}</p>
+        <p className="text-n-muted mt-1 text-sm">{i18t('common.connectionError')}</p>
       </div>
     );
   }
@@ -73,20 +73,20 @@ export default function MyFacilities() {
     return (
       <div className="space-y-6">
         <div className="flex items-center justify-between">
-          <h1 className="page-title">My Facilities</h1>
+          <h1 className="page-title">{i18t('welcome.actions.myFacilities')}</h1>
         </div>
         <div className="card flex flex-col items-center py-16">
           <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
             <Building2 size={32} className="text-n-muted" />
           </div>
-          <p className="text-base font-semibold text-n-text">No facilities yet</p>
+          <p className="text-base font-semibold text-n-text">{i18t('facilities.noFacilities', { facility: t.facility })}</p>
           <p className="text-sm text-n-muted mt-1 mb-6">
-            Create your first facility to get started.
+            {i18t('facilities.startAdding', { facility: t.facility })}
           </p>
           {canCreate && (
             <Link to="/facility-setup" className="btn-accent inline-flex items-center gap-2">
               <Plus size={16} />
-              Create Facility
+              {i18t('facilities.create')}
             </Link>
           )}
         </div>
@@ -98,8 +98,8 @@ export default function MyFacilities() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="page-title">My Facilities</h1>
-          <p className="page-subtitle">{facilities.length} facility registered</p>
+          <h1 className="page-title">{i18t('welcome.actions.myFacilities')}</h1>
+          <p className="page-subtitle">{i18t('facilities.registeredCount', { count: facilities.length, facility: t.facility })}</p>
         </div>
         {canCreate && (
           <Link
@@ -107,7 +107,7 @@ export default function MyFacilities() {
             className="btn-accent inline-flex items-center gap-2 whitespace-nowrap"
           >
             <Plus size={16} />
-            Create New Facility
+            {i18t('dashboard.quickActions.newFacility', { facility: t.facility })}
           </Link>
         )}
       </div>
@@ -156,7 +156,7 @@ export default function MyFacilities() {
                     'bg-[rgb(var(--n-accent))]/10 text-[rgb(var(--n-accent))]'
                   )}
                 >
-                  {formatSectorName(facility.sector)}
+                  {formatSectorName(i18t, facility.sector)}
                 </span>
               </div>
 
@@ -165,7 +165,7 @@ export default function MyFacilities() {
                   <div className="flex items-center gap-1.5">
                     <Wrench size={12} className="text-n-muted" />
                     <p className="text-[10px] text-n-muted uppercase tracking-wider font-semibold">
-                      Systems
+                      {t.systems}
                     </p>
                   </div>
                   <p className="text-lg font-bold text-n-text tabular-nums mt-0.5">
@@ -176,7 +176,7 @@ export default function MyFacilities() {
                   <div className="flex items-center gap-1.5">
                     <ClipboardList size={12} className="text-n-muted" />
                     <p className="text-[10px] text-n-muted uppercase tracking-wider font-semibold">
-                      Work Orders
+                      {i18t('nav.workOrders')}
                     </p>
                   </div>
                   <p className="text-lg font-bold text-n-text tabular-nums mt-0.5">
@@ -192,7 +192,7 @@ export default function MyFacilities() {
                   'bg-[rgb(var(--n-accent))]/10 text-[rgb(var(--n-accent))] hover:bg-[rgb(var(--n-accent))]/20'
                 )}
               >
-                Select
+                {i18t('common.select')}
                 <ArrowRight size={14} />
               </button>
             </div>

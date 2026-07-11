@@ -43,7 +43,7 @@ export default function NetworkUptimeBoard({ uptime, label, sites }: Props) {
                         {overallUptime.toFixed(2)}%
                     </div>
                     <div className="text-xs text-[rgb(var(--n-muted))]">
-                        {overallUptime >= 99.9 ? 'SLA Met' : overallUptime >= 99 ? 'At Risk' : 'Breach'}
+                        {overallUptime >= 99.9 ? t('dashboard.slaMet') : overallUptime >= 99 ? t('dashboard.atRisk') : t('dashboard.breach')}
                     </div>
                 </div>
                 <ul className="space-y-1">

@@ -60,7 +60,7 @@ export default function SettingsPage() {
         { id: 'language' as ActiveTab, label: i18t('settings.language'), icon: Globe },
         ...(isAdminUser && brandingEnabled ? [{ id: 'branding' as ActiveTab, label: i18t('settings.branding'), icon: Palette }] : []),
         ...(isAdminUser ? [{ id: 'apiIntegrations' as ActiveTab, label: i18t('settings.apiKeys'), icon: Zap }] : []),
-        ...(isAdminUser ? [{ id: 'feedback' as ActiveTab, label: 'Feedback', icon: MessageSquare }] : []),
+        ...(isAdminUser ? [{ id: 'feedback' as ActiveTab, label: i18t('settings.feedback'), icon: MessageSquare }] : []),
         ...(isAdminUser ? [{ id: 'demoData' as ActiveTab, label: i18t('settings.demoData'), icon: Database }] : []),
     ];
 
@@ -436,10 +436,10 @@ function RanksTab() {
                                         </div>
                                         <div className="flex-1">
                                             <p className={`text-sm font-medium ${isSelected ? 'text-n-accent' : 'text-n-text'}`}>
-                                                {perm.label}
+                                                {i18t(`settings.ranks.permissions.${perm.id}.label`, perm.label)}
                                             </p>
                                             <p className="text-[10px] text-n-muted leading-tight mt-0.5">
-                                                {perm.description}
+                                                {i18t(`settings.ranks.permissions.${perm.id}.description`, perm.description)}
                                             </p>
                                         </div>
                                     </label>
@@ -611,9 +611,9 @@ function TerminologyTab() {
         try {
             await authAPI.updateTerminology(form);
             updateUser({ terminology: form });
-            toast.success('Terminology updated');
+            toast.success(i18t('settings.terminologyUpdated'));
         } catch {
-            toast.error('Could not update terminology');
+            toast.error(i18t('common.couldNotUpdate'));
         } finally {
             setSaving(false);
         }
@@ -631,31 +631,31 @@ function TerminologyTab() {
     };
 
     const fields = [
-        { key: 'facility', label: 'Facility (singular)', placeholder: 'Ship, Factory, Facility...' },
-        { key: 'facilities', label: 'Facilities (plural)', placeholder: 'Ships, Factories, Facilities...' },
-        { key: 'system', label: 'System (singular)', placeholder: 'Department, Engine Room...' },
-        { key: 'systems', label: 'Systems (plural)', placeholder: 'Departments, Engine Rooms...' },
-        { key: 'part', label: 'Part (singular)', placeholder: 'Equipment, Device, Part...' },
-        { key: 'parts', label: 'Parts (plural)', placeholder: 'Equipment, Devices, Parts...' },
+        { key: 'facility', labelKey: 'settings.facilitySingular', placeholder: 'Ship, Factory, Facility...' },
+        { key: 'facilities', labelKey: 'settings.facilityPlural', placeholder: 'Ships, Factories, Facilities...' },
+        { key: 'system', labelKey: 'settings.systemSingular', placeholder: 'Department, Engine Room...' },
+        { key: 'systems', labelKey: 'settings.systemPlural', placeholder: 'Departments, Engine Rooms...' },
+        { key: 'part', labelKey: 'settings.partSingular', placeholder: 'Equipment, Device, Part...' },
+        { key: 'parts', labelKey: 'settings.partPlural', placeholder: 'Equipment, Devices, Parts...' },
     ] as const;
 
     return (
         <div className="space-y-4">
             <div className="flex items-center gap-2">
                 <p className="text-sm text-n-muted">{i18t("settings.terminologySubtitle")}</p>
-                <HintButton hint="Default terminology uses the 'Facility → System → Part' hierarchy. You can change this to match your industry. For example, use 'Ship → Engine Room → Equipment' for maritime or 'Factory → Production Line → Machine' for manufacturing." />
+                <HintButton hint={i18t('settings.terminologyTab.hint')} />
             </div>
 
             <div className="card p-6">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {fields.map(({ key, label, placeholder }) => (
+                    {fields.map(({ key, labelKey, placeholder }) => (
                         <div key={key}>
-                            <label className="label">{label}</label>
+                            <label className="label">{i18t(labelKey)}</label>
                             <input
                                 value={form[key]}
                                 onChange={e => setForm(prev => ({ ...prev, [key]: e.target.value }))}
                                 className="input"
-                                placeholder={placeholder}
+                                placeholder={i18t(`settings.terminologyTab.fields.${key}.placeholder`, placeholder)}
                             />
                         </div>
                     ))}
@@ -676,9 +676,9 @@ function TerminologyTab() {
             <div className="card p-6">
                 <h3 className="text-sm font-semibold text-n-text mb-3">{i18t("settings.terminologyTab.preview", "Preview")}</h3>
                 <div className="text-sm text-n-muted space-y-1">
-                    <p>Navigation: <span className="font-medium text-n-text">{form.facilities}</span></p>
-                    <p>Hierarchy: <span className="font-medium text-n-text">{form.facility} → {form.system} → {form.part}</span></p>
-                    <p>Plural: <span className="font-medium text-n-text">{form.facilities}, {form.systems}, {form.parts}</span></p>
+                    <p>{i18t('settings.navigation')}: <span className="font-medium text-n-text">{form.facilities}</span></p>
+                    <p>{i18t('settings.hierarchy')}: <span className="font-medium text-n-text">{form.facility} → {form.system} → {form.part}</span></p>
+                    <p>{i18t('settings.plural')}: <span className="font-medium text-n-text">{form.facilities}, {form.systems}, {form.parts}</span></p>
                 </div>
             </div>
         </div>
@@ -770,10 +770,10 @@ function FeedbackTab() {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['feedback'] });
             queryClient.invalidateQueries({ queryKey: ['feedback-stats'] });
-            toast.success('Feedback updated');
+            toast.success(i18t('common.updated'));
             setSelectedFeedback(null);
         },
-        onError: () => toast.error('Failed to update'),
+        onError: () => toast.error(i18t('common.couldNotUpdate')),
     });
 
     const deleteMutation = useMutation({
@@ -781,10 +781,10 @@ function FeedbackTab() {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['feedback'] });
             queryClient.invalidateQueries({ queryKey: ['feedback-stats'] });
-            toast.success('Feedback deleted');
+            toast.success(i18t('common.deleted'));
             setSelectedFeedback(null);
         },
-        onError: () => toast.error('Failed to delete'),
+        onError: () => toast.error(i18t('common.couldNotDelete')),
     });
 
     const stats = statsData?.data;
@@ -804,7 +804,7 @@ function FeedbackTab() {
                             }`}
                         >
                             <p className="text-2xl font-bold text-n-text">{stats.byStatus?.[status] || 0}</p>
-                            <p className="text-xs text-n-muted mt-0.5">{statusLabels[status]}</p>
+                            <p className="text-xs text-n-muted mt-0.5">{i18t(`settings.feedbackStatus.${status}`, statusLabels[status])}</p>
                         </button>
                     ))}
                 </div>
@@ -818,17 +818,17 @@ function FeedbackTab() {
                     className="input text-sm w-auto"
                 >
                     <option value="">{i18t("settings.feedbackAllTypes")}</option>
-                    <option value="BUG">Bug</option>
-                    <option value="FEATURE_REQUEST">Feature Request</option>
-                    <option value="IMPROVEMENT">Improvement</option>
-                    <option value="OTHER">Other</option>
+                    <option value="BUG">{i18t('feedback.type.BUG')}</option>
+                    <option value="FEATURE_REQUEST">{i18t('feedback.type.FEATURE_REQUEST')}</option>
+                    <option value="IMPROVEMENT">{i18t('feedback.type.IMPROVEMENT')}</option>
+                    <option value="OTHER">{i18t('feedback.type.OTHER')}</option>
                 </select>
                 {(filterStatus || filterType) && (
                     <button
                         onClick={() => { setFilterStatus(''); setFilterType(''); }}
                         className="text-xs text-n-accent hover:text-n-accent-light font-medium px-3 py-2"
                     >
-                        Clear filters
+                        {i18t('common.clearFilters')}
                     </button>
                 )}
             </div>
@@ -873,7 +873,7 @@ function FeedbackTab() {
                                                     color: `rgb(${statusColors[fb.status]})`,
                                                 }}
                                             >
-                                                {statusLabels[fb.status]}
+                                                {i18t(`settings.feedbackStatus.${fb.status}`, statusLabels[fb.status])}
                                             </span>
                                         </div>
                                         <p className="text-xs text-n-muted mt-1 line-clamp-2">{fb.description}</p>
@@ -885,7 +885,7 @@ function FeedbackTab() {
                                             </span>
                                             <span className="px-1.5 py-0.5 rounded text-[10px] font-medium"
                                                 style={{ background: `rgb(${typeColors[fb.type]} / 0.1)`, color: `rgb(${typeColors[fb.type]})` }}>
-                                                {typeLabels[fb.type]}
+                                                {i18t(`feedback.type.${fb.type}`, typeLabels[fb.type])}
                                             </span>
                                         </div>
                                     </div>
@@ -898,14 +898,14 @@ function FeedbackTab() {
 
             {/* Detail modal */}
             {selectedFeedback && (
-                <Modal isOpen={!!selectedFeedback} onClose={() => setSelectedFeedback(null)} title="Feedback Detail">
+                <Modal isOpen={!!selectedFeedback} onClose={() => setSelectedFeedback(null)} title={i18t('settings.feedbackDetail')}>
                     <div className="space-y-4">
                         <div>
-                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">Type</p>
-                            <span className="text-sm font-medium text-n-text">{typeLabels[selectedFeedback.type]}</span>
+                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">{i18t('common.type')}</p>
+                            <span className="text-sm font-medium text-n-text">{i18t(`feedback.type.${selectedFeedback.type}`, typeLabels[selectedFeedback.type])}</span>
                         </div>
                         <div>
-                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">Title</p>
+                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">{i18t('feedback.titlePlaceholder')}</p>
                             <p className="text-sm font-semibold text-n-text">{selectedFeedback.title}</p>
                         </div>
                         <div>
@@ -913,17 +913,17 @@ function FeedbackTab() {
                             <p className="text-sm text-n-text-sub whitespace-pre-wrap">{selectedFeedback.description || '-'}</p>
                         </div>
                         <div>
-                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">"From"</p>
+                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">{i18t('settings.feedbackFrom')}</p>
                             <p className="text-sm text-n-text">{selectedFeedback.user?.name || '-'} ({selectedFeedback.user?.email || '-'})</p>
                         </div>
                         <div>
-                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">Date</p>
+                            <p className="text-xs text-n-muted uppercase tracking-wide mb-1">{i18t('common.date')}</p>
                             <p className="text-sm text-n-text">{new Date(selectedFeedback.createdAt).toLocaleString()}</p>
                         </div>
 
                         {/* Status update */}
                         <div>
-                            <label className="label">Status</label>
+                            <label className="label">{i18t('common.status')}</label>
                             <select
                                 value={selectedFeedback.status}
                                 onChange={(e) => {
@@ -935,20 +935,20 @@ function FeedbackTab() {
                                 className="input text-sm"
                             >
                                 {Object.entries(statusLabels).map(([val, label]) => (
-                                    <option key={val} value={val}>{label}</option>
+                                    <option key={val} value={val}>{i18t(`settings.feedbackStatus.${val}`, label)}</option>
                                 ))}
                             </select>
                         </div>
 
                         {/* Admin note */}
                         <div>
-                            <label className="label">Admin Note</label>
+                            <label className="label">{i18t('settings.feedbackAdminNote', 'Admin Note')}</label>
                             <textarea
                                 value={adminNote}
                                 onChange={(e) => setAdminNote(e.target.value)}
                                 rows={3}
                                 className="input text-sm resize-none"
-                                placeholder="Add an internal note..."
+                                placeholder={i18t('settings.feedbackNotePlaceholder', 'Add an internal note...')}
                             />
                             <button
                                 onClick={() => updateMutation.mutate({
@@ -958,7 +958,7 @@ function FeedbackTab() {
                                 disabled={updateMutation.isPending}
                                 className="btn-accent text-xs px-4 py-2 mt-2"
                             >
-                                {updateMutation.isPending ? 'Saving...' : 'Save Note'}
+                                {updateMutation.isPending ? i18t('common.saving') : i18t('settings.feedbackSaveNote', 'Save Note')}
                             </button>
                         </div>
 
@@ -966,13 +966,13 @@ function FeedbackTab() {
                         <div className="pt-3 border-t border-n-border">
                             <button
                                 onClick={() => {
-                                    if (confirm('Delete this feedback?')) {
+                                    if (confirm(i18t('settings.feedbackDeleteConfirm', 'Delete this feedback?'))) {
                                         deleteMutation.mutate(selectedFeedback.id);
                                     }
                                 }}
                                 className="text-xs text-n-crit hover:text-n-crit/80 font-medium"
                             >
-                                Delete Feedback
+                                {i18t('settings.feedbackDelete', 'Delete Feedback')}
                             </button>
                         </div>
                     </div>

@@ -72,7 +72,7 @@ export default function FacilityDetail() {
     const [bomLoading, setBomLoading] = useState(false);
 
     // Queries
-    const { data: facility, isLoading, isError } = useQuery({
+    const { data: facility, isLoading } = useQuery({
         queryKey: queryKeys.facilities.detail(id!),
         queryFn: () => facilitiesAPI.getById(id!),
         enabled: !!id
@@ -96,36 +96,36 @@ export default function FacilityDetail() {
     const systemMutations = {
         create: useMutation({
             mutationFn: (data: any) => systemsAPI.create({ ...data, facilityId: id }),
-            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(`${t.system} added`); setSystemModal({ isOpen: false }); },
-            onError: (error: any) => toast.error(error.response?.data?.error || `Could not add ${t.system}`)
+            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(i18t('facilities.systemAdded', { system: t.system })); setSystemModal({ isOpen: false }); },
+            onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.systemAddFailed', { system: t.system }))
         }),
         update: useMutation({
             mutationFn: ({ systemId, data }: { systemId: string; data: any }) => systemsAPI.update(systemId, data),
-            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(`${t.system} updated`); setSystemModal({ isOpen: false }); },
-            onError: (error: any) => toast.error(error.response?.data?.error || `Could not update ${t.system}`)
+            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(i18t('facilities.systemUpdated', { system: t.system })); setSystemModal({ isOpen: false }); },
+            onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.systemUpdateFailed', { system: t.system }))
         }),
         delete: useMutation({
             mutationFn: (systemId: string) => systemsAPI.delete(systemId),
-            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(`${t.system} deleted`); setDeleteDialog(null); },
-            onError: (error: any) => toast.error(error.response?.data?.error || `Could not delete ${t.system}`)
+            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(i18t('facilities.systemDeleted', { system: t.system })); setDeleteDialog(null); },
+            onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.systemDeleteFailed', { system: t.system }))
         })
     };
 
     const partMutations = {
         create: useMutation({
             mutationFn: (data: any) => partsAPI.create(data),
-            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(`${t.part} added`); setPartModal({ isOpen: false }); },
-            onError: (error: any) => toast.error(error.response?.data?.error || `Could not add ${t.part}`)
+            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(i18t('facilities.partAdded', { part: t.part })); setPartModal({ isOpen: false }); },
+            onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.partAddFailed', { part: t.part }))
         }),
         update: useMutation({
             mutationFn: ({ partId, data }: { partId: string; data: any }) => partsAPI.update(partId, data),
-            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(`${t.part} updated`); setPartModal({ isOpen: false }); },
-            onError: (error: any) => toast.error(error.response?.data?.error || `Could not update ${t.part}`)
+            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(i18t('facilities.partUpdated', { part: t.part })); setPartModal({ isOpen: false }); },
+            onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.partUpdateFailed', { part: t.part }))
         }),
         delete: useMutation({
             mutationFn: (partId: string) => partsAPI.delete(partId),
-            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(`${t.part} deleted`); setDeleteDialog(null); },
-            onError: (error: any) => toast.error(error.response?.data?.error || `Could not delete ${t.part}`)
+            onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) }); toast.success(i18t('facilities.partDeleted', { part: t.part })); setDeleteDialog(null); },
+            onError: (error: any) => toast.error(error.response?.data?.error || i18t('facilities.partDeleteFailed', { part: t.part }))
         })
     };
 
@@ -210,23 +210,23 @@ export default function FacilityDetail() {
         if (!runningHoursModal.part || !rhReading) return;
         const reading = parseFloat(rhReading);
         if (isNaN(reading) || reading < 0) {
-            toast.error('Enter a valid counter value');
+            toast.error(i18t('runningHours.invalidValue'));
             return;
         }
         if (reading < (runningHoursModal.part.currentRunningHours || 0)) {
-            toast.error(`Counter value cannot be less than current value (${runningHoursModal.part.currentRunningHours})`);
+            toast.error(i18t('runningHours.valueTooLow', { current: runningHoursModal.part.currentRunningHours }));
             return;
         }
         setRhLoading(true);
         try {
             await runningHoursAPI.update(runningHoursModal.part.id, reading, rhNotes || undefined);
-            toast.success('Counter updated');
+            toast.success(i18t('runningHours.updated'));
             queryClient.invalidateQueries({ queryKey: queryKeys.facilities.detail(id!) });
             setRunningHoursModal({ isOpen: false });
             setRhReading('');
             setRhNotes('');
         } catch (err: any) {
-            toast.error(err.response?.data?.error || 'Could not update counter');
+            toast.error(err.response?.data?.error || i18t('runningHours.updateFailed'));
         } finally {
             setRhLoading(false);
         }
@@ -237,7 +237,7 @@ export default function FacilityDetail() {
         if (!bomModal.part || !bomNewItemId) return;
         const qty = parseInt(bomNewQty);
         if (isNaN(qty) || qty < 1) {
-            toast.error('Quantity must be at least 1');
+            toast.error(i18t('bom.qtyMin'));
             return;
         }
         setBomLoading(true);
@@ -247,13 +247,13 @@ export default function FacilityDetail() {
                 quantity: qty,
                 notes: bomNewNotes || undefined
             });
-            toast.success('Material added');
+            toast.success(i18t('bom.added'));
             refetchBom();
             setBomNewItemId('');
             setBomNewQty('1');
             setBomNewNotes('');
         } catch (err: any) {
-            toast.error(err.response?.data?.error || 'Could not add material');
+            toast.error(err.response?.data?.error || i18t('bom.addFailed'));
         } finally {
             setBomLoading(false);
         }
@@ -263,10 +263,10 @@ export default function FacilityDetail() {
         if (!bomModal.part) return;
         try {
             await bomAPI.delete(bomModal.part.id, bomId);
-            toast.success('Material removed');
+            toast.success(i18t('bom.removed'));
             refetchBom();
         } catch (err: any) {
-            toast.error(err.response?.data?.error || 'Could not remove material');
+            toast.error(err.response?.data?.error || i18t('bom.removeFailed'));
         }
     };
 
@@ -291,9 +291,9 @@ export default function FacilityDetail() {
                 <div className="p-4 rounded-lg bg-n-panel-alt mb-4">
                     <Building2 size={32} className="text-n-muted" />
                 </div>
-                <p className="text-base font-semibold text-n-text">{isError ? `Could not load ${t.facility} data` : `${t.facility} not found`}</p>
+                <p className="text-base font-semibold text-n-text">{i18t('facilities.loadDetailError', { facility: t.facility })}</p>
                 <button onClick={() => navigate('/facilities')} className="btn-primary mt-6">
-                    Back to {t.facilities}
+                    {i18t('facilities.backToList', { facilities: t.facilities })}
                 </button>
             </div>
         );
@@ -315,7 +315,7 @@ export default function FacilityDetail() {
                     <div>
                         <h1 className="page-title">{f.name}</h1>
                         <p className="page-subtitle">
-                            {f.facilityType?.name || 'General'}
+                            {f.facilityType?.name || i18t('sectors.default')}
                             {f.identifier && ` • ${f.identifier}`}
                             {f.flag && ` • ${f.flag}`}
                         </p>
@@ -341,7 +341,7 @@ export default function FacilityDetail() {
                     {canManage && (
                         <button onClick={() => openSystemModal()} className="btn-primary btn-sm">
                             <Plus className="w-4 h-4 mr-1" />
-                            Add {t.system}
+                            {i18t('facilities.addSystem', { system: t.system })}
                         </button>
                     )}
                 </div>
@@ -352,7 +352,7 @@ export default function FacilityDetail() {
                             <div className="p-3 rounded-lg bg-n-panel-alt mb-3">
                                 <Settings size={24} className="text-n-muted" />
                             </div>
-                            <p className="text-sm font-medium text-n-text">No {t.system.toLowerCase()} added yet</p>
+                            <p className="text-sm font-medium text-n-text">{i18t('facilities.noSystems', { system: t.system.toLowerCase() })}</p>
                         </div>
                     ) : (
                         f.systems.map((system: any) => (
@@ -373,13 +373,13 @@ export default function FacilityDetail() {
                                     </button>
                                     {canManage && (
                                         <div className="flex gap-1">
-                                            <button onClick={() => openPartModal(system.id)} className="p-1.5 rounded-lg text-n-muted hover:text-n-accent-light hover:bg-n-accent/10 transition-colors duration-200 ease-maritime" title={`Add ${t.part}`}>
+                                            <button onClick={() => openPartModal(system.id)} className="p-1.5 rounded-lg text-n-muted hover:text-n-accent-light hover:bg-n-accent/10 transition-colors duration-200 ease-maritime" title={i18t('facilities.addPart', { part: t.part })}>
                                                 <Plus size={16} />
                                             </button>
-                                            <button onClick={() => openSystemModal(system)} className="p-1.5 rounded-lg text-n-muted hover:text-n-text-sub hover:bg-n-panel-alt transition-colors duration-200 ease-maritime" title="Edit">
+                                            <button onClick={() => openSystemModal(system)} className="p-1.5 rounded-lg text-n-muted hover:text-n-text-sub hover:bg-n-panel-alt transition-colors duration-200 ease-maritime" title={i18t('common.edit')}>
                                                 <Edit size={16} />
                                             </button>
-                                            <button onClick={() => setDeleteDialog({ isOpen: true, type: 'system', id: system.id })} className="p-1.5 rounded-lg text-n-muted hover:text-n-crit hover:bg-n-crit/10 transition-colors duration-200 ease-maritime" title="Delete">
+                                            <button onClick={() => setDeleteDialog({ isOpen: true, type: 'system', id: system.id })} className="p-1.5 rounded-lg text-n-muted hover:text-n-crit hover:bg-n-crit/10 transition-colors duration-200 ease-maritime" title={i18t('common.delete')}>
                                                 <Trash2 size={16} />
                                             </button>
                                         </div>
@@ -390,7 +390,7 @@ export default function FacilityDetail() {
                                 {expandedSystems.has(system.id) && system.parts && (
                                     <div className="mt-3 ml-7 space-y-1">
                                         {system.parts.length === 0 ? (
-                                            <p className="text-sm text-n-muted py-2">No {t.part.toLowerCase()} added yet</p>
+                                            <p className="text-sm text-n-muted py-2">{i18t('facilities.noParts', { part: t.part.toLowerCase() })}</p>
                                         ) : (
                                             system.parts.map((part: any) => (
                                                 <div key={part.id} className="flex items-center justify-between py-2 px-3 bg-n-panel-alt rounded-lg">
@@ -407,13 +407,13 @@ export default function FacilityDetail() {
                                                             <span className="text-xs text-n-muted">#{part.partNumber}</span>
                                                         )}
                                                         {part.substitutePartNumber && (
-                                                            <span className="text-xs text-n-warn" title={part.substitutePartNote || 'Substitute part'}>
-                                                                Sub: #{part.substitutePartNumber}
+                                                            <span className="text-xs text-n-warn" title={part.substitutePartNote || i18t('parts.substitutePart')}>
+                                                                {i18t('parts.subPrefix', { no: part.substitutePartNumber })}
                                                             </span>
                                                         )}
                                                         {part.nextMaintenanceDate && (
                                                             <span className="text-xs text-n-muted">
-                                                                Next: {format(new Date(part.nextMaintenanceDate), 'd MMM yyyy')}
+                                                                {i18t('parts.nextLabel', { date: format(new Date(part.nextMaintenanceDate), 'd MMM yyyy') })}
                                                             </span>
                                                         )}
                                                         {/* Running Hours Badge */}
@@ -440,7 +440,7 @@ export default function FacilityDetail() {
                                                         <button
                                                             onClick={() => setMeasurementModal({ isOpen: true, part })}
                                                             className="p-1.5 rounded-lg text-n-accent-light hover:text-n-accent-light hover:bg-n-accent/10 transition-colors duration-200 ease-maritime"
-                                                            title={i18t('measurements.addButton', 'Add Measurement')}
+                                                            title={i18t('measurements.addButton')}
                                                         >
                                                             <Thermometer className="w-3.5 h-3.5" />
                                                         </button>
@@ -449,7 +449,7 @@ export default function FacilityDetail() {
                                                             <button
                                                                 onClick={() => { setBomModal({ isOpen: true, part }); setBomNewItemId(''); setBomNewQty('1'); setBomNewNotes(''); }}
                                                                 className="p-1.5 rounded-lg text-n-ok hover:text-n-ok hover:bg-n-ok/10 transition-colors duration-200 ease-maritime"
-                                                                title="Bill of Materials (BOM)"
+                                                                title={i18t('bom.title')}
                                                             >
                                                                 <Package className="w-3.5 h-3.5" />
                                                             </button>
@@ -459,7 +459,7 @@ export default function FacilityDetail() {
                                                             <button
                                                                 onClick={() => { setRunningHoursModal({ isOpen: true, part }); setRhReading(''); setRhNotes(''); }}
                                                                 className="p-1.5 rounded-lg text-n-accent-light hover:text-n-accent-light hover:bg-n-accent/10 transition-colors duration-200 ease-maritime"
-                                                                title="Update Counter"
+                                                                title={i18t('runningHours.updateCounter')}
                                                             >
                                                                 <Clock className="w-3.5 h-3.5" />
                                                             </button>
@@ -487,52 +487,52 @@ export default function FacilityDetail() {
             </div>
 
             {/* System Modal */}
-            <Modal isOpen={systemModal.isOpen} onClose={() => setSystemModal({ isOpen: false })} title={systemModal.editing ? `Edit ${t.system}` : `New ${t.system}`}>
+            <Modal isOpen={systemModal.isOpen} onClose={() => setSystemModal({ isOpen: false })} title={`${systemModal.editing ? i18t('common.edit') : i18t('common.new')} ${t.system}`}>
                 <form onSubmit={systemForm.handleSubmit(handleSystemSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">{t.system} Name *</label>
-                        <input {...systemForm.register('name', { required: true })} className="input" placeholder={`Main Engine ${t.system}`} />
+                        <label className="label">{i18t('facilities.systemNameLabel', { system: t.system })} *</label>
+                        <input {...systemForm.register('name', { required: true })} className="input" placeholder={i18t('facilities.systemNamePlaceholder', { system: t.system })} />
                     </div>
                     <div>
-                        <label className="label">Description</label>
+                        <label className="label">{i18t('common.description')}</label>
                         <textarea {...systemForm.register('description')} className="input" rows={3} />
                     </div>
                     <div className="flex justify-end gap-3 pt-4">
-                        <button type="button" onClick={() => setSystemModal({ isOpen: false })} className="btn-secondary">Cancel</button>
-                        <button type="submit" className="btn-primary">{systemModal.editing ? 'Update' : 'Add'}</button>
+                        <button type="button" onClick={() => setSystemModal({ isOpen: false })} className="btn-secondary">{i18t('common.cancel')}</button>
+                        <button type="submit" className="btn-primary">{systemModal.editing ? i18t('common.update') : i18t('common.add')}</button>
                     </div>
                 </form>
             </Modal>
 
             {/* Part Modal */}
-            <Modal isOpen={partModal.isOpen} onClose={() => setPartModal({ isOpen: false })} title={partModal.editing ? `Edit ${t.part}` : `New ${t.part}`}>
+            <Modal isOpen={partModal.isOpen} onClose={() => setPartModal({ isOpen: false })} title={`${partModal.editing ? i18t('common.edit') : i18t('common.new')} ${t.part}`}>
                 <form onSubmit={partForm.handleSubmit(handlePartSubmit)} className="space-y-4">
                     <div>
-                        <label className="label">{t.part} Name *</label>
-                        <input {...partForm.register('name', { required: true })} className="input" placeholder="Cylinder Head" />
+                        <label className="label">{i18t('facilities.partNameLabel', { part: t.part })} *</label>
+                        <input {...partForm.register('name', { required: true })} className="input" placeholder={i18t('facilities.partNamePlaceholder')} />
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="label">{t.part} Number</label>
+                            <label className="label">{i18t('facilities.partNumberLabel', { part: t.part })}</label>
                             <input {...partForm.register('partNumber')} className="input" />
                         </div>
                         <div>
-                            <label className="label">Criticality</label>
+                            <label className="label">{i18t('parts.criticality')}</label>
                             <select {...partForm.register('criticality')} className="input">
-                                <option value="LOW">Low</option>
-                                <option value="MEDIUM">Medium</option>
-                                <option value="HIGH">High</option>
-                                <option value="CRITICAL">Critical</option>
+                                <option value="LOW">{i18t('workOrders.low')}</option>
+                                <option value="MEDIUM">{i18t('workOrders.medium')}</option>
+                                <option value="HIGH">{i18t('workOrders.high')}</option>
+                                <option value="CRITICAL">{i18t('workOrders.critical')}</option>
                             </select>
                         </div>
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                         <div>
-                            <label className="label">Maintenance Interval (days)</label>
+                            <label className="label">{i18t('parts.maintIntervalDays')}</label>
                             <input type="number" {...partForm.register('maintenanceIntervalDays', { valueAsNumber: true })} className="input" />
                         </div>
                         <div>
-                            <label className="label">Warning Days</label>
+                            <label className="label">{i18t('parts.warningDays')}</label>
                             <input type="number" {...partForm.register('warningDaysBefore', { valueAsNumber: true })} className="input" />
                         </div>
                     </div>
@@ -547,7 +547,7 @@ export default function FacilityDetail() {
                             />
                             <span className="text-sm font-medium text-n-text flex items-center gap-1.5">
                                 <Gauge className="w-4 h-4 text-n-accent" />
-                                Running Hours Tracking
+                                {i18t('runningHours.tracking')}
                             </span>
                         </label>
 
@@ -555,18 +555,18 @@ export default function FacilityDetail() {
                             <div className="space-y-3 ml-6 bg-n-accent/5 p-3 rounded-lg border border-n-accent/10">
                                 <div className="grid grid-cols-2 gap-3">
                                     <div>
-                                        <label className="label text-xs">Current Counter (hours)</label>
+                                        <label className="label text-xs">{i18t('runningHours.currentCounter')}</label>
                                         <input type="number" step="0.1" {...partForm.register('currentRunningHours', { valueAsNumber: true })} className="input" placeholder="0" />
                                     </div>
                                     <div>
-                                        <label className="label text-xs">Maintenance Interval (hours)</label>
+                                        <label className="label text-xs">{i18t('runningHours.maintIntervalHours')}</label>
                                         <input type="number" step="0.1" {...partForm.register('maintenanceIntervalHours', { valueAsNumber: true })} className="input" placeholder="500" />
                                     </div>
                                 </div>
                                 <div>
-                                    <label className="label text-xs">Warning Hour Threshold</label>
+                                    <label className="label text-xs">{i18t('runningHours.warningThreshold')}</label>
                                     <input type="number" step="0.1" {...partForm.register('warningHoursBefore', { valueAsNumber: true })} className="input w-1/2" placeholder="50" />
-                                    <p className="text-xs text-n-muted mt-1">Warning will be given this many hours before maintenance is due</p>
+                                    <p className="text-xs text-n-muted mt-1">{i18t('runningHours.warningHint')}</p>
                                 </div>
                             </div>
                         )}
@@ -574,48 +574,48 @@ export default function FacilityDetail() {
 
                     {/* Substitute Part Section */}
                     <div className="border-t border-n-border pt-4">
-                        <p className="text-sm font-medium text-n-text mb-3">Substitute Part Info</p>
+                        <p className="text-sm font-medium text-n-text mb-3">{i18t('parts.substituteInfo')}</p>
                         <div className="grid grid-cols-2 gap-4">
                             <div>
-                                <label className="label text-xs">Substitute Part Number</label>
-                                <input {...partForm.register('substitutePartNumber')} className="input" placeholder="Alternative P/N" />
+                                <label className="label text-xs">{i18t('parts.substituteNumber')}</label>
+                                <input {...partForm.register('substitutePartNumber')} className="input" placeholder={i18t('parts.substituteNumberPlaceholder')} />
                             </div>
                             <div className="col-span-2">
-                                <label className="label text-xs">Substitute Part Note</label>
-                                <textarea {...partForm.register('substitutePartNote')} className="input" rows={2} placeholder="Compatibility notes, manufacturer info..." />
+                                <label className="label text-xs">{i18t('parts.substituteNote')}</label>
+                                <textarea {...partForm.register('substitutePartNote')} className="input" rows={2} placeholder={i18t('parts.substituteNotePlaceholder')} />
                             </div>
                         </div>
                     </div>
 
                     <div>
-                        <label className="label">Description</label>
+                        <label className="label">{i18t('common.description')}</label>
                         <textarea {...partForm.register('description')} className="input" rows={2} />
                     </div>
                     <div className="flex justify-end gap-3 pt-4">
-                        <button type="button" onClick={() => setPartModal({ isOpen: false })} className="btn-secondary">Cancel</button>
-                        <button type="submit" className="btn-primary">{partModal.editing ? 'Update' : 'Add'}</button>
+                        <button type="button" onClick={() => setPartModal({ isOpen: false })} className="btn-secondary">{i18t('common.cancel')}</button>
+                        <button type="submit" className="btn-primary">{partModal.editing ? i18t('common.update') : i18t('common.add')}</button>
                     </div>
                 </form>
             </Modal>
 
             {/* Running Hours Update Modal */}
-            <Modal isOpen={runningHoursModal.isOpen} onClose={() => setRunningHoursModal({ isOpen: false })} title="Update Counter">
+            <Modal isOpen={runningHoursModal.isOpen} onClose={() => setRunningHoursModal({ isOpen: false })} title={i18t('runningHours.updateCounter')}>
                 <div className="space-y-4">
                     {runningHoursModal.part && (
                         <div className="bg-n-accent/10 p-3 rounded-lg text-sm">
                             <p className="font-medium text-n-text-sub">{runningHoursModal.part.name}</p>
                             <p className="text-n-accent-light mt-1">
-                                Current: <span className="font-semibold">{Math.round(runningHoursModal.part.currentRunningHours || 0)} hours</span>
+                                {i18t('runningHours.currentLabel', { hours: Math.round(runningHoursModal.part.currentRunningHours || 0) })}
                                 {runningHoursModal.part.nextMaintenanceHours != null && (
                                     <span className="ml-2">
-                                        • Next maintenance: <span className="font-semibold">{Math.round(runningHoursModal.part.nextMaintenanceHours)} hours</span>
+                                        • {i18t('runningHours.nextMaintLabel', { hours: Math.round(runningHoursModal.part.nextMaintenanceHours) })}
                                     </span>
                                 )}
                             </p>
                         </div>
                     )}
                     <div>
-                        <label className="label">New Counter Value (hours) *</label>
+                        <label className="label">{i18t('runningHours.newValueLabel')} *</label>
                         <input
                             type="number"
                             step="0.1"
@@ -627,18 +627,18 @@ export default function FacilityDetail() {
                         />
                     </div>
                     <div>
-                        <label className="label">Note (optional)</label>
+                        <label className="label">{i18t('measurements.note')}</label>
                         <input
                             value={rhNotes}
                             onChange={(e) => setRhNotes(e.target.value)}
                             className="input"
-                            placeholder="Daily counter reading"
+                            placeholder={i18t('runningHours.notePlaceholder')}
                         />
                     </div>
                     <div className="flex justify-end gap-3 pt-2">
-                        <button onClick={() => setRunningHoursModal({ isOpen: false })} className="btn-secondary">Cancel</button>
+                        <button onClick={() => setRunningHoursModal({ isOpen: false })} className="btn-secondary">{i18t('common.cancel')}</button>
                         <button onClick={handleRunningHoursSubmit} disabled={rhLoading || !rhReading} className="btn-primary">
-                            {rhLoading ? 'Saving...' : 'Update'}
+                            {rhLoading ? i18t('common.saving') : i18t('common.update')}
                         </button>
                     </div>
                 </div>
@@ -648,7 +648,7 @@ export default function FacilityDetail() {
             <Modal
                 isOpen={measurementModal.isOpen}
                 onClose={() => setMeasurementModal({ isOpen: false })}
-                title={`${i18t('measurements.title', 'Add Measurement')}${measurementModal.part ? ` — ${measurementModal.part.name}` : ''}`}
+                title={`${i18t('measurements.title')}${measurementModal.part ? ` — ${measurementModal.part.name}` : ''}`}
                 size="sm"
             >
                 {measurementModal.part && (
@@ -661,16 +661,16 @@ export default function FacilityDetail() {
             </Modal>
 
             {/* BOM (Bill of Materials) Modal */}
-            <Modal isOpen={bomModal.isOpen} onClose={() => setBomModal({ isOpen: false })} title={`Bill of Materials — ${bomModal.part?.name || ''}`}>
+            <Modal isOpen={bomModal.isOpen} onClose={() => setBomModal({ isOpen: false })} title={i18t('bom.modalTitle', { part: bomModal.part?.name || '' })}>
                 <div className="space-y-4">
                     {/* Current BOM Entries */}
                     <div>
-                        <h4 className="text-sm font-medium text-n-text-sub mb-2">Defined Materials</h4>
+                        <h4 className="text-sm font-medium text-n-text-sub mb-2">{i18t('bom.definedMaterials')}</h4>
                         {(!bomData?.data || bomData.data.length === 0) ? (
                             <div className="text-center py-6 bg-n-panel-alt rounded-lg">
                                 <Package className="w-8 h-8 text-n-muted mx-auto mb-2" />
-                                <p className="text-sm text-n-muted">No materials defined yet</p>
-                                <p className="text-xs text-n-muted mt-1">Add materials for automatic stock deduction during maintenance approval</p>
+                                <p className="text-sm text-n-muted">{i18t('bom.empty')}</p>
+                                <p className="text-xs text-n-muted mt-1">{i18t('bom.emptyHint')}</p>
                             </div>
                         ) : (
                             <div className="space-y-1.5 max-h-60 overflow-y-auto">
@@ -685,10 +685,10 @@ export default function FacilityDetail() {
                                             </div>
                                             <div className="flex items-center gap-2 mt-0.5">
                                                 <span className="text-xs text-n-muted">
-                                                    Qty: <span className="font-semibold">{bom.quantity} {bom.inventoryItem?.unit || 'pcs'}</span>
+                                                    {i18t('bom.qtyLabel', { count: bom.quantity, unit: bom.inventoryItem?.unit || 'pcs' })}
                                                 </span>
                                                 <span className={`text-xs ${(bom.inventoryItem?.currentStock || 0) < bom.quantity ? 'text-n-crit font-semibold' : 'text-n-muted'}`}>
-                                                    (Stock: {bom.inventoryItem?.currentStock || 0})
+                                                    ({i18t('bom.stockLabel', { count: bom.inventoryItem?.currentStock || 0 })})
                                                 </span>
                                                 {bom.notes && <span className="text-xs text-n-muted italic">— {bom.notes}</span>}
                                             </div>
@@ -696,7 +696,7 @@ export default function FacilityDetail() {
                                         <button
                                             onClick={() => handleBomDelete(bom.id)}
                                             className="p-1.5 text-n-muted hover:text-n-crit hover:bg-n-crit/10 rounded-lg transition-colors duration-200 ease-maritime flex-shrink-0"
-                                            title="Remove"
+                                            title={i18t('common.remove')}
                                         >
                                             <X className="w-4 h-4" />
                                         </button>
@@ -708,16 +708,16 @@ export default function FacilityDetail() {
 
                     {/* Add BOM Entry */}
                     <div className="border-t border-n-border pt-4">
-                        <h4 className="text-sm font-medium text-n-text-sub mb-2">Add Material</h4>
+                        <h4 className="text-sm font-medium text-n-text-sub mb-2">{i18t('bom.addMaterial')}</h4>
                         <div className="space-y-3">
                             <div>
-                                <label className="label text-xs">Inventory Item *</label>
+                                <label className="label text-xs">{i18t('bom.inventoryItem')} *</label>
                                 <select
                                     value={bomNewItemId}
                                     onChange={(e) => setBomNewItemId(e.target.value)}
                                     className="input"
                                 >
-                                    <option value="">Select...</option>
+                                    <option value="">{i18t('common.select2')}</option>
                                     {(inventoryData?.data || [])
                                         .filter((item: any) => !bomData?.data?.some((b: any) => b.inventoryItemId === item.id))
                                         .map((item: any) => (
@@ -730,7 +730,7 @@ export default function FacilityDetail() {
                             </div>
                             <div className="grid grid-cols-2 gap-3">
                                 <div>
-                                    <label className="label text-xs">Quantity *</label>
+                                    <label className="label text-xs">{i18t('purchaseOrders.item.quantity')} *</label>
                                     <input
                                         type="number"
                                         min="1"
@@ -740,12 +740,12 @@ export default function FacilityDetail() {
                                     />
                                 </div>
                                 <div>
-                                    <label className="label text-xs">Note</label>
+                                    <label className="label text-xs">{i18t('common.note')}</label>
                                     <input
                                         value={bomNewNotes}
                                         onChange={(e) => setBomNewNotes(e.target.value)}
                                         className="input"
-                                        placeholder="Optional"
+                                        placeholder={i18t('common.optional')}
                                     />
                                 </div>
                             </div>
@@ -754,19 +754,19 @@ export default function FacilityDetail() {
                                 disabled={bomLoading || !bomNewItemId}
                                 className="btn-primary btn-sm w-full"
                             >
-                                {bomLoading ? 'Adding...' : 'Add Material'}
+                                {bomLoading ? i18t('common.adding') : i18t('bom.addMaterial')}
                             </button>
                         </div>
                     </div>
 
                     <div className="bg-n-warn/10 p-3 rounded-lg">
                         <p className="text-xs text-n-warn">
-                            <strong>Note:</strong> When a maintenance record is approved, the materials in this list will be automatically deducted from stock.
+                            {i18t('bom.stockNote')}
                         </p>
                     </div>
 
                     <div className="flex justify-end pt-2">
-                        <button onClick={() => setBomModal({ isOpen: false })} className="btn-secondary">Close</button>
+                        <button onClick={() => setBomModal({ isOpen: false })} className="btn-secondary">{i18t('common.close')}</button>
                     </div>
                 </div>
             </Modal>
@@ -776,9 +776,9 @@ export default function FacilityDetail() {
                 isOpen={!!deleteDialog}
                 onClose={() => setDeleteDialog(null)}
                 onConfirm={handleDelete}
-                title="Delete Item"
-                message="Are you sure you want to delete this item? Sub-items will also be deleted."
-                confirmText="Delete"
+                title={i18t('facilities.deleteItemTitle')}
+                message={i18t('facilities.deleteItemMessage')}
+                confirmText={i18t('common.delete')}
                 isDestructive
             />
 

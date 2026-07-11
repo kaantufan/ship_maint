@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { cn } from '../../lib/utils';
 import { X } from '@phosphor-icons/react';
 
@@ -77,6 +78,7 @@ export interface DialogContentProps extends React.HTMLAttributes<HTMLDivElement>
 
 export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
     ({ children, className, ...props }, ref) => {
+        const { t } = useTranslation();
         const context = React.useContext(DialogContext);
         if (!context) throw new Error('DialogContent must be used within Dialog');
 
@@ -181,7 +183,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
                                 'hover:text-[rgb(var(--n-text-0))] hover:bg-[rgb(var(--n-panel-alt))]',
                                 'transition-colors'
                             )}
-                            aria-label="Close dialog"
+                            aria-label={t('common.closeDialog')}
                         >
                             <X size={18} />
                         </button>

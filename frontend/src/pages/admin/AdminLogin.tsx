@@ -52,7 +52,7 @@ export default function AdminLogin() {
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault();
         if (TURNSTILE_SITE_KEY && !turnstileToken) {
-            setError(t('auth.captchaRequired') || 'Lütfen güvenlik doğrulamasını tamamlayın');
+            setError(t('register.captchaRequired'));
             return;
         }
         setError('');
@@ -124,7 +124,7 @@ export default function AdminLogin() {
 
                 <div className="card p-7" style={{ borderColor: 'rgba(212,168,83,0.18)' }}>
                     <div className="text-center mb-5">
-                        <h1 className="text-xl font-bold text-n-text">Platform Admin</h1>
+                        <h1 className="text-xl font-bold text-n-text">{t('admin.login.title')}</h1>
                         <p className="text-xs text-n-muted mt-1">{t('auth.platformAdminDesc')}</p>
                     </div>
 
@@ -184,7 +184,7 @@ export default function AdminLogin() {
                 </div>
 
                 <p className="text-center text-n-muted/40 text-xs mt-6">
-                    © {new Date().getFullYear()} Neryth · Platform Operations
+                    © {new Date().getFullYear()} Neryth · {t('admin.login.footerTagline')}
                 </p>
             </motion.div>
         </div>

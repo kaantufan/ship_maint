@@ -45,16 +45,17 @@ function FileUploader({
     accept?: string;
     maxSizeMB?: number;
 }) {
+    const { t } = useTranslation();
     const inputRef = useRef<HTMLInputElement>(null);
     const [dragOver, setDragOver] = useState(false);
 
     const handleFile = useCallback((file: File) => {
         if (file.size > maxSizeMB * 1024 * 1024) {
-            toast.error(`File size must be less than ${maxSizeMB}MB`);
+            toast.error(t('settings_branding_fileTooLarge', { size: maxSizeMB }));
             return;
         }
         onUpload(file);
-    }, [onUpload, maxSizeMB]);
+    }, [onUpload, maxSizeMB, t]);
 
     const handleDrop = useCallback((e: React.DragEvent) => {
         e.preventDefault();
@@ -78,14 +79,14 @@ function FileUploader({
                     <div className="flex-1 min-w-0">
                         <p className="text-sm text-n-text-sub flex items-center gap-1.5">
                             <CheckCircle2 size={14} className="text-n-ok" />
-                            Uploaded
+                            {t('settings_branding_uploaded')}
                         </p>
                     </div>
                     {onDelete && (
                         <button
                             onClick={onDelete}
                             className="p-2 text-n-crit hover:text-n-crit hover:bg-n-crit/10 rounded-lg transition-all"
-                            title="Sil"
+                            title={t('common.delete')}
                         >
                             <Trash size={16} />
                         </button>
@@ -112,9 +113,9 @@ function FileUploader({
                     <>
                         <Upload size={20} className="text-n-muted mb-2" />
                         <p className="text-sm text-n-muted">
-                            Drag the file or <span className="text-n-accent font-medium">select</span>
+                            {t('settings_branding_dropzone')}
                         </p>
-                        <p className="text-xs text-n-muted mt-1">PNG, SVG, JPEG · Maks {maxSizeMB}MB</p>
+                        <p className="text-xs text-n-muted mt-1">{t('settings_branding_fileHint', { size: maxSizeMB })}</p>
                     </>
                 )}
                 <input
@@ -144,11 +145,12 @@ function BrandPreview({
     appTitle: string;
     logoUrl: string | null;
 }) {
+    const { t } = useTranslation();
     return (
         <div className="space-y-2">
             <div className="flex items-center gap-2 text-sm font-medium text-n-text-sub">
                 <Eye size={14} />
-                Live Preview
+                {t('settings_branding_livePreview')}
             </div>
             <div className="rounded-lg overflow-hidden border border-n-border shadow-panel">
                 {/* Top bar preview */}
@@ -179,13 +181,13 @@ function BrandPreview({
                             className="text-xs text-white px-3 py-1.5 rounded-lg font-medium"
                             style={{ backgroundColor: primaryColor }}
                         >
-                            Primary Button
+                            {t('settings_branding_primaryButton')}
                         </div>
                         <div
                             className="text-xs text-white px-3 py-1.5 rounded-lg font-medium"
                             style={{ backgroundColor: accentColor }}
                         >
-                            Accent Button
+                            {t('settings_branding_accentButton')}
                         </div>
                     </div>
                     <div className="flex gap-2 items-center">
@@ -242,8 +244,8 @@ export default function BrandingSettings() {
                 supportUrl: localSupportUrl.trim() || null,
             },
             {
-                onSuccess: () => toast.success('Branding settings saved'),
-                onError: () => toast.error('Could not save'),
+                onSuccess: () => toast.success(t('settings_branding_saved')),
+                onError: () => toast.error(t('common.couldNotSave')),
             }
         );
     };
@@ -251,7 +253,7 @@ export default function BrandingSettings() {
     const handleReset = () => {
         resetAll.mutate(undefined, {
             onSuccess: () => {
-                toast.success('Reset to default settings');
+                toast.success(t('settings_branding_resetDone'));
                 setShowResetConfirm(false);
             },
             onError: () => toast.error('Could not reset'),
@@ -274,7 +276,7 @@ export default function BrandingSettings() {
                     <h3 className="text-lg font-semibold text-n-text flex items-center gap-2">
                         <Palette size={18} className="text-n-accent" />{t('settings.brandingTitle')}</h3>
                     <p className="text-sm text-n-muted mt-0.5">
-                        Customize the application appearance
+                        {t('settings.brandingSubtitle')}
                     </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -284,7 +286,7 @@ export default function BrandingSettings() {
                         disabled={resetAll.isPending}
                     >
                         <RotateCcw size={14} />
-                        Reset
+                        {t('settings.reset')}
                     </button>
                     <button
                         onClick={handleSave}
@@ -296,7 +298,7 @@ export default function BrandingSettings() {
                         ) : (
                             <Save size={14} />
                         )}
-                        Save
+                        {t('common.save')}
                     </button>
                 </div>
             </div>
@@ -308,11 +310,11 @@ export default function BrandingSettings() {
                     <div className="card p-6 space-y-4">
                         <h4 className="text-sm font-semibold text-n-text flex items-center gap-2">
                             <Type size={16} className="text-n-accent" />
-                            Application Info
+                            {t('settings_branding_appInfo')}
                         </h4>
 
                         <div>
-                            <label className="text-sm font-medium text-n-text-sub">Application Name</label>
+                            <label className="text-sm font-medium text-n-text-sub">{t('settings_branding_appName')}</label>
                             <input
                                 type="text"
                                 value={localTitle}
@@ -326,26 +328,26 @@ export default function BrandingSettings() {
                         <div className="grid sm:grid-cols-2 gap-4">
                             <div>
                                 <label className="text-sm font-medium text-n-text-sub flex items-center gap-1.5">
-                                    <Mail size={14} /> Support Email
+                                    <Mail size={14} /> {t('settings_branding_supportEmail')}
                                 </label>
                                 <input
                                     type="email"
                                     value={localSupportEmail}
                                     onChange={(e) => setLocalSupportEmail(e.target.value)}
                                     className="input mt-1.5"
-                                    placeholder="destek@sirket.com"
+                                    placeholder={t('settings_branding_supportEmailPlaceholder')}
                                 />
                             </div>
                             <div>
                                 <label className="text-sm font-medium text-n-text-sub flex items-center gap-1.5">
-                                    <ExternalLink size={14} /> Destek URL
+                                    <ExternalLink size={14} /> {t('settings_branding_supportUrl')}
                                 </label>
                                 <input
                                     type="url"
                                     value={localSupportUrl}
                                     onChange={(e) => setLocalSupportUrl(e.target.value)}
                                     className="input mt-1.5"
-                                    placeholder="https://destek.sirket.com"
+                                    placeholder={t('settings_branding_supportUrlPlaceholder')}
                                 />
                             </div>
                         </div>
@@ -355,17 +357,17 @@ export default function BrandingSettings() {
                     <div className="card p-6 space-y-6">
                         <h4 className="text-sm font-semibold text-n-text flex items-center gap-2">
                             <Image size={16} className="text-n-accent" />
-                            Logo & Images
+                            {t('settings_branding_logoImages')}
                         </h4>
 
                         <div className="grid sm:grid-cols-2 gap-6">
                             <FileUploader
                                 label="Logo"
-                                description="Will be displayed in sidebar and emails. Recommended: 200x200px"
+                                description={t('settings_branding_logoDesc')}
                                 currentUrl={branding.logoUrl}
                                 onUpload={(file) =>
                                     uploadLogo.mutate(file, {
-                                        onSuccess: () => toast.success('Logo uploaded'),
+                                        onSuccess: () => toast.success(t('settings_branding_logoUploaded')),
                                         onError: () => toast.error('Logo upload failed'),
                                     })
                                 }
@@ -380,7 +382,7 @@ export default function BrandingSettings() {
 
                             <FileUploader
                                 label="Favicon"
-                                description="Will be displayed in browser tab. Recommended: 32x32px"
+                                description={t('settings_branding_faviconDesc')}
                                 currentUrl={branding.faviconUrl}
                                 onUpload={(file) =>
                                     uploadFavicon.mutate(file, {
@@ -393,8 +395,8 @@ export default function BrandingSettings() {
                         </div>
 
                         <FileUploader
-                            label="Login Page Background"
-                            description="Will be displayed on the left panel of the login page. Recommended: 1920x1080px"
+                            label={t('settings_branding_loginBg')}
+                            description={t('settings_branding_loginBgDesc')}
                             currentUrl={branding.loginBgImage}
                             onUpload={(file) =>
                                 uploadLoginBg.mutate(file, {
@@ -426,8 +428,8 @@ export default function BrandingSettings() {
                 onClose={() => setShowResetConfirm(false)}
                 onConfirm={handleReset}
                 title={t('settings.resetBranding')}
-                message="All branding settings (colors, logo, favicon, background) will be reset to defaults. This action cannot be undone."
-                confirmText="Reset"
+                message={t('settings_branding_resetConfirmMsg')}
+                confirmText={t('settings.reset')}
                 variant="danger"
                 isLoading={resetAll.isPending}
             />

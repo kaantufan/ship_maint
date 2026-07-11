@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { Copy, CheckCircle as CheckCircle2, Warning as AlertTriangle } from '@phosphor-icons/react';
+import { useTranslation, Trans } from 'react-i18next';
 import Modal from './Modal';
 
 interface CredentialsModalProps {
@@ -15,6 +16,7 @@ interface CredentialsModalProps {
 }
 
 export default function CredentialsModal({ isOpen, onClose, credentials }: CredentialsModalProps) {
+    const { t } = useTranslation();
     const [copiedField, setCopiedField] = useState<string | null>(null);
 
     if (!credentials) return null;
@@ -43,26 +45,26 @@ export default function CredentialsModal({ isOpen, onClose, credentials }: Crede
     };
 
     return (
-        <Modal isOpen={isOpen} onClose={onClose} title="Personnel Created" size="md">
+        <Modal isOpen={isOpen} onClose={onClose} title={t('personnel.credentials.title')} size="md">
             <div className="space-y-5">
                 {/* Success header */}
                 <div className="flex items-center gap-3 p-4 rounded-lg" style={{ background: 'rgba(34, 197, 94, 0.08)', border: '1px solid rgba(34, 197, 94, 0.15)' }}>
                     <CheckCircle2 className="w-5 h-5 text-n-ok flex-shrink-0" />
                     <p className="text-sm text-n-text">
-                        <strong>{credentials.name}</strong> has been added successfully.
+                        <Trans i18nKey="personnel.credentials.added" values={{ name: credentials.name }} components={{ strong: <strong /> }} />
                     </p>
                 </div>
 
                 {/* Credentials */}
                 <div className="space-y-3">
                     <CredentialField
-                        label="Username"
+                        label={t('personnel.credentials.username')}
                         value={credentials.username}
                         onCopy={() => copyToClipboard(credentials.username, 'username')}
                         copied={copiedField === 'username'}
                     />
                     <CredentialField
-                        label="Password"
+                        label={t('auth.password')}
                         value={credentials.password}
                         onCopy={() => copyToClipboard(credentials.password, 'password')}
                         copied={copiedField === 'password'}
@@ -79,10 +81,9 @@ export default function CredentialsModal({ isOpen, onClose, credentials }: Crede
                 >
                     <AlertTriangle className="w-5 h-5 text-n-warn flex-shrink-0 mt-0.5" />
                     <div>
-                        <p className="text-sm font-semibold text-n-warn">This password will not be shown again</p>
+                        <p className="text-sm font-semibold text-n-warn">{t('personnel.credentials.warnTitle')}</p>
                         <p className="text-xs text-n-muted mt-1">
-                            Please copy and save these credentials now. The password has also been sent to{' '}
-                            <strong>{credentials.email}</strong>.
+                            {t('personnel.credentials.warnBody', { email: credentials.email })}
                         </p>
                     </div>
                 </motion.div>
@@ -91,10 +92,10 @@ export default function CredentialsModal({ isOpen, onClose, credentials }: Crede
                 <div className="flex justify-end gap-3 pt-2">
                     <button onClick={copyAll} className="btn-secondary text-sm">
                         <Copy className="w-3.5 h-3.5 mr-1.5" />
-                        {copiedField === 'all' ? 'Copied!' : 'Copy All'}
+                        {copiedField === 'all' ? t('common.copied') : t('personnel.credentials.copyAll')}
                     </button>
                     <button onClick={onClose} className="btn-primary text-sm">
-                        Done
+                        {t('common.done')}
                     </button>
                 </div>
             </div>
@@ -113,6 +114,7 @@ function CredentialField({
     onCopy: () => void;
     copied: boolean;
 }) {
+    const { t } = useTranslation();
     return (
         <div className="flex items-center justify-between p-3 rounded-lg" style={{ background: 'rgb(var(--n-panel-alt))', border: '1px solid var(--n-stroke-soft)' }}>
             <div>
@@ -122,7 +124,7 @@ function CredentialField({
             <button
                 onClick={onCopy}
                 className="p-2 rounded-lg text-n-muted hover:text-n-accent-light hover:bg-n-accent/10 transition-colors duration-200"
-                title={`Copy ${label.toLowerCase()}`}
+                title={t('common.copyField', { field: label.toLowerCase() })}
             >
                 {copied ? (
                     <CheckCircle2 className="w-4 h-4 text-n-ok" />

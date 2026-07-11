@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CaretDown as ChevronDown, MagnifyingGlass as Search, X, Anchor } from '@phosphor-icons/react';
 import { countries, type Country } from '../data/countries';
@@ -14,10 +15,12 @@ interface CountrySelectProps {
 export default function CountrySelect({
     value,
     onChange,
-    placeholder = 'Select country...',
+    placeholder,
     disabled = false,
     className = '',
 }: CountrySelectProps) {
+    const { t } = useTranslation();
+    const effectivePlaceholder = placeholder ?? t('facilities.selectCountry');
     const [isOpen, setIsOpen] = useState(false);
     const [search, setSearch] = useState('');
     const containerRef = useRef<HTMLDivElement>(null);
@@ -91,7 +94,7 @@ export default function CountrySelect({
                             )}
                         </>
                     ) : (
-                        <span className="text-sm">{placeholder}</span>
+                        <span className="text-sm">{effectivePlaceholder}</span>
                     )}
                 </span>
                 <div className="flex items-center gap-1">
@@ -132,7 +135,7 @@ export default function CountrySelect({
                                     type="text"
                                     value={search}
                                     onChange={e => setSearch(e.target.value)}
-                                    placeholder="Search countries..."
+                                    placeholder={t('countrySelect.searchPlaceholder')}
                                     className="w-full pl-8 pr-3 py-1.5 text-sm rounded-md bg-n-panel-alt text-n-text placeholder:text-n-muted border border-n-border focus:outline-none focus:border-n-accent/40"
                                 />
                             </div>
@@ -142,7 +145,7 @@ export default function CountrySelect({
                         <div className="max-h-64 overflow-y-auto">
                             {filtered.length === 0 ? (
                                 <div className="px-4 py-6 text-center text-sm text-n-muted">
-                                    No countries found
+                                    {t('countrySelect.noResults')}
                                 </div>
                             ) : (
                                 <>
@@ -152,7 +155,7 @@ export default function CountrySelect({
                                             <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider font-semibold text-n-accent-light flex items-center gap-1.5"
                                                  style={{ background: 'rgb(var(--n-accent) / 0.06)' }}>
                                                 <Anchor className="w-3 h-3" />
-                                                Maritime Nations
+                                                {t('countrySelect.maritimeGroup')}
                                             </div>
                                             {maritimeCountries.map(country => (
                                                 <CountryOption
@@ -171,7 +174,7 @@ export default function CountrySelect({
                                             {maritimeCountries.length > 0 && (
                                                 <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider font-semibold text-n-muted"
                                                      style={{ background: 'rgb(var(--n-panel-alt))' }}>
-                                                    All Countries
+                                                    {t('countrySelect.allGroup')}
                                                 </div>
                                             )}
                                             {otherCountries.map(country => (

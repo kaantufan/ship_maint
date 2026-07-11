@@ -128,7 +128,7 @@ export default function OfflineBanner() {
           style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 0.625rem)' }}
         >
           <Wifi className="w-4 h-4 flex-shrink-0" />
-          <span>Connection re-established</span>
+          <span>{t('offline.reconnected')}</span>
           <RefreshCw className="w-3.5 h-3.5 animate-spin ml-1" />
         </motion.div>
       )}

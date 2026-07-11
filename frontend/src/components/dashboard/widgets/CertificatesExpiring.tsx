@@ -27,7 +27,7 @@ export default function CertificatesExpiring({ items, count }: Props) {
                 <div className="space-y-2">
                     <div className="text-3xl font-bold tabular-nums">{totalCount}</div>
                     {list.length === 0 && totalCount === 0 ? (
-                        <p className="text-xs text-[rgb(var(--n-muted))]">No upcoming expirations</p>
+                        <p className="text-xs text-[rgb(var(--n-muted))]">{t('dashboard.noUpcomingExpirations')}</p>
                     ) : list.length > 0 && (
                         <ul className="space-y-1.5">
                             {list.slice(0, 4).map((c) => (

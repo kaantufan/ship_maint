@@ -1,12 +1,12 @@
 import i18n from '../i18n';
 import type { Locale } from 'date-fns';
-import { enUS, tr, es, de, ru, zhCN } from 'date-fns/locale';
+import { enUS, tr, es, de, ru, zhCN, fr, ja, ko, ptBR, arSA } from 'date-fns/locale';
 
 /**
- * dateLocale (v7.4 A4) — single source for date-fns locales.
+ * dateLocale (v7.4 A4, extended V7.6) — single source for date-fns locales.
  * Keeps relative times ("5 minutes ago" / "5 dakika önce") and formatted
- * dates in sync with the active UI language. Only the 6 active languages
- * (S1-T17) are bundled; anything else falls back to English.
+ * dates in sync with the active UI language. All 11 bundled languages are
+ * mapped; anything else falls back to English.
  */
 const DATE_LOCALES: Record<string, Locale> = {
     en: enUS,
@@ -15,6 +15,11 @@ const DATE_LOCALES: Record<string, Locale> = {
     de,
     ru,
     zh: zhCN,
+    fr,
+    ja,
+    ko,
+    pt: ptBR,
+    ar: arSA,
 };
 
 export function getDateLocale(): Locale {

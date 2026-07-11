@@ -137,10 +137,10 @@ export default function Reports() {
         },
         onSuccess: (data) => {
             setGeneratedResult(data.data || data);
-            toast.success(t('report.generate') + ' - OK');
+            toast.success(t('report.generateSuccess'));
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || error.response?.data?.error || 'Failed to generate report');
+            toast.error(error.response?.data?.error?.message || error.response?.data?.error || t('report.generateFailed'));
         },
     });
 
@@ -151,11 +151,11 @@ export default function Reports() {
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['reports'] });
-            toast.success('Report deleted');
+            toast.success(t('report.deleted'));
             setDeleteId(null);
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || 'Failed to delete');
+            toast.error(error.response?.data?.error?.message || t('common.couldNotDelete'));
         },
     });
 
@@ -206,7 +206,7 @@ export default function Reports() {
             a.click();
             URL.revokeObjectURL(url);
         } catch {
-            toast.error('Download failed');
+            toast.error(t('qrPrint.downloadFailed'));
         }
     };
 
@@ -430,12 +430,12 @@ export default function Reports() {
                             <table className="w-full text-sm">
                                 <thead>
                                     <tr className="border-b border-n-border bg-n-bg-0">
-                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">Type</th>
-                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">Title</th>
-                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">Date</th>
-                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">Format</th>
-                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">Size</th>
-                                        <th className="text-right px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">Actions</th>
+                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.type')}</th>
+                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.title')}</th>
+                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.date')}</th>
+                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.format')}</th>
+                                        <th className="text-left px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('reports.table.size')}</th>
+                                        <th className="text-right px-4 py-3 font-mono text-[10px] text-n-muted uppercase tracking-wider">{t('common.actions')}</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-n-border">
@@ -464,7 +464,7 @@ export default function Reports() {
                                                     <button
                                                         onClick={() => setDeleteId(report.id)}
                                                         className="p-1.5 rounded-lg hover:bg-red-500/10 text-n-muted hover:text-red-500 transition-colors"
-                                                        title="Delete"
+                                                        title={t('common.delete')}
                                                     >
                                                         <Trash2 size={16} />
                                                     </button>
@@ -490,7 +490,7 @@ export default function Reports() {
                                 {t('report.scheduled')}
                             </h3>
                             <p className="text-sm text-n-muted max-w-md">
-                                {t('report.scheduledSoon')}. Configure automatic report generation on a daily, weekly, or monthly basis.
+                                {t('report.scheduledSoon')}. {t('report.scheduledDesc')}
                             </p>
                         </div>
                     </div>
@@ -502,9 +502,9 @@ export default function Reports() {
                 isOpen={!!deleteId}
                 onClose={() => setDeleteId(null)}
                 onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
-                title="Delete Report"
-                message="Are you sure you want to delete this report? This action cannot be undone."
-                confirmText="Delete"
+                title={t('report.deleteTitle')}
+                message={t('report.deleteConfirm')}
+                confirmText={t('common.delete')}
                 variant="danger"
                 isLoading={deleteMutation.isPending}
             />

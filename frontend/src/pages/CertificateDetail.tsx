@@ -52,11 +52,11 @@ interface Certificate {
   updatedAt: string;
 }
 
-const CATEGORY_LABELS: Record<string, string> = {
-  statutory: 'Statutory Certificate',
-  class: 'Class Certificate',
-  flag_state: 'Flag State Certificate',
-  p_and_i: 'P&I Certificate',
+const CATEGORY_KEYS: Record<string, string> = {
+  statutory: 'statutory',
+  class: 'class',
+  flag_state: 'flagState',
+  p_and_i: 'pAndI',
 };
 
 export default function CertificateDetail() {
@@ -229,7 +229,9 @@ export default function CertificateDetail() {
               <div>
                 <p className="text-xs text-n-muted uppercase tracking-wide">{i18t('certificates.category')}</p>
                 <p className="text-sm font-medium text-n-text mt-1">
-                  {CATEGORY_LABELS[certificate.category] || certificate.category}
+                  {CATEGORY_KEYS[certificate.category]
+                    ? i18t(`certificates.categoryLabels.${CATEGORY_KEYS[certificate.category]}`)
+                    : certificate.category}
                 </p>
               </div>
               <div>

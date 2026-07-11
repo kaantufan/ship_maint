@@ -156,10 +156,10 @@ export default function FleetDashboard() {
                         ))}
                     </div>
                     <div className="flex items-center gap-1 bg-n-panel-alt rounded-lg p-1">
-                        <button onClick={() => setView('grid')} className={`p-1.5 rounded-md ${view === 'grid' ? 'bg-n-panel shadow-sm' : ''}`} title="Grid">
+                        <button onClick={() => setView('grid')} className={`p-1.5 rounded-md ${view === 'grid' ? 'bg-n-panel shadow-sm' : ''}`} title={t('fleet.viewGrid')}>
                             <SlidersHorizontal className="w-4 h-4 text-n-text-sub" />
                         </button>
-                        <button onClick={() => setView('chart')} className={`p-1.5 rounded-md ${view === 'chart' ? 'bg-n-panel shadow-sm' : ''}`} title="Chart">
+                        <button onClick={() => setView('chart')} className={`p-1.5 rounded-md ${view === 'chart' ? 'bg-n-panel shadow-sm' : ''}`} title={t('fleet.viewChart')}>
                             <BarChart3 className="w-4 h-4 text-n-text-sub" />
                         </button>
                     </div>

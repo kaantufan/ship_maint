@@ -1,7 +1,8 @@
 import React, { Component, type ReactNode } from 'react';
 import { Warning as AlertTriangle, ArrowsClockwise as RefreshCw, House as Home } from '@phosphor-icons/react';
+import { withTranslation, type WithTranslation } from 'react-i18next';
 
-interface ErrorBoundaryProps {
+interface ErrorBoundaryProps extends WithTranslation {
     children: ReactNode;
     fallback?: ReactNode;
 }
@@ -70,6 +71,8 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
                 return this.props.fallback;
             }
 
+            const { t } = this.props;
+
             return (
                 <div className="min-h-screen bg-n-panel-alt flex items-center justify-center p-4">
                     <div className="max-w-md w-full bg-n-panel border border-n-border rounded-lg shadow-elevated p-8 text-center">
@@ -78,11 +81,11 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
                         </div>
 
                         <h1 className="text-2xl font-bold text-n-text mb-2">
-                            An Error Occurred
+                            {t('errorBoundary.title')}
                         </h1>
 
                         <p className="text-n-muted mb-6">
-                            An unexpected error occurred. Please refresh the page or return to the home page.
+                            {t('errorBoundary.body')}
                         </p>
 
                         {import.meta.env.DEV && this.state.error && (
@@ -104,7 +107,7 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
                                 className="inline-flex items-center gap-2 px-4 py-2.5 bg-n-accent text-white rounded-lg hover:bg-n-accent/90 transition-colors duration-200 font-medium"
                             >
                                 <RefreshCw className="w-4 h-4" />
-                                Try Again
+                                {t('common.tryAgain')}
                             </button>
 
                             <button
@@ -112,7 +115,7 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
                                 className="inline-flex items-center gap-2 px-4 py-2.5 bg-n-panel-alt text-n-text-sub rounded-lg hover:bg-n-panel-alt/80 transition-colors duration-200 font-medium border border-n-border"
                             >
                                 <Home className="w-4 h-4" />
-                                Home Page
+                                {t('notFound.homePage')}
                             </button>
                         </div>
                     </div>
@@ -124,4 +127,4 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
     }
 }
 
-export default ErrorBoundary;
+export default withTranslation()(ErrorBoundary);

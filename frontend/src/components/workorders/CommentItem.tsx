@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { PencilSimple as Edit2, Trash as Trash2, Check, X, Paperclip } from '@phosphor-icons/react';
 
 interface Attachment {
@@ -29,6 +30,7 @@ interface CommentItemProps {
 }
 
 export function CommentItem({ comment, isOwn, onEdit, onDelete }: CommentItemProps) {
+    const { t } = useTranslation();
     const [isEditing, setIsEditing] = useState(false);
     const [editContent, setEditContent] = useState(comment.content);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -41,10 +43,10 @@ export function CommentItem({ comment, isOwn, onEdit, onDelete }: CommentItemPro
         const hours = Math.floor(diff / 3600000);
         const days = Math.floor(diff / 86400000);
 
-        if (minutes < 1) return 'Just now';
-        if (minutes < 60) return `${minutes}m ago`;
-        if (hours < 24) return `${hours}h ago`;
-        if (days < 7) return `${days}d ago`;
+        if (minutes < 1) return t('workOrders_comments_justNow');
+        if (minutes < 60) return t('workOrders_comments_minutesAgo', { count: minutes });
+        if (hours < 24) return t('workOrders_comments_hoursAgo', { count: hours });
+        if (days < 7) return t('workOrders_comments_daysAgo', { count: days });
         return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     };
 
@@ -105,7 +107,7 @@ export function CommentItem({ comment, isOwn, onEdit, onDelete }: CommentItemPro
                         {formatTimestamp(comment.createdAt)}
                     </span>
                     {isEdited && (
-                        <span className="text-xs text-n-muted">(edited)</span>
+                        <span className="text-xs text-n-muted">{t('workOrders_comments_edited')}</span>
                     )}
                 </div>
 
@@ -172,14 +174,14 @@ export function CommentItem({ comment, isOwn, onEdit, onDelete }: CommentItemPro
                         <button
                             onClick={() => setIsEditing(true)}
                             className="p-1 text-n-muted hover:text-n-accent transition-colors"
-                            title="Edit"
+                            title={t('common.edit')}
                         >
                             <Edit2 size={12} />
                         </button>
                         <button
                             onClick={() => setShowDeleteConfirm(true)}
                             className="p-1 text-n-muted hover:text-n-crit transition-colors"
-                            title="Delete"
+                            title={t('common.delete')}
                         >
                             <Trash2 size={12} />
                         </button>
@@ -189,18 +191,18 @@ export function CommentItem({ comment, isOwn, onEdit, onDelete }: CommentItemPro
                 {/* Delete confirmation */}
                 {showDeleteConfirm && (
                     <div className="flex items-center gap-2 mt-1 text-xs">
-                        <span className="text-n-muted">Delete this comment?</span>
+                        <span className="text-n-muted">{t('workOrders_comments_deleteConfirm')}</span>
                         <button
                             onClick={handleDelete}
                             className="text-n-crit hover:underline"
                         >
-                            Yes
+                            {t('common.yes')}
                         </button>
                         <button
                             onClick={() => setShowDeleteConfirm(false)}
                             className="text-n-muted hover:underline"
                         >
-                            No
+                            {t('common.no')}
                         </button>
                     </div>
                 )}

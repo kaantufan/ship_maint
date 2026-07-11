@@ -37,7 +37,7 @@ export default function BulkActionBar({ selectedCount, actions, onClear }: BulkA
                 <X className="w-4 h-4" />
             </button>
             <span className="text-sm font-medium text-n-text whitespace-nowrap">
-                {t("common.selectedCount", "{{count}} seçildi", { count: selectedCount })}
+                {t("bulkActions.selected", { count: selectedCount })}
             </span>
             <div className="h-5 w-px bg-n-border" />
             <div className="flex items-center gap-1">

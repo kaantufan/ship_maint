@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useSearchParams, Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { motion } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 import { authAPI } from '../services/api';
 import { Eye, EyeSlash as EyeOff, CircleNotch as Loader2, CheckCircle } from '@phosphor-icons/react';
 import NerythLogo from '../components/NerythLogo';
@@ -14,6 +15,7 @@ interface ResetForm {
 }
 
 export default function ResetPassword() {
+    const { t } = useTranslation();
     const [searchParams] = useSearchParams();
     const token = searchParams.get('token');
     const navigate = useNavigate();
@@ -25,7 +27,7 @@ export default function ResetPassword() {
 
     const onSubmit = async (data: ResetForm) => {
         if (!token) {
-            toast.error('No reset token found');
+            toast.error(t('auth_resetPassword_noToken'));
             return;
         }
 
@@ -35,7 +37,7 @@ export default function ResetPassword() {
             setDone(true);
             setTimeout(() => navigate('/login'), 3000);
         } catch (err: any) {
-            toast.error(err.response?.data?.error || 'Failed to reset password');
+            toast.error(err.response?.data?.error || t('auth_resetPassword_failed'));
         } finally {
             setIsLoading(false);
         }
@@ -45,9 +47,9 @@ export default function ResetPassword() {
         return (
             <div className="auth-light min-h-screen flex items-center justify-center bg-n-bg p-6">
                 <div className="text-center">
-                    <p className="text-n-muted">Invalid reset link. No token provided.</p>
+                    <p className="text-n-muted">{t('auth_resetPassword_invalidLink')}</p>
                     <Link to="/login" className="text-sm text-n-accent hover:text-n-accent-light font-medium mt-4 inline-block transition-colors duration-200">
-                        Back to Login
+                        {t('forgotPassword.backToLogin')}
                     </Link>
                 </div>
             </div>
@@ -77,25 +79,25 @@ export default function ResetPassword() {
                             <div className="w-14 h-14 rounded-full bg-n-ok/10 flex items-center justify-center mx-auto mb-4">
                                 <CheckCircle size={28} className="text-n-ok" />
                             </div>
-                            <h2 className="text-lg font-semibold text-n-text">Password Reset!</h2>
-                            <p className="text-sm text-n-muted mt-2">Redirecting to login...</p>
+                            <h2 className="text-lg font-semibold text-n-text">{t('auth_resetPassword_successTitle')}</h2>
+                            <p className="text-sm text-n-muted mt-2">{t('auth_resetPassword_redirecting')}</p>
                         </div>
                     ) : (
                         <>
                             <div className="mb-6">
-                                <h1 className="text-xl font-bold text-n-text">Set New Password</h1>
-                                <p className="text-sm text-n-muted mt-1">Enter your new password below</p>
+                                <h1 className="text-xl font-bold text-n-text">{t('auth_resetPassword_title')}</h1>
+                                <p className="text-sm text-n-muted mt-1">{t('auth_resetPassword_subtitle')}</p>
                             </div>
 
                             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                                 <div>
-                                    <label className="label">New Password</label>
+                                    <label className="label">{t('account.newPassword')}</label>
                                     <div className="relative">
                                         <input
                                             type={showPassword ? 'text' : 'password'}
                                             {...register('newPassword', {
-                                                required: 'Password is required',
-                                                minLength: { value: 6, message: 'At least 6 characters' }
+                                                required: t('auth.passwordRequired'),
+                                                minLength: { value: 6, message: t('auth_resetPassword_minLength') }
                                             })}
                                             className="input pr-10"
                                             placeholder="••••••••"
@@ -115,12 +117,12 @@ export default function ResetPassword() {
                                 </div>
 
                                 <div>
-                                    <label className="label">Confirm Password</label>
+                                    <label className="label">{t('account.confirmPassword')}</label>
                                     <input
                                         type={showPassword ? 'text' : 'password'}
                                         {...register('confirmPassword', {
-                                            required: 'Please confirm your password',
-                                            validate: (val) => val === watch('newPassword') || 'Passwords do not match'
+                                            required: t('register.confirmRequired'),
+                                            validate: (val) => val === watch('newPassword') || t('register.passwordsDoNotMatch')
                                         })}
                                         className="input"
                                         placeholder="••••••••"
@@ -139,10 +141,10 @@ export default function ResetPassword() {
                                     {isLoading ? (
                                         <>
                                             <Loader2 size={16} className="mr-2 animate-spin" />
-                                            Resetting...
+                                            {t('auth_resetPassword_resetting')}
                                         </>
                                     ) : (
-                                        'Reset Password'
+                                        t('auth.resetPassword')
                                     )}
                                 </button>
                             </form>

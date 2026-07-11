@@ -204,12 +204,12 @@ export default function Layout() {
             {impersonation.isImpersonating && (
                 <div className="fixed top-0 left-0 right-0 z-[60] text-white text-center py-2 text-sm font-medium"
                     style={{ background: 'linear-gradient(135deg, rgb(var(--n-accent-light)), rgb(var(--n-accent)))' }}>
-                    Impersonating: {impersonation.impersonatedCompanyName}
+                    {i18t('layout.impersonating', { name: impersonation.impersonatedCompanyName })}
                     <button
                         onClick={() => { stopImpersonation(); logout(); navigate('/admin'); }}
                         className="ml-4 px-2.5 py-0.5 bg-white/20 text-white rounded-lg text-xs hover:bg-white/30 transition-colors"
                     >
-                        Exit Impersonation
+                        {i18t('auth.exitImpersonation')}
                     </button>
                 </div>
             )}
@@ -437,7 +437,7 @@ export default function Layout() {
                                     window.dispatchEvent(event);
                                 }}
                                 className="hidden md:flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-n-muted hover:text-n-text hover:bg-n-panel-alt/50 transition-all duration-200"
-                                title="Command Palette (Ctrl+K)"
+                                title={i18t('layout.commandPaletteTitle')}
                             >
                                 <Command className="w-4 h-4" />
                                 <span className="text-xs font-medium">Ctrl K</span>

@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -228,13 +229,14 @@ const STATUS_COLORS: Record<string, string> = {
 // ============================================
 
 function UserDetailModal({ user, isOpen, onClose }: { user: User | null; isOpen: boolean; onClose: () => void }) {
+    const { t } = useTranslation();
     if (!user) return null;
 
     return (
         <Dialog open={isOpen} onOpenChange={onClose}>
             <DialogContent className="max-w-lg bg-[#0f1117] border-white/10 text-zinc-50">
                 <DialogHeader>
-                    <DialogTitle className="text-xl font-bold text-zinc-50">User Details</DialogTitle>
+                    <DialogTitle className="text-xl font-bold text-zinc-50">{t('admin.dashboard.userModal.title')}</DialogTitle>
                 </DialogHeader>
 
                 <div className="space-y-6">
@@ -253,13 +255,13 @@ function UserDetailModal({ user, isOpen, onClose }: { user: User | null; isOpen:
                         )}
                         <div>
                             <h3 className="text-lg font-semibold text-zinc-50">{user.name}</h3>
-                            <p className="text-sm text-zinc-400">{user.role} at {user.company}</p>
+                            <p className="text-sm text-zinc-400">{t('admin.dashboard.userModal.roleAtCompany', { role: user.role, company: user.company })}</p>
                             <div className="flex items-center gap-2 mt-1">
                                 <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${
                                     user.status === 'active' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-zinc-500/20 text-zinc-400'
                                 }`}>
                                     <ActivityPulse active={user.status === 'active'} size="sm" />
-                                    {user.status === 'active' ? 'Active' : 'Inactive'}
+                                    {user.status === 'active' ? t('common.active') : t('common.inactive')}
                                 </span>
                             </div>
                         </div>
@@ -270,17 +272,17 @@ function UserDetailModal({ user, isOpen, onClose }: { user: User | null; isOpen:
                         <div className="bg-white/5 rounded-lg p-4 border border-white/10">
                             <div className="flex items-center gap-2 text-zinc-400 mb-1">
                                 <ClipboardList className="w-4 h-4" />
-                                <span className="text-xs">Total Works</span>
+                                <span className="text-xs">{t('admin.dashboard.userModal.totalWorks')}</span>
                             </div>
                             <p className="text-2xl font-bold text-zinc-50">{user.workCount}</p>
                         </div>
                         <div className="bg-white/5 rounded-lg p-4 border border-white/10">
                             <div className="flex items-center gap-2 text-zinc-400 mb-1">
                                 <Clock className="w-4 h-4" />
-                                <span className="text-xs">Last Active</span>
+                                <span className="text-xs">{t('devices.lastActive')}</span>
                             </div>
                             <p className="text-sm font-medium text-zinc-50">
-                                {(user.lastActive ? formatDistanceToNow(new Date(user.lastActive), { addSuffix: true }) : "never")}
+                                {(user.lastActive ? formatDistanceToNow(new Date(user.lastActive), { addSuffix: true }) : t('admin.dashboard.never'))}
                             </p>
                         </div>
                     </div>
@@ -305,7 +307,7 @@ function UserDetailModal({ user, isOpen, onClose }: { user: User | null; isOpen:
                         )}
                         <div className="flex items-center gap-3 text-sm">
                             <Clock className="w-4 h-4 text-zinc-400" />
-                            <span className="text-zinc-300">Joined {user.joinDate ? format(new Date(user.joinDate), 'MMM dd, yyyy') : '-'}</span>
+                            <span className="text-zinc-300">{t('admin.dashboard.userModal.joined', { date: user.joinDate ? format(new Date(user.joinDate), 'MMM dd, yyyy') : '-' })}</span>
                         </div>
                     </div>
 
@@ -313,11 +315,11 @@ function UserDetailModal({ user, isOpen, onClose }: { user: User | null; isOpen:
                     <div className="flex gap-3 pt-4 border-t border-white/10">
                         <Button variant="outline" className="flex-1 border-white/20 hover:bg-white/5 text-zinc-300">
                             <Mail className="w-4 h-4 mr-2" />
-                            Contact
+                            {t('admin.dashboard.userModal.contact')}
                         </Button>
                         <Button className="flex-1 bg-amber-500 hover:bg-amber-600 text-zinc-900 font-medium">
                             <Shield className="w-4 h-4 mr-2" />
-                            Manage Access
+                            {t('admin.dashboard.userModal.manageAccess')}
                         </Button>
                     </div>
                 </div>
@@ -331,13 +333,14 @@ function UserDetailModal({ user, isOpen, onClose }: { user: User | null; isOpen:
 // ============================================
 
 function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
+    const { t } = useTranslation();
     return (
         <div className="flex flex-col items-center justify-center p-8 bg-white/5 rounded-xl border border-white/10">
             <AlertCircle className="w-12 h-12 text-rose-400 mb-4" />
             <p className="text-zinc-300 mb-4">{message}</p>
             <Button onClick={onRetry} variant="outline" className="border-white/20 hover:bg-white/5">
                 <RefreshCw className="w-4 h-4 mr-2" />
-                Retry
+                {t('common.retry')}
             </Button>
         </div>
     );
@@ -356,6 +359,7 @@ function EmptyState({ message }: { message: string }) {
 // ============================================
 
 export default function UltraPremiumDashboard() {
+    const { t } = useTranslation();
     const [selectedPeriod, setSelectedPeriod] = useState<Period>('30d');
     const [selectedUser, setSelectedUser] = useState<User | null>(null);
     const [isUserModalOpen, setIsUserModalOpen] = useState(false);
@@ -579,9 +583,9 @@ export default function UltraPremiumDashboard() {
                             </div>
                             <div>
                                 <h1 className="text-xl font-bold text-zinc-100">
-                                    Platform Analytics
+                                    {t('admin.dashboard.title')}
                                 </h1>
-                                <p className="text-sm text-zinc-400">Real-time insights and performance metrics</p>
+                                <p className="text-sm text-zinc-400">{t('admin.dashboard.subtitle')}</p>
                             </div>
                         </div>
 
@@ -622,7 +626,7 @@ export default function UltraPremiumDashboard() {
                                     className="border-white/20 hover:bg-white/5 text-zinc-300"
                                 >
                                     <Download className="w-4 h-4 mr-2" />
-                                    Export
+                                    {t('common.export')}
                                     <ChevronDown className={`w-4 h-4 ml-2 transition-transform ${isPeriodDropdownOpen ? 'rotate-180' : ''}`} />
                                 </Button>
 
@@ -642,7 +646,7 @@ export default function UltraPremiumDashboard() {
                                                 className="w-full px-4 py-2.5 text-left text-sm text-zinc-300 hover:bg-white/5 transition-colors flex items-center gap-2"
                                             >
                                                 <Download className="w-4 h-4" />
-                                                Export as JSON
+                                                {t('admin.dashboard.exportJson')}
                                             </button>
                                         </motion.div>
                                     )}
@@ -655,7 +659,7 @@ export default function UltraPremiumDashboard() {
                 {/* Error State */}
                 {hasAnyError && (
                     <ErrorState
-                        message="Failed to load some dashboard data. Please try again."
+                        message={t('admin.dashboard.loadError')}
                         onRetry={handleRefresh}
                     />
                 )}
@@ -681,7 +685,7 @@ export default function UltraPremiumDashboard() {
                             {/* Total Users */}
                             <motion.div variants={itemVariants}>
                                 <MetricCard
-                                    title="Total Users"
+                                    title={t('admin.dashboard.totalUsers')}
                                     value={overview?.totalUsers || 0}
                                     trend={overview?.userTrend || 12.5}
                                     icon={Users}
@@ -699,7 +703,7 @@ export default function UltraPremiumDashboard() {
                                                 <div className="w-10 h-10 rounded-lg bg-emerald-500/10 flex items-center justify-center">
                                                     <Activity className="w-5 h-5 text-emerald-500" />
                                                 </div>
-                                                <span className="text-sm font-medium text-zinc-400">Active Now</span>
+                                                <span className="text-sm font-medium text-zinc-400">{t('admin.dashboard.activeNow')}</span>
                                             </div>
                                             <ActivityPulse active={true} size="md" />
                                         </div>
@@ -708,9 +712,9 @@ export default function UltraPremiumDashboard() {
                                                 value={overview?.activeUsers24h || overview?.activeNow || 0}
                                                 className="text-3xl font-bold text-zinc-50"
                                             />
-                                            <span className="text-xs text-emerald-400 font-medium">live</span>
+                                            <span className="text-xs text-emerald-400 font-medium">{t('admin.dashboard.liveLower')}</span>
                                         </div>
-                                        <p className="text-xs text-zinc-500 mt-2">Users active in last 24h</p>
+                                        <p className="text-xs text-zinc-500 mt-2">{t('admin.dashboard.activeNowDesc')}</p>
                                     </div>
                                 </Card>
                             </motion.div>
@@ -718,7 +722,7 @@ export default function UltraPremiumDashboard() {
                             {/* Total Works */}
                             <motion.div variants={itemVariants}>
                                 <MetricCard
-                                    title="Total Works"
+                                    title={t('admin.dashboard.userModal.totalWorks')}
                                     value={overview?.totalWorks || 0}
                                     trend={overview?.workTrend || 8.3}
                                     icon={ClipboardList}
@@ -736,7 +740,7 @@ export default function UltraPremiumDashboard() {
                                                 <div className="w-10 h-10 rounded-lg bg-blue-500/10 flex items-center justify-center">
                                                     <Clock className="w-5 h-5 text-blue-500" />
                                                 </div>
-                                                <span className="text-sm font-medium text-zinc-400">Works This Month</span>
+                                                <span className="text-sm font-medium text-zinc-400">{t('admin.dashboard.worksThisMonth')}</span>
                                             </div>
                                         </div>
                                         <div className="flex items-baseline gap-1">
@@ -745,7 +749,7 @@ export default function UltraPremiumDashboard() {
                                                 className="text-3xl font-bold text-zinc-50"
                                             />
                                         </div>
-                                        <p className="text-xs text-zinc-500 mt-2">New work orders this month</p>
+                                        <p className="text-xs text-zinc-500 mt-2">{t('admin.dashboard.worksThisMonthDesc')}</p>
                                     </div>
                                 </Card>
                             </motion.div>
@@ -772,8 +776,8 @@ export default function UltraPremiumDashboard() {
                                             <Users className="w-5 h-5 text-amber-500" />
                                         </div>
                                         <div>
-                                            <h3 className="text-lg font-semibold text-zinc-100">User Activity</h3>
-                                            <p className="text-sm text-zinc-400">Daily active users and monthly active users</p>
+                                            <h3 className="text-lg font-semibold text-zinc-100">{t('admin.dashboard.userActivity')}</h3>
+                                            <p className="text-sm text-zinc-400">{t('admin.dashboard.userActivityDesc')}</p>
                                         </div>
                                     </div>
                                 </div>
@@ -782,7 +786,7 @@ export default function UltraPremiumDashboard() {
                                 {isUsersLoading ? (
                                     <ChartSkeleton height={300} />
                                 ) : activityChartData.length === 0 ? (
-                                    <EmptyState message="No user activity data available" />
+                                    <EmptyState message={t('admin.dashboard.noUserActivity')} />
                                 ) : (
                                     <div className="h-[300px]">
                                         <ResponsiveContainer width="100%" height="100%">
@@ -823,7 +827,7 @@ export default function UltraPremiumDashboard() {
                                                 <Area
                                                     type="monotone"
                                                     dataKey="dau"
-                                                    name="Daily Active Users"
+                                                    name={t('admin.dashboard.dau')}
                                                     stroke="#f59e0b"
                                                     strokeWidth={2}
                                                     fill="url(#dauGradient)"
@@ -832,7 +836,7 @@ export default function UltraPremiumDashboard() {
                                                 <Area
                                                     type="monotone"
                                                     dataKey="mau"
-                                                    name="Monthly Active Users"
+                                                    name={t('admin.dashboard.mau')}
                                                     stroke="#3b82f6"
                                                     strokeWidth={2}
                                                     fill="url(#mauGradient)"
@@ -860,8 +864,8 @@ export default function UltraPremiumDashboard() {
                                         <ClipboardList className="w-5 h-5 text-amber-500" />
                                     </div>
                                     <div>
-                                        <h3 className="text-lg font-semibold text-zinc-100">Work Orders by Status</h3>
-                                        <p className="text-sm text-zinc-400">Distribution by current status</p>
+                                        <h3 className="text-lg font-semibold text-zinc-100">{t('admin.dashboard.worksByStatus')}</h3>
+                                        <p className="text-sm text-zinc-400">{t('admin.dashboard.worksByStatusDesc')}</p>
                                     </div>
                                 </div>
                             </CardHeader>
@@ -869,7 +873,7 @@ export default function UltraPremiumDashboard() {
                                 {isWorksLoading ? (
                                     <ChartSkeleton height={300} />
                                 ) : workDistributionData.length === 0 ? (
-                                    <EmptyState message="No work status data available" />
+                                    <EmptyState message={t('admin.dashboard.noWorkStatus')} />
                                 ) : (
                                     <div className="h-[300px]">
                                         <ResponsiveContainer width="100%" height="100%">
@@ -895,7 +899,7 @@ export default function UltraPremiumDashboard() {
                                                         borderRadius: '8px',
                                                         color: '#fafafa',
                                                     }}
-                                                    formatter={(value) => [typeof value === 'number' ? value.toLocaleString() : value, 'Count']}
+                                                    formatter={(value) => [typeof value === 'number' ? value.toLocaleString() : value, t('admin.dashboard.count')]}
                                                 />
                                                 <Legend
                                                     verticalAlign="bottom"
@@ -926,8 +930,8 @@ export default function UltraPremiumDashboard() {
                                     <TrendingUp className="w-5 h-5 text-amber-500" />
                                 </div>
                                 <div>
-                                    <h3 className="text-lg font-semibold text-zinc-100">Work Trends Over Time</h3>
-                                    <p className="text-sm text-zinc-400">Works created vs completed daily</p>
+                                    <h3 className="text-lg font-semibold text-zinc-100">{t('admin.dashboard.workTrends')}</h3>
+                                    <p className="text-sm text-zinc-400">{t('admin.dashboard.workTrendsDesc')}</p>
                                 </div>
                             </div>
                         </CardHeader>
@@ -935,7 +939,7 @@ export default function UltraPremiumDashboard() {
                             {isWorksLoading ? (
                                 <ChartSkeleton height={300} />
                             ) : workTrendData.length === 0 ? (
-                                <EmptyState message="No work trend data available" />
+                                <EmptyState message={t('admin.dashboard.noWorkTrend')} />
                             ) : (
                                 <div className="h-[300px]">
                                     <ResponsiveContainer width="100%" height="100%">
@@ -965,7 +969,7 @@ export default function UltraPremiumDashboard() {
                                             <Legend />
                                             <Bar
                                                 dataKey="created"
-                                                name="Created"
+                                                name={t('certificates.created')}
                                                 fill="#f59e0b"
                                                 radius={[4, 4, 0, 0]}
                                                 animationDuration={1500}
@@ -973,7 +977,7 @@ export default function UltraPremiumDashboard() {
                                             <Line
                                                 type="monotone"
                                                 dataKey="completed"
-                                                name="Completed"
+                                                name={t('workOrders.completed')}
                                                 stroke="#10b981"
                                                 strokeWidth={2}
                                                 dot={{ fill: '#10b981', strokeWidth: 0, r: 4 }}
@@ -1005,13 +1009,13 @@ export default function UltraPremiumDashboard() {
                                             <Activity className="w-5 h-5 text-amber-500" />
                                         </div>
                                         <div>
-                                            <h3 className="text-lg font-semibold text-zinc-100">Live Activity</h3>
-                                            <p className="text-sm text-zinc-400">Real-time system events</p>
+                                            <h3 className="text-lg font-semibold text-zinc-100">{t('admin.dashboard.liveActivity')}</h3>
+                                            <p className="text-sm text-zinc-400">{t('admin.dashboard.liveActivityDesc')}</p>
                                         </div>
                                     </div>
                                     <div className="flex items-center gap-2">
                                         <ActivityPulse active={true} size="sm" />
-                                        <span className="text-xs text-emerald-400">Live</span>
+                                        <span className="text-xs text-emerald-400">{t('common.live')}</span>
                                     </div>
                                 </div>
                             </CardHeader>
@@ -1020,7 +1024,7 @@ export default function UltraPremiumDashboard() {
                                     {isLogsLoading ? (
                                         <TableSkeleton rows={6} />
                                     ) : activityLogs.length === 0 ? (
-                                        <EmptyState message="No activity logs available" />
+                                        <EmptyState message={t('admin.dashboard.noActivityLogs')} />
                                     ) : (
                                         activityLogs.slice(0, 20).map((log, index) => (
                                             <motion.div
@@ -1067,14 +1071,14 @@ export default function UltraPremiumDashboard() {
                                         <Building2 className="w-5 h-5 text-amber-500" />
                                     </div>
                                     <div>
-                                        <h3 className="text-lg font-semibold text-zinc-100">Top Companies by Activity</h3>
-                                        <p className="text-sm text-zinc-400">Most active tenants on the platform</p>
+                                        <h3 className="text-lg font-semibold text-zinc-100">{t('admin.dashboard.topCompanies')}</h3>
+                                        <p className="text-sm text-zinc-400">{t('admin.dashboard.topCompaniesDesc')}</p>
                                     </div>
                                 </div>
                             </CardHeader>
                             <CardContent className="p-6">
                                 {topCompanies.length === 0 ? (
-                                    <EmptyState message="No company data available" />
+                                    <EmptyState message={t('admin.dashboard.noCompanyData')} />
                                 ) : (
                                     <div className="space-y-3">
                                         {topCompanies.slice(0, 5).map((company, index) => (
@@ -1088,9 +1092,9 @@ export default function UltraPremiumDashboard() {
                                                 <div className="flex-1 min-w-0">
                                                     <p className="text-sm font-medium text-zinc-200 truncate">{company.name}</p>
                                                     <div className="flex items-center gap-3 mt-1 text-xs text-zinc-500">
-                                                        <span>{company.userCount} users</span>
+                                                        <span>{t('admin.dashboard.usersCount', { count: company.userCount })}</span>
                                                         <span>•</span>
-                                                        <span>{company.workCount} works</span>
+                                                        <span>{t('admin.dashboard.worksCount', { count: company.workCount })}</span>
                                                     </div>
                                                 </div>
                                                 {company.trend !== undefined && (
@@ -1121,12 +1125,12 @@ export default function UltraPremiumDashboard() {
                                         <Users className="w-5 h-5 text-amber-500" />
                                     </div>
                                     <div>
-                                        <h3 className="text-lg font-semibold text-zinc-100">Recent Users</h3>
-                                        <p className="text-sm text-zinc-400">Latest user activity across platform</p>
+                                        <h3 className="text-lg font-semibold text-zinc-100">{t('admin.dashboard.recentUsers')}</h3>
+                                        <p className="text-sm text-zinc-400">{t('admin.dashboard.recentUsersDesc')}</p>
                                     </div>
                                 </div>
                                 <Button variant="ghost" size="sm" className="text-amber-500 hover:text-amber-400 hover:bg-amber-500/10">
-                                    View All
+                                    {t('admin.dashboard.viewAll')}
                                     <ArrowUpRight className="w-4 h-4 ml-1" />
                                 </Button>
                             </div>
@@ -1136,19 +1140,19 @@ export default function UltraPremiumDashboard() {
                                 <table className="w-full">
                                     <thead>
                                         <tr className="border-b border-white/10">
-                                            <th className="text-left py-4 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">User</th>
-                                            <th className="text-left py-4 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">Company</th>
-                                            <th className="text-left py-4 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">Role</th>
-                                            <th className="text-left py-4 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">Works</th>
-                                            <th className="text-left py-4 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">Status</th>
-                                            <th className="text-left py-4 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">Last Active</th>
+                                            <th className="text-left py-4 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">{t('admin.dashboard.table.user')}</th>
+                                            <th className="text-left py-4 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">{t('admin.dashboard.table.company')}</th>
+                                            <th className="text-left py-4 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">{t('personnel.role')}</th>
+                                            <th className="text-left py-4 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">{t('admin.dashboard.table.works')}</th>
+                                            <th className="text-left py-4 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">{t('common.status')}</th>
+                                            <th className="text-left py-4 px-6 text-xs font-medium text-zinc-500 uppercase tracking-wider">{t('devices.lastActive')}</th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-white/5">
                                         {recentUsers.length === 0 ? (
                                             <tr>
                                                 <td colSpan={6} className="py-8 text-center text-zinc-400">
-                                                    No recent users data available
+                                                    {t('admin.dashboard.noRecentUsers')}
                                                 </td>
                                             </tr>
                                         ) : (
@@ -1197,12 +1201,12 @@ export default function UltraPremiumDashboard() {
                                                             <span className={`w-1.5 h-1.5 rounded-full ${
                                                                 user.status === 'active' ? 'bg-emerald-400' : 'bg-zinc-500'
                                                             }`} />
-                                                            {user.status === 'active' ? 'Active' : 'Inactive'}
+                                                            {user.status === 'active' ? t('common.active') : t('common.inactive')}
                                                         </span>
                                                     </td>
                                                     <td className="py-4 px-6">
                                                         <span className="text-sm text-zinc-400">
-                                                            {(user.lastActive ? formatDistanceToNow(new Date(user.lastActive), { addSuffix: true }) : "never")}
+                                                            {(user.lastActive ? formatDistanceToNow(new Date(user.lastActive), { addSuffix: true }) : t('admin.dashboard.never'))}
                                                         </span>
                                                     </td>
                                                 </tr>
@@ -1231,26 +1235,26 @@ export default function UltraPremiumDashboard() {
                                         <Activity className="w-5 h-5 text-amber-500" />
                                     </div>
                                     <div>
-                                        <h3 className="text-lg font-semibold text-zinc-100">AI Usage & Cost</h3>
-                                        <p className="text-sm text-zinc-400">Token kullanımı, maliyet ve model dağılımı ({selectedPeriod})</p>
+                                        <h3 className="text-lg font-semibold text-zinc-100">{t('admin.dashboard.aiUsage')}</h3>
+                                        <p className="text-sm text-zinc-400">{t('admin.dashboard.aiUsageDesc', { period: selectedPeriod })}</p>
                                     </div>
                                 </div>
                                 {aiUsage?.totals && (
                                     <div className="hidden md:flex items-center gap-5 text-right">
                                         <div>
-                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500">Çağrı</p>
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500">{t('admin.dashboard.calls')}</p>
                                             <p className="text-lg font-semibold text-zinc-100">{aiUsage.totals.calls.toLocaleString()}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500">Token</p>
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500">{t('admin.dashboard.tokens')}</p>
                                             <p className="text-lg font-semibold text-zinc-100">{aiUsage.totals.tokens.toLocaleString()}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500">Maliyet</p>
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500">{t('admin.dashboard.cost')}</p>
                                             <p className="text-lg font-semibold text-amber-300">${(aiUsage.totals.cost ?? 0).toFixed(2)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500">Başarı</p>
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500">{t('common.success')}</p>
                                             <p className="text-lg font-semibold text-emerald-300">{(aiUsage.totals.successRate ?? 0).toFixed(1)}%</p>
                                         </div>
                                     </div>
@@ -1261,12 +1265,12 @@ export default function UltraPremiumDashboard() {
                             {isAiLoading ? (
                                 <ChartSkeleton height={260} />
                             ) : !aiUsage || (aiUsage.totals?.calls ?? 0) === 0 ? (
-                                <EmptyState message="Bu dönem için AI kullanımı kaydı yok" />
+                                <EmptyState message={t('admin.dashboard.noAiUsage')} />
                             ) : (
                                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                                     {/* Daily token trend */}
                                     <div className="lg:col-span-2 h-[260px]">
-                                        <p className="text-xs uppercase tracking-wider text-zinc-500 mb-2">Günlük token kullanımı</p>
+                                        <p className="text-xs uppercase tracking-wider text-zinc-500 mb-2">{t('admin.dashboard.dailyTokenUsage')}</p>
                                         <ResponsiveContainer width="100%" height="100%">
                                             <ComposedChart data={aiUsage.dailyTrend || []} margin={{ top: 10, right: 10, bottom: 0, left: 0 }}>
                                                 <defs>
@@ -1286,7 +1290,7 @@ export default function UltraPremiumDashboard() {
 
                                     {/* By chatbot list */}
                                     <div>
-                                        <p className="text-xs uppercase tracking-wider text-zinc-500 mb-2">Chatbot türüne göre</p>
+                                        <p className="text-xs uppercase tracking-wider text-zinc-500 mb-2">{t('admin.dashboard.byChatbot')}</p>
                                         <div className="space-y-2.5">
                                             {(aiUsage.byChatbot || []).slice(0, 5).map((c: any) => {
                                                 const max = Math.max(...(aiUsage.byChatbot || []).map((x: any) => x.calls || 0), 1);
@@ -1295,7 +1299,7 @@ export default function UltraPremiumDashboard() {
                                                     <div key={c.chatbot}>
                                                         <div className="flex items-center justify-between text-xs mb-1">
                                                             <span className="text-zinc-300 font-medium uppercase">{c.chatbot}</span>
-                                                            <span className="text-zinc-500">{c.calls} çağrı · ${(c.costUsd || 0).toFixed(3)}</span>
+                                                            <span className="text-zinc-500">{t('admin.dashboard.callsCount', { count: c.calls })} · ${(c.costUsd || 0).toFixed(3)}</span>
                                                         </div>
                                                         <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
                                                             <div className="h-full bg-amber-500/60 rounded-full" style={{ width: `${pct}%` }} />
@@ -1304,7 +1308,7 @@ export default function UltraPremiumDashboard() {
                                                 );
                                             })}
                                             {(aiUsage.byChatbot || []).length === 0 && (
-                                                <p className="text-xs text-zinc-500">Veri yok</p>
+                                                <p className="text-xs text-zinc-500">{t('common.noData2')}</p>
                                             )}
                                         </div>
                                     </div>
@@ -1314,15 +1318,15 @@ export default function UltraPremiumDashboard() {
                             {/* By model — table */}
                             {aiUsage?.byModel && aiUsage.byModel.length > 0 && (
                                 <div className="mt-6 pt-6 border-t border-white/10">
-                                    <p className="text-xs uppercase tracking-wider text-zinc-500 mb-3">Modele göre kullanım</p>
+                                    <p className="text-xs uppercase tracking-wider text-zinc-500 mb-3">{t('admin.dashboard.usageByModel')}</p>
                                     <table className="w-full">
                                         <thead>
                                             <tr className="text-left text-[10px] uppercase tracking-wider text-zinc-500">
-                                                <th className="pb-2 font-medium">Model</th>
-                                                <th className="pb-2 font-medium">Provider</th>
-                                                <th className="pb-2 font-medium text-right">Çağrı</th>
-                                                <th className="pb-2 font-medium text-right">Token</th>
-                                                <th className="pb-2 font-medium text-right">Maliyet</th>
+                                                <th className="pb-2 font-medium">{t('admin.dashboard.modelTable.model')}</th>
+                                                <th className="pb-2 font-medium">{t('admin.dashboard.modelTable.provider')}</th>
+                                                <th className="pb-2 font-medium text-right">{t('admin.dashboard.calls')}</th>
+                                                <th className="pb-2 font-medium text-right">{t('admin.dashboard.tokens')}</th>
+                                                <th className="pb-2 font-medium text-right">{t('admin.dashboard.cost')}</th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -1359,8 +1363,8 @@ export default function UltraPremiumDashboard() {
                                         <Shield className="w-5 h-5 text-emerald-400" />
                                     </div>
                                     <div>
-                                        <h3 className="text-lg font-semibold text-zinc-100">System Health</h3>
-                                        <p className="text-sm text-zinc-400">DB, process ve güvenlik telemetrisi</p>
+                                        <h3 className="text-lg font-semibold text-zinc-100">{t('admin.dashboard.systemHealth')}</h3>
+                                        <p className="text-sm text-zinc-400">{t('admin.dashboard.systemHealthDesc')}</p>
                                     </div>
                                 </div>
                                 {systemHealth?.status && (
@@ -1373,7 +1377,7 @@ export default function UltraPremiumDashboard() {
                                             systemHealth.status === 'healthy' ? 'bg-emerald-400' :
                                             systemHealth.status === 'degraded' ? 'bg-amber-400' : 'bg-rose-400'
                                         }`} />
-                                        {systemHealth.status === 'healthy' ? 'Sağlıklı' : systemHealth.status === 'degraded' ? 'Yavaşlamış' : 'Sorunlu'}
+                                        {systemHealth.status === 'healthy' ? t('admin.dashboard.health.healthy') : systemHealth.status === 'degraded' ? t('admin.dashboard.health.degraded') : t('admin.dashboard.health.unhealthy')}
                                     </span>
                                 )}
                             </div>
@@ -1382,32 +1386,32 @@ export default function UltraPremiumDashboard() {
                             {isHealthLoading ? (
                                 <ChartSkeleton height={200} />
                             ) : !systemHealth ? (
-                                <EmptyState message="System health verisi alınamadı" />
+                                <EmptyState message={t('admin.dashboard.noSystemHealth')} />
                             ) : (
                                 <>
                                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                                         <div className="rounded-lg bg-white/5 border border-white/10 p-4">
-                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">DB Latency</p>
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">{t('admin.dashboard.health.dbLatency')}</p>
                                             <p className="text-2xl font-semibold text-zinc-100 font-mono">{systemHealth.checks?.database?.latencyMs ?? 0}<span className="text-sm text-zinc-500 font-sans"> ms</span></p>
-                                            <p className="text-[10px] text-zinc-500 mt-1">{systemHealth.checks?.database?.status === 'ok' ? 'Normal' : 'Yavaş'}</p>
+                                            <p className="text-[10px] text-zinc-500 mt-1">{systemHealth.checks?.database?.status === 'ok' ? t('admin.dashboard.health.normal') : t('admin.dashboard.health.slow')}</p>
                                         </div>
                                         <div className="rounded-lg bg-white/5 border border-white/10 p-4">
-                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">Uptime</p>
-                                            <p className="text-2xl font-semibold text-zinc-100 font-mono">{Math.floor((systemHealth.checks?.process?.uptimeSec ?? 0) / 3600)}<span className="text-sm text-zinc-500 font-sans"> sa</span></p>
-                                            <p className="text-[10px] text-zinc-500 mt-1">{Math.floor(((systemHealth.checks?.process?.uptimeSec ?? 0) % 3600) / 60)} dk</p>
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">{t('admin.dashboard.health.uptime')}</p>
+                                            <p className="text-2xl font-semibold text-zinc-100 font-mono">{Math.floor((systemHealth.checks?.process?.uptimeSec ?? 0) / 3600)}<span className="text-sm text-zinc-500 font-sans"> {t('admin.dashboard.health.hoursShort')}</span></p>
+                                            <p className="text-[10px] text-zinc-500 mt-1">{Math.floor(((systemHealth.checks?.process?.uptimeSec ?? 0) % 3600) / 60)} {t('admin.dashboard.health.minutesShort')}</p>
                                         </div>
                                         <div className="rounded-lg bg-white/5 border border-white/10 p-4">
-                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">Memory</p>
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">{t('admin.dashboard.health.memory')}</p>
                                             <p className="text-2xl font-semibold text-zinc-100 font-mono">{systemHealth.checks?.process?.memoryUsedMb ?? 0}<span className="text-sm text-zinc-500 font-sans"> MB</span></p>
                                             <p className="text-[10px] text-zinc-500 mt-1">heap {systemHealth.checks?.process?.memoryHeapMb ?? 0} MB</p>
                                         </div>
                                         <div className="rounded-lg bg-white/5 border border-white/10 p-4">
-                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">Failed Logins (24h)</p>
+                                            <p className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">{t('admin.dashboard.health.failedLogins')}</p>
                                             <p className={`text-2xl font-semibold font-mono ${
                                                 (systemHealth.checks?.security?.failedLogins24h ?? 0) > 20 ? 'text-rose-300' :
                                                 (systemHealth.checks?.security?.failedLogins24h ?? 0) > 5 ? 'text-amber-300' : 'text-zinc-100'
                                             }`}>{systemHealth.checks?.security?.failedLogins24h ?? 0}</p>
-                                            <p className="text-[10px] text-zinc-500 mt-1">{systemHealth.checks?.security?.accountsLockedNow ?? 0} hesap kilitli</p>
+                                            <p className="text-[10px] text-zinc-500 mt-1">{t('admin.dashboard.health.accountsLocked', { count: systemHealth.checks?.security?.accountsLockedNow ?? 0 })}</p>
                                         </div>
                                     </div>
 
@@ -1415,11 +1419,11 @@ export default function UltraPremiumDashboard() {
                                     {systemHealth.rowCounts && (
                                         <div className="mt-5 pt-5 border-t border-white/10 grid grid-cols-2 md:grid-cols-5 gap-4">
                                             {[
-                                                { label: 'Tenants', value: systemHealth.rowCounts.companies },
-                                                { label: 'Kullanıcılar', value: systemHealth.rowCounts.users },
-                                                { label: 'İş Emirleri', value: systemHealth.rowCounts.workOrders },
-                                                { label: 'Embeddings', value: systemHealth.rowCounts.embeddings },
-                                                { label: 'AI Logs (24h)', value: systemHealth.rowCounts.aiLogs24h },
+                                                { label: t('admin.nav.tenants'), value: systemHealth.rowCounts.companies },
+                                                { label: t('admin.dashboard.rowCounts.users'), value: systemHealth.rowCounts.users },
+                                                { label: t('nav.workOrders'), value: systemHealth.rowCounts.workOrders },
+                                                { label: t('admin.dashboard.rowCounts.embeddings'), value: systemHealth.rowCounts.embeddings },
+                                                { label: t('admin.dashboard.rowCounts.aiLogs'), value: systemHealth.rowCounts.aiLogs24h },
                                             ].map((r) => (
                                                 <div key={r.label}>
                                                     <p className="text-[10px] uppercase tracking-wider text-zinc-500 mb-0.5">{r.label}</p>
@@ -1430,11 +1434,11 @@ export default function UltraPremiumDashboard() {
                                     )}
 
                                     <div className="mt-4 flex items-center justify-between text-[10px] text-zinc-500">
-                                        <span>Son güncelleme: {systemHealth.generatedAt ? new Date(systemHealth.generatedAt).toLocaleTimeString('tr-TR') : '-'}</span>
+                                        <span>{t('admin.dashboard.lastUpdatedAt', { time: systemHealth.generatedAt ? new Date(systemHealth.generatedAt).toLocaleTimeString('tr-TR') : '-' })}</span>
                                         <button
                                             onClick={() => refetchHealth()}
                                             className="text-zinc-400 hover:text-zinc-100 underline-offset-2 hover:underline"
-                                        >Yenile</button>
+                                        >{t('common.refresh')}</button>
                                     </div>
                                 </>
                             )}

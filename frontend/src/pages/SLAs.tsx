@@ -47,7 +47,7 @@ export default function SLAs() {
       queryClient.invalidateQueries({ queryKey: ['sla'] });
       closeModal();
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error || 'Create failed'),
+    onError: (e: any) => toast.error(e?.response?.data?.error || t('sla.createFailed')),
   });
 
   const updateMut = useMutation({
@@ -58,7 +58,7 @@ export default function SLAs() {
       queryClient.invalidateQueries({ queryKey: ['sla'] });
       closeModal();
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error || 'Update failed'),
+    onError: (e: any) => toast.error(e?.response?.data?.error || t('sla.updateFailed')),
   });
 
   function openCreate() {
@@ -229,7 +229,7 @@ export default function SLAs() {
                   <button
                     onClick={() => toggleActive(sla)}
                     className="btn btn-sm btn-ghost flex items-center gap-1"
-                    title={sla.isActive ? 'Deactivate' : 'Activate'}
+                    title={sla.isActive ? t('sla.deactivate') : t('sla.activate')}
                   >
                     <Power size={14} />
                   </button>

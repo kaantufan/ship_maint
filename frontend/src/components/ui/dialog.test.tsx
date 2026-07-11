@@ -26,6 +26,15 @@ vi.mock('react-dom', async (importOriginal) => {
     };
 });
 
+// dialog.tsx reads its close-button aria-label via useTranslation. This test
+// file imports the component in isolation (no i18n singleton in the graph), so
+// stub react-i18next to resolve the one key it uses to its en.json value.
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({
+        t: (key: string) => (key === 'common.closeDialog' ? 'Close dialog' : key),
+    }),
+}));
+
 afterEach(() => {
     document.getElementById('dialog-portal-root')?.remove();
 });

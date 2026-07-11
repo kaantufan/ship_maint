@@ -402,7 +402,7 @@ export default function CertificateCreate() {
                   <div className="border-2 border-dashed border-n-border rounded-lg p-4 text-center hover:border-n-accent/50 transition-colors">
                     <Upload size={24} className="mx-auto text-n-muted mb-2" />
                     <p className="text-sm text-n-muted">{i18t('certificates.uploadDocument')}</p>
-                    <p className="text-xs text-n-muted mt-1">PDF, DOC, JPG up to 10MB</p>
+                    <p className="text-xs text-n-muted mt-1">{i18t('certificates.uploadHint')}</p>
                   </div>
                 </div>
               )}

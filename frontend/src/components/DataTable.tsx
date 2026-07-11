@@ -1,5 +1,6 @@
 import { useState, useMemo, ReactNode } from 'react';
 import { CaretUp as ChevronUp, CaretDown as ChevronDown, CaretUpDown as ChevronsUpDown, CaretLeft as ChevronLeft, CaretRight as ChevronRight } from '@phosphor-icons/react';
+import { useTranslation } from 'react-i18next';
 
 interface Column<T> {
     key: string;
@@ -30,9 +31,11 @@ type SortDir = 'asc' | 'desc' | null;
 export default function DataTable<T extends Record<string, any>>({
     columns, data, keyField = 'id', pageSize = 10,
     currentPage: externalPage, totalItems: externalTotal,
-    onPageChange, onRowClick, emptyMessage = 'No data found',
+    onPageChange, onRowClick, emptyMessage,
     loading = false, compact = false, serverPagination = false,
 }: DataTableProps<T>) {
+    const { t } = useTranslation();
+    const resolvedEmptyMessage = emptyMessage ?? t('common.noData');
     const [sortKey, setSortKey] = useState<string | null>(null);
     const [sortDir, setSortDir] = useState<SortDir>(null);
     const [internalPage, setInternalPage] = useState(1);
@@ -148,7 +151,7 @@ export default function DataTable<T extends Record<string, any>>({
                         {paginatedData.length === 0 ? (
                             <tr>
                                 <td colSpan={columns.length} className="px-5 py-16 text-center">
-                                    <p className="text-sm text-n-muted">{emptyMessage}</p>
+                                    <p className="text-sm text-n-muted">{resolvedEmptyMessage}</p>
                                 </td>
                             </tr>
                         ) : (
@@ -182,14 +185,19 @@ export default function DataTable<T extends Record<string, any>>({
                 <div className="flex items-center justify-between px-5 py-3"
                      style={{ borderTop: '1px solid rgb(var(--n-border))', background: 'rgb(var(--n-bg-0))' }}>
                     <p className="text-xs text-n-muted">
-                        Showing <span className="font-semibold text-n-text-sub">{Math.min((page - 1) * pageSize + 1, totalItems)}-{Math.min(page * pageSize, totalItems)}</span> of <span className="font-semibold text-n-text-sub">{totalItems}</span> records
-                        {' · '}Page <span className="font-semibold text-n-text-sub">{page}</span> of {totalPages}
+                        {t('table.pagination', {
+                            from: Math.min((page - 1) * pageSize + 1, totalItems),
+                            to: Math.min(page * pageSize, totalItems),
+                            total: totalItems,
+                            page,
+                            pages: totalPages,
+                        })}
                     </p>
                     <div className="flex items-center gap-1">
                         <button
                             onClick={() => goToPage(page - 1)}
                             disabled={page === 1}
-                            aria-label="Previous page"
+                            aria-label={t('common.previous')}
                             className="p-1.5 rounded-lg text-n-muted disabled:opacity-30 disabled:cursor-not-allowed transition-colors duration-180 hover:text-n-text"
                             style={{ background: 'transparent' }}
                             onMouseEnter={e => { if (page !== 1) (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'; }}
@@ -222,7 +230,7 @@ export default function DataTable<T extends Record<string, any>>({
                         <button
                             onClick={() => goToPage(page + 1)}
                             disabled={page === totalPages}
-                            aria-label="Next page"
+                            aria-label={t('common.next')}
                             className="p-1.5 rounded-lg text-n-muted disabled:opacity-30 disabled:cursor-not-allowed transition-colors duration-180 hover:text-n-text"
                             style={{ background: 'transparent' }}
                             onMouseEnter={e => { if (page !== totalPages) (e.currentTarget as HTMLButtonElement).style.background = 'var(--n-stroke-soft)'; }}

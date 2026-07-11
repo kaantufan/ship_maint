@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { qrAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import { QrCode, DownloadSimple as Download, X, Copy, Check } from '@phosphor-icons/react';
@@ -21,6 +22,7 @@ export default function QRCodeButton({
     size = 'sm',
     variant = 'button',
 }: QRCodeButtonProps) {
+    const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const [copied, setCopied] = useState(false);
 
@@ -70,7 +72,7 @@ export default function QRCodeButton({
         if (!printWindow) return;
         printWindow.document.write(`
             <html>
-            <head><title>QR Code - ${qrInfo.entityName || entityId}</title></head>
+            <head><title>${t('qr.title')} - ${qrInfo.entityName || entityId}</title></head>
             <body style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;margin:0;font-family:sans-serif;">
                 <img src="${qrInfo.pngDataUrl}" style="width:250px;height:250px;" />
                 <p style="margin-top:16px;font-size:14px;font-weight:bold;">${qrInfo.entityName || ''}</p>
@@ -94,13 +96,13 @@ export default function QRCodeButton({
                     }`}
                 >
                     <QrCode className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-                    QR Code
+                    {t('qr.title')}
                 </button>
             ) : (
                 <button
                     onClick={() => setOpen(true)}
                     className="p-1.5 rounded-lg hover:bg-n-panel-alt text-n-muted transition-colors duration-200"
-                    title="QR Code"
+                    title={t('qr.title')}
                 >
                     <QrCode className="h-4 w-4" />
                 </button>
@@ -135,7 +137,7 @@ export default function QRCodeButton({
                                 </button>
 
                                 <h3 className="text-lg font-semibold text-n-text mb-1">
-                                    QR Code
+                                    {t('qr.title')}
                                 </h3>
                                 <p className="text-sm text-n-muted mb-4">
                                     {entityName || qrInfo?.entityName || entityId}
@@ -151,7 +153,7 @@ export default function QRCodeButton({
                                         <div className="bg-white rounded-lg p-4 flex justify-center mb-4 border border-n-border">
                                             <img
                                                 src={qrInfo.pngDataUrl}
-                                                alt="QR Code"
+                                                alt={t('qr.title')}
                                                 className="w-48 h-48"
                                             />
                                         </div>
@@ -191,12 +193,12 @@ export default function QRCodeButton({
                                                 className="flex flex-col items-center gap-1 p-2 rounded-lg bg-n-panel-alt hover:bg-n-panel-alt/80 text-n-text-sub transition-colors duration-200"
                                             >
                                                 <QrCode className="h-4 w-4" />
-                                                <span className="text-xs">Print</span>
+                                                <span className="text-xs">{t('qr.print')}</span>
                                             </button>
                                         </div>
                                     </>
                                 ) : (
-                                    <p className="text-sm text-n-muted text-center py-8">Failed to load QR code.</p>
+                                    <p className="text-sm text-n-muted text-center py-8">{t('qr.loadError')}</p>
                                 )}
                             </motion.div>
                         </div>

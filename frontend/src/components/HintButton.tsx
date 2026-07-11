@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { Info } from '@phosphor-icons/react';
+import { useTranslation } from 'react-i18next';
 
 interface HintButtonProps {
     hint: string;
@@ -10,6 +11,7 @@ interface HintButtonProps {
  * Neryth 3.0: fade + 8px slide animation, glass surface, max 300px.
  */
 export default function HintButton({ hint }: HintButtonProps) {
+    const { t } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
     const [alignRight, setAlignRight] = useState(false);
     const ref = useRef<HTMLDivElement>(null);
@@ -55,7 +57,7 @@ export default function HintButton({ hint }: HintButtonProps) {
                         : '1px solid var(--n-stroke-soft)',
                     background: isOpen ? 'rgb(var(--n-accent) / 0.10)' : 'transparent',
                 }}
-                title="Info"
+                title={t('common.info')}
                 type="button"
             >
                 <Info size={11} weight="bold" />
@@ -78,7 +80,7 @@ export default function HintButton({ hint }: HintButtonProps) {
                             <Info size={9} className="text-n-accent" weight="bold" />
                         </div>
                         <span className="text-xs font-semibold tracking-wide text-n-accent">
-                            What is this?
+                            {t('hint.whatIsThis')}
                         </span>
                     </div>
                     {/* Content */}

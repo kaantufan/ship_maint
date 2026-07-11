@@ -91,7 +91,7 @@ export default function WorkOrderDetail() {
                 setComments(prev => [...prev, newComment]);
             }
         } catch (error: any) {
-            toast.error(error.response?.data?.error?.message || 'Failed to send comment');
+            toast.error(error.response?.data?.error?.message || i18t('workOrders.comment.sendFailed'));
             throw error;
         }
     };
@@ -105,7 +105,7 @@ export default function WorkOrderDetail() {
                 setEditingComment(null);
             }
         } catch (error: any) {
-            toast.error(error.response?.data?.error?.message || 'Failed to update comment');
+            toast.error(error.response?.data?.error?.message || i18t('workOrders.comment.updateFailed'));
         }
     }, [id]);
 
@@ -115,7 +115,7 @@ export default function WorkOrderDetail() {
             await workOrdersAPI.deleteComment(id, commentId);
             setComments(prev => prev.filter(c => c.id !== commentId));
         } catch (error: any) {
-            toast.error(error.response?.data?.error?.message || 'Failed to delete comment');
+            toast.error(error.response?.data?.error?.message || i18t('workOrders.comment.deleteFailed'));
         }
     };
 
@@ -163,15 +163,15 @@ export default function WorkOrderDetail() {
     const handleStatusChange = async (newStatus: string) => {
         try {
             await workOrdersAPI.changeStatus(id!, newStatus, workOrder?.version);
-            toast.success('Status updated');
+            toast.success(i18t('workOrders.statusUpdated'));
             invalidate();
         } catch (error: any) {
             if (error.response?.status === 409) {
-                toast.error('This record has been modified by another user. Refreshing page...');
+                toast.error(i18t('workOrders.recordModifiedRefresh'));
                 invalidate();
                 return;
             }
-            toast.error(error.response?.data?.error || 'Could not change status');
+            toast.error(error.response?.data?.error || i18t('workOrders.statusChangeFailed'));
         }
     };
 
@@ -185,16 +185,16 @@ export default function WorkOrderDetail() {
                 version: workOrder?.version
             });
             setShowCompleteModal(false);
-            toast.success('Work order completed');
+            toast.success(i18t('workOrders.completedToast'));
             invalidate();
         } catch (error: any) {
             if (error.response?.status === 409) {
-                toast.error('This work order has been modified by another user. Refreshing page...');
+                toast.error(i18t('workOrders.woModifiedRefresh'));
                 invalidate();
                 setShowCompleteModal(false);
                 return;
             }
-            toast.error(error.response?.data?.error || 'Work order could not be completed');
+            toast.error(error.response?.data?.error || i18t('workOrders.completeFailed'));
         } finally {
             setSubmitting(false);
         }
@@ -208,7 +208,7 @@ export default function WorkOrderDetail() {
             invalidate();
         } catch (error) {
             console.error('Failed to add checklist item:', error);
-            toast.error('Could not add checklist item');
+            toast.error(i18t('workOrders.checklistAddFailed'));
         }
     };
 
@@ -237,11 +237,11 @@ export default function WorkOrderDetail() {
                 waitReasonCode: waitReasonCode || null,
                 waitReasonNote: waitReasonNote || null
             });
-            toast.success(waitReasonCode ? 'Waiting reason set' : 'Waiting reason cleared');
+            toast.success(waitReasonCode ? i18t('workOrders.waitReasonSet') : i18t('workOrders.waitReasonCleared'));
             setEditingWaitReason(false);
             invalidate();
         } catch (error: any) {
-            toast.error(error.response?.data?.error || 'Could not update waiting reason');
+            toast.error(error.response?.data?.error || i18t('workOrders.waitReasonFailed'));
         } finally {
             setWaitReasonSaving(false);
         }
@@ -256,10 +256,10 @@ export default function WorkOrderDetail() {
     const handleDelete = async () => {
         try {
             await workOrdersAPI.delete(id!);
-            toast.success('Work order deleted');
+            toast.success(i18t('workOrders.deletedToast'));
             navigate('/work-orders');
         } catch (error: any) {
-            toast.error(error.response?.data?.error || 'Work order could not be deleted');
+            toast.error(error.response?.data?.error || i18t('workOrders.deleteFailedToast'));
         }
     };
 
@@ -296,8 +296,8 @@ export default function WorkOrderDetail() {
     if (!workOrder) {
         return (
             <div className="text-center py-16">
-                <p className="text-n-muted">Work order not found</p>
-                <button onClick={() => navigate('/work-orders')} className="btn-primary mt-4">Go Back</button>
+                <p className="text-n-muted">{i18t('workOrders.notFound')}</p>
+                <button onClick={() => navigate('/work-orders')} className="btn-primary mt-4">{i18t('common.goBack')}</button>
             </div>
         );
     }
@@ -336,22 +336,22 @@ export default function WorkOrderDetail() {
                     <div className="flex items-center gap-2 flex-shrink-0">
                         {workOrder.status === 'DRAFT' && (
                             <button onClick={() => handleStatusChange('OPEN')} className="btn-primary flex items-center gap-1.5 text-sm">
-                                <Play size={14} /> Start
+                                <Play size={14} /> {i18t('workOrders.start')}
                             </button>
                         )}
                         {workOrder.status === 'OPEN' && (
                             <button onClick={() => handleStatusChange('IN_PROGRESS')} className="btn-primary flex items-center gap-1.5 text-sm">
-                                <Play size={14} /> Continue
+                                <Play size={14} /> {i18t('workOrders.continue')}
                             </button>
                         )}
                         {workOrder.status === 'IN_PROGRESS' && (
                             <button onClick={() => setShowCompleteModal(true)} className="btn-success flex items-center gap-1.5 text-sm">
-                                <CheckCircle2 size={14} /> Complete
+                                <CheckCircle2 size={14} /> {i18t('workOrders.complete')}
                             </button>
                         )}
                         {workOrder.status !== 'CANCELLED' && canManage && (
                             <button onClick={() => handleStatusChange('CANCELLED')} className="btn-secondary text-n-crit flex items-center gap-1.5 text-sm">
-                                <XCircle size={14} /> Cancel
+                                <XCircle size={14} /> {i18t('workOrders.cancelAction')}
                             </button>
                         )}
                         {canManage && (
@@ -589,7 +589,7 @@ export default function WorkOrderDetail() {
                 <div className="space-y-4">
                     {/* Details card */}
                     <div className="bg-n-panel rounded-lg border border-n-border p-5 space-y-4 shadow-panel">
-                        <h3 className="text-sm font-semibold text-n-text flex items-center gap-1.5">{i18t('workOrders.details', 'Details')} <HintButton hint={`Shows the work order's ${t.facility.toLowerCase()}, ${t.system.toLowerCase()}, ${t.part.toLowerCase()}, date, and assignment information. When a work order is completed, a maintenance record is automatically created.`} /></h3>
+                        <h3 className="text-sm font-semibold text-n-text flex items-center gap-1.5">{i18t('workOrders.details', 'Details')} <HintButton hint={i18t('workOrders.detailsHint', { facility: t.facility.toLowerCase(), system: t.system.toLowerCase(), part: t.part.toLowerCase() })} /></h3>
 
                         <div className="space-y-3">
                             {workOrder.facility && (
@@ -706,7 +706,7 @@ export default function WorkOrderDetail() {
                                         </button>
                                     )}
                                     {!canEdit && (
-                                        <p className="text-xs text-n-muted text-center">No waiting reason set</p>
+                                        <p className="text-xs text-n-muted text-center">{i18t('workOrders.noWaitingReasonSet')}</p>
                                     )}
                                 </div>
                             )}
@@ -716,9 +716,9 @@ export default function WorkOrderDetail() {
                     {/* Linked maintenance record */}
                     {workOrder.maintenanceRecord && (
                         <div className="bg-n-panel rounded-lg border border-n-border p-5 shadow-panel">
-                            <h3 className="text-sm font-semibold text-n-text mb-2">Maintenance Record</h3>
+                            <h3 className="text-sm font-semibold text-n-text mb-2">{i18t('workOrders.maintenanceRecord')}</h3>
                             <p className="text-sm text-n-muted">
-                                Date: {formatDate(workOrder.maintenanceRecord.performedDate)}
+                                {i18t('common.date')}: {formatDate(workOrder.maintenanceRecord.performedDate)}
                             </p>
                             <p className="text-sm">
                                 <StatusBadge status={workOrder.maintenanceRecord.status} size="sm" className="mt-1" />
@@ -736,10 +736,10 @@ export default function WorkOrderDetail() {
                         animate={{ opacity: 1, scale: 1 }}
                         className="bg-n-panel rounded-lg border border-n-border shadow-elevated max-w-lg w-full p-6"
                     >
-                        <h3 className="text-lg font-semibold text-n-text mb-4">Complete Work Order</h3>
+                        <h3 className="text-lg font-semibold text-n-text mb-4">{i18t('workOrders.completeModalTitle')}</h3>
                         <div className="space-y-4">
                             <div>
-                                <label className="label">Work Description</label>
+                                <label className="label">{i18t('workOrders.workDescription')}</label>
                                 <textarea
                                     value={completionForm.workDescription}
                                     onChange={(e) => setCompletionForm({ ...completionForm, workDescription: e.target.value })}
@@ -749,7 +749,7 @@ export default function WorkOrderDetail() {
                                 />
                             </div>
                             <div>
-                                <label className="label">Actual Duration (hours)</label>
+                                <label className="label">{i18t('workOrders.actualDuration')}</label>
                                 <input
                                     type="number"
                                     step="0.5"
@@ -760,7 +760,7 @@ export default function WorkOrderDetail() {
                                 />
                             </div>
                             <div>
-                                <label className="label">Notes</label>
+                                <label className="label">{i18t('common.notes')}</label>
                                 <textarea
                                     value={completionForm.notes}
                                     onChange={(e) => setCompletionForm({ ...completionForm, notes: e.target.value })}
@@ -770,9 +770,9 @@ export default function WorkOrderDetail() {
                             </div>
                         </div>
                         <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-n-border">
-                            <button onClick={() => setShowCompleteModal(false)} className="btn-secondary">Cancel</button>
+                            <button onClick={() => setShowCompleteModal(false)} className="btn-secondary">{i18t('common.cancel')}</button>
                             <button onClick={handleComplete} disabled={submitting} className="btn-success">
-                                {submitting ? 'Completing...' : 'Complete'}
+                                {submitting ? i18t('workOrders.completing') : i18t('workOrders.complete')}
                             </button>
                         </div>
                     </motion.div>
@@ -784,9 +784,9 @@ export default function WorkOrderDetail() {
                 isOpen={showDeleteConfirm}
                 onClose={() => setShowDeleteConfirm(false)}
                 onConfirm={handleDelete}
-                title="Delete Work Order"
-                message={`Are you sure you want to delete work order "${workOrder.workOrderNumber} - ${workOrder.title}"?`}
-                confirmText="Delete"
+                title={i18t('workOrders.deleteTitle')}
+                message={i18t('workOrders.deleteConfirm')}
+                confirmText={i18t('common.delete')}
                 isDestructive
             />
         </div>

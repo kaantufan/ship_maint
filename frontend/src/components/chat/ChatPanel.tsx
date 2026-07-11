@@ -26,6 +26,7 @@ interface ChatPanelProps {
 // CHATBOT_META resolved inside component for i18n
 
 function ConfidenceBadge({ confidence }: { confidence?: number }) {
+  const { t } = useTranslation();
   if (confidence == null) return null;
   const color =
     confidence > 0.8
@@ -36,7 +37,7 @@ function ConfidenceBadge({ confidence }: { confidence?: number }) {
   return (
     <span
       className={`inline-block w-2 h-2 rounded-full ${color} ml-2`}
-      title={`Confidence: ${Math.round(confidence * 100)}%`}
+      title={t('chat.confidenceTooltip', { percent: Math.round(confidence * 100) })}
     />
   );
 }
@@ -165,7 +166,7 @@ export default function ChatPanel({
                 type="button"
                 onClick={onClose}
                 className="p-1 rounded hover:bg-n-panel text-n-muted hover:text-n-text transition-colors"
-                aria-label="Minimize"
+                aria-label={t('chat.minimizeAria')}
               >
                 <Minus className="w-4 h-4" />
               </button>
@@ -173,7 +174,7 @@ export default function ChatPanel({
                 type="button"
                 onClick={onClose}
                 className="p-1 rounded hover:bg-n-panel text-n-muted hover:text-n-text transition-colors"
-                aria-label="Close"
+                aria-label={t('common.close')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -286,7 +287,7 @@ export default function ChatPanel({
                   onClick={clearChat}
                   className="text-xs text-n-muted hover:text-n-text-sub transition-colors"
                 >
-                  Clear History
+                  {t('chat.clearHistory')}
                 </button>
               </div>
             )}

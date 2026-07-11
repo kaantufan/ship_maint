@@ -14,25 +14,8 @@ import toast from 'react-hot-toast';
 import { FindingsList } from '../components/surveys/FindingsList';
 import { motion } from 'framer-motion';
 
-// Survey type labels
-const surveyTypeLabels: Record<string, string> = {
-    ANNUAL: 'Annual Survey',
-    INTERMEDIATE: 'Intermediate Survey',
-    SPECIAL: 'Special Survey',
-    TAIL_SHAFT: 'Tail Shaft Survey',
-    BOILER: 'Boiler Survey',
-    SAFETY_EQUIPMENT: 'Safety Equipment Survey',
-    SAFETY_RADIO: 'Safety Radio Survey',
-    SAFETY_CONSTRUCTION: 'Safety Construction Survey',
-    LOAD_LINE: 'Load Line Survey',
-    IOPP: 'IOPP Survey',
-    ISPP: 'ISPP Survey',
-    IAPP: 'IAPP Survey',
-    CAS: 'CAS Survey',
-    CONTINUOUS: 'Continuous Survey',
-    BOTTOM: 'Bottom Survey',
-    OTHER: 'Other Survey',
-};
+// Survey type values — labels resolved via i18n (surveys.types.*)
+const SURVEY_TYPES = Object.values(SurveyType);
 
 // Class society labels
 const classSocietyLabels: Record<string, string> = {
@@ -183,7 +166,7 @@ export default function SurveyCreate() {
             navigate('/surveys');
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || (isEditMode ? 'Failed to update survey' : 'Failed to create survey'));
+            toast.error(error.response?.data?.error?.message || (isEditMode ? i18t('surveys.updateFailed') : i18t('surveys.createFailed')));
         },
     });
 
@@ -198,25 +181,25 @@ export default function SurveyCreate() {
 
             // Validate required fields
             if (!data.surveyType) {
-                toast.error('Survey type is required');
+                toast.error(i18t('surveys.typeRequired'));
                 setSubmitting(false);
                 return;
             }
 
             if (!data.facilityId) {
-                toast.error(`${t.facility} is required`);
+                toast.error(i18t('surveys.facilityRequired', { facility: t.facility }));
                 setSubmitting(false);
                 return;
             }
 
             if (!data.dueDate) {
-                toast.error('Due date is required');
+                toast.error(i18t('surveys.dueDateRequired'));
                 setSubmitting(false);
                 return;
             }
 
             if (!data.classSociety) {
-                toast.error('Class society is required');
+                toast.error(i18t('surveys.classSocietyRequired'));
                 setSubmitting(false);
                 return;
             }
@@ -226,7 +209,7 @@ export default function SurveyCreate() {
                 const windowStart = new Date(data.windowStart);
                 const windowEnd = new Date(data.windowEnd);
                 if (windowEnd < windowStart) {
-                    toast.error('Window end date cannot be before window start date');
+                    toast.error(i18t('surveys.windowInvalid'));
                     setSubmitting(false);
                     return;
                 }
@@ -264,10 +247,10 @@ export default function SurveyCreate() {
                     <AlertTriangle className="w-8 h-8 text-n-crit" />
                 </div>
                 <p className="text-lg font-semibold text-n-text">{i18t('common.unauthorized') || 'Unauthorized'}</p>
-                <p className="text-n-muted mt-1 text-sm">You need MANAGER or higher role to create/edit surveys.</p>
+                <p className="text-n-muted mt-1 text-sm">{i18t('surveys.permissionDenied')}</p>
                 <button onClick={() => navigate('/surveys')} className="btn-secondary mt-4">
                     <ArrowLeft className="w-4 h-4 mr-2" />
-                    Back to Surveys
+                    {i18t('surveys.backToList')}
                 </button>
             </div>
         );
@@ -327,12 +310,12 @@ export default function SurveyCreate() {
                                         {...register('surveyType', { required: true })}
                                         className="input w-full"
                                     >
-                                        {Object.entries(surveyTypeLabels).map(([value, label]) => (
-                                            <option key={value} value={value}>{label}</option>
+                                        {SURVEY_TYPES.map((value) => (
+                                            <option key={value} value={value}>{i18t(`surveys.types.${value}`)}</option>
                                         ))}
                                     </select>
                                     {errors.surveyType && (
-                                        <p className="text-sm text-n-crit mt-1">Survey type is required</p>
+                                        <p className="text-sm text-n-crit mt-1">{i18t('surveys.typeRequired')}</p>
                                     )}
                                 </div>
                                 <div>
@@ -348,7 +331,7 @@ export default function SurveyCreate() {
                                         ))}
                                     </select>
                                     {errors.classSociety && (
-                                        <p className="text-sm text-n-crit mt-1">Class society is required</p>
+                                        <p className="text-sm text-n-crit mt-1">{i18t('surveys.classSocietyRequired')}</p>
                                     )}
                                 </div>
                             </div>
@@ -387,7 +370,7 @@ export default function SurveyCreate() {
                                         className="input w-full"
                                     />
                                     {errors.dueDate && (
-                                        <p className="text-sm text-n-crit mt-1">Due date is required</p>
+                                        <p className="text-sm text-n-crit mt-1">{i18t('surveys.dueDateRequired')}</p>
                                     )}
                                 </div>
                                 <div>
@@ -565,7 +548,7 @@ export default function SurveyCreate() {
                                     </select>
                                 )}
                                 {errors.facilityId && (
-                                    <p className="text-sm text-n-crit mt-1">{t.facility} is required</p>
+                                    <p className="text-sm text-n-crit mt-1">{i18t('surveys.facilityRequired', { facility: t.facility })}</p>
                                 )}
                             </div>
                         </motion.div>
@@ -590,13 +573,13 @@ export default function SurveyCreate() {
                                     <option value="">{i18t('surveys.noCertificate') || 'No association'}</option>
                                     {certificates.map((c: any) => (
                                         <option key={c.id} value={c.id}>
-                                            {c.name} ({c.certificateNo || 'No number'})
+                                            {c.name} ({c.certificateNo || i18t('surveys.noNumber')})
                                         </option>
                                     ))}
                                 </select>
                                 {!facilityId && (
                                     <p className="text-xs text-n-muted mt-1">
-                                        Select a facility to see available certificates
+                                        {i18t('surveys.selectFacilityHint')}
                                     </p>
                                 )}
                             </div>

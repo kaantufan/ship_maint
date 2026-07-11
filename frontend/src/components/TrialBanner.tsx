@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Clock, X, Sparkle as Sparkles } from '@phosphor-icons/react';
+import { useTranslation, Trans } from 'react-i18next';
 
 interface TrialBannerProps {
     trialEndsAt?: string | null;
@@ -8,6 +9,7 @@ interface TrialBannerProps {
 }
 
 export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
+    const { t } = useTranslation();
     const [dismissed, setDismissed] = useState(false);
     const [daysLeft, setDaysLeft] = useState<number | null>(null);
 
@@ -42,13 +44,13 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
                 {isExpired ? (
                     <>
                         <Clock size={14} />
-                        <span className="font-medium">Your trial has expired.</span>
+                        <span className="font-medium">{t('trial.expired')}</span>
                     </>
                 ) : (
                     <>
                         <Sparkles size={14} />
                         <span>
-                            <strong>{daysLeft} days</strong> left in your Pro trial.
+                            <Trans i18nKey="trial.daysLeft" count={daysLeft ?? 0} components={{ strong: <strong /> }} />
                         </span>
                     </>
                 )}
@@ -64,7 +66,7 @@ export default function TrialBanner({ trialEndsAt, status }: TrialBannerProps) {
                         }
                     `}
                 >
-                    Contact Sales
+                    {t('trial.contactSales')}
                 </a>
             </div>
             {!isExpired && (

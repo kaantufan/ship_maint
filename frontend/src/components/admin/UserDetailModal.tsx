@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import { formatDistanceToNow, format } from 'date-fns';
 import { tr } from 'date-fns/locale';
@@ -80,21 +81,6 @@ interface UserDetailsResponse {
     activityGraph: ActivityGraphPoint[];
 }
 
-const roleLabels: Record<string, string> = {
-    SUPER_ADMIN: 'Super Admin',
-    ADMIN: 'Admin',
-    MANAGER: 'Manager',
-    TECHNICIAN: 'Technician',
-    VIEWER: 'Viewer',
-    REQUESTER: 'Requester',
-};
-
-const statusLabels: Record<string, string> = {
-    PENDING: 'Bekliyor',
-    APPROVED: 'Onaylı',
-    REJECTED: 'Reddedildi',
-};
-
 const workOrderStatusColors: Record<string, string> = {
     DRAFT: 'bg-zinc-500/20 text-zinc-400 border-zinc-500/30',
     OPEN: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
@@ -111,23 +97,6 @@ const priorityColors: Record<string, string> = {
     LOW: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
 };
 
-const priorityLabels: Record<string, string> = {
-    HIGH: 'Yüksek',
-    MEDIUM: 'Orta',
-    LOW: 'Düşük',
-    CRITICAL: 'Kritik',
-};
-
-const statusLabelsTR: Record<string, string> = {
-    DRAFT: 'Taslak',
-    OPEN: 'Açık',
-    IN_PROGRESS: 'Devam Ediyor',
-    COMPLETED: 'Tamamlandı',
-    CANCELLED: 'İptal',
-    OVERDUE: 'Gecikmiş',
-    PENDING: 'Bekliyor',
-};
-
 // Simple Works Table Component
 interface WorksTableProps {
     works: WorkOrder[];
@@ -136,6 +105,7 @@ interface WorksTableProps {
 }
 
 function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
+    const { t } = useTranslation();
     const [sortField, setSortField] = useState<keyof WorkOrder>('createdAt');
     const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
     const [currentPage, setCurrentPage] = useState(0);
@@ -185,7 +155,7 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
                         onSearchChange(e.target.value);
                         setCurrentPage(0);
                     }}
-                    placeholder="İş emri ara..."
+                    placeholder={t('workOrders.searchPlaceholder')}
                     className="w-full max-w-sm pl-10 pr-4 py-2 bg-white/5 border border-white/10 rounded-lg text-sm text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-amber-500/50 focus:ring-1 focus:ring-amber-500/50 transition-all"
                 />
             </div>
@@ -200,7 +170,7 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
                                 onClick={() => handleSort('title')}
                             >
                                 <div className="flex items-center gap-1">
-                                    İş Emri Başlığı
+                                    {t('admin.userDetail.colWorkOrderTitle')}
                                     <ArrowUpDown className="w-3 h-3" />
                                 </div>
                             </th>
@@ -209,7 +179,7 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
                                 onClick={() => handleSort('status')}
                             >
                                 <div className="flex items-center gap-1">
-                                    Durum
+                                    {t('common.status')}
                                     <ArrowUpDown className="w-3 h-3" />
                                 </div>
                             </th>
@@ -218,21 +188,21 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
                                 onClick={() => handleSort('priority')}
                             >
                                 <div className="flex items-center gap-1">
-                                    Öncelik
+                                    {t('workOrders.priority')}
                                     <ArrowUpDown className="w-3 h-3" />
                                 </div>
                             </th>
-                            <th className="px-4 py-3 text-left text-xs font-medium text-zinc-400 uppercase tracking-wider">Tesis</th>
+                            <th className="px-4 py-3 text-left text-xs font-medium text-zinc-400 uppercase tracking-wider">{t('common.facility')}</th>
                             <th
                                 className="px-4 py-3 text-left text-xs font-medium text-zinc-400 uppercase tracking-wider cursor-pointer hover:text-amber-400 transition-colors"
                                 onClick={() => handleSort('createdAt')}
                             >
                                 <div className="flex items-center gap-1">
-                                    Oluşturulma
+                                    {t('workOrders.createdAt')}
                                     <ArrowUpDown className="w-3 h-3" />
                                 </div>
                             </th>
-                            <th className="px-4 py-3 text-left text-xs font-medium text-zinc-400 uppercase tracking-wider">Bitiş Tarihi</th>
+                            <th className="px-4 py-3 text-left text-xs font-medium text-zinc-400 uppercase tracking-wider">{t('workOrders.dueDate')}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -254,12 +224,12 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
                                     </td>
                                     <td className="px-4 py-3">
                                         <span className={`inline-flex px-2 py-1 rounded-full text-xs font-medium border ${workOrderStatusColors[displayStatus] || workOrderStatusColors.DRAFT}`}>
-                                            {statusLabelsTR[displayStatus] || statusLabelsTR.DRAFT}
+                                            {t(`status.${displayStatus}`)}
                                         </span>
                                     </td>
                                     <td className="px-4 py-3">
                                         <span className={`inline-flex px-2 py-1 rounded-full text-xs font-medium border ${priorityColors[work.priority] || priorityColors.MEDIUM}`}>
-                                            {priorityLabels[work.priority] || work.priority}
+                                            {t(`status.${work.priority}`)}
                                         </span>
                                     </td>
                                     <td className="px-4 py-3 text-sm text-zinc-400">
@@ -283,7 +253,7 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
                 {/* Empty state */}
                 {paginatedWorks.length === 0 && (
                     <div className="py-12 text-center text-zinc-500">
-                        {searchQuery ? 'Aramanıza uygun iş emri bulunamadı.' : 'Henüz iş emri bulunmuyor.'}
+                        {searchQuery ? t('admin.userDetail.noWorksForSearch') : t('admin.userDetail.noWorks')}
                     </div>
                 )}
             </div>
@@ -292,7 +262,11 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
             {totalPages > 1 && (
                 <div className="flex items-center justify-between">
                     <div className="text-sm text-zinc-500">
-                        {filteredWorks.length} sonuçtan {currentPage * pageSize + 1} - {Math.min((currentPage + 1) * pageSize, filteredWorks.length)} arası gösteriliyor
+                        {t('admin.userDetail.paginationShowing', {
+                            from: currentPage * pageSize + 1,
+                            to: Math.min((currentPage + 1) * pageSize, filteredWorks.length),
+                            total: filteredWorks.length,
+                        })}
                     </div>
                     <div className="flex items-center gap-2">
                         <button
@@ -303,7 +277,7 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
                             <ChevronLeft className="w-4 h-4" />
                         </button>
                         <span className="text-sm text-zinc-400 px-2">
-                            Sayfa {currentPage + 1} / {totalPages}
+                            {t('admin.userDetail.pageOf', { current: currentPage + 1, total: totalPages })}
                         </span>
                         <button
                             onClick={() => setCurrentPage(p => Math.min(totalPages - 1, p + 1))}
@@ -320,6 +294,7 @@ function WorksTable({ works, searchQuery, onSearchChange }: WorksTableProps) {
 }
 
 export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProps) {
+    const { t } = useTranslation();
     const [activeTab, setActiveTab] = useState('assigned');
     const [statusFilter, setStatusFilter] = useState<string>('ALL');
     const [priorityFilter, setPriorityFilter] = useState<string>('ALL');
@@ -443,10 +418,10 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                             <p className="text-zinc-400">{user.email}</p>
                                             <div className="flex items-center gap-2 mt-2">
                                                 <GoldBadge variant="subtle" size="sm">
-                                                    {roleLabels[user.role]}
+                                                    {t(`roles.${user.role}`)}
                                                 </GoldBadge>
                                                 <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium border ${user.status === 'APPROVED' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20'}`}>
-                                                    {statusLabels[user.status]}
+                                                    {t(`status.${user.status}`)}
                                                 </span>
                                             </div>
                                         </div>
@@ -460,7 +435,9 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                 </div>
                                 {user.lastLoginAt && (
                                     <p className="text-sm text-zinc-500 mt-3 ml-16">
-                                        Son görülme: {formatDistanceToNow(new Date(user.lastLoginAt), { addSuffix: true, locale: tr })}
+                                        {t('admin.userDetail.lastSeen', {
+                                            time: formatDistanceToNow(new Date(user.lastLoginAt), { addSuffix: true, locale: tr }),
+                                        })}
                                     </p>
                                 )}
                             </DialogHeader>
@@ -478,7 +455,7 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                     <div className="bg-white/5 rounded-xl p-4 border border-white/10">
                                         <div className="flex items-center gap-2 text-zinc-400 text-sm mb-2">
                                             <ClipboardList className="w-4 h-4" />
-                                            Oluşturulan İşler
+                                            {t('admin.userDetail.worksCreated')}
                                         </div>
                                         <NumberTicker
                                             value={stats?.totalWorksCreated || 0}
@@ -495,7 +472,7 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                             color="#f59e0b"
                                         />
                                         <div>
-                                            <div className="text-zinc-400 text-sm">Tamamlama Oranı</div>
+                                            <div className="text-zinc-400 text-sm">{t('admin.userDetail.completionRate')}</div>
                                             <div className="text-lg font-semibold text-zinc-50">
                                                 {stats?.completionRate?.toFixed(0) || 0}%
                                             </div>
@@ -506,7 +483,7 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                     <div className="bg-white/5 rounded-xl p-4 border border-white/10">
                                         <div className="flex items-center gap-2 text-zinc-400 text-sm mb-2">
                                             <Briefcase className="w-4 h-4" />
-                                            Atanan İşler
+                                            {t('admin.userDetail.worksAssigned')}
                                         </div>
                                         <NumberTicker
                                             value={stats?.totalWorksAssigned || 0}
@@ -518,7 +495,7 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                     <div className="bg-white/5 rounded-xl p-4 border border-white/10">
                                         <div className="flex items-center gap-2 text-zinc-400 text-sm mb-2">
                                             <TrendingUp className="w-4 h-4" />
-                                            Aktivite Skoru
+                                            {t('admin.userDetail.activityScore')}
                                         </div>
                                         <div className="flex items-center gap-2">
                                             <NumberTicker
@@ -538,7 +515,7 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                         transition={{ delay: 0.2 }}
                                     >
                                         <SectionHeader
-                                            title="Kayıtlı Şirketler"
+                                            title={t('admin.userDetail.enrolledCompanies')}
                                             showAccent={true}
                                         />
                                         <div className="flex gap-3 overflow-x-auto pb-2">
@@ -555,7 +532,7 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                                         <span className="font-medium text-zinc-200">{company.name}</span>
                                                     </div>
                                                     <div className="text-sm text-zinc-400 mb-1">
-                                                        Rol: <span className="text-zinc-300">{company.userRole}</span>
+                                                        {t('admin.userDetail.roleLabel')} <span className="text-zinc-300">{company.userRole}</span>
                                                     </div>
                                                     <div className="text-xs text-zinc-500 flex items-center gap-1">
                                                         <Calendar className="w-3 h-3" />
@@ -574,8 +551,8 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                     transition={{ delay: 0.3 }}
                                 >
                                     <SectionHeader
-                                        title="İş Emirleri"
-                                        subtitle="Kullanıcının iş emri aktiviteleri"
+                                        title={t('nav.workOrders')}
+                                        subtitle={t('admin.userDetail.worksSubtitle')}
                                         showAccent={true}
                                     />
 
@@ -585,9 +562,9 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                     }}>
                                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
                                             <TabsList>
-                                                <TabsTrigger value="assigned">Atandığı İşler</TabsTrigger>
-                                                <TabsTrigger value="completed">Tamamladığı İşler</TabsTrigger>
-                                                <TabsTrigger value="all">Tüm İşler</TabsTrigger>
+                                                <TabsTrigger value="assigned">{t('admin.userDetail.tabAssigned')}</TabsTrigger>
+                                                <TabsTrigger value="completed">{t('workOrders.completed')}</TabsTrigger>
+                                                <TabsTrigger value="all">{t('admin.userDetail.tabAll')}</TabsTrigger>
                                             </TabsList>
 
                                             {/* Filters */}
@@ -597,21 +574,21 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                                     onChange={(e) => setStatusFilter(e.target.value)}
                                                     className="px-3 py-1.5 bg-white/5 border border-white/10 rounded-lg text-sm text-zinc-300 focus:outline-none focus:border-amber-500/50"
                                                 >
-                                                    <option value="ALL">Tüm Durumlar</option>
-                                                    <option value="OPEN">Açık</option>
-                                                    <option value="IN_PROGRESS">Devam Ediyor</option>
-                                                    <option value="COMPLETED">Tamamlandı</option>
-                                                    <option value="CANCELLED">İptal</option>
+                                                    <option value="ALL">{t('workOrders.allStatuses')}</option>
+                                                    <option value="OPEN">{t('workOrders.open')}</option>
+                                                    <option value="IN_PROGRESS">{t('workOrders.inProgress')}</option>
+                                                    <option value="COMPLETED">{t('workOrders.completed')}</option>
+                                                    <option value="CANCELLED">{t('workOrders.cancelled')}</option>
                                                 </select>
                                                 <select
                                                     value={priorityFilter}
                                                     onChange={(e) => setPriorityFilter(e.target.value)}
                                                     className="px-3 py-1.5 bg-white/5 border border-white/10 rounded-lg text-sm text-zinc-300 focus:outline-none focus:border-amber-500/50"
                                                 >
-                                                    <option value="ALL">Tüm Öncelikler</option>
-                                                    <option value="HIGH">Yüksek</option>
-                                                    <option value="MEDIUM">Orta</option>
-                                                    <option value="LOW">Düşük</option>
+                                                    <option value="ALL">{t('workOrders.allPriorities')}</option>
+                                                    <option value="HIGH">{t('workOrders.high')}</option>
+                                                    <option value="MEDIUM">{t('workOrders.medium')}</option>
+                                                    <option value="LOW">{t('workOrders.low')}</option>
                                                 </select>
                                             </div>
                                         </div>
@@ -647,8 +624,8 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                     transition={{ delay: 0.4 }}
                                 >
                                     <SectionHeader
-                                        title="30 Günlük Aktivite"
-                                        subtitle="Son 30 gün içindeki günlük aktivite dağılımı"
+                                        title={t('admin.userDetail.activity30d')}
+                                        subtitle={t('admin.userDetail.activity30dSubtitle')}
                                         showAccent={true}
                                     />
                                     <div className="bg-white/5 rounded-xl p-4 border border-white/10">
@@ -671,7 +648,7 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                                                     ? 'bg-amber-500/60'
                                                                     : 'bg-amber-500/30'
                                                         } hover:bg-amber-400 transition-colors cursor-pointer group relative`}
-                                                        title={`${format(new Date(day.date), 'dd MMM', { locale: tr })}: ${day.count} aktivite`}
+                                                        title={`${format(new Date(day.date), 'dd MMM', { locale: tr })}: ${t('admin.userDetail.activityCount', { count: day.count })}`}
                                                     >
                                                         {/* Tooltip */}
                                                         <div className="absolute -top-8 left-1/2 -translate-x-1/2 px-2 py-1 bg-zinc-900 border border-white/10 rounded text-xs text-zinc-300 opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap pointer-events-none z-10">
@@ -696,8 +673,8 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                     className="pb-4"
                                 >
                                     <SectionHeader
-                                        title="Son Aktiviteler"
-                                        subtitle="Kullanıcının son 20 aktivitesi"
+                                        title={t('dashboard.recentActivity')}
+                                        subtitle={t('admin.userDetail.recentActivitySubtitle')}
                                         showAccent={true}
                                     />
                                     <div className="space-y-2 max-h-64 overflow-y-auto">
@@ -723,7 +700,7 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                         ))}
                                         {activityLogs.length === 0 && (
                                             <div className="text-center py-8 text-zinc-500">
-                                                Henüz aktivite kaydı bulunmuyor.
+                                                {t('admin.userDetail.noActivity')}
                                             </div>
                                         )}
                                     </div>
@@ -736,16 +713,16 @@ export function UserDetailModal({ userId, isOpen, onClose }: UserDetailModalProp
                                     onClick={onClose}
                                     className="px-4 py-2 bg-white/10 hover:bg-white/20 text-zinc-200 rounded-lg transition-colors"
                                 >
-                                    Kapat
+                                    {t('common.close')}
                                 </button>
                                 <button
                                     className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-zinc-950 font-medium rounded-lg transition-colors flex items-center gap-2"
                                     onClick={() => {
-                                        toast.success('Kullanıcı verileri dışa aktarıldı');
+                                        toast.success(t('admin.userDetail.exportSuccess'));
                                     }}
                                 >
                                     <Download className="w-4 h-4" />
-                                    Verileri Dışa Aktar
+                                    {t('admin.userDetail.exportData')}
                                 </button>
                             </DialogFooter>
                         </motion.div>

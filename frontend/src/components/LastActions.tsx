@@ -1,6 +1,5 @@
 import { useTranslation } from "react-i18next";
 import { formatDistanceToNow } from 'date-fns';
-import { enUS } from 'date-fns/locale';
 import { useNavigate } from 'react-router-dom';
 import {
     Wrench,
@@ -8,6 +7,7 @@ import {
     Clock,
 } from '@phosphor-icons/react';
 import StatusBadge from './StatusBadge';
+import { getDateLocale } from '../lib/dateLocale';
 
 interface RecentAction {
     id: string;
@@ -108,7 +108,7 @@ export default function LastActions({ actions }: LastActionsProps) {
                                 <span className="text-[10px] text-n-muted/60 mt-0.5 block">
                                     {formatDistanceToNow(new Date(action.performedAt), {
                                         addSuffix: true,
-                                        locale: enUS,
+                                        locale: getDateLocale(),
                                     })}
                                 </span>
                             </div>

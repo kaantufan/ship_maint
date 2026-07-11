@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
+import { useTerminology } from '../hooks/useTerminology';
 import { demoAPI, facilitiesAPI } from '../services/api';
 import SectorPicker from '../components/SectorPicker';
 import {
@@ -14,13 +16,8 @@ import NerythLogo from '../components/NerythLogo';
 import toast from 'react-hot-toast';
 import { useForm } from 'react-hook-form';
 
-const STEPS = [
-    { id: 'welcome', title: 'Welcome', icon: Sparkles },
-    { id: 'sector', title: 'Sector', icon: Building2 },
-    { id: 'facility', title: 'First Facility', icon: Building2 },
-    { id: 'team', title: 'Your Team', icon: Users },
-    { id: 'done', title: 'Ready!', icon: Rocket },
-];
+const STEP_ICONS = [Sparkles, Building2, Building2, Users, Rocket];
+const STEP_IDS = ['welcome', 'sector', 'facility', 'team', 'done'];
 
 interface FacilityForm {
     name: string;
@@ -30,8 +27,13 @@ interface FacilityForm {
 
 export default function Onboarding() {
     const navigate = useNavigate();
+    const { t: i18t } = useTranslation();
+    const t = useTerminology();
     const user = useAuthStore((s) => s.user);
     const setCurrentFacility = useFacilityStore((s) => s.setCurrentFacility);
+    const STEPS = i18t('onboarding.steps.welcome|sector|firstFacility|team|done')
+        .split('|')
+        .map((title: string, i: number) => ({ id: STEP_IDS[i], title: title.trim(), icon: STEP_ICONS[i] }));
     const [currentStep, setCurrentStep] = useState(0);
     const [isLoading, setIsLoading] = useState(false);
     const [seedingDemo, setSeedingDemo] = useState(false);
@@ -58,10 +60,10 @@ export default function Onboarding() {
                 sector: facility.sector || 'DEFAULT',
             });
             setFacilityCreated(true);
-            toast.success('Facility created!');
+            toast.success(i18t('onboarding.facilityCreated'));
             next();
         } catch (error: any) {
-            toast.error(error.response?.data?.error || 'Could not create facility');
+            toast.error(error.response?.data?.error || i18t('onboarding.createFacilityFailed'));
         } finally {
             setIsLoading(false);
         }
@@ -72,9 +74,12 @@ export default function Onboarding() {
         setSeedingDemo(true);
         try {
             const result = await demoAPI.seedDemoData();
-            toast.success(`Demo data loaded! ${result.data?.facilities || 2} facilities, ${result.data?.parts || 6} parts created.`);
+            toast.success(i18t('onboarding.demoLoaded', {
+                facilities: result.data?.facilities || 2,
+                parts: result.data?.parts || 6,
+            }));
         } catch (error: any) {
-            const msg = error.response?.data?.error || 'Could not load demo data';
+            const msg = error.response?.data?.error || i18t('onboarding.demoLoadFailed');
             toast.error(msg);
         } finally {
             setSeedingDemo(false);
@@ -86,7 +91,7 @@ export default function Onboarding() {
         setIsLoading(true);
         try {
             await demoAPI.completeOnboarding();
-            toast.success('Setup complete! Redirecting to dashboard...');
+            toast.success(i18t('onboarding.setupComplete'));
             navigate('/');
         } catch {
             navigate('/');
@@ -117,7 +122,7 @@ export default function Onboarding() {
                         onClick={() => navigate('/')}
                         className="text-xs text-n-muted hover:text-n-text-sub transition-colors duration-200"
                     >
-                        Skip →
+                        {i18t('onboarding.skip')}
                     </button>
                 </div>
             </div>
@@ -178,13 +183,13 @@ export default function Onboarding() {
                                         <Sparkles size={28} className="text-n-accent" />
                                     </div>
                                     <h2 className="text-2xl font-bold text-n-text mb-3">
-                                        Welcome, {user?.name}!
+                                        {i18t('onboarding.welcomeUser', { name: user?.name })}
                                     </h2>
                                     <p className="text-n-muted text-sm leading-relaxed max-w-md mx-auto mb-8">
-                                        Let's set up your first facility. Choose your industry sector and create your first maintenance hub.
+                                        {i18t('onboarding.welcomeSubtitle')}
                                     </p>
                                     <button onClick={next} className="btn-accent px-8 py-2.5 text-sm font-medium">
-                                        Let's Start
+                                        {i18t('onboarding.letsStart')}
                                         <ChevronRight size={16} className="ml-1" />
                                     </button>
                                 </div>
@@ -198,8 +203,8 @@ export default function Onboarding() {
                                             <Building2 size={20} className="text-n-accent" />
                                         </div>
                                         <div>
-                                            <h2 className="text-lg font-bold text-n-text">Choose Your Sector</h2>
-                                            <p className="text-xs text-n-muted">This determines your facility's features and terminology</p>
+                                            <h2 className="text-lg font-bold text-n-text">{i18t('onboarding.chooseSector')}</h2>
+                                            <p className="text-xs text-n-muted">{i18t('onboarding.chooseSectorDesc')}</p>
                                         </div>
                                     </div>
 
@@ -210,14 +215,14 @@ export default function Onboarding() {
 
                                     <div className="flex gap-3 pt-6">
                                         <button onClick={prev} className="btn-outline px-4 py-2 text-sm flex items-center gap-1">
-                                            <ChevronLeft size={16} /> Back
+                                            <ChevronLeft size={16} /> {i18t('common.back')}
                                         </button>
                                         <button
                                             onClick={next}
                                             disabled={!selectedSector}
                                             className="btn-accent flex-1 py-2 text-sm disabled:opacity-50"
                                         >
-                                            Continue <ChevronRight size={16} className="ml-1" />
+                                            {i18t('onboarding.continue')} <ChevronRight size={16} className="ml-1" />
                                         </button>
                                     </div>
                                 </div>
@@ -231,9 +236,9 @@ export default function Onboarding() {
                                             <Building2 size={20} className="text-n-accent" />
                                         </div>
                                         <div>
-                                            <h2 className="text-lg font-bold text-n-text">Create Your First Facility</h2>
+                                            <h2 className="text-lg font-bold text-n-text">{i18t('onboarding.createFirstFacility')}</h2>
                                             <p className="text-xs text-n-muted">
-                                                Sector: <span className="text-n-accent font-medium">{selectedSector?.replace(/_/g, ' ')}</span>
+                                                {i18t('onboarding.sectorLabel')} <span className="text-n-accent font-medium">{selectedSector?.replace(/_/g, ' ')}</span>
                                             </p>
                                         </div>
                                     </div>
@@ -241,26 +246,26 @@ export default function Onboarding() {
                                     {facilityCreated ? (
                                         <div className="text-center py-8">
                                             <CheckCircle2 size={48} className="text-n-ok mx-auto mb-3" />
-                                            <p className="text-n-text-sub font-medium">Facility created!</p>
+                                            <p className="text-n-text-sub font-medium">{i18t('onboarding.facilityCreated')}</p>
                                             <button onClick={next} className="btn-accent mt-4 px-6 py-2 text-sm">
-                                                Continue <ChevronRight size={16} className="ml-1" />
+                                                {i18t('onboarding.continue')} <ChevronRight size={16} className="ml-1" />
                                             </button>
                                         </div>
                                     ) : (
                                         <form onSubmit={handleSubmit(onCreateFacility)} className="space-y-4">
                                             <div>
-                                                <label className="label">Facility Name</label>
+                                                <label className="label">{i18t('facilitySetup.facilityName')}</label>
                                                 <input
                                                     type="text"
-                                                    {...register('name', { required: 'Facility name is required' })}
+                                                    {...register('name', { required: i18t('facilities.nameRequired', { facility: t.facility }) })}
                                                     className="input"
-                                                    placeholder="e.g. MV Marmara Star, Plant A, Main Hospital"
+                                                    placeholder={i18t('onboarding.facilityNamePlaceholder')}
                                                 />
                                                 {errors.name && <p className="text-xs text-n-crit mt-1">{errors.name.message}</p>}
                                             </div>
                                             <div className="grid grid-cols-2 gap-4">
                                                 <div>
-                                                    <label className="label">Identifier (optional)</label>
+                                                    <label className="label">{i18t('onboarding.identifierOptional')}</label>
                                                     <input
                                                         type="text"
                                                         {...register('identifier')}
@@ -269,22 +274,22 @@ export default function Onboarding() {
                                                     />
                                                 </div>
                                                 <div>
-                                                    <label className="label">Flag / Location</label>
+                                                    <label className="label">{i18t('common.flagLocation')}</label>
                                                     <input
                                                         type="text"
                                                         {...register('flag')}
                                                         className="input"
-                                                        placeholder="Turkey"
+                                                        placeholder={i18t('onboarding.flagPlaceholder')}
                                                     />
                                                 </div>
                                             </div>
                                             <div className="flex gap-3 pt-2">
                                                 <button type="button" onClick={prev} className="btn-outline px-4 py-2 text-sm flex items-center gap-1">
-                                                    <ChevronLeft size={16} /> Back
+                                                    <ChevronLeft size={16} /> {i18t('common.back')}
                                                 </button>
                                                 <button type="submit" disabled={isLoading} className="btn-accent flex-1 py-2 text-sm">
                                                     {isLoading ? <Loader2 size={16} className="animate-spin mr-2" /> : null}
-                                                    Create Facility
+                                                    {i18t('facilities.create')}
                                                 </button>
                                             </div>
                                         </form>
@@ -300,32 +305,32 @@ export default function Onboarding() {
                                             <Users size={20} className="text-n-warn" />
                                         </div>
                                         <div>
-                                            <h2 className="text-lg font-bold text-n-text">Invite Your Team</h2>
-                                            <p className="text-xs text-n-muted">You can skip this step</p>
+                                            <h2 className="text-lg font-bold text-n-text">{i18t('onboarding.inviteTeam')}</h2>
+                                            <p className="text-xs text-n-muted">{i18t('onboarding.canSkipStep')}</p>
                                         </div>
                                     </div>
 
                                     <div className="space-y-3">
                                         <div className="p-4 bg-n-panel-alt rounded-lg">
-                                            <p className="text-sm font-medium text-n-text-sub mb-1">Sector Defaults Loaded</p>
+                                            <p className="text-sm font-medium text-n-text-sub mb-1">{i18t('onboarding.sectorDefaultsLoaded')}</p>
                                             <p className="text-xs text-n-muted">
-                                                Ranks, maintenance types, and facility types have been configured for your sector. You can customize these from Settings.
+                                                {i18t('onboarding.sectorDefaultsDesc')}
                                             </p>
                                         </div>
                                         <div className="p-4 bg-n-panel-alt rounded-lg">
-                                            <p className="text-sm font-medium text-n-text-sub mb-1">Add Team Members</p>
+                                            <p className="text-sm font-medium text-n-text-sub mb-1">{i18t('onboarding.addTeamMembers')}</p>
                                             <p className="text-xs text-n-muted">
-                                                You can add technicians, managers, and viewers from the Personnel menu. Each user can be assigned to specific facilities.
+                                                {i18t('onboarding.addTeamMembersDesc')}
                                             </p>
                                         </div>
                                     </div>
 
                                     <div className="flex gap-3 pt-6">
                                         <button onClick={prev} className="btn-outline px-4 py-2 text-sm flex items-center gap-1">
-                                            <ChevronLeft size={16} /> Back
+                                            <ChevronLeft size={16} /> {i18t('common.back')}
                                         </button>
                                         <button onClick={next} className="btn-accent flex-1 py-2 text-sm">
-                                            Continue <ChevronRight size={16} className="ml-1" />
+                                            {i18t('onboarding.continue')} <ChevronRight size={16} className="ml-1" />
                                         </button>
                                     </div>
                                 </div>
@@ -338,19 +343,19 @@ export default function Onboarding() {
                                         <Rocket size={28} className="text-n-ok" />
                                     </div>
                                     <h2 className="text-2xl font-bold text-n-text mb-3">
-                                        Everything is Ready!
+                                        {i18t('onboarding.everythingReady')}
                                     </h2>
                                     <p className="text-n-muted text-sm leading-relaxed max-w-md mx-auto mb-8">
-                                        Your system is set up. Go to the dashboard or load demo data to explore.
+                                        {i18t('onboarding.readyDesc')}
                                     </p>
 
                                     <div className="bg-n-panel-alt border border-n-border rounded-lg p-5 mb-6">
                                         <div className="flex items-center justify-center gap-2 mb-2">
                                             <Database size={16} className="text-n-accent" />
-                                            <span className="text-sm font-medium text-n-text">Load Demo Data</span>
+                                            <span className="text-sm font-medium text-n-text">{i18t('settings.demo.load')}</span>
                                         </div>
                                         <p className="text-xs text-n-text-sub mb-3">
-                                            Load sample facilities, equipment, maintenance records, and work orders.
+                                            {i18t('onboarding.loadDemoDesc')}
                                         </p>
                                         <button
                                             onClick={handleSeedDemo}
@@ -360,12 +365,12 @@ export default function Onboarding() {
                                             {seedingDemo ? (
                                                 <>
                                                     <Loader2 size={14} className="animate-spin mr-2" />
-                                                    Loading...
+                                                    {i18t('common.loading')}
                                                 </>
                                             ) : (
                                                 <>
                                                     <Database size={14} className="mr-2" />
-                                                    Load Demo Data
+                                                    {i18t('settings.demo.load')}
                                                 </>
                                             )}
                                         </button>
@@ -373,7 +378,7 @@ export default function Onboarding() {
 
                                     <div className="flex gap-3">
                                         <button onClick={prev} className="btn-outline px-4 py-2.5 text-sm flex items-center gap-1">
-                                            <ChevronLeft size={16} /> Back
+                                            <ChevronLeft size={16} /> {i18t('common.back')}
                                         </button>
                                         <button
                                             onClick={handleComplete}
@@ -385,7 +390,7 @@ export default function Onboarding() {
                                             ) : (
                                                 <Settings size={16} className="mr-2" />
                                             )}
-                                            Go to Dashboard
+                                            {i18t('welcome.goToDashboard')}
                                         </button>
                                     </div>
                                 </div>

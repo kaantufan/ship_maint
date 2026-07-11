@@ -113,7 +113,43 @@
     "notesPlaceholder": "Ek notlar...",
     "upload": "Yükle",
     "and": "ve",
-    "unknownUser": "—"
+    "unknownUser": "—",
+    "csvImport": "CSV ile İçe Aktar",
+    "csvResult": "{{success}} kayıt eklendi",
+    "moreCount": "+{{count}} daha",
+    "importFailed": "İçe aktarma başarısız",
+    "clearAll": "Tümünü Temizle",
+    "couldNotSave": "Kaydedilemedi",
+    "plusMore": "+{{count}} daha",
+    "copied": "Kopyalandı",
+    "couldNotCreate": "Oluşturulamadı",
+    "selectAll": "Tümünü Seç",
+    "processing": "İşleniyor...",
+    "tryAgain": "Tekrar Dene",
+    "done": "Tamam",
+    "copyField": "{{field}} kopyala",
+    "info": "Bilgi",
+    "saveCancelAria": "Kaydet / İptal",
+    "closeDrawer": "Paneli kapat",
+    "closeDialog": "Pencereyi kapat",
+    "hoursShort": "{{hours}} sa",
+    "new": "Yeni",
+    "areYouSure": "Emin misiniz?",
+    "saveChanges": "Değişiklikleri Kaydet",
+    "saving2": "Kaydediliyor... / Güncelle",
+    "remove": "Kaldır",
+    "select2": "Seçiniz...",
+    "optional": "İsteğe bağlı",
+    "adding": "Ekleniyor...",
+    "active2": "Aktif / Pasif",
+    "noData2": "Veri yok",
+    "overdue": "gecikmiş",
+    "left": "kaldı",
+    "goBack": "Geri Dön",
+    "disable": "Devre Dışı Bırak",
+    "enable": "Etkinleştir",
+    "hide": "Gizle",
+    "show": "Göster"
   },
   "sectors": {
     "default": "Genel",
@@ -174,7 +210,9 @@
     "logOut": "Çıkış Yap",
     "loading": "Yükleniyor...",
     "business": "İşletme",
-    "documents": "Belgeler"
+    "documents": "Belgeler",
+    "more": "Daha Fazla",
+    "mobileNavAria": "Mobil alt gezinme"
   },
   "auth": {
     "login": "Giriş Yap",
@@ -208,7 +246,7 @@
     "smartMaintenanceDesc": "Otomatik bakım planlama ve bildirimler",
     "maintenancePlatform": "Bakım Platformu",
     "platformDescription": "Bakım süreçlerinizi dijitalleştirin, planlayın ve takip edin. Güvenilir, hızlı ve profesyonel.",
-    "maintenanceSystem": "Maintenance OS",
+    "maintenanceSystem": "Bakım İşletim Sistemi",
     "tips": [
       "Periyodik bakımı takvime değil, çalışma saatine göre planlayın.",
       "Kritik yedek parçalar için minimum stok seviyesi tanımlayın.",
@@ -234,7 +272,18 @@
     "identifierPlaceholder": "kullanici@sirket.com veya kullanıcı adı",
     "contactAdmin": "Erişim için yöneticinizle iletişime geçin",
     "platformAdminAccess": "PLATFORM YÖNETİCİ ERİŞİMİ",
-    "platformAdminDesc": "Yalnızca yetkili sistem yöneticileri için"
+    "platformAdminDesc": "Yalnızca yetkili sistem yöneticileri için",
+    "verifyEmail": {
+      "noToken": "Doğrulama belirteci sağlanmadı.",
+      "successMessage": "E-posta doğrulandı! Giriş bilgileriniz e-postanıza gönderildi.",
+      "failedMessage": "Doğrulama başarısız. Bağlantı geçersiz veya süresi dolmuş olabilir.",
+      "verifying": "E-postanız doğrulanıyor...",
+      "pleaseWait": "Lütfen bir an bekleyin.",
+      "successTitle": "E-posta Doğrulandı!",
+      "successDesc": "E-postanız doğrulandı. Giriş bilgileri için gelen kutunuzu kontrol edin.",
+      "goToLogin": "Girişe Git",
+      "failedTitle": "Doğrulama Başarısız"
+    }
   },
   "dashboard": {
     "title": "Kontrol Paneli",
@@ -309,7 +358,19 @@
       "confidence": "%{{percent}} güven",
       "quarterlyForecast": "Üç aylık tahmin",
       "save": "${{amount}} tasarruf"
-    }
+    },
+    "projectMilestones": "Proje Dönüm Noktaları",
+    "complianceRatio": "{{total}} içinden {{compliant}} uyumlu",
+    "noUpcomingExpirations": "Yaklaşan sona erme yok",
+    "slaMet": "SLA Karşılandı",
+    "atRisk": "Risk Altında",
+    "breach": "İhlal",
+    "oeeWorldClass": "Dünya Standardı",
+    "oeeAcceptable": "Kabul Edilebilir",
+    "oeeBelowTarget": "Hedefin Altında",
+    "oeeAvailability": "Kullanılabilirlik",
+    "oeePerformance": "Performans",
+    "oeeQuality": "Kalite"
   },
   "workOrders": {
     "title": "İş Emirleri",
@@ -393,7 +454,52 @@
       "uploading": "Yükleniyor...",
       "uploadSuccess": "Doküman yüklendi",
       "uploadError": "Doküman yüklenemedi"
-    }
+    },
+    "listHint": "Planlı ve arıza kaynaklı bakım iş emirlerini buradan yönetin. İş emirleri Taslak → Açık → Devam Ediyor → Tamamlandı akışını izler. İş emirlerinizi kolayca takip etmek için Kanban görünümünü kullanın. Otomatik iş emirleri, {{parts}} için tanımlanan bakım aralıklarına göre oluşturulur.",
+    "statusUpdated": "Durum güncellendi",
+    "recordModifiedRefresh": "Bu kayıt başka bir kullanıcı tarafından değiştirildi. Sayfa yenileniyor...",
+    "statusChangeFailed": "Durum değiştirilemedi",
+    "completedToast": "İş emri tamamlandı",
+    "woModifiedRefresh": "Bu iş emri başka bir kullanıcı tarafından değiştirildi. Sayfa yenileniyor...",
+    "completeFailed": "İş emri tamamlanamadı",
+    "checklistAddFailed": "Kontrol listesi maddesi eklenemedi",
+    "waitReasonFailed": "Bekleme nedeni güncellenemedi",
+    "detailsHint": "İş emrinin {{facility}}, {{system}}, {{part}}, tarih ve atama bilgilerini gösterir. Bir iş emri tamamlandığında otomatik olarak bir bakım kaydı oluşturulur.",
+    "noWaitingReasonSet": "Bekleme nedeni ayarlanmadı",
+    "repeatIssueBody": "Bu parçada son 90 günde {{count}} benzer düzeltici/acil arıza kaydı bulundu.",
+    "comment": {
+      "sendFailed": "Yorum gönderilemedi",
+      "updateFailed": "Yorum güncellenemedi",
+      "deleteFailed": "Yorum silinemedi"
+    },
+    "waitReasonSet": "Bekleme nedeni kaydedildi",
+    "waitReasonCleared": "Bekleme nedeni temizlendi",
+    "deletedToast": "İş emri silindi",
+    "deleteFailedToast": "İş emri silinemedi",
+    "notFound": "İş emri bulunamadı",
+    "start": "Başlat",
+    "continue": "Devam Et",
+    "complete": "Tamamla",
+    "cancelAction": "İptal Et",
+    "maintenanceRecord": "Bakım Kaydı",
+    "completeModalTitle": "İş Emrini Tamamla",
+    "workDescription": "Yapılan İş Açıklaması",
+    "actualDuration": "Gerçekleşen Süre (saat)",
+    "completing": "Tamamlanıyor...",
+    "deleteTitle": "İş Emrini Sil",
+    "deleteConfirm": "Bu iş emrini silmek istediğinizden emin misiniz? Bu işlem geri alınamaz.",
+    "timeTracking": "Zaman Takibi",
+    "timeTrackingDesc": "İş emri süresini ve maliyetini takip et",
+    "timerRunning": "Sayaç Çalışıyor",
+    "timerStopped": "Sayaç Durdu",
+    "clickToStop": "Oturumu bitirmek için Durdur'a tıklayın",
+    "clickToStart": "Takibi başlatmak için Başlat'a tıklayın",
+    "startTimer": "Sayacı Başlat",
+    "stopTimer": "Sayacı Durdur",
+    "stopNotesPlaceholder": "Bu zaman kaydı hakkında notlar...",
+    "timeHistory": "Zaman Kaydı Geçmişi",
+    "confirmDeleteTimeEntry": "Bu zaman kaydını sil?",
+    "totalTime": "Toplam Süre"
   },
   "maintenance": {
     "title": "Bakım Kayıtları",
@@ -437,7 +543,10 @@
     "workDone": "Yapılan İşlem",
     "workDonePlaceholder": "Yapılan işin detayları...",
     "counterReadingLabel": "Sayaç Okuması (saat)",
-    "missingRequiredFields": "Lütfen tüm zorunlu alanları doldurun"
+    "missingRequiredFields": "Lütfen tüm zorunlu alanları doldurun",
+    "createFailed": "Kayıt oluşturulamadı",
+    "updateFailed": "Kayıt güncellenemedi",
+    "hint": "Tüm bakım işlem kayıtlarını buradan takip edebilirsiniz. Yeni bakım kayıtları oluşturabilir, mevcut kayıtları filtreleyebilir; yetkili kullanıcılar kayıtları onaylayabilir veya reddedebilir."
   },
   "facilities": {
     "title": "Tesisler",
@@ -467,7 +576,53 @@
     "selectCountry": "Ülke seçin...",
     "searchPlaceholder": "{{entity}} ara...",
     "countRegistered": "{{count}} kayıtlı",
-    "allSectors": "Tüm sektörler"
+    "allSectors": "Tüm sektörler",
+    "noResults": "Tesis bulunamadı",
+    "categories": {
+      "containerVessel": "Konteyner Gemisi",
+      "bulkCarrier": "Dökme Yük Gemisi",
+      "tanker": "Tanker / Petrol Tankeri",
+      "lngCarrier": "LNG / LPG Taşıyıcı",
+      "passengerShip": "Yolcu / Kruvaziyer Gemisi",
+      "offshore": "Açık Deniz Platformu / Sondaj",
+      "tugboat": "Römorkör / Destek Gemisi",
+      "fishing": "Balıkçı Gemisi",
+      "shipyard": "Tersane / Kuru Havuz",
+      "other": "Diğer / Belirtilmemiş"
+    },
+    "addedToast": "{{facility}} eklendi",
+    "addFailed": "{{facility}} eklenemedi",
+    "updatedToast": "{{facility}} güncellendi",
+    "updateFailed": "{{facility}} güncellenemedi",
+    "deletedToast": "{{facility}} silindi",
+    "deleteFailed": "{{facility}} silinemedi",
+    "systemAdded": "{{system}} eklendi",
+    "systemAddFailed": "{{system}} eklenemedi",
+    "systemUpdated": "{{system}} güncellendi",
+    "systemUpdateFailed": "{{system}} güncellenemedi",
+    "systemDeleted": "{{system}} silindi",
+    "systemDeleteFailed": "{{system}} silinemedi",
+    "partAdded": "{{part}} eklendi",
+    "partAddFailed": "{{part}} eklenemedi",
+    "partUpdated": "{{part}} güncellendi",
+    "partUpdateFailed": "{{part}} güncellenemedi",
+    "partDeleted": "{{part}} silindi",
+    "partDeleteFailed": "{{part}} silinemedi",
+    "loadDetailError": "{{facility}} verileri yüklenemedi",
+    "backToList": "{{facilities}} listesine dön",
+    "addSystem": "{{system}} Ekle",
+    "noSystems": "Henüz {{system}} eklenmedi",
+    "addPart": "{{part}} Ekle",
+    "noParts": "Henüz {{part}} eklenmedi",
+    "newSystem": "Yeni {{system}} / {{system}} Düzenle",
+    "systemNameLabel": "{{system}} Adı",
+    "systemNamePlaceholder": "Ana Makine {{system}}",
+    "newPart": "Yeni {{part}} / {{part}} Düzenle",
+    "partNameLabel": "{{part}} Adı",
+    "partNamePlaceholder": "Silindir Kapağı",
+    "partNumberLabel": "{{part}} Numarası",
+    "deleteItemTitle": "Öğeyi Sil",
+    "deleteItemMessage": "Bu öğeyi silmek istediğinizden emin misiniz? Alt öğeler de silinecek."
   },
   "inventory": {
     "title": "Envanter",
@@ -491,7 +646,17 @@
     "number": "Numarası",
     "hint": "Yedek {{part}} ve sarf malzemesi stoklarınızı buradan takip edin. Min stok seviyesinin altındaki malzemeleri ({{lowStock}}) filtresiyle hızlıca görün. Stok giris/cikis/transfer hareketlerini kaydedebilirsiniz.",
     "itemAdded": "Kayıt eklendi",
-    "stockMin": "Stok negatif olamaz"
+    "stockMin": "Stok negatif olamaz",
+    "movementSaved": "Stok hareketi kaydedildi",
+    "stockDataChanged": "Stok verisi güncellendi",
+    "movementType": "Hareket Türü",
+    "in": "Giriş",
+    "out": "Çıkış",
+    "transfer": "Transfer",
+    "adjustment": "Düzeltme",
+    "quantity": "Miktar",
+    "movementReason": "Neden",
+    "deleteItem": "Öğeyi Sil"
   },
   "personnel": {
     "title": "Personel Yönetimi",
@@ -540,7 +705,17 @@
     "roleTECHNICIAN": "Teknisyen",
     "roleVIEWER": "Görüntüleyici",
     "roleREQUESTER": "Talep Eden",
-    "hint": "Sistem kullanıcılarını buradan yönetin. Her personele rütbe atayarak yetki seviyelerini belirleyin, {{facility}} ataması ile erişim kapsamını sınırlayın. Bu sayfaya yalnızca {{role}} erişebilir."
+    "hint": "Sistem kullanıcılarını buradan yönetin. Her personele rütbe atayarak yetki seviyelerini belirleyin, {{facility}} ataması ile erişim kapsamını sınırlayın. Bu sayfaya yalnızca {{role}} erişebilir.",
+    "credentials": {
+      "title": "Personel Oluşturuldu",
+      "added": "<strong>{{name}}</strong> başarıyla eklendi.",
+      "username": "Kullanıcı Adı",
+      "warnTitle": "Bu şifre bir daha gösterilmeyecek",
+      "warnBody": "Lütfen bu kimlik bilgilerini şimdi kopyalayıp kaydedin. Şifre ayrıca {{email}} adresine gönderildi.",
+      "copyAll": "Tümünü Kopyala"
+    },
+    "resetPasswordFailed": "Şifre sıfırlanamadı",
+    "approveFailed": "Onaylanamadı"
   },
   "settings": {
     "title": "Ayarlar",
@@ -670,7 +845,8 @@
     "newKey": "Yeni Anahtar",
     "terminologyTab": {
       "resetToDefault": "Varsayılana Dön",
-      "preview": "Önizleme"
+      "preview": "Önizleme",
+      "hint": "Varsayılan terminoloji 'Tesis → Sistem → Parça' hiyerarşisini kullanır. Bunu sektörünüze uyacak şekilde değiştirebilirsiniz. Örneğin denizcilik için 'Gemi → Makine Dairesi → Ekipman', üretim için 'Fabrika → Üretim Hattı → Makine' kullanın."
     },
     "demoData": "Demo Verisi",
     "demo": {
@@ -683,7 +859,59 @@
       "clearSuccess": "Tüm demo verisi temizlendi",
       "clearConfirmTitle": "Tüm Veriyi Temizle",
       "clearConfirmMessage": "Bu işlem şirketteki TÜM tesis, iş emri ve envanter verisini kalıcı olarak siler. Bu işlem geri alınamaz."
-    }
+    },
+    "api": {
+      "keysTab": "API Anahtarları",
+      "keyCount": "{{count}} anahtar",
+      "keyCreatedTitle": "API Anahtarınız Oluşturuldu",
+      "keyCreatedWarn": "Bu anahtar tekrar gösterilmeyecek. Güvenli bir yerde saklayın.",
+      "gotItClose": "Anladım, kapat",
+      "revoked": "İptal edildi",
+      "lastUsed": "Son: {{date}}",
+      "neverUsed": "Hiç kullanılmadı",
+      "revokeTitle": "API Anahtarını İptal Et",
+      "revokeMessage": "Bu API anahtarı iptal edilecek ve artık kullanılamayacak. Bu işlem geri alınamaz.",
+      "revoke": "İptal Et",
+      "revokedToast": "API anahtarı iptal edildi",
+      "couldNotRevoke": "İptal edilemedi",
+      "keyNameRequired": "Anahtar adı gerekli",
+      "keyCreated": "API anahtarı oluşturuldu",
+      "newKeyTitle": "Yeni API Anahtarı",
+      "keyName": "Anahtar Adı",
+      "keyNamePlaceholder": "ERP Entegrasyonu, BI Panosu...",
+      "rateLimit": "Saatlik İstek Limiti"
+    },
+    "webhook": {
+      "testOk": "Test başarılı ({{code}}) — {{ms}}ms",
+      "testFail": "Test başarısız: {{error}}",
+      "subCount": "{{count}} abonelik",
+      "newTitle": "Yeni Webhook",
+      "secretTitle": "Webhook Gizli Anahtarı Oluşturuldu",
+      "secretWarn": "Bu gizli anahtar HMAC doğrulaması için kullanılacak. Güvenli bir yerde saklayın.",
+      "disabled": "Devre dışı",
+      "errorCount": "{{count}} hata",
+      "toggle": "Devre dışı bırak / Etkinleştir",
+      "sendTest": "Test Gönder",
+      "empty": "Henüz webhook aboneliği yok",
+      "emptyHint": "Bakım, iş emri ve envanter olayları hakkında dış sistemleri bilgilendirin",
+      "deleteTitle": "Webhook'u Sil",
+      "deleteMessage": "Bu webhook aboneliği kalıcı olarak silinecek. Bu işlem geri alınamaz.",
+      "urlLabel": "Webhook URL'si",
+      "urlHint": "Bu URL'ye HMAC-SHA256 imzalı POST istekleri gönderilecek",
+      "events": "Olaylar"
+    },
+    "feedback": "Geri Bildirim",
+    "feedbackDetail": "Geri Bildirim Detayı",
+    "feedbackFrom": "Gönderen",
+    "themeDark": "Koyu Tema",
+    "themeLight": "Açık Tema",
+    "switchToLightTheme": "Açık temaya geç",
+    "switchToDarkTheme": "Koyu temaya geç",
+    "feedbackAdminNote": "Yönetici Notu",
+    "feedbackNotePlaceholder": "Dahili not ekle...",
+    "feedbackSaveNote": "Notu Kaydet",
+    "feedbackDeleteConfirm": "Bu geri bildirimi sil? Bu işlem geri alınamaz.",
+    "feedbackDelete": "Geri Bildirimi Sil"
   },
   "suppliers": {
     "title": "Tedarikçiler",
@@ -704,7 +932,10 @@
     "registered": "{{count}} tedarikçi kayıtlı",
     "registered_one": "{{count}} tedarikçi kayıtlı",
     "registered_other": "{{count}} tedarikçi kayıtlı",
-    "hint": "Yedek {{part}} ve malzeme tedarikçilerinizi buradan yönetin. Bilgilerini kaydederek envanter öğelerinizle ilişkilendirebilirsiniz."
+    "hint": "Yedek {{part}} ve malzeme tedarikçilerinizi buradan yönetin. Bilgilerini kaydederek envanter öğelerinizle ilişkilendirebilirsiniz.",
+    "namePlaceholder": "ABC Tedarik",
+    "emailPlaceholder": "info@firma.com",
+    "addressPlaceholder": "İstanbul, Türkiye"
   },
   "fleet": {
     "title": "Filo Paneli",
@@ -737,7 +968,9 @@
       "low": "Düşük",
       "warning": "Uyarı",
       "good": "İyi"
-    }
+    },
+    "viewGrid": "Izgara",
+    "viewChart": "Grafik"
   },
   "account": {
     "title": "Hesabım",
@@ -759,7 +992,16 @@
     "noAssignedPart": "Atanmış parça bulunmuyor",
     "noMaintenanceRecords": "Bakım kaydı bulunamadı.",
     "allFacilitiesAccess": "Tüm tesislere erişiminiz var (Yönetici)",
-    "hint": "Profil bilgilerinizi, atanmış {{facility}} listenizi ve son aktivitelerinizi buradan görüntüleyebilirsiniz. Şifrenizi de bu sayfadan değiştirebilirsiniz."
+    "hint": "Profil bilgilerinizi, atanmış {{facility}} listenizi ve son aktivitelerinizi buradan görüntüleyebilirsiniz. Şifrenizi de bu sayfadan değiştirebilirsiniz.",
+    "passwordChangeFailed": "Şifre değiştirilemedi",
+    "currentPasswordRequired": "Mevcut şifre gereklidir",
+    "currentPasswordPlaceholder": "Mevcut şifrenizi girin",
+    "newPasswordRequired": "Yeni şifre gereklidir",
+    "passwordMinLength": "En az 6 karakter olmalıdır",
+    "newPasswordPlaceholder": "Yeni şifrenizi girin",
+    "confirmPasswordPlaceholder": "Yeni şifrenizi tekrar girin",
+    "updatePassword": "Şifreyi Güncelle",
+    "unknownPart": "Bilinmeyen {{part}}"
   },
   "devices": {
     "title": "Aktif Oturumlar",
@@ -774,7 +1016,10 @@
     "ip": "IP Adresi",
     "sessionSecurity": "Oturum Güvenliği",
     "sessionSecurityDesc": "Personel hesapları en fazla 3 aktif cihaza sahip olabilir. Yönetici hesapları en fazla 5 cihaza sahip olabilir. Bir cihazı kaldırmak hemen oturumu kapatır.",
-    "emptyHint": "Giriş yaptıktan sonra cihazlarınız burada görünecek"
+    "emptyHint": "Giriş yaptıktan sonra cihazlarınız burada görünecek",
+    "removed": "Cihaz kaldırıldı",
+    "removeFailed": "Cihaz kaldırılamadı",
+    "removeDevice": "Cihazı kaldır"
   },
   "notFound": {
     "title": "Sayfa Bulunamadı",
@@ -833,7 +1078,34 @@
       "collapse": "Kurulum rehberini daralt",
       "dismiss": "Kurulum rehberini gizle",
       "dismissConfirm": "Gizle"
-    }
+    },
+    "restartTour": "Turu yeniden başlat",
+    "facilityCreated": "Tesis oluşturuldu!",
+    "createFacilityFailed": "Tesis oluşturulamadı",
+    "demoLoaded": "Demo verileri yüklendi! {{facilities}} tesis, {{parts}} parça oluşturuldu.",
+    "demoLoadFailed": "Demo verileri yüklenemedi",
+    "setupComplete": "Kurulum tamamlandı! Panoya yönlendiriliyorsunuz...",
+    "skip": "Atla →",
+    "welcomeUser": "Hoş geldiniz, {{name}}!",
+    "welcomeSubtitle": "İlk tesisinizi kuralım. Sektörünüzü seçin ve ilk bakım merkezinizi oluşturun.",
+    "letsStart": "Başlayalım",
+    "chooseSector": "Sektörünüzü Seçin",
+    "chooseSectorDesc": "Bu, tesisinizin özelliklerini ve terminolojisini belirler",
+    "continue": "Devam Et",
+    "createFirstFacility": "İlk Tesisinizi Oluşturun",
+    "sectorLabel": "Sektör:",
+    "facilityNamePlaceholder": "ör. MV Marmara Star, A Tesisi, Ana Hastane",
+    "identifierOptional": "Tanımlayıcı (isteğe bağlı)",
+    "flagPlaceholder": "Türkiye",
+    "inviteTeam": "Ekibinizi Davet Edin",
+    "canSkipStep": "Bu adımı atlayabilirsiniz",
+    "sectorDefaultsLoaded": "Sektör Varsayılanları Yüklendi",
+    "sectorDefaultsDesc": "Rütbeler, bakım türleri ve tesis türleri sektörünüz için yapılandırıldı. Bunları Ayarlar'dan özelleştirebilirsiniz.",
+    "addTeamMembers": "Ekip Üyeleri Ekleyin",
+    "addTeamMembersDesc": "Personel menüsünden teknisyen, yönetici ve görüntüleyici ekleyebilirsiniz. Her kullanıcı belirli tesislere atanabilir.",
+    "everythingReady": "Her Şey Hazır!",
+    "readyDesc": "Sisteminiz kuruldu. Panoya gidin veya keşfetmek için demo verilerini yükleyin.",
+    "loadDemoDesc": "Örnek tesisler, ekipmanlar, bakım kayıtları ve iş emirleri yükleyin."
   },
   "register": {
     "title": "Hesap Oluştur",
@@ -924,7 +1196,8 @@
     "WORK_ORDER_WAITING_FORBIDDEN": "Yalnızca atanan kişi veya yönetici bekleme nedeni belirleyebilir",
     "PERSONNEL_NOT_FOUND": "Personel bulunamadı",
     "PERSONNEL_RANK_FORBIDDEN": "Bu rütbedeki personeli yönetme yetkiniz bulunmamaktadır",
-    "PERSONNEL_FETCH_FAILED": "Personel bilgileri alınamadı"
+    "PERSONNEL_FETCH_FAILED": "Personel bilgileri alınamadı",
+    "tryAgainOrSupport": "Lütfen tekrar deneyin veya sorun devam ederse destek ile iletişime geçin."
   },
   "photos": {
     "title": "Fotoğraflar",
@@ -940,7 +1213,10 @@
     "uploading": "Yükleniyor...",
     "preview": "Önizleme",
     "selected": "seçili",
-    "maxAllowed": "En fazla {max} fotoğraf yüklenebilir. {remaining} fotoğraf daha yükleyebilirsiniz."
+    "maxAllowed": "En fazla {max} fotoğraf yüklenebilir. {remaining} fotoğraf daha yükleyebilirsiniz.",
+    "camera": "Kamera",
+    "gallery": "Galeri",
+    "invalidType": "{{name}}: Geçersiz dosya türü. JPEG, PNG veya WebP kullanın."
   },
   "commandPalette": {
     "title": "Komut Paleti",
@@ -949,7 +1225,13 @@
     "quickActions": "Hızlı İşlemler",
     "noResults": "Sonuç bulunamadı",
     "createFacility": "{{facility}} Ekle",
-    "createMaintenance": "{{maintenance}} Kaydı Ekle"
+    "createMaintenance": "{{maintenance}} Kaydı Ekle",
+    "records": "Kayıtlar",
+    "searching": "Aranıyor...",
+    "noRecords": "Kayıt bulunamadı",
+    "navigate": "Gezin",
+    "select": "Seç",
+    "close": "Kapat"
   },
   "bulkActions": {
     "selectMultiple": "Çoklu Seç",
@@ -996,7 +1278,11 @@
     "scopeManual": "ekipman kılavuzları",
     "scopeMaintenance": "bakım görevleri",
     "inputPlaceholder": "Mesaj yazın...",
-    "sendAria": "Mesaj gönder"
+    "sendAria": "Mesaj gönder",
+    "closeChatAria": "Sohbeti kapat",
+    "openChatAria": "Sohbeti aç",
+    "confidenceTooltip": "Güven: %{{percent}}",
+    "minimizeAria": "Simge durumuna küçült"
   },
   "report": {
     "title": "Raporlar",
@@ -1019,7 +1305,14 @@
     "generating": "Rapor oluşturuluyor...",
     "noReports": "Henüz kayıtlı rapor yok",
     "scheduledSoon": "Zamanlanmış raporlar yakında",
-    "facility": "Tesis"
+    "facility": "Tesis",
+    "generateSuccess": "Rapor oluşturuldu",
+    "generateFailed": "Rapor oluşturulamadı",
+    "deleted": "Rapor silindi",
+    "scheduledDesc": "Günlük, haftalık veya aylık otomatik rapor oluşturmayı yapılandırın.",
+    "deleteTitle": "Raporu Sil",
+    "deleteConfirm": "Bu raporu silmek istediğinize emin misiniz? Bu işlem geri alınamaz.",
+    "exportPDF": "PDF Dışa Aktar"
   },
   "notifications": {
     "title": "Bildirimler",
@@ -1028,7 +1321,10 @@
     "unread": "Okunmamış",
     "critical": "Kritik",
     "noNotifications": "Bildirim bulunmuyor",
-    "ago": "önce"
+    "ago": "önce",
+    "close": "Bildirimi kapat",
+    "markAsRead": "Okundu işaretle",
+    "deleteNotification": "Bildirimi sil"
   },
   "manuals": {
     "title": "El Kitapları",
@@ -1189,7 +1485,23 @@
     "facility": "Tesis",
     "notes": "Notlar",
     "notesPlaceholder": "Bu sertifika hakkında ek bilgiler...",
-    "expiryBeforeIssue": "Son kullanma tarihi düzenleme tarihinden sonra olmalıdır"
+    "expiryBeforeIssue": "Son kullanma tarihi düzenleme tarihinden sonra olmalıdır",
+    "expiryUpdated": "{{count}} sertifika güncellendi",
+    "checkExpiryFailed": "Sertifika süre kontrolü başarısız oldu",
+    "columns": {
+      "certificate": "Sertifika",
+      "expiry": "Bitiş"
+    },
+    "uploadHint": "PDF, DOC, JPG — en fazla 10MB",
+    "categoryLabels": {
+      "statutory": "Zorunlu Sertifika",
+      "class": "Klas Sertifikası",
+      "flagState": "Bayrak Devleti Sertifikası",
+      "pAndI": "P&I Sertifikası"
+    },
+    "nameRequired": "Sertifika adı gereklidir",
+    "issuedByRequired": "Düzenleyen gereklidir",
+    "facilityRequired": "Tesis gereklidir"
   },
   "surveys": {
     "title": "Anketler",
@@ -1256,7 +1568,47 @@
     "classSocietyRequired": "Klas kuruluşu zorunludur",
     "dueDateRequired": "Son tarih zorunludur",
     "cancel": "İptal",
-    "update": "Güncelle"
+    "update": "Güncelle",
+    "dueLabel": "Bitiş:",
+    "facilityRequired": "{{facility}} gerekli",
+    "windowInvalid": "Pencere bitiş tarihi, başlangıç tarihinden önce olamaz",
+    "permissionDenied": "Sörvey oluşturmak/düzenlemek için MANAGER veya üstü role sahip olmalısınız.",
+    "backToList": "Sörveylere Dön",
+    "noNumber": "Numara yok",
+    "selectFacilityHint": "Mevcut sertifikaları görmek için bir {{facility}} seçin",
+    "updateStatus": "Durumu Güncelle",
+    "types": {
+      "ANNUAL": "Yıllık Sörvey",
+      "INTERMEDIATE": "Ara Sörvey",
+      "SPECIAL": "Özel Sörvey",
+      "TAIL_SHAFT": "Kuyruk Şaft Sörveyi",
+      "BOILER": "Kazan Sörveyi",
+      "SAFETY_EQUIPMENT": "Emniyet Teçhizatı Sörveyi",
+      "SAFETY_RADIO": "Emniyet Telsiz Sörveyi",
+      "SAFETY_CONSTRUCTION": "Emniyet İnşa Sörveyi",
+      "LOAD_LINE": "Yükleme Hattı Sörveyi",
+      "IOPP": "IOPP Sörveyi",
+      "ISPP": "ISPP Sörveyi",
+      "IAPP": "IAPP Sörveyi",
+      "CAS": "CAS Sörveyi",
+      "CONTINUOUS": "Sürekli Sörvey",
+      "BOTTOM": "Karina Sörveyi",
+      "OTHER": "Diğer Sörvey"
+    },
+    "editSubtitle": "Sörvey bilgilerini güncelle",
+    "createSubtitle": "Yeni bir sörvey kaydı oluştur",
+    "basicInfo": "Temel Bilgiler",
+    "type": "Sörvey Türü",
+    "dates": "Tarihler",
+    "surveyorInfo": "Sörveyör Bilgileri",
+    "costs": "Maliyetler",
+    "actualCost": "Gerçekleşen Maliyet",
+    "conditionsAndNotes": "Koşullar ve Notlar",
+    "conditions": "Koşullar",
+    "conditionsPlaceholder": "Koşulları veya gözlemleri girin...",
+    "certificateAssociation": "Sertifika İlişkisi",
+    "relatedCertificate": "İlgili Sertifika",
+    "noCertificate": "Sertifika yok"
   },
   "modules": {
     "certificates": "Sertifikalar",
@@ -1373,7 +1725,11 @@
     "resolutionTimeMin": "Çözüm Süresi (dakika)",
     "escalationSettings": "Eskalasyon eşikleri (gelişmiş)",
     "namePlaceholder": "ör. Standart SLA",
-    "invalidTimes": "Yanıt ve çözüm süreleri en az 1 dakika olmalıdır"
+    "invalidTimes": "Yanıt ve çözüm süreleri en az 1 dakika olmalıdır",
+    "createFailed": "Oluşturma başarısız",
+    "updateFailed": "Güncelleme başarısız",
+    "activate": "Etkinleştir",
+    "deactivate": "Devre Dışı Bırak"
   },
   "checklists": {
     "title": "Kontrol Listeleri",
@@ -1407,7 +1763,8 @@
       "DROPDOWN": "Açılır Liste",
       "PHOTO": "Fotoğraf",
       "SIGNATURE": "İmza"
-    }
+    },
+    "cloneFailed": "Kopyalama başarısız oldu"
   },
   "compliance": {
     "title": "Uyumluluk Durumu",
@@ -1423,11 +1780,49 @@
     "criticalIssues": "Kritik Sorunlar",
     "emptyTitle": "Uyumluluk çerçevesi tanımlı değil",
     "emptyHint": "Şirketiniz için uyumluluk çerçeveleri yapılandırılmalı. Yönetici hesabınızla iletişime geçin.",
-    "sectionsAndChecks": "{{sections}} bölüm · {{checks}} kontrol"
+    "sectionsAndChecks": "{{sections}} bölüm · {{checks}} kontrol",
+    "actionRequired": "İşlem Gerekli",
+    "framework": "Çerçeve",
+    "version": "Sürüm",
+    "lastUpdated": "Son Güncelleme",
+    "viewDetails": "Detayları Görüntüle",
+    "status": {
+      "compliant": "Uyumlu",
+      "partiallyCompliant": "Kısmen Uyumlu",
+      "nonCompliant": "Uyumsuz",
+      "notApplicable": "Uygulanamaz",
+      "notAssessed": "Değerlendirilmedi"
+    },
+    "checkUpdated": "Kontrol başarıyla güncellendi",
+    "checkUpdateFailed": "Kontrol güncellenemedi",
+    "facilityRequiredDetail": "Uyumluluk detaylarını görüntülemek için bir tesis gerekir.",
+    "backToCompliance": "Uyumluluğa Dön",
+    "frameworkFallback": "Uyumluluk Çerçevesi",
+    "checksSuffix": "{{count}} kontrol",
+    "overallShort": "Genel",
+    "searchPlaceholder": "Kontrolleri, bölümleri ara...",
+    "expandAll": "Tümünü Genişlet",
+    "frameworkStructure": "Çerçeve Yapısı",
+    "checksShownOfTotal": "{{total}} kontrolden {{shown}} tanesi",
+    "checksBadge": "{{count}} kontrol",
+    "checkDetailTitle": "Uyumluluk Kontrolü",
+    "lastAssessed": "Son Değerlendirme",
+    "never": "Hiç",
+    "assessedBy": "Değerlendiren",
+    "notesPlaceholder": "Değerlendirme notları, kanıt referansları veya düzeltme planları ekleyin..."
   },
   "reports": {
     "title": "Raporlar",
-    "allFacilities": "Tüm Tesisler"
+    "allFacilities": "Tüm Tesisler",
+    "exportExcel": "Excel İndir",
+    "exportCsv": "CSV İndir",
+    "table": {
+      "type": "Tür",
+      "title": "Başlık",
+      "date": "Tarih",
+      "format": "Format",
+      "size": "Boyut"
+    }
   },
   "welcome": {
     "greeting": "Merhaba, {{name}}!",
@@ -1502,7 +1897,11 @@
     "title": "Takvim",
     "week": "Hafta",
     "month": "Ay",
-    "noPlanned": "Bu tarihte planlanmış bakım yok"
+    "noPlanned": "Bu tarihte planlanmış bakım yok",
+    "daysOverdue": "{{count}} gün gecikmiş",
+    "daysRemaining": "{{count}} gün kaldı",
+    "prevWeek": "Önceki hafta",
+    "nextWeek": "Sonraki hafta"
   },
   "lastActions": {
     "empty": "Yakın zamanda etkinlik yok.",
@@ -1781,6 +2180,398 @@
       "current": "Akım",
       "rpm": "Devir (RPM)",
       "custom": "Özel"
+    },
+    "unitPlaceholder": "°C, bar, mm/sn..."
+  },
+  "workOrders_comments_reconnecting": "Yeniden bağlanılıyor...",
+  "workOrders_comments_addImage": "Görsel ekle",
+  "workOrders_comments_inputHint": "Göndermek için Enter, yeni satır için Shift+Enter",
+  "workOrders_comments_justNow": "Az önce",
+  "workOrders_comments_minutesAgo": "{{count}} dk önce",
+  "workOrders_comments_hoursAgo": "{{count}} sa önce",
+  "workOrders_comments_daysAgo": "{{count}} g önce",
+  "workOrders_comments_edited": "(düzenlendi)",
+  "workOrders_comments_deleteConfirm": "Bu yorum silinsin mi?",
+  "workOrders_comments_connecting": "Sohbete bağlanılıyor...",
+  "workOrders_comments_empty": "Henüz yorum yok",
+  "workOrders_comments_emptyHint": "Sohbeti başlatın!",
+  "workOrders_comments_userTyping": "{{name}} yazıyor...",
+  "workOrders_comments_peopleTyping": "{{count}} kişi yazıyor...",
+  "admin": {
+    "userDetail": {
+      "colWorkOrderTitle": "İş Emri Başlığı",
+      "noWorksForSearch": "Aramanıza uygun iş emri bulunamadı.",
+      "noWorks": "Henüz iş emri bulunmuyor.",
+      "paginationShowing": "{{total}} sonuçtan {{from}}–{{to}} arası gösteriliyor",
+      "pageOf": "Sayfa {{current}} / {{total}}",
+      "lastSeen": "Son görülme: {{time}}",
+      "worksCreated": "Oluşturulan İşler",
+      "completionRate": "Tamamlanma Oranı",
+      "worksAssigned": "Atanan İşler",
+      "activityScore": "Aktivite Puanı",
+      "enrolledCompanies": "Kayıtlı Şirketler",
+      "roleLabel": "Rol:",
+      "worksSubtitle": "Kullanıcının iş emri aktiviteleri",
+      "tabAssigned": "Atandığı İşler",
+      "tabAll": "Tüm İşler",
+      "activity30d": "30 Günlük Aktivite",
+      "activity30dSubtitle": "Son 30 gün içindeki günlük aktivite dağılımı",
+      "activityCount": "{{count}} aktivite",
+      "recentActivitySubtitle": "Kullanıcının son 20 aktivitesi",
+      "noActivity": "Henüz aktivite kaydı bulunmuyor.",
+      "exportSuccess": "Kullanıcı verileri dışa aktarıldı",
+      "exportData": "Verileri Dışa Aktar"
+    },
+    "login": {
+      "title": "Platform Yönetici",
+      "footerTagline": "Platform Operasyonları"
+    },
+    "nav": {
+      "tenants": "Kiracılar",
+      "godUsers": "God Kullanıcılar"
+    },
+    "layout": {
+      "brandSubtitle": "Neryth Operasyonları",
+      "impersonating": "Taklit ediliyor: {{company}}"
+    },
+    "users": {
+      "roles": {
+        "superAdmin": {
+          "desc": "Diğer god kullanıcılarını yönetir, tüm yetkilere sahiptir."
+        },
+        "platformAdmin": {
+          "desc": "Tenant yönetimi yapar; god user CRUD yetkisi yoktur."
+        },
+        "platformSupport": {
+          "label": "Platform Destek",
+          "desc": "Salt-okunur destek erişimi."
+        }
+      },
+      "toast": {
+        "created": "{{email}} başarıyla oluşturuldu",
+        "createFailed": "Oluşturulamadı",
+        "passwordUpdated": "{{email}} şifresi güncellendi",
+        "passwordUpdateFailed": "Şifre güncellenemedi",
+        "updated": "Kullanıcı güncellendi",
+        "cannotChangeOwnRole": "Kendi rolünü değiştiremezsin",
+        "cannotDeactivateSelf": "Kendini pasifleştiremezsin"
+      },
+      "createDialog": {
+        "title": "Yeni God User",
+        "tempPassword": "Geçici Şifre",
+        "passwordPlaceholder": "En az 12 karakter, büyük/küçük harf + rakam",
+        "passwordHint": "12+ karakter, büyük/küçük harf ve rakam gerekli.",
+        "creating": "Oluşturuluyor…"
+      },
+      "resetDialog": {
+        "placeholder": "Yeni şifre (12+ karakter)",
+        "hint": "Güvenlik için en az 12 karakter, büyük/küçük harf ve rakam içermelidir."
+      },
+      "confirm": {
+        "deactivate": "{{email}} pasifleştirilsin mi? (Tekrar aktive edebilirsin)"
+      },
+      "subtitle": "Platform yöneticilerini yönet",
+      "superAdminNotice": "Yeni god user oluşturmak veya silmek için <0>SUPER_ADMIN</0> yetkisi gerekir. Aşağıdaki listeyi yalnızca görüntüleyebilirsin.",
+      "table": {
+        "user": "Kullanıcı",
+        "lastLogin": "Son Giriş",
+        "empty": "Kayıt yok"
+      },
+      "you": "(siz)",
+      "resetTooltip": "Şifre sıfırla",
+      "deactivate": "Pasifleştir",
+      "activate": "Aktive et"
+    },
+    "common": {
+      "show": "Göster"
+    },
+    "tenants": {
+      "create": {
+        "error": "Kiracı oluşturulamadı",
+        "title": "Yeni Kiracı Oluştur",
+        "companyName": "Şirket Adı *",
+        "subdomain": "Alt Alan Adı (opsiyonel)",
+        "subdomainPlaceholder": "Boş bırak — otomatik oluşturulur",
+        "subdomainHint": "Boş bırakırsan şirket adından otomatik üretilir (Cloudflare DNS gerekmez)",
+        "planLimits": "Plan ve Limitler",
+        "trialDays": "Deneme Günü",
+        "trialDaysHint": "Deneme süresi olmaması için 0 girin",
+        "initialAdmin": "İlk Yönetici Kullanıcı (opsiyonel)",
+        "initialAdminDesc": "Sağlama sırasında bu kiracı için bir yönetici kullanıcı oluşturun.",
+        "adminEmail": "Yönetici E-postası",
+        "adminName": "Yönetici Adı",
+        "adminPassword": "Yönetici Şifresi",
+        "submit": "Kiracı Oluştur"
+      },
+      "billingEmail": "Fatura E-postası",
+      "plan": "Plan",
+      "maxUsers": "Maks. Kullanıcı",
+      "maxFacilities": "Maks. Tesis",
+      "detail": {
+        "suspendPrompt": "Askıya alma nedeni:",
+        "impersonateConfirm": "\"{{name}}\" kiracısı taklit edilsin mi? Onların yöneticisi olarak giriş yapacaksınız.",
+        "domainVerified": "Alan adı başarıyla doğrulandı!",
+        "domainVerifyFailed": "Alan adı doğrulaması başarısız",
+        "removeDomainConfirm": "Bu alan adı kaldırılsın mı?",
+        "notFound": "Kiracı bulunamadı",
+        "back": "← Kiracılara Dön",
+        "impersonate": "Taklit Et",
+        "users": "Kullanıcılar",
+        "createdLabel": "Oluşturuldu:",
+        "trialEnds": "Deneme bitişi:",
+        "subscriptionEnds": "Abonelik bitişi:",
+        "customDomains": "Özel Alan Adları",
+        "verified": "Doğrulandı",
+        "verify": "Doğrula",
+        "noDomains": "Yapılandırılmış özel alan adı yok.",
+        "addDomain": "Alan Adı Ekle"
+      },
+      "activate": "Etkinleştir",
+      "suspend": "Askıya Al",
+      "status": {
+        "trial": "Deneme"
+      },
+      "list": {
+        "suspendPrompt": "\"{{name}}\" askıya alma nedeni:",
+        "newTenant": "+ Yeni Kiracı",
+        "searchPlaceholder": "Kiracı ara...",
+        "allPlans": "Tüm Planlar",
+        "table": {
+          "tenant": "Kiracı"
+        },
+        "pageOf": "Sayfa {{page}} / {{total}}"
+      }
+    },
+    "plans": {
+      "basic": "Temel",
+      "pro": "Pro",
+      "enterprise": "Kurumsal"
+    },
+    "dashboard": {
+      "userModal": {
+        "title": "Kullanıcı Detayları",
+        "roleAtCompany": "{{company}} şirketinde {{role}}",
+        "totalWorks": "Toplam İş",
+        "joined": "Katılım: {{date}}",
+        "contact": "İletişim",
+        "manageAccess": "Erişimi Yönet"
+      },
+      "never": "hiç",
+      "title": "Platform Analitiği",
+      "subtitle": "Gerçek zamanlı içgörüler ve performans metrikleri",
+      "exportJson": "JSON olarak dışa aktar",
+      "loadError": "Bazı panel verileri yüklenemedi. Lütfen tekrar deneyin.",
+      "totalUsers": "Toplam Kullanıcı",
+      "activeNow": "Şu An Aktif",
+      "liveLower": "canlı",
+      "activeNowDesc": "Son 24 saatte aktif kullanıcılar",
+      "worksThisMonth": "Bu Ayki İşler",
+      "worksThisMonthDesc": "Bu ayki yeni iş emirleri",
+      "userActivity": "Kullanıcı Aktivitesi",
+      "userActivityDesc": "Günlük ve aylık aktif kullanıcılar",
+      "noUserActivity": "Kullanıcı aktivite verisi yok",
+      "dau": "Günlük Aktif Kullanıcı",
+      "mau": "Aylık Aktif Kullanıcı",
+      "worksByStatus": "Duruma Göre İş Emirleri",
+      "worksByStatusDesc": "Mevcut duruma göre dağılım",
+      "noWorkStatus": "İş durumu verisi yok",
+      "count": "Adet",
+      "workTrends": "Zaman İçinde İş Trendleri",
+      "workTrendsDesc": "Günlük oluşturulan ve tamamlanan işler",
+      "noWorkTrend": "İş trend verisi yok",
+      "liveActivity": "Canlı Aktivite",
+      "liveActivityDesc": "Gerçek zamanlı sistem olayları",
+      "noActivityLogs": "Aktivite kaydı yok",
+      "topCompanies": "Aktiviteye Göre En Aktif Şirketler",
+      "topCompaniesDesc": "Platformdaki en aktif kiracılar",
+      "noCompanyData": "Şirket verisi yok",
+      "usersCount": "{{count}} kullanıcı",
+      "worksCount": "{{count}} iş",
+      "recentUsers": "Son Kullanıcılar",
+      "recentUsersDesc": "Platform genelinde son kullanıcı aktivitesi",
+      "viewAll": "Tümünü Gör",
+      "table": {
+        "user": "Kullanıcı",
+        "company": "Şirket",
+        "works": "İşler"
+      },
+      "noRecentUsers": "Son kullanıcı verisi yok",
+      "aiUsage": "AI Kullanımı ve Maliyet",
+      "aiUsageDesc": "Token kullanımı, maliyet ve model dağılımı ({{period}})",
+      "calls": "Çağrı",
+      "tokens": "Token",
+      "cost": "Maliyet",
+      "noAiUsage": "Bu dönem için AI kullanımı kaydı yok",
+      "dailyTokenUsage": "Günlük token kullanımı",
+      "byChatbot": "Chatbot türüne göre",
+      "callsCount": "{{count}} çağrı",
+      "usageByModel": "Modele göre kullanım",
+      "modelTable": {
+        "model": "Model",
+        "provider": "Sağlayıcı"
+      },
+      "systemHealth": "Sistem Sağlığı",
+      "systemHealthDesc": "DB, süreç ve güvenlik telemetrisi",
+      "health": {
+        "healthy": "Sağlıklı",
+        "degraded": "Yavaşlamış",
+        "unhealthy": "Sorunlu",
+        "dbLatency": "DB Gecikmesi",
+        "normal": "Normal",
+        "slow": "Yavaş",
+        "uptime": "Çalışma Süresi",
+        "hoursShort": "sa",
+        "minutesShort": "dk",
+        "memory": "Bellek",
+        "failedLogins": "Başarısız Girişler (24s)",
+        "accountsLocked": "{{count}} hesap kilitli"
+      },
+      "noSystemHealth": "Sistem sağlığı verisi alınamadı",
+      "rowCounts": {
+        "users": "Kullanıcılar",
+        "embeddings": "Embeddings",
+        "aiLogs": "AI Kayıtları (24s)"
+      },
+      "lastUpdatedAt": "Son güncelleme: {{time}}"
     }
+  },
+  "filterChips": {
+    "removeAria": "{{label}} filtresini kaldır"
+  },
+  "settings_branding_supportUrl": "Destek URL",
+  "settings_branding_supportEmailPlaceholder": "destek@sirket.com",
+  "settings_branding_supportUrlPlaceholder": "https://destek.sirket.com",
+  "settings_branding_fileHint": "PNG, SVG, JPEG · Maks {{size}}MB",
+  "settings_branding_fileTooLarge": "Dosya boyutu {{size}}MB değerinden küçük olmalı",
+  "settings_branding_uploaded": "Yüklendi",
+  "settings_branding_dropzone": "Dosyayı sürükleyin veya seçin",
+  "settings_branding_livePreview": "Canlı Önizleme",
+  "settings_branding_primaryButton": "Birincil Düğme",
+  "settings_branding_accentButton": "Vurgu Düğmesi",
+  "settings_branding_appInfo": "Uygulama Bilgileri",
+  "settings_branding_appName": "Uygulama Adı",
+  "settings_branding_supportEmail": "Destek E-postası",
+  "settings_branding_logoImages": "Logo ve Görseller",
+  "settings_branding_logoDesc": "Kenar çubuğunda ve e-postalarda gösterilir. Önerilen: 200x200px",
+  "settings_branding_faviconDesc": "Tarayıcı sekmesinde gösterilir. Önerilen: 32x32px",
+  "settings_branding_loginBg": "Giriş Sayfası Arka Planı",
+  "settings_branding_loginBgDesc": "Giriş sayfasının sol panelinde gösterilir. Önerilen: 1920x1080px",
+  "settings_branding_saved": "Marka ayarları kaydedildi",
+  "settings_branding_resetDone": "Varsayılan ayarlara sıfırlandı",
+  "settings_branding_logoUploaded": "Logo yüklendi",
+  "settings_branding_resetConfirmMsg": "Tüm marka ayarları (renkler, logo, favicon, arka plan) varsayılana sıfırlanacak. Bu işlem geri alınamaz.",
+  "camera": {
+    "permissionDenied": "Kamera izni reddedildi. Lütfen tarayıcı ayarlarından kamera erişimine izin verin.",
+    "notFound": "Bu cihazda kamera bulunamadı.",
+    "accessError": "Kameraya erişilemedi. Lütfen tekrar deneyin.",
+    "retake": "Yeniden Çek",
+    "usePhoto": "Fotoğrafı Kullan"
+  },
+  "countrySelect": {
+    "searchPlaceholder": "Ülke ara...",
+    "noResults": "Ülke bulunamadı",
+    "maritimeGroup": "Denizci Ülkeler",
+    "allGroup": "Tüm Ülkeler"
+  },
+  "installPrompt": {
+    "title": "Neryth'i Yükle",
+    "body": "Ana ekranınıza ekleyin. Hızlı erişim, çevrimdışı destek ve bildirimler.",
+    "iosSteps": "Safari'de kurulum adımları:",
+    "iosStep1": "1. Alt menüden Paylaş düğmesine dokunun",
+    "iosStep2": "2. \"Ana Ekrana Ekle\" seçeneğini seçin",
+    "install": "Uygulamayı Yükle",
+    "free": "Ücretsiz"
+  },
+  "errorBoundary": {
+    "title": "Bir Hata Oluştu",
+    "body": "Beklenmeyen bir hata oluştu. Lütfen sayfayı yenileyin veya ana sayfaya dönün."
+  },
+  "table": {
+    "pagination": "{{total}} kayıttan {{from}}-{{to}} gösteriliyor · Sayfa {{page}} / {{pages}}"
+  },
+  "layout": {
+    "impersonating": "Taklit ediliyor: {{name}}",
+    "commandPaletteTitle": "Komut Paleti (Ctrl+K)"
+  },
+  "hint": {
+    "whatIsThis": "Bu nedir?"
+  },
+  "inlineEdit": {
+    "saveFailed": "Kaydedilemedi",
+    "hint": "Düzenlemek için çift tıklayın",
+    "disabledHint": "Bu alan düzenlenemez"
+  },
+  "auth_resetPassword_noToken": "Sıfırlama anahtarı bulunamadı",
+  "auth_resetPassword_failed": "Parola sıfırlanamadı",
+  "auth_resetPassword_invalidLink": "Geçersiz sıfırlama bağlantısı. Anahtar sağlanmadı.",
+  "auth_resetPassword_successTitle": "Parola Sıfırlandı!",
+  "auth_resetPassword_redirecting": "Girişe yönlendiriliyor...",
+  "auth_resetPassword_title": "Yeni Parola Belirle",
+  "auth_resetPassword_subtitle": "Yeni parolanızı aşağıya girin",
+  "auth_resetPassword_minLength": "En az 6 karakter",
+  "auth_resetPassword_resetting": "Sıfırlanıyor...",
+  "offline": {
+    "reconnected": "Bağlantı yeniden kuruldu",
+    "online": "Çevrimiçi",
+    "offline": "Çevrimdışı",
+    "pendingActions": "{{count}} işlem eşitlenmeyi bekliyor",
+    "syncPending": "Değişiklikler çevrimiçi olunca eşitlenecek"
+  },
+  "qr": {
+    "title": "QR Kodu",
+    "print": "Yazdır",
+    "loadError": "QR kodu yüklenemedi."
+  },
+  "trial": {
+    "expired": "Deneme süreniz sona erdi.",
+    "daysLeft": "Pro deneme sürenizde <strong>{{count}} gün</strong> kaldı.",
+    "contactSales": "Satışla İletişime Geçin"
+  },
+  "common_time_minutesAgo": "{{count}} dk önce",
+  "runningHours": {
+    "invalidValue": "Geçerli bir sayaç değeri girin",
+    "valueTooLow": "Sayaç değeri mevcut değerden ({{current}}) küçük olamaz",
+    "updated": "Sayaç güncellendi",
+    "updateFailed": "Sayaç güncellenemedi",
+    "updateCounter": "Sayacı Güncelle",
+    "tracking": "Çalışma Saati Takibi",
+    "currentCounter": "Mevcut Sayaç (saat)",
+    "maintIntervalHours": "Bakım Aralığı (saat)",
+    "warningThreshold": "Uyarı Saat Eşiği",
+    "warningHint": "Bakım zamanından bu kadar saat önce uyarı verilir",
+    "currentLabel": "Mevcut: {{hours}} saat",
+    "nextMaintLabel": "Sonraki bakım: {{hours}} saat",
+    "newValueLabel": "Yeni Sayaç Değeri (saat)",
+    "notePlaceholder": "Günlük sayaç okuması"
+  },
+  "bom": {
+    "qtyMin": "Miktar en az 1 olmalıdır",
+    "added": "Malzeme eklendi",
+    "addFailed": "Malzeme eklenemedi",
+    "removed": "Malzeme kaldırıldı",
+    "removeFailed": "Malzeme kaldırılamadı",
+    "title": "Malzeme Listesi (BOM)",
+    "modalTitle": "Malzeme Listesi — {{part}}",
+    "definedMaterials": "Tanımlı Malzemeler",
+    "empty": "Henüz malzeme tanımlanmadı",
+    "emptyHint": "Bakım onayı sırasında otomatik stok düşümü için malzeme ekleyin",
+    "qtyLabel": "Miktar: {{count}} {{unit}}",
+    "stockLabel": "Stok: {{count}}",
+    "addMaterial": "Malzeme Ekle",
+    "inventoryItem": "Envanter Kalemi",
+    "stockNote": "Not: Bir bakım kaydı onaylandığında, bu listedeki malzemeler stoktan otomatik olarak düşülür."
+  },
+  "parts": {
+    "substitutePart": "Muadil parça",
+    "subPrefix": "Muadil: #{{no}}",
+    "nextLabel": "Sonraki: {{date}}",
+    "criticality": "Kritiklik",
+    "maintIntervalDays": "Bakım Aralığı (gün)",
+    "warningDays": "Uyarı Günü",
+    "substituteInfo": "Muadil Parça Bilgisi",
+    "substituteNumber": "Muadil Parça Numarası",
+    "substituteNumberPlaceholder": "Alternatif P/N",
+    "substituteNote": "Muadil Parça Notu",
+    "substituteNotePlaceholder": "Uyumluluk notları, üretici bilgisi..."
   }
 }

@@ -263,7 +263,7 @@ function WorkOrderCreateModal({
                         <div>
                             <p className="text-sm font-medium text-n-warn">{i18t('workOrders.repeatIssueDetected')}</p>
                             <p className="text-xs text-n-warn/80 mt-0.5">
-                                This part had {repeatAlert.count} similar corrective/emergency issue(s) in the last 90 days.
+                                {i18t('workOrders.repeatIssueBody', { count: repeatAlert.count })}
                                 {repeatAlert.lastSeenAt && ` Last seen: ${new Date(repeatAlert.lastSeenAt).toLocaleDateString()}`}
                             </p>
                         </div>

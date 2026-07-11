@@ -109,16 +109,16 @@ export default function Certificates() {
   const handleCheckExpiry = async () => {
     try {
       const result = await certificatesAPI.checkExpiry();
-      toast.success(`Updated ${result.updatedCount} certificate(s)`);
+      toast.success(i18t('certificates.expiryUpdated', { count: result.updatedCount }));
     } catch (error) {
-      toast.error('Failed to check certificate expiry');
+      toast.error(i18t('certificates.checkExpiryFailed'));
     }
   };
 
   const columns = [
     {
       key: 'name',
-      title: 'Certificate',
+      title: i18t('certificates.columns.certificate'),
       sortable: true,
       render: (cert: Certificate) => (
         <div className="min-w-0">
@@ -142,13 +142,13 @@ export default function Certificates() {
     },
     {
       key: 'classSociety',
-      title: 'Class Society',
+      title: i18t('certificates.classSociety'),
       sortable: true,
       render: (cert: Certificate) => <ClassSocietyBadge value={cert.classSociety} size="sm" />,
     },
     {
       key: 'expiryDate',
-      title: 'Expiry',
+      title: i18t('certificates.columns.expiry'),
       sortable: true,
       render: (cert: Certificate) => (
         <div className="flex flex-col gap-1">
@@ -159,13 +159,13 @@ export default function Certificates() {
     },
     {
       key: 'status',
-      title: 'Status',
+      title: i18t('common.status'),
       sortable: true,
       render: (cert: Certificate) => <CertificateStatusBadge status={cert.status} size="sm" />,
     },
     {
       key: 'issuedBy',
-      title: 'Issued By',
+      title: i18t('certificates.issuedBy'),
       sortable: true,
       render: (cert: Certificate) => (
         <span className="text-sm text-n-text-sub">{cert.issuedBy}</span>

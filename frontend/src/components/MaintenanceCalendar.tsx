@@ -246,13 +246,13 @@ export default function MaintenanceCalendar({ upcoming, overdue }: Props) {
                                             {event.facility}{event.system ? ` \u00B7 ${event.system}` : ''}
                                         </p>
                                         {event.type === 'overdue' && event.daysOverdue != null && (
-                                            <span className="text-xs text-n-crit font-medium">{event.daysOverdue} days overdue</span>
+                                            <span className="text-xs text-n-crit font-medium">{t('calendar.daysOverdue', { count: event.daysOverdue })}</span>
                                         )}
                                         {event.type === 'upcoming' && event.daysRemaining != null && (
                                             <span className={`text-xs font-medium ${event.daysRemaining <= 3 ? 'text-n-crit' :
                                                     event.daysRemaining <= 7 ? 'text-n-warn' : 'text-n-accent'
                                                 }`}>
-                                                {event.daysRemaining} days remaining
+                                                {t('calendar.daysRemaining', { count: event.daysRemaining })}
                                             </span>
                                         )}
                                     </div>

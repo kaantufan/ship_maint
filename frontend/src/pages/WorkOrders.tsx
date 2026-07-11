@@ -167,7 +167,7 @@ export default function WorkOrders() {
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="text-2xl font-bold text-n-text">{i18t('workOrders.title')}</h1>
-                        <HintButton hint={`Manage planned and corrective maintenance work orders here. Work orders follow the Draft → Open → In Progress → Completed workflow. Use the Kanban view to easily track your work orders. Automatic work orders are generated based on maintenance intervals defined for ${t.parts}.`} />
+                        <HintButton hint={i18t('workOrders.listHint', { parts: t.parts })} />
                     </div>
                     <p className="text-sm text-n-muted mt-1">{i18t('workOrders.subtitle')}</p>
                 </div>
@@ -182,7 +182,7 @@ export default function WorkOrders() {
                                 background: 'rgb(var(--n-accent) / 0.14)',
                                 color: 'rgb(var(--n-accent))',
                             } : { color: 'rgb(var(--n-muted))' }}
-                            title="List view"
+                            title={i18t('workOrders.listView')}
                             aria-label={i18t('workOrders.listView')}
                         >
                             <LayoutList size={17} />
@@ -194,7 +194,7 @@ export default function WorkOrders() {
                                 background: 'rgb(var(--n-accent) / 0.14)',
                                 color: 'rgb(var(--n-accent))',
                             } : { color: 'rgb(var(--n-muted))' }}
-                            title="Kanban view"
+                            title={i18t('workOrders.kanbanView')}
                             aria-label={i18t('workOrders.kanbanView')}
                         >
                             <Kanban size={17} />
@@ -334,7 +334,7 @@ export default function WorkOrders() {
                                             )}
                                             {wo.estimatedHours && (
                                                 <span className="flex items-center gap-1">
-                                                    <Clock size={12} /> {wo.estimatedHours}s
+                                                    <Clock size={12} /> {i18t('common.hoursShort', { hours: wo.estimatedHours })}
                                                 </span>
                                             )}
                                         </div>

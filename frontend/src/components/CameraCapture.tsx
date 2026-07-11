@@ -5,6 +5,7 @@
  */
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 import {
     Camera,
     ArrowsClockwise as RefreshCw,
@@ -24,6 +25,7 @@ interface CameraCaptureProps {
 }
 
 export default function CameraCapture({ onCapture, onClose, isOpen }: CameraCaptureProps) {
+    const { t } = useTranslation();
     const videoRef = useRef<HTMLVideoElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const streamRef = useRef<MediaStream | null>(null);
@@ -65,17 +67,17 @@ export default function CameraCapture({ onCapture, onClose, isOpen }: CameraCapt
             console.error('[CameraCapture] Camera error:', err);
             if (err instanceof DOMException) {
                 if (err.name === 'NotAllowedError') {
-                    setError('Camera permission denied. Please allow camera access in your browser settings.');
+                    setError(t('camera.permissionDenied'));
                 } else if (err.name === 'NotFoundError') {
-                    setError('No camera found on this device.');
+                    setError(t('camera.notFound'));
                 } else {
-                    setError('Could not access camera. Please try again.');
+                    setError(t('camera.accessError'));
                 }
             } else {
-                setError('Could not access camera.');
+                setError(t('camera.accessError'));
             }
         }
-    }, []);
+    }, [t]);
 
     const stopCamera = useCallback(() => {
         if (streamRef.current) {
@@ -194,7 +196,7 @@ export default function CameraCapture({ onCapture, onClose, isOpen }: CameraCapt
                             onClick={() => startCamera(facingMode)}
                             className="mt-4 px-4 py-2 bg-white/20 rounded-lg text-white text-sm hover:bg-white/30 transition-colors"
                         >
-                            Try Again
+                            {t('common.tryAgain')}
                         </button>
                     </div>
                 ) : capturedImage ? (
@@ -237,7 +239,7 @@ export default function CameraCapture({ onCapture, onClose, isOpen }: CameraCapt
                                 <div className="p-3 bg-white/20 rounded-full">
                                     <RefreshCw className="w-6 h-6" />
                                 </div>
-                                <span className="text-xs">Retake</span>
+                                <span className="text-xs">{t('camera.retake')}</span>
                             </button>
                             <button
                                 onClick={confirm}
@@ -246,7 +248,7 @@ export default function CameraCapture({ onCapture, onClose, isOpen }: CameraCapt
                                 <div className="p-3 bg-n-ok rounded-full">
                                     <Check className="w-6 h-6" />
                                 </div>
-                                <span className="text-xs">Use Photo</span>
+                                <span className="text-xs">{t('camera.usePhoto')}</span>
                             </button>
                         </motion.div>
                     ) : (

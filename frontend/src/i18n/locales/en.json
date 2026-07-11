@@ -113,7 +113,43 @@
     "notesPlaceholder": "Additional notes...",
     "upload": "Upload",
     "and": "and",
-    "unknownUser": "—"
+    "unknownUser": "—",
+    "csvImport": "Import from CSV",
+    "csvResult": "{{success}} records added",
+    "moreCount": "+{{count}} more",
+    "importFailed": "Import failed",
+    "clearAll": "Clear All",
+    "couldNotSave": "Could not save",
+    "plusMore": "+{{count}} more",
+    "copied": "Copied",
+    "couldNotCreate": "Could not create",
+    "selectAll": "Select All",
+    "processing": "Processing...",
+    "tryAgain": "Try Again",
+    "done": "Done",
+    "copyField": "Copy {{field}}",
+    "info": "Info",
+    "saveCancelAria": "Save / Cancel",
+    "closeDrawer": "Close drawer",
+    "closeDialog": "Close dialog",
+    "hoursShort": "{{hours}} h",
+    "new": "New",
+    "areYouSure": "Are you sure?",
+    "saveChanges": "Save Changes",
+    "saving2": "Saving... / Update",
+    "remove": "Remove",
+    "select2": "Select...",
+    "optional": "Optional",
+    "adding": "Adding...",
+    "active2": "Active / Inactive",
+    "noData2": "No data",
+    "overdue": "overdue",
+    "left": "left",
+    "goBack": "Go Back",
+    "disable": "Disable",
+    "enable": "Enable",
+    "hide": "Hide",
+    "show": "Show"
   },
   "sectors": {
     "default": "General",
@@ -174,7 +210,9 @@
     "logOut": "Log Out",
     "loading": "Loading...",
     "business": "Business",
-    "documents": "Documents"
+    "documents": "Documents",
+    "more": "More",
+    "mobileNavAria": "Mobile bottom navigation"
   },
   "auth": {
     "login": "Login",
@@ -234,7 +272,18 @@
     "identifierPlaceholder": "user@company.com or username",
     "contactAdmin": "Contact your administrator for access",
     "platformAdminAccess": "PLATFORM ADMIN ACCESS",
-    "platformAdminDesc": "Authorized system administrators only"
+    "platformAdminDesc": "Authorized system administrators only",
+    "verifyEmail": {
+      "noToken": "No verification token provided.",
+      "successMessage": "Email verified! Your login credentials have been sent to your email.",
+      "failedMessage": "Verification failed. The link may be invalid or expired.",
+      "verifying": "Verifying your email...",
+      "pleaseWait": "Please wait a moment.",
+      "successTitle": "Email Verified!",
+      "successDesc": "Your email has been verified. Check your inbox for login credentials.",
+      "goToLogin": "Go to Login",
+      "failedTitle": "Verification Failed"
+    }
   },
   "dashboard": {
     "title": "Dashboard",
@@ -309,7 +358,19 @@
       "confidence": "{{percent}}% confidence",
       "quarterlyForecast": "Quarterly forecast",
       "save": "Save ${{amount}}"
-    }
+    },
+    "projectMilestones": "Project Milestones",
+    "complianceRatio": "{{compliant}} of {{total}} compliant",
+    "noUpcomingExpirations": "No upcoming expirations",
+    "slaMet": "SLA Met",
+    "atRisk": "At Risk",
+    "breach": "Breach",
+    "oeeWorldClass": "World-class",
+    "oeeAcceptable": "Acceptable",
+    "oeeBelowTarget": "Below target",
+    "oeeAvailability": "Availability",
+    "oeePerformance": "Performance",
+    "oeeQuality": "Quality"
   },
   "workOrders": {
     "title": "Work Orders",
@@ -393,7 +454,52 @@
       "uploading": "Uploading...",
       "uploadSuccess": "Document uploaded",
       "uploadError": "Failed to upload document"
-    }
+    },
+    "listHint": "Manage planned and corrective maintenance work orders here. Work orders follow the Draft → Open → In Progress → Completed workflow. Use the Kanban view to easily track your work orders. Automatic work orders are generated based on maintenance intervals defined for {{parts}}.",
+    "statusUpdated": "Status updated",
+    "recordModifiedRefresh": "This record has been modified by another user. Refreshing page...",
+    "statusChangeFailed": "Could not change status",
+    "completedToast": "Work order completed",
+    "woModifiedRefresh": "This work order has been modified by another user. Refreshing page...",
+    "completeFailed": "Work order could not be completed",
+    "checklistAddFailed": "Could not add checklist item",
+    "waitReasonFailed": "Could not update waiting reason",
+    "detailsHint": "Shows the work order's {{facility}}, {{system}}, {{part}}, date, and assignment information. When a work order is completed, a maintenance record is automatically created.",
+    "noWaitingReasonSet": "No waiting reason set",
+    "repeatIssueBody": "This part had {{count}} similar corrective/emergency issue(s) in the last 90 days.",
+    "comment": {
+      "sendFailed": "Failed to send comment",
+      "updateFailed": "Failed to update comment",
+      "deleteFailed": "Failed to delete comment"
+    },
+    "waitReasonSet": "Waiting reason set",
+    "waitReasonCleared": "Waiting reason cleared",
+    "deletedToast": "Work order deleted",
+    "deleteFailedToast": "Work order could not be deleted",
+    "notFound": "Work order not found",
+    "start": "Start",
+    "continue": "Continue",
+    "complete": "Complete",
+    "cancelAction": "Cancel",
+    "maintenanceRecord": "Maintenance Record",
+    "completeModalTitle": "Complete Work Order",
+    "workDescription": "Work Description",
+    "actualDuration": "Actual Duration (hours)",
+    "completing": "Completing...",
+    "deleteTitle": "Delete Work Order",
+    "deleteConfirm": "Are you sure you want to delete this work order? This action cannot be undone.",
+    "timeTracking": "Time Tracking",
+    "timeTrackingDesc": "Track work order time and costs",
+    "timerRunning": "Timer Running",
+    "timerStopped": "Timer Stopped",
+    "clickToStop": "Click Stop to end session",
+    "clickToStart": "Click Start to begin tracking",
+    "startTimer": "Start Timer",
+    "stopTimer": "Stop Timer",
+    "stopNotesPlaceholder": "Notes about this time entry...",
+    "timeHistory": "Time Entry History",
+    "confirmDeleteTimeEntry": "Delete this time entry?",
+    "totalTime": "Total Time"
   },
   "maintenance": {
     "title": "Maintenance Records",
@@ -437,7 +543,10 @@
     "workDone": "Work Done",
     "workDonePlaceholder": "Details of work performed...",
     "counterReadingLabel": "Counter Reading (hours)",
-    "missingRequiredFields": "Please fill all required fields"
+    "missingRequiredFields": "Please fill all required fields",
+    "createFailed": "Failed to create record",
+    "updateFailed": "Failed to update record",
+    "hint": "You can track all maintenance operation records here. You can create new maintenance records, filter existing records, and authorized users can approve or reject records."
   },
   "facilities": {
     "title": "Facilities",
@@ -467,7 +576,53 @@
     "selectFacility": "Select Facility",
     "searchPlaceholder": "Search {{entity}}...",
     "countRegistered": "{{count}} registered",
-    "allSectors": "All sectors"
+    "allSectors": "All sectors",
+    "noResults": "No facilities found",
+    "categories": {
+      "containerVessel": "Container Vessel",
+      "bulkCarrier": "Bulk Carrier",
+      "tanker": "Tanker / Oil Tanker",
+      "lngCarrier": "LNG / LPG Carrier",
+      "passengerShip": "Passenger / Cruise Ship",
+      "offshore": "Offshore Platform / Rig",
+      "tugboat": "Tugboat / Support Vessel",
+      "fishing": "Fishing Vessel",
+      "shipyard": "Shipyard / Dry Dock",
+      "other": "Other / Unspecified"
+    },
+    "addedToast": "{{facility}} added",
+    "addFailed": "Could not add {{facility}}",
+    "updatedToast": "{{facility}} updated",
+    "updateFailed": "Could not update {{facility}}",
+    "deletedToast": "{{facility}} deleted",
+    "deleteFailed": "Could not delete {{facility}}",
+    "systemAdded": "{{system}} added",
+    "systemAddFailed": "Could not add {{system}}",
+    "systemUpdated": "{{system}} updated",
+    "systemUpdateFailed": "Could not update {{system}}",
+    "systemDeleted": "{{system}} deleted",
+    "systemDeleteFailed": "Could not delete {{system}}",
+    "partAdded": "{{part}} added",
+    "partAddFailed": "Could not add {{part}}",
+    "partUpdated": "{{part}} updated",
+    "partUpdateFailed": "Could not update {{part}}",
+    "partDeleted": "{{part}} deleted",
+    "partDeleteFailed": "Could not delete {{part}}",
+    "loadDetailError": "Could not load {{facility}} data",
+    "backToList": "Back to {{facilities}}",
+    "addSystem": "Add {{system}}",
+    "noSystems": "No {{system}} added yet",
+    "addPart": "Add {{part}}",
+    "noParts": "No {{part}} added yet",
+    "newSystem": "New {{system}} / Edit {{system}}",
+    "systemNameLabel": "{{system}} Name",
+    "systemNamePlaceholder": "Main Engine {{system}}",
+    "newPart": "New {{part}} / Edit {{part}}",
+    "partNameLabel": "{{part}} Name",
+    "partNamePlaceholder": "Cylinder Head",
+    "partNumberLabel": "{{part}} Number",
+    "deleteItemTitle": "Delete Item",
+    "deleteItemMessage": "Are you sure you want to delete this item? Sub-items will also be deleted."
   },
   "inventory": {
     "title": "Inventory",
@@ -491,7 +646,17 @@
     "number": "Number",
     "hint": "Track your spare {{part}} and consumable stock here. Use the ({{lowStock}}) filter to quickly see items below their minimum stock level. You can record stock in/out/transfer movements.",
     "itemAdded": "Item added",
-    "stockMin": "Stock cannot be negative"
+    "stockMin": "Stock cannot be negative",
+    "movementSaved": "Stock movement saved",
+    "stockDataChanged": "Stock data updated",
+    "movementType": "Movement Type",
+    "in": "In",
+    "out": "Out",
+    "transfer": "Transfer",
+    "adjustment": "Adjustment",
+    "quantity": "Quantity",
+    "movementReason": "Reason",
+    "deleteItem": "Delete Item"
   },
   "personnel": {
     "title": "Personnel Management",
@@ -533,14 +698,24 @@
     "level": "Level",
     "permissions": "permissions",
     "approve": "Approve",
-    "approvedSuccess": "Approved Success",
+    "approvedSuccess": "Personnel approved successfully",
     "roleHint": "RBAC access level. You cannot assign a role higher than your own.",
     "roleADMIN": "Administrator",
     "roleMANAGER": "Manager",
     "roleTECHNICIAN": "Technician",
     "roleVIEWER": "Viewer",
     "roleREQUESTER": "Requester",
-    "hint": "Manage system users here. Assign a rank to each person to set their permission level, and limit their access scope with {{facility}} assignments. Only {{role}} can access this page."
+    "hint": "Manage system users here. Assign a rank to each person to set their permission level, and limit their access scope with {{facility}} assignments. Only {{role}} can access this page.",
+    "credentials": {
+      "title": "Personnel Created",
+      "added": "<strong>{{name}}</strong> has been added successfully.",
+      "username": "Username",
+      "warnTitle": "This password will not be shown again",
+      "warnBody": "Please copy and save these credentials now. The password has also been sent to {{email}}.",
+      "copyAll": "Copy All"
+    },
+    "resetPasswordFailed": "Could not reset password",
+    "approveFailed": "Failed to approve"
   },
   "settings": {
     "title": "Settings",
@@ -670,7 +845,8 @@
     "newKey": "New Key",
     "terminologyTab": {
       "resetToDefault": "Reset to Default",
-      "preview": "Preview"
+      "preview": "Preview",
+      "hint": "Default terminology uses the 'Facility → System → Part' hierarchy. You can change this to match your industry. For example, use 'Ship → Engine Room → Equipment' for maritime or 'Factory → Production Line → Machine' for manufacturing."
     },
     "demoData": "Demo Data",
     "demo": {
@@ -683,7 +859,59 @@
       "clearSuccess": "All demo data cleared",
       "clearConfirmTitle": "Clear All Data",
       "clearConfirmMessage": "This will permanently delete ALL facility, work order, and inventory data in this company. This action cannot be undone."
-    }
+    },
+    "api": {
+      "keysTab": "API Keys",
+      "keyCount": "{{count}} key(s)",
+      "keyCreatedTitle": "Your API Key Has Been Created",
+      "keyCreatedWarn": "This key will not be shown again. Store it in a safe place.",
+      "gotItClose": "Got it, close",
+      "revoked": "Revoked",
+      "lastUsed": "Last: {{date}}",
+      "neverUsed": "Never used",
+      "revokeTitle": "Revoke API Key",
+      "revokeMessage": "This API key will be revoked and can no longer be used. This action cannot be undone.",
+      "revoke": "Revoke",
+      "revokedToast": "API key revoked",
+      "couldNotRevoke": "Could not revoke",
+      "keyNameRequired": "Key name is required",
+      "keyCreated": "API key created",
+      "newKeyTitle": "New API Key",
+      "keyName": "Key Name",
+      "keyNamePlaceholder": "ERP Integration, BI Dashboard...",
+      "rateLimit": "Hourly Request Limit"
+    },
+    "webhook": {
+      "testOk": "Test successful ({{code}}) — {{ms}}ms",
+      "testFail": "Test failed: {{error}}",
+      "subCount": "{{count}} subscription(s)",
+      "newTitle": "New Webhook",
+      "secretTitle": "Webhook Secret Created",
+      "secretWarn": "This secret will be used for HMAC verification. Store it in a safe place.",
+      "disabled": "Disabled",
+      "errorCount": "{{count}} error(s)",
+      "toggle": "Disable / Enable",
+      "sendTest": "Send Test",
+      "empty": "No webhook subscriptions yet",
+      "emptyHint": "Notify external systems about maintenance, work order, and inventory events",
+      "deleteTitle": "Delete Webhook",
+      "deleteMessage": "This webhook subscription will be permanently deleted. This action cannot be undone.",
+      "urlLabel": "Webhook URL",
+      "urlHint": "HMAC-SHA256 signed POST requests will be sent to this URL",
+      "events": "Events"
+    },
+    "feedback": "Feedback",
+    "feedbackDetail": "Feedback Detail",
+    "feedbackFrom": "From",
+    "themeDark": "Dark Theme",
+    "themeLight": "Light Theme",
+    "switchToLightTheme": "Switch to light theme",
+    "switchToDarkTheme": "Switch to dark theme",
+    "feedbackAdminNote": "Admin Note",
+    "feedbackNotePlaceholder": "Add an internal note...",
+    "feedbackSaveNote": "Save Note",
+    "feedbackDeleteConfirm": "Delete this feedback? This action cannot be undone.",
+    "feedbackDelete": "Delete Feedback"
   },
   "suppliers": {
     "title": "Suppliers",
@@ -704,7 +932,10 @@
     "registered": "{{count}} supplier registered",
     "registered_one": "{{count}} supplier registered",
     "registered_other": "{{count}} suppliers registered",
-    "hint": "Manage your spare {{part}} and material suppliers here. Save their details and link them to your inventory items."
+    "hint": "Manage your spare {{part}} and material suppliers here. Save their details and link them to your inventory items.",
+    "namePlaceholder": "ABC Supply",
+    "emailPlaceholder": "info@company.com",
+    "addressPlaceholder": "Istanbul, Turkey"
   },
   "fleet": {
     "title": "Fleet Dashboard",
@@ -737,7 +968,9 @@
       "low": "Low",
       "warning": "Warning",
       "good": "Good"
-    }
+    },
+    "viewGrid": "Grid",
+    "viewChart": "Chart"
   },
   "account": {
     "title": "My Account",
@@ -759,7 +992,16 @@
     "noAssignedPart": "No assigned part found",
     "noMaintenanceRecords": "No maintenance records found.",
     "allFacilitiesAccess": "You have access to all facilities (Admin)",
-    "hint": "View your profile details, your assigned {{facility}} list and recent activity here. You can also change your password on this page."
+    "hint": "View your profile details, your assigned {{facility}} list and recent activity here. You can also change your password on this page.",
+    "passwordChangeFailed": "Password change failed",
+    "currentPasswordRequired": "Current password is required",
+    "currentPasswordPlaceholder": "Enter your current password",
+    "newPasswordRequired": "New password is required",
+    "passwordMinLength": "Must be at least 6 characters",
+    "newPasswordPlaceholder": "Enter your new password",
+    "confirmPasswordPlaceholder": "Re-enter your new password",
+    "updatePassword": "Update Password",
+    "unknownPart": "Unknown {{part}}"
   },
   "devices": {
     "title": "Active Sessions",
@@ -774,7 +1016,10 @@
     "ip": "IP Address",
     "sessionSecurity": "Session Security",
     "sessionSecurityDesc": "Personnel accounts can have up to 3 active devices. Admin accounts can have up to 5. Removing a device will log it out immediately.",
-    "emptyHint": "Devices will appear here after you log in"
+    "emptyHint": "Devices will appear here after you log in",
+    "removed": "Device removed",
+    "removeFailed": "Failed to remove device",
+    "removeDevice": "Remove device"
   },
   "notFound": {
     "title": "Page Not Found",
@@ -833,7 +1078,34 @@
       "collapse": "Collapse setup guide",
       "dismiss": "Hide setup guide",
       "dismissConfirm": "Hide"
-    }
+    },
+    "restartTour": "Restart tour",
+    "facilityCreated": "Facility created!",
+    "createFacilityFailed": "Could not create facility",
+    "demoLoaded": "Demo data loaded! {{facilities}} facilities, {{parts}} parts created.",
+    "demoLoadFailed": "Could not load demo data",
+    "setupComplete": "Setup complete! Redirecting to dashboard...",
+    "skip": "Skip →",
+    "welcomeUser": "Welcome, {{name}}!",
+    "welcomeSubtitle": "Let's set up your first facility. Choose your industry sector and create your first maintenance hub.",
+    "letsStart": "Let's Start",
+    "chooseSector": "Choose Your Sector",
+    "chooseSectorDesc": "This determines your facility's features and terminology",
+    "continue": "Continue",
+    "createFirstFacility": "Create Your First Facility",
+    "sectorLabel": "Sector:",
+    "facilityNamePlaceholder": "e.g. MV Marmara Star, Plant A, Main Hospital",
+    "identifierOptional": "Identifier (optional)",
+    "flagPlaceholder": "Turkey",
+    "inviteTeam": "Invite Your Team",
+    "canSkipStep": "You can skip this step",
+    "sectorDefaultsLoaded": "Sector Defaults Loaded",
+    "sectorDefaultsDesc": "Ranks, maintenance types, and facility types have been configured for your sector. You can customize these from Settings.",
+    "addTeamMembers": "Add Team Members",
+    "addTeamMembersDesc": "You can add technicians, managers, and viewers from the Personnel menu. Each user can be assigned to specific facilities.",
+    "everythingReady": "Everything is Ready!",
+    "readyDesc": "Your system is set up. Go to the dashboard or load demo data to explore.",
+    "loadDemoDesc": "Load sample facilities, equipment, maintenance records, and work orders."
   },
   "register": {
     "title": "Create Free Account",
@@ -924,7 +1196,8 @@
     "WORK_ORDER_WAITING_FORBIDDEN": "Only the assignee or an admin can set the waiting reason",
     "PERSONNEL_NOT_FOUND": "Personnel not found",
     "PERSONNEL_RANK_FORBIDDEN": "You do not have permission to manage this personnel rank",
-    "PERSONNEL_FETCH_FAILED": "Failed to fetch personnel"
+    "PERSONNEL_FETCH_FAILED": "Failed to fetch personnel",
+    "tryAgainOrSupport": "Please try again or contact support if the problem persists."
   },
   "photos": {
     "title": "Photos",
@@ -940,7 +1213,10 @@
     "uploading": "Uploading...",
     "preview": "Preview",
     "selected": "selected",
-    "maxAllowed": "Maximum {max} photos allowed. You can upload {remaining} more."
+    "maxAllowed": "Maximum {max} photos allowed. You can upload {remaining} more.",
+    "camera": "Camera",
+    "gallery": "Gallery",
+    "invalidType": "{{name}}: Invalid file type. Use JPEG, PNG, or WebP."
   },
   "commandPalette": {
     "title": "Command Palette",
@@ -948,8 +1224,14 @@
     "navigation": "Navigation",
     "quickActions": "Quick Actions",
     "noResults": "No results found",
-    "createFacility": "{{facility}} Ekle",
-    "createMaintenance": "{{maintenance}} Kaydı Ekle"
+    "createFacility": "Add {{facility}}",
+    "createMaintenance": "Add {{maintenance}} Record",
+    "records": "Records",
+    "searching": "Searching...",
+    "noRecords": "No records found",
+    "navigate": "Navigate",
+    "select": "Select",
+    "close": "Close"
   },
   "bulkActions": {
     "selectMultiple": "Select Multiple",
@@ -996,7 +1278,11 @@
     "scopeManual": "equipment manuals",
     "scopeMaintenance": "maintenance tasks",
     "inputPlaceholder": "Type a message...",
-    "sendAria": "Send message"
+    "sendAria": "Send message",
+    "closeChatAria": "Close chat",
+    "openChatAria": "Open chat",
+    "confidenceTooltip": "Confidence: {{percent}}%",
+    "minimizeAria": "Minimize"
   },
   "report": {
     "title": "Reports",
@@ -1019,7 +1305,14 @@
     "generating": "Generating report...",
     "noReports": "No saved reports yet",
     "scheduledSoon": "Scheduled reports coming soon",
-    "facility": "Facility"
+    "facility": "Facility",
+    "generateSuccess": "Report generated",
+    "generateFailed": "Failed to generate report",
+    "deleted": "Report deleted",
+    "scheduledDesc": "Configure automatic report generation on a daily, weekly, or monthly basis.",
+    "deleteTitle": "Delete Report",
+    "deleteConfirm": "Are you sure you want to delete this report? This action cannot be undone.",
+    "exportPDF": "Export PDF"
   },
   "sector": {
     "DEFAULT": "Default",
@@ -1096,7 +1389,23 @@
     "notesPlaceholder": "Additional information about this certificate...",
     "expiryBeforeIssue": "Expiry date must be after issued date",
     "renewed": "Renewed",
-    "suspended": "Suspended"
+    "suspended": "Suspended",
+    "expiryUpdated": "{{count}} certificate(s) updated",
+    "checkExpiryFailed": "Failed to check certificate expiry",
+    "columns": {
+      "certificate": "Certificate",
+      "expiry": "Expiry"
+    },
+    "uploadHint": "PDF, DOC, JPG up to 10MB",
+    "categoryLabels": {
+      "statutory": "Statutory Certificate",
+      "class": "Class Certificate",
+      "flagState": "Flag State Certificate",
+      "pAndI": "P&I Certificate"
+    },
+    "nameRequired": "Certificate name is required",
+    "issuedByRequired": "Issuer is required",
+    "facilityRequired": "Facility is required"
   },
   "facilitySetup": {
     "title": "Create New Facility",
@@ -1161,7 +1470,10 @@
     "unread": "Unread",
     "critical": "Critical",
     "noNotifications": "No notifications found",
-    "ago": "ago"
+    "ago": "ago",
+    "close": "Close notification",
+    "markAsRead": "Mark as read",
+    "deleteNotification": "Delete notification"
   },
   "manuals": {
     "title": "Manuals",
@@ -1291,65 +1603,105 @@
     "allTypes": "All Types",
     "cancel": "Cancel",
     "classSociety": "Class Society",
-    "classSocietyRequired": "Class Society Required",
+    "classSocietyRequired": "Class society is required",
     "clearFilters": "Clear Filters",
     "create": "Create",
-    "createFailed": "Create Failed",
+    "createFailed": "Failed to create survey",
     "created": "Created",
     "daysOverdue": "Days Overdue",
     "daysRemaining": "Days Remaining",
     "delete": "Delete",
-    "deleteConfirm": "Delete Confirm",
-    "deleteFailed": "Delete Failed",
-    "deleteTitle": "Delete Title",
+    "deleteConfirm": "Are you sure you want to delete this survey? This action cannot be undone.",
+    "deleteFailed": "Failed to delete survey",
+    "deleteTitle": "Delete Survey",
     "deleted": "Deleted",
     "description": "Description",
-    "descriptionPlaceholder": "Description Placeholder",
+    "descriptionPlaceholder": "Survey description or scope...",
     "dueDate": "Due Date",
-    "dueDateRequired": "Due Date Required",
+    "dueDateRequired": "Due date is required",
     "dueToday": "Due Today",
     "edit": "Edit",
     "estimatedCost": "Estimated Cost",
     "filter": "Filter",
     "finding": "Finding",
     "findings": "Findings",
-    "findingsPlural": "Findings Plural",
-    "loadError": "Load Error",
-    "loadErrorDesc": "Load Error Desc",
+    "findingsPlural": "Findings",
+    "loadError": "Failed to load surveys",
+    "loadErrorDesc": "Check your connection and try again.",
     "markCompleted": "Mark Completed",
-    "noDescription": "No Description",
-    "noSurveys": "No Surveys",
-    "noSurveysFilterHint": "No Surveys Filter Hint",
-    "noSurveysHint": "No Surveys Hint",
+    "noDescription": "No description",
+    "noSurveys": "No surveys yet",
+    "noSurveysFilterHint": "Try changing the filters",
+    "noSurveysHint": "Create your first survey to get started",
     "notes": "Notes",
-    "notesPlaceholder": "Notes Placeholder",
+    "notesPlaceholder": "Additional notes...",
     "search": "Search",
-    "searchPlaceholder": "Search Placeholder",
+    "searchPlaceholder": "Search surveys...",
     "status": "Status",
-    "statusUpdateFailed": "Status Update Failed",
-    "statusUpdated": "Status Updated",
+    "statusUpdateFailed": "Failed to update status",
+    "statusUpdated": "Status updated",
     "statuses": {
-      "COMPLETED": "C O M P L E T E D",
-      "DUE_SOON": "D U E_ S O O N",
-      "IN_PROGRESS": "I N_ P R O G R E S S",
-      "OVERDUE": "O V E R D U E",
-      "POSTPONED": "P O S T P O N E D",
-      "SCHEDULED": "S C H E D U L E D"
+      "COMPLETED": "Completed",
+      "DUE_SOON": "Due Soon",
+      "IN_PROGRESS": "In Progress",
+      "OVERDUE": "Overdue",
+      "POSTPONED": "Postponed",
+      "SCHEDULED": "Scheduled"
     },
-    "subtitle": "Subtitle",
+    "subtitle": "survey records",
     "surveyType": "Survey Type",
     "surveyor": "Surveyor",
     "surveyorEmail": "Surveyor Email",
-    "surveyorEmailPlaceholder": "Surveyor Email Placeholder",
+    "surveyorEmailPlaceholder": "surveyor@example.com",
     "surveyorName": "Surveyor Name",
-    "surveyorNamePlaceholder": "Surveyor Name Placeholder",
-    "title": "Title",
-    "typeRequired": "Type Required",
+    "surveyorNamePlaceholder": "Surveyor's name",
+    "title": "Surveys",
+    "typeRequired": "Survey type is required",
     "update": "Update",
-    "updateFailed": "Update Failed",
+    "updateFailed": "Failed to update survey",
     "updated": "Updated",
     "windowEnd": "Window End",
-    "windowStart": "Window Start"
+    "windowStart": "Window Start",
+    "dueLabel": "Due:",
+    "facilityRequired": "{{facility}} is required",
+    "windowInvalid": "Window end date cannot be before window start date",
+    "permissionDenied": "You need MANAGER or higher role to create/edit surveys.",
+    "backToList": "Back to Surveys",
+    "noNumber": "No number",
+    "selectFacilityHint": "Select a facility to see available certificates",
+    "updateStatus": "Update Status",
+    "types": {
+      "ANNUAL": "Annual Survey",
+      "INTERMEDIATE": "Intermediate Survey",
+      "SPECIAL": "Special Survey",
+      "TAIL_SHAFT": "Tail Shaft Survey",
+      "BOILER": "Boiler Survey",
+      "SAFETY_EQUIPMENT": "Safety Equipment Survey",
+      "SAFETY_RADIO": "Safety Radio Survey",
+      "SAFETY_CONSTRUCTION": "Safety Construction Survey",
+      "LOAD_LINE": "Load Line Survey",
+      "IOPP": "IOPP Survey",
+      "ISPP": "ISPP Survey",
+      "IAPP": "IAPP Survey",
+      "CAS": "CAS Survey",
+      "CONTINUOUS": "Continuous Survey",
+      "BOTTOM": "Bottom Survey",
+      "OTHER": "Other Survey"
+    },
+    "editSubtitle": "Update survey details",
+    "createSubtitle": "Create a new survey record",
+    "basicInfo": "Basic Information",
+    "type": "Survey Type",
+    "dates": "Dates",
+    "surveyorInfo": "Surveyor Information",
+    "costs": "Costs",
+    "actualCost": "Actual Cost",
+    "conditionsAndNotes": "Conditions and Notes",
+    "conditions": "Conditions",
+    "conditionsPlaceholder": "Enter any conditions or observations...",
+    "certificateAssociation": "Certificate Association",
+    "relatedCertificate": "Related Certificate",
+    "noCertificate": "No certificate"
   },
   "sla": {
     "title": "SLA Configurations",
@@ -1373,7 +1725,11 @@
     "resolutionTimeMin": "Resolution Time (min)",
     "escalationSettings": "Escalation thresholds (advanced)",
     "namePlaceholder": "e.g. Standard SLA",
-    "invalidTimes": "Response and resolution times must be at least 1 minute"
+    "invalidTimes": "Response and resolution times must be at least 1 minute",
+    "createFailed": "Create failed",
+    "updateFailed": "Update failed",
+    "activate": "Activate",
+    "deactivate": "Deactivate"
   },
   "checklists": {
     "title": "Checklists",
@@ -1407,7 +1763,8 @@
       "DROPDOWN": "Dropdown",
       "PHOTO": "Photo",
       "SIGNATURE": "Signature"
-    }
+    },
+    "cloneFailed": "Clone failed"
   },
   "compliance": {
     "title": "Compliance",
@@ -1415,19 +1772,57 @@
     "errorRetry": "Check your connection and try again.",
     "selectFacility": "Select a facility",
     "chooseFacility": "Choose a facility to view compliance status.",
-    "frameworkCount": "{{count}} çerçeve",
-    "manageFacilitiesCta": "Tesisleri Yönet",
-    "overall": "Genel Uyumluluk",
-    "checksCompliant": "{{compliant}} / {{total}} kontrol uyumlu",
-    "activeFrameworks": "Aktif Çerçeveler",
-    "criticalIssues": "Kritik Sorunlar",
-    "emptyTitle": "Uyumluluk çerçevesi tanımlı değil",
-    "emptyHint": "Şirketiniz için uyumluluk çerçeveleri yapılandırılmalı. Yönetici hesabınızla iletişime geçin.",
-    "sectionsAndChecks": "{{sections}} bölüm · {{checks}} kontrol"
+    "frameworkCount": "{{count}} framework(s)",
+    "manageFacilitiesCta": "Manage Facilities",
+    "overall": "Overall Compliance",
+    "checksCompliant": "{{compliant}} / {{total}} checks compliant",
+    "activeFrameworks": "Active Frameworks",
+    "criticalIssues": "Critical Issues",
+    "emptyTitle": "No compliance framework defined",
+    "emptyHint": "Compliance frameworks must be configured for your company. Contact your administrator.",
+    "sectionsAndChecks": "{{sections}} sections · {{checks}} checks",
+    "actionRequired": "Action Required",
+    "framework": "Framework",
+    "version": "Version",
+    "lastUpdated": "Last Updated",
+    "viewDetails": "View Details",
+    "status": {
+      "compliant": "Compliant",
+      "partiallyCompliant": "Partially Compliant",
+      "nonCompliant": "Non-Compliant",
+      "notApplicable": "Not Applicable",
+      "notAssessed": "Not Assessed"
+    },
+    "checkUpdated": "Check updated successfully",
+    "checkUpdateFailed": "Failed to update check",
+    "facilityRequiredDetail": "A facility is required to view compliance details.",
+    "backToCompliance": "Back to Compliance",
+    "frameworkFallback": "Compliance Framework",
+    "checksSuffix": "{{count}} checks",
+    "overallShort": "Overall",
+    "searchPlaceholder": "Search checks, sections...",
+    "expandAll": "Expand All",
+    "frameworkStructure": "Framework Structure",
+    "checksShownOfTotal": "{{shown}} of {{total}} checks",
+    "checksBadge": "{{count}} checks",
+    "checkDetailTitle": "Compliance Check",
+    "lastAssessed": "Last Assessed",
+    "never": "Never",
+    "assessedBy": "Assessed By",
+    "notesPlaceholder": "Add assessment notes, evidence references, or remediation plans..."
   },
   "reports": {
     "title": "Reports",
-    "allFacilities": "All Facilities"
+    "allFacilities": "All Facilities",
+    "exportExcel": "Download Excel",
+    "exportCsv": "Download CSV",
+    "table": {
+      "type": "Type",
+      "title": "Title",
+      "date": "Date",
+      "format": "Format",
+      "size": "Size"
+    }
   },
   "welcome": {
     "greeting": "Hello, {{name}}!",
@@ -1502,7 +1897,11 @@
     "title": "Calendar",
     "week": "Week",
     "month": "Month",
-    "noPlanned": "No planned maintenance on this date"
+    "noPlanned": "No planned maintenance on this date",
+    "daysOverdue": "{{count}} days overdue",
+    "daysRemaining": "{{count}} days remaining",
+    "prevWeek": "Previous week",
+    "nextWeek": "Next week"
   },
   "lastActions": {
     "empty": "No recent actions.",
@@ -1680,21 +2079,21 @@
     }
   },
   "units": {
-    "pcs": "adet",
+    "pcs": "pcs",
     "kg": "kg",
-    "g": "gr",
+    "g": "g",
     "lt": "lt",
     "l": "lt",
     "ml": "ml",
     "m": "m",
     "mm": "mm",
     "cm": "cm",
-    "gal": "galon",
-    "box": "kutu",
-    "pack": "paket",
+    "gal": "gal",
+    "box": "box",
+    "pack": "pack",
     "set": "set",
-    "roll": "rulo",
-    "pair": "çift"
+    "roll": "roll",
+    "pair": "pair"
   },
   "shortcuts": {
     "title": "Keyboard Shortcuts",
@@ -1781,6 +2180,398 @@
       "current": "Current",
       "rpm": "RPM",
       "custom": "Custom"
+    },
+    "unitPlaceholder": "°C, bar, mm/s..."
+  },
+  "workOrders_comments_reconnecting": "Reconnecting...",
+  "workOrders_comments_addImage": "Add image",
+  "workOrders_comments_inputHint": "Press Enter to send, Shift+Enter for new line",
+  "workOrders_comments_justNow": "Just now",
+  "workOrders_comments_minutesAgo": "{{count}}m ago",
+  "workOrders_comments_hoursAgo": "{{count}}h ago",
+  "workOrders_comments_daysAgo": "{{count}}d ago",
+  "workOrders_comments_edited": "(edited)",
+  "workOrders_comments_deleteConfirm": "Delete this comment?",
+  "workOrders_comments_connecting": "Connecting to chat...",
+  "workOrders_comments_empty": "No comments yet",
+  "workOrders_comments_emptyHint": "Start the conversation!",
+  "workOrders_comments_userTyping": "{{name}} is typing...",
+  "workOrders_comments_peopleTyping": "{{count}} people are typing...",
+  "admin": {
+    "userDetail": {
+      "colWorkOrderTitle": "Work Order Title",
+      "noWorksForSearch": "No work orders match your search.",
+      "noWorks": "No work orders yet.",
+      "paginationShowing": "Showing {{from}}–{{to}} of {{total}} results",
+      "pageOf": "Page {{current}} / {{total}}",
+      "lastSeen": "Last seen: {{time}}",
+      "worksCreated": "Works Created",
+      "completionRate": "Completion Rate",
+      "worksAssigned": "Assigned Works",
+      "activityScore": "Activity Score",
+      "enrolledCompanies": "Enrolled Companies",
+      "roleLabel": "Role:",
+      "worksSubtitle": "User's work order activity",
+      "tabAssigned": "Assigned",
+      "tabAll": "All Works",
+      "activity30d": "30-Day Activity",
+      "activity30dSubtitle": "Daily activity distribution over the last 30 days",
+      "activityCount": "{{count}} activities",
+      "recentActivitySubtitle": "User's last 20 activities",
+      "noActivity": "No activity records yet.",
+      "exportSuccess": "User data exported",
+      "exportData": "Export Data"
+    },
+    "login": {
+      "title": "Platform Admin",
+      "footerTagline": "Platform Operations"
+    },
+    "nav": {
+      "tenants": "Tenants",
+      "godUsers": "God Users"
+    },
+    "layout": {
+      "brandSubtitle": "Neryth Operations",
+      "impersonating": "Impersonating: {{company}}"
+    },
+    "users": {
+      "roles": {
+        "superAdmin": {
+          "desc": "Manages other god users; has full permissions."
+        },
+        "platformAdmin": {
+          "desc": "Manages tenants; no god-user CRUD permission."
+        },
+        "platformSupport": {
+          "label": "Platform Support",
+          "desc": "Read-only support access."
+        }
+      },
+      "toast": {
+        "created": "{{email}} created successfully",
+        "createFailed": "Could not create",
+        "passwordUpdated": "{{email}} password updated",
+        "passwordUpdateFailed": "Could not update password",
+        "updated": "User updated",
+        "cannotChangeOwnRole": "You can't change your own role",
+        "cannotDeactivateSelf": "You can't deactivate yourself"
+      },
+      "createDialog": {
+        "title": "New God User",
+        "tempPassword": "Temporary Password",
+        "passwordPlaceholder": "At least 12 characters, upper/lowercase + number",
+        "passwordHint": "12+ characters, upper/lowercase and a number required.",
+        "creating": "Creating…"
+      },
+      "resetDialog": {
+        "placeholder": "New password (12+ characters)",
+        "hint": "For security, it must contain at least 12 characters, upper/lowercase and a number."
+      },
+      "confirm": {
+        "deactivate": "Deactivate {{email}}? (You can reactivate it later)"
+      },
+      "subtitle": "Manage platform administrators",
+      "superAdminNotice": "Creating or deleting god users requires <0>SUPER_ADMIN</0> permission. You can only view the list below.",
+      "table": {
+        "user": "User",
+        "lastLogin": "Last Login",
+        "empty": "No records"
+      },
+      "you": "(you)",
+      "resetTooltip": "Reset password",
+      "deactivate": "Deactivate",
+      "activate": "Activate"
+    },
+    "common": {
+      "show": "Show"
+    },
+    "tenants": {
+      "create": {
+        "error": "Failed to create tenant",
+        "title": "Create New Tenant",
+        "companyName": "Company Name *",
+        "subdomain": "Subdomain (optional)",
+        "subdomainPlaceholder": "Leave blank — auto-generated",
+        "subdomainHint": "If left blank, it's auto-generated from the company name (no Cloudflare DNS needed)",
+        "planLimits": "Plan & Limits",
+        "trialDays": "Trial Days",
+        "trialDaysHint": "Set to 0 for no trial period",
+        "initialAdmin": "Initial Admin User (optional)",
+        "initialAdminDesc": "Create an admin user for this tenant during provisioning.",
+        "adminEmail": "Admin Email",
+        "adminName": "Admin Name",
+        "adminPassword": "Admin Password",
+        "submit": "Create Tenant"
+      },
+      "billingEmail": "Billing Email",
+      "plan": "Plan",
+      "maxUsers": "Max Users",
+      "maxFacilities": "Max Facilities",
+      "detail": {
+        "suspendPrompt": "Reason for suspension:",
+        "impersonateConfirm": "Impersonate tenant \"{{name}}\"? You will be logged in as their admin.",
+        "domainVerified": "Domain verified successfully!",
+        "domainVerifyFailed": "Domain verification failed",
+        "removeDomainConfirm": "Remove this domain?",
+        "notFound": "Tenant not found",
+        "back": "← Back to Tenants",
+        "impersonate": "Impersonate",
+        "users": "Users",
+        "createdLabel": "Created:",
+        "trialEnds": "Trial ends:",
+        "subscriptionEnds": "Subscription ends:",
+        "customDomains": "Custom Domains",
+        "verified": "Verified",
+        "verify": "Verify",
+        "noDomains": "No custom domains configured.",
+        "addDomain": "Add Domain"
+      },
+      "activate": "Activate",
+      "suspend": "Suspend",
+      "status": {
+        "trial": "Trial"
+      },
+      "list": {
+        "suspendPrompt": "Reason for suspending \"{{name}}\":",
+        "newTenant": "+ New Tenant",
+        "searchPlaceholder": "Search tenants...",
+        "allPlans": "All Plans",
+        "table": {
+          "tenant": "Tenant"
+        },
+        "pageOf": "Page {{page}} of {{total}}"
+      }
+    },
+    "plans": {
+      "basic": "Basic",
+      "pro": "Pro",
+      "enterprise": "Enterprise"
+    },
+    "dashboard": {
+      "userModal": {
+        "title": "User Details",
+        "roleAtCompany": "{{role}} at {{company}}",
+        "totalWorks": "Total Works",
+        "joined": "Joined {{date}}",
+        "contact": "Contact",
+        "manageAccess": "Manage Access"
+      },
+      "never": "never",
+      "title": "Platform Analytics",
+      "subtitle": "Real-time insights and performance metrics",
+      "exportJson": "Export as JSON",
+      "loadError": "Failed to load some dashboard data. Please try again.",
+      "totalUsers": "Total Users",
+      "activeNow": "Active Now",
+      "liveLower": "live",
+      "activeNowDesc": "Users active in last 24h",
+      "worksThisMonth": "Works This Month",
+      "worksThisMonthDesc": "New work orders this month",
+      "userActivity": "User Activity",
+      "userActivityDesc": "Daily active users and monthly active users",
+      "noUserActivity": "No user activity data available",
+      "dau": "Daily Active Users",
+      "mau": "Monthly Active Users",
+      "worksByStatus": "Work Orders by Status",
+      "worksByStatusDesc": "Distribution by current status",
+      "noWorkStatus": "No work status data available",
+      "count": "Count",
+      "workTrends": "Work Trends Over Time",
+      "workTrendsDesc": "Works created vs completed daily",
+      "noWorkTrend": "No work trend data available",
+      "liveActivity": "Live Activity",
+      "liveActivityDesc": "Real-time system events",
+      "noActivityLogs": "No activity logs available",
+      "topCompanies": "Top Companies by Activity",
+      "topCompaniesDesc": "Most active tenants on the platform",
+      "noCompanyData": "No company data available",
+      "usersCount": "{{count}} users",
+      "worksCount": "{{count}} works",
+      "recentUsers": "Recent Users",
+      "recentUsersDesc": "Latest user activity across platform",
+      "viewAll": "View All",
+      "table": {
+        "user": "User",
+        "company": "Company",
+        "works": "Works"
+      },
+      "noRecentUsers": "No recent users data available",
+      "aiUsage": "AI Usage & Cost",
+      "aiUsageDesc": "Token usage, cost, and model distribution ({{period}})",
+      "calls": "Calls",
+      "tokens": "Tokens",
+      "cost": "Cost",
+      "noAiUsage": "No AI usage recorded for this period",
+      "dailyTokenUsage": "Daily token usage",
+      "byChatbot": "By chatbot type",
+      "callsCount": "{{count}} calls",
+      "usageByModel": "Usage by model",
+      "modelTable": {
+        "model": "Model",
+        "provider": "Provider"
+      },
+      "systemHealth": "System Health",
+      "systemHealthDesc": "DB, process, and security telemetry",
+      "health": {
+        "healthy": "Healthy",
+        "degraded": "Degraded",
+        "unhealthy": "Unhealthy",
+        "dbLatency": "DB Latency",
+        "normal": "Normal",
+        "slow": "Slow",
+        "uptime": "Uptime",
+        "hoursShort": "h",
+        "minutesShort": "min",
+        "memory": "Memory",
+        "failedLogins": "Failed Logins (24h)",
+        "accountsLocked": "{{count}} accounts locked"
+      },
+      "noSystemHealth": "Could not load system health data",
+      "rowCounts": {
+        "users": "Users",
+        "embeddings": "Embeddings",
+        "aiLogs": "AI Logs (24h)"
+      },
+      "lastUpdatedAt": "Last updated: {{time}}"
     }
+  },
+  "filterChips": {
+    "removeAria": "Remove filter {{label}}"
+  },
+  "settings_branding_supportUrl": "Support URL",
+  "settings_branding_supportEmailPlaceholder": "support@company.com",
+  "settings_branding_supportUrlPlaceholder": "https://support.company.com",
+  "settings_branding_fileHint": "PNG, SVG, JPEG · Max {{size}}MB",
+  "settings_branding_fileTooLarge": "File size must be less than {{size}}MB",
+  "settings_branding_uploaded": "Uploaded",
+  "settings_branding_dropzone": "Drag the file or select",
+  "settings_branding_livePreview": "Live Preview",
+  "settings_branding_primaryButton": "Primary Button",
+  "settings_branding_accentButton": "Accent Button",
+  "settings_branding_appInfo": "Application Info",
+  "settings_branding_appName": "Application Name",
+  "settings_branding_supportEmail": "Support Email",
+  "settings_branding_logoImages": "Logo & Images",
+  "settings_branding_logoDesc": "Will be displayed in sidebar and emails. Recommended: 200x200px",
+  "settings_branding_faviconDesc": "Will be displayed in browser tab. Recommended: 32x32px",
+  "settings_branding_loginBg": "Login Page Background",
+  "settings_branding_loginBgDesc": "Will be displayed on the left panel of the login page. Recommended: 1920x1080px",
+  "settings_branding_saved": "Branding settings saved",
+  "settings_branding_resetDone": "Reset to default settings",
+  "settings_branding_logoUploaded": "Logo uploaded",
+  "settings_branding_resetConfirmMsg": "All branding settings (colors, logo, favicon, background) will be reset to defaults. This action cannot be undone.",
+  "camera": {
+    "permissionDenied": "Camera permission denied. Please allow camera access in your browser settings.",
+    "notFound": "No camera found on this device.",
+    "accessError": "Could not access camera. Please try again.",
+    "retake": "Retake",
+    "usePhoto": "Use Photo"
+  },
+  "countrySelect": {
+    "searchPlaceholder": "Search countries...",
+    "noResults": "No countries found",
+    "maritimeGroup": "Maritime Nations",
+    "allGroup": "All Countries"
+  },
+  "installPrompt": {
+    "title": "Install Neryth",
+    "body": "Add to your home screen. Quick access, offline support, and notifications.",
+    "iosSteps": "Installation steps in Safari:",
+    "iosStep1": "1. Tap the Share button from the bottom menu",
+    "iosStep2": "2. Select \"Add to Home Screen\"",
+    "install": "Install App",
+    "free": "Free"
+  },
+  "errorBoundary": {
+    "title": "An Error Occurred",
+    "body": "An unexpected error occurred. Please refresh the page or return to the home page."
+  },
+  "table": {
+    "pagination": "Showing {{from}}-{{to}} of {{total}} records · Page {{page}} of {{pages}}"
+  },
+  "layout": {
+    "impersonating": "Impersonating: {{name}}",
+    "commandPaletteTitle": "Command Palette (Ctrl+K)"
+  },
+  "hint": {
+    "whatIsThis": "What is this?"
+  },
+  "inlineEdit": {
+    "saveFailed": "Failed to save",
+    "hint": "Double-click to edit",
+    "disabledHint": "This field cannot be edited"
+  },
+  "auth_resetPassword_noToken": "No reset token found",
+  "auth_resetPassword_failed": "Failed to reset password",
+  "auth_resetPassword_invalidLink": "Invalid reset link. No token provided.",
+  "auth_resetPassword_successTitle": "Password Reset!",
+  "auth_resetPassword_redirecting": "Redirecting to login...",
+  "auth_resetPassword_title": "Set New Password",
+  "auth_resetPassword_subtitle": "Enter your new password below",
+  "auth_resetPassword_minLength": "At least 6 characters",
+  "auth_resetPassword_resetting": "Resetting...",
+  "offline": {
+    "reconnected": "Connection re-established",
+    "online": "Online",
+    "offline": "Offline",
+    "pendingActions": "{{count}} action(s) waiting to sync",
+    "syncPending": "Changes will sync when you are back online"
+  },
+  "qr": {
+    "title": "QR Code",
+    "print": "Print",
+    "loadError": "Failed to load QR code."
+  },
+  "trial": {
+    "expired": "Your trial has expired.",
+    "daysLeft": "<strong>{{count}} days</strong> left in your Pro trial.",
+    "contactSales": "Contact Sales"
+  },
+  "common_time_minutesAgo": "{{count}}m ago",
+  "runningHours": {
+    "invalidValue": "Enter a valid counter value",
+    "valueTooLow": "Counter value cannot be less than current value ({{current}})",
+    "updated": "Counter updated",
+    "updateFailed": "Could not update counter",
+    "updateCounter": "Update Counter",
+    "tracking": "Running Hours Tracking",
+    "currentCounter": "Current Counter (hours)",
+    "maintIntervalHours": "Maintenance Interval (hours)",
+    "warningThreshold": "Warning Hour Threshold",
+    "warningHint": "Warning will be given this many hours before maintenance is due",
+    "currentLabel": "Current: {{hours}} hours",
+    "nextMaintLabel": "Next maintenance: {{hours}} hours",
+    "newValueLabel": "New Counter Value (hours)",
+    "notePlaceholder": "Daily counter reading"
+  },
+  "bom": {
+    "qtyMin": "Quantity must be at least 1",
+    "added": "Material added",
+    "addFailed": "Could not add material",
+    "removed": "Material removed",
+    "removeFailed": "Could not remove material",
+    "title": "Bill of Materials (BOM)",
+    "modalTitle": "Bill of Materials — {{part}}",
+    "definedMaterials": "Defined Materials",
+    "empty": "No materials defined yet",
+    "emptyHint": "Add materials for automatic stock deduction during maintenance approval",
+    "qtyLabel": "Qty: {{count}} {{unit}}",
+    "stockLabel": "Stock: {{count}}",
+    "addMaterial": "Add Material",
+    "inventoryItem": "Inventory Item",
+    "stockNote": "Note: When a maintenance record is approved, the materials in this list will be automatically deducted from stock."
+  },
+  "parts": {
+    "substitutePart": "Substitute part",
+    "subPrefix": "Sub: #{{no}}",
+    "nextLabel": "Next: {{date}}",
+    "criticality": "Criticality",
+    "maintIntervalDays": "Maintenance Interval (days)",
+    "warningDays": "Warning Days",
+    "substituteInfo": "Substitute Part Info",
+    "substituteNumber": "Substitute Part Number",
+    "substituteNumberPlaceholder": "Alternative P/N",
+    "substituteNote": "Substitute Part Note",
+    "substituteNotePlaceholder": "Compatibility notes, manufacturer info..."
   }
 }

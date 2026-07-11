@@ -63,32 +63,32 @@ export default function Checklists() {
   const createMut = useMutation({
     mutationFn: checklistsAPI.create,
     onSuccess: () => {
-      toast.success(t('checklists.created') || 'Template created');
+      toast.success(t('checklists.created'));
       queryClient.invalidateQueries({ queryKey: ['checklists'] });
       closeModal();
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error || 'Create failed'),
+    onError: (e: any) => toast.error(e?.response?.data?.error || t('sla.createFailed')),
   });
 
   const updateMut = useMutation({
     mutationFn: ({ id, input }: { id: string; input: Partial<CreateTemplateInput & { isActive: boolean }> }) =>
       checklistsAPI.update(id, input),
     onSuccess: () => {
-      toast.success(t('checklists.updated') || 'Template updated');
+      toast.success(t('checklists.updated'));
       queryClient.invalidateQueries({ queryKey: ['checklists'] });
       closeModal();
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error || 'Update failed'),
+    onError: (e: any) => toast.error(e?.response?.data?.error || t('sla.updateFailed')),
   });
 
   const cloneMut = useMutation({
     mutationFn: ({ id, name }: { id: string; name: string }) =>
       checklistsAPI.clone(id, name),
     onSuccess: () => {
-      toast.success(t('checklists.cloned') || 'Template cloned');
+      toast.success(t('checklists.cloned'));
       queryClient.invalidateQueries({ queryKey: ['checklists'] });
     },
-    onError: (e: any) => toast.error(e?.response?.data?.error || 'Clone failed'),
+    onError: (e: any) => toast.error(e?.response?.data?.error || t('checklists.cloneFailed')),
   });
 
   function openCreate() {

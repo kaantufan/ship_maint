@@ -49,7 +49,7 @@ export default function ReportPreviewModal({ isOpen, onClose, reportTitle, summa
                     className="btn-primary inline-flex items-center gap-2 min-h-[40px]"
                 >
                     <FilePdf className="w-4 h-4" />
-                    {t("reports.exportPdf", "PDF İndir")}
+                    {t("purchaseOrders.actions.print")}
                     {exporting === "pdf" && <span className="text-xs opacity-70">...</span>}
                 </button>
                 <button
@@ -58,7 +58,7 @@ export default function ReportPreviewModal({ isOpen, onClose, reportTitle, summa
                     className="btn-secondary inline-flex items-center gap-2 min-h-[40px]"
                 >
                     <FileXls className="w-4 h-4" />
-                    {t("reports.exportExcel", "Excel İndir")}
+                    {t("reports.exportExcel")}
                 </button>
                 <button
                     onClick={() => handleExport("csv")}
@@ -66,7 +66,7 @@ export default function ReportPreviewModal({ isOpen, onClose, reportTitle, summa
                     className="btn-secondary inline-flex items-center gap-2 min-h-[40px]"
                 >
                     <FileCsv className="w-4 h-4" />
-                    {t("reports.exportCsv", "CSV İndir")}
+                    {t("reports.exportCsv")}
                 </button>
             </div>
         </Modal>

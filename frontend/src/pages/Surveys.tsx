@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { surveysAPI, SurveyFilters, Survey, SurveyFinding, SurveyStatus } from '../services/api/surveys';
+import { surveysAPI, SurveyFilters, Survey, SurveyFinding, SurveyStatus, SurveyType } from '../services/api/surveys';
 import { queryKeys } from '../services/queryKeys';
 import { useAuthStore, isManager } from '../store/authStore';
 import { useTerminology } from '../hooks/useTerminology';
@@ -41,25 +41,8 @@ interface SurveyFormData {
     facilityId: string;
 }
 
-// Survey type labels
-const surveyTypeLabels: Record<string, string> = {
-    ANNUAL: 'Annual Survey',
-    INTERMEDIATE: 'Intermediate Survey',
-    SPECIAL: 'Special Survey',
-    TAIL_SHAFT: 'Tail Shaft Survey',
-    BOILER: 'Boiler Survey',
-    SAFETY_EQUIPMENT: 'Safety Equipment Survey',
-    SAFETY_RADIO: 'Safety Radio Survey',
-    SAFETY_CONSTRUCTION: 'Safety Construction Survey',
-    LOAD_LINE: 'Load Line Survey',
-    IOPP: 'IOPP Survey',
-    ISPP: 'ISPP Survey',
-    IAPP: 'IAPP Survey',
-    CAS: 'CAS Survey',
-    CONTINUOUS: 'Continuous Survey',
-    BOTTOM: 'Bottom Survey',
-    OTHER: 'Other Survey',
-};
+// Survey type values — labels resolved via i18n (surveys.types.*)
+const SURVEY_TYPES = Object.values(SurveyType);
 
 // Class society labels
 const classSocietyLabels: Record<string, string> = {
@@ -320,8 +303,8 @@ export default function Surveys() {
                                 onChange={(e) => setFilters({ ...filters, surveyType: e.target.value || undefined })}
                             >
                                 <option value="">{i18t('surveys.allTypes')}</option>
-                                {Object.entries(surveyTypeLabels).map(([value, label]) => (
-                                    <option key={value} value={value}>{label}</option>
+                                {SURVEY_TYPES.map((value) => (
+                                    <option key={value} value={value}>{i18t(`surveys.types.${value}`)}</option>
                                 ))}
                             </select>
                         </div>
@@ -403,7 +386,7 @@ export default function Surveys() {
                                                 to={`/surveys/${survey.id}`}
                                                 className="font-semibold text-n-text hover:text-n-accent transition-colors"
                                             >
-                                                {surveyTypeLabels[survey.surveyType] || survey.surveyType}
+                                                {i18t(`surveys.types.${survey.surveyType}`, survey.surveyType)}
                                             </Link>
                                             <SurveyStatusBadge status={survey.status} />
                                             {survey.findings && survey.findings.length > 0 && (
@@ -441,7 +424,7 @@ export default function Surveys() {
                                                     : `${daysUntilDue} ${i18t('surveys.daysRemaining')}`}
                                         </div>
                                         <span className="text-xs text-n-muted">
-                                            Due: {new Date(survey.dueDate).toLocaleDateString()}
+                                            {i18t('surveys.dueLabel')} {new Date(survey.dueDate).toLocaleDateString()}
                                         </span>
                                     </div>
 
@@ -494,8 +477,8 @@ export default function Surveys() {
                                 {...register('surveyType', { required: i18t('surveys.typeRequired') })}
                                 className="input"
                             >
-                                {Object.entries(surveyTypeLabels).map(([value, label]) => (
-                                    <option key={value} value={value}>{label}</option>
+                                {SURVEY_TYPES.map((value) => (
+                                    <option key={value} value={value}>{i18t(`surveys.types.${value}`)}</option>
                                 ))}
                             </select>
                             {errors.surveyType && (

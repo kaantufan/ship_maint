@@ -119,7 +119,7 @@ export default function FacilitySwitcher() {
             <SectorBadge sector={currentFacility.sector} />
           </div>
         ) : (
-          <span className="text-n-muted font-medium">{i18t('facilities.selectFacility', 'Select facility')}</span>
+          <span className="text-n-muted font-medium">{i18t('facilities.selectFacility')}</span>
         )}
         <ChevronDown
           size={14}
@@ -145,7 +145,7 @@ export default function FacilitySwitcher() {
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder={i18t('facilities.searchPlaceholder', { defaultValue: 'Search...', entity: '' }).trim()}
+                  placeholder={i18t('facilities.searchPlaceholder', { entity: '' }).trim()}
                   className="w-full px-3 py-2 rounded-lg bg-n-panel-alt text-sm text-n-text placeholder:text-n-muted outline-none focus:ring-2 focus:ring-n-accent/30"
                 />
               </div>
@@ -155,7 +155,7 @@ export default function FacilitySwitcher() {
             <div className="max-h-80 overflow-y-auto p-1.5">
               {visibleFacilities.length === 0 && (
                 <p className="px-3 py-4 text-sm text-n-muted text-center">
-                  {i18t('facilities.noResults', 'No facilities found')}
+                  {i18t('facilities.noResults')}
                 </p>
               )}
               {visibleFacilities.map((facility) => {
@@ -194,7 +194,7 @@ export default function FacilitySwitcher() {
                 className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-n-accent hover:bg-n-panel-alt/50 transition-colors duration-150"
               >
                 <Plus className="w-4 h-4" />
-                {i18t('facilities.manageFacilities', 'Manage Facilities')}
+                {i18t('facilities.manageFacilities')}
               </button>
             </div>
           </motion.div>

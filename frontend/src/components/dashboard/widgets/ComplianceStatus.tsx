@@ -18,7 +18,7 @@ export default function ComplianceStatus({ items }: Props) {
         return (
             <Card variant="elevated" className="flex flex-col">
                 <CardHeader
-                    title="Compliance"
+                    title={t('nav.compliance')}
                     icon={<ShieldCheck size={16} className="text-[rgb(var(--n-accent))]" />}
                 />
                 <CardContent className="flex-1 flex items-center justify-center py-8">
@@ -44,7 +44,7 @@ export default function ComplianceStatus({ items }: Props) {
                     <div className={`text-3xl font-bold tabular-nums ${ratio === 100 ? 'text-[rgb(var(--n-ok))]' : 'text-[rgb(var(--n-warn))]'}`}>
                         {ratio}%
                     </div>
-                    <div className="text-xs text-[rgb(var(--n-muted))]">{compliant} of {total} compliant</div>
+                    <div className="text-xs text-[rgb(var(--n-muted))]">{t('dashboard.complianceRatio', { compliant, total })}</div>
                 </div>
                 <ul className="space-y-1.5">
                     {list.slice(0, 4).map((c) => (

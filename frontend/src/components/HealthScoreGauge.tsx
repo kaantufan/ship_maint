@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 
 interface HealthScoreGaugeProps {
     score: number;
@@ -8,9 +9,9 @@ interface HealthScoreGaugeProps {
 }
 
 function getScoreColor(score: number) {
-    if (score > 80) return { stroke: 'rgb(var(--n-ok))', text: 'text-n-ok', bg: 'bg-n-ok/10', label: 'Good' };
-    if (score >= 50) return { stroke: 'rgb(var(--n-warn))', text: 'text-n-warn', bg: 'bg-n-warn/10', label: 'Warning' };
-    return { stroke: 'rgb(var(--n-crit))', text: 'text-n-crit', bg: 'bg-n-crit/10', label: 'Critical' };
+    if (score > 80) return { stroke: 'rgb(var(--n-ok))', text: 'text-n-ok', bg: 'bg-n-ok/10', level: 'good' as const };
+    if (score >= 50) return { stroke: 'rgb(var(--n-warn))', text: 'text-n-warn', bg: 'bg-n-warn/10', level: 'warning' as const };
+    return { stroke: 'rgb(var(--n-crit))', text: 'text-n-crit', bg: 'bg-n-crit/10', level: 'critical' as const };
 }
 
 const sizeConfig = {
@@ -20,6 +21,7 @@ const sizeConfig = {
 };
 
 export default function HealthScoreGauge({ score, size = 'md', showLabel = true, className = '' }: HealthScoreGaugeProps) {
+    const { t } = useTranslation();
     const config = sizeConfig[size];
     const radius = (config.width - config.strokeWidth * 2) / 2;
     const circumference = 2 * Math.PI * radius;
@@ -60,7 +62,7 @@ export default function HealthScoreGauge({ score, size = 'md', showLabel = true,
                 <span className={`font-bold ${config.fontSize} ${color.text}`}>{Math.round(score)}</span>
                 {showLabel && (
                     <span className={`${config.labelSize} font-medium text-n-muted uppercase tracking-wider`}>
-                        {color.label}
+                        {t(`fleet.severity.${color.level}`)}
                     </span>
                 )}
             </div>

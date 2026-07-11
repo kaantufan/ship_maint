@@ -133,10 +133,10 @@ export default function Maintenance() {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.all() });
             queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all() });
-            toast.success('Maintenance record created');
+            toast.success(i18t('maintenance.recordCreated'));
             closeCreate();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Failed to create record')
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('maintenance.createFailed'))
     });
 
     const updateMutation = useMutation({
@@ -144,10 +144,10 @@ export default function Maintenance() {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.all() });
             queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all() });
-            toast.success('Record updated');
+            toast.success(i18t('maintenance.recordUpdated'));
             closeEdit();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Failed to update record')
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('maintenance.updateFailed'))
     });
 
     const reviewMutation = useMutation({
@@ -156,21 +156,21 @@ export default function Maintenance() {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.all() });
             queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all() });
-            toast.success('Updated');
+            toast.success(i18t('common.updated'));
             setViewingRecord(null);
             closeRejectModal();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Operation failed')
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.operationFailed'))
     });
 
     const deleteMutation = useMutation({
         mutationFn: (id: string) => maintenanceAPI.delete(id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.maintenance.all() });
-            toast.success('Deleted');
+            toast.success(i18t('common.deleted'));
             setDeleteId(null);
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || 'Failed to delete')
+        onError: (error: any) => toast.error(error.response?.data?.error || i18t('common.couldNotDelete'))
     });
 
     const closeCreate = () => {
@@ -243,7 +243,7 @@ export default function Maintenance() {
         if (!rejectRecordId) return;
         const comment = d.reviewComment?.trim();
         if (!comment) {
-            toast.error('Rejection note is required');
+            toast.error(i18t('maintenance.rejectionNoteRequired'));
             return;
         }
         reviewMutation.mutate({ id: rejectRecordId, status: 'REJECTED', comment });
@@ -283,7 +283,7 @@ export default function Maintenance() {
                 <div>
                     <div className="flex items-center gap-2">
                         <h1 className="page-title">{i18t('maintenance.title')}</h1>
-                        <HintButton hint="You can track all maintenance operation records here. You can create new maintenance records, filter existing records, and authorized users can approve or reject records." />
+                        <HintButton hint={i18t('maintenance.hint')} />
                     </div>
                     <p className="page-subtitle">{i18t('maintenance.subtitle')}</p>
                 </div>
@@ -299,7 +299,7 @@ export default function Maintenance() {
             {/* Filters Bar */}
             <div className="card p-4">
                 <div className="flex flex-col md:flex-row gap-3">
-                    <SearchInput value={search} onChange={setSearch} placeholder={i18t('maintenance.searchPlaceholder', `${t.part}, ${t.facility.toLowerCase()} veya açıklama ara...`)} className="flex-1" />
+                    <SearchInput value={search} onChange={setSearch} placeholder={i18t('maintenance.searchPlaceholder')} className="flex-1" />
                     <div className="flex gap-2">
                         <div className="relative">
                             <select
@@ -360,12 +360,12 @@ export default function Maintenance() {
                         <table className="w-full">
                             <thead>
                                 <tr className="border-b border-n-border">
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">Date</th>
+                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('common.date')}</th>
                                     <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t.facility} / {t.system}</th>
                                     <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{t.part}</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">Operation</th>
-                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">Performed By</th>
-                                    <th className="text-center px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">Status</th>
+                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('maintenance.operation')}</th>
+                                    <th className="text-left px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('maintenance.performedBy')}</th>
+                                    <th className="text-center px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider">{i18t('common.status')}</th>
                                     <th className="text-right px-5 py-3.5 text-xs font-semibold text-n-muted uppercase tracking-wider"></th>
                                 </tr>
                             </thead>
@@ -414,7 +414,7 @@ export default function Maintenance() {
                                                 <button
                                                     onClick={() => setViewingRecord(record)}
                                                     className="p-2 rounded-lg text-n-muted hover:text-n-text-sub hover:bg-n-panel-alt transition-colors duration-200 ease-maritime"
-                                                    title="Detail"
+                                                    title={i18t('common.details')}
                                                 >
                                                     <Eye size={15} />
                                                 </button>
@@ -422,7 +422,7 @@ export default function Maintenance() {
                                                     <button
                                                         onClick={() => openEdit(record)}
                                                         className="p-2 rounded-lg text-n-muted hover:text-n-accent-light hover:bg-n-accent/10 transition-colors duration-200 ease-maritime"
-                                                        title="Edit"
+                                                        title={i18t('common.edit')}
                                                     >
                                                         <Pencil size={15} />
                                                     </button>
@@ -430,7 +430,7 @@ export default function Maintenance() {
                                                 <button
                                                     onClick={() => setDeleteId(record.id)}
                                                     className="p-2 rounded-lg text-n-muted hover:text-n-crit hover:bg-n-crit/10 transition-colors duration-200 ease-maritime"
-                                                    title="Delete"
+                                                    title={i18t('common.delete')}
                                                 >
                                                     <Trash2 size={15} />
                                                 </button>
@@ -479,7 +479,7 @@ export default function Maintenance() {
                                 value={selectedFacilityId}
                                 onChange={e => { setSelectedFacilityId(e.target.value); setSelectedSystemId(''); setValue('partId', ''); }}
                             >
-                                <option value="">Select</option>
+                                <option value="">{i18t('common.select')}</option>
                                 {facilities.map((f: any) => <option key={f.id} value={f.id}>{f.name}</option>)}
                             </select>
                         </div>
@@ -491,14 +491,14 @@ export default function Maintenance() {
                                 onChange={e => { setSelectedSystemId(e.target.value); setValue('partId', ''); }}
                                 disabled={!selectedFacilityId}
                             >
-                                <option value="">Select</option>
+                                <option value="">{i18t('common.select')}</option>
                                 {systems.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}
                             </select>
                         </div>
                         <div>
                             <label className="label">{t.part} *</label>
                             <select {...register('partId', { required: true })} className="select" disabled={!selectedSystemId}>
-                                <option value="">Select</option>
+                                <option value="">{i18t('common.select')}</option>
                                 {parts.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
                             </select>
                         </div>
@@ -596,7 +596,7 @@ export default function Maintenance() {
                     <div>
                         <label className="label">{i18t('maintenance.workDone', 'Work Done')} *</label>
                         <textarea
-                            {...registerEdit('workDescription', { required: 'Work description is required' })}
+                            {...registerEdit('workDescription', { required: i18t('maintenance.workDescriptionRequired') })}
                             className="input"
                             rows={3}
                         />
@@ -634,7 +634,7 @@ export default function Maintenance() {
                             <DetailField label={t.system} value={viewingRecord.part?.system?.name} icon={Wrench} />
                             <DetailField label={t.part} value={viewingRecord.part?.name} icon={Wrench} />
                             <DetailField
-                                label="Date"
+                                label={i18t('common.date')}
                                 value={
                                     viewingRecord.performedDate
                                         ? format(new Date(viewingRecord.performedDate), 'dd MMMM yyyy', { locale: enUS }) +
@@ -643,7 +643,7 @@ export default function Maintenance() {
                                 }
                                 icon={Calendar}
                             />
-                            <DetailField label="Performed By" value={viewingRecord.performedBy?.name} icon={User} />
+                            <DetailField label={i18t('maintenance.performedBy')} value={viewingRecord.performedBy?.name} icon={User} />
                             <DetailField label={i18t('maintenance.maintenanceType', 'Maintenance Type')} value={viewingRecord.maintenanceType?.name} icon={Clock} />
                         </div>
 
@@ -654,14 +654,14 @@ export default function Maintenance() {
 
                         {viewingRecord.notes && (
                             <div>
-                                <p className="text-xs font-semibold text-n-muted uppercase tracking-wider mb-2">Notes</p>
+                                <p className="text-xs font-semibold text-n-muted uppercase tracking-wider mb-2">{i18t('common.notes')}</p>
                                 <p className="text-sm bg-n-panel-alt rounded-lg p-4 leading-relaxed text-n-text-sub">{viewingRecord.notes}</p>
                             </div>
                         )}
 
                         {viewingRecord.reviewComment && (
                             <div>
-                                <p className="text-xs font-semibold text-n-muted uppercase tracking-wider mb-2">Review Note</p>
+                                <p className="text-xs font-semibold text-n-muted uppercase tracking-wider mb-2">{i18t('maintenance.reviewNote')}</p>
                                 <p className="text-sm bg-n-panel-alt rounded-lg p-4 leading-relaxed text-n-text-sub">{viewingRecord.reviewComment}</p>
                             </div>
                         )}
@@ -703,15 +703,15 @@ export default function Maintenance() {
             <Modal isOpen={!!rejectRecordId} onClose={closeRejectModal} title={i18t('maintenance.reject')} size="md">
                 <form onSubmit={handleSubmitReject(onSubmitReject)} className="space-y-4">
                     <div>
-                        <label className="label">Rejection Note *</label>
+                        <label className="label">{i18t('maintenance.rejectionNote')} *</label>
                         <textarea
                             {...registerReject('reviewComment', {
-                                required: 'Rejection note is required',
-                                validate: (value) => value.trim().length > 0 || 'Rejection note is required'
+                                required: i18t('maintenance.rejectionNoteRequired'),
+                                validate: (value) => value.trim().length > 0 || i18t('maintenance.rejectionNoteRequired')
                             })}
                             className="input"
                             rows={4}
-                            placeholder="Explain why this record is being rejected..."
+                            placeholder={i18t('maintenance.explainRejection')}
                         />
                         {rejectErrors.reviewComment && (
                             <p className="text-xs text-n-crit mt-1">{rejectErrors.reviewComment.message}</p>
@@ -721,7 +721,7 @@ export default function Maintenance() {
                         <button type="button" onClick={closeRejectModal} className="btn-secondary">{i18t('common.cancel', 'Cancel')}</button>
                         <button type="submit" disabled={reviewMutation.isPending} className="btn-primary">
                             {reviewMutation.isPending ? <Loader2 size={16} className="animate-spin mr-2" /> : null}
-                            Submit Rejection
+                            {i18t('maintenance.submitRejection')}
                         </button>
                     </div>
                 </form>

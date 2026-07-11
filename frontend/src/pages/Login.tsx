@@ -86,7 +86,7 @@ export default function Login() {
 
     const onSubmit = async (data: LoginForm) => {
         if (TURNSTILE_SITE_KEY && !turnstileToken) {
-            toast.error(t('auth.captchaRequired') || 'Lütfen güvenlik doğrulamasını tamamlayın');
+            toast.error(t('register.captchaRequired'));
             return;
         }
         setIsLoading(true);

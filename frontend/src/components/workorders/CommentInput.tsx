@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Socket } from 'socket.io-client';
+import { useTranslation } from 'react-i18next';
 import { PaperPlaneRight as Send, Image, X, CircleNotch as Loader2 } from '@phosphor-icons/react';
 
 interface Attachment {
@@ -23,6 +24,7 @@ export function CommentInput({
     onSubmit,
     disabled = false,
 }: CommentInputProps) {
+    const { t } = useTranslation();
     const [content, setContent] = useState('');
     const [attachments, setAttachments] = useState<Attachment[]>([]);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -185,7 +187,7 @@ export function CommentInput({
                         onChange={handleChange}
                         onKeyDown={handleKeyDown}
                         disabled={disabled || isSubmitting}
-                        placeholder={isConnected ? "Type a message..." : "Reconnecting..."}
+                        placeholder={isConnected ? t('chat.inputPlaceholder') : t('workOrders_comments_reconnecting')}
                         className="w-full min-h-[60px] max-h-[120px] bg-n-panel-alt border border-n-border rounded-lg px-3 py-2 pr-10 text-sm text-n-text resize-none focus:outline-none focus:border-n-accent disabled:opacity-50"
                         rows={2}
                     />
@@ -193,7 +195,7 @@ export function CommentInput({
                         onClick={handleImageSelect}
                         disabled={disabled || isSubmitting}
                         className="absolute right-2 bottom-2 p-1.5 text-n-muted hover:text-n-accent transition-colors disabled:opacity-50"
-                        title="Add image"
+                        title={t('workOrders_comments_addImage')}
                     >
                         <Image size={18} />
                     </button>
@@ -217,7 +219,7 @@ export function CommentInput({
             </div>
 
             <p className="text-xs text-n-muted mt-2">
-                Press Enter to send, Shift+Enter for new line
+                {t('workOrders_comments_inputHint')}
             </p>
         </div>
     );

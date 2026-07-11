@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { complianceAPI } from '../services/api';
@@ -56,12 +57,13 @@ interface ComplianceCheck {
   priority: string;
 }
 
+// `label` holds an i18n key (not display text) — resolve with t(opt.label) at render time.
 const STATUS_OPTIONS: { value: CheckStatus; label: string; icon: typeof CheckCircle2; color: string }[] = [
-  { value: 'compliant', label: 'Compliant', icon: CheckCircle2, color: 'bg-emerald-500 text-white' },
-  { value: 'partially_compliant', label: 'Partially Compliant', icon: AlertCircle, color: 'bg-amber-500 text-white' },
-  { value: 'non_compliant', label: 'Non-Compliant', icon: XCircle, color: 'bg-rose-500 text-white' },
-  { value: 'not_applicable', label: 'Not Applicable', icon: MinusCircle, color: 'bg-slate-500 text-white' },
-  { value: 'not_assessed', label: 'Not Assessed', icon: HelpCircle, color: 'bg-slate-300 text-slate-700' }
+  { value: 'compliant', label: 'compliance.status.compliant', icon: CheckCircle2, color: 'bg-emerald-500 text-white' },
+  { value: 'partially_compliant', label: 'compliance.status.partiallyCompliant', icon: AlertCircle, color: 'bg-amber-500 text-white' },
+  { value: 'non_compliant', label: 'compliance.status.nonCompliant', icon: XCircle, color: 'bg-rose-500 text-white' },
+  { value: 'not_applicable', label: 'compliance.status.notApplicable', icon: MinusCircle, color: 'bg-slate-500 text-white' },
+  { value: 'not_assessed', label: 'compliance.status.notAssessed', icon: HelpCircle, color: 'bg-slate-300 text-slate-700' }
 ];
 
 function flattenSections(nodes: ComplianceNode[]): ComplianceNode[] {
@@ -77,6 +79,7 @@ function flattenSections(nodes: ComplianceNode[]): ComplianceNode[] {
 }
 
 export default function ComplianceDetail() {
+  const { t } = useTranslation();
   const { id: frameworkId } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const facilityId = searchParams.get('facilityId');
@@ -143,11 +146,11 @@ export default function ComplianceDetail() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.compliance.frameworkSections(frameworkId!) });
       queryClient.invalidateQueries({ queryKey: queryKeys.compliance.frameworkStats(frameworkId!, facilityId!) });
-      toast.success('Check updated successfully');
+      toast.success(t('compliance.checkUpdated'));
       setSelectedCheck(null);
     },
     onError: () => {
-      toast.error('Failed to update check');
+      toast.error(t('compliance.checkUpdateFailed'));
     }
   });
 
@@ -183,8 +186,8 @@ export default function ComplianceDetail() {
     return (
       <div className="flex flex-col items-center justify-center h-64 text-center">
         <Building2 className="w-12 h-12 text-[rgb(var(--n-muted))] mb-4" />
-        <p className="text-lg font-semibold text-[rgb(var(--n-text))]">Select a facility</p>
-        <p className="text-sm text-[rgb(var(--n-muted))] mt-2">A facility is required to view compliance details.</p>
+        <p className="text-lg font-semibold text-[rgb(var(--n-text))]">{t('compliance.selectFacility')}</p>
+        <p className="text-sm text-[rgb(var(--n-muted))] mt-2">{t('compliance.facilityRequiredDetail')}</p>
       </div>
     );
   }
@@ -199,14 +202,14 @@ export default function ComplianceDetail() {
             className="flex items-center gap-1 text-sm text-[rgb(var(--n-muted))] hover:text-[rgb(var(--n-text))] transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
-            Back to Compliance
+            {t('compliance.backToCompliance')}
           </Link>
           <h1 className="page-title mt-2 flex items-center gap-2">
             <Shield className="w-5 h-5" />
-            {sections[0]?.title || 'Compliance Framework'}
+            {sections[0]?.title || t('compliance.frameworkFallback')}
           </h1>
           <p className="page-subtitle">
-            {currentFacility?.name} · {stats?.totalChecks || 0} checks
+            {currentFacility?.name} · {t('compliance.checksSuffix', { count: stats?.totalChecks || 0 })}
           </p>
         </div>
 
@@ -215,17 +218,17 @@ export default function ComplianceDetail() {
           <div className="flex items-center gap-4 bg-[rgb(var(--n-panel))] p-3 rounded-lg">
             <div className="text-center">
               <p className="text-2xl font-bold text-emerald-500">{stats.compliantChecks}</p>
-              <p className="text-xs text-[rgb(var(--n-muted))]">Compliant</p>
+              <p className="text-xs text-[rgb(var(--n-muted))]">{t('compliance.status.compliant')}</p>
             </div>
             <div className="w-px h-8 bg-[rgb(var(--n-stroke-soft))]" />
             <div className="text-center">
               <p className="text-2xl font-bold text-rose-500">{stats.nonCompliantChecks}</p>
-              <p className="text-xs text-[rgb(var(--n-muted))]">Non-Compliant</p>
+              <p className="text-xs text-[rgb(var(--n-muted))]">{t('compliance.status.nonCompliant')}</p>
             </div>
             <div className="w-px h-8 bg-[rgb(var(--n-stroke-soft))]" />
             <div className="text-center">
               <p className="text-2xl font-bold text-[rgb(var(--n-text))]">{stats.compliancePercentage}%</p>
-              <p className="text-xs text-[rgb(var(--n-muted))]">Overall</p>
+              <p className="text-xs text-[rgb(var(--n-muted))]">{t('compliance.overallShort')}</p>
             </div>
           </div>
         )}
@@ -244,7 +247,7 @@ export default function ComplianceDetail() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[rgb(var(--n-muted))]" />
           <input
             type="text"
-            placeholder="Search checks, sections..."
+            placeholder={t('compliance.searchPlaceholder')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="input pl-9 w-full"
@@ -256,22 +259,22 @@ export default function ComplianceDetail() {
             onChange={(e) => setStatusFilter(e.target.value as CheckStatus | 'all')}
             className="input"
           >
-            <option value="all">All Statuses</option>
+            <option value="all">{t('workOrders.allStatuses')}</option>
             {STATUS_OPTIONS.map(opt => (
-              <option key={opt.value} value={opt.value}>{opt.label}</option>
+              <option key={opt.value} value={opt.value}>{t(opt.label)}</option>
             ))}
           </select>
-          <button onClick={expandAll} className="btn-secondary text-sm">Expand All</button>
-          <button onClick={collapseAll} className="btn-secondary text-sm">Collapse</button>
+          <button onClick={expandAll} className="btn-secondary text-sm">{t('compliance.expandAll')}</button>
+          <button onClick={collapseAll} className="btn-secondary text-sm">{t('nav.collapseMenu')}</button>
         </div>
       </div>
 
       {/* Hierarchical Tree View */}
       <div className="card overflow-hidden">
         <div className="p-4 border-b border-[rgb(var(--n-stroke-soft))] flex items-center justify-between">
-          <h2 className="font-semibold text-[rgb(var(--n-text))]">Framework Structure</h2>
+          <h2 className="font-semibold text-[rgb(var(--n-text))]">{t('compliance.frameworkStructure')}</h2>
           <span className="text-sm text-[rgb(var(--n-muted))]">
-            {filteredChecks.length} of {allChecks.length} checks
+            {t('compliance.checksShownOfTotal', { shown: filteredChecks.length, total: allChecks.length })}
           </span>
         </div>
         <div className="divide-y divide-[rgb(var(--n-stroke-soft))]">
@@ -318,6 +321,7 @@ interface SectionNodeProps {
 }
 
 function SectionNode({ node, level, expandedSections, onToggle, onCheckClick, searchQuery, statusFilter }: SectionNodeProps) {
+  const { t } = useTranslation();
   const isExpanded = expandedSections.has(node.id);
   const hasChildren = node.children && node.children.length > 0;
   const hasChecks = node.checks && node.checks.length > 0;
@@ -389,7 +393,7 @@ function SectionNode({ node, level, expandedSections, onToggle, onCheckClick, se
         <div className="flex items-center gap-2">
           {hasChecks && (
             <span className="text-xs px-2 py-1 rounded-full bg-[rgb(var(--n-panel))] text-[rgb(var(--n-muted))]">
-              {node.checks.length} checks
+              {t('compliance.checksBadge', { count: node.checks.length })}
             </span>
           )}
         </div>
@@ -418,11 +422,11 @@ function SectionNode({ node, level, expandedSections, onToggle, onCheckClick, se
                 <span className="text-sm text-[rgb(var(--n-text))] flex-1 truncate">{check.requirement}</span>
                 {check.priority === 'critical' && (
                   <span className="px-2 py-0.5 bg-rose-500/10 text-rose-500 text-xs rounded-full">
-                    Critical
+                    {t('workOrders.critical')}
                   </span>
                 )}
                 <span className={cn('text-xs px-2 py-1 rounded-full', status?.color)}>
-                  {status?.label}
+                  {status && t(status.label)}
                 </span>
               </div>
             );
@@ -461,6 +465,7 @@ interface CheckDetailModalProps {
 }
 
 function CheckDetailModal({ check, isOpen, onClose, canEdit, onUpdate, isUpdating }: CheckDetailModalProps) {
+  const { t } = useTranslation();
   const [selectedStatus, setSelectedStatus] = useState<CheckStatus>(check?.status || 'not_assessed');
   const [notes, setNotes] = useState(check?.notes || '');
 
@@ -476,7 +481,7 @@ function CheckDetailModal({ check, isOpen, onClose, canEdit, onUpdate, isUpdatin
   const StatusIcon = currentStatus?.icon || HelpCircle;
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Compliance Check">
+    <Modal isOpen={isOpen} onClose={onClose} title={t('compliance.checkDetailTitle')}>
       <div className="space-y-6">
         {/* Header Info */}
         <div className="flex items-start gap-3">
@@ -496,18 +501,18 @@ function CheckDetailModal({ check, isOpen, onClose, canEdit, onUpdate, isUpdatin
           <div className="p-3 rounded-lg bg-[rgb(var(--n-panel-alt))]">
             <div className="flex items-center gap-2 text-[rgb(var(--n-muted))] mb-1">
               <Calendar className="w-4 h-4" />
-              <span className="text-xs">Last Assessed</span>
+              <span className="text-xs">{t('compliance.lastAssessed')}</span>
             </div>
             <p className="text-sm text-[rgb(var(--n-text))]">
               {check.assessedDate
                 ? format(new Date(check.assessedDate), 'PPP')
-                : 'Never'}
+                : t('compliance.never')}
             </p>
           </div>
           <div className="p-3 rounded-lg bg-[rgb(var(--n-panel-alt))]">
             <div className="flex items-center gap-2 text-[rgb(var(--n-muted))] mb-1">
               <User className="w-4 h-4" />
-              <span className="text-xs">Assessed By</span>
+              <span className="text-xs">{t('compliance.assessedBy')}</span>
             </div>
             <p className="text-sm text-[rgb(var(--n-text))]">
               {check.assessedBy || 'N/A'}
@@ -518,7 +523,7 @@ function CheckDetailModal({ check, isOpen, onClose, canEdit, onUpdate, isUpdatin
         {/* Status Selection */}
         {canEdit && (
           <div>
-            <label className="label">Update Status</label>
+            <label className="label">{t('surveys.updateStatus')}</label>
             <div className="grid grid-cols-2 gap-2">
               {STATUS_OPTIONS.map((option) => {
                 const Icon = option.icon;
@@ -536,7 +541,7 @@ function CheckDetailModal({ check, isOpen, onClose, canEdit, onUpdate, isUpdatin
                     <div className={cn('w-6 h-6 rounded-full flex items-center justify-center', option.color)}>
                       <Icon className="w-3.5 h-3.5" />
                     </div>
-                    <span className="text-sm text-[rgb(var(--n-text))]">{option.label}</span>
+                    <span className="text-sm text-[rgb(var(--n-text))]">{t(option.label)}</span>
                   </button>
                 );
               })}
@@ -548,7 +553,7 @@ function CheckDetailModal({ check, isOpen, onClose, canEdit, onUpdate, isUpdatin
         <div>
           <label className="label flex items-center gap-2">
             <MessageSquare className="w-4 h-4" />
-            Notes
+            {t('common.notes')}
           </label>
           <textarea
             value={notes}
@@ -556,7 +561,7 @@ function CheckDetailModal({ check, isOpen, onClose, canEdit, onUpdate, isUpdatin
             disabled={!canEdit}
             rows={4}
             className="input w-full resize-none"
-            placeholder="Add assessment notes, evidence references, or remediation plans..."
+            placeholder={t('compliance.notesPlaceholder')}
           />
         </div>
 
@@ -564,7 +569,7 @@ function CheckDetailModal({ check, isOpen, onClose, canEdit, onUpdate, isUpdatin
         {canEdit && (
           <div className="flex justify-end gap-3 pt-4 border-t border-[rgb(var(--n-stroke-soft))]">
             <button onClick={onClose} className="btn-secondary">
-              Cancel
+              {t('common.cancel')}
             </button>
             <button
               onClick={() => onUpdate(selectedStatus, notes)}
@@ -574,12 +579,12 @@ function CheckDetailModal({ check, isOpen, onClose, canEdit, onUpdate, isUpdatin
               {isUpdating ? (
                 <>
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Saving...
+                  {t('common.saving')}
                 </>
               ) : (
                 <>
                   <Save className="w-4 h-4 mr-2" />
-                  Save Changes
+                  {t('common.saveChanges')}
                 </>
               )}
             </button>

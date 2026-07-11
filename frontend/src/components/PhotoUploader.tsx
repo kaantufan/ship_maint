@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -37,6 +38,7 @@ export default function PhotoUploader({
     maxPhotos = 5,
     disabled = false,
 }: PhotoUploaderProps) {
+    const { t } = useTranslation();
     const queryClient = useQueryClient();
     const [uploading, setUploading] = useState(false);
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -72,7 +74,7 @@ export default function PhotoUploader({
 
         for (const file of Array.from(files)) {
             if (!allowedTypes.includes(file.type)) {
-                toast.error(`${file.name}: Invalid type. Use JPEG, PNG, or WebP.`);
+                toast.error(t('photos.invalidType', { name: file.name }));
                 continue;
             }
             if (file.size > 10 * 1024 * 1024) {
@@ -121,7 +123,7 @@ export default function PhotoUploader({
             {/* Header */}
             <div className="flex items-center justify-between">
                 <label className="text-sm font-medium text-n-text-sub">
-                    Photos
+                    {t('maintenance.photos')}
                 </label>
                 <span className="text-xs text-n-muted">
                     {photos.length}/{maxPhotos}
@@ -208,7 +210,7 @@ export default function PhotoUploader({
                                 ) : (
                                     <>
                                         <Camera className="w-6 h-6 text-n-accent" />
-                                        <span className="text-[10px] font-medium text-n-accent">Camera</span>
+                                        <span className="text-[10px] font-medium text-n-accent">{t('photos.camera')}</span>
                                     </>
                                 )}
                             </motion.button>
@@ -220,7 +222,7 @@ export default function PhotoUploader({
                                 whileTap={{ scale: 0.95 }}
                             >
                                 <ImagePlus className="w-6 h-6 text-n-muted" />
-                                <span className="text-[10px] font-medium text-n-muted">Gallery</span>
+                                <span className="text-[10px] font-medium text-n-muted">{t('photos.gallery')}</span>
                             </motion.button>
                         </>
                     )}
@@ -231,7 +233,7 @@ export default function PhotoUploader({
             {uploading && (
                 <div className="flex items-center gap-2 text-xs text-n-accent">
                     <Upload className="w-3.5 h-3.5" />
-                    <span>Uploading...</span>
+                    <span>{t('workOrders.documents.uploading')}</span>
                 </div>
             )}
 

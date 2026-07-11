@@ -56,12 +56,12 @@ export default function MyAccount() {
         mutationFn: (data: { currentPassword: string; newPassword: string }) =>
             authAPI.changePassword(data.currentPassword, data.newPassword),
         onSuccess: () => {
-            toast.success('Password changed successfully');
+            toast.success(i18n('account.passwordChanged'));
             reset();
             setShowPasswordForm(false);
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error || 'Password change failed');
+            toast.error(error.response?.data?.error || i18n('account.passwordChangeFailed'));
         }
     });
 
@@ -86,9 +86,9 @@ export default function MyAccount() {
 
     const getStatusLabel = (status: string) => {
         switch (status) {
-            case 'APPROVED': return 'Approved';
-            case 'REJECTED': return 'Rejected';
-            default: return 'Pending Approval';
+            case 'APPROVED': return i18n('maintenance.approved');
+            case 'REJECTED': return i18n('maintenance.rejected');
+            default: return i18n('maintenance.pending');
         }
     };
 
@@ -211,42 +211,42 @@ export default function MyAccount() {
                 {showPasswordForm && (
                     <form onSubmit={handleSubmit(onPasswordSubmit)} className="space-y-4 max-w-md">
                         <div>
-                            <label className="label">Current Password</label>
+                            <label className="label">{i18n('account.currentPassword')}</label>
                             <input
                                 type="password"
-                                {...register('currentPassword', { required: 'Current password is required' })}
+                                {...register('currentPassword', { required: i18n('account.currentPasswordRequired') as string })}
                                 className="input"
-                                placeholder="Enter your current password"
+                                placeholder={i18n('account.currentPasswordPlaceholder') as string}
                             />
                             {errors.currentPassword && (
                                 <p className="text-sm text-n-crit mt-1">{errors.currentPassword.message}</p>
                             )}
                         </div>
                         <div>
-                            <label className="label">New Password</label>
+                            <label className="label">{i18n('account.newPassword')}</label>
                             <input
                                 type="password"
                                 {...register('newPassword', {
-                                    required: 'New password is required',
-                                    minLength: { value: 6, message: 'Must be at least 6 characters' }
+                                    required: i18n('account.newPasswordRequired') as string,
+                                    minLength: { value: 6, message: i18n('account.passwordMinLength') as string }
                                 })}
                                 className="input"
-                                placeholder="Enter your new password"
+                                placeholder={i18n('account.newPasswordPlaceholder') as string}
                             />
                             {errors.newPassword && (
                                 <p className="text-sm text-n-crit mt-1">{errors.newPassword.message}</p>
                             )}
                         </div>
                         <div>
-                            <label className="label">New Password (Confirm)</label>
+                            <label className="label">{i18n('account.confirmPassword')}</label>
                             <input
                                 type="password"
                                 {...register('confirmPassword', {
-                                    required: 'Please confirm your password',
-                                    validate: value => value === newPassword || 'Passwords do not match'
+                                    required: i18n('register.confirmRequired') as string,
+                                    validate: value => value === newPassword || (i18n('register.passwordsDoNotMatch') as string)
                                 })}
                                 className="input"
-                                placeholder="Re-enter your new password"
+                                placeholder={i18n('account.confirmPasswordPlaceholder') as string}
                             />
                             {errors.confirmPassword && (
                                 <p className="text-sm text-n-crit mt-1">{errors.confirmPassword.message}</p>
@@ -255,14 +255,14 @@ export default function MyAccount() {
                         <div className="flex gap-3">
                             <button type="submit" className="btn-primary" disabled={changePasswordMutation.isPending}>
                                 {changePasswordMutation.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-                                Update Password
+                                {i18n('account.updatePassword')}
                             </button>
                             <button
                                 type="button"
                                 onClick={() => { setShowPasswordForm(false); reset(); }}
                                 className="btn-secondary"
                             >
-                                Cancel
+                                {i18n('common.cancel')}
                             </button>
                         </div>
                     </form>
@@ -293,7 +293,7 @@ export default function MyAccount() {
                                     <div className="flex-1 min-w-0">
                                         <div className="flex items-center gap-2 flex-wrap">
                                             <p className="font-medium text-n-text text-sm">
-                                                {record.part?.name || `Unknown ${t.part}`}
+                                                {record.part?.name || i18n('account.unknownPart', { part: t.part })}
                                             </p>
                                             <span className={`text-xs px-2.5 py-1 font-bold ${
                                                 record.status === 'APPROVED' ? 'badge-success' :
@@ -315,7 +315,7 @@ export default function MyAccount() {
                         {maintenancePagination && maintenancePagination.pages > 1 && (
                             <div className="flex items-center justify-between pt-2">
                                 <p className="text-xs text-n-muted">
-                                    Page {maintenancePagination.page} / {maintenancePagination.pages}
+                                    {i18n('common.page')} {maintenancePagination.page} / {maintenancePagination.pages}
                                 </p>
                                 <div className="flex gap-2">
                                     <button
@@ -323,14 +323,14 @@ export default function MyAccount() {
                                         onClick={() => setMaintenancePage((p) => Math.max(1, p - 1))}
                                         disabled={maintenancePagination.page <= 1}
                                     >
-                                        Previous
+                                        {i18n('common.previous')}
                                     </button>
                                     <button
                                         className="btn-secondary text-xs px-3 py-1.5"
                                         onClick={() => setMaintenancePage((p) => p + 1)}
                                         disabled={maintenancePagination.page >= maintenancePagination.pages}
                                     >
-                                        Next
+                                        {i18n('common.next')}
                                     </button>
                                 </div>
                             </div>

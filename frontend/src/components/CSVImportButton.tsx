@@ -25,7 +25,7 @@ export default function CSVImportButton({ onImport, label, accept = ".csv,text/c
             const r = await onImport(file);
             setResult(r);
         } catch (e: any) {
-            setResult({ success: 0, errors: [e.message || "Import failed"] });
+            setResult({ success: 0, errors: [e.message || t("common.importFailed")] });
         } finally {
             setBusy(false);
         }
@@ -46,18 +46,18 @@ export default function CSVImportButton({ onImport, label, accept = ".csv,text/c
                 className="btn-secondary inline-flex items-center gap-2 min-h-[40px]"
             >
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                {label || t("common.csvImport", "CSV ile İçe Aktar")}
+                {label || t("common.csvImport")}
             </button>
             {result && (
                 <div className={`mt-2 p-3 rounded-lg border text-sm ${result.errors.length === 0 ? "border-n-ok/30 bg-n-ok/5" : "border-n-warn/30 bg-n-warn/5"}`}>
                     <div className="flex items-start gap-2">
                         {result.errors.length === 0 ? <CheckCircle className="w-4 h-4 text-n-ok flex-shrink-0 mt-0.5" /> : <X className="w-4 h-4 text-n-warn flex-shrink-0 mt-0.5" />}
                         <div className="flex-1 min-w-0">
-                            <p className="text-n-text font-medium">{t("common.csvResult", "{{success}} kayıt eklendi", { success: result.success })}</p>
+                            <p className="text-n-text font-medium">{t("common.csvResult", { success: result.success })}</p>
                             {result.errors.length > 0 && (
                                 <ul className="mt-1 text-xs text-n-warn space-y-0.5 max-h-32 overflow-y-auto">
                                     {result.errors.slice(0, 5).map((err, i) => <li key={i}>• {err}</li>)}
-                                    {result.errors.length > 5 && <li>... {t("common.moreCount", "+{{count}} daha", { count: result.errors.length - 5 })}</li>}
+                                    {result.errors.length > 5 && <li>... {t("common.moreCount", { count: result.errors.length - 5 })}</li>}
                                 </ul>
                             )}
                         </div>

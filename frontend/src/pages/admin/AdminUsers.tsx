@@ -14,6 +14,7 @@ import {
     Warning,
 } from '@phosphor-icons/react';
 import toast from 'react-hot-toast';
+import { useTranslation, Trans } from 'react-i18next';
 import { adminUsersAPI } from '../../services/adminApi';
 import { useAdminStore } from '../../store/adminStore';
 
@@ -29,39 +30,41 @@ interface AdminUserRecord {
     createdAt: string;
 }
 
-const ROLE_META: Record<AdminRole, { label: string; tone: string; icon: typeof Shield; description: string }> = {
+const ROLE_META: Record<AdminRole, { labelKey: string; tone: string; icon: typeof Shield; descriptionKey: string }> = {
     SUPER_ADMIN: {
-        label: 'Super Admin',
+        labelKey: 'roles.SUPER_ADMIN',
         tone: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
         icon: ShieldCheck,
-        description: 'Diğer god kullanıcılarını yönetir, tüm yetkilere sahiptir.',
+        descriptionKey: 'admin.users.roles.superAdmin.desc',
     },
     PLATFORM_ADMIN: {
-        label: 'Platform Admin',
+        labelKey: 'admin.login.title',
         tone: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
         icon: Shield,
-        description: 'Tenant yönetimi yapar; god user CRUD yetkisi yoktur.',
+        descriptionKey: 'admin.users.roles.platformAdmin.desc',
     },
     PLATFORM_SUPPORT: {
-        label: 'Platform Support',
+        labelKey: 'admin.users.roles.platformSupport.label',
         tone: 'bg-zinc-500/15 text-zinc-300 border-zinc-500/30',
         icon: Headset,
-        description: 'Salt-okunur destek erişimi.',
+        descriptionKey: 'admin.users.roles.platformSupport.desc',
     },
 };
 
 function RoleBadge({ role }: { role: AdminRole }) {
+    const { t } = useTranslation();
     const meta = ROLE_META[role];
     const Icon = meta.icon;
     return (
         <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-medium border ${meta.tone}`}>
             <Icon size={12} weight="bold" />
-            {meta.label}
+            {t(meta.labelKey)}
         </span>
     );
 }
 
 function CreateUserDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+    const { t } = useTranslation();
     const queryClient = useQueryClient();
     const [form, setForm] = useState({ email: '', name: '', password: '', role: 'PLATFORM_SUPPORT' as AdminRole });
     const [showPw, setShowPw] = useState(false);
@@ -70,12 +73,12 @@ function CreateUserDialog({ open, onClose }: { open: boolean; onClose: () => voi
         mutationFn: () => adminUsersAPI.create(form),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
-            toast.success(`${form.email} başarıyla oluşturuldu`);
+            toast.success(t('admin.users.toast.created', { email: form.email }));
             setForm({ email: '', name: '', password: '', role: 'PLATFORM_SUPPORT' });
             onClose();
         },
         onError: (err: any) => {
-            const msg = err?.response?.data?.error?.message || 'Oluşturulamadı';
+            const msg = err?.response?.data?.error?.message || t('admin.users.toast.createFailed');
             toast.error(msg);
         },
     });
@@ -93,7 +96,7 @@ function CreateUserDialog({ open, onClose }: { open: boolean; onClose: () => voi
                         <div className="w-8 h-8 rounded-lg bg-amber-500/15 text-amber-300 flex items-center justify-center">
                             <UserPlus size={16} weight="bold" />
                         </div>
-                        <h2 className="text-base font-semibold text-zinc-100">Yeni God User</h2>
+                        <h2 className="text-base font-semibold text-zinc-100">{t('admin.users.createDialog.title')}</h2>
                     </div>
                     <button onClick={onClose} className="p-1.5 text-zinc-500 hover:text-zinc-200 rounded-md hover:bg-white/5">
                         <Close size={16} />
@@ -102,7 +105,7 @@ function CreateUserDialog({ open, onClose }: { open: boolean; onClose: () => voi
 
                 <div className="p-5 space-y-4">
                     <div>
-                        <label className="block text-xs font-medium text-zinc-400 mb-1.5">E-posta</label>
+                        <label className="block text-xs font-medium text-zinc-400 mb-1.5">{t('common.email')}</label>
                         <input
                             type="email"
                             value={form.email}
@@ -113,23 +116,23 @@ function CreateUserDialog({ open, onClose }: { open: boolean; onClose: () => voi
                     </div>
 
                     <div>
-                        <label className="block text-xs font-medium text-zinc-400 mb-1.5">İsim</label>
+                        <label className="block text-xs font-medium text-zinc-400 mb-1.5">{t('common.name')}</label>
                         <input
                             value={form.name}
                             onChange={(e) => setForm({ ...form, name: e.target.value })}
-                            placeholder="Ad Soyad"
+                            placeholder={t('personnel.fullName')}
                             className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-amber-500/50"
                         />
                     </div>
 
                     <div>
-                        <label className="block text-xs font-medium text-zinc-400 mb-1.5">Geçici Şifre</label>
+                        <label className="block text-xs font-medium text-zinc-400 mb-1.5">{t('admin.users.createDialog.tempPassword')}</label>
                         <div className="relative">
                             <input
                                 type={showPw ? 'text' : 'password'}
                                 value={form.password}
                                 onChange={(e) => setForm({ ...form, password: e.target.value })}
-                                placeholder="En az 12 karakter, büyük/küçük harf + rakam"
+                                placeholder={t('admin.users.createDialog.passwordPlaceholder')}
                                 className="w-full px-3 py-2 pr-16 bg-white/5 border border-white/10 rounded-lg text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-amber-500/50 font-mono"
                             />
                             <button
@@ -137,18 +140,18 @@ function CreateUserDialog({ open, onClose }: { open: boolean; onClose: () => voi
                                 onClick={() => setShowPw(!showPw)}
                                 className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-zinc-500 hover:text-zinc-200 px-2 py-0.5"
                             >
-                                {showPw ? 'Gizle' : 'Göster'}
+                                {showPw ? t('onboarding.setup.dismissConfirm') : t('admin.common.show')}
                             </button>
                         </div>
                         {form.password.length > 0 && !passwordStrong && (
                             <p className="mt-1.5 text-xs text-amber-400 flex items-center gap-1">
-                                <Warning size={12} /> 12+ karakter, büyük/küçük harf ve rakam gerekli.
+                                <Warning size={12} /> {t('admin.users.createDialog.passwordHint')}
                             </p>
                         )}
                     </div>
 
                     <div>
-                        <label className="block text-xs font-medium text-zinc-400 mb-1.5">Rol</label>
+                        <label className="block text-xs font-medium text-zinc-400 mb-1.5">{t('personnel.role')}</label>
                         <div className="grid grid-cols-1 gap-2">
                             {(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'PLATFORM_SUPPORT'] as AdminRole[]).map((r) => {
                                 const meta = ROLE_META[r];
@@ -167,8 +170,8 @@ function CreateUserDialog({ open, onClose }: { open: boolean; onClose: () => voi
                                             <Icon size={14} weight="bold" />
                                         </div>
                                         <div className="flex-1 min-w-0">
-                                            <p className="text-sm font-medium text-zinc-100">{meta.label}</p>
-                                            <p className="text-xs text-zinc-500 mt-0.5">{meta.description}</p>
+                                            <p className="text-sm font-medium text-zinc-100">{t(meta.labelKey)}</p>
+                                            <p className="text-xs text-zinc-500 mt-0.5">{t(meta.descriptionKey)}</p>
                                         </div>
                                         {selected && <Check size={14} className="text-amber-400 flex-shrink-0 mt-1" />}
                                     </button>
@@ -184,14 +187,14 @@ function CreateUserDialog({ open, onClose }: { open: boolean; onClose: () => voi
                         disabled={createMutation.isPending}
                         className="px-3.5 py-1.5 text-sm text-zinc-300 hover:text-zinc-100 rounded-md hover:bg-white/5"
                     >
-                        İptal
+                        {t('workOrders.cancelled')}
                     </button>
                     <button
                         onClick={() => createMutation.mutate()}
                         disabled={!canSubmit || createMutation.isPending}
                         className="px-3.5 py-1.5 text-sm font-medium bg-amber-500 hover:bg-amber-400 text-zinc-950 rounded-md disabled:opacity-40 disabled:cursor-not-allowed"
                     >
-                        {createMutation.isPending ? 'Oluşturuluyor…' : 'Oluştur'}
+                        {createMutation.isPending ? t('admin.users.createDialog.creating') : t('common.create')}
                     </button>
                 </div>
             </div>
@@ -200,15 +203,16 @@ function CreateUserDialog({ open, onClose }: { open: boolean; onClose: () => voi
 }
 
 function ResetPasswordDialog({ user, open, onClose }: { user: AdminUserRecord | null; open: boolean; onClose: () => void }) {
+    const { t } = useTranslation();
     const [pw, setPw] = useState('');
     const resetMutation = useMutation({
         mutationFn: () => adminUsersAPI.resetPassword(user!.id, pw),
         onSuccess: () => {
-            toast.success(`${user!.email} şifresi güncellendi`);
+            toast.success(t('admin.users.toast.passwordUpdated', { email: user!.email }));
             setPw('');
             onClose();
         },
-        onError: (err: any) => toast.error(err?.response?.data?.error?.message || 'Şifre güncellenemedi'),
+        onError: (err: any) => toast.error(err?.response?.data?.error?.message || t('admin.users.toast.passwordUpdateFailed')),
     });
 
     if (!open || !user) return null;
@@ -218,7 +222,7 @@ function ResetPasswordDialog({ user, open, onClose }: { user: AdminUserRecord | 
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm" onClick={onClose}>
             <div className="w-full max-w-md mx-4 bg-[#0F1421] border border-white/10 rounded-xl shadow-2xl" onClick={(e) => e.stopPropagation()}>
                 <div className="px-5 py-4 border-b border-white/10">
-                    <h2 className="text-base font-semibold text-zinc-100">Şifre Sıfırla</h2>
+                    <h2 className="text-base font-semibold text-zinc-100">{t('auth.resetPassword')}</h2>
                     <p className="text-xs text-zinc-500 mt-0.5">{user.email}</p>
                 </div>
                 <div className="p-5 space-y-3">
@@ -226,21 +230,21 @@ function ResetPasswordDialog({ user, open, onClose }: { user: AdminUserRecord | 
                         type="text"
                         value={pw}
                         onChange={(e) => setPw(e.target.value)}
-                        placeholder="Yeni şifre (12+ karakter)"
+                        placeholder={t('admin.users.resetDialog.placeholder')}
                         className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-amber-500/50 font-mono"
                     />
                     <p className="text-xs text-zinc-500">
-                        Güvenlik için en az 12 karakter, büyük/küçük harf ve rakam içermelidir.
+                        {t('admin.users.resetDialog.hint')}
                     </p>
                 </div>
                 <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-white/10 bg-white/[0.02]">
-                    <button onClick={onClose} className="px-3.5 py-1.5 text-sm text-zinc-300 hover:text-zinc-100 rounded-md hover:bg-white/5">İptal</button>
+                    <button onClick={onClose} className="px-3.5 py-1.5 text-sm text-zinc-300 hover:text-zinc-100 rounded-md hover:bg-white/5">{t('workOrders.cancelled')}</button>
                     <button
                         onClick={() => resetMutation.mutate()}
                         disabled={!strong || resetMutation.isPending}
                         className="px-3.5 py-1.5 text-sm font-medium bg-amber-500 hover:bg-amber-400 text-zinc-950 rounded-md disabled:opacity-40 disabled:cursor-not-allowed"
                     >
-                        {resetMutation.isPending ? 'Kaydediliyor…' : 'Sıfırla'}
+                        {resetMutation.isPending ? t('common.saving') : t('settings.reset')}
                     </button>
                 </div>
             </div>
@@ -249,6 +253,7 @@ function ResetPasswordDialog({ user, open, onClose }: { user: AdminUserRecord | 
 }
 
 export default function AdminUsers() {
+    const { t } = useTranslation();
     const queryClient = useQueryClient();
     const me = useAdminStore((s) => s.adminUser);
     const isSuperAdmin = me?.role === 'SUPER_ADMIN';
@@ -266,14 +271,14 @@ export default function AdminUsers() {
             adminUsersAPI.update(id, payload),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
-            toast.success('Kullanıcı güncellendi');
+            toast.success(t('admin.users.toast.updated'));
         },
-        onError: (err: any) => toast.error(err?.response?.data?.error?.message || 'Güncellenemedi'),
+        onError: (err: any) => toast.error(err?.response?.data?.error?.message || t('common.couldNotUpdate')),
     });
 
     const handleRoleChange = (user: AdminUserRecord, role: AdminRole) => {
         if (user.id === me?.id) {
-            toast.error('Kendi rolünü değiştiremezsin');
+            toast.error(t('admin.users.toast.cannotChangeOwnRole'));
             return;
         }
         updateMutation.mutate({ id: user.id, payload: { role } });
@@ -281,14 +286,14 @@ export default function AdminUsers() {
 
     const handleToggleActive = (user: AdminUserRecord) => {
         if (user.id === me?.id) {
-            toast.error('Kendini deaktive edemezsin');
+            toast.error(t('admin.users.toast.cannotDeactivateSelf'));
             return;
         }
         if (!user.isActive) {
             updateMutation.mutate({ id: user.id, payload: { isActive: true } });
             return;
         }
-        if (!window.confirm(`${user.email} pasifleştirilsin mi? (Tekrar aktive edebilirsin)`)) return;
+        if (!window.confirm(t('admin.users.confirm.deactivate', { email: user.email }))) return;
         updateMutation.mutate({ id: user.id, payload: { isActive: false } });
     };
 
@@ -297,8 +302,8 @@ export default function AdminUsers() {
             {/* Header */}
             <div className="flex items-center justify-between">
                 <div>
-                    <h1 className="text-xl font-semibold text-zinc-100">God Users</h1>
-                    <p className="text-sm text-zinc-500 mt-0.5">Platform yöneticilerini yönet</p>
+                    <h1 className="text-xl font-semibold text-zinc-100">{t('admin.nav.godUsers')}</h1>
+                    <p className="text-sm text-zinc-500 mt-0.5">{t('admin.users.subtitle')}</p>
                 </div>
                 {isSuperAdmin && (
                     <button
@@ -306,7 +311,7 @@ export default function AdminUsers() {
                         className="inline-flex items-center gap-2 px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 rounded-md text-sm font-medium transition-colors"
                     >
                         <UserPlus size={14} weight="bold" />
-                        Yeni God User
+                        {t('admin.users.createDialog.title')}
                     </button>
                 )}
             </div>
@@ -316,8 +321,7 @@ export default function AdminUsers() {
                 <div className="flex items-start gap-3 p-3 rounded-lg border border-amber-500/30 bg-amber-500/[0.05]">
                     <Warning size={16} className="text-amber-400 flex-shrink-0 mt-0.5" />
                     <div className="text-xs text-zinc-300">
-                        Yeni god user oluşturmak veya silmek için <span className="font-semibold text-amber-300">SUPER_ADMIN</span> yetkisi gerekir.
-                        Aşağıdaki listeyi yalnızca görüntüleyebilirsin.
+                        <Trans i18nKey="admin.users.superAdminNotice" components={[<span className="font-semibold text-amber-300" />]} />
                     </div>
                 </div>
             )}
@@ -327,19 +331,19 @@ export default function AdminUsers() {
                 <table className="w-full">
                     <thead>
                         <tr className="border-b border-white/10 bg-white/[0.02]">
-                            <th className="text-left text-xs font-semibold uppercase tracking-wider text-zinc-500 px-4 py-3">Kullanıcı</th>
-                            <th className="text-left text-xs font-semibold uppercase tracking-wider text-zinc-500 px-4 py-3">Rol</th>
-                            <th className="text-left text-xs font-semibold uppercase tracking-wider text-zinc-500 px-4 py-3">Durum</th>
-                            <th className="text-left text-xs font-semibold uppercase tracking-wider text-zinc-500 px-4 py-3">Son Giriş</th>
-                            <th className="text-right text-xs font-semibold uppercase tracking-wider text-zinc-500 px-4 py-3">İşlemler</th>
+                            <th className="text-left text-xs font-semibold uppercase tracking-wider text-zinc-500 px-4 py-3">{t('admin.users.table.user')}</th>
+                            <th className="text-left text-xs font-semibold uppercase tracking-wider text-zinc-500 px-4 py-3">{t('personnel.role')}</th>
+                            <th className="text-left text-xs font-semibold uppercase tracking-wider text-zinc-500 px-4 py-3">{t('common.status')}</th>
+                            <th className="text-left text-xs font-semibold uppercase tracking-wider text-zinc-500 px-4 py-3">{t('admin.users.table.lastLogin')}</th>
+                            <th className="text-right text-xs font-semibold uppercase tracking-wider text-zinc-500 px-4 py-3">{t('common.actions')}</th>
                         </tr>
                     </thead>
                     <tbody>
                         {isLoading && (
-                            <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-zinc-500">Yükleniyor…</td></tr>
+                            <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-zinc-500">{t('common.loading')}</td></tr>
                         )}
                         {!isLoading && users.length === 0 && (
-                            <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-zinc-500">Kayıt yok</td></tr>
+                            <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-zinc-500">{t('admin.users.table.empty')}</td></tr>
                         )}
                         {users.map((u) => {
                             const isMe = u.id === me?.id;
@@ -353,7 +357,7 @@ export default function AdminUsers() {
                                             <div className="min-w-0">
                                                 <p className="text-sm font-medium text-zinc-100 truncate">
                                                     {u.name}
-                                                    {isMe && <span className="ml-2 text-xs text-amber-300 font-normal">(siz)</span>}
+                                                    {isMe && <span className="ml-2 text-xs text-amber-300 font-normal">{t('admin.users.you')}</span>}
                                                 </p>
                                                 <p className="text-xs text-zinc-500 truncate">{u.email}</p>
                                             </div>
@@ -368,7 +372,7 @@ export default function AdminUsers() {
                                                 className="bg-white/5 border border-white/10 text-zinc-100 text-xs rounded-md px-2 py-1 focus:outline-none focus:border-amber-500/50"
                                             >
                                                 {(['SUPER_ADMIN', 'PLATFORM_ADMIN', 'PLATFORM_SUPPORT'] as AdminRole[]).map((r) => (
-                                                    <option key={r} value={r} className="bg-[#0F1421]">{ROLE_META[r].label}</option>
+                                                    <option key={r} value={r} className="bg-[#0F1421]">{t(ROLE_META[r].labelKey)}</option>
                                                 ))}
                                             </select>
                                         ) : (
@@ -378,7 +382,7 @@ export default function AdminUsers() {
                                     <td className="px-4 py-3">
                                         <span className={`inline-flex items-center gap-1.5 text-xs ${u.isActive ? 'text-emerald-400' : 'text-zinc-500'}`}>
                                             <span className={`w-1.5 h-1.5 rounded-full ${u.isActive ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
-                                            {u.isActive ? 'Aktif' : 'Pasif'}
+                                            {u.isActive ? t('common.active') : t('common.inactive')}
                                         </span>
                                     </td>
                                     <td className="px-4 py-3 text-xs text-zinc-400">
@@ -395,7 +399,7 @@ export default function AdminUsers() {
                                             {isSuperAdmin && (
                                                 <button
                                                     onClick={() => setResetTarget(u)}
-                                                    title="Şifre sıfırla"
+                                                    title={t('admin.users.resetTooltip')}
                                                     className="p-1.5 rounded-md text-zinc-500 hover:text-amber-300 hover:bg-amber-500/10"
                                                 >
                                                     <Key size={14} />
@@ -404,7 +408,7 @@ export default function AdminUsers() {
                                             {isSuperAdmin && !isMe && (
                                                 <button
                                                     onClick={() => handleToggleActive(u)}
-                                                    title={u.isActive ? 'Pasifleştir' : 'Aktive et'}
+                                                    title={u.isActive ? t('admin.users.deactivate') : t('admin.users.activate')}
                                                     className="p-1.5 rounded-md text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10"
                                                 >
                                                     <UserMinus size={14} />

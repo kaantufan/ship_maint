@@ -36,15 +36,15 @@ const deviceIcon = (type: string) => {
     }
 };
 
-function timeAgo(dateStr: string): string {
+function timeAgo(dateStr: string, t: (key: string, options?: Record<string, unknown>) => string): string {
     const diff = Date.now() - new Date(dateStr).getTime();
     const mins = Math.floor(diff / 60000);
-    if (mins < 1) return 'Just now';
-    if (mins < 60) return `${mins}m ago`;
+    if (mins < 1) return t('workOrders_comments_justNow');
+    if (mins < 60) return t('common_time_minutesAgo', { count: mins });
     const hours = Math.floor(mins / 60);
-    if (hours < 24) return `${hours}h ago`;
+    if (hours < 24) return t('workOrders_comments_hoursAgo', { count: hours });
     const days = Math.floor(hours / 24);
-    if (days < 30) return `${days}d ago`;
+    if (days < 30) return t('workOrders_comments_daysAgo', { count: days });
     return new Date(dateStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
@@ -62,10 +62,10 @@ export default function DeviceManagement() {
         mutationFn: (id: string) => devicesAPI.forceRemove(id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['devices'] });
-            toast.success('Device removed');
+            toast.success(t('devices.removed'));
             setRemoveId(null);
         },
-        onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to remove device')
+        onError: (err: any) => toast.error(err.response?.data?.error || t('devices.removeFailed'))
     });
 
     const devices: DeviceSession[] = data?.data || [];
@@ -129,7 +129,7 @@ export default function DeviceManagement() {
                                             <MapPin size={12} /> {device.lastIpAddress || device.ipAddress}
                                         </span>
                                         <span className="flex items-center gap-1">
-                                            <Clock size={12} /> {timeAgo(device.lastActiveAt)}
+                                            <Clock size={12} /> {timeAgo(device.lastActiveAt, t)}
                                         </span>
                                     </div>
                                 </div>
@@ -138,7 +138,7 @@ export default function DeviceManagement() {
                                     <button
                                         onClick={() => setRemoveId(device.id)}
                                         className="p-2 text-n-muted hover:text-n-crit transition-colors duration-200"
-                                        title="Remove device"
+                                        title={t('devices.removeDevice')}
                                     >
                                         <Trash2 size={16} />
                                     </button>

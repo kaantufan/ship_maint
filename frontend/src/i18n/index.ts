@@ -28,9 +28,11 @@ const resources = {
     ko: { translation: ko },
 };
 
-// S1-T17: 6 active languages exposed to users; AR/FR/JA/KO/PT bundles kept for future re-enable.
+// V7.6: 10 active LTR languages exposed to users (S1-T17's 6 + fr/ja/ko/pt after the
+// full-translation sweep brought all bundles to key+value parity). AR stays bundled at
+// parity but hidden until an RTL layout pass — exposing half-mirrored RTL would look broken.
 // LanguageDetector picks from navigator (browser preferred lang); falls back to EN if not in supportedLngs.
-const SUPPORTED_LANGUAGES = ['en', 'tr', 'es', 'zh', 'de', 'ru'] as const;
+const SUPPORTED_LANGUAGES = ['en', 'tr', 'es', 'zh', 'de', 'ru', 'fr', 'ja', 'ko', 'pt'] as const;
 
 i18n
     .use(LanguageDetector)
@@ -49,6 +51,14 @@ i18n
             caches: ['localStorage'],
             lookupLocalStorage: 'i18nextLng',
         },
+        // V7.6: surface missing keys loudly in dev — silent fallbacks hide i18n rot.
+        saveMissing: import.meta.env.DEV,
+        missingKeyHandler: import.meta.env.DEV
+            ? (lngs, _ns, key) => {
+                  // eslint-disable-next-line no-console
+                  console.warn(`[i18n] missing key "${key}" for ${lngs.join(',')}`);
+              }
+            : undefined,
     });
 
 // RTL support: set dir attribute on language change

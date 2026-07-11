@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Socket } from 'socket.io-client';
 import { ChatCircle as MessageCircle } from '@phosphor-icons/react';
 import { CommentItem } from './CommentItem';
@@ -52,6 +53,7 @@ export function CommentPanel({
     onEdit,
     onDelete,
 }: CommentPanelProps) {
+    const { t } = useTranslation();
     const [typingUsers, setTypingUsers] = useState<TypingUser[]>([]);
     const scrollRef = useRef<HTMLDivElement>(null);
     const commentsEndRef = useRef<HTMLDivElement>(null);
@@ -121,7 +123,7 @@ export function CommentPanel({
         return (
             <div className="flex items-center justify-center py-8 text-n-muted">
                 <div className="w-5 h-5 border-2 border-n-border border-t-n-accent rounded-full animate-spin mr-2" />
-                Connecting to chat...
+                {t('workOrders_comments_connecting')}
             </div>
         );
     }
@@ -135,8 +137,8 @@ export function CommentPanel({
                 {comments.length === 0 ? (
                     <div className="text-center py-8 text-n-muted">
                         <MessageCircle size={32} className="mx-auto mb-2 opacity-50" />
-                        <p className="text-sm">No comments yet</p>
-                        <p className="text-xs mt-1">Start the conversation!</p>
+                        <p className="text-sm">{t('workOrders_comments_empty')}</p>
+                        <p className="text-xs mt-1">{t('workOrders_comments_emptyHint')}</p>
                     </div>
                 ) : (
                     comments.map((comment) => (
@@ -156,8 +158,8 @@ export function CommentPanel({
             {typingUsers.length > 0 && (
                 <div className="px-4 py-2 text-xs text-n-muted animate-pulse">
                     {typingUsers.length === 1
-                        ? `${typingUsers[0].userName} is typing...`
-                        : `${typingUsers.length} people are typing...`}
+                        ? t('workOrders_comments_userTyping', { name: typingUsers[0].userName })
+                        : t('workOrders_comments_peopleTyping', { count: typingUsers.length })}
                 </div>
             )}
         </div>

@@ -207,7 +207,7 @@ export default function NotificationBell() {
                     {/* ── Notification List ── */}
                     <div className="overflow-y-auto flex-1" aria-live="polite" role="list">
                         {isLoading ? (
-                            <div className="p-8 text-center text-sm text-n-muted">Loading…</div>
+                            <div className="p-8 text-center text-sm text-n-muted">{t('common.loading')}</div>
                         ) : notifications.length === 0 ? (
                             <div className="p-10 text-center">
                                 <div className="w-10 h-10 mx-auto rounded-full flex items-center justify-center mb-3"
@@ -263,7 +263,7 @@ export default function NotificationBell() {
                                                 <button
                                                     onClick={(e) => { e.stopPropagation(); markReadMutation.mutate(notif.id); }}
                                                     className="p-1.5 text-n-muted hover:text-n-ok rounded-lg transition-colors duration-180 hover:bg-n-panel"
-                                                    aria-label="Mark as read"
+                                                    aria-label={t('notifications.markAsRead')}
                                                 >
                                                     <Check className="w-3.5 h-3.5" />
                                                 </button>
@@ -271,7 +271,7 @@ export default function NotificationBell() {
                                             <button
                                                 onClick={(e) => { e.stopPropagation(); deleteMutation.mutate(notif.id); }}
                                                 className="p-1.5 text-n-muted hover:text-n-crit rounded-lg transition-colors duration-180 hover:bg-n-panel"
-                                                aria-label="Delete notification"
+                                                aria-label={t('notifications.deleteNotification')}
                                             >
                                                 <Trash className="w-3.5 h-3.5" />
                                             </button>
