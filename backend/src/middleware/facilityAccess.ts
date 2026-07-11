@@ -1,5 +1,5 @@
 import { UserRole } from '@prisma/client';
-import { prisma } from '../config/database';
+import { getTenantPrisma } from '../config/tenantPrisma';
 
 /**
  * Shared facility-level isolation helpers.
@@ -15,7 +15,7 @@ import { prisma } from '../config/database';
  * company; everyone else needs an explicit FacilityAssignment.
  */
 
-type FacilityUser = { id: string; role: UserRole; companyId: string };
+export type FacilityUser = { id: string; role: UserRole; companyId: string };
 
 const isAdminRole = (role: UserRole): boolean =>
     role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN;
@@ -33,10 +33,12 @@ export async function assertFacilityAccess(
     user: FacilityUser,
     facilityId: string | null | undefined
 ): Promise<boolean> {
+    const db = getTenantPrisma(user.companyId);
+
     if (isAdminRole(user.role)) {
         if (!facilityId) return true;
-        const facility = await prisma.facility.findFirst({
-            where: { id: facilityId, companyId: user.companyId },
+        const facility = await db.facility.findFirst({
+            where: { id: facilityId },
             select: { id: true }
         });
         return !!facility;
@@ -44,8 +46,8 @@ export async function assertFacilityAccess(
 
     if (!facilityId) return false;
 
-    const assignment = await prisma.facilityAssignment.findUnique({
-        where: { userId_facilityId: { userId: user.id, facilityId } },
+    const assignment = await db.facilityAssignment.findFirst({
+        where: { userId: user.id, facilityId },
         select: { id: true }
     });
     return !!assignment;
@@ -56,10 +58,42 @@ export async function assertFacilityAccess(
  * queries for non-admin users when no explicit facilityId is supplied:
  *   where.facilityId = { in: await getAssignedFacilityIds(user.id) }
  */
-export async function getAssignedFacilityIds(userId: string): Promise<string[]> {
-    const rows = await prisma.facilityAssignment.findMany({
-        where: { userId },
+export async function getAssignedFacilityIds(user: FacilityUser): Promise<string[]> {
+    const db = getTenantPrisma(user.companyId);
+    const rows = await db.facilityAssignment.findMany({
+        where: { userId: user.id },
         select: { facilityId: true }
     });
     return rows.map((r) => r.facilityId);
+}
+
+/** Verify that a work order belongs to a facility visible to the user. */
+export async function assertWorkOrderAccess(
+    user: FacilityUser,
+    workOrderId: string
+): Promise<boolean> {
+    const db = getTenantPrisma(user.companyId);
+    const workOrder = await db.workOrder.findFirst({
+        where: { id: workOrderId },
+        select: { facilityId: true },
+    });
+
+    if (!workOrder) return false;
+    return assertFacilityAccess(user, workOrder.facilityId);
+}
+
+/** Resolve a part's facility only when the user may access that facility. */
+export async function getAccessiblePartFacilityId(
+    user: FacilityUser,
+    partId: string
+): Promise<string | null> {
+    const db = getTenantPrisma(user.companyId);
+    const part = await db.part.findFirst({
+        where: { id: partId },
+        select: { system: { select: { facilityId: true } } },
+    });
+
+    const facilityId = part?.system.facilityId;
+    if (!facilityId || !(await assertFacilityAccess(user, facilityId))) return null;
+    return facilityId;
 }

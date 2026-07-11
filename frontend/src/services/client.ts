@@ -90,7 +90,7 @@ api.interceptors.response.use(
             // Don't retry refresh or login endpoints
             if (originalRequest.url?.includes('/auth/refresh') || originalRequest.url?.includes('/auth/login')) {
                 useAuthStore.getState().logout();
-                try { localStorage.removeItem('auth-storage'); } catch {}
+                try { localStorage.removeItem('auth-storage'); } catch { /* Storage unavailable. */ }
                 window.location.href = '/login';
                 return Promise.reject(error);
             }
@@ -126,7 +126,7 @@ api.interceptors.response.use(
             } catch (refreshError) {
                 processQueue(refreshError, null);
                 useAuthStore.getState().logout();
-                try { localStorage.removeItem('auth-storage'); } catch {}
+                try { localStorage.removeItem('auth-storage'); } catch { /* Storage unavailable. */ }
                 window.location.href = '/login';
                 return Promise.reject(refreshError);
             } finally {

@@ -130,7 +130,10 @@ export default function CommandPalette() {
     // Group by section
     const navigationItems = filtered.filter((cmd) => cmd.section === 'navigation');
     const quickActionItems = filtered.filter((cmd) => cmd.section === 'quickActions');
-    const allFiltered = [...navigationItems, ...quickActionItems, ...recordItems];
+    const allFiltered = useMemo(
+        () => [...navigationItems, ...quickActionItems, ...recordItems],
+        [navigationItems, quickActionItems, recordItems]
+    );
 
     // Handle selection
     const handleSelect = useCallback(

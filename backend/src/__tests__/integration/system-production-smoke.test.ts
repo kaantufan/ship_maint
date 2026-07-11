@@ -5,8 +5,8 @@
  * minimum güvenlik + erişilebilirlik kontratını doğrular.
  *
  * Çalıştırma:
- *   - Default: çalışır (sandbox'ta CI-like).
- *   - SKIP_LIVE=1 ile bypass edilebilir (offline veya prod down).
+ *   - Default: atlanır; yerel/CI kalite kapıları production'a istek atmaz.
+ *   - RUN_PRODUCTION_SMOKE=1 ile yalnızca açık onaylı release smoke run'ında çalışır.
  *   - LIVE_BASE_URL ile farklı domain'e (staging) yönlendirilebilir.
  *
  * NOT: Bu testler dış ağ gerektirir. CI'da GitHub Actions'tan koşturulurken
@@ -16,7 +16,7 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 
-const SKIP = process.env.SKIP_LIVE === '1';
+const SKIP = process.env.RUN_PRODUCTION_SMOKE !== '1';
 // OFFLINE=1 skips individual tests that require outbound network but whose
 // outer describe.skipIf(SKIP) does not cover (e.g. SYS-10 auth endpoint test).
 // CI environments with no internet egress should set OFFLINE=1.

@@ -198,11 +198,11 @@ export default function Reports() {
 
     const handleDownloadSaved = async (id: string) => {
         try {
-            const res = await api.get(`/reports/${id}/download`, { responseType: 'blob' });
+            const res = await api.get(`/reports/${id}/export/pdf`, { responseType: 'blob' });
             const url = URL.createObjectURL(res.data);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `report-${id}`;
+            a.download = `report-${id}.pdf`;
             a.click();
             URL.revokeObjectURL(url);
         } catch {

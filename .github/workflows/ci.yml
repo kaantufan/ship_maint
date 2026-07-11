@@ -36,6 +36,10 @@ jobs:
         working-directory: backend
         run: npx tsc --noEmit
 
+      - name: Lint backend
+        working-directory: backend
+        run: npm run lint
+
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
@@ -44,12 +48,16 @@ jobs:
         working-directory: frontend
         run: npx tsc --noEmit
 
+      - name: Lint frontend
+        working-directory: frontend
+        run: npm run lint
+
   test-backend:
     name: Backend Tests
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
@@ -86,13 +94,6 @@ jobs:
           DIRECT_URL: postgresql://test:test@localhost:5432/neryth_test
         run: npx prisma migrate deploy
 
-      - name: Sync schema (fill gaps not covered by migrations)
-        working-directory: backend
-        env:
-          DATABASE_URL: postgresql://test:test@localhost:5432/neryth_test
-          DIRECT_URL: postgresql://test:test@localhost:5432/neryth_test
-        run: npx prisma db push --accept-data-loss --skip-generate
-
       - name: Run tests
         working-directory: backend
         env:
@@ -120,7 +121,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
-    needs: [lint-and-typecheck, test-backend]
+    needs: [lint-and-typecheck, test-backend, frontend-test, i18n-parity]
     steps:
       - uses: actions/checkout@v4
 
@@ -198,15 +199,22 @@ jobs:
       - name: Raw-SQL tenant scope lint
         run: npm run check:raw-sql
 
+      - name: Upsert tenant scope lint
+        run: npm run check:upsert
+
+      - name: API route contract lint
+        run: npm run check:api-contract
+
+      - name: Sector i18n leak lint
+        run: npm run check:i18n-leak
+
       - name: Backend npm audit (high+)
         working-directory: backend
         run: npm audit --audit-level=high --production
-        continue-on-error: true
 
       - name: Frontend npm audit (high+)
         working-directory: frontend
         run: npm audit --audit-level=high --production
-        continue-on-error: true
 
       - name: Trivy filesystem scan
         uses: aquasecurity/trivy-action@master
@@ -214,7 +222,7 @@ jobs:
           scan-type: 'fs'
           scan-ref: '.'
           severity: 'HIGH,CRITICAL'
-          exit-code: '0' # Don't block build yet — collect findings first
+          exit-code: '1'
           format: 'table'
           ignore-unfixed: true
 
@@ -224,7 +232,7 @@ jobs:
     needs: [lint-and-typecheck]
     steps:
       - uses: actions/checkout@v4
-      - name: Run parity script (strict — fails on missing/extra/empty across 6 active locales)
+      - name: Run parity script (strict — all 11 shipped locales)
         run: node scripts/check-i18n-parity.js --strict
 
   frontend-test:
@@ -244,7 +252,6 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Run tests (if any)
+      - name: Run tests
         working-directory: frontend
         run: npm test -- --run --passWithNoTests
-        continue-on-error: true # Allow empty test suite — actual tests added in E2E task

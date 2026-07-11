@@ -12,7 +12,7 @@
  *   - update / updateMany / delete / deleteMany
  *   - create / createMany (auto-inject companyId)
  *   - Soft-delete filter (deletedAt: null) on read paths
- *   - Cross-tenant findUnique post-check (returns null when leaks)
+ *   - Cross-tenant findUnique SQL scoping (returns null before projection)
  *   - Update/delete pre-flight tenant ownership check
  */
 
@@ -172,15 +172,11 @@ describe('Tenant Isolation — Runtime Guarantee', () => {
         });
     });
 
-    // ─── findUnique post-check (the dangerous one) ──────────────────
-    describe('TENANT-INT-03: findUnique post-checks companyId (CRITICAL)', () => {
+    // ─── findUnique tenant predicate (the dangerous one) ────────────
+    describe('TENANT-INT-03: findUnique queries with companyId (CRITICAL)', () => {
         it('returns null when record belongs to another tenant', async () => {
             const db = getTenantPrisma(TENANT_A);
-            mockPrisma.workOrder.findUnique.mockResolvedValueOnce({
-                id: 'wo-1',
-                companyId: TENANT_B, // belongs to OTHER tenant
-                title: 'Secret WO',
-            });
+            mockPrisma.workOrder.findFirst.mockResolvedValueOnce(null);
 
             const result = await db.workOrder.findUnique({ where: { id: 'wo-1' } });
 
@@ -189,7 +185,7 @@ describe('Tenant Isolation — Runtime Guarantee', () => {
 
         it('returns the record when it belongs to current tenant', async () => {
             const db = getTenantPrisma(TENANT_A);
-            mockPrisma.workOrder.findUnique.mockResolvedValueOnce({
+            mockPrisma.workOrder.findFirst.mockResolvedValueOnce({
                 id: 'wo-1',
                 companyId: TENANT_A,
                 title: 'Own WO',
@@ -202,11 +198,7 @@ describe('Tenant Isolation — Runtime Guarantee', () => {
 
         it('returns null for soft-deleted record even if companyId matches', async () => {
             const db = getTenantPrisma(TENANT_A);
-            mockPrisma.workOrder.findUnique.mockResolvedValueOnce({
-                id: 'wo-1',
-                companyId: TENANT_A,
-                deletedAt: new Date(),
-            });
+            mockPrisma.workOrder.findFirst.mockResolvedValueOnce(null);
 
             const result = await db.workOrder.findUnique({ where: { id: 'wo-1' } });
 

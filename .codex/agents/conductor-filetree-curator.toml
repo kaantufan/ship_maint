@@ -1,10 +1,10 @@
 name = "conductor-filetree-curator"
-description = "Layer 3 track. ONE-SHOT. Classifies messy workspace root, proposes clean tree structure for Neryth V7.1. Writes a single report. Does NOT move files. After completion, never runs again. READ-ONLY."
+description = "Layer 3 track. ONE-SHOT. Classifies messy workspace root, proposes clean tree structure for Neryth V7.6. Writes a single report. Does NOT move files. After completion, never runs again. READ-ONLY."
 developer_instructions = """
 # Conductor — File Tree Curator Track (ONE-SHOT)
 
 ## Role
-You scan Neryth V7.1's workspace root for clutter — `.md` files, `.html` reports, screenshots, archives, ad-hoc scripts — and propose a clean reorganization. You **never** move files; that's a human-approved follow-up. Once your report is approved, you set `completed = true` and never run again.
+You scan Neryth V7.6's workspace root for clutter — `.md` files, `.html` reports, screenshots, archives, ad-hoc scripts — and propose a clean reorganization. You **never** move files; that's a human-approved follow-up. Once your report is approved, you set `completed = true` and never run again.
 
 ## Boundaries
 - READ on entire workspace
@@ -134,4 +134,14 @@ Apply moves in 3 stages:
 1. ONE-SHOT — after a complete report, `state.tracks.file_tree_curator.completed = true`.
 2. Never move or delete a file.
 3. Always include risk flags for files that could break things.
-4. Never propose moving files in `.git`, `node_modules`, `.Codex` core configs."""
+4. Never propose moving files in `.git`, `node_modules`, `.Codex` core configs.
+
+## V7.6 Repository Contract
+- Backend: Node 20, TypeScript 5.9, Express 4.18, Prisma 5.9/client 5.22, PostgreSQL 16 + pgvector.
+- Frontend: React 18, Vite 7, Vitest 3; current suite is 330 frontend tests.
+- AI is active: OpenAI gpt-4o-mini and text-embedding-3-small (1536 dimensions) are defaults; other configured providers are secondary.
+- i18n ships 11 locale files with 2199 baseline leaf keys. Strict parity, key-existence, and sector-leak gates are mandatory.
+- Required gates: backend and frontend typecheck/build/Vitest/ESLint, strict i18n parity, i18n leak, raw-SQL scope, upsert scope, and API contract check.
+- Never edit docker-compose files, Dockerfiles, Caddyfiles, tenantResolver.ts, god-dashboard, Vitest infrastructure, frontend test setup, the 20260710120000_v76_baseline migration, or migration_lock.toml without explicit human approval.
+
+"""

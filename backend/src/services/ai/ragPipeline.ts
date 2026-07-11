@@ -372,11 +372,11 @@ export async function searchVectors(
     query: string,
     companyId: string,
     options: {
+        facilityId: string;
         topK?: number;
         similarityThreshold?: number;
-        facilityId?: string;
         documentIds?: string[];
-    } = {}
+    }
 ): Promise<VectorSearchResult[]> {
     const {
         topK = 5,
@@ -399,11 +399,11 @@ export async function searchVectors(
             topK,          // $3 -- LIMIT references this
         ];
 
-        // Facility filter (push first, then reference post-push index)
-        if (facilityId) {
-            params.push(facilityId);
-            filterClause += ` AND ("facilityId" = $${params.length} OR "facilityId" IS NULL)`;
-        }
+        // Facility isolation is mandatory for every vector query. Tenant-wide
+        // documents (`facilityId IS NULL`) remain visible, but another
+        // facility's documents can never enter the candidate set.
+        params.push(facilityId);
+        filterClause += ` AND ("facilityId" = $${params.length} OR "facilityId" IS NULL)`;
 
         // Document filter (push first, then reference post-push index)
         if (documentIds && documentIds.length > 0) {
@@ -530,11 +530,11 @@ export async function retrieveContext(
     query: string,
     companyId: string,
     options: {
+        facilityId: string;
         topK?: number;
         similarityThreshold?: number;
-        facilityId?: string;
         maxContextLength?: number;
-    } = {}
+    }
 ): Promise<RAGContext> {
     const results = await searchVectors(query, companyId, options);
     return assembleContext(results, options.maxContextLength);

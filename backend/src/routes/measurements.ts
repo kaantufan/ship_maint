@@ -5,6 +5,12 @@ import { body, param, query, validationResult } from 'express-validator';
 import { successResponse, errorResponse, ErrorCode } from '../utils/errors';
 import * as measurementService from '../services/measurementService';
 import logger from '../config/logger';
+import { isAdminRole } from '../config/rbac';
+import {
+    assertFacilityAccess,
+    getAccessiblePartFacilityId,
+    getAssignedFacilityIds,
+} from '../middleware/facilityAccess';
 
 const router = Router();
 
@@ -48,7 +54,14 @@ router.get(
 
             if (partId) where.partId = partId as string;
             if (sensorType) where.sensorType = sensorType as string;
-            if (facilityId) where.facilityId = facilityId as string;
+            if (facilityId) {
+                if (!(await assertFacilityAccess(req.user!, facilityId as string))) {
+                    return errorResponse(res, 403, 'Facility access denied', ErrorCode.FORBIDDEN);
+                }
+                where.facilityId = facilityId as string;
+            } else if (!isAdminRole(req.user!.role)) {
+                where.facilityId = { in: await getAssignedFacilityIds(req.user!) };
+            }
 
             if (startDate || endDate) {
                 where.recordedAt = {};
@@ -108,8 +121,11 @@ router.post(
             }
 
             const companyId = req.user!.companyId;
-            const facilityId = req.facility?.id || null;
             const userId = req.user!.id;
+            const facilityId = await getAccessiblePartFacilityId(req.user!, req.body.partId);
+            if (!facilityId) {
+                return errorResponse(res, 403, 'Part or facility access denied', ErrorCode.FORBIDDEN);
+            }
 
             const { reading } = await measurementService.createSensorReading(
                 companyId,
@@ -153,6 +169,10 @@ router.get(
             const limit = parseInt(req.query.limit as string) || 100;
             const startDate = req.query.startDate ? new Date(req.query.startDate as string) : undefined;
             const endDate = req.query.endDate ? new Date(req.query.endDate as string) : undefined;
+
+            if (!(await getAccessiblePartFacilityId(req.user!, partId))) {
+                return errorResponse(res, 403, 'Part or facility access denied', ErrorCode.FORBIDDEN);
+            }
 
             const history = await measurementService.getSensorHistory(
                 companyId,

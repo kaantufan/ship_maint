@@ -717,52 +717,52 @@
       "editRank": "Modifier le grade",
       "permissions": {
         "WORK_ORDER_CREATE": {
-          "label": "WORK_ORDER_CREATE",
-          "description": ""
+          "label": "Créer des ordres de travail",
+          "description": "Peut créer de nouveaux ordres de travail"
         },
         "WORK_ORDER_MANAGE": {
-          "label": "WORK_ORDER_MANAGE",
-          "description": ""
+          "label": "Gérer les ordres de travail",
+          "description": "Peut modifier et supprimer les ordres de travail"
         },
         "WORK_ORDER_APPROVE": {
-          "label": "WORK_ORDER_APPROVE",
-          "description": ""
+          "label": "Approuver les ordres de travail",
+          "description": "Peut approuver les ordres de travail en attente"
         },
         "MAINTENANCE_CREATE": {
-          "label": "MAINTENANCE_CREATE",
-          "description": ""
+          "label": "Créer des maintenances",
+          "description": "Peut créer des enregistrements de maintenance"
         },
         "MAINTENANCE_APPROVE": {
-          "label": "MAINTENANCE_APPROVE",
-          "description": ""
+          "label": "Approuver les maintenances",
+          "description": "Peut approuver les enregistrements de maintenance"
         },
         "INVENTORY_MANAGE": {
-          "label": "INVENTORY_MANAGE",
-          "description": ""
+          "label": "Gérer l'inventaire",
+          "description": "Peut ajouter, modifier et supprimer des articles d'inventaire"
         },
         "INVENTORY_VIEW": {
-          "label": "INVENTORY_VIEW",
-          "description": ""
+          "label": "Voir l'inventaire",
+          "description": "Peut voir l'inventaire et les niveaux de stock"
         },
         "FACILITY_MANAGE": {
-          "label": "FACILITY_MANAGE",
-          "description": ""
+          "label": "Gérer les installations",
+          "description": "Peut créer et modifier les installations"
         },
         "PERSONNEL_MANAGE": {
-          "label": "PERSONNEL_MANAGE",
-          "description": ""
+          "label": "Gérer le personnel",
+          "description": "Peut gérer les utilisateurs et les affectations"
         },
         "REPORT_VIEW": {
-          "label": "REPORT_VIEW",
-          "description": ""
+          "label": "Voir les rapports",
+          "description": "Peut voir les rapports et les analyses"
         },
         "REPORT_EXPORT": {
-          "label": "REPORT_EXPORT",
-          "description": ""
+          "label": "Exporter les rapports",
+          "description": "Peut exporter les données et les rapports"
         },
         "SETTINGS_VIEW": {
-          "label": "SETTINGS_VIEW",
-          "description": ""
+          "label": "Voir les paramètres",
+          "description": "Peut voir les paramètres du système"
         }
       },
       "permissionsHint": "Cochez les cases pour accorder des autorisations à ce grade",

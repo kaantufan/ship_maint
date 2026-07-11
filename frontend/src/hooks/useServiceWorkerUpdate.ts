@@ -11,7 +11,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 
 // vite-plugin-pwa generates this virtual module
-// @ts-ignore
 import { registerSW } from 'virtual:pwa-register';
 
 // S0-T8: localStorage key for version-aware dismiss state.

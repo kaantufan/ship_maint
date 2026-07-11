@@ -16,16 +16,13 @@ export default function AdminLayout() {
     const { isAdminAuthenticated, adminUser, adminLogout, impersonation } = useAdminStore();
     const location = useLocation();
 
-    if (!isAdminAuthenticated) {
-        return <Navigate to="/admin/login" replace />;
-    }
-
     // BUG FIX (post-rollout): When AdminRole enum gains a new value (e.g. SUPER_ADMIN)
     // or an existing admin's role/status is changed by another super admin,
     // the cached sessionStorage adminUser is stale until the user re-logs in.
     // On every layout mount we fetch /admin/me and reconcile the store so role-
     // gated UI (the "Yeni God User" button, etc.) reacts to current DB state.
     useEffect(() => {
+        if (!isAdminAuthenticated) return;
         let cancelled = false;
         adminAuthAPI.me()
             .then((fresh: { id: string; email: string; name: string; role: 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'PLATFORM_SUPPORT' }) => {
@@ -44,7 +41,11 @@ export default function AdminLayout() {
             })
             .catch(() => { /* /me may 401 if token expired — interceptor handles redirect */ });
         return () => { cancelled = true; };
-    }, []);
+    }, [isAdminAuthenticated]);
+
+    if (!isAdminAuthenticated) {
+        return <Navigate to="/admin/login" replace />;
+    }
 
     const navItems = [
         { to: '/admin', label: t('nav.dashboard'), Icon: DashboardIcon },

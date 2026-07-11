@@ -55,6 +55,9 @@ vi.mock('../config/database', () => {
         workOrder: buildFakeModel(),
         // Tenant-scoped model — has companyId, NOT in SOFT_DELETE_MODELS
         notification: buildFakeModel(),
+        pMThreshold: buildFakeModel(),
+        sLAConfig: buildFakeModel(),
+        workOrderSLA: buildFakeModel(),
         // Non-scoped model — adminUser has no companyId
         adminUser: buildFakeModel(),
 
@@ -98,6 +101,9 @@ vi.mock('../config/database', () => {
                 user: wrap('user'),
                 workOrder: wrap('workOrder'),
                 notification: wrap('notification'),
+                pMThreshold: wrap('pMThreshold'),
+                sLAConfig: wrap('sLAConfig'),
+                workOrderSLA: wrap('workOrderSLA'),
                 adminUser: wrap('adminUser'),
             };
         },
@@ -169,6 +175,23 @@ describe('tenantPrisma — update handler atomic transaction (R2)', () => {
         expect(checkArgs.where.id).toBe('notif-1');
         // notification is NOT in SOFT_DELETE_MODELS — no deletedAt filter
         expect(checkArgs.where.deletedAt).toBeUndefined();
+    });
+
+    it.each([
+        ['PMThreshold', 'pMThreshold'],
+        ['SLAConfig', 'sLAConfig'],
+        ['WorkOrderSLA', 'workOrderSLA'],
+    ])('scopes acronym model %s through its Prisma delegate', async (_model, delegate) => {
+        const db = getTenantPrisma(COMPANY_A) as any;
+        await db[delegate].update({
+            where: { id: 'acronym-1' },
+            data: { updatedAt: new Date() },
+        });
+
+        expect(transactionMock).toHaveBeenCalledTimes(1);
+        expect(findFirstOrThrowMock).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: 'acronym-1', companyId: COMPANY_A }),
+        }));
     });
 
     // ─── 3. Cross-tenant update attempt → findFirstOrThrow rejects ────────────
@@ -245,8 +268,33 @@ describe('tenantPrisma — update handler atomic transaction (R2)', () => {
             where: { email_companyId: { email: 'user@example.com', companyId: COMPANY_A } } as any,
             data: { name: 'Updated' },
         } as any);
-        // companyId is present in the selector -> tenant-scoped, allowed
-        expect(transactionMock).toHaveBeenCalledTimes(1);
+        // The compound selector itself is tenant-scoped, so no separate lookup is needed.
+        expect(transactionMock).not.toHaveBeenCalled();
+        expect(updateMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects a compound update selector carrying a different companyId', async () => {
+        const db = getTenantPrisma(COMPANY_A);
+        await expect(db.user.update({
+            where: { email_companyId: { email: 'user@example.com', companyId: COMPANY_B } } as any,
+            data: { name: 'Hacked' },
+        } as any)).rejects.toThrow(/Cross-tenant guard/);
+        expect(updateMock).not.toHaveBeenCalled();
+    });
+
+    it('strips companyId from update and updateMany data', async () => {
+        const db = getTenantPrisma(COMPANY_A);
+        await db.user.update({
+            where: { id: 'rec-1' },
+            data: { name: 'Updated', companyId: COMPANY_B },
+        } as any);
+        await db.user.updateMany({
+            where: { rankId: 'rank-1' },
+            data: { isActive: false, companyId: COMPANY_B },
+        } as any);
+
+        expect(updateMock.mock.calls[0][0].data.companyId).toBeUndefined();
+        expect(updateManyMock.mock.calls[0][0].data.companyId).toBeUndefined();
     });
 });
 
@@ -313,6 +361,14 @@ describe('tenantPrisma — delete handler atomic transaction (R2)', () => {
             where: { email_companyId: { email: 'user@example.com', companyId: COMPANY_A } } as any,
         } as any);
         expect(deleteMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects a compound delete selector carrying a different companyId', async () => {
+        const db = getTenantPrisma(COMPANY_A);
+        await expect(db.user.delete({
+            where: { email_companyId: { email: 'user@example.com', companyId: COMPANY_B } } as any,
+        } as any)).rejects.toThrow(/Cross-tenant guard/);
+        expect(deleteMock).not.toHaveBeenCalled();
     });
 
     // ─── 4. Non-tenant-scoped model bypasses $transaction entirely ────────────

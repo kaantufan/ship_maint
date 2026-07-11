@@ -26,9 +26,9 @@ const path = require('path');
 
 const LOCALES_DIR = path.join(__dirname, '..', 'frontend', 'src', 'i18n', 'locales');
 const BASE = 'en';
-// S1-T17: 6 active languages — AR/FR/JA/KO/PT removed from parity check
-// (bundles still ship but not user-selectable; re-add to LANGS when re-enabling)
-const LANGS = ['en', 'tr', 'es', 'zh', 'de', 'ru'];
+// Every shipped bundle is contract-checked, including Arabic while its picker
+// entry remains disabled pending RTL layout work.
+const LANGS = ['en', 'tr', 'de', 'es', 'fr', 'ja', 'ko', 'pt', 'ru', 'zh', 'ar'];
 
 const args = process.argv.slice(2);
 const STRICT = args.includes('--strict');
@@ -207,11 +207,9 @@ if (report.totalMissing > 0) {
   process.exit(1);
 }
 
-// STRICT mode: missing + empty are blocking (real user-impacting bugs).
-// Extras are NOT blocking — they're silent fallbacks (i18next picks EN if key absent),
-// usually leftover from partial translation work. Logged as warnings only.
-if (STRICT && report.totalEmpty > 0) {
-  console.error(`\n❌ STRICT mode failed — ${report.totalEmpty} empty value(s) across locales (user sees blank UI). Fix the empty strings above.`);
+// Strict mode treats every key-set or blank-value drift as a release blocker.
+if (STRICT && (report.totalExtra > 0 || report.totalEmpty > 0)) {
+  console.error(`\n❌ STRICT mode failed — ${report.totalExtra} extra and ${report.totalEmpty} empty value(s) across locales.`);
   process.exit(1);
 }
 
@@ -219,4 +217,4 @@ if (report.totalExtra > 0) {
   console.warn(`\n⚠️  ${report.totalExtra} extra key(s) across non-EN locales — these are silent fallbacks (i18next falls back to EN), so they won't crash the app, but they're usually leftover from partial translation work. Run \`node scripts/check-i18n-parity.js --fix-from-tr\` to propagate TR-extras into EN, or remove the orphan keys manually.`);
 }
 
-console.log('\n✅ i18n parity check passed' + (STRICT ? ' (strict mode — missing & empty)' : ''));
+console.log('\n✅ i18n parity check passed' + (STRICT ? ' (strict mode)' : ''));

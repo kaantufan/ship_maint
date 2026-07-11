@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "'/Users/kaantufan/Desktop/neryth/.codex/hooks/pre-tool-use.sh'"
+            "command": "/Users/kaantufan/Desktop/neryth/.codex/hooks/pre-tool-use.sh"
           }
         ]
       }
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "'/Users/kaantufan/Desktop/neryth/.codex/hooks/post-tool-use.sh'"
+            "command": "/Users/kaantufan/Desktop/neryth/.codex/hooks/post-tool-use.sh"
           }
         ]
       }
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "'/Users/kaantufan/Desktop/neryth/.codex/hooks/session-start.sh'"
+            "command": "/Users/kaantufan/Desktop/neryth/.codex/hooks/session-start.sh"
           }
         ]
       }

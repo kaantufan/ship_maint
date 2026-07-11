@@ -13,7 +13,7 @@ Use this skill when the user asks to run the migrated source command `conductor-
 
 ## Davranış
 
-`.Codex/skills/conductor_file_tree_curator/SKILL.md` skill'ini yükle.
+Spawn the `conductor-filetree-curator` subagent using `.codex/agents/conductor-filetree-curator.toml` as its role contract.
 
 **ÖNCE KONTROL:** `state.tracks.file_tree_curator.completed == true` ise:
 - "File tree analizi zaten yapılmış. Re-run istiyorsan `state.json`'da `completed: false` set et veya rapor mevcut: `reports/conductor/filetree/REPORT.md`" mesajı ver, çıkış yap.

@@ -5,7 +5,8 @@ export const purchaseOrdersAPI = {
     page?: number; 
     limit?: number; 
     status?: string; 
-    supplierId?: string; 
+    vendorName?: string;
+    search?: string;
     facilityId?: string;
     startDate?: string;
     endDate?: string;
@@ -21,7 +22,9 @@ export const purchaseOrdersAPI = {
 
   create: async (poData: {
     facilityId: string;
-    supplierId: string;
+    vendorName: string;
+    vendorEmail?: string;
+    vendorPhone?: string;
     notes?: string;
     items: Array<{
       partId?: string;

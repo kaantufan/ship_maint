@@ -13,7 +13,7 @@ Use this skill when the user asks to run the migrated source command `conductor-
 
 ## Davranış
 
-`.Codex/skills/conductor_ux_council/SKILL.md` skill'ini yükle ve çalıştır.
+Spawn the `conductor-ux-council` subagent using `.codex/agents/conductor-ux-council.toml` as its role contract. If subagents are unavailable, run the same read-only council locally.
 
 - **Topic:** argüman verilmişse o, verilmemişse state'in `topic_queue` head'i
 - **Force run:** true (cadence dolmamış olsa bile)

@@ -6,14 +6,7 @@ const { mockPrismaBase } = vi.hoisted(() => {
     return {
         mockPrismaBase: {
             $extends: vi.fn(),
-            $executeRaw: vi.fn().mockResolvedValue(undefined),
-            $executeRawUnsafe: vi.fn(),
-            // $transaction is used in two ways:
-            //  - Array form: getTenantPrisma update/delete handlers (R2 fix)
-            //  - Callback form: tenantTransaction helper
-            // We use a plain vi.fn() and let each test configure its behavior via
-            // mockImplementation / mockResolvedValue as needed.
-            // Default (for array-form tests): resolve all operations.
+            // Array-form transaction used by tenant ownership guards.
             $transaction: vi.fn(async (ops: any) =>
                 Array.isArray(ops) ? Promise.all(ops) : ops({})
             ) as any,
@@ -49,7 +42,7 @@ vi.mock('./logger', () => ({
 }));
 
 // Import tenantPrisma after mocks are registered
-import { getTenantPrisma, setTenantContext, tenantTransaction, softDelete } from './tenantPrisma';
+import { getTenantPrisma, softDelete } from './tenantPrisma';
 
 // =====================================================================
 // config/index.ts — validateConfig
@@ -369,19 +362,22 @@ describe('getTenantPrisma', () => {
         });
 
         it('findUnique blocks cross-tenant access', async () => {
-            const mockQuery = vi.fn(async () => ({
-                id: 'x', companyId: 'different-tenant', deletedAt: null,
-            }));
+            mockPrismaBase.user.findFirst.mockResolvedValue(null);
+            const mockQuery = vi.fn();
             const args = { where: { id: 'x' } };
 
             const result = await allModels.findUnique({ model: 'User', args, query: mockQuery });
 
             expect(result).toBeNull();
+            expect(mockPrismaBase.user.findFirst).toHaveBeenCalledWith({
+                where: { id: 'x', companyId: 'tenant-001', deletedAt: null },
+            });
         });
 
         it('findUnique allows same-tenant access', async () => {
             const record = { id: 'x', companyId: 'tenant-001', deletedAt: null };
-            const mockQuery = vi.fn(async () => record);
+            mockPrismaBase.user.findFirst.mockResolvedValue(record);
+            const mockQuery = vi.fn();
             const args = { where: { id: 'x' } };
 
             const result = await allModels.findUnique({ model: 'User', args, query: mockQuery });
@@ -390,13 +386,52 @@ describe('getTenantPrisma', () => {
         });
 
         it('findUnique blocks soft-deleted records', async () => {
-            const record = { id: 'x', companyId: 'tenant-001', deletedAt: new Date() };
-            const mockQuery = vi.fn(async () => record);
+            mockPrismaBase.user.findFirst.mockResolvedValue(null);
+            const mockQuery = vi.fn();
             const args = { where: { id: 'x' } };
 
             const result = await allModels.findUnique({ model: 'User', args, query: mockQuery });
 
             expect(result).toBeNull();
+        });
+
+        it('findUnique stays tenant-scoped when select omits companyId', async () => {
+            mockPrismaBase.user.findFirst.mockResolvedValue({ id: 'x' });
+            const args = { where: { id: 'x' }, select: { id: true } };
+
+            const result = await allModels.findUnique({
+                model: 'User',
+                args,
+                query: vi.fn(),
+            });
+
+            expect(result).toEqual({ id: 'x' });
+            expect(mockPrismaBase.user.findFirst).toHaveBeenCalledWith({
+                where: { id: 'x', companyId: 'tenant-001', deletedAt: null },
+                select: { id: true },
+            });
+        });
+
+        it('findUnique flattens compound unique selectors for findFirst', async () => {
+            mockPrismaBase.user.findFirst.mockResolvedValue({ id: 'x' });
+            const args = {
+                where: {
+                    username_companyId: {
+                        username: 'technician',
+                        companyId: 'different-tenant',
+                    },
+                },
+            };
+
+            await allModels.findUnique({ model: 'User', args, query: vi.fn() });
+
+            expect(mockPrismaBase.user.findFirst).toHaveBeenCalledWith({
+                where: {
+                    username: 'technician',
+                    companyId: 'tenant-001',
+                    deletedAt: null,
+                },
+            });
         });
 
         it('findUnique passes through for non-scoped models', async () => {
@@ -560,78 +595,6 @@ describe('getTenantPrisma', () => {
 
             expect(args.where).toHaveProperty('companyId', 'tenant-001');
         });
-    });
-});
-
-// =====================================================================
-// tenantPrisma.ts — setTenantContext
-// =====================================================================
-
-describe('setTenantContext', () => {
-    beforeEach(() => {
-        vi.clearAllMocks();
-    });
-
-    it('executes raw SQL with valid UUID', async () => {
-        mockPrismaBase.$executeRaw.mockResolvedValue(undefined);
-
-        const validUuid = '123e4567-e89b-12d3-a456-426614174000';
-        await setTenantContext(validUuid);
-
-        expect(mockPrismaBase.$executeRaw).toHaveBeenCalled();
-    });
-
-    it('throws for invalid companyId format', async () => {
-        await expect(setTenantContext('not-a-uuid')).rejects.toThrow('Invalid companyId format');
-    });
-
-    it('throws for SQL injection attempt', async () => {
-        await expect(
-            setTenantContext("'; DROP TABLE users; --")
-        ).rejects.toThrow('Invalid companyId format');
-    });
-
-    it('throws for empty string', async () => {
-        await expect(setTenantContext('')).rejects.toThrow('Invalid companyId format');
-    });
-});
-
-// =====================================================================
-// tenantPrisma.ts — tenantTransaction
-// =====================================================================
-
-describe('tenantTransaction', () => {
-    beforeEach(() => {
-        vi.clearAllMocks();
-    });
-
-    it('sets tenant context and executes callback inside transaction', async () => {
-        const validUuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
-        const mockTx = {
-            $executeRaw: vi.fn().mockResolvedValue(undefined),
-            $executeRawUnsafe: vi.fn().mockResolvedValue(undefined),
-            facility: { findMany: vi.fn().mockResolvedValue([{ id: 'f1' }]) },
-        };
-
-        mockPrismaBase.$transaction.mockImplementation(async (cb: Function) => cb(mockTx));
-
-        const result = await tenantTransaction(validUuid, async (tx: any) => {
-            return tx.facility.findMany();
-        });
-
-        expect(mockTx.$executeRaw).toHaveBeenCalled();
-        expect(result).toEqual([{ id: 'f1' }]);
-    });
-
-    it('rejects invalid UUID in tenantTransaction', async () => {
-        mockPrismaBase.$transaction.mockImplementation(async (cb: Function) => cb({
-            $executeRaw: vi.fn(),
-            $executeRawUnsafe: vi.fn(),
-        }));
-
-        await expect(
-            tenantTransaction('invalid-id', async () => {})
-        ).rejects.toThrow('Invalid companyId format');
     });
 });
 

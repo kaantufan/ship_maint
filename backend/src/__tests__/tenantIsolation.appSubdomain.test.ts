@@ -18,7 +18,7 @@
  *  - User-A CANNOT update a cB-owned record by passing its id: extension
  *    update() throws "Record not found or access denied for tenant"
  *  - User-A CANNOT delete a cB-owned record: same protection
- *  - findUnique post-query filter blocks a cross-tenant unique lookup
+ *  - findUnique is converted to a tenant-scoped findFirst query
  *  - auth.ts does not enforce cross-validation when req.tenantId is undefined
  *    (sanity check — confirms `app` codepath is exercised, not bypassed)
  */
@@ -174,11 +174,7 @@ describe('Tenant isolation — app subdomain edge case', () => {
         });
 
         it('findUnique returns null when underlying record belongs to a different tenant', async () => {
-            findUniqueMock.mockResolvedValue({
-                id: 'fac-from-B',
-                companyId: COMPANY_B,
-                name: 'Other tenant facility',
-            });
+            findFirstMock.mockResolvedValue(null);
             const db = getTenantPrisma(COMPANY_A);
 
             const result = await db.facility.findUnique({ where: { id: 'fac-from-B' } });
@@ -187,7 +183,7 @@ describe('Tenant isolation — app subdomain edge case', () => {
         });
 
         it('findUnique returns the record when it belongs to the caller tenant', async () => {
-            findUniqueMock.mockResolvedValue({
+            findFirstMock.mockResolvedValue({
                 id: 'fac-from-A',
                 companyId: COMPANY_A,
                 name: 'My facility',

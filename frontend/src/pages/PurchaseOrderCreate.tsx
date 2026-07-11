@@ -108,10 +108,14 @@ export default function PurchaseOrderCreate() {
     e.preventDefault();
     
     if (!facilityId || !supplierId || items.length === 0) return;
+    const supplier = suppliers.find((candidate: any) => candidate.id === supplierId);
+    if (!supplier) return;
     
     await createMutation.mutateAsync({
       facilityId,
-      supplierId,
+      vendorName: supplier.name,
+      vendorEmail: supplier.email || undefined,
+      vendorPhone: supplier.phone || undefined,
       notes,
       items: items.map(item => ({
         partId: item.partId,

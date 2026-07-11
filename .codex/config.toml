@@ -12,3 +12,19 @@ args = [
     "@modelcontextprotocol/server-filesystem",
     "/Users/kaantufan/Desktop/neryth",
 ]
+
+[mcp_servers.postgres]
+command = "sh"
+args = [
+    "-c",
+    "exec npx -y @modelcontextprotocol/server-postgres \"$NERYTH_DATABASE_URL\"",
+]
+env_vars = ["NERYTH_DATABASE_URL"]
+
+[mcp_servers.github]
+command = "sh"
+args = [
+    "-c",
+    "export GITHUB_PERSONAL_ACCESS_TOKEN=\"$GITHUB_TOKEN\"; exec npx -y @modelcontextprotocol/server-github",
+]
+env_vars = ["GITHUB_TOKEN"]

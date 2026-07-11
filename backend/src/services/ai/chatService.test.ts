@@ -225,7 +225,7 @@ describe('Chat Service', () => {
                 'MAINTENANCE',
                 'company-1',
                 'user-1',
-                { enableRAG: true }
+                { enableRAG: true, facilityId: 'facility-1' }
             );
 
             expect(result.content).toBeDefined();
@@ -265,7 +265,7 @@ describe('Chat Service', () => {
                 'MANUAL',
                 'company-1',
                 'user-1',
-                { enableRAG: true }
+                { enableRAG: true, facilityId: 'facility-1' }
             );
 
             expect(result.content).toContain('⚠️ Low confidence match');

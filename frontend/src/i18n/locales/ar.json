@@ -717,52 +717,52 @@
       "editRank": "تعديل الرتبة",
       "permissions": {
         "WORK_ORDER_CREATE": {
-          "label": "WORK_ORDER_CREATE",
-          "description": ""
+          "label": "إنشاء أوامر العمل",
+          "description": "يمكنه إنشاء أوامر عمل جديدة"
         },
         "WORK_ORDER_MANAGE": {
-          "label": "WORK_ORDER_MANAGE",
-          "description": ""
+          "label": "إدارة أوامر العمل",
+          "description": "يمكنه تعديل أوامر العمل وحذفها"
         },
         "WORK_ORDER_APPROVE": {
-          "label": "WORK_ORDER_APPROVE",
-          "description": ""
+          "label": "اعتماد أوامر العمل",
+          "description": "يمكنه اعتماد أوامر العمل المعلقة"
         },
         "MAINTENANCE_CREATE": {
-          "label": "MAINTENANCE_CREATE",
-          "description": ""
+          "label": "إنشاء أعمال الصيانة",
+          "description": "يمكنه إنشاء سجلات الصيانة"
         },
         "MAINTENANCE_APPROVE": {
-          "label": "MAINTENANCE_APPROVE",
-          "description": ""
+          "label": "اعتماد أعمال الصيانة",
+          "description": "يمكنه اعتماد سجلات الصيانة"
         },
         "INVENTORY_MANAGE": {
-          "label": "INVENTORY_MANAGE",
-          "description": ""
+          "label": "إدارة المخزون",
+          "description": "يمكنه إضافة عناصر المخزون وتعديلها وحذفها"
         },
         "INVENTORY_VIEW": {
-          "label": "INVENTORY_VIEW",
-          "description": ""
+          "label": "عرض المخزون",
+          "description": "يمكنه عرض المخزون ومستويات الكميات"
         },
         "FACILITY_MANAGE": {
-          "label": "FACILITY_MANAGE",
-          "description": ""
+          "label": "إدارة المرافق",
+          "description": "يمكنه إنشاء المرافق وتعديلها"
         },
         "PERSONNEL_MANAGE": {
-          "label": "PERSONNEL_MANAGE",
-          "description": ""
+          "label": "إدارة الموظفين",
+          "description": "يمكنه إدارة المستخدمين والتكليفات"
         },
         "REPORT_VIEW": {
-          "label": "REPORT_VIEW",
-          "description": ""
+          "label": "عرض التقارير",
+          "description": "يمكنه عرض التقارير والتحليلات"
         },
         "REPORT_EXPORT": {
-          "label": "REPORT_EXPORT",
-          "description": ""
+          "label": "تصدير التقارير",
+          "description": "يمكنه تصدير البيانات والتقارير"
         },
         "SETTINGS_VIEW": {
-          "label": "SETTINGS_VIEW",
-          "description": ""
+          "label": "عرض الإعدادات",
+          "description": "يمكنه عرض إعدادات النظام"
         }
       },
       "permissionsHint": "ضع علامة في مربعات الاختيار لمنح الصلاحيات لهذه الرتبة",

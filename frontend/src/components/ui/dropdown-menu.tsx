@@ -228,7 +228,7 @@ export const DropdownMenuCheckboxItem = React.forwardRef<HTMLButtonElement, Drop
 );
 DropdownMenuCheckboxItem.displayName = 'DropdownMenuCheckboxItem';
 
-export interface DropdownMenuSeparatorProps extends React.HTMLAttributes<HTMLDivElement> {}
+export type DropdownMenuSeparatorProps = React.HTMLAttributes<HTMLDivElement>;
 
 export function DropdownMenuSeparator({ className, ...props }: DropdownMenuSeparatorProps) {
     return (
@@ -329,7 +329,8 @@ export const DropdownMenuSubContent = React.forwardRef<HTMLDivElement, React.HTM
                     'border border-[rgb(var(--n-border))]/50',
                     'shadow-dropdown',
                     'animate-slide-left',
-                    'p-1'
+                    'p-1',
+                    className
                 )}
                 onMouseLeave={() => context.setOpen(false)}
                 {...props}

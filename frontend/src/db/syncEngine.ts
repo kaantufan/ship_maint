@@ -40,7 +40,7 @@ async function executeAction(action: any): Promise<boolean> {
         await purchaseOrdersAPI.create(action.payload);
         return true;
         
-      case OfflineActionType.UPDATE_PO_STATUS:
+      case OfflineActionType.UPDATE_PO_STATUS: {
         const { poId, statusAction } = action.payload;
         switch (statusAction) {
           case 'submit':
@@ -56,6 +56,7 @@ async function executeAction(action: any): Promise<boolean> {
             throw new Error(`Unknown PO status action: ${statusAction}`);
         }
         return true;
+      }
         
       default:
         throw new Error(`Unknown action type: ${action.type}`);
@@ -136,7 +137,7 @@ export function useOfflineSync() {
         // Attempt direct execution
         await executeAction({ type, payload });
         return { success: true, offline: false };
-      } catch (error) {
+      } catch {
         // If fails, queue for later
         const id = await queueOfflineAction(type, payload, companyId, facilityId, 10);
         return { success: false, offline: true, queued: true, id };

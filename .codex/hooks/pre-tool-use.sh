@@ -3,7 +3,7 @@
 # Blocks Edit/Write attempts on PROTECTED files (infrastructure, tenant isolation core, god-dashboard).
 # Reads tool input from stdin as JSON; emits JSON decision to stdout/stderr.
 #
-# Output contract (Claude Code):
+# Output contract (Codex hook bridge):
 #   exit 0 → allow
 #   exit 2 + JSON {"decision":"block","reason":"..."} on stderr → block with reason
 
@@ -19,7 +19,7 @@ if [ -z "$FILE" ]; then
 fi
 
 # Convert to relative path against repo root
-REPO_ROOT="${CLAUDE_PROJECT_DIR:-/Users/kaantufan/Desktop/neryth}"
+REPO_ROOT="${CODEX_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-/Users/kaantufan/Desktop/neryth}}"
 REL="${FILE#"$REPO_ROOT"/}"
 
 # PROTECTED list — see CLAUDE.md "Things to NOT Touch"
@@ -33,10 +33,13 @@ PROTECTED=(
   "backend/src/middleware/tenantResolver.ts"
   "backend/vitest.config.ts"
   "frontend/vitest.config.ts"
+  "frontend/src/test/setup.ts"
+  "backend/prisma/migrations/20260710120000_v76_baseline"
+  "backend/prisma/migration_lock.toml"
 )
 
 for p in "${PROTECTED[@]}"; do
-  if [ "$REL" = "$p" ] || [ "$FILE" = "$REPO_ROOT/$p" ]; then
+  if [ "$REL" = "$p" ] || [[ "$REL" == "$p"/* ]] || [ "$FILE" = "$REPO_ROOT/$p" ]; then
     cat >&2 <<JSON
 {"decision":"block","reason":"PROTECTED FILE: ${REL}. See CLAUDE.md > 'Things to NOT Touch'. If you really need to change this, escalate to PM (neryth-pm) for explicit approval."}
 JSON

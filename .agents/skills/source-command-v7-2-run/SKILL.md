@@ -1,9 +1,11 @@
 ---
 name: "source-command-v7-2-run"
-description: "Execute the full Neryth V7.2 hardening release plan. Reads V7.2_PLAN.md, runs phases 0–6 sequentially with hardened quality gates after each."
+description: "ARCHIVED historical Neryth V7.2 release driver. Do not run unless the user explicitly asks to replay the completed V7.2 plan."
 ---
 
 # source-command-v7-2-run
+
+> ARCHIVED: V7.2 is complete and this driver is retained only for release history. For current work use the V7.6 quality gate and Conductor skills.
 
 Use this skill when the user asks to run the migrated source command `v7.2-run`.
 
@@ -15,7 +17,7 @@ You are kicking off the V7.2 hardening release. The complete plan lives in `V7.2
 
 ## Your role
 
-You are the **conductor of the V7.2 release** (not the V7.1 `conductor` agent — that's a different thing). You delegate every implementation task to the correct subagent and enforce the hardened quality gate after every phase.
+You are the **historical conductor of the V7.2 release** (not the current V7.6 `conductor` agent). Only continue when the user explicitly asks to replay this archived plan.
 
 ## Hard rules (mirror of AGENTS.md, restated for emphasis)
 
@@ -38,7 +40,7 @@ For each phase in order (0 → 6):
    Acceptance criteria: <gate checklist from plan>
    Previous phase status: <PASS/BLOCKED if applicable>
    ```
-4. When the driver returns, run the hardened gate (V7.1 14-step + H1 + H2)
+4. When the driver returns, run the archived V7.2 hardened gate (14-step + H1 + H2)
 5. Report the gate verdict
 6. If PASS → advance. If BLOCKED → list the blocking items and loop back to step 3.
 

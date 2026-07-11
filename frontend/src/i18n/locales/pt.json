@@ -717,52 +717,52 @@
       "editRank": "Editar cargo",
       "permissions": {
         "WORK_ORDER_CREATE": {
-          "label": "WORK_ORDER_CREATE",
-          "description": ""
+          "label": "Criar ordens de serviço",
+          "description": "Pode criar novas ordens de serviço"
         },
         "WORK_ORDER_MANAGE": {
-          "label": "WORK_ORDER_MANAGE",
-          "description": ""
+          "label": "Gerir ordens de serviço",
+          "description": "Pode editar e eliminar ordens de serviço"
         },
         "WORK_ORDER_APPROVE": {
-          "label": "WORK_ORDER_APPROVE",
-          "description": ""
+          "label": "Aprovar ordens de serviço",
+          "description": "Pode aprovar ordens de serviço pendentes"
         },
         "MAINTENANCE_CREATE": {
-          "label": "MAINTENANCE_CREATE",
-          "description": ""
+          "label": "Criar manutenção",
+          "description": "Pode criar registos de manutenção"
         },
         "MAINTENANCE_APPROVE": {
-          "label": "MAINTENANCE_APPROVE",
-          "description": ""
+          "label": "Aprovar manutenção",
+          "description": "Pode aprovar registos de manutenção"
         },
         "INVENTORY_MANAGE": {
-          "label": "INVENTORY_MANAGE",
-          "description": ""
+          "label": "Gerir inventário",
+          "description": "Pode adicionar, editar e eliminar itens do inventário"
         },
         "INVENTORY_VIEW": {
-          "label": "INVENTORY_VIEW",
-          "description": ""
+          "label": "Ver inventário",
+          "description": "Pode ver o inventário e os níveis de stock"
         },
         "FACILITY_MANAGE": {
-          "label": "FACILITY_MANAGE",
-          "description": ""
+          "label": "Gerir instalações",
+          "description": "Pode criar e editar instalações"
         },
         "PERSONNEL_MANAGE": {
-          "label": "PERSONNEL_MANAGE",
-          "description": ""
+          "label": "Gerir pessoal",
+          "description": "Pode gerir utilizadores e atribuições"
         },
         "REPORT_VIEW": {
-          "label": "REPORT_VIEW",
-          "description": ""
+          "label": "Ver relatórios",
+          "description": "Pode ver relatórios e análises"
         },
         "REPORT_EXPORT": {
-          "label": "REPORT_EXPORT",
-          "description": ""
+          "label": "Exportar relatórios",
+          "description": "Pode exportar dados e relatórios"
         },
         "SETTINGS_VIEW": {
-          "label": "SETTINGS_VIEW",
-          "description": ""
+          "label": "Ver definições",
+          "description": "Pode ver as definições do sistema"
         }
       },
       "permissionsHint": "Marque as caixas de seleção para conceder permissões a este cargo",

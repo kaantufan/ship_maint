@@ -3,18 +3,18 @@
  *
  * Verifies the core behavioural contract of Modal.tsx after the B6 fix:
  *
- *  (1) The focusable-element selector prioritises inputs over buttons.
+ *  (1) Auto-focus prioritises form controls over an earlier DOM button.
  *  (2) Typing in a modal input does NOT move focus away (no re-focus side-effect).
  *  (3) Escape key fires onClose (Effect B keydown listener still works).
  *  (4) Tab cycles within the modal (focus trap).
  *
  * Note on auto-focus: the real-DOM auto-focus (requestAnimationFrame inside
  * Effect A) requires a live browser RAF queue that happy-dom does not provide
- * without fake timers.  Rather than fighting RAF timing, the tests that assert
+ * without explicit control. Rather than fighting RAF timing, the tests that assert
  * "focus stays on input while typing" explicitly focus the input first — which
  * is what Effect A would do in a real browser.  The selector-order test below
  * directly asserts the querySelector result from the component code, giving us
- * a tight unit test of the fix without DOM scheduler dependency.
+ * a tight behavioural test of the fix without depending on selector-list quirks.
  */
 import React, { useState, forwardRef } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -82,33 +82,29 @@ describe('Modal — focus and interaction (B6)', () => {
     });
 
     // -----------------------------------------------------------------------
-    // Selector order — the core B6 fix
+    // Auto-focus priority — the core B6 fix
     // -----------------------------------------------------------------------
-    it('querySelector with the fixed selector returns INPUT before BUTTON when both are present', async () => {
-        await renderAndFlush(
-            <Modal isOpen title="Order test" onClose={() => {}}>
-                <input data-testid="title-input" type="text" />
-                <button type="button" data-testid="submit-btn">Submit</button>
-            </Modal>
-        );
-
-        // Find the modal panel div (the inner div with glass-modal class)
-        const panel = document.querySelector('.glass-modal') as HTMLElement;
-        expect(panel).not.toBeNull();
-
-        // Run the FIXED selector (inputs first)
-        const firstFixed = panel.querySelector<HTMLElement>(
-            'input, select, textarea, [href], button, [tabindex]:not([tabindex="-1"])'
-        );
-        // Run the OLD (broken) selector (buttons first)
-        const firstBroken = panel.querySelector<HTMLElement>(
-            'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-        );
-
-        // The fix: fixed selector returns the input, old selector returned the button
-        expect(firstFixed?.tagName).toBe('INPUT');
-        // Control: confirm the old selector order would have picked a button
-        expect(firstBroken?.tagName).toBe('BUTTON');
+    it('auto-focuses INPUT instead of the earlier close BUTTON', async () => {
+        const originalRAF = window.requestAnimationFrame;
+        const callbacks: FrameRequestCallback[] = [];
+        window.requestAnimationFrame = (callback: FrameRequestCallback) => {
+            callbacks.push(callback);
+            return callbacks.length;
+        };
+        try {
+            await renderAndFlush(
+                <Modal isOpen title="Order test" onClose={() => {}}>
+                    <input data-testid="title-input" type="text" />
+                    <button type="button" data-testid="submit-btn">Submit</button>
+                </Modal>
+            );
+            await act(async () => {
+                callbacks.splice(0).forEach((callback) => callback(performance.now()));
+            });
+            expect(document.activeElement).toBe(screen.getByTestId('title-input'));
+        } finally {
+            window.requestAnimationFrame = originalRAF;
+        }
     });
 
     // -----------------------------------------------------------------------

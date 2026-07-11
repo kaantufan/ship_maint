@@ -46,7 +46,7 @@ export function DatePicker({
     );
 }
 
-export interface DatePickerCalendarProps extends React.HTMLAttributes<HTMLDivElement> {}
+export type DatePickerCalendarProps = React.HTMLAttributes<HTMLDivElement>;
 
 export const DatePickerCalendar = React.forwardRef<HTMLDivElement, DatePickerCalendarProps>(
     ({ className, ...props }, ref) => {

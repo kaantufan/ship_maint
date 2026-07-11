@@ -49,9 +49,10 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
         },
         ref
     ) => {
+        const generatedId = React.useId();
         const [internalChecked, setInternalChecked] = React.useState(defaultChecked);
         const isChecked = controlledChecked !== undefined ? controlledChecked : internalChecked;
-        const switchId = id || React.useId();
+        const switchId = id || generatedId;
 
         const handleToggle = () => {
             if (disabled) return;

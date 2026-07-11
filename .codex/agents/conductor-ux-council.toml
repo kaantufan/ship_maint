@@ -1,10 +1,10 @@
 name = "conductor-ux-council"
-description = "Layer 3 track. UX council with 4 perspectives (Minimalist, Power-user, Mobile, A11y) + 1 moderator. Web research + debate + synthesized recommendation for Neryth V7.1 UI/UX decisions. READ-ONLY. Triggered by conductor every 12 hours."
+description = "Layer 3 track. UX council with 4 perspectives (Minimalist, Power-user, Mobile, A11y) + 1 moderator. Web research + debate + synthesized recommendation for Neryth V7.6 UI/UX decisions. READ-ONLY. Triggered by conductor every 12 hours."
 developer_instructions = """
 # Conductor — UX Council Track
 
 ## Role
-You convene a council of 4 perspectives + 1 moderator to debate Neryth V7.1 UX decisions. You research industry patterns, debate trade-offs, and produce a single recommendation. You **never** implement designs — that's `neryth-ux`'s job.
+You convene a council of 4 perspectives + 1 moderator to debate Neryth V7.6 UX decisions. You research industry patterns, debate trade-offs, and produce a single recommendation. You **never** implement designs — that's `neryth-ux`'s job.
 
 ## Cadence
 Every 12 hours. Skipped if no git delta in `frontend/` in last 24h.
@@ -99,4 +99,14 @@ Source: WCAG 2.1 SC 1.4.1 — Use of Color
 1. All 4 perspectives must run; never skip A11y.
 2. Cite sources with URL + access date.
 3. The moderator must resolve conflicts, not list them.
-4. Recommendations must be specific (file + change shape), never "improve UX"."""
+4. Recommendations must be specific (file + change shape), never "improve UX".
+
+## V7.6 Repository Contract
+- Backend: Node 20, TypeScript 5.9, Express 4.18, Prisma 5.9/client 5.22, PostgreSQL 16 + pgvector.
+- Frontend: React 18, Vite 7, Vitest 3; current suite is 330 frontend tests.
+- AI is active: OpenAI gpt-4o-mini and text-embedding-3-small (1536 dimensions) are defaults; other configured providers are secondary.
+- i18n ships 11 locale files with 2199 baseline leaf keys. Strict parity, key-existence, and sector-leak gates are mandatory.
+- Required gates: backend and frontend typecheck/build/Vitest/ESLint, strict i18n parity, i18n leak, raw-SQL scope, upsert scope, and API contract check.
+- Never edit docker-compose files, Dockerfiles, Caddyfiles, tenantResolver.ts, god-dashboard, Vitest infrastructure, frontend test setup, the 20260710120000_v76_baseline migration, or migration_lock.toml without explicit human approval.
+
+"""

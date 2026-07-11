@@ -717,52 +717,52 @@
       "editRank": "직급 편집",
       "permissions": {
         "WORK_ORDER_CREATE": {
-          "label": "WORK_ORDER_CREATE",
-          "description": ""
+          "label": "작업 지시 생성",
+          "description": "새 작업 지시를 생성할 수 있습니다"
         },
         "WORK_ORDER_MANAGE": {
-          "label": "WORK_ORDER_MANAGE",
-          "description": ""
+          "label": "작업 지시 관리",
+          "description": "작업 지시를 수정하고 삭제할 수 있습니다"
         },
         "WORK_ORDER_APPROVE": {
-          "label": "WORK_ORDER_APPROVE",
-          "description": ""
+          "label": "작업 지시 승인",
+          "description": "대기 중인 작업 지시를 승인할 수 있습니다"
         },
         "MAINTENANCE_CREATE": {
-          "label": "MAINTENANCE_CREATE",
-          "description": ""
+          "label": "유지보수 생성",
+          "description": "유지보수 기록을 생성할 수 있습니다"
         },
         "MAINTENANCE_APPROVE": {
-          "label": "MAINTENANCE_APPROVE",
-          "description": ""
+          "label": "유지보수 승인",
+          "description": "유지보수 기록을 승인할 수 있습니다"
         },
         "INVENTORY_MANAGE": {
-          "label": "INVENTORY_MANAGE",
-          "description": ""
+          "label": "재고 관리",
+          "description": "재고 품목을 추가, 수정 및 삭제할 수 있습니다"
         },
         "INVENTORY_VIEW": {
-          "label": "INVENTORY_VIEW",
-          "description": ""
+          "label": "재고 보기",
+          "description": "재고 및 재고 수준을 볼 수 있습니다"
         },
         "FACILITY_MANAGE": {
-          "label": "FACILITY_MANAGE",
-          "description": ""
+          "label": "시설 관리",
+          "description": "시설을 생성하고 수정할 수 있습니다"
         },
         "PERSONNEL_MANAGE": {
-          "label": "PERSONNEL_MANAGE",
-          "description": ""
+          "label": "인력 관리",
+          "description": "사용자와 배정을 관리할 수 있습니다"
         },
         "REPORT_VIEW": {
-          "label": "REPORT_VIEW",
-          "description": ""
+          "label": "보고서 보기",
+          "description": "보고서와 분석을 볼 수 있습니다"
         },
         "REPORT_EXPORT": {
-          "label": "REPORT_EXPORT",
-          "description": ""
+          "label": "보고서 내보내기",
+          "description": "데이터와 보고서를 내보낼 수 있습니다"
         },
         "SETTINGS_VIEW": {
-          "label": "SETTINGS_VIEW",
-          "description": ""
+          "label": "설정 보기",
+          "description": "시스템 설정을 볼 수 있습니다"
         }
       },
       "permissionsHint": "체크박스를 선택하여 이 직급에 권한을 부여합니다",

@@ -60,7 +60,7 @@ export const checklistsAPI = {
     },
 
     submitResponse: async (templateId: string, workOrderId: string, values: Record<string, any>) => {
-        const { data } = await api.post(`/checklists/${templateId}/submit`, { workOrderId, values });
+        const { data } = await api.post(`/checklists/${templateId}/responses`, { workOrderId, values });
         return data.data ?? data;
     },
 };

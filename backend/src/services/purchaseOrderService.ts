@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import { PurchaseOrderStatus } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
 import logger from '../config/logger';
+import { buildReportHtml, generatePDF } from './reporting/pdfGenerator';
+import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
 
 interface CreatePurchaseOrderInput {
   facilityId: string;
@@ -40,6 +42,9 @@ export const purchaseOrderService = {
     filters: {
       status?: PurchaseOrderStatus;
       facilityId?: string;
+      facilityIds?: string[];
+      vendorName?: string;
+      search?: string;
       startDate?: Date;
       endDate?: Date;
     },
@@ -49,6 +54,14 @@ export const purchaseOrderService = {
     
     if (filters.status) where.status = filters.status;
     if (filters.facilityId) where.facilityId = filters.facilityId;
+    if (filters.facilityIds) where.facilityId = { in: filters.facilityIds };
+    if (filters.vendorName) where.vendorName = filters.vendorName;
+    if (filters.search) {
+      where.OR = [
+        { poNumber: { contains: filters.search, mode: 'insensitive' } },
+        { vendorName: { contains: filters.search, mode: 'insensitive' } },
+      ];
+    }
     if (filters.startDate || filters.endDate) {
       where.createdAt = {};
       if (filters.startDate) where.createdAt.gte = filters.startDate;
@@ -69,22 +82,73 @@ export const purchaseOrderService = {
       prisma.purchaseOrder.count({ where })
     ]);
 
-    return { items, total, page: pagination.page, limit: pagination.limit };
+    const facilityIds = [...new Set(items.map((item) => item.facilityId))];
+    const facilities = await prisma.facility.findMany({
+      where: { id: { in: facilityIds } },
+      select: { id: true, name: true },
+    });
+    const facilityById = new Map(facilities.map((facility) => [facility.id, facility]));
+
+    return {
+      items: items.map((item) => ({ ...item, facility: facilityById.get(item.facilityId) ?? null })),
+      total,
+      page: pagination.page,
+      limit: pagination.limit,
+    };
   },
 
   async getById(prisma: TenantPrismaClient, companyId: string, id: string) {
     const po = await prisma.purchaseOrder.findFirst({
       where: { id, companyId },
       include: {
-        items: true
+        items: { include: { part: true } }
       }
     });
 
     if (!po) {
-      throw new Error('Purchase order not found');
+      throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
     }
 
-    return po;
+    const facility = await prisma.facility.findFirst({
+      where: { id: po.facilityId },
+      select: { id: true, name: true },
+    });
+
+    return { ...po, facility };
+  },
+
+  async getStats(
+    prisma: TenantPrismaClient,
+    companyId: string,
+    facilityId?: string,
+    facilityIds?: string[]
+  ) {
+    const where: any = { companyId };
+    if (facilityId) where.facilityId = facilityId;
+    if (facilityIds) where.facilityId = { in: facilityIds };
+
+    const [byStatus, totals] = await Promise.all([
+      prisma.purchaseOrder.groupBy({
+        by: ['status'],
+        where,
+        _count: { _all: true },
+        _sum: { totalAmount: true },
+      }),
+      prisma.purchaseOrder.aggregate({
+        where,
+        _count: { _all: true },
+        _sum: { totalAmount: true },
+      }),
+    ]);
+
+    return {
+      totalOrders: totals._count._all,
+      totalAmount: totals._sum.totalAmount ?? 0,
+      byStatus: Object.fromEntries(byStatus.map((row) => [row.status, {
+        count: row._count._all,
+        totalAmount: row._sum.totalAmount ?? 0,
+      }])),
+    };
   },
 
   async create(
@@ -109,6 +173,17 @@ export const purchaseOrderService = {
     }));
 
     const totalAmount = itemsWithTotals.reduce((sum, item) => sum + item.totalPrice, 0);
+
+    const partIds = [...new Set(itemsWithTotals.map((item) => item.partId).filter(Boolean))] as string[];
+    if (partIds.length > 0) {
+      const parts = await prisma.part.findMany({
+        where: { id: { in: partIds } },
+        select: { id: true, system: { select: { facilityId: true } } },
+      });
+      if (parts.length !== partIds.length || parts.some((part) => part.system.facilityId !== data.facilityId)) {
+        throw new BadRequestError('Purchase order items must belong to the selected facility');
+      }
+    }
 
     const po = await prisma.purchaseOrder.create({
       data: {
@@ -139,19 +214,30 @@ export const purchaseOrderService = {
     prisma: TenantPrismaClient,
     companyId: string,
     id: string,
-    data: UpdatePurchaseOrderInput
-  ) {
+    data: UpdatePurchaseOrderInput,
+    withinTransaction = false
+  ): Promise<any> {
+    if (!withinTransaction) {
+      return prisma.$transaction(async (tx) => purchaseOrderService.update(
+        tx as unknown as TenantPrismaClient,
+        companyId,
+        id,
+        data,
+        true
+      ));
+    }
+
     const existing = await prisma.purchaseOrder.findFirst({
       where: { id, companyId }
     });
 
     if (!existing) {
-      throw new Error('Purchase order not found');
+      throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
     }
 
     // Only DRAFT can be edited
     if (existing.status !== PurchaseOrderStatus.DRAFT) {
-      throw new Error('Only draft purchase orders can be edited');
+      throw new ConflictError('Only draft purchase orders can be edited');
     }
 
     const updateData: any = {};
@@ -164,13 +250,27 @@ export const purchaseOrderService = {
 
     // Update items if provided
     if (data.items && data.items.length > 0) {
+      const partIds = [...new Set(data.items.map((item) => item.partId).filter(Boolean))] as string[];
+      if (partIds.length > 0) {
+        const parts = await prisma.part.findMany({
+          where: { id: { in: partIds }, companyId },
+          select: { id: true, system: { select: { facilityId: true } } },
+        });
+        if (parts.length !== partIds.length || parts.some((part) => part.system.facilityId !== existing.facilityId)) {
+          throw new BadRequestError('Purchase order items must belong to the purchase order facility');
+        }
+      }
+
       // Delete existing items and recreate
       await prisma.purchaseOrderItem.deleteMany({
         where: { purchaseOrderId: id }
       });
 
       const itemsWithTotals = data.items.map(item => ({
-        ...item,
+        partId: item.partId,
+        description: item.description,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
         totalPrice: item.quantity * item.unitPrice
       }));
 
@@ -200,12 +300,12 @@ export const purchaseOrderService = {
     });
 
     if (!existing) {
-      throw new Error('Purchase order not found');
+      throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
     }
 
     // Only DRAFT can be deleted
     if (existing.status !== PurchaseOrderStatus.DRAFT) {
-      throw new Error('Only draft purchase orders can be deleted');
+      throw new ConflictError('Only draft purchase orders can be deleted');
     }
 
     await prisma.purchaseOrder.delete({ where: { id } });
@@ -220,11 +320,11 @@ export const purchaseOrderService = {
     });
 
     if (!po) {
-      throw new Error('Purchase order not found');
+      throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
     }
 
     if (po.status !== PurchaseOrderStatus.DRAFT) {
-      throw new Error('Only draft purchase orders can be submitted');
+      throw new ConflictError('Only draft purchase orders can be submitted');
     }
 
     const updated = await prisma.purchaseOrder.update({
@@ -250,11 +350,11 @@ export const purchaseOrderService = {
     });
 
     if (!po) {
-      throw new Error('Purchase order not found');
+      throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
     }
 
     if (po.status !== PurchaseOrderStatus.PENDING_APPROVAL) {
-      throw new Error('Only pending purchase orders can be approved');
+      throw new ConflictError('Only pending purchase orders can be approved');
     }
 
     const updated = await prisma.purchaseOrder.update({
@@ -279,11 +379,11 @@ export const purchaseOrderService = {
     });
 
     if (!po) {
-      throw new Error('Purchase order not found');
+      throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
     }
 
     if (po.status !== PurchaseOrderStatus.APPROVED) {
-      throw new Error('Only approved purchase orders can be ordered');
+      throw new ConflictError('Only approved purchase orders can be ordered');
     }
 
     const updated = await prisma.purchaseOrder.update({
@@ -305,19 +405,44 @@ export const purchaseOrderService = {
     companyId: string,
     id: string,
     userId: string,
-    receivedItems: Array<{ itemId: string; receivedQty: number }>
-  ) {
+    receivedItems: Array<{ itemId: string; receivedQty: number }>,
+    withinTransaction = false
+  ): Promise<any> {
+    if (!withinTransaction) {
+      return prisma.$transaction(async (tx) => purchaseOrderService.receive(
+        tx as unknown as TenantPrismaClient,
+        companyId,
+        id,
+        userId,
+        receivedItems,
+        true
+      ));
+    }
+
     const po = await prisma.purchaseOrder.findFirst({
       where: { id, companyId },
       include: { items: true }
     });
 
     if (!po) {
-      throw new Error('Purchase order not found');
+      throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
     }
 
     if (po.status !== PurchaseOrderStatus.SENT && po.status !== PurchaseOrderStatus.PARTIALLY_RECEIVED) {
-      throw new Error('Only sent purchase orders can be received');
+      throw new ConflictError('Only sent purchase orders can be received');
+    }
+
+    const receivedIds = receivedItems.map((item) => item.itemId);
+    if (new Set(receivedIds).size !== receivedIds.length) {
+      throw new BadRequestError('Each purchase order item may only be received once per request');
+    }
+
+    for (const received of receivedItems) {
+      const item = po.items.find((candidate) => candidate.id === received.itemId);
+      if (!item) throw new BadRequestError('Purchase order item not found');
+      if (received.receivedQty > item.quantity - item.receivedQty) {
+        throw new BadRequestError(`Received quantity exceeds remaining quantity for ${item.description}`);
+      }
     }
 
     // Update received quantities
@@ -327,26 +452,43 @@ export const purchaseOrderService = {
 
       const newReceivedQty = item.receivedQty + received.receivedQty;
       
-      await prisma.purchaseOrderItem.update({
-        where: { id: received.itemId },
+      const itemUpdate = await prisma.purchaseOrderItem.updateMany({
+        where: {
+          id: received.itemId,
+          purchaseOrderId: id,
+          receivedQty: item.receivedQty,
+        },
         data: { receivedQty: newReceivedQty }
       });
+      if (itemUpdate.count !== 1) {
+        throw new ConflictError('Purchase order item was changed by another request; retry receiving');
+      }
 
       // Update inventory if partId exists
       if (item.partId) {
-        // Find the inventory item for this part
-        const inventoryItem = await prisma.inventoryItem.findFirst({
-          where: { companyId, id: item.partId }
+        // Resolve the explicit BOM relation; part numbers are not unique and
+        // must never be used to choose an arbitrary inventory row.
+        const bomMappings = await prisma.billOfMaterial.findMany({
+          where: { partId: item.partId, companyId },
+          include: { inventoryItem: true },
+          take: 2,
         });
+        if (bomMappings.length > 1) {
+          throw new ConflictError('Part maps to multiple inventory items; select a unique BOM mapping before receiving');
+        }
+        const inventoryItem = bomMappings[0]?.inventoryItem ?? null;
 
         if (inventoryItem) {
           const previousStock = inventoryItem.currentStock;
           const newStock = previousStock + received.receivedQty;
 
-          await prisma.inventoryItem.update({
-            where: { id: inventoryItem.id },
+          const inventoryUpdate = await prisma.inventoryItem.updateMany({
+            where: { id: inventoryItem.id, companyId, currentStock: previousStock },
             data: { currentStock: newStock }
           });
+          if (inventoryUpdate.count !== 1) {
+            throw new ConflictError('Inventory stock was changed by another request; retry receiving');
+          }
 
           // Create stock movement record
           await prisma.stockMovement.create({
@@ -403,14 +545,14 @@ export const purchaseOrderService = {
     });
 
     if (!po) {
-      throw new Error('Purchase order not found');
+      throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
     }
 
     // Can only cancel DRAFT, PENDING, or APPROVED
     if (po.status === PurchaseOrderStatus.SENT || 
         po.status === PurchaseOrderStatus.RECEIVED || 
         po.status === PurchaseOrderStatus.CANCELLED) {
-      throw new Error('Cannot cancel purchase orders that are already sent or received');
+      throw new ConflictError('Cannot cancel purchase orders that are already sent or received');
     }
 
     const updated = await prisma.purchaseOrder.update({
@@ -427,12 +569,38 @@ export const purchaseOrderService = {
 
   async generatePdf(prisma: TenantPrismaClient, companyId: string, id: string) {
     const po = await this.getById(prisma, companyId, id);
-    
-    // PDF generation logic would go here
-    // For now, return the PO data that would be used to generate PDF
-    return {
-      ...po,
-      pdfUrl: null // Placeholder for actual PDF URL
-    };
+
+    const escapeHtml = (value: unknown) => String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+
+    const rows = po.items.map((item) => `
+      <tr>
+        <td>${escapeHtml(item.description)}</td>
+        <td>${item.quantity}</td>
+        <td>${item.unitPrice.toFixed(2)} ${escapeHtml(po.currency)}</td>
+        <td>${Number(item.totalPrice ?? item.quantity * item.unitPrice).toFixed(2)} ${escapeHtml(po.currency)}</td>
+      </tr>`).join('');
+
+    const content = `
+      <p><strong>Vendor:</strong> ${escapeHtml(po.vendorName)}</p>
+      <p><strong>Status:</strong> ${escapeHtml(po.status)}</p>
+      <p><strong>Facility:</strong> ${escapeHtml(po.facility?.name ?? po.facilityId)}</p>
+      <table>
+        <thead><tr><th>Description</th><th>Quantity</th><th>Unit price</th><th>Total</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <p><strong>Total:</strong> ${Number(po.totalAmount ?? 0).toFixed(2)} ${escapeHtml(po.currency)}</p>`;
+
+    return generatePDF(buildReportHtml({
+      title: `Purchase Order ${po.poNumber}`,
+      summary: {},
+      content,
+    }), {
+      headerText: po.poNumber,
+    });
   }
 };

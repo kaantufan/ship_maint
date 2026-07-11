@@ -13,7 +13,7 @@ Use this skill when the user asks to run the migrated source command `conductor-
 
 ## Davranış
 
-`.Codex/skills/conductor/SKILL.md` skill'ini yükle ve şu girdiyle çalıştır:
+Spawn the `conductor` subagent using `.codex/agents/conductor.toml` as its role contract with this input:
 
 - **Mode:** manual
 - **State path:** `workspace/.conductor/state.json`

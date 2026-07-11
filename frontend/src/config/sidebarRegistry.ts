@@ -50,7 +50,7 @@ export interface SidebarItemDef {
     dataTour?: string;
 }
 
-const ALL: 'ALL' = 'ALL';
+const ALL = 'ALL' as const;
 
 // v7.3 B10: exported so CommandPalette can mirror the same sector gating
 export const FLEET_SECTORS: Sector[] = ['MARITIME', 'AVIATION', 'TRANSPORTATION'];

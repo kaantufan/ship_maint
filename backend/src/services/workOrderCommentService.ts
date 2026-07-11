@@ -121,6 +121,7 @@ export const getCommentById = async (
 /** Delete a comment. Only owner or ADMIN+ can delete. */
 export const deleteComment = async (
     companyId: string,
+    workOrderId: string,
     commentId: string,
     userId: string,
     isAdmin: boolean
@@ -128,7 +129,7 @@ export const deleteComment = async (
     const db = getTenantPrisma(companyId);
 
     const comment = await db.workOrderComment.findFirst({
-        where: { id: commentId },
+        where: { id: commentId, workOrderId },
     });
 
     if (!comment) {
@@ -148,6 +149,7 @@ export const deleteComment = async (
 /** Update a comment. Only owner or ADMIN+ can edit. */
 export const updateComment = async (
     companyId: string,
+    workOrderId: string,
     commentId: string,
     userId: string,
     isAdmin: boolean,
@@ -157,7 +159,7 @@ export const updateComment = async (
     const db = getTenantPrisma(companyId);
 
     const existingComment = await db.workOrderComment.findFirst({
-        where: { id: commentId },
+        where: { id: commentId, workOrderId },
     });
 
     if (!existingComment) {

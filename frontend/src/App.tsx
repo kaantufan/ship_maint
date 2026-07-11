@@ -127,6 +127,20 @@ function PersonnelManagerRoute({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
 }
 
+function ViewerRoute({ children }: { children: React.ReactNode }) {
+    const user = useAuthStore((state) => state.user);
+    if (!user || user.role === 'REQUESTER') return <Navigate to="/" replace />;
+    return <>{children}</>;
+}
+
+function TechnicianRoute({ children }: { children: React.ReactNode }) {
+    const user = useAuthStore((state) => state.user);
+    if (!user || user.role === 'REQUESTER' || user.role === 'VIEWER') {
+        return <Navigate to="/purchase-orders" replace />;
+    }
+    return <>{children}</>;
+}
+
 function TenantRoutes() {
     const location = useLocation();
     return (
@@ -177,11 +191,11 @@ function TenantRoutes() {
                 <Route path="surveys/:id/edit" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="compliance" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><Compliance /></AnimatedPage></RequireFeature>} />
                 <Route path="compliance/:id" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><ComplianceDetail /></AnimatedPage></RequireFeature>} />
-                <Route path="purchase-orders" element={<AnimatedPage><PurchaseOrders /></AnimatedPage>} />
-                <Route path="purchase-orders/new" element={<AnimatedPage><PurchaseOrderCreate /></AnimatedPage>} />
+                <Route path="purchase-orders" element={<ViewerRoute><AnimatedPage><PurchaseOrders /></AnimatedPage></ViewerRoute>} />
+                <Route path="purchase-orders/new" element={<TechnicianRoute><AnimatedPage><PurchaseOrderCreate /></AnimatedPage></TechnicianRoute>} />
                 {/* v7.3 B4: '/create' used to fall through to ':id' → GET /api/purchase-orders/create → 500 + infinite spinner */}
                 <Route path="purchase-orders/create" element={<Navigate to="/purchase-orders/new" replace />} />
-                <Route path="purchase-orders/:id" element={<AnimatedPage><PurchaseOrderDetail /></AnimatedPage>} />
+                <Route path="purchase-orders/:id" element={<ViewerRoute><AnimatedPage><PurchaseOrderDetail /></AnimatedPage></ViewerRoute>} />
                 {/* Faz 3 — A-07 SLAs, A-08 Checklists (admin-only write, read for all) */}
                 <Route path="sla" element={<Navigate to="/slas" replace />} />
                 <Route path="slas" element={<PersonnelManagerRoute><AnimatedPage><SLAs /></AnimatedPage></PersonnelManagerRoute>} />
@@ -268,11 +282,11 @@ function FullRoutes() {
                 <Route path="surveys/:id/edit" element={<RequireFeature feature="SURVEYS"><AnimatedPage><SurveyCreate /></AnimatedPage></RequireFeature>} />
                 <Route path="compliance" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><Compliance /></AnimatedPage></RequireFeature>} />
                 <Route path="compliance/:id" element={<RequireFeature feature="COMPLIANCE"><AnimatedPage><ComplianceDetail /></AnimatedPage></RequireFeature>} />
-                <Route path="purchase-orders" element={<AnimatedPage><PurchaseOrders /></AnimatedPage>} />
-                <Route path="purchase-orders/new" element={<AnimatedPage><PurchaseOrderCreate /></AnimatedPage>} />
+                <Route path="purchase-orders" element={<ViewerRoute><AnimatedPage><PurchaseOrders /></AnimatedPage></ViewerRoute>} />
+                <Route path="purchase-orders/new" element={<TechnicianRoute><AnimatedPage><PurchaseOrderCreate /></AnimatedPage></TechnicianRoute>} />
                 {/* v7.3 B4: '/create' used to fall through to ':id' → GET /api/purchase-orders/create → 500 + infinite spinner */}
                 <Route path="purchase-orders/create" element={<Navigate to="/purchase-orders/new" replace />} />
-                <Route path="purchase-orders/:id" element={<AnimatedPage><PurchaseOrderDetail /></AnimatedPage>} />
+                <Route path="purchase-orders/:id" element={<ViewerRoute><AnimatedPage><PurchaseOrderDetail /></AnimatedPage></ViewerRoute>} />
                 <Route path="sla" element={<Navigate to="/slas" replace />} />
                 <Route path="slas" element={<PersonnelManagerRoute><AnimatedPage><SLAs /></AnimatedPage></PersonnelManagerRoute>} />
                 <Route path="checklists" element={<PersonnelManagerRoute><AnimatedPage><Checklists /></AnimatedPage></PersonnelManagerRoute>} />

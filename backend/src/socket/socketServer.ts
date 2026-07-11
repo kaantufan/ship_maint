@@ -1,6 +1,12 @@
 import { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, Socket } from 'socket.io';
-import { verifySocketToken, SocketAuthData, canViewComments, canPostComment } from './middleware/socketAuth';
+import {
+    verifySocketToken,
+    SocketAuthData,
+    canViewComments,
+    canPostComment,
+    canAccessWorkOrderRoom,
+} from './middleware/socketAuth';
 import logger from '../config/logger';
 
 // Socket.io instance
@@ -56,7 +62,8 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
         logger.info(`Socket connected: ${user.email} (${socket.id})`);
 
         // Join work order room
-        socket.on('join:workorder', (workOrderId: string) => {
+        socket.on('join:workorder', async (workOrderId: string) => {
+          try {
             if (!canViewComments(user)) {
                 socket.emit('error', { code: 'FORBIDDEN', message: 'Cannot view comments' });
                 return;
@@ -66,6 +73,11 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
             const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             if (!uuidRegex.test(workOrderId)) {
                 socket.emit('error', { code: 'INVALID_ID', message: 'Invalid work order ID' });
+                return;
+            }
+
+            if (!(await canAccessWorkOrderRoom(user, workOrderId))) {
+                socket.emit('error', { code: 'FORBIDDEN', message: 'Cannot access this work order' });
                 return;
             }
 
@@ -96,6 +108,14 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
 
             logger.debug(`User ${user.email} joined room ${roomName}`);
             socket.emit('joined', { room: roomName, workOrderId });
+          } catch (error) {
+            logger.error('Socket workorder authorization failed', {
+              socketId: socket.id,
+              workOrderId,
+              error,
+            });
+            socket.emit('error', { code: 'ROOM_AUTH_FAILED', message: 'Unable to join work order room' });
+          }
         });
 
         // Leave work order room
@@ -119,6 +139,11 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
         socket.on('comment:typing', (data: { workOrderId: string; isTyping: boolean }) => {
             const { workOrderId, isTyping } = data;
             const roomName = `wo:${workOrderId}`;
+
+            if (!socket.rooms.has(roomName)) {
+                socket.emit('error', { code: 'FORBIDDEN', message: 'Join the authorized work order room first' });
+                return;
+            }
 
             // Broadcast to all OTHER users in the room
             socket.to(roomName).emit('user:typing', {
@@ -153,6 +178,11 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
             }
 
             const roomName = `wo:${workOrderId}`;
+
+            if (!socket.rooms.has(roomName)) {
+                socket.emit('error', { code: 'FORBIDDEN', message: 'Join the authorized work order room first' });
+                return;
+            }
 
             // Create comment via service (imported dynamically to avoid circular deps)
             try {

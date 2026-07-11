@@ -77,7 +77,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
 
 Select.displayName = 'Select';
 
-export interface SelectItemProps extends React.OptionHTMLAttributes<HTMLOptionElement> {}
+export type SelectItemProps = React.OptionHTMLAttributes<HTMLOptionElement>;
 
 export const SelectItem = React.forwardRef<HTMLOptionElement, SelectItemProps>(
     ({ className, children, ...props }, ref) => (

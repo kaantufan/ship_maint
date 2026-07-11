@@ -218,7 +218,7 @@ If a change genuinely requires touching one of these, call it out explicitly and
 Jobs that must pass on PR → `main`:
 - **lint-and-typecheck** — eslint + `tsc --noEmit` (both apps).
 - **test-backend** — prisma migrate + schema sync + `vitest run` + coverage.
-- **frontend-test** — `vitest run` (currently **320 tests**).
+- **frontend-test** — `vitest run` (currently **330 tests**).
 - **build** — full build.
 - **docker** — docker image build.
 - **security-scan** — `npm audit` (high+), Trivy, raw-SQL tenant-scope lint.

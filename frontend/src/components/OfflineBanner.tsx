@@ -38,12 +38,6 @@ export default function OfflineBanner() {
     return () => clearInterval(interval);
   }, [user?.companyId]);
 
-  useEffect(() => {
-    if (isOnline && wasOffline && user?.companyId && pendingCount > 0) {
-      handleSync();
-    }
-  }, [isOnline, wasOffline, user?.companyId, pendingCount]);
-
   const handleSync = useCallback(async () => {
     if (!user?.companyId || isSyncing) return;
     
@@ -61,6 +55,12 @@ export default function OfflineBanner() {
     
     setTimeout(() => setSyncMessage(null), 3000);
   }, [user?.companyId, isSyncing]);
+
+  useEffect(() => {
+    if (isOnline && wasOffline && user?.companyId && pendingCount > 0) {
+      handleSync();
+    }
+  }, [handleSync, isOnline, wasOffline, user?.companyId, pendingCount]);
 
   const showBanner = !isOnline || pendingCount > 0 || syncMessage;
   const showReconnected = wasOffline && isOnline && !syncMessage && !pendingCount;

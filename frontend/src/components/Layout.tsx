@@ -102,7 +102,7 @@ export default function Layout() {
     useEffect(() => {
         initialize();
         requestPersistentStorage();
-    }, []);
+    }, [initialize]);
 
     useEffect(() => {
         localStorage.setItem('sidebar-collapsed', String(collapsed));
@@ -133,7 +133,9 @@ export default function Layout() {
         // `{ user, isAuthenticated: true }` cannot survive in localStorage.
         try {
             localStorage.removeItem('auth-storage');
-        } catch {}
+        } catch {
+            // Private browsing can make localStorage unavailable.
+        }
         navigate('/login');
     };
 

@@ -255,6 +255,7 @@ describe('RAG Pipeline Service', () => {
             mockPrisma.$queryRawUnsafe.mockResolvedValue(searchResults);
 
             const results = await searchVectors('maintenance procedure', 'company-1', {
+                facilityId: 'facility-1',
                 topK: 5,
                 similarityThreshold: 0.5,
             });
@@ -275,6 +276,7 @@ describe('RAG Pipeline Service', () => {
             mockPrisma.$queryRawUnsafe.mockResolvedValue(searchResults);
 
             const results = await searchVectors('query', 'company-1', {
+                facilityId: 'facility-1',
                 similarityThreshold: 0.7,
             });
 
@@ -305,11 +307,13 @@ describe('RAG Pipeline Service', () => {
             mockPrisma.$queryRawUnsafe.mockResolvedValue([]);
 
             await searchVectors('query', 'company-1', {
+                facilityId: 'facility-1',
                 documentIds: ['doc-1', 'doc-2'],
             });
 
             expect(mockPrisma.$queryRawUnsafe).toHaveBeenCalledWith(
                 expect.stringContaining('\"documentId\"'),
+                expect.anything(),
                 expect.anything(),
                 expect.anything(),
                 expect.anything(),
@@ -320,7 +324,9 @@ describe('RAG Pipeline Service', () => {
         it('should throw RAGPipelineError on search failure', async () => {
             mockEmbeddingService.generateEmbedding.mockRejectedValue(new Error('Embedding failed'));
 
-            await expect(searchVectors('query', 'company-1')).rejects.toThrow(RAGPipelineError);
+            await expect(searchVectors('query', 'company-1', {
+                facilityId: 'facility-1',
+            })).rejects.toThrow(RAGPipelineError);
         });
     });
 
@@ -406,6 +412,7 @@ describe('RAG Pipeline Service', () => {
             mockPrisma.$queryRawUnsafe.mockResolvedValue(searchResults);
 
             const context = await retrieveContext('query', 'company-1', {
+                facilityId: 'facility-1',
                 topK: 5,
                 similarityThreshold: 0.5,
             });

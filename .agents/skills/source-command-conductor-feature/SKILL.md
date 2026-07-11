@@ -13,7 +13,7 @@ Use this skill when the user asks to run the migrated source command `conductor-
 
 ## Davranış
 
-`.Codex/skills/conductor_feature_scout/SKILL.md` skill'ini yükle ve çalıştır.
+Spawn the `conductor-feature-scout` subagent using `.codex/agents/conductor-feature-scout.toml` as its role contract. If subagents are unavailable, run the same read-only audit locally.
 
 - **Force run:** true
 - **Seed feature:** `shift-tracking-vardiya-takibi` (her run zorunlu)

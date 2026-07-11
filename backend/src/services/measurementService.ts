@@ -26,7 +26,7 @@ export interface CreateSensorReadingInput {
  */
 export async function createSensorReading(
     companyId: string,
-    facilityId: string | null,
+    facilityId: string,
     userId: string,
     input: CreateSensorReadingInput
 ): Promise<{ reading: any }> {
@@ -70,7 +70,15 @@ export async function getSensorHistory(
     startDate?: Date,
     endDate?: Date
 ): Promise<MeasurementPoint[]> {
-    const cacheK = cacheKey(companyId, 'sensor-readings', partId, sensorType || 'all', limit.toString());
+    const cacheK = cacheKey(
+        companyId,
+        'sensor-readings',
+        partId,
+        sensorType || 'all',
+        limit.toString(),
+        startDate?.toISOString() || 'no-start',
+        endDate?.toISOString() || 'no-end'
+    );
     const cached = cache.get<MeasurementPoint[]>(cacheK);
     if (cached) return cached;
 

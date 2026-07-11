@@ -63,6 +63,11 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
         error: { code: 'INVALID_INPUT', message: 'chatbotType must be one of: HELP, MANUAL, MAINTENANCE' }});
     }
 
+    if ((chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE') && !facilityId) {
+      return res.status(400).json({
+        error: { code: 'NO_FACILITY_CONTEXT', message: 'facilityId is required for facility-scoped RAG chat' }});
+    }
+
     // SB1 fix — facility isolation: a user must not receive RAG context for a
     // facility they cannot access. Reject any client-supplied facilityId the
     // authenticated user is not assigned to (admins may use any facility in their company).
@@ -111,6 +116,11 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
   }
   if (!chatbotType || !VALID_CHATBOT_TYPES.includes(chatbotType)) {
     return res.status(400).json({ error: { code: 'INVALID_INPUT', message: 'chatbotType invalid' } });
+  }
+  if ((chatbotType === 'MANUAL' || chatbotType === 'MAINTENANCE') && !facilityId) {
+    return res.status(400).json({
+      error: { code: 'NO_FACILITY_CONTEXT', message: 'facilityId is required for facility-scoped RAG chat' }
+    });
   }
 
   // SB1 fix — facility isolation (must run before SSE headers are flushed)

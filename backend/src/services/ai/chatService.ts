@@ -351,6 +351,12 @@ export async function chat(
 
         let context: RAGContext = { content: '', sources: [], totalTokens: 0 };
         if (enableRAG) {
+            if (!options.facilityId) {
+                throw new ChatServiceError(
+                    'Facility context is required for RAG-enabled chat',
+                    ErrorCode.VALIDATION_ERROR
+                );
+            }
             context = await retrieveContext(message, companyId, {
                 facilityId: options.facilityId,
                 topK: options.topK || 5,
@@ -517,6 +523,12 @@ export async function* streamChat(
 
         let context: RAGContext = { content: '', sources: [], totalTokens: 0 };
         if (enableRAG) {
+            if (!options.facilityId) {
+                throw new ChatServiceError(
+                    'Facility context is required for RAG-enabled chat',
+                    ErrorCode.VALIDATION_ERROR
+                );
+            }
             context = await retrieveContext(message, companyId, {
                 facilityId: options.facilityId,
                 topK: options.topK || 5,

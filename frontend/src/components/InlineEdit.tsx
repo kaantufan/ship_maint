@@ -39,14 +39,17 @@ export default function InlineEdit({
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        handleCancel();
+        setIsEditing(false);
+        setEditValue(value);
+        setError(null);
+        onCancel?.();
       }
     };
     if (isEditing) {
       document.addEventListener('mousedown', handleClickOutside);
       return () => document.removeEventListener('mousedown', handleClickOutside);
     }
-  }, [isEditing]);
+  }, [isEditing, onCancel, value]);
 
   const handleDoubleClick = () => {
     if (disabled) return;

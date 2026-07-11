@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { useFacilityStore } from '../store/facilityStore';
+import { useAuthStore } from '../store/authStore';
 import { purchaseOrdersAPI, suppliersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import {
@@ -27,12 +28,13 @@ import {
 } from '@phosphor-icons/react';
 import { format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
+import { formatCurrency } from '../lib/format';
 
 const STATUS_COLORS = {
   DRAFT: 'default',
   PENDING_APPROVAL: 'warning',
   APPROVED: 'success',
-  ORDERED: 'info',
+  SENT: 'info',
   PARTIALLY_RECEIVED: 'warning',
   RECEIVED: 'success',
   CANCELLED: 'danger'
@@ -42,7 +44,7 @@ const STATUS_ICONS = {
   DRAFT: FileText,
   PENDING_APPROVAL: Clock,
   APPROVED: CheckCircle2,
-  ORDERED: Truck,
+  SENT: Truck,
   PARTIALLY_RECEIVED: Package,
   RECEIVED: CheckCircle2,
   CANCELLED: XCircle
@@ -53,6 +55,9 @@ export default function PurchaseOrders() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const currentFacility = useFacilityStore((s) => s.currentFacility);
+  const user = useAuthStore((s) => s.user);
+  const canWrite = user && user.role !== 'VIEWER' && user.role !== 'REQUESTER';
+  const canManage = user && ['MANAGER', 'ADMIN', 'SUPER_ADMIN'].includes(user.role);
 
   const [page, setPage] = useState(1);
   const [limit] = useState(20);
@@ -61,12 +66,20 @@ export default function PurchaseOrders() {
   const [searchQuery, setSearchQuery] = useState('');
 
   const { data: poData, isLoading } = useQuery({
-    queryKey: queryKeys.purchaseOrders.all({ page, limit, status: statusFilter, supplierId: supplierFilter }),
+    queryKey: queryKeys.purchaseOrders.all({
+      page,
+      limit,
+      status: statusFilter,
+      vendorName: supplierFilter,
+      search: searchQuery,
+      facilityId: currentFacility?.id,
+    }),
     queryFn: () => purchaseOrdersAPI.getAll({
       page,
       limit,
       status: statusFilter || undefined,
-      supplierId: supplierFilter || undefined,
+      vendorName: supplierFilter || undefined,
+      search: searchQuery.trim() || undefined,
       facilityId: currentFacility?.id
     })
   });
@@ -117,13 +130,13 @@ export default function PurchaseOrders() {
             {t('purchaseOrders.subtitle', { count: total })}
           </p>
         </div>
-        <Button
+        {canWrite && <Button
           variant="premium"
           leftIcon={<Plus className="w-4 h-4" />}
           onClick={() => navigate('/purchase-orders/new')}
         >
           {t('purchaseOrders.createNew')}
-        </Button>
+        </Button>}
       </div>
 
       {/* Filters */}
@@ -150,7 +163,7 @@ export default function PurchaseOrders() {
                 <option value="DRAFT">{t('purchaseOrders.status.DRAFT')}</option>
                 <option value="PENDING_APPROVAL">{t('purchaseOrders.status.PENDING_APPROVAL')}</option>
                 <option value="APPROVED">{t('purchaseOrders.status.APPROVED')}</option>
-                <option value="ORDERED">{t('purchaseOrders.status.ORDERED')}</option>
+                <option value="SENT">{t('purchaseOrders.status.SENT')}</option>
                 <option value="PARTIALLY_RECEIVED">{t('purchaseOrders.status.PARTIALLY_RECEIVED')}</option>
                 <option value="RECEIVED">{t('purchaseOrders.status.RECEIVED')}</option>
                 <option value="CANCELLED">{t('purchaseOrders.status.CANCELLED')}</option>
@@ -162,7 +175,7 @@ export default function PurchaseOrders() {
               >
                 <option value="">{t('purchaseOrders.allSuppliers')}</option>
                 {suppliers.map((supplier: any) => (
-                  <option key={supplier.id} value={supplier.id}>
+                  <option key={supplier.id} value={supplier.name}>
                     {supplier.name}
                   </option>
                 ))}
@@ -183,14 +196,14 @@ export default function PurchaseOrders() {
             <p className="text-sm text-n-muted mt-2">
               {t('purchaseOrders.emptyDescription')}
             </p>
-            <Button
+            {canWrite && <Button
               variant="secondary"
               className="mt-4"
               leftIcon={<Plus className="w-4 h-4" />}
               onClick={() => navigate('/purchase-orders/new')}
             >
               {t('purchaseOrders.createFirst')}
-            </Button>
+            </Button>}
           </Card>
         ) : (
           pos.map((po: any) => (
@@ -205,7 +218,7 @@ export default function PurchaseOrders() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-3 mb-2">
                       <h3 className="font-semibold text-n-text">
-                        {po.orderNumber}
+                        {po.poNumber}
                       </h3>
                       <div className="flex items-center gap-2">
                         {getStatusIcon(po.status)}
@@ -220,7 +233,7 @@ export default function PurchaseOrders() {
                           {t('purchaseOrders.supplier')}
                         </p>
                         <p className="font-medium text-n-text">
-                          {po.supplier?.name}
+                          {po.vendorName}
                         </p>
                       </div>
                       <div>
@@ -244,7 +257,7 @@ export default function PurchaseOrders() {
                           {t('purchaseOrders.total')}
                         </p>
                         <p className="font-medium text-n-text">
-                          ${po.totalCost?.toLocaleString()}
+                          {formatCurrency(po.totalAmount ?? 0, po.currency)}
                         </p>
                       </div>
                     </div>
@@ -253,7 +266,7 @@ export default function PurchaseOrders() {
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    {po.status === 'DRAFT' && (
+                    {po.status === 'DRAFT' && canManage && (
                       <Button
                         variant="ghost"
                         size="sm"

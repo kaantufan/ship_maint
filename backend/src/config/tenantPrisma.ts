@@ -1,4 +1,3 @@
-import { PrismaClient, Prisma } from '@prisma/client';
 import { prisma } from './database';
 
 /**
@@ -42,7 +41,7 @@ const TENANT_SCOPED_MODELS = new Set([
     'externalWorkOrderMapping',
     'notificationPreference',
     'ragConversation',
-    // Faz 2 — Tenant isolation hardening (19 eksik model eklendi)
+    // V7.2 tenant-isolation hardening additions
     'workOrderComment',
     'workOrderAudit',
     'workOrderSla',
@@ -61,9 +60,9 @@ const TENANT_SCOPED_MODELS = new Set([
     'anomalyLog',
     'predictionLog',
     'aiCostLog',
-    // NOT: purchaseOrderItem scope disi — companyId yok, parent PurchaseOrder FK ile korunur
-    // NOT: loginAttempt.companyId nullable oldugu icin scope disinda (kayit kaybi riski)
-]);
+    // PurchaseOrderItem has no companyId and is scoped through its parent PurchaseOrder.
+    // LoginAttempt.companyId is nullable, so it cannot be safely auto-scoped here.
+].map((name) => name.toLowerCase()));
 
 /**
  * Models that support soft delete (have deletedAt field).
@@ -77,7 +76,22 @@ const SOFT_DELETE_MODELS = new Set([
     'workOrder',
     'inventoryItem',
     'supplier',
-]);
+].map((name) => name.toLowerCase()));
+
+/**
+ * Prisma passes schema model names (for example `PMThreshold`, `SLAConfig`,
+ * and `WorkOrderSLA`) to extension callbacks. A lower-first conversion is not
+ * sufficient for acronym-prefixed models (`PMThreshold` -> `pMThreshold`).
+ * Comparing case-insensitively keeps the allowlist stable for every model name.
+ */
+function modelKey(model: string): string {
+    return model.toLowerCase();
+}
+
+/** Return the actual Prisma delegate property for a schema model name. */
+function delegateName(model: string): string {
+    return model.charAt(0).toLowerCase() + model.slice(1);
+}
 
 /**
  * Creates a tenant-scoped Prisma client using Prisma Client Extensions.
@@ -91,18 +105,13 @@ const SOFT_DELETE_MODELS = new Set([
  *   const tenantDb = getTenantPrisma(req.user!.companyId);
  *   const facilities = await tenantDb.facility.findMany(); // auto-scoped to tenant
  */
-/**
- * R3 defense-in-depth helper: does this `where` selector already carry companyId?
- * True for a top-level `companyId` or a compound-unique wrapper like
- * `{ name_companyId: { name, companyId } }`. Used to refuse non-id tenant
- * mutations that aren't provably scoped to the caller's tenant.
- */
-function whereCarriesCompanyId(where: unknown): boolean {
+/** Confirm that a simple or compound unique selector carries this tenant exactly. */
+function whereCarriesMatchingCompanyId(where: unknown, companyId: string): boolean {
     if (!where || typeof where !== 'object') return false;
-    const w = where as Record<string, unknown>;
-    if ('companyId' in w) return true;
-    return Object.values(w).some(
-        (v) => v !== null && typeof v === 'object' && 'companyId' in (v as Record<string, unknown>)
+    const record = where as Record<string, unknown>;
+    if ('companyId' in record) return record.companyId === companyId;
+    return Object.values(record).some((value) =>
+        whereCarriesMatchingCompanyId(value, companyId)
     );
 }
 
@@ -111,10 +120,11 @@ export function getTenantPrisma(companyId: string) {
         query: {
             $allModels: {
                 async findMany({ model, args, query }) {
-                    if (TENANT_SCOPED_MODELS.has(model.charAt(0).toLowerCase() + model.slice(1))) {
+                    const key = modelKey(model);
+                    if (TENANT_SCOPED_MODELS.has(key)) {
                         args.where = { ...args.where, companyId };
                     }
-                    if (SOFT_DELETE_MODELS.has(model.charAt(0).toLowerCase() + model.slice(1))) {
+                    if (SOFT_DELETE_MODELS.has(key)) {
                         if (!(args.where as any)?._includeDeleted) {
                             args.where = { ...args.where, deletedAt: null } as any;
                         } else {
@@ -125,10 +135,11 @@ export function getTenantPrisma(companyId: string) {
                     return query(args);
                 },
                 async findFirst({ model, args, query }) {
-                    if (TENANT_SCOPED_MODELS.has(model.charAt(0).toLowerCase() + model.slice(1))) {
+                    const key = modelKey(model);
+                    if (TENANT_SCOPED_MODELS.has(key)) {
                         args.where = { ...args.where, companyId };
                     }
-                    if (SOFT_DELETE_MODELS.has(model.charAt(0).toLowerCase() + model.slice(1))) {
+                    if (SOFT_DELETE_MODELS.has(key)) {
                         if (!(args.where as any)?._includeDeleted) {
                             args.where = { ...args.where, deletedAt: null } as any;
                         } else {
@@ -139,119 +150,144 @@ export function getTenantPrisma(companyId: string) {
                     return query(args);
                 },
                 async findUnique({ model, args, query }) {
-                    // findUnique can't add arbitrary where — convert to findFirst
-                    const modelName = model.charAt(0).toLowerCase() + model.slice(1);
-                    if (TENANT_SCOPED_MODELS.has(modelName)) {
-                        // We can't modify findUnique's where (it must use unique fields)
-                        // But we verify the result belongs to this tenant
-                        const result = await query(args);
-                        if (result && (result as any).companyId && (result as any).companyId !== companyId) {
-                            return null; // Cross-tenant access blocked
+                    const key = modelKey(model);
+                    if (TENANT_SCOPED_MODELS.has(key)) {
+                        // Execute as findFirst on the base client so tenant ownership is
+                        // part of the SQL predicate. Post-query checks are unsafe when a
+                        // caller's `select` omits companyId/deletedAt.
+                        // Prisma compound-unique wrappers (for example
+                        // `{ username_companyId: { username, companyId } }`) are
+                        // valid for findUnique but not for findFirst. Flatten the
+                        // wrapper into scalar predicates before adding our scope.
+                        const uniqueWhere = (args.where ?? {}) as Record<string, unknown>;
+                        const where: Record<string, unknown> = {};
+                        for (const [field, value] of Object.entries(uniqueWhere)) {
+                            if (value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date)) {
+                                Object.assign(where, value);
+                            } else {
+                                where[field] = value;
+                            }
                         }
-                        if (SOFT_DELETE_MODELS.has(modelName) && result && (result as any).deletedAt) {
-                            return null; // Soft-deleted record blocked
-                        }
-                        return result;
+                        where.companyId = companyId;
+                        if (SOFT_DELETE_MODELS.has(key)) where.deletedAt = null;
+                        return (prisma as any)[delegateName(model)].findFirst({
+                            ...args,
+                            where,
+                        });
                     }
                     return query(args);
                 },
                 async count({ model, args, query }) {
-                    if (TENANT_SCOPED_MODELS.has(model.charAt(0).toLowerCase() + model.slice(1))) {
+                    const key = modelKey(model);
+                    if (TENANT_SCOPED_MODELS.has(key)) {
                         args.where = { ...args.where, companyId };
                     }
-                    if (SOFT_DELETE_MODELS.has(model.charAt(0).toLowerCase() + model.slice(1))) {
+                    if (SOFT_DELETE_MODELS.has(key)) {
                         args.where = { ...args.where, deletedAt: null } as any;
                     }
                     return query(args);
                 },
                 async aggregate({ model, args, query }) {
-                    if (TENANT_SCOPED_MODELS.has(model.charAt(0).toLowerCase() + model.slice(1))) {
+                    if (TENANT_SCOPED_MODELS.has(modelKey(model))) {
                         args.where = { ...args.where, companyId };
                     }
                     return query(args);
                 },
                 async groupBy({ model, args, query }) {
-                    if (TENANT_SCOPED_MODELS.has(model.charAt(0).toLowerCase() + model.slice(1))) {
+                    if (TENANT_SCOPED_MODELS.has(modelKey(model))) {
                         args.where = { ...args.where, companyId };
                     }
                     return query(args);
                 },
                 async update({ model, args, query }) {
-                    const modelName = model.charAt(0).toLowerCase() + model.slice(1);
-                    if (TENANT_SCOPED_MODELS.has(modelName)) {
+                    const key = modelKey(model);
+                    const prismaDelegate = delegateName(model);
+                    if (TENANT_SCOPED_MODELS.has(key)) {
+                        // Ownership is immutable. Without this, a caller could move a
+                        // globally identified row into another tenant after the guard.
+                        if (args.data && typeof args.data === 'object') {
+                            delete (args.data as any).companyId;
+                        }
                         // R3 defense-in-depth: a non-id update must carry companyId in its
                         // unique selector; otherwise refuse rather than risk a cross-tenant
                         // write through a globally-unique field.
-                        if (!(args.where as any)?.id && !whereCarriesCompanyId(args.where)) {
-                            throw new Error(`Cross-tenant guard: ${modelName}.update requires 'id' or a companyId-scoped unique selector`);
+                        if (!(args.where as any)?.id && !whereCarriesMatchingCompanyId(args.where, companyId)) {
+                            throw new Error(`Cross-tenant guard: ${prismaDelegate}.update requires 'id' or a companyId-scoped unique selector`);
                         }
                         // Build the same where clause used previously, then wrap both
                         // the verification check and the mutation in a single DB transaction
                         // to eliminate the TOCTOU window between check and write (R2).
-                        const whereClause: Record<string, unknown> = { companyId };
-                        if (args.where && (args.where as any).id) {
-                            whereClause.id = (args.where as any).id;
+                        if ((args.where as any)?.id) {
+                            const whereClause: Record<string, unknown> = {
+                                id: (args.where as any).id,
+                                companyId,
+                            };
+                            if (SOFT_DELETE_MODELS.has(key)) whereClause.deletedAt = null;
+                            const [, result] = await prisma.$transaction([
+                                (prisma as any)[prismaDelegate].findFirstOrThrow({
+                                    where: whereClause,
+                                    select: { id: true },
+                                }),
+                                (prisma as any)[prismaDelegate].update(args),
+                            ]);
+                            return result;
                         }
-                        if (SOFT_DELETE_MODELS.has(modelName)) {
-                            whereClause.deletedAt = null;
-                        }
-                        const [, result] = await prisma.$transaction([
-                            (prisma as any)[modelName].findFirstOrThrow({
-                                where: whereClause,
-                                select: { id: true },
-                            }),
-                            (prisma as any)[modelName].update(args),
-                        ]);
-                        return result;
+
+                        // A compound selector that contains the caller's exact companyId
+                        // is intrinsically tenant-scoped and safe to execute directly.
+                        return query(args);
                     }
                     return query(args);
                 },
                 async updateMany({ model, args, query }) {
-                    if (TENANT_SCOPED_MODELS.has(model.charAt(0).toLowerCase() + model.slice(1))) {
+                    if (TENANT_SCOPED_MODELS.has(modelKey(model))) {
                         args.where = { ...args.where, companyId };
+                        if (args.data && typeof args.data === 'object') {
+                            delete (args.data as any).companyId;
+                        }
                     }
                     return query(args);
                 },
                 async delete({ model, args, query }) {
-                    const modelName = model.charAt(0).toLowerCase() + model.slice(1);
-                    if (TENANT_SCOPED_MODELS.has(modelName)) {
+                    const key = modelKey(model);
+                    const prismaDelegate = delegateName(model);
+                    if (TENANT_SCOPED_MODELS.has(key)) {
                         // R3 defense-in-depth: a non-id delete must carry companyId in its
                         // unique selector; otherwise refuse rather than fall through to an
                         // unscoped delete.
-                        if (!(args.where as any)?.id && !whereCarriesCompanyId(args.where)) {
-                            throw new Error(`Cross-tenant guard: ${modelName}.delete requires 'id' or a companyId-scoped unique selector`);
+                        if (!(args.where as any)?.id && !whereCarriesMatchingCompanyId(args.where, companyId)) {
+                            throw new Error(`Cross-tenant guard: ${prismaDelegate}.delete requires 'id' or a companyId-scoped unique selector`);
                         }
                         // Verify the record belongs to this tenant AND perform the delete in a
                         // single DB transaction to eliminate the TOCTOU window (R2).
                         if (args.where && (args.where as any).id) {
                             const [, result] = await prisma.$transaction([
-                                (prisma as any)[modelName].findFirstOrThrow({
+                                (prisma as any)[prismaDelegate].findFirstOrThrow({
                                     where: { id: (args.where as any).id, companyId },
                                     select: { id: true },
                                 }),
-                                (prisma as any)[modelName].delete(args),
+                                (prisma as any)[prismaDelegate].delete(args),
                             ]);
                             return result;
                         }
+                        return query(args);
                     }
                     return query(args);
                 },
                 async deleteMany({ model, args, query }) {
-                    if (TENANT_SCOPED_MODELS.has(model.charAt(0).toLowerCase() + model.slice(1))) {
+                    if (TENANT_SCOPED_MODELS.has(modelKey(model))) {
                         args.where = { ...args.where, companyId };
                     }
                     return query(args);
                 },
                 async create({ model, args, query }) {
-                    const modelName = model.charAt(0).toLowerCase() + model.slice(1);
-                    if (TENANT_SCOPED_MODELS.has(modelName)) {
+                    if (TENANT_SCOPED_MODELS.has(modelKey(model))) {
                         (args.data as any).companyId = companyId;
                     }
                     return query(args);
                 },
                 async createMany({ model, args, query }) {
-                    const modelName = model.charAt(0).toLowerCase() + model.slice(1);
-                    if (TENANT_SCOPED_MODELS.has(modelName)) {
+                    if (TENANT_SCOPED_MODELS.has(modelKey(model))) {
                         if (Array.isArray(args.data)) {
                             args.data = args.data.map((d: any) => ({ ...d, companyId }));
                         } else {
@@ -261,8 +297,7 @@ export function getTenantPrisma(companyId: string) {
                     return query(args);
                 },
                 async upsert({ model, args, query }) {
-                    const modelName = model.charAt(0).toLowerCase() + model.slice(1);
-                    if (TENANT_SCOPED_MODELS.has(modelName)) {
+                    if (TENANT_SCOPED_MODELS.has(modelKey(model))) {
                         // Inject companyId into create block — the record must belong to this tenant
                         (args.create as any).companyId = companyId;
 
@@ -313,58 +348,10 @@ export async function softDelete(
     companyId: string
 ): Promise<any> {
     const db = getTenantPrisma(companyId);
-    const modelName = model as keyof typeof db;
-    
+
     // Use dynamic access to update the record
     return (db as any)[model].update({
         where: { id },
         data: { deletedAt: new Date() },
-    });
-}
-
-/**
- * Set tenant context at PostgreSQL session level for RLS.
- * Must be called INSIDE a transaction (SET LOCAL is transaction-scoped).
- * 
- * Usage with $transaction:
- *   await db.$transaction(async (tx) => {
- *     await setTenantContext(companyId);
- *     // ... your queries here — RLS will enforce tenant isolation
- *   });
- * 
- * For most queries, the Prisma Extension (getTenantPrisma) is the primary
- * defense. RLS + setTenantContext adds database-level defense-in-depth.
- */
-export async function setTenantContext(companyId: string): Promise<void> {
-    // Validate to prevent SQL injection in the raw query
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuidRegex.test(companyId)) {
-        throw new Error('Invalid companyId format for tenant context');
-    }
-    await prisma.$executeRaw`SELECT set_tenant_context(${companyId})`;
-}
-
-/**
- * Execute a callback inside a transaction with RLS tenant context set.
- * Combines Prisma extension scoping (application layer) with
- * PostgreSQL RLS (database layer) for defense-in-depth.
- *
- * Usage:
- *   const result = await tenantTransaction(companyId, async (tx) => {
- *     return tx.facility.findMany();
- *   });
- */
-export async function tenantTransaction<T>(
-    companyId: string,
-    callback: (tx: Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>) => Promise<T>
-): Promise<T> {
-    return prisma.$transaction(async (tx) => {
-        // Set RLS context at database level
-        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-        if (!uuidRegex.test(companyId)) {
-            throw new Error('Invalid companyId format for tenant context');
-        }
-        await tx.$executeRaw`SELECT set_tenant_context(${companyId})`;
-        return callback(tx);
     });
 }

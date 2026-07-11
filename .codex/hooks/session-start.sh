@@ -7,7 +7,7 @@ REPO_ROOT="${CLAUDE_PROJECT_DIR:-/Users/kaantufan/Desktop/neryth}"
 cd "$REPO_ROOT" || exit 0
 
 echo "──────────────────────────────────────────────────────────"
-echo "Neryth V7.1 — Claude Code Session"
+echo "Neryth V7.6 — Codex Session"
 echo "──────────────────────────────────────────────────────────"
 
 # Git context

@@ -61,8 +61,13 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
             document.body.style.overflow = 'hidden';
             // Auto-focus first focusable element — inputs prioritised over buttons
             requestAnimationFrame(() => {
+                // Selector-list order does not define priority; querySelector always
+                // returns DOM order. Query form controls first, then fall back to
+                // links/buttons so the header close button cannot steal form focus.
                 const firstFocusable = modalRef.current?.querySelector<HTMLElement>(
-                    'input, select, textarea, [href], button, [tabindex]:not([tabindex="-1"])'
+                    'input, select, textarea'
+                ) ?? modalRef.current?.querySelector<HTMLElement>(
+                    '[href], button, [tabindex]:not([tabindex="-1"])'
                 );
                 firstFocusable?.focus();
             });

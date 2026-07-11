@@ -9,11 +9,28 @@ import {
     updateComment
 } from '../services/workOrderCommentService';
 import { UserRole } from '@prisma/client';
+import { assertWorkOrderAccess } from '../middleware/facilityAccess';
 
 const router = Router();
 
 // All routes require authentication
 router.use(authenticate);
+
+// Every comment operation is scoped to a work order. Resolve tenant + facility
+// access once for the shared :id parameter before reading or mutating comments.
+router.param('id', async (req, res, next, workOrderId) => {
+    try {
+        if (!(await assertWorkOrderAccess(req.user!, workOrderId))) {
+            res.status(404).json({
+                error: { code: 'WORK_ORDER_NOT_FOUND', message: 'Work order not found or inaccessible' }
+            });
+            return;
+        }
+        next();
+    } catch (error) {
+        next(error);
+    }
+});
 
 // GET /api/work-orders/:id/comments — Get comment history
 router.get('/:id/comments', async (req, res, next) => {
@@ -132,6 +149,7 @@ router.put(
 
             const comment = await updateComment(
                 companyId,
+                workOrderId,
                 commentId,
                 userId,
                 isAdmin,
@@ -156,6 +174,7 @@ router.put(
 // DELETE /api/work-orders/:id/comments/:commentId — Delete comment
 router.delete(
     '/:id/comments/:commentId',
+    requireRole('TECHNICIAN'),
     async (req, res, next) => {
         try {
             const { id: workOrderId, commentId } = req.params;
@@ -163,7 +182,7 @@ router.delete(
             const userId = req.user!.id;
             const isAdmin = req.user!.role === UserRole.SUPER_ADMIN || req.user!.role === UserRole.ADMIN;
 
-            await deleteComment(companyId, commentId, userId, isAdmin);
+            await deleteComment(companyId, workOrderId, commentId, userId, isAdmin);
 
             // Broadcast deletion to Socket.io room
             broadcastComment(workOrderId, { id: commentId, isDeleted: true });

@@ -13,7 +13,7 @@ Use this skill when the user asks to run the migrated source command `conductor-
 
 ## Davranış
 
-`.Codex/skills/conductor_sec_auditor_cia/SKILL.md` skill'ini yükle ve çalıştır.
+Spawn the `conductor-sec-auditor` subagent using `.codex/agents/conductor-sec-auditor.toml` as its role contract. If subagents are unavailable, run the same read-only CIA audit locally.
 
 - **Force run:** true
 - **Update state:** true

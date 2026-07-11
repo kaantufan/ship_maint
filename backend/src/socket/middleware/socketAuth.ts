@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import { config } from '../../config';
 import { prisma } from '../../config/database';
 import { UserRole } from '@prisma/client';
+import { assertWorkOrderAccess } from '../../middleware/facilityAccess';
 
 interface JwtPayload {
     userId: string;
@@ -83,6 +84,15 @@ export const canPostComment = (user: SocketAuthData): boolean => {
     // VIEWER and REQUESTER cannot post comments
     return user.role !== UserRole.VIEWER && user.role !== UserRole.REQUESTER;
 };
+
+/** Tenant + facility authorization for work-order realtime rooms. */
+export const canAccessWorkOrderRoom = async (
+    user: SocketAuthData,
+    workOrderId: string
+): Promise<boolean> => assertWorkOrderAccess(
+    { id: user.userId, role: user.role, companyId: user.companyId },
+    workOrderId
+);
 
 // Check if user can delete a comment
 export const canDeleteComment = (user: SocketAuthData, commentUserId: string): boolean => {

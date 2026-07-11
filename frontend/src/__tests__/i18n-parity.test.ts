@@ -43,5 +43,16 @@ describe('i18n key parity — en.json vs all locales', () => {
 
             expect({ missing, extra }).toEqual({ missing: [], extra: [] });
         });
+
+        it(`${locale}.json has no blank user-facing values`, () => {
+            const blank = collectKeyPaths(data).filter((key) => {
+                const value = key.split('.').reduce<unknown>((current, segment) =>
+                    typeof current === 'object' && current !== null
+                        ? (current as Record<string, unknown>)[segment]
+                        : undefined, data);
+                return value === '';
+            });
+            expect(blank).toEqual([]);
+        });
     }
 });

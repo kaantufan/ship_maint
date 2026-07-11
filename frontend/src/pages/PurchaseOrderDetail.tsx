@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { purchaseOrdersAPI } from '../services/api';
+import { useAuthStore } from '../store/authStore';
 import { queryKeys } from '../services/queryKeys';
 import {
   Card,
@@ -28,12 +29,13 @@ import {
 } from '@phosphor-icons/react';
 import { format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
+import { formatCurrency } from '../lib/format';
 
 const STATUS_FLOW = [
   { key: 'DRAFT', label: 'Draft', icon: FileText },
   { key: 'PENDING_APPROVAL', label: 'Pending', icon: Clock },
   { key: 'APPROVED', label: 'Approved', icon: CheckCircle2 },
-  { key: 'ORDERED', label: 'Ordered', icon: Truck },
+  { key: 'SENT', label: 'Sent', icon: Truck },
   { key: 'RECEIVED', label: 'Received', icon: Package }
 ];
 
@@ -41,7 +43,7 @@ const STATUS_COLORS = {
   DRAFT: 'default',
   PENDING_APPROVAL: 'warning',
   APPROVED: 'success',
-  ORDERED: 'info',
+  SENT: 'info',
   PARTIALLY_RECEIVED: 'warning',
   RECEIVED: 'success',
   CANCELLED: 'danger'
@@ -52,6 +54,9 @@ export default function PurchaseOrderDetail() {
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
+  const user = useAuthStore((state) => state.user);
+  const canWrite = user && user.role !== 'VIEWER' && user.role !== 'REQUESTER';
+  const canManage = user && ['MANAGER', 'ADMIN', 'SUPER_ADMIN'].includes(user.role);
 
   const [isReceiveOpen, setIsReceiveOpen] = useState(false);
   const [receivedItems, setReceivedItems] = useState<Record<string, number>>({});
@@ -145,26 +150,35 @@ export default function PurchaseOrderDetail() {
     await cancelMutation.mutateAsync(po.id);
   };
 
+  const handlePrint = async () => {
+    const blob = await purchaseOrdersAPI.getPdf(po.id);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${po.poNumber}.pdf`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   const getAvailableActions = () => {
     const actions: Array<{ label: string; onClick: () => void; variant: 'default' | 'secondary' | 'ghost' | 'destructive' | 'gradient' | 'premium' }> = [];
     
-    if (po.status === 'DRAFT') {
+    if (po.status === 'DRAFT' && canWrite) {
       actions.push(
-        { label: t('purchaseOrders.actions.submit'), onClick: handleSubmit, variant: 'premium' },
-        { label: t('purchaseOrders.actions.edit'), onClick: () => navigate(`/purchase-orders/${po.id}/edit`), variant: 'secondary' },
-        { label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' }
+        { label: t('purchaseOrders.actions.submit'), onClick: handleSubmit, variant: 'premium' }
       );
-    } else if (po.status === 'PENDING_APPROVAL') {
+      if (canManage) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
+    } else if (po.status === 'PENDING_APPROVAL' && canManage) {
       actions.push(
         { label: t('purchaseOrders.actions.approve'), onClick: handleApprove, variant: 'gradient' },
         { label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' }
       );
-    } else if (po.status === 'APPROVED') {
+    } else if (po.status === 'APPROVED' && canManage) {
       actions.push(
         { label: t('purchaseOrders.actions.order'), onClick: handleOrder, variant: 'premium' },
         { label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' }
       );
-    } else if (po.status === 'ORDERED' || po.status === 'PARTIALLY_RECEIVED') {
+    } else if ((po.status === 'SENT' || po.status === 'PARTIALLY_RECEIVED') && canWrite) {
       actions.push(
         { label: t('purchaseOrders.actions.receive'), onClick: () => setIsReceiveOpen(true), variant: 'gradient' }
       );
@@ -182,7 +196,7 @@ export default function PurchaseOrderDetail() {
         </Button>
         <div className="flex-1">
           <h1 className="text-2xl font-bold text-n-text">
-            {po.orderNumber}
+            {po.poNumber}
           </h1>
           <p className="text-sm text-n-muted">
             {t('purchaseOrders.createdAt')}: {format(new Date(po.createdAt), 'dd MMM yyyy HH:mm', { locale: enUS })}
@@ -241,9 +255,9 @@ export default function PurchaseOrderDetail() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <p className="text-sm text-n-muted">{t('purchaseOrders.supplier')}</p>
-                  <p className="font-medium text-n-text">{po.supplier?.name}</p>
-                  {po.supplier?.email && (
-                    <p className="text-sm text-n-muted">{po.supplier.email}</p>
+                  <p className="font-medium text-n-text">{po.vendorName}</p>
+                  {po.vendorEmail && (
+                    <p className="text-sm text-n-muted">{po.vendorEmail}</p>
                   )}
                 </div>
                 <div>
@@ -300,10 +314,10 @@ export default function PurchaseOrderDetail() {
                           {item.quantity}
                         </td>
                         <td className="text-right py-3 px-3 text-n-text">
-                          ${item.unitPrice?.toLocaleString()}
+                        {formatCurrency(item.unitPrice ?? 0, po.currency)}
                         </td>
                         <td className="text-right py-3 px-3 font-medium text-n-text">
-                          ${item.totalPrice?.toLocaleString()}
+                          {formatCurrency(item.totalPrice ?? 0, po.currency)}
                         </td>
                         <td className="text-right py-3 px-3">
                           <span className={`${item.receivedQty >= item.quantity ? 'text-n-ok' : 'text-n-warn'}`}>
@@ -319,7 +333,7 @@ export default function PurchaseOrderDetail() {
                         {t('purchaseOrders.total')}
                       </td>
                       <td className="text-right py-3 px-3 font-bold text-n-accent">
-                        ${po.totalCost?.toLocaleString()}
+                        {formatCurrency(po.totalAmount ?? 0, po.currency)}
                       </td>
                       <td></td>
                     </tr>
@@ -357,7 +371,7 @@ export default function PurchaseOrderDetail() {
                 variant="secondary"
                 className="w-full justify-center"
                 leftIcon={<Printer className="w-4 h-4" />}
-                onClick={() => purchaseOrdersAPI.getPdf(po.id)}
+                onClick={handlePrint}
               >
                 {t('purchaseOrders.actions.print')}
               </Button>
@@ -396,32 +410,6 @@ export default function PurchaseOrderDetail() {
                         {po.approvedBy.name}
                       </p>
                     )}
-                  </div>
-                </div>
-              )}
-              {po.orderedAt && (
-                <div className="flex items-start gap-3">
-                  <div className="w-2 h-2 rounded-full bg-n-accent mt-2" />
-                  <div>
-                    <p className="text-sm font-medium text-n-text">
-                      {t('purchaseOrders.events.ordered')}
-                    </p>
-                    <p className="text-xs text-n-muted">
-                      {format(new Date(po.orderedAt), 'dd MMM yyyy HH:mm', { locale: enUS })}
-                    </p>
-                  </div>
-                </div>
-              )}
-              {po.receivedAt && (
-                <div className="flex items-start gap-3">
-                  <div className="w-2 h-2 rounded-full bg-n-ok mt-2" />
-                  <div>
-                    <p className="text-sm font-medium text-n-text">
-                      {t('purchaseOrders.events.received')}
-                    </p>
-                    <p className="text-xs text-n-muted">
-                      {format(new Date(po.receivedAt), 'dd MMM yyyy HH:mm', { locale: enUS })}
-                    </p>
                   </div>
                 </div>
               )}

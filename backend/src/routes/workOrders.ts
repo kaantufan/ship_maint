@@ -658,7 +658,7 @@ router.get('/stats/summary', authenticate, async (req: Request, res: Response) =
                     return;
                 }
             } else {
-                statsScope = await getAssignedFacilityIds(user.id);
+                statsScope = await getAssignedFacilityIds(user);
             }
         }
         const stats = await getWorkOrderStats(db, statsScope);

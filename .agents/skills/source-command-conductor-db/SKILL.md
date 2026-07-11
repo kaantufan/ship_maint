@@ -13,7 +13,7 @@ Use this skill when the user asks to run the migrated source command `conductor-
 
 ## Davranış
 
-`.Codex/skills/conductor_db_architect/SKILL.md` skill'ini yükle ve çalıştır.
+Spawn the `conductor-db-architect` subagent using `.codex/agents/conductor-db-architect.toml` as its role contract. If subagents are unavailable, run the same read-only audit locally.
 
 - **Force run:** true
 - **Update state:** true

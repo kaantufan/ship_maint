@@ -58,6 +58,12 @@ vi.mock('../middleware', () => ({
 vi.mock('../middleware/requireRole', () => ({
     requireRole: mockRequireRole}));
 
+vi.mock('../middleware/facilityAccess', () => ({
+    assertFacilityAccess: vi.fn().mockResolvedValue(true),
+    getAccessiblePartFacilityId: vi.fn().mockResolvedValue('facility-1'),
+    getAssignedFacilityIds: vi.fn().mockResolvedValue(['facility-1']),
+}));
+
 // ============================================
 // Import router after mocks
 // ============================================
@@ -111,7 +117,7 @@ describe('Measurements Routes', () => {
     });
 
     afterEach(() => {
-        vi.resetAllMocks();
+        vi.clearAllMocks();
     });
 
     // ==========================================

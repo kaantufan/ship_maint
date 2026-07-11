@@ -1,6 +1,6 @@
 ---
 name: "source-command-v7-status"
-description: "Neryth V7.1 — print branch, last commit, Conductor state, DB tunnel status, pending decisions"
+description: "Neryth V7.6 — print branch, last commit, Conductor state, DB tunnel status, pending decisions"
 ---
 
 # source-command-v7-status
@@ -9,7 +9,7 @@ Use this skill when the user asks to run the migrated source command `v7-status`
 
 ## Command Template
 
-Print a one-screen V7.1 status overview. Run these in sequence and present a tight summary (no fluff):
+Print a one-screen V7.6 status overview. Run these in sequence and present a tight summary (no fluff):
 
 1. **Git context**: `git branch --show-current && git log -1 --format='%h %ad %s' --date=short`
 2. **Uncommitted**: `git status --short | wc -l` (one number)

@@ -1,6 +1,6 @@
 ---
 name: "source-command-v7-conductor-run"
-description: "Neryth V7.1 — wake the Conductor manually (normally runs every 2h via scheduled task)"
+description: "Neryth V7.6 — wake the Conductor manually (normally runs every 2h via scheduled task)"
 ---
 
 # source-command-v7-conductor-run
@@ -20,13 +20,12 @@ Conductor will:
 6. Refresh dashboard artifact
 7. Append run summary to memory
 
-Use the Task tool:
+Use `spawn_agent` with task name `conductor_cycle` and this message:
 ```
-{
-  "subagent_type": "conductor",
-  "description": "Manual Conductor cycle",
-  "prompt": "Perform one Conductor cycle now. Honor pause flags. Run eligible tracks sequentially. Update .conductor/state.json atomically. Report which tracks ran, which were skipped (with reason), and any new decisions pending."
-}
+Perform one Conductor cycle now using `.codex/agents/conductor.toml` as the role
+contract. Honor pause flags. Run eligible tracks sequentially. Update
+.conductor/state.json atomically. Report which tracks ran, which were skipped
+(with reason), and any new decisions pending.
 ```
 
 After completion, also run `/v7-status` to confirm state changes.
