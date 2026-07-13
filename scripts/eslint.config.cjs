@@ -1,0 +1,55 @@
+// Repository-level lint entrypoint. The backend and frontend keep their own
+// TypeScript/React configs; this file makes root operational JavaScript linting
+// deterministic without changing those package contracts.
+const js = require('@eslint/js');
+
+module.exports = [
+    {
+        ignores: [
+            '**/node_modules/**',
+            '**/dist/**',
+            '**/coverage/**',
+            '**/*.ts',
+            '**/*.tsx',
+            'backend/**',
+            'frontend/**',
+            'god-dashboard/**',
+            'landing_page/**',
+            'mobile/**',
+            'promotional-site/**',
+            'zapier-integration/**',
+            'shared/**',
+            'tests/**',
+            'docs/**',
+            'reports/**',
+            '.agents/**',
+            '.claude/**',
+            '.codex/**',
+            'stress-test/**',
+            '.git/**',
+        ],
+    },
+    {
+        ...js.configs.recommended,
+        files: ['scripts/**/*.{js,cjs,mjs}'],
+    },
+    {
+        files: ['scripts/**/*.{js,cjs,mjs}'],
+        languageOptions: {
+            ecmaVersion: 'latest',
+            sourceType: 'commonjs',
+            globals: {
+                Buffer: 'readonly',
+                __dirname: 'readonly',
+                __filename: 'readonly',
+                clearTimeout: 'readonly',
+                console: 'readonly',
+                module: 'readonly',
+                process: 'readonly',
+                require: 'readonly',
+                setTimeout: 'readonly',
+                URL: 'readonly',
+            },
+        },
+    },
+];

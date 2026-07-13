@@ -103,6 +103,45 @@ function getHandler(method: string, path: string): Function {
     return handlers[handlers.length - 1];
 }
 
+function getHandlers(method: string, path: string): Function[] {
+    const layer = (router as any).stack.find((l: any) =>
+        l.route?.path === path && l.route?.methods[method]
+    );
+    if (!layer) {
+        throw new Error(`No route found for ${method.toUpperCase()} ${path}`);
+    }
+    return layer.route.stack.map((s: any) => s.handle);
+}
+
+async function runMiddlewareChain(handlers: Function[], req: any, res: any) {
+    for (const middleware of handlers) {
+        await new Promise<void>((resolve, reject) => {
+            let settled = false;
+            const next = (error?: unknown) => {
+                if (settled) return;
+                settled = true;
+                if (error) reject(error);
+                else resolve();
+            };
+            const result = middleware(req, res, next);
+            if (result && typeof result.then === 'function') {
+                result.then(() => {
+                    if (!settled) {
+                        settled = true;
+                        resolve();
+                    }
+                }).catch(reject);
+            }
+        });
+    }
+}
+
+async function runRoute(method: string, path: string, req: any, res: any) {
+    const handlers = getHandlers(method, path);
+    await runMiddlewareChain(handlers.slice(0, -1), req, res);
+    await handlers[handlers.length - 1](req, res);
+}
+
 // ============================================
 // Mock admin user attached to requests
 // ============================================
@@ -246,7 +285,7 @@ describe('Admin Routes', () => {
             mockPrisma.company.findMany.mockResolvedValue([]);
             mockPrisma.company.count.mockResolvedValue(0);
 
-            const req = buildAdminReq({ method: 'GET', query: { status: 'active', plan: 'professional' } });
+            const req = buildAdminReq({ method: 'GET', query: { status: 'active', plan: 'pro' } });
             const res = createMockRes();
 
             await handler(req, res);
@@ -256,7 +295,7 @@ describe('Admin Routes', () => {
                 expect.objectContaining({
                     where: expect.objectContaining({
                         status: 'active',
-                        plan: 'professional'})})
+                        plan: 'pro'})})
             );
         });
 
@@ -390,7 +429,7 @@ describe('Admin Routes', () => {
                     plan: 'pro',
                     adminEmail: 'admin@newcorp.com',
                     adminName: 'Company Administrator',
-                    adminPassword: 'secure123'}});
+                    adminPassword: 'SecureAdmin123'}});
             const res = createMockRes();
 
             await handler(req, res);
@@ -483,6 +522,33 @@ describe('Admin Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Failed to create tenant');
+        });
+
+        it('should execute the provisioning validators for valid and invalid admin credentials', async () => {
+            const validReq = buildAdminReq({
+                method: 'POST',
+                body: {
+                    name: 'Validated Corp',
+                    subdomain: 'validated',
+                    adminEmail: 'admin@validated.test',
+                    adminPassword: 'SecureAdmin123'}});
+            await runMiddlewareChain(getHandlers('post', '/tenants').slice(0, -1), validReq, createMockRes());
+
+            const invalidReq = buildAdminReq({
+                method: 'POST',
+                body: {
+                    name: 'Invalid Corp',
+                    subdomain: 'invalid',
+                    adminEmail: 'admin@invalid.test',
+                    adminPassword: 'weak'}});
+            const invalidRes = createMockRes();
+            await runRoute('post', '/tenants', invalidReq, invalidRes);
+
+            expect(invalidRes.statusCode).toBe(400);
+            expect(invalidRes.body.error).toBe('Invalid input');
+            expect(invalidRes.body.details).toEqual(expect.arrayContaining([
+                expect.objectContaining({ msg: expect.stringContaining('Admin password must be 12+ chars') })
+            ]));
         });
     });
 

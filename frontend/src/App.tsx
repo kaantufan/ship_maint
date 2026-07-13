@@ -79,8 +79,8 @@ function PageLoader() {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
             <div style={{
                 width: 36, height: 36,
-                border: '3px solid rgba(99, 102, 241, 0.2)',
-                borderTopColor: 'rgb(99, 102, 241)',
+                border: '3px solid rgb(var(--n-accent) / 0.2)',
+                borderTopColor: 'rgb(var(--n-accent))',
                 borderRadius: '50%',
                 animation: 'spin 0.8s linear infinite',
             }} />
@@ -323,7 +323,7 @@ function App() {
 
     return (
         <ErrorBoundary>
-            <BrowserRouter>
+            <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
                 <AnimatedRoutes />
             </BrowserRouter>
         </ErrorBoundary>

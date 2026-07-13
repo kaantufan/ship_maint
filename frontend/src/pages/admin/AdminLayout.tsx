@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -23,6 +23,14 @@ interface NavItem {
     exact?: boolean;
 }
 
+const ROLE_LABEL_KEYS: Record<AdminRole, string> = {
+    SUPER_ADMIN: 'roles.SUPER_ADMIN',
+    PLATFORM_ADMIN: 'admin.login.title',
+    PLATFORM_SUPPORT: 'admin.users.roles.platformSupport.label',
+};
+
+const MOBILE_FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 function isRouteActive(pathname: string, item: NavItem) {
     if (item.exact) return pathname === item.to;
     return pathname === item.to || pathname.startsWith(`${item.to}/`);
@@ -34,6 +42,9 @@ export default function AdminLayout() {
     const location = useLocation();
     const [mobileOpen, setMobileOpen] = useState(false);
     const [search, setSearch] = useState('');
+    const mobileMenuRef = useRef<HTMLElement>(null);
+    const mobileCloseRef = useRef<HTMLButtonElement>(null);
+    const mobileTriggerRef = useRef<HTMLButtonElement>(null);
 
     useEffect(() => {
         if (!isAdminAuthenticated) return;
@@ -56,6 +67,41 @@ export default function AdminLayout() {
         setMobileOpen(false);
         setSearch('');
     }, [location.pathname]);
+
+    useEffect(() => {
+        if (!mobileOpen) return;
+
+        const trigger = mobileTriggerRef.current;
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                setMobileOpen(false);
+                return;
+            }
+            if (event.key !== 'Tab' || !mobileMenuRef.current) return;
+            const focusable = Array.from(mobileMenuRef.current.querySelectorAll<HTMLElement>(MOBILE_FOCUSABLE));
+            if (!focusable.length) return;
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        };
+
+        document.addEventListener('keydown', handleKeyDown);
+        requestAnimationFrame(() => mobileCloseRef.current?.focus());
+        return () => {
+            document.body.style.overflow = previousOverflow;
+            document.removeEventListener('keydown', handleKeyDown);
+            trigger?.focus();
+        };
+    }, [mobileOpen]);
 
     const navGroups = useMemo(() => {
         const overview: NavItem[] = [
@@ -81,6 +127,9 @@ export default function AdminLayout() {
         ? adminUser.name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()
         : '·';
     const currentItem = navGroups.flatMap((group) => group.items).find((item) => isRouteActive(location.pathname, item));
+    const roleLabel = adminUser?.role && ROLE_LABEL_KEYS[adminUser.role as AdminRole]
+        ? t(ROLE_LABEL_KEYS[adminUser.role as AdminRole])
+        : t('common.unknownUser');
 
     const renderNav = (mobile = false) => (
         <nav aria-label={t('nav.admin')} className="space-y-6">
@@ -118,9 +167,9 @@ export default function AdminLayout() {
         <div className="min-h-screen bg-n-bg text-n-text">
             <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] border-r border-n-border bg-n-panel lg:flex lg:flex-col">
                 <div className="flex h-[var(--header-height)] items-center border-b border-n-border px-5">
-                    <Link to="/admin" className="flex items-center gap-3" aria-label="Neryth admin home">
+                    <Link to="/admin" className="flex items-center gap-3" aria-label={t('nav.admin')}>
                         <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-white">
-                            <NerythLogo size={21} />
+                            <NerythLogo size={21} aria-hidden="true" />
                         </span>
                         <span className="leading-tight">
                             <span className="block text-sm font-semibold text-n-text">Neryth</span>
@@ -138,7 +187,7 @@ export default function AdminLayout() {
                         </span>
                         <div className="min-w-0 flex-1">
                             <p className="truncate text-xs font-semibold text-n-text">{adminUser?.name}</p>
-                            <p className="truncate text-[10px] uppercase tracking-[0.12em] text-n-muted">{adminUser?.role.replace('_', ' ')}</p>
+                            <p className="truncate text-[10px] uppercase tracking-[0.12em] text-n-muted">{roleLabel}</p>
                         </div>
                         <button type="button" onClick={adminLogout} className="icon-button" aria-label={t('nav.logOut')}>
                             <SignOut size={16} aria-hidden="true" />
@@ -148,15 +197,15 @@ export default function AdminLayout() {
             </aside>
 
             {mobileOpen && (
-                <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label={t('nav.admin')}>
+                <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-labelledby="admin-mobile-menu-title">
                     <button type="button" className="absolute inset-0 bg-black/45" onClick={() => setMobileOpen(false)} aria-label={t('common.close')} />
-                    <aside className="relative flex h-full w-[min(86vw,320px)] flex-col border-r border-n-border bg-n-panel shadow-elevated">
+                    <aside ref={mobileMenuRef} id="admin-mobile-menu" className="relative flex h-full w-[min(86vw,320px)] flex-col border-r border-n-border bg-n-panel shadow-elevated">
                         <div className="flex h-[var(--header-height)] items-center justify-between border-b border-n-border px-5">
                             <Link to="/admin" className="flex items-center gap-3" onClick={() => setMobileOpen(false)}>
-                                <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-white"><NerythLogo size={21} /></span>
-                                <span className="text-sm font-semibold text-n-text">Neryth</span>
+                                <span className="flex h-8 w-8 items-center justify-center rounded-btn bg-n-accent text-white"><NerythLogo size={21} aria-hidden="true" /></span>
+                                <span id="admin-mobile-menu-title" className="text-sm font-semibold text-n-text">Neryth</span>
                             </Link>
-                            <button type="button" className="icon-button" onClick={() => setMobileOpen(false)} aria-label={t('common.close')}><X size={18} /></button>
+                            <button ref={mobileCloseRef} type="button" className="icon-button" onClick={() => setMobileOpen(false)} aria-label={t('common.close')}><X size={18} aria-hidden="true" /></button>
                         </div>
                         <div className="flex-1 overflow-y-auto px-3 py-6">{renderNav(true)}</div>
                     </aside>
@@ -164,10 +213,10 @@ export default function AdminLayout() {
             )}
 
             <div className="lg:pl-[248px]">
-                <header className="sticky top-0 z-30 border-b border-n-border bg-n-bg/95 backdrop-blur" style={{ minHeight: 'var(--header-height)' }}>
+                <header className="sticky top-0 z-30 border-b border-n-border bg-n-bg" style={{ minHeight: 'var(--header-height)' }}>
                     <div className="flex min-h-[var(--header-height)] items-center gap-3 px-4 sm:px-6 lg:px-8">
-                        <button type="button" className="icon-button lg:hidden" onClick={() => setMobileOpen(true)} aria-label={t('nav.expandMenu')}>
-                            <List size={20} />
+                        <button ref={mobileTriggerRef} type="button" className="icon-button lg:hidden" onClick={() => setMobileOpen(true)} aria-label={t('nav.expandMenu')} aria-expanded={mobileOpen} aria-controls="admin-mobile-menu">
+                            <List size={20} aria-hidden="true" />
                         </button>
                         <div className="hidden min-w-0 items-center gap-2 text-xs text-n-muted sm:flex">
                             <span>{t('nav.admin')}</span>
@@ -194,7 +243,7 @@ export default function AdminLayout() {
                             <span className="flex h-8 w-8 items-center justify-center rounded-full border border-n-accent/35 bg-n-accent/10 text-xs font-semibold text-n-accent">{initials}</span>
                             <span className="hidden text-xs font-medium text-n-text xl:block">{adminUser?.name}</span>
                         </div>
-                        <button type="button" className="icon-button md:hidden" onClick={adminLogout} aria-label={t('nav.logOut')}><SignOut size={17} /></button>
+                        <button type="button" className="icon-button md:hidden" onClick={adminLogout} aria-label={t('nav.logOut')}><SignOut size={17} aria-hidden="true" /></button>
                     </div>
                 </header>
 

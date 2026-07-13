@@ -1,20 +1,45 @@
-import { useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import {
+    ArrowLeft,
+    CheckCircle,
+    FloppyDisk,
+    Globe,
+    LockKey,
+    Pause,
+    PencilSimple,
+    Play,
+    Plus,
+    ShieldCheck,
+    Trash,
+    UserSwitch,
+    WarningCircle,
+} from '@phosphor-icons/react';
+import toast from 'react-hot-toast';
 import { tenantsAPI } from '../../services/adminApi';
+import { Button } from '../../components/ui/button';
 import { useAdminStore } from '../../store/adminStore';
 import { useAuthStore } from '../../store/authStore';
+import AdminDialog from './AdminDialog';
+
+interface TenantDomain {
+    id: string;
+    domain: string;
+    verified?: boolean;
+    isVerified?: boolean;
+    verifiedAt: string | null;
+}
 
 interface TenantDetail {
     id: string;
     name: string;
     subdomain: string;
-    logoUrl: string | null;
     plan: string;
+    status?: string;
     maxUsers: number;
     maxFacilities: number;
     billingEmail: string | null;
-    features: Record<string, boolean>;
     subscriptionStartDate: string | null;
     subscriptionEndDate: string | null;
     trialEndsAt: string | null;
@@ -22,18 +47,41 @@ interface TenantDetail {
     suspendedReason: string | null;
     isActive: boolean;
     createdAt: string;
-    _count: { users: number; facilities: number };
-    domains: Array<{
-        id: string;
-        domain: string;
-        isVerified?: boolean;
-        verified?: boolean;
-        verifiedAt: string | null;
-    }>;
+    _count: { users: number; facilities: number; workOrders?: number };
+    domains?: TenantDomain[];
+    tenantDomains?: TenantDomain[];
+}
+
+interface TenantEditForm {
+    name: string;
+    plan: string;
+    maxUsers: number;
+    maxFacilities: number;
+    billingEmail: string;
+}
+
+function apiErrorMessage(error: unknown, fallback: string) {
+    const responseError = (error as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
+    if (typeof responseError === 'string') return responseError;
+    if (responseError && typeof responseError === 'object' && 'message' in responseError) {
+        const message = (responseError as { message?: unknown }).message;
+        if (typeof message === 'string') return message;
+    }
+    return fallback;
+}
+
+function isVerified(domain: TenantDomain) {
+    return domain.verified ?? domain.isVerified ?? false;
+}
+
+function getPlanLabel(plan: string, t: (key: string) => string) {
+    if (plan === 'enterprise') return t('admin.plans.enterprise');
+    if (plan === 'pro' || plan === 'professional') return t('admin.plans.pro');
+    return t('admin.plans.basic');
 }
 
 export default function TenantDetailPage() {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
     const { startImpersonation } = useAdminStore();
@@ -41,328 +89,272 @@ export default function TenantDetailPage() {
 
     const [tenant, setTenant] = useState<TenantDetail | null>(null);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
     const [editing, setEditing] = useState(false);
-    const [editForm, setEditForm] = useState<Record<string, any>>({});
+    const [saving, setSaving] = useState(false);
+    const [actionLoading, setActionLoading] = useState(false);
+    const [editForm, setEditForm] = useState<TenantEditForm>({ name: '', plan: 'basic', maxUsers: 1, maxFacilities: 1, billingEmail: '' });
     const [newDomain, setNewDomain] = useState('');
+    const [domainLoading, setDomainLoading] = useState<string | null>(null);
+    const [suspendOpen, setSuspendOpen] = useState(false);
+    const [suspendReason, setSuspendReason] = useState('');
+    const [impersonateOpen, setImpersonateOpen] = useState(false);
+    const [confirmPassword, setConfirmPassword] = useState('');
+    const [removeTarget, setRemoveTarget] = useState<TenantDomain | null>(null);
+    const [dialogError, setDialogError] = useState<string | null>(null);
 
     const loadTenant = useCallback(async () => {
         if (!id) return;
+        setLoading(true);
+        setError(null);
         try {
             const result = await tenantsAPI.getById(id);
-            if (result.success) {
-                setTenant(result.data);
-                setEditForm({
-                    name: result.data.name,
-                    plan: result.data.plan,
-                    maxUsers: result.data.maxUsers,
-                    maxFacilities: result.data.maxFacilities,
-                    billingEmail: result.data.billingEmail || '',
-                });
+            if (!result?.success || !result.data) {
+                throw new Error(t('admin.tenants.detail.notFound'));
             }
-        } catch (err) {
-            console.error('Failed to load tenant:', err);
+            setTenant(result.data);
+            setEditForm({
+                name: result.data.name,
+                plan: result.data.plan,
+                maxUsers: result.data.maxUsers,
+                maxFacilities: result.data.maxFacilities,
+                billingEmail: result.data.billingEmail || '',
+            });
+        } catch (loadError) {
+            setError(apiErrorMessage(loadError, t('common.connectionError')));
         } finally {
             setLoading(false);
         }
-    }, [id]);
+    }, [id, t]);
 
     useEffect(() => {
-        loadTenant();
+        void loadTenant();
     }, [loadTenant]);
 
-    const handleSave = async () => {
+    const domains = useMemo(() => tenant?.tenantDomains ?? tenant?.domains ?? [], [tenant]);
+    const dateFormatter = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium' }), [i18n.language]);
+    const formatDate = useCallback((value: string | null) => value ? dateFormatter.format(new Date(value)) : t('common.unknownUser'), [dateFormatter, t]);
+
+    const isSuspended = Boolean(tenant?.suspendedAt) || tenant?.status === 'suspended' || tenant?.isActive === false;
+    const isTrial = Boolean(tenant?.trialEndsAt && new Date(tenant.trialEndsAt) > new Date()) && !isSuspended;
+
+    const handleSave = async (event: React.FormEvent) => {
+        event.preventDefault();
         if (!id) return;
+        const name = editForm.name.trim();
+        if (!name || !Number.isInteger(editForm.maxUsers) || editForm.maxUsers < 1 || !Number.isInteger(editForm.maxFacilities) || editForm.maxFacilities < 1) {
+            setError(t('common.validationErrorSummary'));
+            return;
+        }
+
+        setSaving(true);
+        setError(null);
         try {
-            await tenantsAPI.update(id, editForm);
+            const result = await tenantsAPI.update(id, { ...editForm, name });
+            if (!result?.success) throw new Error(t('common.couldNotUpdate'));
             setEditing(false);
-            loadTenant();
-        } catch (err) {
-            console.error('Failed to update tenant:', err);
+            toast.success(t('common.updated'));
+            await loadTenant();
+        } catch (saveError) {
+            setError(apiErrorMessage(saveError, t('common.couldNotUpdate')));
+        } finally {
+            setSaving(false);
         }
     };
 
-    const handleSuspend = async () => {
-        if (!id || !tenant) return;
-        const reason = prompt('Reason for suspension:');
-        if (!reason) return;
+    const handleSuspend = async (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!id || !suspendReason.trim()) {
+            setDialogError(t('common.validationErrorSummary'));
+            return;
+        }
+        setActionLoading(true);
+        setDialogError(null);
         try {
-            await tenantsAPI.suspend(id, reason);
-            loadTenant();
-        } catch (err) {
-            console.error('Failed to suspend:', err);
+            const result = await tenantsAPI.suspend(id, suspendReason.trim());
+            if (!result?.success) throw new Error(t('common.operationFailed'));
+            setSuspendOpen(false);
+            setSuspendReason('');
+            toast.success(t('common.updated'));
+            await loadTenant();
+        } catch (suspendError) {
+            setDialogError(apiErrorMessage(suspendError, t('common.operationFailed')));
+        } finally {
+            setActionLoading(false);
         }
     };
 
     const handleActivate = async () => {
         if (!id) return;
+        setActionLoading(true);
+        setError(null);
         try {
-            await tenantsAPI.activate(id);
-            loadTenant();
-        } catch (err) {
-            console.error('Failed to activate:', err);
+            const result = await tenantsAPI.activate(id);
+            if (!result?.success) throw new Error(t('common.operationFailed'));
+            toast.success(t('common.updated'));
+            await loadTenant();
+        } catch (activateError) {
+            setError(apiErrorMessage(activateError, t('common.operationFailed')));
+        } finally {
+            setActionLoading(false);
         }
     };
 
-    const handleImpersonate = async () => {
-        if (!id || !tenant) return;
-        if (!window.confirm(t('admin.tenants.detail.impersonateConfirm', { name: tenant.name }))) return;
-        const confirmPassword = window.prompt(t('auth.password'));
-        if (!confirmPassword) return;
+    const handleImpersonate = async (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!id || !tenant || !confirmPassword.trim()) {
+            setDialogError(t('common.validationErrorSummary'));
+            return;
+        }
+        setActionLoading(true);
+        setDialogError(null);
         try {
             const result = await tenantsAPI.impersonate(id, { confirmPassword });
-            if (result.success) {
-                startImpersonation(result.data.token, tenant.name);
-                authLogin(result.data.token, result.data.refreshToken || '', result.data.user);
-                navigate('/');
-            }
-        } catch (err) {
-            console.error('Failed to impersonate:', err);
+            if (!result?.success || !result.data?.token) throw new Error(t('common.operationFailed'));
+            startImpersonation(result.data.token, tenant.name);
+            authLogin(result.data.token, result.data.refreshToken || '', result.data.user);
+            navigate('/');
+        } catch (impersonateError) {
+            setDialogError(apiErrorMessage(impersonateError, t('common.operationFailed')));
+        } finally {
+            setActionLoading(false);
         }
     };
 
-    const handleAddDomain = async () => {
-        if (!id || !newDomain) return;
+    const handleAddDomain = async (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!id || !newDomain.trim()) return;
+        setDomainLoading('new');
+        setError(null);
         try {
-            await tenantsAPI.addDomain(id, newDomain);
+            const result = await tenantsAPI.addDomain(id, newDomain.trim().toLowerCase());
+            if (!result?.success) throw new Error(t('common.couldNotCreate'));
             setNewDomain('');
-            loadTenant();
-        } catch (err) {
-            console.error('Failed to add domain:', err);
+            toast.success(t('common.added'));
+            await loadTenant();
+        } catch (domainError) {
+            setError(apiErrorMessage(domainError, t('common.couldNotCreate')));
+        } finally {
+            setDomainLoading(null);
         }
     };
 
     const handleVerifyDomain = async (domainId: string) => {
         if (!id) return;
+        setDomainLoading(domainId);
+        setError(null);
         try {
             const result = await tenantsAPI.verifyDomain(id, domainId);
-            if (result.success) {
-                window.alert(t('admin.tenants.detail.domainVerified'));
-                loadTenant();
-            }
-        } catch (err: any) {
-            const apiError = err.response?.data?.error;
-            window.alert(typeof apiError === 'string' ? apiError : apiError?.message || t('admin.tenants.detail.domainVerifyFailed'));
+            if (!result?.success) throw new Error(t('admin.tenants.detail.domainVerifyFailed'));
+            toast.success(t('admin.tenants.detail.domainVerified'));
+            await loadTenant();
+        } catch (verifyError) {
+            setError(apiErrorMessage(verifyError, t('admin.tenants.detail.domainVerifyFailed')));
+        } finally {
+            setDomainLoading(null);
         }
     };
 
-    const handleRemoveDomain = async (domainId: string) => {
-        if (!id) return;
-        if (!window.confirm(t('admin.tenants.detail.removeDomainConfirm'))) return;
+    const handleRemoveDomain = async (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!id || !removeTarget) return;
+        setDomainLoading(removeTarget.id);
+        setDialogError(null);
         try {
-            await tenantsAPI.removeDomain(id, domainId);
-            loadTenant();
-        } catch (err) {
-            console.error('Failed to remove domain:', err);
+            const result = await tenantsAPI.removeDomain(id, removeTarget.id);
+            if (!result?.success) throw new Error(t('common.couldNotDelete'));
+            setRemoveTarget(null);
+            toast.success(t('common.deleted'));
+            await loadTenant();
+        } catch (removeError) {
+            setDialogError(apiErrorMessage(removeError, t('common.couldNotDelete')));
+        } finally {
+            setDomainLoading(null);
         }
     };
 
     if (loading) {
-        return (
-            <div className="flex items-center justify-center h-64">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-n-accent" />
-            </div>
-        );
+        return <div className="card flex min-h-64 items-center justify-center" aria-busy="true"><div role="status" className="flex items-center gap-3 text-sm text-n-muted"><div className="h-8 w-8 animate-spin rounded-full border-2 border-n-accent/25 border-t-n-accent" /><span className="sr-only">{t('common.loading')}</span></div></div>;
     }
 
-    if (!tenant) return <div className="card p-4 text-n-crit">{t('admin.tenants.detail.notFound')}</div>;
+    if (!tenant) {
+        return <div className="card flex flex-col items-start gap-4 p-6" role="alert"><p className="text-sm text-n-crit">{error || t('admin.tenants.detail.notFound')}</p><Button variant="outline" onClick={() => navigate('/admin/tenants')}>{t('admin.tenants.detail.back')}</Button></div>;
+    }
 
     return (
-        <div className="space-y-6 max-w-4xl">
-            {/* Header */}
-            <div className="flex items-center justify-between">
-                <div>
-                    <button onClick={() => navigate('/admin/tenants')} className="text-sm text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime mb-1">
-                        ← Back to Tenants
+        <div className="space-y-6">
+            <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
+                <div className="min-w-0">
+                    <button type="button" onClick={() => navigate('/admin/tenants')} className="mb-3 inline-flex items-center gap-2 text-sm text-n-muted transition-colors hover:text-n-text-sub">
+                        <ArrowLeft size={16} aria-hidden="true" />
+                        {t('admin.tenants.detail.back')}
                     </button>
-                    <h1 className="text-2xl font-bold text-n-text">{tenant.name}</h1>
-                    <p className="text-sm text-n-muted font-mono">{tenant.subdomain}</p>
+                    <div className="flex flex-wrap items-center gap-3">
+                        <h1 className="truncate text-2xl font-semibold tracking-tight text-n-text sm:text-3xl">{tenant.name}</h1>
+                        <span className={`badge ${isSuspended ? 'badge-danger' : isTrial ? 'badge-warning' : 'badge-success'}`}>
+                            {isSuspended ? t('admin.tenants.suspend') : isTrial ? t('admin.tenants.status.trial') : t('common.active')}
+                        </span>
+                    </div>
+                    <p className="mt-1 flex items-center gap-2 font-mono text-xs text-n-muted"><Globe size={14} aria-hidden="true" />{tenant.subdomain}</p>
                 </div>
-                <div className="flex gap-2">
-                    <button
-                        onClick={handleImpersonate}
-                        className="px-3 py-1.5 bg-n-accent hover:bg-n-accent/80 text-white rounded-lg text-sm transition-colors duration-200 ease-maritime"
-                    >
-                        Impersonate
-                    </button>
-                    {tenant.suspendedAt ? (
-                        <button onClick={handleActivate} className="px-3 py-1.5 bg-n-ok hover:bg-n-ok/80 text-white rounded-lg text-sm transition-colors duration-200 ease-maritime">
-                            Activate
-                        </button>
-                    ) : (
-                        <button onClick={handleSuspend} className="px-3 py-1.5 bg-n-crit hover:bg-n-crit/80 text-white rounded-lg text-sm transition-colors duration-200 ease-maritime">
-                            Suspend
-                        </button>
-                    )}
+                <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" onClick={() => { setDialogError(null); setImpersonateOpen(true); }} leftIcon={<UserSwitch size={16} aria-hidden="true" />}>{t('admin.tenants.detail.impersonate')}</Button>
+                    {isSuspended ? <Button variant="success" loading={actionLoading} onClick={() => void handleActivate()} leftIcon={<Play size={16} aria-hidden="true" />}>{t('admin.tenants.activate')}</Button> : <Button variant="destructive" loading={actionLoading} onClick={() => { setDialogError(null); setSuspendOpen(true); }} leftIcon={<Pause size={16} aria-hidden="true" />}>{t('admin.tenants.suspend')}</Button>}
                 </div>
             </div>
 
-            {/* Info Cards */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="bg-n-panel rounded-lg p-4 border border-n-border shadow-panel">
-                    <div className="text-sm text-n-muted">Plan</div>
-                    <div className="text-lg font-bold text-n-text capitalize">{tenant.plan}</div>
-                </div>
-                <div className="bg-n-panel rounded-lg p-4 border border-n-border shadow-panel">
-                    <div className="text-sm text-n-muted">Users</div>
-                    <div className="text-lg font-bold text-n-text">{tenant._count.users} / {tenant.maxUsers}</div>
-                </div>
-                <div className="bg-n-panel rounded-lg p-4 border border-n-border shadow-panel">
-                    <div className="text-sm text-n-muted">Facilities</div>
-                    <div className="text-lg font-bold text-n-text">{tenant._count.facilities} / {tenant.maxFacilities}</div>
-                </div>
-                <div className="bg-n-panel rounded-lg p-4 border border-n-border shadow-panel">
-                    <div className="text-sm text-n-muted">Status</div>
-                    <div className="text-lg font-bold">
-                        {tenant.suspendedAt ? (
-                            <span className="text-n-crit">Suspended</span>
-                        ) : tenant.trialEndsAt && new Date(tenant.trialEndsAt) > new Date() ? (
-                            <span className="text-n-warn">Trial</span>
-                        ) : (
-                            <span className="text-n-ok">Active</span>
-                        )}
-                    </div>
-                </div>
+            {error && <div className="flex items-start gap-3 rounded-card border border-n-crit/30 bg-n-crit/10 px-4 py-3 text-sm text-n-crit" role="alert"><WarningCircle size={18} className="mt-0.5 shrink-0" aria-hidden="true" /><span>{error}</span><button type="button" className="ml-auto text-xs font-semibold underline" onClick={() => void loadTenant()}>{t('common.retry')}</button></div>}
+
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <div className="card p-4"><p className="label">{t('admin.tenants.plan')}</p><p className="mt-2 text-xl font-semibold text-n-text">{getPlanLabel(tenant.plan, t)}</p></div>
+                <div className="card p-4"><p className="label">{t('admin.tenants.detail.users')}</p><p className="mt-2 font-mono text-xl font-semibold tabular-nums text-n-text">{tenant._count.users}<span className="text-sm font-normal text-n-muted"> / {tenant.maxUsers}</span></p></div>
+                <div className="card p-4"><p className="label">{t('nav.facilities')}</p><p className="mt-2 font-mono text-xl font-semibold tabular-nums text-n-text">{tenant._count.facilities}<span className="text-sm font-normal text-n-muted"> / {tenant.maxFacilities}</span></p></div>
+                <div className="card p-4"><p className="label">{t('common.date')}</p><p className="mt-2 text-sm font-semibold text-n-text">{formatDate(tenant.createdAt)}</p></div>
             </div>
 
-            {/* Edit Form */}
-            <div className="bg-n-panel rounded-lg border border-n-border shadow-panel p-6">
-                <div className="flex items-center justify-between mb-4">
-                    <h2 className="text-lg font-semibold text-n-text">Details</h2>
-                    {!editing ? (
-                        <button onClick={() => setEditing(true)} className="text-sm text-n-accent-light hover:text-n-accent transition-colors duration-200 ease-maritime">Edit</button>
-                    ) : (
-                        <div className="flex gap-2">
-                            <button onClick={() => setEditing(false)} className="text-sm text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime">Cancel</button>
-                            <button onClick={handleSave} className="text-sm text-n-accent-light font-medium hover:text-n-accent transition-colors duration-200 ease-maritime">Save</button>
-                        </div>
-                    )}
-                </div>
+            <div className="grid gap-6 xl:grid-cols-[minmax(0,1.4fr)_minmax(280px,0.6fr)]">
+                <section className="card p-5 sm:p-6">
+                    <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                        <div><p className="label mb-1">{t('common.details')}</p><h2 className="text-lg font-semibold text-n-text">{tenant.name}</h2></div>
+                        {!editing ? <Button variant="ghost" size="sm" onClick={() => { setError(null); setEditing(true); }} leftIcon={<PencilSimple size={15} />}>{t('common.edit')}</Button> : <div className="flex gap-2"><Button variant="ghost" size="sm" disabled={saving} onClick={() => setEditing(false)}>{t('common.cancel')}</Button><Button size="sm" loading={saving} onClick={(event) => void handleSave(event)} leftIcon={<FloppyDisk size={15} />}>{t('common.save')}</Button></div>}
+                    </div>
+                    <form onSubmit={handleSave} className="grid gap-5 sm:grid-cols-2">
+                        <div><label htmlFor="tenant-name" className="label">{t('common.name')}</label><input id="tenant-name" className="input mt-2" value={editing ? editForm.name : tenant.name} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, name: event.target.value }))} /></div>
+                        <div><label htmlFor="tenant-plan" className="label">{t('admin.tenants.plan')}</label>{editing ? <select id="tenant-plan" className="select mt-2 w-full" value={editForm.plan} onChange={(event) => setEditForm((form) => ({ ...form, plan: event.target.value }))}><option value="basic">{t('admin.plans.basic')}</option><option value="pro">{t('admin.plans.pro')}</option><option value="enterprise">{t('admin.plans.enterprise')}</option></select> : <p className="mt-2 text-sm font-medium text-n-text">{getPlanLabel(tenant.plan, t)}</p>}</div>
+                        <div><label htmlFor="tenant-max-users" className="label">{t('admin.tenants.maxUsers')}</label><input id="tenant-max-users" type="number" min={1} className="input mt-2" value={editing ? editForm.maxUsers : tenant.maxUsers} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, maxUsers: Number(event.target.value) }))} /></div>
+                        <div><label htmlFor="tenant-max-facilities" className="label">{t('admin.tenants.maxFacilities')}</label><input id="tenant-max-facilities" type="number" min={1} className="input mt-2" value={editing ? editForm.maxFacilities : tenant.maxFacilities} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, maxFacilities: Number(event.target.value) }))} /></div>
+                        <div className="sm:col-span-2"><label htmlFor="tenant-billing-email" className="label">{t('admin.tenants.billingEmail')}</label><input id="tenant-billing-email" type="email" className="input mt-2" value={editing ? editForm.billingEmail : tenant.billingEmail || t('common.unknownUser')} disabled={!editing} onChange={(event) => setEditForm((form) => ({ ...form, billingEmail: event.target.value }))} /></div>
+                    </form>
+                </section>
 
-                <div className="grid grid-cols-2 gap-4">
-                    <div>
-                        <label className="block text-sm text-n-muted mb-1">Name</label>
-                        {editing ? (
-                            <input value={editForm.name} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
-                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                        ) : (
-                            <p className="text-sm text-n-text">{tenant.name}</p>
-                        )}
-                    </div>
-                    <div>
-                        <label className="block text-sm text-n-muted mb-1">Plan</label>
-                        {editing ? (
-                            <select value={editForm.plan} onChange={e => setEditForm(f => ({ ...f, plan: e.target.value }))}
-                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime">
-                                <option value="basic">Basic</option>
-                                <option value="pro">Pro</option>
-                                <option value="enterprise">Enterprise</option>
-                            </select>
-                        ) : (
-                            <p className="text-sm text-n-text capitalize">{tenant.plan}</p>
-                        )}
-                    </div>
-                    <div>
-                        <label className="block text-sm text-n-muted mb-1">Max Users</label>
-                        {editing ? (
-                            <input type="number" value={editForm.maxUsers} onChange={e => setEditForm(f => ({ ...f, maxUsers: parseInt(e.target.value) }))}
-                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                        ) : (
-                            <p className="text-sm text-n-text">{tenant.maxUsers}</p>
-                        )}
-                    </div>
-                    <div>
-                        <label className="block text-sm text-n-muted mb-1">Max Facilities</label>
-                        {editing ? (
-                            <input type="number" value={editForm.maxFacilities} onChange={e => setEditForm(f => ({ ...f, maxFacilities: parseInt(e.target.value) }))}
-                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                        ) : (
-                            <p className="text-sm text-n-text">{tenant.maxFacilities}</p>
-                        )}
-                    </div>
-                    <div className="col-span-2">
-                        <label className="block text-sm text-n-muted mb-1">Billing Email</label>
-                        {editing ? (
-                            <input type="email" value={editForm.billingEmail} onChange={e => setEditForm(f => ({ ...f, billingEmail: e.target.value }))}
-                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                        ) : (
-                            <p className="text-sm text-n-text">{tenant.billingEmail || '—'}</p>
-                        )}
-                    </div>
-                </div>
-
-                {/* Dates */}
-                <div className="mt-4 pt-4 border-t border-n-border grid grid-cols-3 gap-4 text-sm">
-                    <div>
-                        <span className="text-n-muted">Created:</span>
-                        <span className="ml-2 text-n-text">{new Date(tenant.createdAt).toLocaleDateString()}</span>
-                    </div>
-                    {tenant.trialEndsAt && (
-                        <div>
-                            <span className="text-n-muted">Trial ends:</span>
-                            <span className="ml-2 text-n-text">{new Date(tenant.trialEndsAt).toLocaleDateString()}</span>
-                        </div>
-                    )}
-                    {tenant.subscriptionEndDate && (
-                        <div>
-                            <span className="text-n-muted">Subscription ends:</span>
-                            <span className="ml-2 text-n-text">{new Date(tenant.subscriptionEndDate).toLocaleDateString()}</span>
-                        </div>
-                    )}
-                </div>
+                <aside className="card p-5 sm:p-6">
+                    <div className="mb-5 flex items-center gap-2"><ShieldCheck size={18} className="text-n-accent" aria-hidden="true" /><h2 className="text-lg font-semibold text-n-text">{t('common.status')}</h2></div>
+                    <dl className="space-y-4 text-sm">
+                        <div className="flex items-start justify-between gap-4"><dt className="text-n-muted">{t('admin.tenants.detail.createdLabel')}</dt><dd className="text-right font-medium text-n-text">{formatDate(tenant.createdAt)}</dd></div>
+                        {tenant.trialEndsAt && <div className="flex items-start justify-between gap-4"><dt className="text-n-muted">{t('admin.tenants.detail.trialEnds')}</dt><dd className="text-right font-medium text-n-text">{formatDate(tenant.trialEndsAt)}</dd></div>}
+                        {tenant.subscriptionEndDate && <div className="flex items-start justify-between gap-4"><dt className="text-n-muted">{t('admin.tenants.detail.subscriptionEnds')}</dt><dd className="text-right font-medium text-n-text">{formatDate(tenant.subscriptionEndDate)}</dd></div>}
+                        {tenant.suspendedReason && <div className="border-t border-n-border pt-4"><dt className="text-n-muted">{t('admin.tenants.suspend')}</dt><dd className="mt-1 text-n-text-sub">{tenant.suspendedReason}</dd></div>}
+                    </dl>
+                </aside>
             </div>
 
-            {/* Custom Domains — hidden unless VITE_ENABLE_CUSTOM_DOMAINS=true (backend guard is the 2nd line of defense) */}
-            {import.meta.env.VITE_ENABLE_CUSTOM_DOMAINS === 'true' && (
-            <div className="bg-n-panel rounded-lg border border-n-border shadow-panel p-6">
-                <h2 className="text-lg font-semibold text-n-text mb-4">Custom Domains</h2>
+            {import.meta.env.VITE_ENABLE_CUSTOM_DOMAINS === 'true' && <section className="card p-5 sm:p-6">
+                <div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><p className="label mb-1">{t('admin.tenants.detail.customDomains')}</p><h2 className="text-lg font-semibold text-n-text">{tenant.name}</h2></div><Globe size={22} className="text-n-accent" aria-hidden="true" /></div>
+                {domains.length > 0 ? <div className="space-y-2">{domains.map((domain) => <div key={domain.id} className="flex flex-col gap-3 rounded-btn border border-n-border bg-n-bg p-3 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><p className="truncate font-mono text-sm text-n-text">{domain.domain}</p><span className={`badge mt-2 ${isVerified(domain) ? 'badge-success' : 'badge-warning'}`}>{isVerified(domain) ? <><CheckCircle size={12} aria-hidden="true" />{t('admin.tenants.detail.verified')}</> : t('personnel.pending')}</span></div><div className="flex gap-2"><Button variant="ghost" size="sm" disabled={Boolean(isVerified(domain)) || domainLoading === domain.id} loading={domainLoading === domain.id && !isVerified(domain)} onClick={() => void handleVerifyDomain(domain.id)}>{t('admin.tenants.detail.verify')}</Button><Button variant="ghost" size="sm" className="text-n-crit" disabled={domainLoading === domain.id} onClick={() => { setDialogError(null); setRemoveTarget(domain); }} leftIcon={<Trash size={14} aria-hidden="true" />}>{t('common.remove')}</Button></div></div>)}</div> : <div className="rounded-btn border border-dashed border-n-border px-4 py-8 text-center text-sm text-n-muted">{t('admin.tenants.detail.noDomains')}</div>}
+                <form onSubmit={handleAddDomain} className="mt-5 flex flex-col gap-2 sm:flex-row"><label htmlFor="new-domain" className="sr-only">{t('admin.tenants.detail.customDomains')}</label><input id="new-domain" type="text" inputMode="url" className="input flex-1" value={newDomain} onChange={(event) => setNewDomain(event.target.value)} disabled={domainLoading === 'new'} /><Button type="submit" disabled={!newDomain.trim()} loading={domainLoading === 'new'} leftIcon={<Plus size={15} aria-hidden="true" />}>{t('admin.tenants.detail.addDomain')}</Button></form>
+            </section>}
 
-                {tenant.domains && tenant.domains.length > 0 ? (
-                    <div className="space-y-2 mb-4">
-                        {tenant.domains.map((domain) => (
-                            <div key={domain.id} className="flex items-center justify-between p-3 bg-n-panel-alt rounded-lg">
-                                <div>
-                                    <span className="text-sm text-n-text font-mono">{domain.domain}</span>
-                                    {domain.isVerified ? (
-                                        <span className="ml-2 px-2 py-0.5 text-xs rounded-lg bg-n-ok/15 text-n-ok">Verified</span>
-                                    ) : (
-                                        <span className="ml-2 px-2 py-0.5 text-xs rounded-lg bg-n-warn/15 text-n-warn">Pending</span>
-                                    )}
-                                </div>
-                                <div className="flex gap-2">
-                                    {!domain.isVerified && (
-                                        <button onClick={() => handleVerifyDomain(domain.id)} className="text-xs text-n-accent-light hover:text-n-accent transition-colors duration-200 ease-maritime">
-                                            Verify
-                                        </button>
-                                    )}
-                                    <button onClick={() => handleRemoveDomain(domain.id)} className="text-xs text-n-crit hover:text-n-crit/70 transition-colors duration-200 ease-maritime">
-                                        Remove
-                                    </button>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                ) : (
-                    <p className="text-sm text-n-muted mb-4">No custom domains configured.</p>
-                )}
+            <AdminDialog open={suspendOpen} title={t('admin.tenants.suspend')} closeLabel={t('common.closeDialog')} onClose={() => { if (!actionLoading) setSuspendOpen(false); }} size="sm">
+                <form onSubmit={handleSuspend} className="space-y-4"><p className="text-sm text-n-muted">{tenant.name}</p><label htmlFor="suspend-reason" className="label">{t('admin.tenants.detail.suspendPrompt')}</label><textarea id="suspend-reason" className="input min-h-28 w-full resize-y" value={suspendReason} onChange={(event) => setSuspendReason(event.target.value)} autoFocus />{dialogError && <p className="text-sm text-n-crit" role="alert">{dialogError}</p>}<div className="flex justify-end gap-2 border-t border-n-border pt-4"><Button type="button" variant="ghost" disabled={actionLoading} onClick={() => setSuspendOpen(false)}>{t('common.cancel')}</Button><Button type="submit" variant="destructive" loading={actionLoading}>{t('admin.tenants.suspend')}</Button></div></form>
+            </AdminDialog>
 
-                <div className="flex gap-2">
-                    <input
-                        type="text"
-                        value={newDomain}
-                        onChange={(e) => setNewDomain(e.target.value)}
-                        placeholder="example.com"
-                        className="flex-1 max-w-sm px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime"
-                    />
-                    <button
-                        onClick={handleAddDomain}
-                        disabled={!newDomain}
-                        className="px-4 py-2 bg-n-accent hover:bg-n-accent/80 disabled:opacity-50 text-white rounded-lg text-sm transition-colors duration-200 ease-maritime"
-                    >
-                        Add Domain
-                    </button>
-                </div>
-            </div>
-            )}
+            <AdminDialog open={impersonateOpen} title={t('admin.tenants.detail.impersonate')} closeLabel={t('common.closeDialog')} onClose={() => { if (!actionLoading) setImpersonateOpen(false); }} size="sm">
+                <form onSubmit={handleImpersonate} className="space-y-4"><div className="flex items-start gap-3 rounded-btn border border-n-warn/30 bg-n-warn/10 p-3 text-sm text-n-text-sub"><LockKey size={18} className="mt-0.5 shrink-0 text-n-warn" aria-hidden="true" /><p>{t('admin.tenants.detail.impersonateConfirm', { name: tenant.name })}</p></div><div><label htmlFor="impersonate-password" className="label">{t('auth.password')}</label><input id="impersonate-password" type="password" className="input mt-2" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="current-password" /></div>{dialogError && <p className="text-sm text-n-crit" role="alert">{dialogError}</p>}<div className="flex justify-end gap-2 border-t border-n-border pt-4"><Button type="button" variant="ghost" disabled={actionLoading} onClick={() => setImpersonateOpen(false)}>{t('common.cancel')}</Button><Button type="submit" loading={actionLoading} leftIcon={<UserSwitch size={15} />}>{t('admin.tenants.detail.impersonate')}</Button></div></form>
+            </AdminDialog>
+
+            <AdminDialog open={Boolean(removeTarget)} title={t('common.remove')} closeLabel={t('common.closeDialog')} onClose={() => { if (!domainLoading) setRemoveTarget(null); }} size="sm">
+                <form onSubmit={handleRemoveDomain} className="space-y-4"><p className="text-sm text-n-muted">{removeTarget?.domain}</p><p className="text-sm text-n-text-sub">{t('admin.tenants.detail.removeDomainConfirm')}</p>{dialogError && <p className="text-sm text-n-crit" role="alert">{dialogError}</p>}<div className="flex justify-end gap-2 border-t border-n-border pt-4"><Button type="button" variant="ghost" disabled={Boolean(domainLoading)} onClick={() => setRemoveTarget(null)}>{t('common.cancel')}</Button><Button type="submit" variant="destructive" loading={Boolean(removeTarget && domainLoading === removeTarget.id)} leftIcon={<Trash size={15} />}>{t('common.remove')}</Button></div></form>
+            </AdminDialog>
         </div>
     );
 }

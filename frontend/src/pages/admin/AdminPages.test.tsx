@@ -1,0 +1,439 @@
+import { useState, type ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { useAdminStore } from '../../store/adminStore';
+import { useAuthStore } from '../../store/authStore';
+
+const mocks = vi.hoisted(() => {
+    const t = (key: string, values?: Record<string, unknown>) => {
+        let result = key;
+        Object.entries(values || {}).forEach(([name, value]) => {
+            result = result.replace(new RegExp(`\\{\\{?${name}\\}?\\}`, 'g'), String(value));
+        });
+        return result;
+    };
+
+    return {
+        t,
+        adminAuthAPI: { login: vi.fn(), me: vi.fn() },
+        analyticsAPI: {
+            getOverview: vi.fn(),
+            getUsers: vi.fn(),
+            getWorks: vi.fn(),
+            getActivityLogs: vi.fn(),
+            getSystemHealth: vi.fn(),
+        },
+        tenantsAPI: {
+            getAll: vi.fn(),
+            getById: vi.fn(),
+            create: vi.fn(),
+            update: vi.fn(),
+            suspend: vi.fn(),
+            activate: vi.fn(),
+            impersonate: vi.fn(),
+            addDomain: vi.fn(),
+            verifyDomain: vi.fn(),
+            removeDomain: vi.fn(),
+        },
+        adminUsersAPI: {
+            list: vi.fn(),
+            create: vi.fn(),
+            update: vi.fn(),
+            resetPassword: vi.fn(),
+        },
+        toast: { success: vi.fn(), error: vi.fn() },
+    };
+});
+
+vi.mock('../../services/adminApi', () => ({
+    adminAuthAPI: mocks.adminAuthAPI,
+    analyticsAPI: mocks.analyticsAPI,
+    tenantsAPI: mocks.tenantsAPI,
+    adminUsersAPI: mocks.adminUsersAPI,
+}));
+
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({ t: mocks.t, i18n: { language: 'en' } }),
+    Trans: () => null,
+    initReactI18next: { type: '3rdParty', init: () => undefined },
+}));
+
+vi.mock('react-hot-toast', () => ({ default: mocks.toast }));
+vi.mock('../../components/LanguageSelector', () => ({ default: () => null }));
+
+import AdminDialog from './AdminDialog';
+import AdminLayout from './AdminLayout';
+import AdminLogin from './AdminLogin';
+import AdminUsers from './AdminUsers';
+import TenantCreate from './TenantCreate';
+import TenantDetail from './TenantDetail';
+import TenantList from './TenantList';
+import UltraPremiumDashboard from './UltraPremiumDashboard';
+
+const adminUser = {
+    id: 'admin-1',
+    email: 'admin@neryth.test',
+    name: 'Platform Admin',
+    role: 'SUPER_ADMIN' as const,
+};
+
+const tenant = {
+    id: 'tenant-1',
+    name: 'Northwind Marine',
+    subdomain: 'northwind',
+    plan: 'pro',
+    status: 'active',
+    isActive: true,
+    suspendedAt: null,
+    trialEndsAt: null,
+    subscriptionEndDate: null,
+    createdAt: '2026-07-01T12:00:00.000Z',
+    _count: { users: 12, facilities: 2, workOrders: 84 },
+};
+
+const tenantDetail = {
+    ...tenant,
+    maxUsers: 50,
+    maxFacilities: 8,
+    billingEmail: 'billing@northwind.test',
+    subscriptionStartDate: '2026-07-01T12:00:00.000Z',
+    suspendedReason: null,
+    domains: [
+        { id: 'domain-1', domain: 'ops.northwind.test', verified: false, verifiedAt: null },
+        { id: 'domain-2', domain: 'verified.northwind.test', isVerified: true, verifiedAt: '2026-07-02T12:00:00.000Z' },
+    ],
+};
+
+function freshClient() {
+    return new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+}
+
+function LocationProbe() {
+    const location = useLocation();
+    return <output data-testid="location">{location.pathname}</output>;
+}
+
+function renderQuery(ui: ReactNode, initialEntries = ['/']) {
+    return render(
+        <QueryClientProvider client={freshClient()}>
+            <MemoryRouter initialEntries={initialEntries} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+                {ui}
+            </MemoryRouter>
+        </QueryClientProvider>,
+    );
+}
+
+function resetStores() {
+    useAdminStore.setState({ adminToken: 'admin-token', adminUser, isAdminAuthenticated: true });
+    useAuthStore.setState({ token: null, refreshToken: null, user: null, isAuthenticated: false });
+}
+
+beforeEach(() => {
+    vi.resetAllMocks();
+    vi.stubGlobal('requestAnimationFrame', (callback: (time: number) => void) => {
+        callback(0);
+        return 0;
+    });
+    resetStores();
+
+    mocks.adminAuthAPI.me.mockResolvedValue(adminUser);
+    mocks.analyticsAPI.getOverview.mockResolvedValue({ totalUsers: 128, activeUsers24h: 42, totalTenants: 18, totalWorks: 940, worksThisMonth: 86 });
+    mocks.analyticsAPI.getUsers.mockResolvedValue({ dailyActive: [{ date: '2026-07-10', count: 12 }], newUsers: [] });
+    mocks.analyticsAPI.getWorks.mockResolvedValue({ creationTrend: [{ date: '2026-07-10', count: 8 }], statusDistribution: [{ status: 'open', count: 4 }, { status: 'completed', count: 3 }] });
+    mocks.analyticsAPI.getActivityLogs.mockResolvedValue({ logs: [{ id: 'log-1', action: 'TENANT_CREATE', description: '', timestamp: '2026-07-12T12:00:00.000Z', user: { name: 'Operator' } }] });
+    mocks.analyticsAPI.getSystemHealth.mockResolvedValue({ status: 'healthy', generatedAt: '2026-07-12T12:00:00.000Z', checks: { database: { latencyMs: 12 }, process: { memoryUsedMb: 128 }, security: { failedLogins24h: 1 } }, rowCounts: { users: 128 } });
+    mocks.tenantsAPI.getAll.mockResolvedValue({ success: true, data: [tenant], total: 1, totalPages: 1 });
+    mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: tenantDetail });
+    mocks.tenantsAPI.create.mockResolvedValue({ success: true, data: { company: { id: 'tenant-new' } } });
+    mocks.tenantsAPI.update.mockResolvedValue({ success: true });
+    mocks.tenantsAPI.suspend.mockResolvedValue({ success: true });
+    mocks.tenantsAPI.activate.mockResolvedValue({ success: true });
+    mocks.tenantsAPI.impersonate.mockResolvedValue({ success: true, data: { token: 'tenant-token', refreshToken: 'refresh-token', user: { id: 'user-1', name: 'Technician', role: 'TECHNICIAN', companyId: 'tenant-1', companyName: 'Northwind Marine', email: 'tech@northwind.test' } } });
+    mocks.tenantsAPI.addDomain.mockResolvedValue({ success: true });
+    mocks.tenantsAPI.verifyDomain.mockResolvedValue({ success: true });
+    mocks.tenantsAPI.removeDomain.mockResolvedValue({ success: true });
+    mocks.adminUsersAPI.list.mockResolvedValue([{ ...adminUser, isActive: true, lastLoginAt: null, createdAt: '2026-07-01T12:00:00.000Z' }, { id: 'support-1', email: 'support@neryth.test', name: 'Support Agent', role: 'PLATFORM_SUPPORT', isActive: true, lastLoginAt: '2026-07-12T12:00:00.000Z', createdAt: '2026-07-01T12:00:00.000Z' }]);
+    mocks.adminUsersAPI.create.mockResolvedValue({ id: 'support-2' });
+    mocks.adminUsersAPI.update.mockResolvedValue({ id: 'support-1' });
+    mocks.adminUsersAPI.resetPassword.mockResolvedValue({ success: true });
+});
+
+afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    document.body.style.overflow = '';
+});
+
+describe('AdminDialog', () => {
+    it('supports focus management, escape, backdrop and trigger restoration', async () => {
+        const onClose = vi.fn();
+        function Host() {
+            const [open, setOpen] = useState(false);
+            return <><button type="button" onClick={() => setOpen(true)}>open</button><AdminDialog open={open} title="Dialog" closeLabel="Close" onClose={() => { onClose(); setOpen(false); }}><input aria-label="field" /><button type="button">Action</button></AdminDialog></>;
+        }
+
+        render(<Host />);
+        const trigger = screen.getByRole('button', { name: 'open' });
+        trigger.focus();
+        fireEvent.click(trigger);
+        const dialog = screen.getByRole('dialog');
+        expect(dialog).toBeInTheDocument();
+        expect(document.body.style.overflow).toBe('hidden');
+
+        const focusables = within(dialog).getAllByRole('button');
+        const close = focusables[0];
+        close.focus();
+        fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+        expect(document.activeElement).toBe(focusables[focusables.length - 1]);
+        focusables[focusables.length - 1].focus();
+        fireEvent.keyDown(document, { key: 'Tab' });
+        expect(document.activeElement).toBe(close);
+
+        fireEvent.mouseDown(within(dialog).getByLabelText('field'));
+        fireEvent.mouseDown(dialog);
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(document.body.style.overflow).toBe('');
+        expect(document.activeElement).toBe(trigger);
+
+        fireEvent.click(trigger);
+        fireEvent.keyDown(document, { key: 'Escape' });
+        expect(onClose).toHaveBeenCalledTimes(2);
+    });
+
+    it('closes from its close button and restores the previous body overflow', () => {
+        const onClose = vi.fn();
+        document.body.style.overflow = 'scroll';
+        const { rerender } = render(<AdminDialog open title="Dialog" closeLabel="Close dialog" onClose={onClose}><p>Content</p></AdminDialog>);
+        fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+        expect(onClose).toHaveBeenCalledTimes(1);
+        rerender(<AdminDialog open={false} title="Dialog" closeLabel="Close dialog" onClose={onClose}><p>Content</p></AdminDialog>);
+        expect(document.body.style.overflow).toBe('scroll');
+    });
+});
+
+describe('Admin authentication shell', () => {
+    it('logs a platform admin in, toggles password visibility and navigates', async () => {
+        mocks.adminAuthAPI.login.mockResolvedValue({ success: true, data: { token: 'new-admin-token', user: adminUser } });
+        renderQuery(<><Routes><Route path="/admin/login" element={<AdminLogin />} /><Route path="/admin" element={<div />} /></Routes><LocationProbe /></>, ['/admin/login']);
+
+        fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'admin@neryth.test' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'StrongPassword123' } });
+        expect(screen.getByLabelText('auth.password')).toHaveAttribute('type', 'password');
+        fireEvent.click(screen.getByRole('button', { name: 'common.show' }));
+        expect(screen.getByLabelText('auth.password')).toHaveAttribute('type', 'text');
+        fireEvent.click(screen.getByRole('button', { name: 'common.hide' }));
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+
+        await waitFor(() => expect(mocks.adminAuthAPI.login).toHaveBeenCalledWith('admin@neryth.test', 'StrongPassword123', ''));
+        expect(screen.getByTestId('location')).toHaveTextContent('/admin');
+        expect(useAdminStore.getState().adminToken).toBe('new-admin-token');
+    });
+
+    it('renders a safe API error without leaking an object representation', async () => {
+        mocks.adminAuthAPI.login.mockRejectedValue({ response: { data: { error: { message: 'Invalid platform credentials' } } } });
+        renderQuery(<Routes><Route path="/admin/login" element={<AdminLogin />} /></Routes>, ['/admin/login']);
+        fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'bad@neryth.test' } });
+        fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'wrong' } });
+        fireEvent.click(screen.getByRole('button', { name: 'auth.signIn' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Invalid platform credentials');
+    });
+
+    it('keeps the mobile admin navigation keyboard accessible', async () => {
+        const unknownAdmin = { ...adminUser, role: 'UNKNOWN' as never };
+        useAdminStore.setState({ adminUser: unknownAdmin });
+        mocks.adminAuthAPI.me.mockResolvedValue(unknownAdmin);
+        renderQuery(<Routes><Route path="/admin/*" element={<AdminLayout />}><Route index element={<p>dashboard outlet</p>} /></Route></Routes>, ['/admin']);
+        await waitFor(() => expect(mocks.adminAuthAPI.me).toHaveBeenCalled());
+        const trigger = screen.getByRole('button', { name: 'nav.expandMenu' });
+        fireEvent.click(trigger);
+        const menu = screen.getByRole('dialog');
+        expect(menu).toHaveAttribute('aria-labelledby', 'admin-mobile-menu-title');
+        expect(document.body.style.overflow).toBe('hidden');
+        fireEvent.keyDown(document, { key: 'Escape' });
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(document.activeElement).toBe(trigger);
+
+        fireEvent.change(screen.getByRole('textbox', { name: 'common.search' }), { target: { value: 'admin.nav.tenants' } });
+        expect(screen.queryByRole('link', { name: 'nav.dashboard' })).not.toBeInTheDocument();
+        expect(screen.getByText('common.unknownUser')).toBeInTheDocument();
+    });
+});
+
+describe('Admin users', () => {
+    it('creates, resets and deactivates a platform user through accessible dialogs', async () => {
+        renderQuery(<AdminUsers />);
+        expect((await screen.findAllByText('support@neryth.test')).length).toBeGreaterThan(0);
+
+        fireEvent.click(screen.getByRole('button', { name: 'admin.users.createDialog.title' }));
+        fireEvent.change(screen.getByLabelText('common.email'), { target: { value: 'new@neryth.test' } });
+        fireEvent.change(screen.getByLabelText('common.name'), { target: { value: 'New Operator' } });
+        fireEvent.change(screen.getByLabelText('admin.users.createDialog.tempPassword'), { target: { value: 'StrongPassword123' } });
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'common.create' }));
+        await waitFor(() => expect(mocks.adminUsersAPI.create).toHaveBeenCalledWith(expect.objectContaining({ email: 'new@neryth.test', name: 'New Operator' })));
+
+        const resetButtons = screen.getAllByRole('button', { name: 'admin.users.resetTooltip' });
+        fireEvent.click(resetButtons[0]);
+        fireEvent.change(screen.getByLabelText('admin.users.resetDialog.placeholder'), { target: { value: 'AnotherStrong123' } });
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'settings.reset' }));
+        await waitFor(() => expect(mocks.adminUsersAPI.resetPassword).toHaveBeenCalledWith('admin-1', 'AnotherStrong123'));
+
+        fireEvent.click(screen.getAllByRole('button', { name: 'admin.users.deactivate' })[0]);
+        const deactivateDialog = screen.getByRole('dialog');
+        fireEvent.click(within(deactivateDialog).getByRole('button', { name: 'admin.users.deactivate' }));
+        await waitFor(() => expect(mocks.adminUsersAPI.update).toHaveBeenCalledWith('support-1', { isActive: false }));
+    });
+
+    it('renders a safe fallback for an unknown role', async () => {
+        mocks.adminUsersAPI.list.mockResolvedValue([{ id: 'admin-1', email: adminUser.email, name: adminUser.name, role: 'UNKNOWN', isActive: true, lastLoginAt: null, createdAt: tenant.createdAt }]);
+        renderQuery(<AdminUsers />);
+        expect((await screen.findAllByText('common.unknownUser')).length).toBeGreaterThan(0);
+    });
+});
+
+describe('Tenant creation and list', () => {
+    it('validates and creates a tenant with a normalized subdomain', async () => {
+        renderQuery(<><Routes><Route path="/admin/tenants/new" element={<TenantCreate />} /><Route path="/admin/tenants/:id" element={<div />} /></Routes><LocationProbe /></>, ['/admin/tenants/new']);
+        fireEvent.change(screen.getByLabelText('admin.tenants.create.companyName'), { target: { value: 'Northwind Marine' } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.create.subdomain'), { target: { value: ' NorthWind ' } });
+        fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.create.submit' }));
+        await waitFor(() => expect(mocks.tenantsAPI.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Northwind Marine', subdomain: 'northwind' })));
+        await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/admin/tenants/tenant-new'));
+    });
+
+    it('shows validation and server errors during tenant creation', async () => {
+        renderQuery(<TenantCreate />);
+        fireEvent.change(screen.getByLabelText('admin.tenants.create.companyName'), { target: { value: 'Northwind Marine' } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.create.subdomain'), { target: { value: 'invalid domain' } });
+        fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.create.submit' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('common.validationErrorSummary');
+
+        mocks.tenantsAPI.create.mockRejectedValue({ response: { data: { error: { message: 'Tenant already exists' } } } });
+        fireEvent.change(screen.getByLabelText('admin.tenants.create.subdomain'), { target: { value: 'northwind' } });
+        fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.create.submit' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Tenant already exists');
+    });
+
+    it('filters tenants, handles pagination safely and executes suspend/activate actions', async () => {
+        const suspendedTenant = { ...tenant, id: 'tenant-2', name: 'Suspended Yard', status: 'suspended', isActive: false, suspendedAt: '2026-07-10T12:00:00.000Z' };
+        mocks.tenantsAPI.getAll.mockResolvedValue({ success: true, data: [tenant, suspendedTenant], total: 40, totalPages: 2 });
+        renderQuery(<TenantList />, ['/admin/tenants?page=not-a-number']);
+        expect((await screen.findAllByText('Northwind Marine')).length).toBeGreaterThan(0);
+        await waitFor(() => expect(mocks.tenantsAPI.getAll).toHaveBeenCalledWith(expect.objectContaining({ page: 1 })));
+
+        fireEvent.change(screen.getByRole('textbox', { name: 'common.search' }), { target: { value: 'north' } });
+        fireEvent.click(screen.getByRole('button', { name: 'common.search' }));
+        await waitFor(() => expect(mocks.tenantsAPI.getAll).toHaveBeenCalledWith(expect.objectContaining({ search: 'north' })));
+        fireEvent.change(screen.getByRole('combobox', { name: 'admin.tenants.plan' }), { target: { value: 'pro' } });
+        await waitFor(() => expect(mocks.tenantsAPI.getAll).toHaveBeenCalledWith(expect.objectContaining({ plan: 'pro' })));
+        fireEvent.change(screen.getByRole('combobox', { name: 'common.status' }), { target: { value: 'trial' } });
+        await waitFor(() => expect(mocks.tenantsAPI.getAll).toHaveBeenCalledWith(expect.objectContaining({ status: 'trial' })));
+        expect(screen.getByRole('button', { name: 'common.clearFilters' })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'common.clearFilters' }));
+        await waitFor(() => expect(screen.queryByRole('button', { name: 'common.clearFilters' })).not.toBeInTheDocument());
+        expect((await screen.findAllByText('Northwind Marine')).length).toBeGreaterThan(0);
+
+        const suspendButtons = screen.getAllByRole('button', { name: 'admin.tenants.suspend' });
+        fireEvent.click(suspendButtons[0]);
+        const suspendDialog = screen.getByRole('dialog');
+        fireEvent.click(within(suspendDialog).getByRole('button', { name: 'admin.tenants.suspend' }));
+        expect(await within(suspendDialog).findByRole('alert')).toHaveTextContent('common.validationErrorSummary');
+        fireEvent.change(within(suspendDialog).getByLabelText('admin.tenants.detail.suspendPrompt'), { target: { value: 'Billing review' } });
+        fireEvent.click(within(suspendDialog).getByRole('button', { name: 'admin.tenants.suspend' }));
+        await waitFor(() => expect(mocks.tenantsAPI.suspend).toHaveBeenCalledWith('tenant-1', 'Billing review'));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+        const activateButtons = screen.getAllByRole('button', { name: 'admin.tenants.activate' });
+        fireEvent.click(activateButtons[0]);
+        const activateDialog = screen.getByRole('dialog');
+        fireEvent.click(within(activateDialog).getByRole('button', { name: 'admin.tenants.activate' }));
+        await waitFor(() => expect(mocks.tenantsAPI.activate).toHaveBeenCalledWith('tenant-2'));
+    });
+
+    it('shows a retryable list error', async () => {
+        mocks.tenantsAPI.getAll.mockRejectedValue(new Error('offline'));
+        renderQuery(<TenantList />);
+        expect(await screen.findByRole('alert')).toHaveTextContent('common.connectionError');
+    });
+});
+
+describe('Tenant detail', () => {
+    beforeEach(() => vi.stubEnv('VITE_ENABLE_CUSTOM_DOMAINS', 'true'));
+
+    it('edits, suspends, impersonates and manages custom domains', async () => {
+        renderQuery(<><Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /><Route path="/" element={<div />} /></Routes><LocationProbe /></>, ['/admin/tenants/tenant-1']);
+        expect(await screen.findByRole('heading', { name: 'Northwind Marine', level: 1 })).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+        fireEvent.change(screen.getByLabelText('common.name'), { target: { value: 'Northwind Updated' } });
+        fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+        await waitFor(() => expect(mocks.tenantsAPI.update).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ name: 'Northwind Updated' })));
+
+        fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.suspend' }));
+        const suspendDialog = screen.getByRole('dialog');
+        fireEvent.click(within(suspendDialog).getByRole('button', { name: 'admin.tenants.suspend' }));
+        expect(await within(suspendDialog).findByRole('alert')).toHaveTextContent('common.validationErrorSummary');
+        fireEvent.change(within(suspendDialog).getByLabelText('admin.tenants.detail.suspendPrompt'), { target: { value: 'Security review' } });
+        fireEvent.click(within(suspendDialog).getByRole('button', { name: 'admin.tenants.suspend' }));
+        await waitFor(() => expect(mocks.tenantsAPI.suspend).toHaveBeenCalledWith('tenant-1', 'Security review'));
+
+        fireEvent.change(screen.getByLabelText('admin.tenants.detail.customDomains'), { target: { value: 'New.Northwind.Test' } });
+        fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.detail.addDomain' }));
+        await waitFor(() => expect(mocks.tenantsAPI.addDomain).toHaveBeenCalledWith('tenant-1', 'new.northwind.test'));
+        fireEvent.click(screen.getAllByRole('button', { name: 'admin.tenants.detail.verify' })[0]);
+        await waitFor(() => expect(mocks.tenantsAPI.verifyDomain).toHaveBeenCalledWith('tenant-1', 'domain-1'));
+        fireEvent.click(screen.getAllByRole('button', { name: 'common.remove' })[0]);
+        const removeDialog = screen.getByRole('dialog');
+        fireEvent.click(within(removeDialog).getByRole('button', { name: 'common.remove' }));
+        await waitFor(() => expect(mocks.tenantsAPI.removeDomain).toHaveBeenCalledWith('tenant-1', 'domain-1'));
+
+        fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
+        const impersonateDialog = screen.getByRole('dialog');
+        fireEvent.change(within(impersonateDialog).getByLabelText('auth.password'), { target: { value: 'ConfirmPassword123' } });
+        fireEvent.click(within(impersonateDialog).getByRole('button', { name: 'admin.tenants.detail.impersonate' }));
+        await waitFor(() => expect(mocks.tenantsAPI.impersonate).toHaveBeenCalledWith('tenant-1', { confirmPassword: 'ConfirmPassword123' }));
+        expect(screen.getByTestId('location')).toHaveTextContent('/');
+        expect(useAuthStore.getState().token).toBe('tenant-token');
+    });
+
+    it('activates a suspended tenant and handles a missing tenant', async () => {
+        mocks.tenantsAPI.getById.mockResolvedValueOnce({ success: true, data: { ...tenantDetail, status: 'suspended', isActive: false, suspendedAt: '2026-07-10T12:00:00.000Z', suspendedReason: 'Past due' } });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-1']);
+        expect(await screen.findByRole('button', { name: 'admin.tenants.activate' })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'admin.tenants.activate' }));
+        await waitFor(() => expect(mocks.tenantsAPI.activate).toHaveBeenCalledWith('tenant-1'));
+
+        mocks.tenantsAPI.getById.mockRejectedValueOnce({ response: { data: { error: { message: 'Tenant not found' } } } });
+        renderQuery(<Routes><Route path="/admin/tenants/:id" element={<TenantDetail />} /></Routes>, ['/admin/tenants/tenant-404']);
+        expect(await screen.findByRole('alert')).toHaveTextContent('Tenant not found');
+    });
+});
+
+describe('Platform dashboard', () => {
+    it('renders analytics, changes period and exports a snapshot', async () => {
+        const createObjectURL = vi.fn(() => 'blob:neryth');
+        const revokeObjectURL = vi.fn();
+        const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+        Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectURL });
+        Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeObjectURL });
+        renderQuery(<UltraPremiumDashboard />);
+        expect(await screen.findByRole('heading', { name: 'admin.dashboard.title' })).toBeInTheDocument();
+        expect(screen.getByText('admin.dashboard.userActivity')).toBeInTheDocument();
+        expect(await screen.findByRole('img', { name: 'admin.dashboard.userActivity' })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: '7 common.days' }));
+        await waitFor(() => expect(mocks.analyticsAPI.getUsers).toHaveBeenCalledWith('7d'));
+        fireEvent.click(screen.getByRole('button', { name: 'admin.dashboard.exportJson' }));
+        expect(createObjectURL).toHaveBeenCalled();
+        expect(revokeObjectURL).toHaveBeenCalledWith('blob:neryth');
+        expect(anchorClick).toHaveBeenCalled();
+    });
+
+    it('exposes a retryable error state when an analytics request fails', async () => {
+        mocks.analyticsAPI.getOverview.mockRejectedValueOnce(new Error('analytics unavailable'));
+        renderQuery(<UltraPremiumDashboard />);
+        expect(await screen.findByRole('alert')).toHaveTextContent('admin.dashboard.loadError');
+        expect(screen.getByRole('button', { name: 'common.retry' })).toBeInTheDocument();
+    });
+});

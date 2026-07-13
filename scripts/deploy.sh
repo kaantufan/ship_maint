@@ -310,6 +310,14 @@ fi
 
 source .env
 PUBLIC_APP_URL="${APP_URL:-https://app.${APP_DOMAIN}}"
+PUBLIC_APP_URL="${PUBLIC_APP_URL%/}"
+case "$PUBLIC_APP_URL" in
+    http://*|https://*) ;;
+    *)
+        echo "❌ APP_URL must be an absolute http(s) URL for safe edge-cache purging."
+        exit 1
+        ;;
+esac
 MIGRATION_DATABASE_URL="postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD_URL:-${POSTGRES_PASSWORD}}@db:5432/${POSTGRES_DB:-neryth}?schema=public"
 
 if [ ! -d ".git" ]; then

@@ -13,6 +13,7 @@
     "build": "npm run build --prefix backend && npm run build --prefix frontend",
     "build:backend": "cd backend && npm run build",
     "build:frontend": "cd frontend && npm run build",
+    "lint": "npm run lint --prefix backend && npm run lint --prefix frontend && npx eslint . --config scripts/eslint.config.cjs --max-warnings 0",
     "db:migrate": "npm run db:migrate --prefix backend",
     "db:migrate:deploy": "cd backend && npx prisma migrate deploy",
     "db:generate": "cd backend && npx prisma generate",
@@ -34,8 +35,10 @@
     "audit:work-order-assignees": "npm run audit:work-order-assignees --prefix backend --"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.60.0",
-    "concurrently": "^8.2.2"
+    "concurrently": "^8.2.2",
+    "eslint": "^10.4.0"
   },
   "engines": {
     "node": ">=22.13.0"

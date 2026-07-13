@@ -1,167 +1,125 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { ArrowLeft, Buildings, CheckCircle, ShieldCheck, UserPlus, WarningCircle } from '@phosphor-icons/react';
+import { Button } from '../../components/ui/button';
 import { tenantsAPI } from '../../services/adminApi';
+
+interface TenantCreateForm {
+    name: string;
+    subdomain: string;
+    plan: 'basic' | 'pro' | 'enterprise';
+    maxUsers: number;
+    maxFacilities: number;
+    billingEmail: string;
+    trialDays: number;
+    adminEmail: string;
+    adminName: string;
+    adminPassword: string;
+}
+
+const initialForm: TenantCreateForm = {
+    name: '',
+    subdomain: '',
+    plan: 'basic',
+    maxUsers: 10,
+    maxFacilities: 5,
+    billingEmail: '',
+    trialDays: 14,
+    adminEmail: '',
+    adminName: '',
+    adminPassword: '',
+};
+
+function strongPassword(password: string) {
+    return password.length >= 12 && /[A-Z]/.test(password) && /[a-z]/.test(password) && /\d/.test(password);
+}
 
 export default function TenantCreate() {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const [loading, setLoading] = useState(false);
-    const [error, setError] = useState('');
+    const [error, setError] = useState<string | null>(null);
+    const [form, setForm] = useState<TenantCreateForm>(initialForm);
 
-    const [form, setForm] = useState({
-        name: '',
-        subdomain: '',
-        plan: 'basic',
-        maxUsers: 10,
-        maxFacilities: 5,
-        billingEmail: '',
-        trialDays: 14,
-        adminEmail: '',
-        adminName: '',
-        adminPassword: '',
-    });
-
-    const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-        const { name, value } = e.target;
-        setForm(prev => ({
-            ...prev,
-            [name]: ['maxUsers', 'maxFacilities', 'trialDays'].includes(name) ? parseInt(value) || 0 : value
-        }));
+    const handleChange = (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+        const { name, value } = event.target;
+        setForm((previous) => ({
+            ...previous,
+            [name]: ['maxUsers', 'maxFacilities', 'trialDays'].includes(name) ? Number(value) : value,
+        } as TenantCreateForm));
     };
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setError('');
-        setLoading(true);
+    const handleSubmit = async (event: React.FormEvent) => {
+        event.preventDefault();
+        setError(null);
 
+        const normalizedSubdomain = form.subdomain.trim().toLowerCase();
+        const hasInitialAdmin = Boolean(form.adminEmail.trim() || form.adminName.trim() || form.adminPassword);
+        const validSubdomain = !normalizedSubdomain || /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(normalizedSubdomain);
+        const validLimits = Number.isInteger(form.maxUsers) && form.maxUsers > 0 && Number.isInteger(form.maxFacilities) && form.maxFacilities > 0 && Number.isInteger(form.trialDays) && form.trialDays >= 0;
+        const validInitialAdmin = !hasInitialAdmin || (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.adminEmail.trim()) && form.adminName.trim().length >= 2 && strongPassword(form.adminPassword));
+
+        if (!form.name.trim() || !validSubdomain || !validLimits || !validInitialAdmin) {
+            setError(t('common.validationErrorSummary'));
+            return;
+        }
+
+        setLoading(true);
         try {
-            const result = await tenantsAPI.create(form);
-            if (result.success) {
-                const companyId = result.data?.company?.id || result.data?.id;
-                if (companyId) navigate(`/admin/tenants/${companyId}`);
-            }
-        } catch (err: any) {
-            const apiError = err.response?.data?.error;
-            setError(typeof apiError === 'string' ? apiError : apiError?.message || t('admin.tenants.create.error'));
+            const result = await tenantsAPI.create({ ...form, name: form.name.trim(), subdomain: normalizedSubdomain });
+            if (!result?.success) throw new Error(t('admin.tenants.create.error'));
+            const companyId = result.data?.company?.id || result.data?.id;
+            if (!companyId) throw new Error(t('admin.tenants.create.error'));
+            navigate(`/admin/tenants/${companyId}`);
+        } catch (createError: unknown) {
+            const apiError = (createError as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
+            setError(typeof apiError === 'string' ? apiError : apiError && typeof apiError === 'object' && 'message' in apiError && typeof apiError.message === 'string' ? apiError.message : t('admin.tenants.create.error'));
         } finally {
             setLoading(false);
         }
     };
 
     return (
-        <div className="max-w-2xl mx-auto space-y-6">
-            <h1 className="text-2xl font-bold text-n-text">{t('admin.tenants.create.title')}</h1>
+        <div className="mx-auto max-w-4xl space-y-6">
+            <div>
+                <button type="button" onClick={() => navigate('/admin/tenants')} className="mb-3 inline-flex items-center gap-2 text-sm text-n-muted transition-colors hover:text-n-text-sub"><ArrowLeft size={16} aria-hidden="true" />{t('admin.tenants.detail.back')}</button>
+                <div className="flex items-start gap-3"><span className="mt-1 flex h-10 w-10 items-center justify-center rounded-btn bg-n-accent/10 text-n-accent"><Buildings size={20} aria-hidden="true" /></span><div><p className="label mb-1">{t('nav.management')}</p><h1 className="text-2xl font-semibold tracking-tight text-n-text sm:text-3xl">{t('admin.tenants.create.title')}</h1></div></div>
+            </div>
 
-            {error && (
-                <div className="p-3 bg-n-crit/10 border border-n-crit/30 rounded-lg text-n-crit text-sm">
-                    {error}
-                </div>
-            )}
+            {error && <div className="flex items-start gap-3 rounded-card border border-n-crit/30 bg-n-crit/10 px-4 py-3 text-sm text-n-crit" role="alert"><WarningCircle size={18} className="mt-0.5 shrink-0" aria-hidden="true" /><span>{error}</span></div>}
 
             <form onSubmit={handleSubmit} className="space-y-6">
-                {/* Company Info */}
-                <div className="bg-n-panel rounded-lg border border-n-border shadow-panel p-6 space-y-4">
-                    <h2 className="text-lg font-semibold text-n-text">{t('onboarding.companyInfo')}</h2>
-
-                    <div className="grid grid-cols-2 gap-4">
-                        <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.create.companyName')}</label>
-                            <input name="name" value={form.name} onChange={handleChange} required
-                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                        </div>
-                        <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.create.subdomain')}</label>
-                            <input name="subdomain" value={form.subdomain} onChange={handleChange}
-                                pattern="^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
-                                placeholder={t('admin.tenants.create.subdomainPlaceholder')}
-                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                            <p className="text-xs text-n-muted mt-1">{form.subdomain ? form.subdomain + '.neryth.com' : t('admin.tenants.create.subdomainHint')}</p>
-                        </div>
+                <section className="card p-5 sm:p-6">
+                    <div className="mb-5 flex items-start gap-3"><Buildings size={19} className="mt-0.5 text-n-accent" aria-hidden="true" /><div><h2 className="text-lg font-semibold text-n-text">{t('onboarding.companyInfo')}</h2><p className="mt-1 text-sm text-n-muted">{t('admin.tenants.create.subdomainHint')}</p></div></div>
+                    <div className="grid gap-5 sm:grid-cols-2">
+                        <div><label htmlFor="tenant-create-name" className="label">{t('admin.tenants.create.companyName')}</label><input id="tenant-create-name" name="name" value={form.name} onChange={handleChange} required className="input mt-2" autoComplete="organization" /></div>
+                        <div><label htmlFor="tenant-create-subdomain" className="label">{t('admin.tenants.create.subdomain')}</label><input id="tenant-create-subdomain" name="subdomain" value={form.subdomain} onChange={handleChange} className="input mt-2 font-mono" autoComplete="off" aria-describedby="tenant-create-subdomain-hint" /><p id="tenant-create-subdomain-hint" className="mt-2 text-xs text-n-muted">{form.subdomain ? `${form.subdomain}.neryth.com` : t('admin.tenants.create.subdomainPlaceholder')}</p></div>
+                        <div className="sm:col-span-2"><label htmlFor="tenant-create-billing" className="label">{t('admin.tenants.billingEmail')}</label><input id="tenant-create-billing" name="billingEmail" type="email" value={form.billingEmail} onChange={handleChange} className="input mt-2" autoComplete="email" /></div>
                     </div>
+                </section>
 
-                    <div>
-                        <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.billingEmail')}</label>
-                        <input name="billingEmail" type="email" value={form.billingEmail} onChange={handleChange}
-                            className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
+                <section className="card p-5 sm:p-6">
+                    <div className="mb-5 flex items-start gap-3"><CheckCircle size={19} className="mt-0.5 text-n-accent" aria-hidden="true" /><div><h2 className="text-lg font-semibold text-n-text">{t('admin.tenants.create.planLimits')}</h2><p className="mt-1 text-sm text-n-muted">{t('admin.tenants.create.trialDaysHint')}</p></div></div>
+                    <div className="grid gap-5 sm:grid-cols-3">
+                        <div><label htmlFor="tenant-create-plan" className="label">{t('admin.tenants.plan')}</label><select id="tenant-create-plan" name="plan" value={form.plan} onChange={handleChange} className="select mt-2 w-full"><option value="basic">{t('admin.plans.basic')}</option><option value="pro">{t('admin.plans.pro')}</option><option value="enterprise">{t('admin.plans.enterprise')}</option></select></div>
+                        <div><label htmlFor="tenant-create-max-users" className="label">{t('admin.tenants.maxUsers')}</label><input id="tenant-create-max-users" name="maxUsers" type="number" min={1} value={form.maxUsers} onChange={handleChange} className="input mt-2" /></div>
+                        <div><label htmlFor="tenant-create-max-facilities" className="label">{t('admin.tenants.maxFacilities')}</label><input id="tenant-create-max-facilities" name="maxFacilities" type="number" min={1} value={form.maxFacilities} onChange={handleChange} className="input mt-2" /></div>
                     </div>
-                </div>
+                    <div className="mt-5 max-w-xs"><label htmlFor="tenant-create-trial" className="label">{t('admin.tenants.create.trialDays')}</label><input id="tenant-create-trial" name="trialDays" type="number" min={0} value={form.trialDays} onChange={handleChange} className="input mt-2" /></div>
+                </section>
 
-                {/* Plan */}
-                <div className="bg-n-panel rounded-lg border border-n-border shadow-panel p-6 space-y-4">
-                    <h2 className="text-lg font-semibold text-n-text">{t('admin.tenants.create.planLimits')}</h2>
-
-                    <div className="grid grid-cols-3 gap-4">
-                        <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.plan')}</label>
-                            <select name="plan" value={form.plan} onChange={handleChange}
-                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime">
-                                <option value="basic">{t('admin.plans.basic')}</option>
-                                <option value="pro">{t('admin.plans.pro')}</option>
-                                <option value="enterprise">{t('admin.plans.enterprise')}</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.maxUsers')}</label>
-                            <input name="maxUsers" type="number" min={1} value={form.maxUsers} onChange={handleChange}
-                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                        </div>
-                        <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.maxFacilities')}</label>
-                            <input name="maxFacilities" type="number" min={1} value={form.maxFacilities} onChange={handleChange}
-                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                        </div>
+                <section className="card p-5 sm:p-6">
+                    <div className="mb-5 flex items-start gap-3"><UserPlus size={19} className="mt-0.5 text-n-accent" aria-hidden="true" /><div><h2 className="text-lg font-semibold text-n-text">{t('admin.tenants.create.initialAdmin')}</h2><p className="mt-1 text-sm text-n-muted">{t('admin.tenants.create.initialAdminDesc')}</p></div></div>
+                    <div className="mb-5 flex items-start gap-3 rounded-btn border border-n-warn/30 bg-n-warn/10 p-3 text-sm text-n-text-sub"><ShieldCheck size={18} className="mt-0.5 shrink-0 text-n-warn" aria-hidden="true" /><span>{t('admin.users.createDialog.passwordHint')}</span></div>
+                    <div className="grid gap-5 sm:grid-cols-2">
+                        <div><label htmlFor="tenant-create-admin-email" className="label">{t('admin.tenants.create.adminEmail')}</label><input id="tenant-create-admin-email" name="adminEmail" type="email" value={form.adminEmail} onChange={handleChange} className="input mt-2" autoComplete="email" /></div>
+                        <div><label htmlFor="tenant-create-admin-name" className="label">{t('admin.tenants.create.adminName')}</label><input id="tenant-create-admin-name" name="adminName" value={form.adminName} onChange={handleChange} className="input mt-2" autoComplete="name" /></div>
+                        <div className="sm:col-span-2"><label htmlFor="tenant-create-admin-password" className="label">{t('admin.tenants.create.adminPassword')}</label><input id="tenant-create-admin-password" name="adminPassword" type="password" value={form.adminPassword} onChange={handleChange} className="input mt-2 font-mono" autoComplete="new-password" /><p className="mt-2 text-xs text-n-muted">{t('admin.users.createDialog.passwordPlaceholder')}</p></div>
                     </div>
+                </section>
 
-                    <div>
-                        <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.create.trialDays')}</label>
-                        <input name="trialDays" type="number" min={0} value={form.trialDays} onChange={handleChange}
-                            className="w-full max-w-xs px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                        <p className="text-xs text-n-muted mt-1">{t('admin.tenants.create.trialDaysHint')}</p>
-                    </div>
-                </div>
-
-                {/* Initial Admin */}
-                <div className="bg-n-panel rounded-lg border border-n-border shadow-panel p-6 space-y-4">
-                    <h2 className="text-lg font-semibold text-n-text">{t('admin.tenants.create.initialAdmin')}</h2>
-                    <p className="text-sm text-n-muted">{t('admin.tenants.create.initialAdminDesc')}</p>
-
-                    <div className="grid grid-cols-2 gap-4">
-                        <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.create.adminEmail')}</label>
-                            <input name="adminEmail" type="email" value={form.adminEmail} onChange={handleChange}
-                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                        </div>
-                        <div>
-                            <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.create.adminName')}</label>
-                            <input name="adminName" value={form.adminName} onChange={handleChange}
-                                className="w-full px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                        </div>
-                    </div>
-                    <div>
-                        <label className="block text-sm font-medium text-n-text-sub mb-1">{t('admin.tenants.create.adminPassword')}</label>
-                        <input name="adminPassword" type="password" value={form.adminPassword} onChange={handleChange}
-                            className="w-full max-w-sm px-3 py-2 bg-n-panel-alt border border-n-border rounded-lg text-sm text-n-text focus:ring-2 focus:ring-n-accent focus:border-transparent transition-colors duration-200 ease-maritime" />
-                    </div>
-                </div>
-
-                {/* Actions */}
-                <div className="flex justify-end gap-3">
-                    <button
-                        type="button"
-                        onClick={() => navigate('/admin/tenants')}
-                        className="px-4 py-2 border border-n-border rounded-lg text-sm text-n-text-sub hover:bg-n-panel-alt transition-colors duration-200 ease-maritime"
-                    >
-                        {t('common.cancel')}
-                    </button>
-                    <button
-                        type="submit"
-                        disabled={loading}
-                        className="px-6 py-2 bg-n-accent hover:bg-n-accent/80 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors duration-200 ease-maritime"
-                    >
-                        {loading ? t('workOrders.creating') : t('admin.tenants.create.submit')}
-                    </button>
-                </div>
+                <div className="flex flex-col-reverse gap-3 border-t border-n-border pt-5 sm:flex-row sm:justify-end"><Button type="button" variant="ghost" onClick={() => navigate('/admin/tenants')}>{t('common.cancel')}</Button><Button type="submit" loading={loading} disabled={loading}>{t('admin.tenants.create.submit')}</Button></div>
             </form>
         </div>
     );
