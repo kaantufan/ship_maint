@@ -54,7 +54,8 @@ interface ActivityLog {
     id: string;
     action: string;
     description: string;
-    timestamp: string;
+    timestamp?: string;
+    createdAt?: string;
     user?: { name?: string; email?: string };
     tenant?: { name?: string };
 }
@@ -122,24 +123,36 @@ function EmptyState({ message }: { message: string }) {
     return <div className="flex min-h-[180px] items-center justify-center px-5 text-center text-sm text-n-muted">{message}</div>;
 }
 
+function parseDate(value: string | undefined): Date | null {
+    if (!value) return null;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function relativeDate(value: string | undefined, locale: Locale, fallback: string): string {
+    const date = parseDate(value);
+    return date ? formatDistanceToNow(date, { addSuffix: true, locale }) : fallback;
+}
+
 function TrendBars({ points, tone = 'accent', label, locale }: { points: SeriesPoint[]; tone?: 'accent' | 'ok'; label: string; locale: Locale }) {
     const descriptionId = useId();
-    if (!points.length) return null;
-    const max = Math.max(...points.map((point) => point.count), 1);
-    const description = points.map((point) => `${format(new Date(point.date), 'PP', { locale })}: ${point.count}`).join('; ');
+    const validPoints = points.filter((point) => parseDate(point.date));
+    if (!validPoints.length) return null;
+    const max = Math.max(...validPoints.map((point) => point.count), 1);
+    const description = validPoints.map((point) => `${format(parseDate(point.date)!, 'PP', { locale })}: ${point.count}`).join('; ');
     return (
         <div role="img" aria-label={label} aria-describedby={descriptionId} className="flex h-[180px] items-end gap-1.5 px-5 py-5">
             <span id={descriptionId} className="sr-only">{description}</span>
-            {points.map((point) => (
+            {validPoints.map((point) => (
                 <div key={point.date} className="group flex h-full flex-1 flex-col justify-end gap-2">
                     <div className="relative flex-1">
                         <div
                             className={`absolute bottom-0 w-full rounded-t-sm ${tone === 'ok' ? 'bg-n-ok/70' : 'bg-n-accent/75'} transition-[height] duration-300 group-hover:bg-n-accent`}
                             style={{ height: `${Math.max(4, (point.count / max) * 100)}%` }}
-                            title={`${format(new Date(point.date), 'PP', { locale })}: ${point.count}`}
+                            title={`${format(parseDate(point.date)!, 'PP', { locale })}: ${point.count}`}
                         />
                     </div>
-                    <span className="truncate text-center text-[9px] text-n-muted">{format(new Date(point.date), 'dd MMM', { locale })}</span>
+                    <span className="truncate text-center text-[9px] text-n-muted">{format(parseDate(point.date)!, 'dd MMM', { locale })}</span>
                 </div>
             ))}
         </div>
@@ -218,7 +231,12 @@ export default function UltraPremiumDashboard() {
     const logs = useMemo(() => {
         const raw = logsQuery.data as { data?: { logs?: ActivityLog[] }; logs?: ActivityLog[] } | undefined;
         const response = raw && 'data' in raw && raw.data ? raw.data : raw;
-        return response?.logs || [];
+        return (response?.logs || []).map((log) => ({
+            ...log,
+            // The analytics API returns Prisma's createdAt field. Keep
+            // timestamp as a compatibility alias for older payloads.
+            timestamp: log.timestamp || log.createdAt,
+        }));
     }, [logsQuery.data]);
     const activityPoints = useMemo(() => (users?.dailyActive || []).slice(-14), [users]);
     const workPoints = useMemo(() => (works?.creationTrend || []).slice(-14), [works]);
@@ -313,7 +331,7 @@ export default function UltraPremiumDashboard() {
                                     {health.status === 'healthy' ? <CheckCircle size={13} aria-hidden="true" /> : health.status === 'degraded' ? <Warning size={13} aria-hidden="true" /> : <Warning size={13} aria-hidden="true" />}
                                     {health.status === 'healthy' ? t('admin.dashboard.health.healthy') : health.status === 'degraded' ? t('admin.dashboard.health.degraded') : t('admin.dashboard.health.unhealthy')}
                                 </span>
-                                <span className="text-[11px] text-n-muted">{health.generatedAt ? formatDistanceToNow(new Date(health.generatedAt), { addSuffix: true, locale: dateLocale }) : t('common.unknownUser')}</span>
+                                <span className="text-[11px] text-n-muted">{relativeDate(health.generatedAt, dateLocale, t('common.unknownUser'))}</span>
                             </div>
                             <div className="grid grid-cols-2 gap-3">
                                 <div className="rounded-btn bg-n-bg p-3"><p className="label">{t('admin.dashboard.health.dbLatency')}</p><p className="mt-1 font-mono text-lg text-n-text">{health.checks?.database?.latencyMs ?? t('common.unknownUser')}<span className="ml-1 text-xs text-n-muted">ms</span></p></div>
@@ -336,7 +354,7 @@ export default function UltraPremiumDashboard() {
                                     <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-btn bg-n-accent/10 text-n-accent"><Activity size={14} aria-hidden="true" /></span>
                                     <div className="min-w-0"><p className="truncate text-sm text-n-text">{log.description || activityLabel(log.action, t)}</p><p className="mt-1 truncate text-xs text-n-muted">{log.user?.name || log.user?.email || t('common.unknownUser')}</p></div>
                                 </div>
-                                <div className="flex items-center gap-3 pl-10 sm:pl-0"><span className={statusTone(log.action)}>{activityLabel(log.action, t)}</span><time className="text-xs text-n-muted" dateTime={log.timestamp}>{formatDistanceToNow(new Date(log.timestamp), { addSuffix: true, locale: dateLocale })}</time></div>
+                                <div className="flex items-center gap-3 pl-10 sm:pl-0"><span className={statusTone(log.action)}>{activityLabel(log.action, t)}</span><time className="text-xs text-n-muted" dateTime={log.timestamp || undefined}>{relativeDate(log.timestamp, dateLocale, t('common.unknownUser'))}</time></div>
                             </div>
                         ))}
                     </div>

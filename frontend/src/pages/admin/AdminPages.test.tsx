@@ -142,7 +142,7 @@ beforeEach(() => {
     mocks.analyticsAPI.getOverview.mockResolvedValue({ totalUsers: 128, activeUsers24h: 42, totalTenants: 18, totalWorks: 940, worksThisMonth: 86 });
     mocks.analyticsAPI.getUsers.mockResolvedValue({ dailyActive: [{ date: '2026-07-10', count: 12 }], newUsers: [] });
     mocks.analyticsAPI.getWorks.mockResolvedValue({ creationTrend: [{ date: '2026-07-10', count: 8 }], statusDistribution: [{ status: 'open', count: 4 }, { status: 'completed', count: 3 }] });
-    mocks.analyticsAPI.getActivityLogs.mockResolvedValue({ logs: [{ id: 'log-1', action: 'TENANT_CREATE', description: '', timestamp: '2026-07-12T12:00:00.000Z', user: { name: 'Operator' } }] });
+    mocks.analyticsAPI.getActivityLogs.mockResolvedValue({ logs: [{ id: 'log-1', action: 'TENANT_CREATE', description: '', createdAt: '2026-07-12T12:00:00.000Z', user: { name: 'Operator' } }, { id: 'log-2', action: 'TENANT_UPDATE', description: '', timestamp: 'not-a-date', user: { name: 'Operator' } }] });
     mocks.analyticsAPI.getSystemHealth.mockResolvedValue({ status: 'healthy', generatedAt: '2026-07-12T12:00:00.000Z', checks: { database: { latencyMs: 12 }, process: { memoryUsedMb: 128 }, security: { failedLogins24h: 1 } }, rowCounts: { users: 128 } });
     mocks.tenantsAPI.getAll.mockResolvedValue({ success: true, data: [tenant], total: 1, totalPages: 1 });
     mocks.tenantsAPI.getById.mockResolvedValue({ success: true, data: tenantDetail });
