@@ -91,7 +91,7 @@
         Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
         # P3-01 (12 May 2026): Inter font self-hosted via @fontsource — Google Fonts
         # removed from CSP. Tightened style-src + font-src.
-        Content-Security-Policy "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
         # SECURITY fingerprint strip
         -Server
         -Via
@@ -183,11 +183,11 @@ Disallow: /
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
         Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
         # P3-01 (12 May 2026): Inter font self-hosted, Google Fonts removed from CSP.
-        # P3-02 note: scriptSrc nonce not used here because Caddy serves SPA HTML
-        # directly via try_files (would require routing / through Express). The
-        # `'self'` keyword already restricts scripts to same-origin only — no
-        # inline scripts allowed. Nonce is future-proofing only, P3 backlog.
-        Content-Security-Policy "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://*.ingest.sentry.io wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        # P3-02: Caddy serves SPA HTML directly, so use its per-request UUID as
+        # the CSP nonce Cloudflare can attach to its JavaScript Detections shim.
+        # This keeps inline execution locked to the current response; never use
+        # unsafe-inline here.
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://*.ingest.sentry.io wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
         # SECURITY fingerprint strip:
         -Server          # Cloudflare/Caddy "server" header
         -Via             # "via: 1.1 Caddy" reverse-proxy fingerprint
@@ -242,7 +242,7 @@ Disallow: /
         # consistency with apex/app: same 2y + preload directive
         Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
         # P3-01 (12 May 2026): Google Fonts removed
-        Content-Security-Policy "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://*.ingest.sentry.io wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://*.ingest.sentry.io wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
         # SECURITY fingerprint strip
         -Server
         -Via
@@ -296,7 +296,7 @@ Disallow: /
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
         Strict-Transport-Security "max-age=63072000; includeSubDomains"
         # P3-01 (12 May 2026): Google Fonts removed (consistency with apex/app/wildcard)
-        Content-Security-Policy "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://*.ingest.sentry.io wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com https://*.ingest.sentry.io wss:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
         # SECURITY fingerprint strip
         -Server
         -Via
