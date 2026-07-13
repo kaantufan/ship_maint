@@ -33,7 +33,14 @@ export async function initSentry(
         environment: runtime.MODE || 'production',
         integrations: [
             Sentry.browserTracingIntegration(),
-            Sentry.replayIntegration({ maskAllText: true, blockAllMedia: true }),
+            // The production CSP intentionally disallows blob-backed workers. Keep
+            // replay functional with its safe main-thread fallback instead of
+            // emitting a blocked compression-worker error in the browser console.
+            Sentry.replayIntegration({
+                maskAllText: true,
+                blockAllMedia: true,
+                useCompression: false,
+            }),
         ],
         // Performance monitoring sampling
         tracesSampleRate: 0.2,
