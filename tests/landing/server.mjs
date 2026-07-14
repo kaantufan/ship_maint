@@ -29,10 +29,10 @@ const CONTENT_TYPES = Object.freeze({
   '.xml': 'application/xml; charset=utf-8',
 });
 
-function send(response, status, body, contentType = 'text/plain; charset=utf-8', method = 'GET') {
+function send(response, status, body, contentType = 'text/plain; charset=utf-8', method = 'GET', cacheControl = 'no-store') {
   const payload = Buffer.isBuffer(body) ? body : Buffer.from(String(body));
   response.writeHead(status, {
-    'Cache-Control': 'no-store',
+    'Cache-Control': cacheControl,
     'Content-Length': payload.byteLength,
     'Content-Security-Policy': CSP,
     'Content-Type': contentType,
@@ -136,7 +136,11 @@ export function createLandingServer({ root = LANDING_ROOT } = {}) {
     }
 
     const extension = path.extname(file.realCandidate).toLowerCase();
-    send(response, 200, file.body, CONTENT_TYPES[extension] ?? 'application/octet-stream', method);
+    const publicPath = path.relative(LANDING_ROOT, file.realCandidate).replaceAll(path.sep, '/');
+    const cacheControl = /^assets\/.+\.[a-f0-9]{10}\.[a-z0-9]+$/i.test(publicPath)
+      ? 'public, max-age=31536000, immutable'
+      : 'no-store';
+    send(response, 200, file.body, CONTENT_TYPES[extension] ?? 'application/octet-stream', method, cacheControl);
   });
 }
 

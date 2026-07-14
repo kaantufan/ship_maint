@@ -3,6 +3,7 @@ import { lstat, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { URL } from 'node:url';
 import { assertPublicArtifactPath, isPublicTextArtifact } from './artifact-policy.mjs';
+import { APPROVED_V61_IMAGES } from './config.mjs';
 import { hasForbiddenMetadata, readImageDimensions } from './media-check.mjs';
 
 const namedEntities = Object.freeze({
@@ -52,6 +53,7 @@ const forbiddenBinaryText = [
   /(?:file:\/\/|\/(?:Users|home|tmp|private\/var|var\/folders|Volumes)\/)/i,
   /(?:prompt|provenance|generation metadata).{0,24}(?:manifest|record|asset|image)/i,
 ];
+const approvedV61ImageDigests = new Set(Object.values(APPROVED_V61_IMAGES));
 
 export function decodeSecurityEntities(value) {
   let decoded = String(value ?? '');
@@ -372,12 +374,16 @@ function assertBinaryArtifact(bytes, file) {
 
   const extension = path.posix.extname(file).toLowerCase();
   if (['.avif', '.webp', '.jpg'].includes(extension)) {
-    if (!readImageDimensions(bytes, extension) || hasForbiddenMetadata(bytes, extension)) {
+    const fullDigest = createHash('sha256').update(bytes).digest('hex');
+    const approvedOriginal = extension === '.jpg' && approvedV61ImageDigests.has(fullDigest);
+    if (!readImageDimensions(bytes, extension) || (hasForbiddenMetadata(bytes, extension) && !approvedOriginal)) {
       throw new Error(`invalid or metadata-bearing image artifact: ${file}`);
     }
   } else if (extension === '.png') {
     const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const expectedSize = file === 'favicon-192.png' ? 192 : file === 'favicon-512.png' ? 512 : null;
+    const expectedSize = /\/favicon-192\.[a-f0-9]{10}\.png$/i.test(file)
+      ? 192
+      : /\/favicon-512\.[a-f0-9]{10}\.png$/i.test(file) ? 512 : null;
     const iend = bytes.subarray(-8, -4).toString('ascii');
     if (!expectedSize || bytes.length < 33 || !bytes.subarray(0, 8).equals(signature)
       || bytes.subarray(12, 16).toString('ascii') !== 'IHDR'
@@ -496,7 +502,7 @@ export async function checkRelease(rootDir, manifest) {
     assertPublicArtifactPath(file);
     if (!declared.has(file)) throw new Error(`undeclared file: ${file}`);
     if (forbiddenPublicPath.test(file)) throw new Error(`forbidden private path: ${file}`);
-    if (/\.png$/i.test(file) && !/^(?:favicon-(?:192|512)\.png)$/i.test(file)) throw new Error(`forbidden public PNG: ${file}`);
+    if (/\.png$/i.test(file) && !/^assets\/favicon-(?:192|512)\.[a-f0-9]{10}\.png$/i.test(file)) throw new Error(`forbidden public PNG: ${file}`);
     const bytes = await readFile(path.join(rootDir, file));
     if (isPublicTextArtifact(file)) auditReleaseText(bytes.toString('utf8'), file);
     else assertBinaryArtifact(bytes, file);

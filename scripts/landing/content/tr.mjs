@@ -43,7 +43,7 @@ const trPages = Object.freeze({
   }),
   contact: Object.freeze({
     title: 'İletişim — Neryth özel beta',
-    description: 'Tesisinizden bir bakım senaryosunu paylaşın; Neryth’i yaklaşık 20 dakikalık ürün turu hedefiyle değerlendirelim.',
+    description: 'Tesisinizden bir bakım senaryosunu paylaşın; Neryth’i kapsamınıza göre şekillenen ürün turunda değerlendirelim.',
     eyebrow: 'İletişim',
     heading: 'Neryth’i kendi tesis senaryonuzla inceleyin.',
     intro: 'Sektörünüzü, tesis sayınızı ve ele almak istediğiniz bakım senaryosunu e-posta taslağıyla paylaşın.',
@@ -171,7 +171,7 @@ const trAbout = Object.freeze({
   ]),
   ctaKicker: 'Ürünü değerlendirin',
   ctaTitle: 'Kendi tesis senaryonuzla başlayın.',
-  ctaBody: 'Yaklaşık 20 dakikalık ürün turu hedefiyle tek bir bakım senaryosunu birlikte inceleyelim.',
+  ctaBody: 'Kapsama göre şekillenen ürün turunda tek bir bakım senaryosunu birlikte inceleyelim.',
   ctaLabel: 'E-posta oluştur',
 });
 
@@ -181,7 +181,7 @@ const trContact = Object.freeze({
   draftTitle: 'Üç kısa bilgi yeterli.',
   draftBody: 'Bağlantı, kendi e-posta uygulamanızda düzenleyebileceğiniz bir taslak açar.',
   prompts: Object.freeze(['Sektör', 'Tesis sayısı', 'Ele alınacak bakım senaryosu']),
-  note: 'Ürün turu için yaklaşık 20 dakika hedeflenir; kapsam tesis senaryosuna göre değişebilir.',
+  note: 'Ürün turunun kapsamı ve süresi tesis senaryosuna göre değişir.',
 });
 
 export const tr = Object.freeze({
@@ -209,7 +209,7 @@ export const tr = Object.freeze({
     ai: Object.freeze({ title: 'Kılavuz ve belge bağlamı görünür.', citation: 'MAN-DEMO-001 · Sentetik kaynak bağlamı' }),
     trust: Object.freeze({ title: 'Tesis ve rol izinleri görünür.', items: ['Şirket', 'Tesis', 'Rol'] }),
     proof: Object.freeze({ title: 'Özel beta, vaka bazında değerlendirme.', body: 'Tesis sayısı, operasyon kapsamı ve devreye alma ihtiyaçları birlikte ele alınır.', items: Object.freeze(['11 sektör', '6 rol', '10 aktif arayüz dili', 'Özel beta']) }),
-    closing: Object.freeze({ title: 'Tesis senaryonuzu yaklaşık 20 dakikalık ürün turunda konuşalım.', primary: 'E-posta oluştur', secondary: 'Ürünü incele' }),
+    closing: Object.freeze({ title: 'Tesis senaryonuzu kapsama göre şekillenen ürün turunda konuşalım.', primary: 'E-posta oluştur', secondary: 'Ürünü incele' }),
   }),
   nav: Object.freeze({ product: 'Ürün', sectors: 'Çözümler', security: 'Yetki sınırı', pricing: 'Fiyatlandırma', resources: 'Kaynaklar', about: 'Hakkımızda', login: 'Giriş', demo: 'Demo talep et', menu: 'Menüyü aç', close: 'Menüyü kapat', navigationLabel: 'Ana navigasyon', drawerLabel: 'Mobil navigasyon', languageLabel: 'Dil seçimi' }),
   footer: Object.freeze({ statement: 'Tesis bazlı sektör ön ayarlarıyla bakım operasyonu. Özel beta.', emailLabel: 'Ekibe e-posta gönderin', email: 'sales@neryth.com', copyright: 'Neryth · 2026', note: 'Ürün kapsamı tesis senaryosuyla birlikte değerlendirilir.' }),

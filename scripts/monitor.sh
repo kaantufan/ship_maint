@@ -17,8 +17,10 @@ fi
 
 APP_DOMAIN="${APP_DOMAIN:-localhost}"
 APP_URL="${APP_URL:-https://app.${APP_DOMAIN}}"
+LANDING_URL="${LANDING_URL:-https://${APP_DOMAIN}}"
 SERVICE_WORKER_PATH="${SERVICE_WORKER_PATH:-/sw-network-only-v3.js}"
 CHECK_SERVICE_WORKER="${CHECK_SERVICE_WORKER:-true}"
+CHECK_LANDING="${CHECK_LANDING:-true}"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.prod.yml"
 TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S')
 
@@ -88,6 +90,96 @@ check_frontend() {
     fi
 
     log "✅ Frontend shell and entry asset: OK"
+    return 0
+}
+
+# Check the public, static landing independently from the private SPA. This
+# catches a stale/incorrect edge response even when the app container is
+# healthy, and proves that legal HOLD paths do not fall back to the gateway.
+check_landing() {
+    local base="${LANDING_URL%/}"
+    local locale
+    local url
+    local response
+    local body
+    local metadata
+    local status
+    local content_type
+    local expected_lang
+    local asset_path=""
+    local asset_response
+    local asset_headers
+    local asset_metadata
+    local asset_status
+    local asset_content_type
+    local asset_cache_control
+    local asset_cdn_cache_control
+    local asset_cache_lc
+    local asset_cdn_cache_lc
+    local hold_path
+    local hold_status
+
+    for locale in tr en; do
+        url="${base}/${locale}/"
+        response=$(curl --silent --show-error --max-time 10 \
+            --write-out $'\n%{http_code}|%{content_type}' "$url" 2>/dev/null || true)
+        metadata="${response##*$'\n'}"
+        body="${response%$'\n'*}"
+        status="${metadata%%|*}"
+        content_type="${metadata#*|}"
+        expected_lang="<html lang=\"${locale}\" data-lang=\"${locale}\">"
+
+        if [ "$status" != "200" ] || [[ ! "$content_type" =~ text/html ]]; then
+            log "❌ Landing ${locale}: FAILED (HTTP ${status:-000}, type=${content_type:-missing})"
+            return 1
+        fi
+        if ! grep -Fq "$expected_lang" <<<"$body" || ! grep -Fq 'class="nav"' <<<"$body"; then
+            log "❌ Landing ${locale}: FAILED (locale or navigation marker missing)"
+            return 1
+        fi
+        if [ "$locale" = "tr" ]; then
+            asset_path=$(grep -oE '/assets/[A-Za-z0-9._-]+\.(css|js|woff2|jpg|jpeg|png|webp|avif)' <<<"$body" | head -n 1 || true)
+        fi
+    done
+
+    if [ -z "$asset_path" ]; then
+        log "❌ Landing asset: FAILED (hashed asset reference missing)"
+        return 1
+    fi
+
+    asset_response=$(curl --silent --show-error --dump-header - --output /dev/null \
+        --write-out $'\n%{http_code}|%{content_type}' --max-time 10 "${base}${asset_path}" 2>/dev/null || true)
+    asset_metadata="${asset_response##*$'\n'}"
+    asset_headers="${asset_response%$'\n'*}"
+    asset_status="${asset_metadata%%|*}"
+    asset_content_type="${asset_metadata#*|}"
+    asset_cache_control=$(grep -i '^cache-control:' <<<"$asset_headers" | tail -n 1 | cut -d: -f2- | tr -d '\r' | xargs || true)
+    asset_cdn_cache_control=$(grep -i '^cdn-cache-control:' <<<"$asset_headers" | tail -n 1 | cut -d: -f2- | tr -d '\r' | xargs || true)
+    asset_cache_lc=$(tr '[:upper:]' '[:lower:]' <<<"$asset_cache_control")
+    asset_cdn_cache_lc=$(tr '[:upper:]' '[:lower:]' <<<"$asset_cdn_cache_control")
+    if [ "$asset_status" != "200" ] || [[ ! "$asset_content_type" =~ (css|javascript|ecmascript) ]]; then
+        log "❌ Landing asset: FAILED (HTTP ${asset_status:-000}, type=${asset_content_type:-missing})"
+        return 1
+    fi
+    if [[ "$asset_cache_lc" != *public* || "$asset_cache_lc" != *max-age=31536000* || "$asset_cache_lc" != *immutable* ]] \
+        || [[ "$asset_cdn_cache_lc" != *public* || "$asset_cdn_cache_lc" != *max-age=31536000* || "$asset_cdn_cache_lc" != *immutable* ]]; then
+        log "❌ Landing asset: cache policy FAILED (Cache-Control=${asset_cache_control:-missing}, CDN-Cache-Control=${asset_cdn_cache_control:-missing})"
+        return 1
+    fi
+
+    for hold_path in \
+        /tr/gizlilik/ /tr/kullanim-kosullari/ /tr/cerez-politikasi/ /tr/guvenlik/ /tr/dpa/ \
+        /en/privacy/ /en/terms/ /en/cookies/ /en/security/ /en/dpa/ \
+        /__neryth_monitor_unknown__/; do
+        hold_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --max-time 10 "${base}${hold_path}" 2>/dev/null || true)
+        if [ "$hold_status" != "404" ]; then
+            log "❌ Landing HOLD/unknown path ${hold_path}: expected HTTP 404, got ${hold_status:-000}"
+            return 1
+        fi
+    done
+
+    log "✅ Landing TR/EN, immutable asset, and HOLD/unknown 404 checks: OK"
     return 0
 }
 
@@ -207,6 +299,11 @@ errors=0
 check_containers || errors=$((errors + 1))
 check_api || errors=$((errors + 1))
 check_frontend || errors=$((errors + 1))
+if [ "$CHECK_LANDING" = "true" ]; then
+    check_landing || errors=$((errors + 1))
+else
+    log "ℹ️  Landing checks: skipped for rollback compatibility"
+fi
 if [ "$CHECK_SERVICE_WORKER" = "true" ]; then
     check_service_worker || errors=$((errors + 1))
 else

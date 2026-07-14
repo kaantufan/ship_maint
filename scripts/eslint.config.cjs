@@ -68,4 +68,15 @@ module.exports = [
             },
         },
     },
+    {
+        files: ['scripts/landing/v61-source/assets/js/**/*.js'],
+        languageOptions: {
+            sourceType: 'script',
+            globals: {
+                document: 'readonly',
+                window: 'readonly',
+                requestAnimationFrame: 'readonly',
+            },
+        },
+    },
 ];

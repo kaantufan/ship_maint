@@ -33,7 +33,7 @@ test('SEO checker rejects localized social-alt drift and broken local fragments'
   await writeFile(homepagePath, homepage.replace(/<meta property="og:image:alt" content="[^"]+">/, '<meta property="og:image:alt" content="Wrong locale alt">'));
   await assert.rejects(() => checkSeo(root), /localized og:image:alt/);
 
-  await writeFile(homepagePath, homepage.replace('href="/tr/#trust-boundary"', 'href="/tr/#missing-target"'));
+  await writeFile(homepagePath, homepage.replace('</main>', '<a href="/tr/#missing-target">Broken</a></main>'));
   await assert.rejects(() => checkSeo(root), /fragment target is missing/);
 });
 

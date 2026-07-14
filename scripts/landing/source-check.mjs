@@ -7,12 +7,10 @@ import { auditReleaseText } from './release-check.mjs';
 const landingRoot = path.dirname(fileURLToPath(import.meta.url));
 const forbiddenSourceName = /(?:^|\/)(?:private[._-]?(?:media|legal)|masters?|prompts?|provenance)(?:\/|[._-]|$)/i;
 const sourceInputs = Object.freeze([
-  path.join(landingRoot, 'public-src'),
-  path.join(landingRoot, 'content', 'tr.mjs'),
-  path.join(landingRoot, 'content', 'en.mjs'),
-  path.join(landingRoot, 'templates'),
+  path.join(landingRoot, 'v61-source'),
+  path.join(landingRoot, 'templates', 'v61-layout.mjs'),
+  path.join(landingRoot, 'templates', 'gateway.mjs'),
   path.join(landingRoot, 'config.mjs'),
-  path.join(landingRoot, 'mailto.mjs'),
   path.join(landingRoot, 'escape-html.mjs'),
 ]);
 

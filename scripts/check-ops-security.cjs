@@ -33,7 +33,22 @@ requireMatch(deploy.includes('--header "@${CLOUDFLARE_AUTH_FILE}"'), 'Cloudflare
 requireMatch(!/--header\s+["']Authorization: Bearer/.test(deploy), 'Cloudflare bearer credentials must not appear in process argv');
 const purgeFunction = deploy.slice(deploy.indexOf('purge_cloudflare_service_worker_cache()'), deploy.indexOf('\nreconcile_cron()'));
 requireMatch(purgeFunction.includes('jq -r') && !purgeFunction.includes('node -e'), 'Cloudflare purge must use host-available jq rather than Node.js');
-requireMatch(purgeFunction.includes('($base + "/sw.js")'), 'Cloudflare purge must evict the unversioned legacy service worker');
+requireMatch(purgeFunction.includes('($app + "/sw.js")'), 'Cloudflare purge must evict the unversioned legacy service worker');
+requireMatch(purgeFunction.includes('local required="${CLOUDFLARE_PURGE_REQUIRED:-true}"'), 'Landing edge purge must fail closed by default');
+requireMatch(purgeFunction.includes('if [ "$provider" != "cloudflare" ]') && purgeFunction.includes('[ "$required" != "true" ] || return 1'), 'Required Cloudflare purge must fail closed for non-Cloudflare providers');
+requireMatch(purgeFunction.includes('.result[0].name == $domain'), 'Cloudflare purge must verify the requested zone name exactly');
+for (const landingPath of [
+  '/', '/landing.html', '/tr/', '/en/', '/tr/urun/', '/en/product/', '/tr/cozumler/', '/en/solutions/',
+  '/tr/fiyatlandirma/', '/en/pricing/', '/tr/kaynaklar/', '/en/resources/', '/tr/hakkimizda/', '/en/about/',
+  '/tr/iletisim/', '/en/contact/', '/urun.html', '/cozumler.html', '/fiyatlandirma.html', '/kaynaklar.html',
+  '/hakkimizda.html', '/iletisim.html', '/en/product.html', '/en/sectors.html', '/en/pricing.html',
+  '/en/resources.html', '/en/about.html', '/en/contact.html', '/tr/gizlilik/', '/tr/kullanim-kosullari/',
+  '/tr/cerez-politikasi/', '/tr/guvenlik/', '/tr/dpa/', '/en/privacy/', '/en/terms/', '/en/cookies/',
+  '/en/security/', '/en/dpa/', '/favicon.ico', '/favicon-192.png', '/favicon-512.png', '/site.webmanifest',
+  '/robots.txt', '/sitemap.xml',
+]) {
+  requireMatch(purgeFunction.includes(`$landing + "${landingPath}"`), `Cloudflare purge must evict apex landing URL ${landingPath}`);
+}
 
 const backup = read('scripts/backup.sh');
 const lockIndex = backup.indexOf('flock -n 8');
@@ -61,13 +76,17 @@ requireMatch(monitor.includes('SERVICE_WORKER_PATH="${SERVICE_WORKER_PATH:-/sw-n
 requireMatch(monitor.includes('check_service_worker || errors='), 'Service-worker cache policy must be a health gate');
 requireMatch(monitor.includes('HIT|STALE|UPDATING'), 'Health monitor must reject Cloudflare states that prove a service worker was served from cache');
 requireMatch(deploy.includes('wait_for_health "Rollback" 12 false'), 'Rollback health must not require an artifact that the previous release does not contain');
+requireMatch(monitor.includes('LANDING_URL="${LANDING_URL:-https://${APP_DOMAIN}}"'), 'Health monitor must probe the apex landing host');
+requireMatch(monitor.includes('check_landing()'), 'Health monitor must validate the public landing');
+requireMatch(monitor.includes('expected_lang'), 'Health monitor must validate the visible TR/EN locale');
+requireMatch(monitor.includes('/__neryth_monitor_unknown__/'), 'Health monitor must validate a real unknown-path 404');
+requireMatch(monitor.includes('max-age=31536000') && monitor.includes('immutable'), 'Health monitor must validate immutable landing asset caching');
+requireMatch(deploy.includes('wait_for_health "Rollback" 12 false false'), 'Rollback health must disable both landing and service-worker checks');
 
 const caddy = read('Caddyfile');
-const workerMatchers = caddy.match(/@sw path \/sw\.js \/sw-network-only-v\*\.js \/workbox-\*\.js \/registerSW\.js/g) || [];
-const workerNoStoreHeaders = caddy.match(/header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"/g) || [];
-const workerCdnNoStoreHeaders = caddy.match(/header CDN-Cache-Control "no-store"/g) || [];
-requireMatch(workerMatchers.length === 3, 'Every app, wildcard, and custom-domain block must match versioned service workers');
-requireMatch(workerNoStoreHeaders.length === 3 && workerCdnNoStoreHeaders.length === 3, 'Every service-worker handler must disable browser and CDN storage');
+const workerHandlerBlocks = [...caddy.matchAll(/@sw path \/sw\.js \/sw-network-only-v\*\.js \/workbox-\*\.js \/registerSW\.js[\s\S]*?handle @sw \{([\s\S]*?)\n\s*\}/g)].map((match) => match[1]);
+requireMatch(workerHandlerBlocks.length === 3, 'Every app, wildcard, and custom-domain block must match versioned service workers');
+requireMatch(workerHandlerBlocks.every((block) => block.includes('header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"') && block.includes('header CDN-Cache-Control "no-store"')), 'Every service-worker handler must disable browser and CDN storage');
 
 if (failures.length) {
   console.error('Operational security contract failed:');

@@ -69,16 +69,42 @@
         redir https://app.{$APP_DOMAIN}{uri} 301
     }
 
-    # Static assets — serve directly, no fallback (else CF cached HTML for missing files for 4h)
-    @static path /img/* /favicon.ico /site.webmanifest /robots.txt /sitemap.xml *.png *.jpg *.jpeg *.svg *.ico *.webmanifest
-    handle @static {
+    # Hashed landing assets are immutable. They are regenerated with a new
+    # filename whenever their bytes change, so Cloudflare can safely retain
+    # them for a year.
+    @landing_assets path /assets/*
+    handle @landing_assets {
+        header Cache-Control "public, max-age=31536000, immutable"
+        header CDN-Cache-Control "public, max-age=31536000, immutable"
         file_server
-        header Cache-Control "public, max-age=86400"
     }
 
-    # HTML pages: try exact path, then fallback to landing.html
+    # HTML, gateways and compatibility pages must not remain stale at the
+    # edge after a release. Unknown paths intentionally fall through to the
+    # final file_server and receive a real 404; they never become the gateway.
+    @landing_html {
+        path /
+        path /landing.html
+        path /tr/*
+        path /en/*
+        path /urun.html /cozumler.html /fiyatlandirma.html /kaynaklar.html /hakkimizda.html /iletisim.html
+    }
+    handle @landing_html {
+        header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+        header CDN-Cache-Control "no-store"
+        file_server
+    }
+
+    @landing_meta path /favicon.ico /favicon-192.png /favicon-512.png /site.webmanifest /robots.txt /sitemap.xml
+    handle @landing_meta {
+        header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+        header CDN-Cache-Control "no-store"
+        file_server
+    }
+
+    # No SPA-style fallback on the public landing host. A missing route is a
+    # genuine 404, which keeps legal HOLD pages and typo paths undiscoverable.
     handle {
-        try_files {path} {path}index.html /landing.html
         file_server
     }
 
@@ -87,11 +113,11 @@
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"
         Referrer-Policy "strict-origin-when-cross-origin"
-        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        Permissions-Policy "accelerometer=(), autoplay=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
         Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
-        # P3-01 (12 May 2026): Inter font self-hosted via @fontsource — Google Fonts
-        # removed from CSP. Tightened style-src + font-src.
-        Content-Security-Policy "default-src 'self'; script-src 'self' 'nonce-{http.request.uuid}' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://cloudflareinsights.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+        # Landing is a static, self-hosted surface: no analytics, external
+        # fonts, third-party scripts, frames, forms or runtime connections.
+        Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; manifest-src 'self'"
         # SECURITY fingerprint strip
         -Server
         -Via

@@ -9,7 +9,6 @@ import {
   validateClaims,
   validateLegalDocuments,
 } from './claims-check.mjs';
-import { renderLayout } from './templates/layout.mjs';
 
 const approvedClaim = {
   id: 'access-boundary',
@@ -82,13 +81,8 @@ test('one complete bilingual document pair stays private until every required pa
   assert.equal(approvedLegalRoutes([docs[0]]).length, 0);
 });
 
-test('an unpaired legal document cannot break or leak into the shared footer', () => {
-  const html = renderLayout({
-    locale: 'tr',
-    routeId: 'home',
-    legalDocuments: [document('privacy', 'tr')],
-  });
-  assert.doesNotMatch(html, /privacy|gizlilik/i);
+test('an unpaired legal document cannot enter the public route manifest', () => {
+  assert.deepEqual(approvedLegalRoutes([document('privacy', 'tr')]), []);
 });
 
 test('single, partial, and draft legal sets cannot expose a public legal route', () => {

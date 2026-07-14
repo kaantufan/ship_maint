@@ -43,7 +43,7 @@ const enPages = Object.freeze({
   }),
   contact: Object.freeze({
     title: 'Contact — Neryth private beta',
-    description: 'Share one maintenance scenario from your facility and evaluate Neryth with an approximately 20-minute product walkthrough target.',
+    description: 'Share one maintenance scenario from your facility and evaluate Neryth in a product walkthrough shaped by the scope.',
     eyebrow: 'Contact',
     heading: 'Evaluate Neryth with a scenario from your facility.',
     intro: 'Share your sector, facility count, and the maintenance scenario you want to examine through an email draft.',
@@ -171,7 +171,7 @@ const enAbout = Object.freeze({
   ]),
   ctaKicker: 'Evaluate the product',
   ctaTitle: 'Start with your own facility scenario.',
-  ctaBody: 'Use an approximately 20-minute product walkthrough target to examine one maintenance scenario together.',
+  ctaBody: 'Use a product walkthrough shaped by the scope to examine one maintenance scenario together.',
   ctaLabel: 'Compose email',
 });
 
@@ -181,7 +181,7 @@ const enContact = Object.freeze({
   draftTitle: 'Three short details are enough.',
   draftBody: 'The link opens a draft you can edit in your own email application.',
   prompts: Object.freeze(['Sector', 'Number of facilities', 'Maintenance scenario to examine']),
-  note: 'The product walkthrough targets approximately 20 minutes; the scope can vary with the facility scenario.',
+  note: 'The product walkthrough varies with the facility scenario and agreed scope.',
 });
 
 export const en = Object.freeze({
@@ -209,7 +209,7 @@ export const en = Object.freeze({
     ai: Object.freeze({ title: 'Manual and document context stays visible.', citation: 'MAN-DEMO-001 · Synthetic source context' }),
     trust: Object.freeze({ title: 'Facility and role permissions stay visible.', items: ['Company', 'Facility', 'Role'] }),
     proof: Object.freeze({ title: 'Private beta, evaluated case by case.', body: 'Facility count, operating scope, and rollout needs are considered together.', items: Object.freeze(['11 sectors', '6 roles', '10 active UI languages', 'Private beta']) }),
-    closing: Object.freeze({ title: 'Discuss your facility scenario in an approximately 20-minute product walkthrough.', primary: 'Compose email', secondary: 'Explore the product' }),
+    closing: Object.freeze({ title: 'Discuss your facility scenario in a scope-led product walkthrough.', primary: 'Compose email', secondary: 'Explore the product' }),
   }),
   nav: Object.freeze({ product: 'Product', sectors: 'Solutions', security: 'Permission boundary', pricing: 'Pricing', resources: 'Resources', about: 'About', login: 'Log in', demo: 'Request demo', menu: 'Open menu', close: 'Close menu', navigationLabel: 'Main navigation', drawerLabel: 'Mobile navigation', languageLabel: 'Language selection' }),
   footer: Object.freeze({ statement: 'Maintenance operations with facility-level sector presets. Private beta.', emailLabel: 'Email the team', email: 'sales@neryth.com', copyright: 'Neryth · 2026', note: 'Product scope is evaluated together with the facility scenario.' }),

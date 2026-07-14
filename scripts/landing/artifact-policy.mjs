@@ -12,25 +12,18 @@ const PUBLIC_TEXT_EXTENSIONS = new Set([
 ]);
 const AUTHORING_EXTENSIONS = new Set([...PUBLIC_ARTIFACT_EXTENSIONS, '.mjs', '.json']);
 const AUTHORING_TEXT_EXTENSIONS = new Set([...PUBLIC_TEXT_EXTENSIONS, '.mjs', '.json']);
-const PRIVATE_PUBLIC_SOURCE_FILES = new Set(['js/package.json']);
+const PRIVATE_PUBLIC_SOURCE_FILES = new Set();
 const BINARY_EXTENSIONS = new Set(['.avif', '.webp', '.jpg', '.png', '.woff2', '.ico']);
-const MEDIA_IDS = [
-  'home-hero', 'product-field', 'sector-default', 'sector-maritime', 'sector-aviation',
-  'sector-manufacturing', 'sector-facility', 'sector-transportation', 'sector-energy',
-  'sector-telecommunications', 'sector-agriculture', 'sector-construction', 'sector-water',
-];
-const MEDIA_ID_PATTERN = MEDIA_IDS.join('|');
 const SOURCE_BINARY_PATTERNS = Object.freeze([
-  new RegExp(`(?:^|/)media/(?:${MEDIA_ID_PATTERN})-(?:480|768|1200|1500)\\.(?:avif|webp|jpg)$`),
-  /(?:^|\/)meta\/social-card\.jpg$/,
+  /(?:^|\/)img\/(?:hero|manifesto|end-frame)\.jpg$/,
+  /(?:^|\/)img\/sectors\/(?:denizcilik|enerji|havacilik|insaat|su-atik|telekom|uretim)\.jpg$/,
   /(?:^|\/)fonts\/neryth-(?:display|mono|sans)-latin-ext\.woff2$/,
 ]);
 const PUBLIC_BINARY_PATTERNS = Object.freeze([
-  new RegExp(`^assets/(?:${MEDIA_ID_PATTERN})-(?:480|768|1200|1500)\\.[a-f0-9]{10}\\.(?:avif|webp|jpg)$`),
-  /^assets\/social-card\.[a-f0-9]{10}\.jpg$/,
+  /^assets\/(?:hero|manifesto|end-frame|denizcilik|enerji|havacilik|insaat|su-atik|telekom|uretim)\.[a-f0-9]{10}\.jpg$/,
   /^assets\/neryth-(?:display|mono|sans)-latin-ext\.[a-f0-9]{10}\.woff2$/,
-  /^favicon-(?:192|512)\.png$/,
-  /^favicon\.ico$/,
+  /^assets\/favicon-(?:192|512)\.[a-f0-9]{10}\.png$/,
+  /^assets\/favicon\.[a-f0-9]{10}\.ico$/,
 ]);
 
 function normalizedPath(file) {

@@ -1,57 +1,38 @@
 import { expect, test } from '@playwright/test';
 
-test('home art direction loads the correct hero master without copy overlap', async ({ page }) => {
-  await page.goto('/tr/', { waitUntil: 'domcontentloaded' });
-  const image = page.locator('[data-hero-image]');
-  await expect.poll(async () => image.evaluate((node) => node.complete && node.naturalWidth > 0)).toBe(true);
-  await expect(page.locator('[data-hero-media]')).toBeVisible();
-
-  const geometry = await page.evaluate(() => {
-    const copy = document.querySelector('.home-hero__copy')?.getBoundingClientRect();
-    const media = document.querySelector('.home-hero__media')?.getBoundingClientRect();
-    const title = document.querySelector('.home-hero h1');
-    const titleStyle = title ? getComputedStyle(title) : null;
-    const picture = document.querySelector('.home-hero__picture');
-    return {
-      copy,
-      media,
-      titleFontSize: titleStyle?.fontSize,
-      titleLineHeight: titleStyle?.lineHeight,
-      imageSource: document.querySelector('[data-hero-image]')?.currentSrc,
-      fallbackHidden: document.querySelector('[data-hero-fallback]')?.getAttribute('aria-hidden') === 'true',
-      pictureDisplay: picture ? getComputedStyle(picture).display : 'missing',
-    };
+test('home retains the approved warm-editorial composition and exact hero master', async ({ page }) => {
+  await page.goto('/tr/', { waitUntil: 'networkidle' });
+  const hero = page.locator('.band-photo img[src*="hero."]');
+  await expect(hero).toBeVisible();
+  await expect.poll(async () => hero.evaluate((node: HTMLImageElement) => node.complete && node.naturalWidth === 1500 && node.naturalHeight === 837)).toBe(true);
+  await expect(page.locator('.hero h1')).toBeVisible();
+  await expect(page.locator('.showcase [data-showcase-panel]:visible')).toHaveCount(1);
+  const palette = await page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement);
+    return { bg: style.getPropertyValue('--bg').trim(), ink: style.getPropertyValue('--ink').trim(), accent: style.getPropertyValue('--accent').trim() };
   });
-
-  expect(geometry.media?.width).toBeGreaterThan(0);
-  expect(geometry.media?.height).toBeGreaterThan(0);
-  expect(geometry.titleFontSize).toBeTruthy();
-  expect(geometry.titleLineHeight).toBeTruthy();
-  expect(geometry.imageSource).toMatch(/\/assets\/home-hero-(?:480|768|1200|1500)\.[a-f0-9]+\.(?:avif|webp|jpg)$/);
-  expect(geometry.pictureDisplay).toBe('block');
-  expect(geometry.fallbackHidden).toBe(true);
-
-  const copy = geometry.copy;
-  const media = geometry.media;
-  const overlaps = copy && media && copy.left < media.right && copy.right > media.left && copy.top < media.bottom && copy.bottom > media.top;
-  expect(overlaps, 'hero copy and media boxes overlap').toBe(false);
+  expect(palette).toEqual({ bg: '#FBF8F1', ink: '#1C1914', accent: '#B26B12' });
 });
 
-test('sector atlas keeps the active proof readable at every art direction', async ({ page }) => {
-  await page.goto('/tr/cozumler/', { waitUntil: 'domcontentloaded' });
-  await expect(page.locator('[data-sector-panel="default"]')).toBeVisible();
-  const metrics = await page.evaluate(() => {
-    const panel = document.querySelector('[data-sector-panel="default"]')?.getBoundingClientRect();
-    const featured = document.querySelector('.sector-atlas__featured')?.getBoundingClientRect();
-    return {
-      panelWidth: panel?.width ?? 0,
-      panelHeight: panel?.height ?? 0,
-      featuredWidth: featured?.width ?? 0,
-      hasPlaceholderImage: Boolean(document.querySelector('img[src*="placeholder"], img[alt*="placeholder" i]')),
-    };
-  });
-  expect(metrics.panelWidth).toBeGreaterThan(0);
-  expect(metrics.panelHeight).toBeGreaterThan(0);
-  expect(metrics.featuredWidth).toBeGreaterThan(0);
-  expect(metrics.hasPlaceholderImage).toBe(false);
+test('product and solutions preserve photographic frames and authored content', async ({ page }) => {
+  await page.goto('/tr/urun/');
+  await expect(page.locator('.band-photo img')).toBeVisible();
+  await expect(page.locator('[data-tour-panel]')).toHaveCount(7);
+  await page.goto('/tr/cozumler/');
+  expect(await page.locator('img[src*="/assets/"][src$=".jpg"]').count()).toBeGreaterThanOrEqual(1);
+  await expect(page.locator('h1')).toBeVisible();
+});
+
+test('desktop and narrow layouts keep primary copy and controls inside the viewport', async ({ page }) => {
+  for (const width of [320, 390, 768, 1440, 1920]) {
+    await page.setViewportSize({ width, height: width < 600 ? 844 : 900 });
+    await page.goto('/tr/');
+    const result = await page.evaluate(() => ({
+      client: document.documentElement.clientWidth,
+      scroll: document.documentElement.scrollWidth,
+      h1: document.querySelector('h1')?.getBoundingClientRect().width ?? 0,
+    }));
+    expect(result.scroll).toBeLessThanOrEqual(result.client + 1);
+    expect(result.h1).toBeGreaterThan(0);
+  }
 });

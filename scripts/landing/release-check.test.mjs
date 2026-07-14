@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -195,11 +196,29 @@ test('release check rejects arbitrary binary paths despite an allowed extension'
 });
 
 test('release check validates bytes and content hashes at approved binary paths', async () => {
-  const file = 'assets/home-hero-480.deadbeef00.jpg';
+  const file = 'assets/hero.deadbeef00.jpg';
   const root = await mkdtemp(path.join(tmpdir(), 'landing-release-'));
   await mkdir(path.dirname(path.join(root, file)), { recursive: true });
   await writeFile(path.join(root, file), 'OPENAI_API_KEY=unsafe-value');
   await assert.rejects(() => checkRelease(root, [file]), /binary secret|invalid.*image|hash mismatch/i);
+});
+
+test('release check accepts only the exact approved JPEG bytes when an ICC profile is present', async () => {
+  const source = path.join(process.cwd(), 'scripts/landing/v61-source/assets/img/hero.jpg');
+  const original = await readFile(source);
+  const originalHash = createHash('sha256').update(original).digest('hex');
+  const root = await mkdtemp(path.join(tmpdir(), 'landing-release-approved-image-'));
+  await mkdir(path.join(root, 'assets'));
+  const approvedFile = `assets/hero.${originalHash.slice(0, 10)}.jpg`;
+  await writeFile(path.join(root, approvedFile), original);
+  await checkRelease(root, [approvedFile]);
+
+  const mutated = Buffer.from(original);
+  mutated[mutated.length - 10] ^= 1;
+  const mutatedHash = createHash('sha256').update(mutated).digest('hex');
+  const mutatedFile = `assets/hero.${mutatedHash.slice(0, 10)}.jpg`;
+  await writeFile(path.join(root, mutatedFile), mutated);
+  await assert.rejects(() => checkRelease(root, [approvedFile, mutatedFile]), /metadata-bearing image|invalid.*image/i);
 });
 
 test('release scanner normalizes HTML entities, controls, and quoted or unquoted attributes', () => {

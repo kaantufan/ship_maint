@@ -6,25 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { assertPublicSourceAssetPath, GENERATED_MARKER } from './artifact-policy.mjs';
 import { checkRelease } from './release-check.mjs';
-import { GATEWAY_ROUTES, LEGACY_REDIRECTS, MEDIA_CONTRACT, ROUTES, SITE_ORIGIN } from './config.mjs';
+import { APPROVED_V61_IMAGES, GATEWAY_ROUTES, LEGACY_REDIRECTS, ROUTES, SITE_ORIGIN, V61_PAGES } from './config.mjs';
 import { validateLandingContract } from './contract.mjs';
-import { en } from './content/en.mjs';
-import { tr } from './content/tr.mjs';
-import { LEGAL_DOCUMENTS, PUBLIC_CLAIMS } from './content/claims.mjs';
-import { approvedClaims, approvedDocuments, approvedLegalRoutes, legalReleaseGate } from './claims-check.mjs';
-import { escapeHtml } from './escape-html.mjs';
-import { renderLayout } from './templates/layout.mjs';
-import { renderHome } from './templates/home.mjs';
-import { renderProductPage } from './templates/product.mjs';
-import { renderPricingPage } from './templates/pricing.mjs';
-import { renderResourcesPage } from './templates/resources.mjs';
-import { renderAboutPage } from './templates/about.mjs';
-import { renderContactPage } from './templates/contact.mjs';
-import { renderSimplePage } from './templates/page.mjs';
-import { renderSectorAtlas } from './templates/sectors.mjs';
-import { renderLegalPage } from './templates/legal.mjs';
 import { renderCompatibilityRedirect, renderLocaleGateway } from './templates/gateway.mjs';
-import { checkMedia } from './media-check.mjs';
+import { renderV61Layout } from './templates/v61-layout.mjs';
 import { checkLandingSources } from './source-check.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -33,13 +18,13 @@ const marker = GENERATED_MARKER;
 const defaultFsOps = { chmod, mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile };
 const PUBLIC_DIR_MODE = 0o755;
 const PUBLIC_FILE_MODE = 0o644;
-const publicSourceDir = path.join(repoRoot, 'scripts/landing/public-src');
-// Governance manifests are required for source-side review, but must never be
-// copied into the public tree where internal tooling and review metadata could
-// become discoverable by crawlers.
-const privateSourceFiles = new Set([
-  'js/package.json',
-]);
+const v61SourceDir = path.join(repoRoot, 'scripts/landing/v61-source');
+const publicSourceDir = path.join(v61SourceDir, 'assets');
+const privateSourceFiles = new Set();
+const legalReleaseGate = Object.freeze({
+  status: 'HOLD',
+  missingDocuments: Object.freeze(['privacy', 'terms', 'cookies', 'security', 'dpa']),
+});
 
 let crcTable;
 
@@ -135,7 +120,18 @@ function renderSitemap(routes) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
 }
 
-async function writeGeneratedMetaFiles(outDir, fsOps, routes) {
+async function writeGeneratedMetaFiles(outDir, fsOps, routes, assetMap) {
+  const generatedIcons = [
+    ['generated/favicon.ico', createIco()],
+    ['generated/favicon-192.png', createPng(192)],
+    ['generated/favicon-512.png', createPng(512)],
+  ];
+  const iconFiles = [];
+  for (const [key, body] of generatedIcons) {
+    const emitted = await emitHashedBody({ body, sourcePath: key, outputDir: outDir });
+    assetMap[key] = emitted;
+    iconFiles.push(emitted);
+  }
   const manifest = {
     name: 'Neryth',
     short_name: 'Neryth',
@@ -146,20 +142,17 @@ async function writeGeneratedMetaFiles(outDir, fsOps, routes) {
     theme_color: '#0b3b45',
     background_color: '#f3ede3',
     icons: [
-      { src: '/favicon-192.png', sizes: '192x192', type: 'image/png' },
-      { src: '/favicon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+      { src: `/${assetMap['generated/favicon-192.png']}`, sizes: '192x192', type: 'image/png' },
+      { src: `/${assetMap['generated/favicon-512.png']}`, sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
     ],
   };
   const files = [
-    ['favicon.ico', createIco()],
-    ['favicon-192.png', createPng(192)],
-    ['favicon-512.png', createPng(512)],
     ['site.webmanifest', `${JSON.stringify(manifest, null, 2)}\n`],
     ['robots.txt', `User-agent: *\nAllow: /\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`],
     ['sitemap.xml', renderSitemap(routes)],
   ];
   for (const [file, body] of files) await fsOps.writeFile(path.join(outDir, file), body);
-  return files.map(([file]) => file);
+  return [...iconFiles, ...files.map(([file]) => file)];
 }
 
 function assertSafeTarget(target) {
@@ -283,56 +276,64 @@ function outputPathForRoute(route, locale) {
   return outputPathForUrl(locale === 'tr' ? route.tr : route.en);
 }
 
-function mediaSourcePaths(media) {
-  return Object.values(media.sources ?? {}).flat().map((source) => source.path);
+const legacyPageRoutes = Object.freeze({
+  'index.html': 'home',
+  'urun.html': 'product',
+  'cozumler.html': 'solutions',
+  'fiyatlandirma.html': 'pricing',
+  'kaynaklar.html': 'resources',
+  'hakkimizda.html': 'about',
+  'iletisim.html': 'contact',
+});
+
+function routePath(routeId, locale) {
+  const route = ROUTES.find((candidate) => candidate.id === routeId);
+  if (!route) throw new Error(`Unknown landing route reference: ${routeId}`);
+  return locale === 'tr' ? route.tr : route.en;
 }
 
-function renderRoute({ locale, routeId, assetMap, legalDocuments, publicClaims }) {
-  const language = locale === 'tr' ? tr : en;
-  const page = language.pages[routeId];
-  let body;
-  if (routeId === 'home') body = renderHome({ copy: language.home, locale, assetMap });
-  else if (routeId === 'solutions') {
-    body = `<div class="page-shell page-shell--sectors">
-      <section class="page-intro container" aria-labelledby="page-title" data-reveal>
-        <p class="eyebrow">${escapeHtml(page.eyebrow)}</p>
-        <h1 id="page-title">${escapeHtml(page.heading)}</h1>
-        <p class="page-intro__lead">${escapeHtml(page.intro)}</p>
-      </section>
-      ${renderSectorAtlas({ locale, assetMap })}
-    </div>`;
-  } else if (routeId === 'product') body = renderProductPage({ page, language, locale, assetMap });
-  else if (routeId === 'pricing') body = renderPricingPage({ page, language, locale });
-  else if (routeId === 'resources') body = renderResourcesPage({ page, language, locale });
-  else if (routeId === 'about') body = renderAboutPage({ page, language, locale });
-  else if (routeId === 'contact') body = renderContactPage({ page, language, locale });
-  else {
-    const document = legalDocuments.find((candidate) => candidate.id === routeId && candidate.locale === locale);
-    if (!document) body = renderSimplePage({ page, language, locale, routeId });
-    else body = renderLegalPage({ document, claims: publicClaims, locale });
-  }
-  const pageTitle = page?.title ?? legalDocuments.find((candidate) => candidate.id === routeId && candidate.locale === locale)?.title;
-  const pageDescription = page?.description ?? legalDocuments.find((candidate) => candidate.id === routeId && candidate.locale === locale)?.description;
-  return renderLayout({
+function adaptV61Body(source, { assetMap, locale }) {
+  let body = source.replace('<main>', '<main id="main-content" tabindex="-1">');
+  body = body.replace(/\.\/assets\/([^"')\s]+)/g, (match, sourceAsset) => {
+    const emitted = assetMap[sourceAsset];
+    if (!emitted) throw new Error(`V6.1 page references an unknown asset: ${sourceAsset}`);
+    return `/${emitted}`;
+  });
+  body = body.replace(/\.\/([a-z-]+\.html)(#[^"'\s]*)?/g, (match, legacyFile, fragment = '') => {
+    const routeId = legacyPageRoutes[legacyFile];
+    if (!routeId) throw new Error(`V6.1 page references an unknown route: ${legacyFile}`);
+    return `${routePath(routeId, locale)}${fragment}`;
+  });
+  if (!body.includes('id="main-content"')) throw new Error('V6.1 page source must contain one main element');
+  if (/\.\/assets\//.test(body) || /\.\/[a-z-]+\.html/.test(body)) throw new Error('Unresolved V6.1 page reference');
+  return body;
+}
+
+async function renderRoute({ locale, routeId, assetMap }) {
+  const page = V61_PAGES[routeId];
+  if (!page) throw new Error(`Missing V6.1 page definition: ${routeId}`);
+  const source = await readFile(path.join(v61SourceDir, page.source), 'utf8');
+  return renderV61Layout({
     locale,
     routeId,
-    title: pageTitle,
-    description: pageDescription,
-    body,
+    metadata: page.metadata[locale],
+    body: adaptV61Body(source, { assetMap, locale }),
     assetMap,
-    legalDocuments,
+    styles: page.styles,
+    scripts: page.scripts,
   });
 }
 
 async function renderFiles(outDir, fsOps) {
   const contract = validateLandingContract();
-  const releaseGate = legalReleaseGate({ claims: PUBLIC_CLAIMS, documents: LEGAL_DOCUMENTS });
-  const publicClaims = approvedClaims(PUBLIC_CLAIMS);
-  const legalDocuments = approvedDocuments(LEGAL_DOCUMENTS);
-  const legalRoutes = approvedLegalRoutes(legalDocuments);
-  const routes = [...ROUTES, ...legalRoutes];
+  const releaseGate = legalReleaseGate;
+  const routes = ROUTES;
   await checkLandingSources();
-  await checkMedia();
+  for (const [relative, expected] of Object.entries(APPROVED_V61_IMAGES)) {
+    const absolute = path.join(publicSourceDir, 'img', relative);
+    const actual = createHash('sha256').update(await readFile(absolute)).digest('hex');
+    if (actual !== expected) throw new Error(`Approved V6.1 image changed: ${relative}`);
+  }
   const assetMap = {};
   const sourceFiles = await collectSourceFiles(publicSourceDir);
   const assets = [];
@@ -367,20 +368,15 @@ async function renderFiles(outDir, fsOps) {
     if (!Object.hasOwn(assetMap, baseName)) assetMap[baseName] = emitted;
     assets.push(emitted);
   }
-  for (const media of MEDIA_CONTRACT) {
-    for (const source of mediaSourcePaths(media)) {
-      if (!assetMap[source]) throw new Error(`Landing media contract source was not emitted: ${media.id}:${source}`);
-    }
-  }
   await fsOps.writeFile(path.join(outDir, marker), 'generated\n');
-  const generatedMetaFiles = await writeGeneratedMetaFiles(outDir, fsOps, routes);
+  const generatedMetaFiles = await writeGeneratedMetaFiles(outDir, fsOps, routes, assetMap);
   const htmlFiles = [];
   for (const locale of ['tr', 'en']) {
     for (const route of routes) {
       const outputPath = outputPathForRoute(route, locale);
       const absoluteOutputPath = path.join(outDir, outputPath);
       await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
-      await fsOps.writeFile(absoluteOutputPath, renderRoute({ locale, routeId: route.id, assetMap, legalDocuments, publicClaims }));
+      await fsOps.writeFile(absoluteOutputPath, await renderRoute({ locale, routeId: route.id, assetMap }));
       htmlFiles.push(outputPath);
     }
   }
