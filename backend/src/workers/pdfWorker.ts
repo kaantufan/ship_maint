@@ -1,10 +1,15 @@
 import { Worker, Job } from 'bullmq';
+import { Prisma } from '@prisma/client';
 import { queueConnection, PDFJobData, QUEUE_NAMES } from '../queues';
 import { generatePDF, buildReportHtml, PDFOptions } from '../services/reporting/pdfGenerator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { getStorageService } from '../services/storageService';
 import logger from '../config/logger';
 import { getWorkerConcurrency } from './workerConfig';
+import {
+    resolveInventoryReaderScope,
+    type InventoryReaderScope,
+} from '../services/facilityScopeService';
 
 // Worker configuration
 const WORKER_CONFIG = {
@@ -34,7 +39,8 @@ interface PDFGenerationResult {
  */
 async function generateReportContent(
     jobData: PDFJobData,
-    db: ReturnType<typeof getTenantPrisma>
+    db: ReturnType<typeof getTenantPrisma>,
+    inventoryScope?: InventoryReaderScope,
 ): Promise<string> {
     const { reportType } = jobData;
 
@@ -48,7 +54,8 @@ async function generateReportContent(
         }
 
         case 'inventory': {
-            return generateInventoryReport(jobData, db);
+            if (!inventoryScope) throw new Error('Inventory reader scope is required');
+            return generateInventoryReport(jobData, db, inventoryScope);
         }
 
         case 'custom': {
@@ -265,29 +272,46 @@ async function generateMaintenanceReport(
  */
 async function generateInventoryReport(
     jobData: PDFJobData,
-    db: ReturnType<typeof getTenantPrisma>
+    db: ReturnType<typeof getTenantPrisma>,
+    scope: InventoryReaderScope,
 ): Promise<string> {
     const { companyId, filters } = jobData;
+
+    if (scope.companyId !== companyId) {
+        throw new Error('Inventory reader scope tenant mismatch');
+    }
+
+    const noAccessibleFacilities = scope.facilityIds?.length === 0;
+    const facilitySql = scope.facilityIds === null || noAccessibleFacilities
+        ? Prisma.empty
+        : Prisma.sql`AND ii."facilityId" IN (${Prisma.join(scope.facilityIds)})`;
 
     // Prisma cannot express a column-to-column comparison in a normal `where`
     // clause. Resolve a bounded, tenant-scoped ID set in SQL first so healthy
     // rows cannot consume the 1,000-row report limit before filtering.
-    const lowStockRows = filters?.lowStock
-        ? await db.$queryRaw<Array<{ id: string }>>`
-            SELECT id
-            FROM inventory_items
-            WHERE "companyId" = ${companyId}
-              AND "deletedAt" IS NULL
-              AND "currentStock" <= "minimumStock"
-            ORDER BY name ASC
+    const lowStockRows = filters?.lowStock && !noAccessibleFacilities
+        ? await db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT ii.id
+            FROM inventory_items ii
+            JOIN facilities f ON f.id = ii."facilityId"
+              AND f."companyId" = ii."companyId"
+            WHERE ii."companyId" = ${companyId}
+              AND ii."deletedAt" IS NULL
+              AND f."deletedAt" IS NULL
+              AND f."isActive" = true
+              ${facilitySql}
+              AND ii."currentStock" <= ii."minimumStock"
+            ORDER BY ii.name ASC
             LIMIT 1000
-        `
+        `)
         : null;
 
-    const inventoryItems = await db.inventoryItem.findMany({
+    const inventoryItems = noAccessibleFacilities ? [] : await db.inventoryItem.findMany({
         where: {
             companyId,
             deletedAt: null,
+            ...(scope.facilityIds === null ? {} : { facilityId: { in: scope.facilityIds } }),
+            facility: { deletedAt: null, isActive: true },
             ...(lowStockRows ? { id: { in: lowStockRows.map(row => row.id) } } : {}),
         },
         include: {
@@ -404,10 +428,28 @@ async function processPDFJob(job: Job<PDFJobData>): Promise<PDFGenerationResult>
         // Get tenant-scoped database
         const db = getTenantPrisma(companyId);
 
+        const actor = await db.user.findFirst({
+            where: {
+                id: job.data.generatedBy,
+                companyId,
+                deletedAt: null,
+                isActive: true,
+                status: 'APPROVED',
+            },
+            select: { id: true, companyId: true, role: true },
+        });
+        if (!actor) {
+            throw new Error('PDF report actor is not active and approved');
+        }
+
+        const inventoryScope = reportType === 'inventory'
+            ? await resolveInventoryReaderScope(db, actor, facilityId)
+            : undefined;
+
         await job.updateProgress(10);
 
         // Generate report content
-        const reportContent = await generateReportContent(job.data, db);
+        const reportContent = await generateReportContent(job.data, db, inventoryScope);
 
         await job.updateProgress(40);
 

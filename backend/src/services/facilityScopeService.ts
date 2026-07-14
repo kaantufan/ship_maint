@@ -7,6 +7,13 @@ export type FacilityScopeUser = {
     role: UserRole;
 };
 
+/** Runtime-only authorization context for inventory analytics readers. */
+export type InventoryReaderScope = {
+    companyId: string;
+    /** `null` means every active, mapped facility in this tenant. */
+    facilityIds: string[] | null;
+};
+
 export type MaintenanceParentMode = 'read' | 'write';
 
 export type AuthorizedMaintenanceRecord = {
@@ -240,6 +247,25 @@ export async function getAccessibleFacilityIds(
     });
 
     return [...new Set(assignments.map(({ facilityId }) => facilityId))];
+}
+
+/**
+ * Resolve inventory visibility from the current actor and current assignments.
+ * This object is deliberately never persisted in report filters or queue data.
+ */
+export async function resolveInventoryReaderScope(
+    db: TenantPrismaClient,
+    user: FacilityScopeUser,
+    selectedFacilityId?: string
+): Promise<InventoryReaderScope> {
+    const accessibleIds = await getAccessibleFacilityIds(db, user);
+
+    if (selectedFacilityId) {
+        await assertEntityFacilityAccess(db, user, selectedFacilityId, accessibleIds);
+        return { companyId: user.companyId, facilityIds: [selectedFacilityId] };
+    }
+
+    return { companyId: user.companyId, facilityIds: accessibleIds };
 }
 
 /** Verify an explicit facility selector without ever trusting a client UUID. */

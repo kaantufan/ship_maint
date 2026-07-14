@@ -3,6 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   inventoryFindMany: vi.fn(),
   queryRaw: vi.fn(),
+  userFindFirst: vi.fn(),
+  assignmentFindMany: vi.fn(),
+  facilityFindFirst: vi.fn(),
+  generatePDF: vi.fn(),
+  buildReportHtml: vi.fn(),
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
@@ -12,15 +17,23 @@ vi.mock('../queues', () => ({
   QUEUE_NAMES: { PDF_GENERATION: 'pdf-generation' },
 }));
 vi.mock('../services/reporting/pdfGenerator', () => ({
-  generatePDF: vi.fn(),
-  buildReportHtml: vi.fn(),
+  generatePDF: mocks.generatePDF,
+  buildReportHtml: mocks.buildReportHtml,
 }));
-vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn() }));
+vi.mock('../config/tenantPrisma', () => ({
+  getTenantPrisma: vi.fn(() => ({
+    inventoryItem: { findMany: mocks.inventoryFindMany },
+    user: { findFirst: mocks.userFindFirst },
+    facilityAssignment: { findMany: mocks.assignmentFindMany },
+    facility: { findFirst: mocks.facilityFindFirst },
+    $queryRaw: mocks.queryRaw,
+  })),
+}));
 vi.mock('../services/storageService', () => ({ getStorageService: vi.fn() }));
 vi.mock('../config/logger', () => ({ default: mocks.logger }));
 vi.mock('./workerConfig', () => ({ getWorkerConcurrency: vi.fn(() => 2) }));
 
-import { generateInventoryReport } from './pdfWorker';
+import { generateInventoryReport, processPDFJob } from './pdfWorker';
 
 describe('PDF inventory report low-stock filter', () => {
   beforeEach(() => {
@@ -38,6 +51,15 @@ describe('PDF inventory report low-stock filter', () => {
         supplier: null,
       },
     ]);
+    mocks.userFindFirst.mockResolvedValue({
+      id: 'user-a',
+      companyId: 'company-a',
+      role: 'MANAGER',
+    });
+    mocks.assignmentFindMany.mockResolvedValue([{ facilityId: 'facility-a' }]);
+    mocks.facilityFindFirst.mockResolvedValue({ id: 'facility-a' });
+    mocks.generatePDF.mockResolvedValue(Buffer.from('pdf'));
+    mocks.buildReportHtml.mockReturnValue('<html>report</html>');
   });
 
   it('uses a valid tenant query then applies the column-to-column comparison in memory', async () => {
@@ -54,25 +76,30 @@ describe('PDF inventory report low-stock filter', () => {
         generatedBy: 'user-a',
         filters: { lowStock: true },
       },
-      db
+      db,
+      { companyId: 'company-a', facilityIds: ['facility-a'] },
     );
 
-    const [strings, ...values] = mocks.queryRaw.mock.calls[0] as [
-      TemplateStringsArray,
-      ...unknown[],
-    ];
-    const sql = Array.from(strings).join('$PARAM');
+    const query = mocks.queryRaw.mock.calls[0][0];
+    const sql = query.strings.join('$PARAM');
+    const values = query.values;
     expect(sql).toContain('FROM inventory_items');
-    expect(sql).toContain('WHERE "companyId" = $PARAM');
-    expect(sql).toContain('AND "deletedAt" IS NULL');
-    expect(sql).toContain('AND "currentStock" <= "minimumStock"');
+    expect(sql).toContain('JOIN facilities f');
+    expect(sql).toContain('WHERE ii."companyId" = $PARAM');
+    expect(sql).toContain('AND ii."deletedAt" IS NULL');
+    expect(sql).toContain('AND ii."currentStock" <= ii."minimumStock"');
+    expect(sql).toContain('f."deletedAt" IS NULL');
+    expect(sql).toContain('f."isActive" = true');
+    expect(sql).toContain('ii."facilityId" IN ($PARAM)');
     expect(sql).toContain('LIMIT 1000');
-    expect(values).toEqual(['company-a']);
+    expect(values).toEqual(['company-a', 'facility-a']);
 
     expect(mocks.inventoryFindMany).toHaveBeenCalledWith({
       where: {
         companyId: 'company-a',
         deletedAt: null,
+        facilityId: { in: ['facility-a'] },
+        facility: { deletedAt: null, isActive: true },
         id: { in: ['low'] },
       },
       include: { supplier: { select: { name: true } } },
@@ -80,5 +107,76 @@ describe('PDF inventory report low-stock filter', () => {
       take: 1000,
     });
     expect(html).toContain('Low Item');
+  });
+
+  it('reloads and validates generatedBy before trusting a queued inventory job', async () => {
+    mocks.userFindFirst.mockResolvedValue(null);
+    const job = {
+      id: 'job-a',
+      data: {
+        reportType: 'inventory',
+        companyId: 'company-a',
+        facilityId: 'facility-a',
+        generatedBy: 'deleted-user',
+        storageConfig: { saveToStorage: false },
+      },
+      updateProgress: vi.fn(),
+    } as any;
+
+    await expect(processPDFJob(job)).rejects.toThrow('PDF report actor is not active and approved');
+
+    expect(mocks.userFindFirst).toHaveBeenCalledWith({
+      where: {
+        id: 'deleted-user',
+        companyId: 'company-a',
+        deletedAt: null,
+        isActive: true,
+        status: 'APPROVED',
+      },
+      select: { id: true, companyId: true, role: true },
+    });
+    expect(mocks.queryRaw).not.toHaveBeenCalled();
+    expect(mocks.inventoryFindMany).not.toHaveBeenCalled();
+  });
+
+  it('fails a stale selected-facility job after the manager assignment is revoked', async () => {
+    mocks.assignmentFindMany.mockResolvedValue([]);
+    const job = {
+      id: 'job-a',
+      data: {
+        reportType: 'inventory',
+        companyId: 'company-a',
+        facilityId: 'facility-a',
+        generatedBy: 'user-a',
+        storageConfig: { saveToStorage: false },
+      },
+      updateProgress: vi.fn(),
+    } as any;
+
+    await expect(processPDFJob(job)).rejects.toMatchObject({ code: 'FACILITY_ACCESS_DENIED' });
+    expect(mocks.queryRaw).not.toHaveBeenCalled();
+    expect(mocks.inventoryFindMany).not.toHaveBeenCalled();
+  });
+
+  it('does not issue raw or Prisma inventory reads for a no-assignment runtime scope', async () => {
+    const db = {
+      inventoryItem: { findMany: mocks.inventoryFindMany },
+      $queryRaw: mocks.queryRaw,
+    } as any;
+
+    const html = await generateInventoryReport(
+      {
+        reportType: 'inventory',
+        companyId: 'company-a',
+        generatedBy: 'user-a',
+        filters: { lowStock: true },
+      },
+      db,
+      { companyId: 'company-a', facilityIds: [] },
+    );
+
+    expect(mocks.queryRaw).not.toHaveBeenCalled();
+    expect(mocks.inventoryFindMany).not.toHaveBeenCalled();
+    expect(html).toContain('Kayıt bulunamadı');
   });
 });

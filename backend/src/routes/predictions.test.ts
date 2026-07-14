@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => {
     workOrder: { groupBy: vi.fn() },
     part: { findMany: vi.fn() },
     user: { findMany: vi.fn() },
+    inventoryItem: { findFirst: vi.fn() },
   };
 
   return {
@@ -51,6 +52,7 @@ vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn(() => mocks.db
 vi.mock('../config/logger', () => ({ default: mocks.logger }));
 
 import router, { requirePredictionFacility } from './predictions';
+import { FacilityScopeError } from '../services/facilityScopeService';
 
 function getHandler(method: string, path: string): Function {
   const layer = (router as any).stack.find((candidate: any) =>
@@ -100,6 +102,7 @@ describe('prediction route facility isolation', () => {
     mocks.db.workOrder.groupBy.mockResolvedValue([]);
     mocks.db.part.findMany.mockResolvedValue([]);
     mocks.db.user.findMany.mockResolvedValue([]);
+    mocks.db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-a', facilityId: 'facility-a' });
   });
 
   it('registers authenticate then facilityResolver at router scope', () => {
@@ -175,6 +178,62 @@ describe('prediction route facility isolation', () => {
       expect.anything(),
       86400
     );
+  });
+
+  it('authorizes an inventory item before reading or writing the parts-demand cache', async () => {
+    mocks.cacheGet.mockReturnValue({ cached: true });
+    const handler = getHandler('get', '/parts-demand/:inventoryItemId');
+    const req = request({ params: { inventoryItemId: 'item-a' } });
+    const res = response();
+
+    await handler(req, res);
+
+    expect(mocks.db.inventoryItem.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: 'item-a',
+        companyId: 'company-a',
+        facilityId: 'facility-a',
+        deletedAt: null,
+        facility: { deletedAt: null, isActive: true },
+      },
+      select: { id: true, facilityId: true },
+    });
+    expect(mocks.db.inventoryItem.findFirst.mock.invocationCallOrder[0])
+      .toBeLessThan(mocks.cacheGet.mock.invocationCallOrder[0]);
+    expect(mocks.predictPartsDemand).not.toHaveBeenCalled();
+  });
+
+  it('returns the same 404 for foreign, quarantined, deleted, inactive, or cross-facility inventory items', async () => {
+    mocks.db.inventoryItem.findFirst.mockResolvedValue(null);
+    mocks.cacheGet.mockReturnValue({ leaked: true });
+    const handler = getHandler('get', '/parts-demand/:inventoryItemId');
+    const res = response();
+
+    await handler(request({ params: { inventoryItemId: 'hidden-item' } }), res);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toEqual({
+      error: { code: 'INVENTORY_ITEM_NOT_FOUND', message: 'Inventory item not found' },
+    });
+    expect(mocks.cacheGet).not.toHaveBeenCalled();
+    expect(mocks.predictPartsDemand).not.toHaveBeenCalled();
+    expect(mocks.cacheSet).not.toHaveBeenCalled();
+  });
+
+  it('normalizes a post-authorization assignment revocation to the same inventory 404', async () => {
+    mocks.predictPartsDemand.mockRejectedValue(
+      new FacilityScopeError(403, 'FACILITY_ACCESS_DENIED', 'revoked'),
+    );
+    const handler = getHandler('get', '/parts-demand/:inventoryItemId');
+    const res = response();
+
+    await handler(request({ params: { inventoryItemId: 'item-a' } }), res);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toEqual({
+      error: { code: 'INVENTORY_ITEM_NOT_FOUND', message: 'Inventory item not found' },
+    });
+    expect(mocks.cacheSet).not.toHaveBeenCalled();
   });
 
   it('rejects malformed forecast horizons before executing the service', async () => {

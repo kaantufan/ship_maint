@@ -1,6 +1,10 @@
-import { prisma } from '../../config/database';
 import { getTenantPrisma } from '../../config/tenantPrisma';
 import logger from '../../config/logger';
+import {
+  FacilityScopeError,
+  resolveInventoryReaderScope,
+  type FacilityScopeUser,
+} from '../facilityScopeService';
 
 interface PartsDemandResult {
   demandPerMonth: number;
@@ -27,54 +31,55 @@ const REQUIRED_MONTHS = 6;
  * then uses statistical analysis to recommend optimal inventory levels.
  */
 export async function predictPartsDemand(
-  companyId: string,
+  actor: FacilityScopeUser,
   facilityId: string,
   inventoryItemId: string
 ): Promise<PartsDemandResult | InsufficientDataResult> {
+  const companyId = actor.companyId;
   try {
     const db = getTenantPrisma(companyId);
+    await resolveInventoryReaderScope(db, actor, facilityId);
     const inventoryItem = await db.inventoryItem.findFirst({
-      where: { id: inventoryItemId, companyId, deletedAt: null },
-      select: { currentStock: true },
+      where: {
+        id: inventoryItemId,
+        companyId,
+        facilityId,
+        deletedAt: null,
+        facility: { deletedAt: null, isActive: true },
+      },
+      select: { currentStock: true, facilityId: true },
     });
 
     if (!inventoryItem) {
-      return {
-        prediction: null,
-        isSufficient: false,
-        message: 'Inventory item not found.',
-        currentCount: 0,
-        requiredCount: REQUIRED_MONTHS,
-      };
+      throw new FacilityScopeError(
+        404,
+        'INVENTORY_ITEM_NOT_FOUND',
+        'Inventory item not found',
+      );
     }
 
     // Fetch monthly outbound stock movements for the last 12 months
-    const monthlyMovements = await prisma.$queryRaw<
+    const monthlyMovements = await db.$queryRaw<
       Array<{ month: Date; quantity: number }>
     >`
       SELECT
         DATE_TRUNC('month', sm."createdAt") AS month,
         SUM(ABS(sm.quantity))::float AS quantity
       FROM stock_movements sm
-      LEFT JOIN work_orders wo
-        ON wo.id = sm."workOrderId"
-        AND wo."companyId" = sm."companyId"
-        AND wo."deletedAt" IS NULL
-      LEFT JOIN maintenance_records mr
-        ON mr.id = sm."maintenanceRecordId"
-        AND mr."companyId" = sm."companyId"
-      LEFT JOIN parts p
-        ON p.id = mr."partId"
-        AND p."companyId" = sm."companyId"
-        AND p."deletedAt" IS NULL
-      LEFT JOIN systems s
-        ON s.id = p."systemId"
-        AND s."companyId" = sm."companyId"
-        AND s."deletedAt" IS NULL
+      JOIN inventory_items ii
+        ON ii.id = sm."inventoryItemId"
+        AND ii."companyId" = sm."companyId"
+        AND ii."facilityId" = sm."facilityId"
+      JOIN facilities f
+        ON f.id = sm."facilityId"
+        AND f."companyId" = sm."companyId"
       WHERE sm."companyId" = ${companyId}
         AND sm."inventoryItemId" = ${inventoryItemId}
-        AND COALESCE(wo."facilityId", s."facilityId") = ${facilityId}
+        AND sm."facilityId" = ${facilityId}
         AND sm.type = 'OUT'
+        AND ii."deletedAt" IS NULL
+        AND f."deletedAt" IS NULL
+        AND f."isActive" = true
         AND sm."createdAt" >= NOW() - INTERVAL '12 months'
       GROUP BY DATE_TRUNC('month', sm."createdAt")
       ORDER BY month
@@ -104,8 +109,6 @@ export async function predictPartsDemand(
     // Safety stock at 95% service level (z = 1.645)
     const safetyStock = Math.ceil(1.645 * stdDev);
 
-    // Inventory is company-global; demand history above is facility-scoped via
-    // the movement's work order or maintenance record ownership chain.
     const currentStock = inventoryItem.currentStock;
 
     // Recommended order = expected demand + safety stock - current stock (min 0)
