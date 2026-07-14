@@ -85,12 +85,41 @@ function WorkOrderCreateModal({
     });
 
     const [form, setForm] = useState<CreateForm>(buildInitialForm);
-    const [systems, setSystems] = useState<any[]>([]);
-    const [parts, setParts] = useState<any[]>([]);
     const [newChecklistItem, setNewChecklistItem] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [repeatAlert, setRepeatAlert] = useState<{ hasRepeat: boolean; count: number; lastSeenAt: string | null } | null>(null);
     const [techSuggestions, setTechSuggestions] = useState<Array<{ id: string; name: string; score: number; reasons: string[] }>>([]);
+    const [accessChangedLevel, setAccessChangedLevel] = useState<'systems' | 'parts' | null>(null);
+
+    const systemsQuery = useQuery({
+        queryKey: queryKeys.systems.byFacility(form.facilityId || undefined),
+        queryFn: async ({ signal }) => {
+            const api = (await import('../services/client')).default;
+            const { data } = await api.get('/systems', {
+                params: { facilityId: form.facilityId },
+                signal,
+            });
+            return data.data || [];
+        },
+        enabled: isOpen && Boolean(form.facilityId),
+        retry: false,
+    });
+    const systems: any[] = systemsQuery.data || [];
+
+    const partsQuery = useQuery({
+        queryKey: queryKeys.parts.bySystem(form.systemId || undefined),
+        queryFn: async ({ signal }) => {
+            const api = (await import('../services/client')).default;
+            const { data } = await api.get('/parts', {
+                params: { systemId: form.systemId },
+                signal,
+            });
+            return data.data || [];
+        },
+        enabled: isOpen && Boolean(form.systemId),
+        retry: false,
+    });
+    const parts: any[] = partsQuery.data || [];
 
     const { data: personnelData, isLoading: personnelLoading } = useQuery({
         queryKey: queryKeys.workOrders.assignablePersonnel(form.facilityId || undefined),
@@ -106,35 +135,24 @@ function WorkOrderCreateModal({
             setNewChecklistItem('');
             setRepeatAlert(null);
             setTechSuggestions([]);
+            setAccessChangedLevel(null);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isOpen, currentFacilityId, defaultFacilityId]);
 
-    // Load systems when facility changes in form
     useEffect(() => {
-        if (!form.facilityId) { setSystems([]); setParts([]); return; }
-        const loadSystems = async () => {
-            try {
-                const api = (await import('../services/client')).default;
-                const { data } = await api.get('/systems', { params: { facilityId: form.facilityId } });
-                setSystems(data.data || []);
-            } catch (e) { console.error(e); }
-        };
-        loadSystems();
-    }, [form.facilityId]);
+        if (systemsQuery.isError && (systemsQuery.error as any)?.response?.status === 403) {
+            setForm((current) => ({ ...current, systemId: '', partId: '' }));
+            setAccessChangedLevel('systems');
+        }
+    }, [systemsQuery.error, systemsQuery.isError]);
 
-    // Load parts when system changes in form
     useEffect(() => {
-        if (!form.systemId) { setParts([]); return; }
-        const loadParts = async () => {
-            try {
-                const api = (await import('../services/client')).default;
-                const { data } = await api.get('/parts', { params: { systemId: form.systemId } });
-                setParts(data.data || []);
-            } catch (e) { console.error(e); }
-        };
-        loadParts();
-    }, [form.systemId]);
+        if (partsQuery.isError && (partsQuery.error as any)?.response?.status === 403) {
+            setForm((current) => ({ ...current, systemId: '', partId: '' }));
+            setAccessChangedLevel('parts');
+        }
+    }, [partsQuery.error, partsQuery.isError]);
 
     // Repeat issue check (debounced)
     useEffect(() => {
@@ -290,7 +308,10 @@ function WorkOrderCreateModal({
                         <select
                             id="work-order-facility"
                             value={form.facilityId}
-                            onChange={(e) => setForm({ ...form, facilityId: e.target.value, systemId: '', partId: '', assignedToId: '' })}
+                            onChange={(e) => {
+                                setForm({ ...form, facilityId: e.target.value, systemId: '', partId: '', assignedToId: '' });
+                                setAccessChangedLevel(null);
+                            }}
                             className="input w-full"
                         >
                             <option value="">{i18t('common.select')}</option>
@@ -300,32 +321,69 @@ function WorkOrderCreateModal({
                         </select>
                     </div>
                     <div>
-                        <label className="label">{t.system}</label>
+                        <label className="label" htmlFor="work-order-system">{t.system}</label>
                         <select
+                            id="work-order-system"
                             value={form.systemId}
-                            onChange={(e) => setForm({ ...form, systemId: e.target.value, partId: '' })}
+                            onChange={(e) => {
+                                setForm({ ...form, systemId: e.target.value, partId: '' });
+                                setAccessChangedLevel(null);
+                            }}
                             className="input w-full"
-                            disabled={!form.facilityId}
+                            disabled={!form.facilityId || systemsQuery.isLoading || systemsQuery.isError}
                         >
-                            <option value="">{i18t('common.select')}</option>
+                            <option value="">
+                                {!form.facilityId
+                                    ? i18t('components.selectFacilityFirst')
+                                    : i18t('common.select')}
+                            </option>
                             {systems.map((s: any) => (
                                 <option key={s.id} value={s.id}>{s.name}</option>
                             ))}
                         </select>
+                        {form.facilityId && systemsQuery.isLoading && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.systemsLoading')}</p>}
+                        {form.facilityId && systemsQuery.isSuccess && systems.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.systemsEmpty')}</p>}
+                        {systemsQuery.isError && (
+                            <div className="mt-1 flex items-center gap-2">
+                                <p className="text-xs text-n-crit">{accessChangedLevel ? i18t('components.accessChanged') : i18t('components.systemsLoadError')}</p>
+                                <button type="button" className="text-xs text-n-accent" onClick={() => { setAccessChangedLevel(null); void systemsQuery.refetch(); }}>{i18t('components.retry')}</button>
+                            </div>
+                        )}
+                        {accessChangedLevel === 'parts' && !systemsQuery.isError && (
+                            <div className="mt-1 flex items-center gap-2">
+                                <p className="text-xs text-n-crit">{i18t('components.accessChanged')}</p>
+                                <button type="button" className="text-xs text-n-accent" onClick={() => { setAccessChangedLevel(null); void systemsQuery.refetch(); }}>{i18t('components.retry')}</button>
+                            </div>
+                        )}
                     </div>
                     <div>
-                        <label className="label">{t.part}</label>
+                        <label className="label" htmlFor="work-order-part">{t.part}</label>
                         <select
+                            id="work-order-part"
                             value={form.partId}
                             onChange={(e) => setForm({ ...form, partId: e.target.value })}
                             className="input w-full"
-                            disabled={!form.systemId}
+                            disabled={!form.systemId || partsQuery.isLoading || partsQuery.isError}
                         >
-                            <option value="">{i18t('common.select')}</option>
+                            <option value="">
+                                {!form.facilityId
+                                    ? i18t('components.selectFacilityFirst')
+                                    : !form.systemId
+                                        ? i18t('components.selectSystemFirst')
+                                        : i18t('common.select')}
+                            </option>
                             {parts.map((p: any) => (
                                 <option key={p.id} value={p.id}>{p.name}</option>
                             ))}
                         </select>
+                        {form.systemId && partsQuery.isLoading && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.partsLoading')}</p>}
+                        {form.systemId && partsQuery.isSuccess && parts.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.partsEmpty')}</p>}
+                        {partsQuery.isError && accessChangedLevel !== 'parts' && (
+                            <div className="mt-1 flex items-center gap-2">
+                                <p className="text-xs text-n-crit">{i18t('components.partsLoadError')}</p>
+                                <button type="button" className="text-xs text-n-accent" onClick={() => void partsQuery.refetch()}>{i18t('components.retry')}</button>
+                            </div>
+                        )}
                     </div>
                 </div>
 

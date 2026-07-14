@@ -1591,6 +1591,18 @@
     "deleteSelected": "選択項目を削除",
     "cancel": "キャンセル"
   },
+  "components": {
+    "selectFacilityFirst": "最初に施設を選択してください",
+    "systemsLoading": "システムを読み込んでいます...",
+    "systemsLoadError": "システムを読み込めませんでした",
+    "systemsEmpty": "この施設で利用できるシステムはありません",
+    "selectSystemFirst": "最初にシステムを選択してください",
+    "partsLoading": "コンポーネントを読み込んでいます...",
+    "partsLoadError": "コンポーネントを読み込めませんでした",
+    "partsEmpty": "このシステムで利用できるコンポーネントはありません",
+    "accessChanged": "アクセス権が変更されました。範囲を再選択してください",
+    "retry": "再試行"
+  },
   "sectors": {
     "default": "一般",
     "aviation": "航空",

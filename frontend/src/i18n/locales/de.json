@@ -1569,6 +1569,18 @@
     "TECHNICIAN": "Techniker",
     "VIEWER": "Betrachter"
   },
+  "components": {
+    "selectFacilityFirst": "Wählen Sie zuerst einen Standort aus",
+    "systemsLoading": "Systeme werden geladen...",
+    "systemsLoadError": "Systeme konnten nicht geladen werden",
+    "systemsEmpty": "Für diesen Standort sind keine Systeme verfügbar",
+    "selectSystemFirst": "Wählen Sie zuerst ein System aus",
+    "partsLoading": "Komponenten werden geladen...",
+    "partsLoadError": "Komponenten konnten nicht geladen werden",
+    "partsEmpty": "Für dieses System sind keine Komponenten verfügbar",
+    "accessChanged": "Ihr Zugriff hat sich geändert. Wählen Sie den Bereich erneut aus",
+    "retry": "Erneut versuchen"
+  },
   "sectors": {
     "agriculture": "Landwirtschaft",
     "aviation": "Luftfahrt",

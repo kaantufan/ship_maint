@@ -1591,6 +1591,18 @@
     "deleteSelected": "Supprimer la sélection",
     "cancel": "Annuler"
   },
+  "components": {
+    "selectFacilityFirst": "Sélectionnez d'abord un site",
+    "systemsLoading": "Chargement des systèmes...",
+    "systemsLoadError": "Impossible de charger les systèmes",
+    "systemsEmpty": "Aucun système n'est disponible pour ce site",
+    "selectSystemFirst": "Sélectionnez d'abord un système",
+    "partsLoading": "Chargement des composants...",
+    "partsLoadError": "Impossible de charger les composants",
+    "partsEmpty": "Aucun composant n'est disponible pour ce système",
+    "accessChanged": "Votre accès a changé. Sélectionnez à nouveau le périmètre",
+    "retry": "Réessayer"
+  },
   "sectors": {
     "default": "Général",
     "aviation": "Aviation",

@@ -1591,6 +1591,18 @@
     "deleteSelected": "Excluir selecionados",
     "cancel": "Cancelar"
   },
+  "components": {
+    "selectFacilityFirst": "Selecione primeiro uma instalação",
+    "systemsLoading": "Carregando sistemas...",
+    "systemsLoadError": "Não foi possível carregar os sistemas",
+    "systemsEmpty": "Não há sistemas disponíveis para esta instalação",
+    "selectSystemFirst": "Selecione primeiro um sistema",
+    "partsLoading": "Carregando componentes...",
+    "partsLoadError": "Não foi possível carregar os componentes",
+    "partsEmpty": "Não há componentes disponíveis para este sistema",
+    "accessChanged": "Seu acesso mudou. Selecione o escopo novamente",
+    "retry": "Tentar novamente"
+  },
   "sectors": {
     "default": "Geral",
     "aviation": "Aviação",

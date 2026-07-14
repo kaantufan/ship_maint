@@ -157,6 +157,18 @@
     "hide": "Hide",
     "show": "Show"
   },
+  "components": {
+    "selectFacilityFirst": "Select a facility first",
+    "systemsLoading": "Loading systems...",
+    "systemsLoadError": "Could not load systems",
+    "systemsEmpty": "No systems are available for this facility",
+    "selectSystemFirst": "Select a system first",
+    "partsLoading": "Loading components...",
+    "partsLoadError": "Could not load components",
+    "partsEmpty": "No components are available for this system",
+    "accessChanged": "Your access changed. Select the scope again",
+    "retry": "Retry"
+  },
   "sectors": {
     "default": "General",
     "maritime": "Maritime",

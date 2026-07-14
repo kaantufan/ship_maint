@@ -74,6 +74,7 @@ export default function Maintenance() {
     // For cascading selects in create form
     const [selectedFacilityId, setSelectedFacilityId] = useState('');
     const [selectedSystemId, setSelectedSystemId] = useState('');
+    const [accessChangedLevel, setAccessChangedLevel] = useState<'systems' | 'parts' | null>(null);
 
     const { register, handleSubmit, reset, setValue, watch } = useForm<MaintenanceForm>();
     const {
@@ -94,6 +95,7 @@ export default function Maintenance() {
     const resetCreateForm = useCallback(() => {
         setSelectedFacilityId('');
         setSelectedSystemId('');
+        setAccessChangedLevel(null);
         reset();
     }, [reset]);
     const {
@@ -131,17 +133,35 @@ export default function Maintenance() {
         queryFn: () => maintenanceTypesAPI.getAll()
     });
 
-    const { data: systemsData } = useQuery({
+    const systemsQuery = useQuery({
         queryKey: queryKeys.systems.byFacility(selectedFacilityId),
         queryFn: () => systemsAPI.getAll(selectedFacilityId),
-        enabled: !!selectedFacilityId
+        enabled: isCreateOpen && Boolean(selectedFacilityId),
+        retry: false,
     });
 
-    const { data: partsData } = useQuery({
+    const partsQuery = useQuery({
         queryKey: queryKeys.parts.bySystem(selectedSystemId),
         queryFn: () => partsAPI.getAll({ systemId: selectedSystemId }),
-        enabled: !!selectedSystemId
+        enabled: isCreateOpen && Boolean(selectedSystemId),
+        retry: false,
     });
+
+    useEffect(() => {
+        if (systemsQuery.isError && (systemsQuery.error as any)?.response?.status === 403) {
+            setSelectedSystemId('');
+            setValue('partId', '');
+            setAccessChangedLevel('systems');
+        }
+    }, [setValue, systemsQuery.error, systemsQuery.isError]);
+
+    useEffect(() => {
+        if (partsQuery.isError && (partsQuery.error as any)?.response?.status === 403) {
+            setSelectedSystemId('');
+            setValue('partId', '');
+            setAccessChangedLevel('parts');
+        }
+    }, [partsQuery.error, partsQuery.isError, setValue]);
 
     const createMutation = useMutation({
         mutationFn: (d: any) => maintenanceAPI.create(d),
@@ -274,8 +294,8 @@ export default function Maintenance() {
 
     const facilities = facilitiesData?.data || [];
     const maintenanceTypes = maintenanceTypesData?.data || [];
-    const systems = systemsData?.data || [];
-    const parts = partsData?.data || [];
+    const systems = systemsQuery.data?.data || [];
+    const parts = partsQuery.data?.data || [];
 
     const statusCounts = {
         all: records.length,
@@ -487,34 +507,75 @@ export default function Maintenance() {
                 <form onSubmit={handleSubmit(onSubmit, onInvalidCreate)} className="space-y-5">
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
-                            <label className="label">{t.facility} *</label>
+                            <label className="label" htmlFor="maintenance-facility">{t.facility} *</label>
                             <select
+                                id="maintenance-facility"
                                 className="select"
                                 value={selectedFacilityId}
-                                onChange={e => { setSelectedFacilityId(e.target.value); setSelectedSystemId(''); setValue('partId', ''); }}
+                                onChange={e => {
+                                    setSelectedFacilityId(e.target.value);
+                                    setSelectedSystemId('');
+                                    setValue('partId', '');
+                                    setAccessChangedLevel(null);
+                                }}
                             >
                                 <option value="">{i18t('common.select')}</option>
                                 {facilities.map((f: any) => <option key={f.id} value={f.id}>{f.name}</option>)}
                             </select>
                         </div>
                         <div>
-                            <label className="label">{t.system} *</label>
+                            <label className="label" htmlFor="maintenance-system">{t.system} *</label>
                             <select
+                                id="maintenance-system"
                                 className="select"
                                 value={selectedSystemId}
-                                onChange={e => { setSelectedSystemId(e.target.value); setValue('partId', ''); }}
-                                disabled={!selectedFacilityId}
+                                onChange={e => {
+                                    setSelectedSystemId(e.target.value);
+                                    setValue('partId', '');
+                                    setAccessChangedLevel(null);
+                                }}
+                                disabled={!selectedFacilityId || systemsQuery.isLoading || systemsQuery.isError}
                             >
-                                <option value="">{i18t('common.select')}</option>
+                                <option value="">
+                                    {!selectedFacilityId ? i18t('components.selectFacilityFirst') : i18t('common.select')}
+                                </option>
                                 {systems.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}
                             </select>
+                            {selectedFacilityId && systemsQuery.isLoading && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.systemsLoading')}</p>}
+                            {selectedFacilityId && systemsQuery.isSuccess && systems.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.systemsEmpty')}</p>}
+                            {systemsQuery.isError && (
+                                <div className="mt-1 flex items-center gap-2">
+                                    <p className="text-xs text-n-crit">{accessChangedLevel ? i18t('components.accessChanged') : i18t('components.systemsLoadError')}</p>
+                                    <button type="button" className="text-xs text-n-accent" onClick={() => { setAccessChangedLevel(null); void systemsQuery.refetch(); }}>{i18t('components.retry')}</button>
+                                </div>
+                            )}
+                            {accessChangedLevel === 'parts' && !systemsQuery.isError && (
+                                <div className="mt-1 flex items-center gap-2">
+                                    <p className="text-xs text-n-crit">{i18t('components.accessChanged')}</p>
+                                    <button type="button" className="text-xs text-n-accent" onClick={() => { setAccessChangedLevel(null); void systemsQuery.refetch(); }}>{i18t('components.retry')}</button>
+                                </div>
+                            )}
                         </div>
                         <div>
-                            <label className="label">{t.part} *</label>
-                            <select {...register('partId', { required: true })} className="select" disabled={!selectedSystemId}>
-                                <option value="">{i18t('common.select')}</option>
+                            <label className="label" htmlFor="maintenance-part">{t.part} *</label>
+                            <select id="maintenance-part" {...register('partId', { required: true })} className="select" disabled={!selectedSystemId || partsQuery.isLoading || partsQuery.isError}>
+                                <option value="">
+                                    {!selectedFacilityId
+                                        ? i18t('components.selectFacilityFirst')
+                                        : !selectedSystemId
+                                            ? i18t('components.selectSystemFirst')
+                                            : i18t('common.select')}
+                                </option>
                                 {parts.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
                             </select>
+                            {selectedSystemId && partsQuery.isLoading && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.partsLoading')}</p>}
+                            {selectedSystemId && partsQuery.isSuccess && parts.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.partsEmpty')}</p>}
+                            {partsQuery.isError && accessChangedLevel !== 'parts' && (
+                                <div className="mt-1 flex items-center gap-2">
+                                    <p className="text-xs text-n-crit">{i18t('components.partsLoadError')}</p>
+                                    <button type="button" className="text-xs text-n-accent" onClick={() => void partsQuery.refetch()}>{i18t('components.retry')}</button>
+                                </div>
+                            )}
                         </div>
                     </div>
 

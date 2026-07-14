@@ -1591,6 +1591,18 @@
     "deleteSelected": "حذف المحدد",
     "cancel": "إلغاء"
   },
+  "components": {
+    "selectFacilityFirst": "اختر منشأة أولاً",
+    "systemsLoading": "جارٍ تحميل الأنظمة...",
+    "systemsLoadError": "تعذر تحميل الأنظمة",
+    "systemsEmpty": "لا توجد أنظمة متاحة لهذه المنشأة",
+    "selectSystemFirst": "اختر نظامًا أولاً",
+    "partsLoading": "جارٍ تحميل المكونات...",
+    "partsLoadError": "تعذر تحميل المكونات",
+    "partsEmpty": "لا توجد مكونات متاحة لهذا النظام",
+    "accessChanged": "تغيرت صلاحية وصولك. اختر النطاق مرة أخرى",
+    "retry": "إعادة المحاولة"
+  },
   "sectors": {
     "default": "عام",
     "aviation": "طيران",

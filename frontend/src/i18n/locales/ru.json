@@ -1591,6 +1591,18 @@
     "deleteSelected": "Удалить выбранное",
     "cancel": "Отмена"
   },
+  "components": {
+    "selectFacilityFirst": "Сначала выберите объект",
+    "systemsLoading": "Загрузка систем...",
+    "systemsLoadError": "Не удалось загрузить системы",
+    "systemsEmpty": "Для этого объекта нет доступных систем",
+    "selectSystemFirst": "Сначала выберите систему",
+    "partsLoading": "Загрузка компонентов...",
+    "partsLoadError": "Не удалось загрузить компоненты",
+    "partsEmpty": "Для этой системы нет доступных компонентов",
+    "accessChanged": "Ваш доступ изменился. Выберите область снова",
+    "retry": "Повторить"
+  },
   "sectors": {
     "default": "Общий",
     "aviation": "Авиация",

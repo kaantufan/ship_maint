@@ -1591,6 +1591,18 @@
     "deleteSelected": "删除所选",
     "cancel": "取消"
   },
+  "components": {
+    "selectFacilityFirst": "请先选择设施",
+    "systemsLoading": "正在加载系统...",
+    "systemsLoadError": "无法加载系统",
+    "systemsEmpty": "此设施没有可用系统",
+    "selectSystemFirst": "请先选择系统",
+    "partsLoading": "正在加载组件...",
+    "partsLoadError": "无法加载组件",
+    "partsEmpty": "此系统没有可用组件",
+    "accessChanged": "您的访问权限已更改。请重新选择范围",
+    "retry": "重试"
+  },
   "sectors": {
     "default": "通用",
     "aviation": "航空",

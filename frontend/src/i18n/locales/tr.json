@@ -157,6 +157,18 @@
     "hide": "Gizle",
     "show": "Göster"
   },
+  "components": {
+    "selectFacilityFirst": "Önce bir tesis seçin",
+    "systemsLoading": "Sistemler yükleniyor...",
+    "systemsLoadError": "Sistemler yüklenemedi",
+    "systemsEmpty": "Bu tesis için kullanılabilir sistem yok",
+    "selectSystemFirst": "Önce bir sistem seçin",
+    "partsLoading": "Bileşenler yükleniyor...",
+    "partsLoadError": "Bileşenler yüklenemedi",
+    "partsEmpty": "Bu sistem için kullanılabilir bileşen yok",
+    "accessChanged": "Erişiminiz değişti. Kapsamı yeniden seçin",
+    "retry": "Yeniden dene"
+  },
   "sectors": {
     "default": "Genel",
     "maritime": "Denizcilik",
