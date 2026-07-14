@@ -1,0 +1,20 @@
+:root {
+  --paper: #f7f3ea;
+  --ink: #142123;
+  --ink-muted: #5a6665;
+  --petroleum: #0b3d42;
+  --teal-link: #0f5e62;
+  --amber: #d99614;
+  --danger: #a7352c;
+  --success: #1f6b49;
+  --line: #c9c1b4;
+  --focus: #0f5e62;
+  --motion-instant: 100ms;
+  --motion-fast: 180ms;
+  --motion-base: 280ms;
+  --motion-slow: 520ms;
+  --ease-enter: cubic-bezier(.2,.8,.2,1);
+  --ease-morph: cubic-bezier(.22,1,.36,1);
+  --content: 80rem;
+  color-scheme: light;
+}

@@ -34,7 +34,8 @@
     "test:user-audit": "bash scripts/run-user-testing-audit.sh",
     "audit:work-order-assignees": "npm run audit:work-order-assignees --prefix backend --",
     "build:landing": "node scripts/landing/build.mjs",
-    "test:landing:unit": "node --test scripts/landing/*.test.mjs"
+    "test:landing:unit": "node --test scripts/landing/*.test.mjs",
+    "check:landing-release": "node scripts/landing/build.mjs --verify"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

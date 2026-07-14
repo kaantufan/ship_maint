@@ -1,14 +1,18 @@
-import { randomUUID } from 'node:crypto';
-import { chmod, mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { chmod, mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkRelease } from './release-check.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const defaultOut = path.join(repoRoot, 'landing_page');
 const marker = '.generated-by-neryth-landing';
-const defaultFsOps = { chmod, mkdtemp, mkdir, readFile, rename, rm, writeFile };
+const defaultFsOps = { chmod, mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile };
 const PUBLIC_DIR_MODE = 0o755;
 const PUBLIC_FILE_MODE = 0o644;
+const publicSourceDir = path.join(repoRoot, 'scripts/landing/public-src');
+const forbiddenSourceBasename = /(?:^\.DS_Store$|~$|\.(?:map|zip|backup|bak|old|orig|tmp|swp|log|pem|key)(?:$|\.)|\.tar)/i;
 
 function assertSafeTarget(target) {
   const isRepoAncestor = repoRoot.startsWith(`${target}${path.sep}`);
@@ -20,6 +24,31 @@ function assertSafeTarget(target) {
 async function setPublicModes(outDir, files, fsOps) {
   await fsOps.chmod(outDir, PUBLIC_DIR_MODE);
   for (const file of files) await fsOps.chmod(path.join(outDir, file), PUBLIC_FILE_MODE);
+}
+
+async function collectSourceFiles(dir, prefix = '') {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+    const relative = path.posix.join(prefix, entry.name);
+    const absolute = path.join(dir, entry.name);
+    if (forbiddenSourceBasename.test(entry.name)) throw new Error(`Forbidden landing source file: ${relative}`);
+    if (entry.isDirectory()) files.push(...await collectSourceFiles(absolute, relative));
+    else if (entry.isFile()) files.push({ absolute, relative });
+    else throw new Error(`Unsupported landing source entry: ${relative}`);
+  }
+  return files;
+}
+
+export async function emitHashedAsset(sourcePath, outputDir) {
+  const body = await readFile(sourcePath);
+  const ext = path.extname(sourcePath);
+  const stem = path.basename(sourcePath, ext);
+  const hash = createHash('sha256').update(body).digest('hex').slice(0, 10);
+  const fileName = `assets/${stem}.${hash}${ext}`;
+  await mkdir(path.join(outputDir, 'assets'), { recursive: true });
+  await writeFile(path.join(outputDir, fileName), body);
+  return fileName;
 }
 
 async function rollbackAfterBackupCleanupFailure({ backup, parent, target, targetName, fsOps, cleanupError }) {
@@ -64,14 +93,33 @@ async function rollbackAfterBackupCleanupFailure({ backup, parent, target, targe
   );
 }
 
-async function renderFiles(outDir, fsOps) {
-  const html = '<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>Neryth</title></head><body><a href="#main-content">İçeriğe geç</a><main id="main-content"><h1>Bakımın dili değişir.</h1></main></body></html>';
+async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
+  const assetMap = {};
+  const sourceFiles = await collectSourceFiles(sourceDir);
+  const assets = [];
+  const emittedAssets = new Set();
+  const sourceBasenames = new Map();
+  for (const source of sourceFiles) {
+    const emitted = await emitHashedAsset(source.absolute, outDir);
+    if (emittedAssets.has(emitted)) throw new Error(`Landing asset filename collision: ${emitted}`);
+    emittedAssets.add(emitted);
+    const baseName = path.basename(source.relative);
+    const previousSource = sourceBasenames.get(baseName);
+    if (previousSource) {
+      throw new Error(`Landing asset basename collision: ${baseName} (${previousSource}, ${source.relative})`);
+    }
+    sourceBasenames.set(baseName, source.relative);
+    assetMap[source.relative] = emitted;
+    if (!Object.hasOwn(assetMap, baseName)) assetMap[baseName] = emitted;
+    assets.push(emitted);
+  }
+  const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/${assetMap['css/tokens.css']}"><title>Neryth</title></head><body><a href="#main-content">İçeriğe geç</a><main id="main-content"><h1>Bakımın dili değişir.</h1></main><script type="module" src="/${assetMap['js/bootstrap.js']}" defer></script></body></html>`;
   await fsOps.writeFile(path.join(outDir, marker), 'generated\n');
   await fsOps.writeFile(path.join(outDir, 'landing.html'), html);
-  return [marker, 'landing.html'];
+  return { files: [marker, 'landing.html', ...assets], assetMap };
 }
 
-export async function buildLanding({ outDir = defaultOut, publish = true, fsOps: providedFsOps } = {}) {
+export async function buildLanding({ outDir = defaultOut, publish = true, fsOps: providedFsOps, sourceDir = publicSourceDir } = {}) {
   const fsOps = { ...defaultFsOps, ...providedFsOps };
   const target = path.resolve(outDir);
   assertSafeTarget(target);
@@ -84,13 +132,17 @@ export async function buildLanding({ outDir = defaultOut, publish = true, fsOps:
   let operationError;
 
   try {
-    const files = await renderFiles(staging, fsOps);
+    const { files, assetMap } = await renderFiles(staging, fsOps, sourceDir);
+    await checkRelease(staging, files);
     await setPublicModes(staging, files, fsOps);
     if (!publish) {
       await fsOps.mkdir(target, { recursive: true });
-      for (const file of files) await fsOps.writeFile(path.join(target, file), await fsOps.readFile(path.join(staging, file)));
+      for (const file of files) {
+        await fsOps.mkdir(path.dirname(path.join(target, file)), { recursive: true });
+        await fsOps.writeFile(path.join(target, file), await fsOps.readFile(path.join(staging, file)));
+      }
       await setPublicModes(target, files, fsOps);
-      result = { files, assetMap: {} };
+      result = { files, assetMap };
     } else {
       const backup = path.join(parent, `.${targetName}.backup-${randomUUID()}`);
       let hadTarget = false;
@@ -126,7 +178,7 @@ export async function buildLanding({ outDir = defaultOut, publish = true, fsOps:
           await rollbackAfterBackupCleanupFailure({ backup, parent, target, targetName, fsOps, cleanupError });
         }
       }
-      result = { files, assetMap: {} };
+      result = { files, assetMap };
     }
   } catch (error) {
     operationError = error;
@@ -152,4 +204,48 @@ export async function buildLanding({ outDir = defaultOut, publish = true, fsOps:
   return result;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await buildLanding();
+async function hashFile(filePath) {
+  return createHash('sha256').update(await readFile(filePath)).digest('hex');
+}
+
+async function collectOutputFiles(dir, prefix = '') {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+    const relative = path.posix.join(prefix, entry.name);
+    if (entry.isDirectory()) files.push(...await collectOutputFiles(path.join(dir, entry.name), relative));
+    else if (entry.isFile()) files.push(relative);
+    else throw new Error(`Unsupported published entry: ${relative}`);
+  }
+  return files;
+}
+
+export async function verifyPublishedLanding() {
+  const verifyDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-verify-'));
+  try {
+    const fresh = await buildLanding({ outDir: verifyDir, publish: false });
+    const expected = [...fresh.files].sort();
+    const actual = await collectOutputFiles(defaultOut);
+    const actualSet = new Set(actual);
+    const expectedSet = new Set(expected);
+    for (const file of expected) {
+      if (!actualSet.has(file)) throw new Error(`published landing missing file: ${file}`);
+    }
+    for (const file of actual) {
+      if (!expectedSet.has(file)) throw new Error(`published landing has extra file: ${file}`);
+    }
+    for (const file of expected) {
+      const freshHash = await hashFile(path.join(verifyDir, file));
+      const publishedHash = await hashFile(path.join(defaultOut, file));
+      if (freshHash !== publishedHash) throw new Error(`published landing changed file: ${file}`);
+    }
+    await checkRelease(defaultOut, actual);
+  } finally {
+    await rm(verifyDir, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes('--verify')) await verifyPublishedLanding();
+  else await buildLanding();
+}

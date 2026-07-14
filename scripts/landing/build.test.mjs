@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +25,59 @@ test('build emits a readable Turkish root document', async () => {
   assert.match(html, /<html lang="tr">/);
   assert.match(html, /<main id="main-content">/);
   assert.match(html, /Bakımın dili değişir/);
+});
+
+test('build maps public source files to ten-character content hashes', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  const result = await buildLanding({ outDir, publish: false });
+  assert.match(result.assetMap['css/tokens.css'], /^assets\/tokens\.[0-9a-f]{10}\.css$/);
+  assert.match(result.assetMap['js/bootstrap.js'], /^assets\/bootstrap\.[0-9a-f]{10}\.js$/);
+  assert.ok(result.files.includes(result.assetMap['css/tokens.css']));
+  assert.ok(result.files.includes(result.assetMap['js/bootstrap.js']));
+});
+
+test('build rejects public assets with an ambiguous basename and extension', async () => {
+  const sourceDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-source-'));
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  try {
+    await mkdir(path.join(sourceDir, 'css'), { recursive: true });
+    await mkdir(path.join(sourceDir, 'js'), { recursive: true });
+    await writeFile(path.join(sourceDir, 'css', 'tokens.css'), ':root{}');
+    await writeFile(path.join(sourceDir, 'js', 'bootstrap.js'), 'globalThis.__landingReady = true;');
+    await writeFile(path.join(sourceDir, 'css', 'shared.css'), 'main{display:block}');
+    await writeFile(path.join(sourceDir, 'js', 'shared.css'), 'main{display:grid}');
+
+    await assert.rejects(
+      () => buildLanding({ outDir, publish: false, sourceDir }),
+      /asset (?:filename|basename) collision/i,
+    );
+  } finally {
+    await rm(sourceDir, { recursive: true, force: true });
+    await rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test('build rejects forbidden source files before hashing them', async () => {
+  for (const forbiddenName of ['.DS_Store', 'legacy.backup']) {
+    const sourceDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-source-'));
+    const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+    try {
+      await mkdir(path.join(sourceDir, 'css'), { recursive: true });
+      await mkdir(path.join(sourceDir, 'js'), { recursive: true });
+      await writeFile(path.join(sourceDir, 'css', 'tokens.css'), ':root{}');
+      await writeFile(path.join(sourceDir, 'js', 'bootstrap.js'), 'globalThis.__landingReady = true;');
+      await writeFile(path.join(sourceDir, 'css', forbiddenName), 'unsafe');
+
+      await assert.rejects(
+        () => buildLanding({ outDir, publish: false, sourceDir }),
+        /forbidden landing source/i,
+      );
+      assert.deepEqual(await readdir(outDir), []);
+    } finally {
+      await rm(sourceDir, { recursive: true, force: true });
+      await rm(outDir, { recursive: true, force: true });
+    }
+  }
 });
 
 test('publish restores the previous public tree when staging promotion fails', async () => {
