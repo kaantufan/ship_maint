@@ -127,7 +127,12 @@ function buildDb(options: {
         )).slice(0, take)),
         create: vi.fn(async ({ data }: any) => {
             if (options.failStage === 'movement') throw new Error('movement insert failed');
-            const movement = { id: `movement-${state.movements.length + 1}`, ...data };
+            const movement = {
+                id: `movement-${state.movements.length + 1}`,
+                maintenanceRecordId: null,
+                workOrderId: null,
+                ...data,
+            };
             state.movements.push(movement);
             return movement;
         }),
@@ -206,6 +211,9 @@ const movementEvidenceMutations: EvidenceMutation[] = [
     { label: 'wrong movement actor', mutate: state => { state.movements[0].performedById = 'other-admin'; } },
     { label: 'wrong movement actor snapshot', mutate: state => { state.movements[0].performedByNameSnapshot = 'Other Admin'; } },
     { label: 'wrong movement company', mutate: state => { state.movements[0].companyId = 'company-b'; } },
+    { label: 'wrong movement reason', mutate: state => { state.movements[0].reason = 'Manual restock'; } },
+    { label: 'maintenance parent attached', mutate: state => { state.movements[0].maintenanceRecordId = 'maintenance-1'; } },
+    { label: 'work-order parent attached', mutate: state => { state.movements[0].workOrderId = 'work-order-1'; } },
 ];
 
 const itemEvidenceMutations: EvidenceMutation[] = [

@@ -95,9 +95,12 @@ function exactOpeningMovement(movement: any, command: any, item: any, actor: any
         && movement.quantity === openingStock
         && movement.previousStock === 0
         && movement.newStock === openingStock
+        && movement.reason === 'Seed opening balance'
         && movement.inventoryItemId === item.id
         && movement.facilityId === item.facilityId
         && movement.inventoryCommandId === command.id
+        && movement.maintenanceRecordId === null
+        && movement.workOrderId === null
         && movement.id === command.result.movementId
         && movement.performedById === actor.id
         && movement.performedByNameSnapshot === actor.name
