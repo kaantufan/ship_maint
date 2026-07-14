@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { MEDIA_BUDGETS, checkMedia, readImageDimensions } from './media-check.mjs';
+import { MEDIA_BUDGETS, checkMedia, hasForbiddenMetadata, readImageDimensions } from './media-check.mjs';
+import { MEDIA_SELECTION_CONTRACT } from './private-media/media-selection-contract.mjs';
 
 const sourceDir = path.resolve('scripts/landing/public-src');
 const manifestPath = path.resolve('scripts/landing/private-media/media-provenance.json');
@@ -55,12 +56,35 @@ test('media gate rejects missing provenance and unsafe customer or embedded-text
 test('media gate rejects master or derivative SHA-256 drift', async () => {
   await withTempManifest(
     (manifest) => { manifest.assets[0].masterSha256 = '0'.repeat(64); },
-    (candidate) => assert.rejects(() => checkMedia({ manifestPath: candidate }), /master SHA-256 mismatch/),
+    (candidate) => assert.rejects(() => checkMedia({ manifestPath: candidate }), /media selection provenance drift.*masterSha256/),
   );
   await withTempManifest(
     (manifest) => { manifest.assets[0].derivatives[0].sha256 = '0'.repeat(64); },
     (candidate) => assert.rejects(() => checkMedia({ manifestPath: candidate }), /media provenance linkage mismatch/),
   );
+});
+
+test('immutable selection contract and manifest comparison reject every decision-field drift', async () => {
+  assert.equal(Object.isFrozen(MEDIA_SELECTION_CONTRACT), true);
+  assert.equal(Object.isFrozen(MEDIA_SELECTION_CONTRACT[0]), true);
+  assert.equal(Object.isFrozen(MEDIA_SELECTION_CONTRACT[0].selectionRubric), true);
+  const cases = [
+    [(entry) => { entry.originalGeneratedFile = 'exec-deadbeef.png'; }, /media selection provenance drift.*originalGeneratedFile/],
+    [(entry) => { entry.selectedVariant = 'Z'; }, /media selection provenance drift.*selectedVariant/],
+    [(entry) => { delete entry.selectionRationale; }, /media provenance.*field set drift/],
+    [(entry) => { entry.selectionRubric.taskAppropriatePpeAndSafePosture = false; }, /media selection provenance drift.*selectionRubric/],
+    [(entry) => { entry.safeCrop = 'center'; }, /media selection provenance drift.*safeCrop/],
+    [(entry) => { delete entry.aspectRatio; }, /media provenance.*field set drift/],
+    [(entry) => { entry.selectionRubric.unreviewed = true; }, /media selection provenance drift.*selectionRubric/],
+    [(entry) => { delete entry.selectionRubric.paletteConsistent; }, /media selection provenance drift.*selectionRubric/],
+    [(entry) => { entry.masterSha256 = '0'.repeat(64); }, /media selection provenance drift.*masterSha256/],
+  ];
+  for (const [mutate, expected] of cases) {
+    await withTempManifest(
+      (manifest) => mutate(manifest.assets[0]),
+      (candidate) => assert.rejects(() => checkMedia({ manifestPath: candidate }), expected),
+    );
+  }
 });
 
 test('media gate rejects local paths in private provenance', async () => {
@@ -97,4 +121,41 @@ test('media gate rejects JPEG metadata segments before provenance comparison', a
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+function riffChunk(type, payload) {
+  const header = Buffer.alloc(8);
+  header.write(type, 0, 4, 'ascii');
+  header.writeUInt32LE(payload.length, 4);
+  return Buffer.concat([header, payload, payload.length % 2 ? Buffer.alloc(1) : Buffer.alloc(0)]);
+}
+
+function webpWithChunks(...chunks) {
+  const body = Buffer.concat([Buffer.from('WEBP', 'ascii'), ...chunks]);
+  const header = Buffer.alloc(8);
+  header.write('RIFF', 0, 4, 'ascii');
+  header.writeUInt32LE(body.length, 4);
+  return Buffer.concat([header, body]);
+}
+
+function bmffBox(type, payload) {
+  const header = Buffer.alloc(8);
+  header.writeUInt32BE(payload.length + 8, 0);
+  header.write(type, 4, 4, 'latin1');
+  return Buffer.concat([header, payload]);
+}
+
+test('container metadata parser ignores marker-like pixel bytes and rejects actual WebP/AVIF metadata structures', () => {
+  const markerPayload = Buffer.from('compressed-pixels-EXIF-XMP -ICCP-rICC-prof', 'ascii');
+  const safeWebp = webpWithChunks(riffChunk('VP8 ', markerPayload));
+  const unsafeWebp = webpWithChunks(riffChunk('VP8 ', Buffer.from('pixels')), riffChunk('EXIF', Buffer.from('metadata')));
+  assert.equal(hasForbiddenMetadata(safeWebp, '.webp'), false);
+  assert.equal(hasForbiddenMetadata(unsafeWebp, '.webp'), true);
+
+  const safeAvif = Buffer.concat([bmffBox('ftyp', Buffer.from('avif')), bmffBox('mdat', markerPayload)]);
+  const exifAvif = Buffer.concat([safeAvif, bmffBox('Exif', Buffer.from('metadata'))]);
+  const iccAvif = Buffer.concat([safeAvif, bmffBox('colr', Buffer.from('rICCprofile'))]);
+  assert.equal(hasForbiddenMetadata(safeAvif, '.avif'), false);
+  assert.equal(hasForbiddenMetadata(exifAvif, '.avif'), true);
+  assert.equal(hasForbiddenMetadata(iccAvif, '.avif'), true);
 });

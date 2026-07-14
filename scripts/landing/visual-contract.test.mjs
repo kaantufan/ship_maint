@@ -144,6 +144,13 @@ test('footer and explanatory captions retain a 16px minimum', async () => {
   assert.match(pages, /\.about-quote__caption[^}]+font-size:\s*1rem/);
 });
 
+test('hero keeps its desktop composition and protects the right-side subject in mobile portrait crops', async () => {
+  const { asset } = await buildVisualFixture();
+  const home = await asset('css/home.css');
+  assert.match(home, /\.home-hero__picture img[^}]+object-position:\s*center/);
+  assert.match(home, /@media \(max-width: 47\.99rem\)[\s\S]*\.home-hero__picture img\s*\{\s*object-position:\s*75% center;/);
+});
+
 test('reveal, ambient, parallax, and reduced-motion contracts match the restrained motion system', async () => {
   const { asset } = await buildVisualFixture();
   const tokens = await asset('css/tokens.css');

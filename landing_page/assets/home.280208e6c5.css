@@ -128,6 +128,7 @@
   .home-hero__grid { min-block-size: auto; }
   .home-hero h1 { font-size: clamp(2.8rem, 11vw, 5rem); }
   .home-hero__media { aspect-ratio: 4 / 5; max-inline-size: none; box-shadow: .7rem .7rem 0 var(--paper-deep); }
+  .home-hero__picture img { object-position: 75% center; }
   .home-story__signal { inset-inline-end: 0; opacity: .65; }
   .home-story__states li[data-story-active="true"] { transform: none; }
 }
