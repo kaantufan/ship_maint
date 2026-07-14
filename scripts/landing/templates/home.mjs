@@ -67,7 +67,7 @@ function renderHeroMedia({ locale, assetMap = {} }) {
 
 function renderClosing({ copy, locale }) {
   const mailto = createMailto({ to: SALES_EMAIL, subject: demoSubjects[locale] ?? demoSubjects.tr });
-  const productHref = locale === 'tr' ? '/tr/urun/' : '/en/product/';
+  const productHref = routeHref(locale, 'product');
   return `<section id="closing-loop" class="home-section home-closing" aria-labelledby="closing-title" data-motion-scene="closing-loop">
     <div class="container home-closing__inner" data-reveal>
       <div>
@@ -87,7 +87,7 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
     throw new Error('Incomplete home narrative content');
   }
   const mailto = createMailto({ to: SALES_EMAIL, subject: demoSubjects[locale] ?? demoSubjects.tr });
-  const introHref = routeHref(locale, 'solutions');
+  const productHref = routeHref(locale, 'product');
 
   return `<div class="home-shell">
   <section id="hero" class="home-section home-hero" aria-labelledby="hero-title" data-motion-scene="hero">
@@ -99,7 +99,7 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
         <p class="home-hero__body">${escapeHtml(copy.hero.body)}</p>
         <div class="home-hero__actions">
           <a class="button button--amber" href="${escapeHtml(mailto)}">${escapeHtml(copy.hero.primary)} <span aria-hidden="true">↗</span></a>
-          <a class="text-link" href="${escapeHtml(introHref)}">${escapeHtml(copy.hero.secondary)} <span aria-hidden="true">↓</span></a>
+          <a class="text-link" href="${escapeHtml(productHref)}" data-home-secondary-cta>${escapeHtml(copy.hero.secondary)} <span aria-hidden="true">↗</span></a>
         </div>
         <p class="home-hero__note">${escapeHtml(locale === 'tr' ? 'Sentetik demo verisi · Gerçek müşteri kaydı içermez' : 'Synthetic demo data · Contains no customer record')}</p>
       </div>
@@ -150,7 +150,7 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
   </section>
 
   <section id="proof" class="home-section home-proof" aria-labelledby="proof-title" data-motion-scene="proof">
-    <div class="container home-proof__inner" data-reveal><p class="home-section__index" aria-hidden="true">06</p><div><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Gerçekçi başlangıç' : 'A realistic start')}</p><h2 id="proof-title">${escapeHtml(copy.proof.title)}</h2><p class="home-proof__body">${escapeHtml(copy.proof.body)}</p></div></div>
+    <div class="container home-proof__inner" data-reveal><p class="home-section__index" aria-hidden="true">06</p><div><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Gerçekçi başlangıç' : 'A realistic start')}</p><h2 id="proof-title">${escapeHtml(copy.proof.title)}</h2><p class="home-proof__body">${escapeHtml(copy.proof.body)}</p><ul class="home-proof__stripe">${copy.proof.items.map((item) => `<li data-home-proof-item>${escapeHtml(item)}</li>`).join('')}</ul></div></div>
   </section>
 
   ${renderClosing({ copy, locale })}

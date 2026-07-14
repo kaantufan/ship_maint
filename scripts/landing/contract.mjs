@@ -15,6 +15,20 @@ const PAGE_FIELDS = Object.freeze(['title', 'description', 'eyebrow', 'heading',
 const PAGE_IDS = Object.freeze(['home', 'product', 'solutions', 'pricing', 'resources', 'about', 'contact']);
 const LANGUAGE_FIELDS = Object.freeze(['locale', 'direction', 'languageName', 'alternateLanguageName', 'sectorAtlas', 'product', 'pricing', 'resources', 'about', 'contact', 'home', 'nav', 'footer', 'actions', 'pages']);
 const SECTOR_IDS = Object.freeze(['default', 'maritime', 'aviation', 'manufacturing', 'facility', 'transportation', 'energy', 'telecommunications', 'agriculture', 'construction', 'water']);
+const UNIVERSAL_CAPABILITY_IDS = Object.freeze(['WORK_ORDERS', 'CHECKLIST', 'INVENTORY', 'MANUALS']);
+const SECTOR_DEPENDENT_MATRIX = Object.freeze({
+  default: Object.freeze([]),
+  maritime: Object.freeze(['FLEET', 'CERTIFICATES', 'SURVEYS', 'COMPLIANCE']),
+  aviation: Object.freeze(['FLEET', 'CERTIFICATES', 'COMPLIANCE']),
+  manufacturing: Object.freeze([]),
+  facility: Object.freeze([]),
+  transportation: Object.freeze(['FLEET']),
+  energy: Object.freeze(['CERTIFICATES', 'COMPLIANCE']),
+  telecommunications: Object.freeze([]),
+  agriculture: Object.freeze([]),
+  construction: Object.freeze([]),
+  water: Object.freeze(['CERTIFICATES', 'COMPLIANCE']),
+});
 const EXPECTED_LEGACY_REDIRECTS = Object.freeze([
   Object.freeze({ from: '/urun.html', to: '/tr/urun/', locale: 'tr', noindex: true }),
   Object.freeze({ from: '/cozumler.html', to: '/tr/cozumler/', locale: 'tr', noindex: true }),
@@ -127,7 +141,10 @@ function validateContentNode(value, path) {
     return;
   }
   if (Array.isArray(value)) {
-    if (value.length === 0) throw new Error(`content contract ${path} must not be empty`);
+    if (value.length === 0) {
+      if (path.endsWith('.sectorDependentModules')) return;
+      throw new Error(`content contract ${path} must not be empty`);
+    }
     value.forEach((entry, index) => validateContentNode(entry, `${path}[${index}]`));
     return;
   }
@@ -154,11 +171,11 @@ function validateLanguageSingletons(language, locale) {
   requireExactObject(language.home, homePath, ['hero', 'field', 'sectors', 'workOrder', 'ai', 'trust', 'proof', 'closing']);
   requireStringObject(language.home.hero, `${homePath}.hero`, ['eyebrow', 'title', 'body', 'primary', 'secondary']);
   requireMixedObject(language.home.field, `${homePath}.field`, ['title', 'items'], ['title']);
-  requireMixedObject(language.home.sectors, `${homePath}.sectors`, ['title', 'featured'], ['title']);
+  requireMixedObject(language.home.sectors, `${homePath}.sectors`, ['title', 'atlasTitle', 'featured'], ['title', 'atlasTitle']);
   requireMixedObject(language.home.workOrder, `${homePath}.workOrder`, ['title', 'states'], ['title']);
   requireStringObject(language.home.ai, `${homePath}.ai`, ['title', 'citation']);
   requireMixedObject(language.home.trust, `${homePath}.trust`, ['title', 'items'], ['title']);
-  requireStringObject(language.home.proof, `${homePath}.proof`, ['title', 'body']);
+  requireMixedObject(language.home.proof, `${homePath}.proof`, ['title', 'body', 'items'], ['title', 'body']);
   requireStringObject(language.home.closing, `${homePath}.closing`, ['title', 'primary', 'secondary']);
 
   const productFields = ['kicker', 'lead', 'syntheticLabel', 'proofStrip', 'modules', 'proofTitle', 'proofLead', 'proofTabs', 'ctaTitle', 'ctaBody'];
@@ -182,6 +199,7 @@ function validateHomeCollections(language, locale) {
   requireStringArray(language.home?.sectors?.featured, `content contract ${locale}.home.sectors.featured`, 5);
   requireStringArray(language.home?.workOrder?.states, `content contract ${locale}.home.workOrder.states`, 5);
   requireStringArray(language.home?.trust?.items, `content contract ${locale}.home.trust.items`, 3);
+  requireStringArray(language.home?.proof?.items, `content contract ${locale}.home.proof.items`, 4);
 }
 
 function validateProductCollections(language, locale) {
@@ -231,7 +249,7 @@ function validateSectorCollections(language, locale) {
     const sectorPath = `${path}.${id}`;
     const sector = atlas[id];
     if (!isRecord(sector)) throw new Error(`${sectorPath} must be an object`);
-    const fields = ['name', 'proofLine', 'terms', 'imageKey', 'href'];
+    const fields = ['name', 'proofLine', 'terms', 'universalCapabilities', 'sectorDependentModules', 'availability', 'imageKey', 'href'];
     const actualFields = Object.keys(sector).sort();
     const expectedFields = [...fields].sort();
     if (actualFields.length !== expectedFields.length || actualFields.some((field, index) => field !== expectedFields[index])) {
@@ -240,6 +258,30 @@ function validateSectorCollections(language, locale) {
     requireString(sector.name, `${sectorPath}.name`);
     requireString(sector.proofLine, `${sectorPath}.proofLine`);
     requireStringArray(sector.terms, `${sectorPath}.terms`, 3);
+    const universalCapabilities = sector.universalCapabilities;
+    if (!Array.isArray(universalCapabilities) || universalCapabilities.length !== UNIVERSAL_CAPABILITY_IDS.length) {
+      throw new Error(`${sectorPath}.universalCapabilities must mirror the approved universal capability set`);
+    }
+    universalCapabilities.forEach((capability, index) => {
+      requireStringObject(capability, `${sectorPath}.universalCapabilities[${index}]`, ['id', 'label']);
+      if (capability.id !== UNIVERSAL_CAPABILITY_IDS[index]) {
+        throw new Error(`${sectorPath}.universalCapabilities must mirror the approved universal capability set`);
+      }
+    });
+    const expectedSectorModules = SECTOR_DEPENDENT_MATRIX[id];
+    if (!Array.isArray(sector.sectorDependentModules) || sector.sectorDependentModules.length !== expectedSectorModules.length) {
+      throw new Error(`${sectorPath}.sectorDependentModules must mirror the gated feature matrix`);
+    }
+    sector.sectorDependentModules.forEach((module, index) => {
+      requireStringObject(module, `${sectorPath}.sectorDependentModules[${index}]`, ['id', 'label']);
+      if (module.id !== expectedSectorModules[index]) {
+        throw new Error(`${sectorPath}.sectorDependentModules must mirror the gated feature matrix`);
+      }
+    });
+    const availability = requireStringObject(sector.availability, `${sectorPath}.availability`, ['universal', 'sectorDependent']);
+    if (availability.universal !== 'all-sectors' || availability.sectorDependent !== 'sector-dependent') {
+      throw new Error(`${sectorPath}.availability has an unsupported value`);
+    }
     if (sector.imageKey !== null) requireString(sector.imageKey, `${sectorPath}.imageKey`);
     const expectedHref = locale === 'tr' ? `/tr/cozumler/#sector-${id}` : `/en/solutions/#sector-${id}`;
     if (sector.href !== expectedHref) throw new Error(`${sectorPath}.href must match its canonical localized sector route`);

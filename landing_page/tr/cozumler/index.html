@@ -12,9 +12,9 @@
     <link rel="manifest" href="/site.webmanifest">
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-display-latin-ext.571b840666.woff2">
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-sans-latin-ext.80ea976644.woff2">
-    <link rel="stylesheet" href="/assets/tokens.7b002a6c71.css">
-    <link rel="stylesheet" href="/assets/base.c00d0382e4.css">
-    <link rel="stylesheet" href="/assets/pages.e8e3e4ba13.css">
+    <link rel="stylesheet" href="/assets/tokens.200da6b58b.css">
+    <link rel="stylesheet" href="/assets/base.72dc76a518.css">
+    <link rel="stylesheet" href="/assets/pages.63d0b5a8ff.css">
     <title>Çözümler — Neryth sektör ön ayarları</title>
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Neryth">
@@ -60,7 +60,7 @@
       <section id="sector-atlas" class="sector-atlas sector-atlas--full" aria-labelledby="sector-atlas-title" data-sector-atlas>
     <div class="container">
       <div class="sector-atlas__header" data-reveal>
-        <div><p class="eyebrow">Sektörler · Özel beta</p><h2 id="sector-atlas-title">Her tesis için sektörüne uygun bir başlangıç.</h2></div>
+        <div><p class="eyebrow">Sektörler · Özel beta</p><h2 id="sector-atlas-title">11 sektörün tesis bağlamları.</h2></div>
         <p class="sector-atlas__intro">Sektör dili değişir; iş emrinin kayıt disiplini görünür kalır.</p>
       </div>
       <div class="sector-atlas__featured" aria-label="Öne çıkan sektörler">
@@ -80,120 +80,206 @@
       <option value="default">Genel</option><option value="maritime">Denizcilik</option><option value="aviation">Havacılık</option><option value="manufacturing">Üretim</option><option value="facility">Tesis Yönetimi</option><option value="transportation">Ulaşım</option><option value="energy">Enerji</option><option value="telecommunications">Telekomünikasyon</option><option value="agriculture">Tarım</option><option value="construction">İnşaat</option><option value="water">Su ve Atık Su</option>
     </select>
   </label></div>
-      <div class="sector-atlas__tabs-wrap">
-        <div class="sector-atlas__tabs" role="tablist" aria-label="Sektör seçimi" data-sector-tabs>
-          <button class="sector-tab" id="sector-tab-default" type="button" role="tab" aria-controls="sector-panel-default" aria-selected="true" tabindex="0" data-sector-tab="default">Genel</button><button class="sector-tab" id="sector-tab-maritime" type="button" role="tab" aria-controls="sector-panel-maritime" aria-selected="false" tabindex="-1" data-sector-tab="maritime">Denizcilik</button><button class="sector-tab" id="sector-tab-aviation" type="button" role="tab" aria-controls="sector-panel-aviation" aria-selected="false" tabindex="-1" data-sector-tab="aviation">Havacılık</button><button class="sector-tab" id="sector-tab-manufacturing" type="button" role="tab" aria-controls="sector-panel-manufacturing" aria-selected="false" tabindex="-1" data-sector-tab="manufacturing">Üretim</button><button class="sector-tab" id="sector-tab-facility" type="button" role="tab" aria-controls="sector-panel-facility" aria-selected="false" tabindex="-1" data-sector-tab="facility">Tesis Yönetimi</button><button class="sector-tab" id="sector-tab-transportation" type="button" role="tab" aria-controls="sector-panel-transportation" aria-selected="false" tabindex="-1" data-sector-tab="transportation">Ulaşım</button><button class="sector-tab" id="sector-tab-energy" type="button" role="tab" aria-controls="sector-panel-energy" aria-selected="false" tabindex="-1" data-sector-tab="energy">Enerji</button><button class="sector-tab" id="sector-tab-telecommunications" type="button" role="tab" aria-controls="sector-panel-telecommunications" aria-selected="false" tabindex="-1" data-sector-tab="telecommunications">Telekomünikasyon</button><button class="sector-tab" id="sector-tab-agriculture" type="button" role="tab" aria-controls="sector-panel-agriculture" aria-selected="false" tabindex="-1" data-sector-tab="agriculture">Tarım</button><button class="sector-tab" id="sector-tab-construction" type="button" role="tab" aria-controls="sector-panel-construction" aria-selected="false" tabindex="-1" data-sector-tab="construction">İnşaat</button><button class="sector-tab" id="sector-tab-water" type="button" role="tab" aria-controls="sector-panel-water" aria-selected="false" tabindex="-1" data-sector-tab="water">Su ve Atık Su</button>
+      <nav class="sector-atlas__tabs-wrap" aria-label="Sektör bağlantıları">
+        <div class="sector-atlas__tabs" data-sector-tabs>
+          <a class="sector-tab" href="#sector-panel-default" data-sector-tab="default">Genel</a><a class="sector-tab" href="#sector-panel-maritime" data-sector-tab="maritime">Denizcilik</a><a class="sector-tab" href="#sector-panel-aviation" data-sector-tab="aviation">Havacılık</a><a class="sector-tab" href="#sector-panel-manufacturing" data-sector-tab="manufacturing">Üretim</a><a class="sector-tab" href="#sector-panel-facility" data-sector-tab="facility">Tesis Yönetimi</a><a class="sector-tab" href="#sector-panel-transportation" data-sector-tab="transportation">Ulaşım</a><a class="sector-tab" href="#sector-panel-energy" data-sector-tab="energy">Enerji</a><a class="sector-tab" href="#sector-panel-telecommunications" data-sector-tab="telecommunications">Telekomünikasyon</a><a class="sector-tab" href="#sector-panel-agriculture" data-sector-tab="agriculture">Tarım</a><a class="sector-tab" href="#sector-panel-construction" data-sector-tab="construction">İnşaat</a><a class="sector-tab" href="#sector-panel-water" data-sector-tab="water">Su ve Atık Su</a>
         </div>
-      </div>
+      </nav>
       <div class="sector-atlas__panels">
-        <article class="sector-panel" id="sector-panel-default" role="tabpanel" aria-labelledby="sector-tab-default" tabindex="0" data-sector-panel="default" data-image-key="sector-default" data-sector-index="0" data-reveal data-reveal-order="0">
+        <article class="sector-panel" id="sector-panel-default" aria-labelledby="sector-heading-default" data-sector-panel="default" data-image-key="sector-default" data-sector-index="0" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">01</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Genel</p>
-      <h3>Genel bakım terminolojisi ve ortak operasyon görünümü için başlangıç bağlamı.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span><span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span></div>
-      <ul class="sector-panel__terms"><li>Varlık</li><li>İş emri</li><li>Planlı bakım</li></ul>
-      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-default">Bu sektörü incele <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-default">Genel tesis, varlık ve iş emri terminolojisi için başlangıç bağlamı.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">İş emirleri</li><li data-capability-id="CHECKLIST">Kontrol listeleri</li><li data-capability-id="INVENTORY">Stok</li><li data-capability-id="MANUALS">Kılavuzlar</li></ul>
+        </div>
+      </div>
+      <p class="sector-panel__terminology-label">Tesis terminolojisi</p>
+      <ul class="sector-panel__terms"><li>Tesis</li><li>Varlık</li><li>İş emri</li></ul>
+      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-panel-default">Bu sektörü incele <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-default" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-maritime" role="tabpanel" aria-labelledby="sector-tab-maritime" tabindex="0" data-sector-panel="maritime" data-image-key="sector-maritime" data-sector-index="1" data-reveal data-reveal-order="1">
+  </article><article class="sector-panel" id="sector-panel-maritime" aria-labelledby="sector-heading-maritime" data-sector-panel="maritime" data-image-key="sector-maritime" data-sector-index="1" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">02</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Denizcilik</p>
-      <h3>Gemi, makine ve vardiya terimlerini tesis bağlamında düzenleyen sektör ön ayarı.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span><span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span></div>
-      <ul class="sector-panel__terms"><li>Gemi</li><li>Makine</li><li>Vardiya</li></ul>
-      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-maritime">Bu sektörü incele <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-maritime">Gemi, ekipman, iş ve mürettebat terminolojisini kullanan tesis bağlamı.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">İş emirleri</li><li data-capability-id="CHECKLIST">Kontrol listeleri</li><li data-capability-id="INVENTORY">Stok</li><li data-capability-id="MANUALS">Kılavuzlar</li></ul>
+        </div>
+        <div class="sector-panel__capability-group" data-sector-dependent-group>
+        <span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span>
+        <ul class="sector-panel__capabilities" data-sector-dependent-modules><li data-capability-id="FLEET">Filo</li><li data-capability-id="CERTIFICATES">Sertifikalar</li><li data-capability-id="SURVEYS">Sörveyler</li><li data-capability-id="COMPLIANCE">Uyum</li></ul>
+      </div>
+      </div>
+      <p class="sector-panel__terminology-label">Tesis terminolojisi</p>
+      <ul class="sector-panel__terms"><li>Gemi</li><li>İş</li><li>Mürettebat</li></ul>
+      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-panel-maritime">Bu sektörü incele <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-maritime" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-aviation" role="tabpanel" aria-labelledby="sector-tab-aviation" tabindex="0" data-sector-panel="aviation" data-image-key="sector-aviation" data-sector-index="2" data-reveal data-reveal-order="0">
+  </article><article class="sector-panel" id="sector-panel-aviation" aria-labelledby="sector-heading-aviation" data-sector-panel="aviation" data-image-key="sector-aviation" data-sector-index="2" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">03</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Havacılık</p>
-      <h3>Uçuşa elverişlilik, kontrol ve bakım kaydı terminolojisi için sektör bağlamı.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span><span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span></div>
-      <ul class="sector-panel__terms"><li>Hava aracı</li><li>Kontrol</li><li>Bakım kaydı</li></ul>
-      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-aviation">Bu sektörü incele <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-aviation">Hava aracı, komponent, görev ve mekanik terminolojisini kullanan tesis bağlamı.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">İş emirleri</li><li data-capability-id="CHECKLIST">Kontrol listeleri</li><li data-capability-id="INVENTORY">Stok</li><li data-capability-id="MANUALS">Kılavuzlar</li></ul>
+        </div>
+        <div class="sector-panel__capability-group" data-sector-dependent-group>
+        <span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span>
+        <ul class="sector-panel__capabilities" data-sector-dependent-modules><li data-capability-id="FLEET">Filo</li><li data-capability-id="CERTIFICATES">Sertifikalar</li><li data-capability-id="COMPLIANCE">Uyum</li></ul>
+      </div>
+      </div>
+      <p class="sector-panel__terminology-label">Tesis terminolojisi</p>
+      <ul class="sector-panel__terms"><li>Hava aracı</li><li>Görev</li><li>Mekanik</li></ul>
+      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-panel-aviation">Bu sektörü incele <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-aviation" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-manufacturing" role="tabpanel" aria-labelledby="sector-tab-manufacturing" tabindex="0" data-sector-panel="manufacturing" data-image-key="sector-manufacturing" data-sector-index="3" data-reveal data-reveal-order="1">
+  </article><article class="sector-panel" id="sector-panel-manufacturing" aria-labelledby="sector-heading-manufacturing" data-sector-panel="manufacturing" data-image-key="sector-manufacturing" data-sector-index="3" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">04</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Üretim</p>
-      <h3>Hat, ekipman, duruş ve OEE terimlerini kullanan üretim bağlamı.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span><span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span></div>
-      <ul class="sector-panel__terms"><li>Hat</li><li>Ekipman</li><li>OEE</li></ul>
-      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-manufacturing">Bu sektörü incele <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-manufacturing">Fabrika, üretim hattı ve makine terminolojisini kullanan tesis bağlamı.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">İş emirleri</li><li data-capability-id="CHECKLIST">Kontrol listeleri</li><li data-capability-id="INVENTORY">Stok</li><li data-capability-id="MANUALS">Kılavuzlar</li></ul>
+        </div>
+      </div>
+      <p class="sector-panel__terminology-label">Tesis terminolojisi</p>
+      <ul class="sector-panel__terms"><li>Fabrika</li><li>Üretim hattı</li><li>Makine</li></ul>
+      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-panel-manufacturing">Bu sektörü incele <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-manufacturing" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-facility" role="tabpanel" aria-labelledby="sector-tab-facility" tabindex="0" data-sector-panel="facility" data-image-key="sector-facility" data-sector-index="4" data-reveal data-reveal-order="0">
+  </article><article class="sector-panel" id="sector-panel-facility" aria-labelledby="sector-heading-facility" data-sector-panel="facility" data-image-key="sector-facility" data-sector-index="4" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">05</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Tesis Yönetimi</p>
-      <h3>Bina, alan, hizmet talebi ve HVAC terminolojisi için tesis bağlamı.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span><span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span></div>
-      <ul class="sector-panel__terms"><li>Bina</li><li>Hizmet talebi</li><li>HVAC</li></ul>
-      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-facility">Bu sektörü incele <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-facility">Mülk, bölge, varlık ve iş emri terminolojisini kullanan tesis bağlamı.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">İş emirleri</li><li data-capability-id="CHECKLIST">Kontrol listeleri</li><li data-capability-id="INVENTORY">Stok</li><li data-capability-id="MANUALS">Kılavuzlar</li></ul>
+        </div>
+      </div>
+      <p class="sector-panel__terminology-label">Tesis terminolojisi</p>
+      <ul class="sector-panel__terms"><li>Mülk</li><li>Bölge</li><li>Varlık</li></ul>
+      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-panel-facility">Bu sektörü incele <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-facility" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-transportation" role="tabpanel" aria-labelledby="sector-tab-transportation" tabindex="0" data-sector-panel="transportation" data-image-key="sector-transportation" data-sector-index="5" data-reveal data-reveal-order="1">
+  </article><article class="sector-panel" id="sector-panel-transportation" aria-labelledby="sector-heading-transportation" data-sector-panel="transportation" data-image-key="sector-transportation" data-sector-index="5" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">06</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Ulaşım</p>
-      <h3>Araç, filo, rota ve kilometre terminolojisi için ulaşım bağlamı.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span><span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span></div>
-      <ul class="sector-panel__terms"><li>Araç</li><li>Filo</li><li>Kilometre</li></ul>
-      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-transportation">Bu sektörü incele <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-transportation">Araç, sistem, servis emri ve mekanik terminolojisini kullanan tesis bağlamı.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">İş emirleri</li><li data-capability-id="CHECKLIST">Kontrol listeleri</li><li data-capability-id="INVENTORY">Stok</li><li data-capability-id="MANUALS">Kılavuzlar</li></ul>
+        </div>
+        <div class="sector-panel__capability-group" data-sector-dependent-group>
+        <span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span>
+        <ul class="sector-panel__capabilities" data-sector-dependent-modules><li data-capability-id="FLEET">Filo</li></ul>
+      </div>
+      </div>
+      <p class="sector-panel__terminology-label">Tesis terminolojisi</p>
+      <ul class="sector-panel__terms"><li>Araç</li><li>Servis emri</li><li>Mekanik</li></ul>
+      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-panel-transportation">Bu sektörü incele <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-transportation" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-energy" role="tabpanel" aria-labelledby="sector-tab-energy" tabindex="0" data-sector-panel="energy" data-image-key="sector-energy" data-sector-index="6" data-reveal data-reveal-order="0">
+  </article><article class="sector-panel" id="sector-panel-energy" aria-labelledby="sector-heading-energy" data-sector-panel="energy" data-image-key="sector-energy" data-sector-index="6" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">07</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Enerji</p>
-      <h3>Tesis, ekipman, ölçüm ve bakım terminolojisi için enerji bağlamı.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span><span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span></div>
-      <ul class="sector-panel__terms"><li>Tesis</li><li>Ölçüm</li><li>Bakım</li></ul>
-      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-energy">Bu sektörü incele <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-energy">İstasyon, ünite, ekipman ve saha mühendisi terminolojisini kullanan tesis bağlamı.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">İş emirleri</li><li data-capability-id="CHECKLIST">Kontrol listeleri</li><li data-capability-id="INVENTORY">Stok</li><li data-capability-id="MANUALS">Kılavuzlar</li></ul>
+        </div>
+        <div class="sector-panel__capability-group" data-sector-dependent-group>
+        <span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span>
+        <ul class="sector-panel__capabilities" data-sector-dependent-modules><li data-capability-id="CERTIFICATES">Sertifikalar</li><li data-capability-id="COMPLIANCE">Uyum</li></ul>
+      </div>
+      </div>
+      <p class="sector-panel__terminology-label">Tesis terminolojisi</p>
+      <ul class="sector-panel__terms"><li>İstasyon</li><li>Ünite</li><li>Saha mühendisi</li></ul>
+      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-panel-energy">Bu sektörü incele <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-energy" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-telecommunications" role="tabpanel" aria-labelledby="sector-tab-telecommunications" tabindex="0" data-sector-panel="telecommunications" data-image-key="sector-telecommunications" data-sector-index="7" data-reveal data-reveal-order="1">
+  </article><article class="sector-panel" id="sector-panel-telecommunications" aria-labelledby="sector-heading-telecommunications" data-sector-panel="telecommunications" data-image-key="sector-telecommunications" data-sector-index="7" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">08</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Telekomünikasyon</p>
-      <h3>Saha, varlık, müdahale ve ekip terminolojisi için telekomünikasyon bağlamı.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span><span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span></div>
-      <ul class="sector-panel__terms"><li>Saha</li><li>Varlık</li><li>Müdahale</li></ul>
-      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-telecommunications">Bu sektörü incele <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-telecommunications">Saha, ağ, ekipman ve saha teknisyeni terminolojisini kullanan tesis bağlamı.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">İş emirleri</li><li data-capability-id="CHECKLIST">Kontrol listeleri</li><li data-capability-id="INVENTORY">Stok</li><li data-capability-id="MANUALS">Kılavuzlar</li></ul>
+        </div>
+      </div>
+      <p class="sector-panel__terminology-label">Tesis terminolojisi</p>
+      <ul class="sector-panel__terms"><li>Saha</li><li>Ağ</li><li>Saha teknisyeni</li></ul>
+      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-panel-telecommunications">Bu sektörü incele <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-telecommunications" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-agriculture" role="tabpanel" aria-labelledby="sector-tab-agriculture" tabindex="0" data-sector-panel="agriculture" data-image-key="sector-agriculture" data-sector-index="8" data-reveal data-reveal-order="0">
+  </article><article class="sector-panel" id="sector-panel-agriculture" aria-labelledby="sector-heading-agriculture" data-sector-panel="agriculture" data-image-key="sector-agriculture" data-sector-index="8" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">09</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Tarım</p>
-      <h3>Ekipman, parsel, sulama ve sezon terminolojisi için tarım bağlamı.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span><span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span></div>
-      <ul class="sector-panel__terms"><li>Ekipman</li><li>Parsel</li><li>Sulama</li></ul>
-      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-agriculture">Bu sektörü incele <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-agriculture">Çiftlik, bölüm, ekipman ve operatör terminolojisini kullanan tesis bağlamı.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">İş emirleri</li><li data-capability-id="CHECKLIST">Kontrol listeleri</li><li data-capability-id="INVENTORY">Stok</li><li data-capability-id="MANUALS">Kılavuzlar</li></ul>
+        </div>
+      </div>
+      <p class="sector-panel__terminology-label">Tesis terminolojisi</p>
+      <ul class="sector-panel__terms"><li>Çiftlik</li><li>Bölüm</li><li>Operatör</li></ul>
+      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-panel-agriculture">Bu sektörü incele <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-agriculture" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-construction" role="tabpanel" aria-labelledby="sector-tab-construction" tabindex="0" data-sector-panel="construction" data-image-key="sector-construction" data-sector-index="9" data-reveal data-reveal-order="1">
+  </article><article class="sector-panel" id="sector-panel-construction" aria-labelledby="sector-heading-construction" data-sector-panel="construction" data-image-key="sector-construction" data-sector-index="9" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">10</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">İnşaat</p>
-      <h3>Şantiye, ekipman, kontrol ve çalışma alanı terminolojisi için inşaat bağlamı.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span><span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span></div>
-      <ul class="sector-panel__terms"><li>Şantiye</li><li>Ekipman</li><li>Kontrol</li></ul>
-      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-construction">Bu sektörü incele <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-construction">Proje sahası, bölge, ekipman ve operatör terminolojisini kullanan tesis bağlamı.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">İş emirleri</li><li data-capability-id="CHECKLIST">Kontrol listeleri</li><li data-capability-id="INVENTORY">Stok</li><li data-capability-id="MANUALS">Kılavuzlar</li></ul>
+        </div>
+      </div>
+      <p class="sector-panel__terminology-label">Tesis terminolojisi</p>
+      <ul class="sector-panel__terms"><li>Proje sahası</li><li>Bölge</li><li>Operatör</li></ul>
+      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-panel-construction">Bu sektörü incele <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-construction" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-water" role="tabpanel" aria-labelledby="sector-tab-water" tabindex="0" data-sector-panel="water" data-image-key="sector-water" data-sector-index="10" data-reveal data-reveal-order="0">
+  </article><article class="sector-panel" id="sector-panel-water" aria-labelledby="sector-heading-water" data-sector-panel="water" data-image-key="sector-water" data-sector-index="10" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">11</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Su ve Atık Su</p>
-      <h3>Pompa, hat, tesis ve ölçüm terminolojisi için su ve atık su bağlamı.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span><span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span></div>
-      <ul class="sector-panel__terms"><li>Pompa</li><li>Hat</li><li>Ölçüm</li></ul>
-      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-water">Bu sektörü incele <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-water">Tesis, proses, ekipman ve operatör terminolojisini kullanan tesis bağlamı.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">Tüm sektörler</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">İş emirleri</li><li data-capability-id="CHECKLIST">Kontrol listeleri</li><li data-capability-id="INVENTORY">Stok</li><li data-capability-id="MANUALS">Kılavuzlar</li></ul>
+        </div>
+        <div class="sector-panel__capability-group" data-sector-dependent-group>
+        <span class="availability-tag" data-availability="sector-dependent">Sektöre bağlı</span>
+        <ul class="sector-panel__capabilities" data-sector-dependent-modules><li data-capability-id="CERTIFICATES">Sertifikalar</li><li data-capability-id="COMPLIANCE">Uyum</li></ul>
+      </div>
+      </div>
+      <p class="sector-panel__terminology-label">Tesis terminolojisi</p>
+      <ul class="sector-panel__terms"><li>Tesis</li><li>Proses</li><li>Operatör</li></ul>
+      <a class="text-link sector-panel__anchor" href="/tr/cozumler/#sector-panel-water">Bu sektörü incele <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-water" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
   </article>
@@ -218,6 +304,6 @@
     <script type="module" src="/assets/bootstrap.898b18b1ca.js" defer></script>
     <script type="module" src="/assets/navigation.6b27892fe8.js" defer></script>
     <script type="module" src="/assets/experience.83761d0d6c.js" defer></script>
-    <script type="module" src="/assets/sector-atlas.f1724b3381.js" defer></script>
+    <script type="module" src="/assets/sector-atlas.46024a255e.js" defer></script>
   </body>
 </html>

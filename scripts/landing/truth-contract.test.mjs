@@ -64,3 +64,40 @@ test('product page renders approved proof strip, eight capability groups, and fo
   assert.match(controller, /panel\.setAttribute\('aria-hidden', String\(!selected\)\)/);
   assert.doesNotMatch(controller, /setInterval|setTimeout|\.click\(\)/);
 });
+
+test('home renders four proof facts and links its secondary CTA to the localized product route', async () => {
+  const { outDir } = await generatedHtml();
+  for (const [file, route, label, facts] of [
+    ['tr/index.html', '/tr/urun/', 'Ürünü incele', ['11 sektör', '6 rol', '10 aktif arayüz dili', 'Özel beta']],
+    ['en/index.html', '/en/product/', 'Explore the product', ['11 sectors', '6 roles', '10 active UI languages', 'Private beta']],
+  ]) {
+    const html = await readFile(path.join(outDir, file), 'utf8');
+    assert.equal((html.match(/data-home-proof-item/g) ?? []).length, 4);
+    for (const fact of facts) assert.match(html, new RegExp(`data-home-proof-item[^>]*>${fact}<`));
+    assert.match(html, new RegExp(`<a class="text-link" href="${route}" data-home-secondary-cta>${label} <span aria-hidden="true">↗</span></a>`));
+  }
+});
+
+test('solutions exposes a distinct localized H2 and emits gated capability groups only for matrix sectors', async () => {
+  const { outDir } = await generatedHtml();
+  for (const [file, h1, h2] of [
+    ['tr/cozumler/index.html', 'Her tesis için sektörüne uygun bir başlangıç.', '11 sektörün tesis bağlamları.'],
+    ['en/solutions/index.html', 'A sector-aware starting point for every facility.', 'Facility contexts across 11 sectors.'],
+  ]) {
+    const html = await readFile(path.join(outDir, file), 'utf8');
+    assert.match(html, new RegExp(`<h1 id="page-title">${h1.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</h1>`));
+    assert.match(html, new RegExp(`<h2 id="sector-atlas-title">${h2.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</h2>`));
+    assert.notEqual(h1, h2);
+    assert.doesNotMatch(html, /href="\/(?:tr\/cozumler|en\/solutions)\/#sector-(?!panel-)/);
+    for (const sectorId of ['maritime', 'aviation', 'transportation', 'energy', 'water']) {
+      const panel = html.match(new RegExp(`<article class="sector-panel"[^>]+data-sector-panel="${sectorId}"[\\s\\S]*?</article>`))?.[0];
+      assert.ok(panel, `missing ${sectorId}`);
+      assert.match(panel, /data-sector-dependent-group/);
+    }
+    for (const sectorId of ['default', 'manufacturing', 'facility', 'telecommunications', 'agriculture', 'construction']) {
+      const panel = html.match(new RegExp(`<article class="sector-panel"[^>]+data-sector-panel="${sectorId}"[\\s\\S]*?</article>`))?.[0];
+      assert.ok(panel, `missing ${sectorId}`);
+      assert.doesNotMatch(panel, /data-sector-dependent-group|data-availability="sector-dependent"/);
+    }
+  }
+});

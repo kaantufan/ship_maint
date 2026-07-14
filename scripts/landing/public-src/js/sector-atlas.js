@@ -1,4 +1,5 @@
 const root = globalThis.document?.querySelector('[data-sector-atlas]');
+const tablist = root?.querySelector('[data-sector-tabs]');
 const tabs = root ? [...root.querySelectorAll('[data-sector-tab]')] : [];
 const panels = root ? [...root.querySelectorAll('[data-sector-panel]')] : [];
 const select = root?.querySelector('[data-sector-select]');
@@ -35,7 +36,11 @@ export function activateSector(id, { updateHash = false, focus = false, scroll =
     tab.tabIndex = selected ? 0 : -1;
     if (selected && focus) tab.focus();
   }
-  for (const panel of panels) panel.hidden = panel.dataset.sectorPanel !== activeId;
+  for (const panel of panels) {
+    const selected = panel.dataset.sectorPanel === activeId;
+    panel.hidden = !selected;
+    if (selected) panel.dataset.revealed = 'true';
+  }
   if (select) select.value = activeId;
   if (updateHash) setHash(activeId);
   if (scroll) scrollToPanel(activeId);
@@ -48,13 +53,34 @@ function moveTab(currentId, direction) {
   activateSector(tabs[nextIndex].dataset.sectorTab, { updateHash: true, focus: true, scroll: true });
 }
 
-if (root) {
+function enhanceSemantics() {
+  if (!root || !tablist || !tabs.length || !panels.length) return false;
+  root.dataset.enhanced = 'true';
+  tablist.setAttribute('role', 'tablist');
+  for (const tab of tabs) {
+    const id = tab.dataset.sectorTab;
+    const panel = panels.find((candidate) => candidate.dataset.sectorPanel === id);
+    if (!id || !panel) continue;
+    tab.id = `sector-tab-${id}`;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', panel.id);
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', tab.id);
+    panel.tabIndex = 0;
+  }
+  return true;
+}
+
+if (enhanceSemantics()) {
   const initialHash = globalThis.location?.hash ?? '';
   const initialId = normalizeId(initialHash);
   activateSector(initialId, { updateHash: false, scroll: Boolean(initialHash) });
 
   for (const tab of tabs) {
-    tab.addEventListener('click', () => activateSector(tab.dataset.sectorTab, { updateHash: true, focus: false, scroll: true }));
+    tab.addEventListener('click', (event) => {
+      event.preventDefault();
+      activateSector(tab.dataset.sectorTab, { updateHash: true, focus: false, scroll: true });
+    });
     tab.addEventListener('keydown', (event) => {
       if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
         event.preventDefault();

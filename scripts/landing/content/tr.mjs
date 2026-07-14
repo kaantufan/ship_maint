@@ -50,18 +50,47 @@ const trPages = Object.freeze({
   }),
 });
 
+const trUniversalCapabilities = Object.freeze([
+  Object.freeze({ id: 'WORK_ORDERS', label: 'İş emirleri' }),
+  Object.freeze({ id: 'CHECKLIST', label: 'Kontrol listeleri' }),
+  Object.freeze({ id: 'INVENTORY', label: 'Stok' }),
+  Object.freeze({ id: 'MANUALS', label: 'Kılavuzlar' }),
+]);
+
+const trSectorModuleLabels = Object.freeze({
+  FLEET: 'Filo',
+  CERTIFICATES: 'Sertifikalar',
+  SURVEYS: 'Sörveyler',
+  COMPLIANCE: 'Uyum',
+});
+
+const sectorAvailability = Object.freeze({ universal: 'all-sectors', sectorDependent: 'sector-dependent' });
+
+function trSector({ name, proofLine, terms, moduleIds = [], imageKey = null, href }) {
+  return Object.freeze({
+    name,
+    proofLine,
+    terms: Object.freeze(terms),
+    universalCapabilities: trUniversalCapabilities,
+    sectorDependentModules: Object.freeze(moduleIds.map((id) => Object.freeze({ id, label: trSectorModuleLabels[id] }))),
+    availability: sectorAvailability,
+    imageKey,
+    href,
+  });
+}
+
 const trSectorAtlas = Object.freeze({
-  default: Object.freeze({ name: 'Genel', proofLine: 'Genel bakım terminolojisi ve ortak operasyon görünümü için başlangıç bağlamı.', terms: ['Varlık', 'İş emri', 'Planlı bakım'], imageKey: null, href: '/tr/cozumler/#sector-default' }),
-  maritime: Object.freeze({ name: 'Denizcilik', proofLine: 'Gemi, makine ve vardiya terimlerini tesis bağlamında düzenleyen sektör ön ayarı.', terms: ['Gemi', 'Makine', 'Vardiya'], imageKey: null, href: '/tr/cozumler/#sector-maritime' }),
-  aviation: Object.freeze({ name: 'Havacılık', proofLine: 'Uçuşa elverişlilik, kontrol ve bakım kaydı terminolojisi için sektör bağlamı.', terms: ['Hava aracı', 'Kontrol', 'Bakım kaydı'], imageKey: null, href: '/tr/cozumler/#sector-aviation' }),
-  manufacturing: Object.freeze({ name: 'Üretim', proofLine: 'Hat, ekipman, duruş ve OEE terimlerini kullanan üretim bağlamı.', terms: ['Hat', 'Ekipman', 'OEE'], imageKey: null, href: '/tr/cozumler/#sector-manufacturing' }),
-  facility: Object.freeze({ name: 'Tesis Yönetimi', proofLine: 'Bina, alan, hizmet talebi ve HVAC terminolojisi için tesis bağlamı.', terms: ['Bina', 'Hizmet talebi', 'HVAC'], imageKey: null, href: '/tr/cozumler/#sector-facility' }),
-  transportation: Object.freeze({ name: 'Ulaşım', proofLine: 'Araç, filo, rota ve kilometre terminolojisi için ulaşım bağlamı.', terms: ['Araç', 'Filo', 'Kilometre'], imageKey: null, href: '/tr/cozumler/#sector-transportation' }),
-  energy: Object.freeze({ name: 'Enerji', proofLine: 'Tesis, ekipman, ölçüm ve bakım terminolojisi için enerji bağlamı.', terms: ['Tesis', 'Ölçüm', 'Bakım'], imageKey: null, href: '/tr/cozumler/#sector-energy' }),
-  telecommunications: Object.freeze({ name: 'Telekomünikasyon', proofLine: 'Saha, varlık, müdahale ve ekip terminolojisi için telekomünikasyon bağlamı.', terms: ['Saha', 'Varlık', 'Müdahale'], imageKey: null, href: '/tr/cozumler/#sector-telecommunications' }),
-  agriculture: Object.freeze({ name: 'Tarım', proofLine: 'Ekipman, parsel, sulama ve sezon terminolojisi için tarım bağlamı.', terms: ['Ekipman', 'Parsel', 'Sulama'], imageKey: null, href: '/tr/cozumler/#sector-agriculture' }),
-  construction: Object.freeze({ name: 'İnşaat', proofLine: 'Şantiye, ekipman, kontrol ve çalışma alanı terminolojisi için inşaat bağlamı.', terms: ['Şantiye', 'Ekipman', 'Kontrol'], imageKey: null, href: '/tr/cozumler/#sector-construction' }),
-  water: Object.freeze({ name: 'Su ve Atık Su', proofLine: 'Pompa, hat, tesis ve ölçüm terminolojisi için su ve atık su bağlamı.', terms: ['Pompa', 'Hat', 'Ölçüm'], imageKey: null, href: '/tr/cozumler/#sector-water' }),
+  default: trSector({ name: 'Genel', proofLine: 'Genel tesis, varlık ve iş emri terminolojisi için başlangıç bağlamı.', terms: ['Tesis', 'Varlık', 'İş emri'], href: '/tr/cozumler/#sector-default' }),
+  maritime: trSector({ name: 'Denizcilik', proofLine: 'Gemi, ekipman, iş ve mürettebat terminolojisini kullanan tesis bağlamı.', terms: ['Gemi', 'İş', 'Mürettebat'], moduleIds: ['FLEET', 'CERTIFICATES', 'SURVEYS', 'COMPLIANCE'], href: '/tr/cozumler/#sector-maritime' }),
+  aviation: trSector({ name: 'Havacılık', proofLine: 'Hava aracı, komponent, görev ve mekanik terminolojisini kullanan tesis bağlamı.', terms: ['Hava aracı', 'Görev', 'Mekanik'], moduleIds: ['FLEET', 'CERTIFICATES', 'COMPLIANCE'], href: '/tr/cozumler/#sector-aviation' }),
+  manufacturing: trSector({ name: 'Üretim', proofLine: 'Fabrika, üretim hattı ve makine terminolojisini kullanan tesis bağlamı.', terms: ['Fabrika', 'Üretim hattı', 'Makine'], href: '/tr/cozumler/#sector-manufacturing' }),
+  facility: trSector({ name: 'Tesis Yönetimi', proofLine: 'Mülk, bölge, varlık ve iş emri terminolojisini kullanan tesis bağlamı.', terms: ['Mülk', 'Bölge', 'Varlık'], href: '/tr/cozumler/#sector-facility' }),
+  transportation: trSector({ name: 'Ulaşım', proofLine: 'Araç, sistem, servis emri ve mekanik terminolojisini kullanan tesis bağlamı.', terms: ['Araç', 'Servis emri', 'Mekanik'], moduleIds: ['FLEET'], href: '/tr/cozumler/#sector-transportation' }),
+  energy: trSector({ name: 'Enerji', proofLine: 'İstasyon, ünite, ekipman ve saha mühendisi terminolojisini kullanan tesis bağlamı.', terms: ['İstasyon', 'Ünite', 'Saha mühendisi'], moduleIds: ['CERTIFICATES', 'COMPLIANCE'], href: '/tr/cozumler/#sector-energy' }),
+  telecommunications: trSector({ name: 'Telekomünikasyon', proofLine: 'Saha, ağ, ekipman ve saha teknisyeni terminolojisini kullanan tesis bağlamı.', terms: ['Saha', 'Ağ', 'Saha teknisyeni'], href: '/tr/cozumler/#sector-telecommunications' }),
+  agriculture: trSector({ name: 'Tarım', proofLine: 'Çiftlik, bölüm, ekipman ve operatör terminolojisini kullanan tesis bağlamı.', terms: ['Çiftlik', 'Bölüm', 'Operatör'], href: '/tr/cozumler/#sector-agriculture' }),
+  construction: trSector({ name: 'İnşaat', proofLine: 'Proje sahası, bölge, ekipman ve operatör terminolojisini kullanan tesis bağlamı.', terms: ['Proje sahası', 'Bölge', 'Operatör'], href: '/tr/cozumler/#sector-construction' }),
+  water: trSector({ name: 'Su ve Atık Su', proofLine: 'Tesis, proses, ekipman ve operatör terminolojisini kullanan tesis bağlamı.', terms: ['Tesis', 'Proses', 'Operatör'], moduleIds: ['CERTIFICATES', 'COMPLIANCE'], href: '/tr/cozumler/#sector-water' }),
 });
 
 const trProduct = Object.freeze({
@@ -175,11 +204,11 @@ export const tr = Object.freeze({
       secondary: 'Ürünü incele',
     }),
     field: Object.freeze({ title: 'Değer, bakım kaydının bağlamında görünür.', items: ['Sektöre göre kurulum', 'İzlenebilir kayıt', 'Mobil, QR ve fotoğraf desteği'] }),
-    sectors: Object.freeze({ title: '11 sektör, tesis bazlı ön ayarlar.', featured: ['Denizcilik', 'Havacılık', 'Üretim', 'Enerji', 'Su ve Atık Su'] }),
+    sectors: Object.freeze({ title: '11 sektör, tesis bazlı ön ayarlar.', atlasTitle: '11 sektörün tesis bağlamları.', featured: ['Denizcilik', 'Havacılık', 'Üretim', 'Enerji', 'Su ve Atık Su'] }),
     workOrder: Object.freeze({ title: 'Tek iş emri, aynı kayıt zinciri.', states: ['İş emri açıldı', 'SLA hedefi görünür', 'Kontrol listesi alanları tamamlandı', 'Fotoğraf kayda eklendi', 'Rapor çıktısı oluşturuldu'] }),
     ai: Object.freeze({ title: 'Kılavuz ve belge bağlamı görünür.', citation: 'MAN-DEMO-001 · Sentetik kaynak bağlamı' }),
     trust: Object.freeze({ title: 'Tesis ve rol izinleri görünür.', items: ['Şirket', 'Tesis', 'Rol'] }),
-    proof: Object.freeze({ title: 'Özel beta, vaka bazında değerlendirme.', body: 'Tesis sayısı, operasyon kapsamı ve devreye alma ihtiyaçları birlikte ele alınır.' }),
+    proof: Object.freeze({ title: 'Özel beta, vaka bazında değerlendirme.', body: 'Tesis sayısı, operasyon kapsamı ve devreye alma ihtiyaçları birlikte ele alınır.', items: Object.freeze(['11 sektör', '6 rol', '10 aktif arayüz dili', 'Özel beta']) }),
     closing: Object.freeze({ title: 'Tesis senaryonuzu yaklaşık 20 dakikalık ürün turunda konuşalım.', primary: 'E-posta oluştur', secondary: 'Ürünü incele' }),
   }),
   nav: Object.freeze({ product: 'Ürün', sectors: 'Çözümler', security: 'Yetki sınırı', pricing: 'Fiyatlandırma', resources: 'Kaynaklar', about: 'Hakkımızda', login: 'Giriş', demo: 'Demo talep et', menu: 'Menüyü aç', close: 'Menüyü kapat', navigationLabel: 'Ana navigasyon', drawerLabel: 'Mobil navigasyon', languageLabel: 'Dil seçimi' }),

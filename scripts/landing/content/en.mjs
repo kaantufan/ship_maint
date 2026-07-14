@@ -50,18 +50,47 @@ const enPages = Object.freeze({
   }),
 });
 
+const enUniversalCapabilities = Object.freeze([
+  Object.freeze({ id: 'WORK_ORDERS', label: 'Work orders' }),
+  Object.freeze({ id: 'CHECKLIST', label: 'Checklists' }),
+  Object.freeze({ id: 'INVENTORY', label: 'Inventory' }),
+  Object.freeze({ id: 'MANUALS', label: 'Manuals' }),
+]);
+
+const enSectorModuleLabels = Object.freeze({
+  FLEET: 'Fleet',
+  CERTIFICATES: 'Certificates',
+  SURVEYS: 'Surveys',
+  COMPLIANCE: 'Compliance',
+});
+
+const sectorAvailability = Object.freeze({ universal: 'all-sectors', sectorDependent: 'sector-dependent' });
+
+function enSector({ name, proofLine, terms, moduleIds = [], imageKey = null, href }) {
+  return Object.freeze({
+    name,
+    proofLine,
+    terms: Object.freeze(terms),
+    universalCapabilities: enUniversalCapabilities,
+    sectorDependentModules: Object.freeze(moduleIds.map((id) => Object.freeze({ id, label: enSectorModuleLabels[id] }))),
+    availability: sectorAvailability,
+    imageKey,
+    href,
+  });
+}
+
 const enSectorAtlas = Object.freeze({
-  default: Object.freeze({ name: 'Default', proofLine: 'A starting context for general maintenance terminology and a shared operations view.', terms: ['Asset', 'Work order', 'Preventive maintenance'], imageKey: null, href: '/en/solutions/#sector-default' }),
-  maritime: Object.freeze({ name: 'Maritime', proofLine: 'A sector preset that organizes vessel, machinery, and watch terminology in facility context.', terms: ['Vessel', 'Machinery', 'Watch'], imageKey: null, href: '/en/solutions/#sector-maritime' }),
-  aviation: Object.freeze({ name: 'Aviation', proofLine: 'Sector context for airworthiness, inspection, and maintenance record terminology.', terms: ['Aircraft', 'Inspection', 'Maintenance record'], imageKey: null, href: '/en/solutions/#sector-aviation' }),
-  manufacturing: Object.freeze({ name: 'Manufacturing', proofLine: 'Manufacturing context using line, equipment, downtime, and OEE terminology.', terms: ['Line', 'Equipment', 'OEE'], imageKey: null, href: '/en/solutions/#sector-manufacturing' }),
-  facility: Object.freeze({ name: 'Facility Management', proofLine: 'Facility context for building, area, service request, and HVAC terminology.', terms: ['Building', 'Service request', 'HVAC'], imageKey: null, href: '/en/solutions/#sector-facility' }),
-  transportation: Object.freeze({ name: 'Transportation', proofLine: 'Transportation context for vehicle, fleet, route, and mileage terminology.', terms: ['Vehicle', 'Fleet', 'Mileage'], imageKey: null, href: '/en/solutions/#sector-transportation' }),
-  energy: Object.freeze({ name: 'Energy', proofLine: 'Energy context for plant, equipment, measurement, and maintenance terminology.', terms: ['Plant', 'Measurement', 'Maintenance'], imageKey: null, href: '/en/solutions/#sector-energy' }),
-  telecommunications: Object.freeze({ name: 'Telecommunications', proofLine: 'Telecommunications context for site, asset, intervention, and crew terminology.', terms: ['Site', 'Asset', 'Intervention'], imageKey: null, href: '/en/solutions/#sector-telecommunications' }),
-  agriculture: Object.freeze({ name: 'Agriculture', proofLine: 'Agriculture context for equipment, plot, irrigation, and season terminology.', terms: ['Equipment', 'Plot', 'Irrigation'], imageKey: null, href: '/en/solutions/#sector-agriculture' }),
-  construction: Object.freeze({ name: 'Construction', proofLine: 'Construction context for jobsite, equipment, inspection, and work-area terminology.', terms: ['Jobsite', 'Equipment', 'Inspection'], imageKey: null, href: '/en/solutions/#sector-construction' }),
-  water: Object.freeze({ name: 'Water & Wastewater', proofLine: 'Water and wastewater context for pump, line, plant, and measurement terminology.', terms: ['Pump', 'Line', 'Measurement'], imageKey: null, href: '/en/solutions/#sector-water' }),
+  default: enSector({ name: 'Default', proofLine: 'A starting context using general facility, asset, and work-order terminology.', terms: ['Facility', 'Asset', 'Work order'], href: '/en/solutions/#sector-default' }),
+  maritime: enSector({ name: 'Maritime', proofLine: 'Facility context using vessel, equipment, job, and crew terminology.', terms: ['Vessel', 'Job', 'Crew'], moduleIds: ['FLEET', 'CERTIFICATES', 'SURVEYS', 'COMPLIANCE'], href: '/en/solutions/#sector-maritime' }),
+  aviation: enSector({ name: 'Aviation', proofLine: 'Facility context using aircraft, component, task, and mechanic terminology.', terms: ['Aircraft', 'Task', 'Mechanic'], moduleIds: ['FLEET', 'CERTIFICATES', 'COMPLIANCE'], href: '/en/solutions/#sector-aviation' }),
+  manufacturing: enSector({ name: 'Manufacturing', proofLine: 'Facility context using plant, production-line, and machine terminology.', terms: ['Plant', 'Production line', 'Machine'], href: '/en/solutions/#sector-manufacturing' }),
+  facility: enSector({ name: 'Facility Management', proofLine: 'Facility context using property, zone, asset, and work-order terminology.', terms: ['Property', 'Zone', 'Asset'], href: '/en/solutions/#sector-facility' }),
+  transportation: enSector({ name: 'Transportation', proofLine: 'Facility context using vehicle, system, service-order, and mechanic terminology.', terms: ['Vehicle', 'Service order', 'Mechanic'], moduleIds: ['FLEET'], href: '/en/solutions/#sector-transportation' }),
+  energy: enSector({ name: 'Energy', proofLine: 'Facility context using station, unit, equipment, and field-engineer terminology.', terms: ['Station', 'Unit', 'Field engineer'], moduleIds: ['CERTIFICATES', 'COMPLIANCE'], href: '/en/solutions/#sector-energy' }),
+  telecommunications: enSector({ name: 'Telecommunications', proofLine: 'Facility context using site, network, equipment, and field-tech terminology.', terms: ['Site', 'Network', 'Field tech'], href: '/en/solutions/#sector-telecommunications' }),
+  agriculture: enSector({ name: 'Agriculture', proofLine: 'Facility context using farm, section, equipment, and operator terminology.', terms: ['Farm', 'Section', 'Operator'], href: '/en/solutions/#sector-agriculture' }),
+  construction: enSector({ name: 'Construction', proofLine: 'Facility context using project-site, zone, equipment, and operator terminology.', terms: ['Project site', 'Zone', 'Operator'], href: '/en/solutions/#sector-construction' }),
+  water: enSector({ name: 'Water & Wastewater', proofLine: 'Facility context using plant, process, equipment, and operator terminology.', terms: ['Plant', 'Process', 'Operator'], moduleIds: ['CERTIFICATES', 'COMPLIANCE'], href: '/en/solutions/#sector-water' }),
 });
 
 const enProduct = Object.freeze({
@@ -175,11 +204,11 @@ export const en = Object.freeze({
       secondary: 'Explore the product',
     }),
     field: Object.freeze({ title: 'Value stays visible in the maintenance context.', items: ['Sector-aware setup', 'Traceable record', 'Mobile, QR, and photo support'] }),
-    sectors: Object.freeze({ title: '11 sectors, with facility-level presets.', featured: ['Maritime', 'Aviation', 'Manufacturing', 'Energy', 'Water & Wastewater'] }),
+    sectors: Object.freeze({ title: '11 sectors, with facility-level presets.', atlasTitle: 'Facility contexts across 11 sectors.', featured: ['Maritime', 'Aviation', 'Manufacturing', 'Energy', 'Water & Wastewater'] }),
     workOrder: Object.freeze({ title: 'One work order, one record chain.', states: ['Work order opened', 'SLA target visible', 'Checklist fields completed', 'Photo added to the record', 'Report output created'] }),
     ai: Object.freeze({ title: 'Manual and document context stays visible.', citation: 'MAN-DEMO-001 · Synthetic source context' }),
     trust: Object.freeze({ title: 'Facility and role permissions stay visible.', items: ['Company', 'Facility', 'Role'] }),
-    proof: Object.freeze({ title: 'Private beta, evaluated case by case.', body: 'Facility count, operating scope, and rollout needs are considered together.' }),
+    proof: Object.freeze({ title: 'Private beta, evaluated case by case.', body: 'Facility count, operating scope, and rollout needs are considered together.', items: Object.freeze(['11 sectors', '6 roles', '10 active UI languages', 'Private beta']) }),
     closing: Object.freeze({ title: 'Discuss your facility scenario in an approximately 20-minute product walkthrough.', primary: 'Compose email', secondary: 'Explore the product' }),
   }),
   nav: Object.freeze({ product: 'Product', sectors: 'Solutions', security: 'Permission boundary', pricing: 'Pricing', resources: 'Resources', about: 'About', login: 'Log in', demo: 'Request demo', menu: 'Open menu', close: 'Close menu', navigationLabel: 'Main navigation', drawerLabel: 'Mobile navigation', languageLabel: 'Language selection' }),

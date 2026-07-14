@@ -12,9 +12,9 @@
     <link rel="manifest" href="/site.webmanifest">
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-display-latin-ext.571b840666.woff2">
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-sans-latin-ext.80ea976644.woff2">
-    <link rel="stylesheet" href="/assets/tokens.7b002a6c71.css">
-    <link rel="stylesheet" href="/assets/base.c00d0382e4.css">
-    <link rel="stylesheet" href="/assets/pages.e8e3e4ba13.css">
+    <link rel="stylesheet" href="/assets/tokens.200da6b58b.css">
+    <link rel="stylesheet" href="/assets/base.72dc76a518.css">
+    <link rel="stylesheet" href="/assets/pages.63d0b5a8ff.css">
     <title>Solutions — Neryth sector presets</title>
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Neryth">
@@ -60,7 +60,7 @@
       <section id="sector-atlas" class="sector-atlas sector-atlas--full" aria-labelledby="sector-atlas-title" data-sector-atlas>
     <div class="container">
       <div class="sector-atlas__header" data-reveal>
-        <div><p class="eyebrow">Sectors · Private beta</p><h2 id="sector-atlas-title">A sector-aware starting point for every facility.</h2></div>
+        <div><p class="eyebrow">Sectors · Private beta</p><h2 id="sector-atlas-title">Facility contexts across 11 sectors.</h2></div>
         <p class="sector-atlas__intro">The sector language changes; the record discipline of a work order stays visible.</p>
       </div>
       <div class="sector-atlas__featured" aria-label="Featured sectors">
@@ -80,120 +80,206 @@
       <option value="default">Default</option><option value="maritime">Maritime</option><option value="aviation">Aviation</option><option value="manufacturing">Manufacturing</option><option value="facility">Facility Management</option><option value="transportation">Transportation</option><option value="energy">Energy</option><option value="telecommunications">Telecommunications</option><option value="agriculture">Agriculture</option><option value="construction">Construction</option><option value="water">Water &amp; Wastewater</option>
     </select>
   </label></div>
-      <div class="sector-atlas__tabs-wrap">
-        <div class="sector-atlas__tabs" role="tablist" aria-label="Sector selection" data-sector-tabs>
-          <button class="sector-tab" id="sector-tab-default" type="button" role="tab" aria-controls="sector-panel-default" aria-selected="true" tabindex="0" data-sector-tab="default">Default</button><button class="sector-tab" id="sector-tab-maritime" type="button" role="tab" aria-controls="sector-panel-maritime" aria-selected="false" tabindex="-1" data-sector-tab="maritime">Maritime</button><button class="sector-tab" id="sector-tab-aviation" type="button" role="tab" aria-controls="sector-panel-aviation" aria-selected="false" tabindex="-1" data-sector-tab="aviation">Aviation</button><button class="sector-tab" id="sector-tab-manufacturing" type="button" role="tab" aria-controls="sector-panel-manufacturing" aria-selected="false" tabindex="-1" data-sector-tab="manufacturing">Manufacturing</button><button class="sector-tab" id="sector-tab-facility" type="button" role="tab" aria-controls="sector-panel-facility" aria-selected="false" tabindex="-1" data-sector-tab="facility">Facility Management</button><button class="sector-tab" id="sector-tab-transportation" type="button" role="tab" aria-controls="sector-panel-transportation" aria-selected="false" tabindex="-1" data-sector-tab="transportation">Transportation</button><button class="sector-tab" id="sector-tab-energy" type="button" role="tab" aria-controls="sector-panel-energy" aria-selected="false" tabindex="-1" data-sector-tab="energy">Energy</button><button class="sector-tab" id="sector-tab-telecommunications" type="button" role="tab" aria-controls="sector-panel-telecommunications" aria-selected="false" tabindex="-1" data-sector-tab="telecommunications">Telecommunications</button><button class="sector-tab" id="sector-tab-agriculture" type="button" role="tab" aria-controls="sector-panel-agriculture" aria-selected="false" tabindex="-1" data-sector-tab="agriculture">Agriculture</button><button class="sector-tab" id="sector-tab-construction" type="button" role="tab" aria-controls="sector-panel-construction" aria-selected="false" tabindex="-1" data-sector-tab="construction">Construction</button><button class="sector-tab" id="sector-tab-water" type="button" role="tab" aria-controls="sector-panel-water" aria-selected="false" tabindex="-1" data-sector-tab="water">Water &amp; Wastewater</button>
+      <nav class="sector-atlas__tabs-wrap" aria-label="Sector links">
+        <div class="sector-atlas__tabs" data-sector-tabs>
+          <a class="sector-tab" href="#sector-panel-default" data-sector-tab="default">Default</a><a class="sector-tab" href="#sector-panel-maritime" data-sector-tab="maritime">Maritime</a><a class="sector-tab" href="#sector-panel-aviation" data-sector-tab="aviation">Aviation</a><a class="sector-tab" href="#sector-panel-manufacturing" data-sector-tab="manufacturing">Manufacturing</a><a class="sector-tab" href="#sector-panel-facility" data-sector-tab="facility">Facility Management</a><a class="sector-tab" href="#sector-panel-transportation" data-sector-tab="transportation">Transportation</a><a class="sector-tab" href="#sector-panel-energy" data-sector-tab="energy">Energy</a><a class="sector-tab" href="#sector-panel-telecommunications" data-sector-tab="telecommunications">Telecommunications</a><a class="sector-tab" href="#sector-panel-agriculture" data-sector-tab="agriculture">Agriculture</a><a class="sector-tab" href="#sector-panel-construction" data-sector-tab="construction">Construction</a><a class="sector-tab" href="#sector-panel-water" data-sector-tab="water">Water &amp; Wastewater</a>
         </div>
-      </div>
+      </nav>
       <div class="sector-atlas__panels">
-        <article class="sector-panel" id="sector-panel-default" role="tabpanel" aria-labelledby="sector-tab-default" tabindex="0" data-sector-panel="default" data-image-key="sector-default" data-sector-index="0" data-reveal data-reveal-order="0">
+        <article class="sector-panel" id="sector-panel-default" aria-labelledby="sector-heading-default" data-sector-panel="default" data-image-key="sector-default" data-sector-index="0" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">01</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Default</p>
-      <h3>A starting context for general maintenance terminology and a shared operations view.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
-      <ul class="sector-panel__terms"><li>Asset</li><li>Work order</li><li>Preventive maintenance</li></ul>
-      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-default">Explore this sector <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-default">A starting context using general facility, asset, and work-order terminology.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">All sectors</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">Work orders</li><li data-capability-id="CHECKLIST">Checklists</li><li data-capability-id="INVENTORY">Inventory</li><li data-capability-id="MANUALS">Manuals</li></ul>
+        </div>
+      </div>
+      <p class="sector-panel__terminology-label">Facility terminology</p>
+      <ul class="sector-panel__terms"><li>Facility</li><li>Asset</li><li>Work order</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-panel-default">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-default" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-maritime" role="tabpanel" aria-labelledby="sector-tab-maritime" tabindex="0" data-sector-panel="maritime" data-image-key="sector-maritime" data-sector-index="1" data-reveal data-reveal-order="1">
+  </article><article class="sector-panel" id="sector-panel-maritime" aria-labelledby="sector-heading-maritime" data-sector-panel="maritime" data-image-key="sector-maritime" data-sector-index="1" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">02</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Maritime</p>
-      <h3>A sector preset that organizes vessel, machinery, and watch terminology in facility context.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
-      <ul class="sector-panel__terms"><li>Vessel</li><li>Machinery</li><li>Watch</li></ul>
-      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-maritime">Explore this sector <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-maritime">Facility context using vessel, equipment, job, and crew terminology.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">All sectors</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">Work orders</li><li data-capability-id="CHECKLIST">Checklists</li><li data-capability-id="INVENTORY">Inventory</li><li data-capability-id="MANUALS">Manuals</li></ul>
+        </div>
+        <div class="sector-panel__capability-group" data-sector-dependent-group>
+        <span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span>
+        <ul class="sector-panel__capabilities" data-sector-dependent-modules><li data-capability-id="FLEET">Fleet</li><li data-capability-id="CERTIFICATES">Certificates</li><li data-capability-id="SURVEYS">Surveys</li><li data-capability-id="COMPLIANCE">Compliance</li></ul>
+      </div>
+      </div>
+      <p class="sector-panel__terminology-label">Facility terminology</p>
+      <ul class="sector-panel__terms"><li>Vessel</li><li>Job</li><li>Crew</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-panel-maritime">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-maritime" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-aviation" role="tabpanel" aria-labelledby="sector-tab-aviation" tabindex="0" data-sector-panel="aviation" data-image-key="sector-aviation" data-sector-index="2" data-reveal data-reveal-order="0">
+  </article><article class="sector-panel" id="sector-panel-aviation" aria-labelledby="sector-heading-aviation" data-sector-panel="aviation" data-image-key="sector-aviation" data-sector-index="2" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">03</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Aviation</p>
-      <h3>Sector context for airworthiness, inspection, and maintenance record terminology.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
-      <ul class="sector-panel__terms"><li>Aircraft</li><li>Inspection</li><li>Maintenance record</li></ul>
-      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-aviation">Explore this sector <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-aviation">Facility context using aircraft, component, task, and mechanic terminology.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">All sectors</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">Work orders</li><li data-capability-id="CHECKLIST">Checklists</li><li data-capability-id="INVENTORY">Inventory</li><li data-capability-id="MANUALS">Manuals</li></ul>
+        </div>
+        <div class="sector-panel__capability-group" data-sector-dependent-group>
+        <span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span>
+        <ul class="sector-panel__capabilities" data-sector-dependent-modules><li data-capability-id="FLEET">Fleet</li><li data-capability-id="CERTIFICATES">Certificates</li><li data-capability-id="COMPLIANCE">Compliance</li></ul>
+      </div>
+      </div>
+      <p class="sector-panel__terminology-label">Facility terminology</p>
+      <ul class="sector-panel__terms"><li>Aircraft</li><li>Task</li><li>Mechanic</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-panel-aviation">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-aviation" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-manufacturing" role="tabpanel" aria-labelledby="sector-tab-manufacturing" tabindex="0" data-sector-panel="manufacturing" data-image-key="sector-manufacturing" data-sector-index="3" data-reveal data-reveal-order="1">
+  </article><article class="sector-panel" id="sector-panel-manufacturing" aria-labelledby="sector-heading-manufacturing" data-sector-panel="manufacturing" data-image-key="sector-manufacturing" data-sector-index="3" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">04</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Manufacturing</p>
-      <h3>Manufacturing context using line, equipment, downtime, and OEE terminology.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
-      <ul class="sector-panel__terms"><li>Line</li><li>Equipment</li><li>OEE</li></ul>
-      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-manufacturing">Explore this sector <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-manufacturing">Facility context using plant, production-line, and machine terminology.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">All sectors</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">Work orders</li><li data-capability-id="CHECKLIST">Checklists</li><li data-capability-id="INVENTORY">Inventory</li><li data-capability-id="MANUALS">Manuals</li></ul>
+        </div>
+      </div>
+      <p class="sector-panel__terminology-label">Facility terminology</p>
+      <ul class="sector-panel__terms"><li>Plant</li><li>Production line</li><li>Machine</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-panel-manufacturing">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-manufacturing" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-facility" role="tabpanel" aria-labelledby="sector-tab-facility" tabindex="0" data-sector-panel="facility" data-image-key="sector-facility" data-sector-index="4" data-reveal data-reveal-order="0">
+  </article><article class="sector-panel" id="sector-panel-facility" aria-labelledby="sector-heading-facility" data-sector-panel="facility" data-image-key="sector-facility" data-sector-index="4" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">05</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Facility Management</p>
-      <h3>Facility context for building, area, service request, and HVAC terminology.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
-      <ul class="sector-panel__terms"><li>Building</li><li>Service request</li><li>HVAC</li></ul>
-      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-facility">Explore this sector <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-facility">Facility context using property, zone, asset, and work-order terminology.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">All sectors</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">Work orders</li><li data-capability-id="CHECKLIST">Checklists</li><li data-capability-id="INVENTORY">Inventory</li><li data-capability-id="MANUALS">Manuals</li></ul>
+        </div>
+      </div>
+      <p class="sector-panel__terminology-label">Facility terminology</p>
+      <ul class="sector-panel__terms"><li>Property</li><li>Zone</li><li>Asset</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-panel-facility">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-facility" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-transportation" role="tabpanel" aria-labelledby="sector-tab-transportation" tabindex="0" data-sector-panel="transportation" data-image-key="sector-transportation" data-sector-index="5" data-reveal data-reveal-order="1">
+  </article><article class="sector-panel" id="sector-panel-transportation" aria-labelledby="sector-heading-transportation" data-sector-panel="transportation" data-image-key="sector-transportation" data-sector-index="5" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">06</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Transportation</p>
-      <h3>Transportation context for vehicle, fleet, route, and mileage terminology.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
-      <ul class="sector-panel__terms"><li>Vehicle</li><li>Fleet</li><li>Mileage</li></ul>
-      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-transportation">Explore this sector <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-transportation">Facility context using vehicle, system, service-order, and mechanic terminology.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">All sectors</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">Work orders</li><li data-capability-id="CHECKLIST">Checklists</li><li data-capability-id="INVENTORY">Inventory</li><li data-capability-id="MANUALS">Manuals</li></ul>
+        </div>
+        <div class="sector-panel__capability-group" data-sector-dependent-group>
+        <span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span>
+        <ul class="sector-panel__capabilities" data-sector-dependent-modules><li data-capability-id="FLEET">Fleet</li></ul>
+      </div>
+      </div>
+      <p class="sector-panel__terminology-label">Facility terminology</p>
+      <ul class="sector-panel__terms"><li>Vehicle</li><li>Service order</li><li>Mechanic</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-panel-transportation">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-transportation" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-energy" role="tabpanel" aria-labelledby="sector-tab-energy" tabindex="0" data-sector-panel="energy" data-image-key="sector-energy" data-sector-index="6" data-reveal data-reveal-order="0">
+  </article><article class="sector-panel" id="sector-panel-energy" aria-labelledby="sector-heading-energy" data-sector-panel="energy" data-image-key="sector-energy" data-sector-index="6" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">07</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Energy</p>
-      <h3>Energy context for plant, equipment, measurement, and maintenance terminology.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
-      <ul class="sector-panel__terms"><li>Plant</li><li>Measurement</li><li>Maintenance</li></ul>
-      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-energy">Explore this sector <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-energy">Facility context using station, unit, equipment, and field-engineer terminology.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">All sectors</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">Work orders</li><li data-capability-id="CHECKLIST">Checklists</li><li data-capability-id="INVENTORY">Inventory</li><li data-capability-id="MANUALS">Manuals</li></ul>
+        </div>
+        <div class="sector-panel__capability-group" data-sector-dependent-group>
+        <span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span>
+        <ul class="sector-panel__capabilities" data-sector-dependent-modules><li data-capability-id="CERTIFICATES">Certificates</li><li data-capability-id="COMPLIANCE">Compliance</li></ul>
+      </div>
+      </div>
+      <p class="sector-panel__terminology-label">Facility terminology</p>
+      <ul class="sector-panel__terms"><li>Station</li><li>Unit</li><li>Field engineer</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-panel-energy">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-energy" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-telecommunications" role="tabpanel" aria-labelledby="sector-tab-telecommunications" tabindex="0" data-sector-panel="telecommunications" data-image-key="sector-telecommunications" data-sector-index="7" data-reveal data-reveal-order="1">
+  </article><article class="sector-panel" id="sector-panel-telecommunications" aria-labelledby="sector-heading-telecommunications" data-sector-panel="telecommunications" data-image-key="sector-telecommunications" data-sector-index="7" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">08</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Telecommunications</p>
-      <h3>Telecommunications context for site, asset, intervention, and crew terminology.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
-      <ul class="sector-panel__terms"><li>Site</li><li>Asset</li><li>Intervention</li></ul>
-      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-telecommunications">Explore this sector <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-telecommunications">Facility context using site, network, equipment, and field-tech terminology.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">All sectors</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">Work orders</li><li data-capability-id="CHECKLIST">Checklists</li><li data-capability-id="INVENTORY">Inventory</li><li data-capability-id="MANUALS">Manuals</li></ul>
+        </div>
+      </div>
+      <p class="sector-panel__terminology-label">Facility terminology</p>
+      <ul class="sector-panel__terms"><li>Site</li><li>Network</li><li>Field tech</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-panel-telecommunications">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-telecommunications" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-agriculture" role="tabpanel" aria-labelledby="sector-tab-agriculture" tabindex="0" data-sector-panel="agriculture" data-image-key="sector-agriculture" data-sector-index="8" data-reveal data-reveal-order="0">
+  </article><article class="sector-panel" id="sector-panel-agriculture" aria-labelledby="sector-heading-agriculture" data-sector-panel="agriculture" data-image-key="sector-agriculture" data-sector-index="8" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">09</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Agriculture</p>
-      <h3>Agriculture context for equipment, plot, irrigation, and season terminology.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
-      <ul class="sector-panel__terms"><li>Equipment</li><li>Plot</li><li>Irrigation</li></ul>
-      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-agriculture">Explore this sector <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-agriculture">Facility context using farm, section, equipment, and operator terminology.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">All sectors</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">Work orders</li><li data-capability-id="CHECKLIST">Checklists</li><li data-capability-id="INVENTORY">Inventory</li><li data-capability-id="MANUALS">Manuals</li></ul>
+        </div>
+      </div>
+      <p class="sector-panel__terminology-label">Facility terminology</p>
+      <ul class="sector-panel__terms"><li>Farm</li><li>Section</li><li>Operator</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-panel-agriculture">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-agriculture" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-construction" role="tabpanel" aria-labelledby="sector-tab-construction" tabindex="0" data-sector-panel="construction" data-image-key="sector-construction" data-sector-index="9" data-reveal data-reveal-order="1">
+  </article><article class="sector-panel" id="sector-panel-construction" aria-labelledby="sector-heading-construction" data-sector-panel="construction" data-image-key="sector-construction" data-sector-index="9" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">10</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Construction</p>
-      <h3>Construction context for jobsite, equipment, inspection, and work-area terminology.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
-      <ul class="sector-panel__terms"><li>Jobsite</li><li>Equipment</li><li>Inspection</li></ul>
-      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-construction">Explore this sector <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-construction">Facility context using project-site, zone, equipment, and operator terminology.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">All sectors</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">Work orders</li><li data-capability-id="CHECKLIST">Checklists</li><li data-capability-id="INVENTORY">Inventory</li><li data-capability-id="MANUALS">Manuals</li></ul>
+        </div>
+      </div>
+      <p class="sector-panel__terminology-label">Facility terminology</p>
+      <ul class="sector-panel__terms"><li>Project site</li><li>Zone</li><li>Operator</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-panel-construction">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-construction" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
-  </article><article class="sector-panel" id="sector-panel-water" role="tabpanel" aria-labelledby="sector-tab-water" tabindex="0" data-sector-panel="water" data-image-key="sector-water" data-sector-index="10" data-reveal data-reveal-order="0">
+  </article><article class="sector-panel" id="sector-panel-water" aria-labelledby="sector-heading-water" data-sector-panel="water" data-image-key="sector-water" data-sector-index="10" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">11</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Water &amp; Wastewater</p>
-      <h3>Water and wastewater context for pump, line, plant, and measurement terminology.</h3>
-      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
-      <ul class="sector-panel__terms"><li>Pump</li><li>Line</li><li>Measurement</li></ul>
-      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-water">Explore this sector <span aria-hidden="true">#</span></a>
+      <h3 id="sector-heading-water">Facility context using plant, process, equipment, and operator terminology.</h3>
+      <div class="sector-panel__availability">
+        <div class="sector-panel__capability-group">
+          <span class="availability-tag" data-availability="all-sectors">All sectors</span>
+          <ul class="sector-panel__capabilities" data-universal-capabilities><li data-capability-id="WORK_ORDERS">Work orders</li><li data-capability-id="CHECKLIST">Checklists</li><li data-capability-id="INVENTORY">Inventory</li><li data-capability-id="MANUALS">Manuals</li></ul>
+        </div>
+        <div class="sector-panel__capability-group" data-sector-dependent-group>
+        <span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span>
+        <ul class="sector-panel__capabilities" data-sector-dependent-modules><li data-capability-id="CERTIFICATES">Certificates</li><li data-capability-id="COMPLIANCE">Compliance</li></ul>
+      </div>
+      </div>
+      <p class="sector-panel__terminology-label">Facility terminology</p>
+      <ul class="sector-panel__terms"><li>Plant</li><li>Process</li><li>Operator</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-panel-water">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
     <div class="sector-panel__media" data-media-slot="sector-water" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
   </article>
@@ -218,6 +304,6 @@
     <script type="module" src="/assets/bootstrap.898b18b1ca.js" defer></script>
     <script type="module" src="/assets/navigation.6b27892fe8.js" defer></script>
     <script type="module" src="/assets/experience.83761d0d6c.js" defer></script>
-    <script type="module" src="/assets/sector-atlas.f1724b3381.js" defer></script>
+    <script type="module" src="/assets/sector-atlas.46024a255e.js" defer></script>
   </body>
 </html>

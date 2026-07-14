@@ -251,6 +251,46 @@ test('landing contract rejects duplicate and unsafe product proof tab ids', () =
   }
 });
 
+test('localized sector content mirrors the exact backend gated matrix and universal capability set', () => {
+  const expectedUniversal = ['WORK_ORDERS', 'CHECKLIST', 'INVENTORY', 'MANUALS'];
+  const expectedGated = {
+    default: [],
+    maritime: ['FLEET', 'CERTIFICATES', 'SURVEYS', 'COMPLIANCE'],
+    aviation: ['FLEET', 'CERTIFICATES', 'COMPLIANCE'],
+    manufacturing: [],
+    facility: [],
+    transportation: ['FLEET'],
+    energy: ['CERTIFICATES', 'COMPLIANCE'],
+    telecommunications: [],
+    agriculture: [],
+    construction: [],
+    water: ['CERTIFICATES', 'COMPLIANCE'],
+  };
+
+  for (const locale of ['tr', 'en']) {
+    for (const [sectorId, sector] of Object.entries(LANDING_CONTRACT.content[locale].sectorAtlas)) {
+      assert.deepEqual(sector.universalCapabilities.map(({ id }) => id), expectedUniversal, `${locale}:${sectorId} universal`);
+      assert.deepEqual(sector.sectorDependentModules.map(({ id }) => id), expectedGated[sectorId], `${locale}:${sectorId} gated`);
+      assert.deepEqual(sector.availability, { universal: 'all-sectors', sectorDependent: 'sector-dependent' });
+      for (const capability of [...sector.universalCapabilities, ...sector.sectorDependentModules]) {
+        assert.equal(typeof capability.label, 'string');
+        assert.ok(capability.label.length > 0);
+      }
+    }
+  }
+
+  const maritime = LANDING_CONTRACT.content.en.sectorAtlas.maritime;
+  const invalidMaritime = { ...maritime, sectorDependentModules: maritime.sectorDependentModules.slice(0, -1) };
+  const invalidEnglish = {
+    ...LANDING_CONTRACT.content.en,
+    sectorAtlas: { ...LANDING_CONTRACT.content.en.sectorAtlas, maritime: invalidMaritime },
+  };
+  assert.throws(
+    () => validateLandingContract({ ...LANDING_CONTRACT, content: { ...LANDING_CONTRACT.content, en: invalidEnglish } }),
+    /gated feature matrix/i,
+  );
+});
+
 test('landing contract rejects deleted keys from every template singleton structure', () => {
   const { primary: _primary, ...heroWithoutPrimary } = LANDING_CONTRACT.content.tr.home.hero;
   const cases = [
@@ -259,11 +299,11 @@ test('landing contract rejects deleted keys from every template singleton struct
     ['actions', { ...LANDING_CONTRACT.content.tr, actions: omitKey(LANDING_CONTRACT.content.tr.actions, 'learnMore') }],
     ['home.hero', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, hero: heroWithoutPrimary } }],
     ['home.field', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, field: omitKey(LANDING_CONTRACT.content.tr.home.field, 'title') } }],
-    ['home.sectors', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, sectors: omitKey(LANDING_CONTRACT.content.tr.home.sectors, 'title') } }],
+    ['home.sectors', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, sectors: omitKey(LANDING_CONTRACT.content.tr.home.sectors, 'atlasTitle') } }],
     ['home.workOrder', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, workOrder: omitKey(LANDING_CONTRACT.content.tr.home.workOrder, 'title') } }],
     ['home.ai', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, ai: omitKey(LANDING_CONTRACT.content.tr.home.ai, 'citation') } }],
     ['home.trust', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, trust: omitKey(LANDING_CONTRACT.content.tr.home.trust, 'title') } }],
-    ['home.proof', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, proof: omitKey(LANDING_CONTRACT.content.tr.home.proof, 'body') } }],
+    ['home.proof', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, proof: omitKey(LANDING_CONTRACT.content.tr.home.proof, 'items') } }],
     ['home.closing', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, closing: omitKey(LANDING_CONTRACT.content.tr.home.closing, 'primary') } }],
     ['product', { ...LANDING_CONTRACT.content.tr, product: omitKey(LANDING_CONTRACT.content.tr.product, 'proofTitle') }],
     ['pricing', { ...LANDING_CONTRACT.content.tr, pricing: omitKey(LANDING_CONTRACT.content.tr.pricing, 'scopeNote') }],
