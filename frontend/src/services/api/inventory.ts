@@ -1,66 +1,58 @@
+import type {
+    InventoryAdjustmentCommand,
+    InventoryCapabilities,
+    InventoryFacilityAssignmentInput,
+    InventoryItem,
+} from '@shared/types';
 import api from '../client';
 
-export interface InventoryStockMovementInput {
-    type: 'IN' | 'OUT' | 'TRANSFER' | 'ADJUSTMENT';
-    quantity: number;
-    reason?: string;
-    expectedVersion: number;
-}
+type InventoryListParams = {
+    facilityId?: string;
+    search?: string;
+    lowStock?: boolean | 'true' | 'false';
+    shortageOnly?: boolean | 'true' | 'false';
+    limit?: number;
+};
+
+type InventoryCreateInput = Pick<InventoryItem, 'name' | 'facilityId'> & Partial<Pick<
+    InventoryItem,
+    'partNumber' | 'description' | 'unit' | 'minimumStock' | 'location' | 'supplierId'
+>>;
+type InventoryUpdateInput = Partial<Pick<
+    InventoryItem,
+    'name' | 'partNumber' | 'description' | 'unit' | 'minimumStock' | 'location' | 'supplierId'
+>> & { expectedVersion: number };
 
 export const inventoryAPI = {
-    getAll: async (params?: Record<string, any>) => {
-        const { data } = await api.get('/inventory', { params });
-        return data;
-    },
-    getById: async (id: string) => {
-        const { data } = await api.get(`/inventory/${id}`);
-        return data;
-    },
-    create: async (itemData: any) => {
-        const { data } = await api.post('/inventory', itemData);
-        return data;
-    },
-    update: async (id: string, itemData: any) => {
-        const { data } = await api.put(`/inventory/${id}`, itemData);
-        return data;
-    },
-    delete: async (id: string) => {
-        const { data } = await api.delete(`/inventory/${id}`);
-        return data;
-    },
-    addMovement: async (id: string, movementData: InventoryStockMovementInput) => {
-        const { data } = await api.post(`/inventory/${id}/movements`, movementData);
-        return data;
-    },
-    getMovements: async (id: string) => {
-        const { data } = await api.get(`/inventory/${id}/movements`);
-        return data;
-    },
-    getLowStock: async () => {
-        const { data } = await api.get('/inventory', { params: { lowStock: 'true' } });
-        return data;
-    }
+    getCapabilities: async (): Promise<{ success: true; data: InventoryCapabilities }> =>
+        (await api.get('/inventory/capabilities')).data,
+    getAll: async (params?: InventoryListParams) => (await api.get('/inventory', { params })).data,
+    getLegacyUnassigned: async () => (await api.get('/inventory/legacy-unassigned')).data,
+    getById: async (id: string) => (await api.get(`/inventory/${id}`)).data,
+    createScoped: async (itemData: InventoryCreateInput) => (await api.post('/inventory', itemData)).data,
+    /** @deprecated Task 12 migrates the current Inventory page to `createScoped`. */
+    create: async (itemData: unknown) => (await api.post('/inventory', itemData)).data,
+    update: async (id: string, itemData: InventoryUpdateInput) => (await api.put(`/inventory/${id}`, itemData)).data,
+    delete: async (id: string, expectedVersion?: number) =>
+        (await api.delete(`/inventory/${id}`, { data: expectedVersion === undefined ? {} : { expectedVersion } })).data,
+    deleteVersioned: async (id: string, expectedVersion: number) =>
+        (await api.delete(`/inventory/${id}`, { data: { expectedVersion } })).data,
+    adjust: async (id: string, command: InventoryAdjustmentCommand) =>
+        (await api.post(`/inventory/${id}/movements`, command)).data,
+    /** @deprecated Task 12 migrates the current Inventory page to `adjust`. */
+    addMovement: async (id: string, command: unknown) =>
+        (await api.post(`/inventory/${id}/movements`, command)).data,
+    assignFacility: async (id: string, input: InventoryFacilityAssignmentInput) =>
+        (await api.post(`/inventory/${id}/assign-facility`, input)).data,
+    getMovements: async (id: string) => (await api.get(`/inventory/${id}/movements`)).data,
+    getLowStock: async (facilityId?: string) =>
+        (await api.get('/inventory', { params: { lowStock: 'true', facilityId } })).data,
 };
 
 export const suppliersAPI = {
-    getAll: async () => {
-        const { data } = await api.get('/suppliers');
-        return data;
-    },
-    getById: async (id: string) => {
-        const { data } = await api.get(`/suppliers/${id}`);
-        return data;
-    },
-    create: async (supplierData: any) => {
-        const { data } = await api.post('/suppliers', supplierData);
-        return data;
-    },
-    update: async (id: string, supplierData: any) => {
-        const { data } = await api.put(`/suppliers/${id}`, supplierData);
-        return data;
-    },
-    delete: async (id: string) => {
-        const { data } = await api.delete(`/suppliers/${id}`);
-        return data;
-    }
+    getAll: async () => (await api.get('/suppliers')).data,
+    getById: async (id: string) => (await api.get(`/suppliers/${id}`)).data,
+    create: async (supplierData: unknown) => (await api.post('/suppliers', supplierData)).data,
+    update: async (id: string, supplierData: unknown) => (await api.put(`/suppliers/${id}`, supplierData)).data,
+    delete: async (id: string) => (await api.delete(`/suppliers/${id}`)).data,
 };

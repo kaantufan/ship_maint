@@ -10,6 +10,9 @@ const stageNames = [
     '20260714122500_inventory_active_sku_unique',
 ] as const;
 
+const mappingEnumPath = path.join(migrationsRoot, '20260714123000_inventory_assign_facility_kind', 'migration.sql');
+const mappingGuardPath = path.join(migrationsRoot, '20260714123100_inventory_mapping_guard', 'migration.sql');
+
 function stage(name: (typeof stageNames)[number]): string {
     const migration = path.join(migrationsRoot, name, 'migration.sql');
     expect(existsSync(migration), `${name}/migration.sql must exist`).toBe(true);
@@ -94,6 +97,31 @@ function removeConstraintClause(sql: string, constraint: string, clause: string)
 }
 
 describe('CP2 staged inventory migration contract', () => {
+    it('introduces mapping enum before the transactional guard and mutation-locks proof context', () => {
+        expect(existsSync(mappingEnumPath)).toBe(true);
+        expect(existsSync(mappingGuardPath)).toBe(true);
+        const enumSql = readFileSync(mappingEnumPath, 'utf8');
+        const guardSql = readFileSync(mappingGuardPath, 'utf8');
+        expect(enumSql).toContain(`ALTER TYPE "InventoryCommandKind" ADD VALUE IF NOT EXISTS 'ASSIGN_FACILITY'`);
+        expect(enumSql).not.toMatch(/BEGIN|COMMIT/i);
+        expect(guardSql.trim()).toMatch(/^BEGIN\s*;/i);
+        expect(guardSql.trim()).toMatch(/COMMIT\s*;$/i);
+        expect(guardSql).toContain('mappingItemId');
+        expect(guardSql).toContain('mappingFacilityId');
+        expect(guardSql).toContain(`current_setting('neryth.inventory_mapping_command_id', true)`);
+        expect(guardSql).toContain(`command."kind" = 'ASSIGN_FACILITY'`);
+        expect(guardSql).toContain(`command."status" = 'PENDING'`);
+        expect(guardSql).toContain(`actor."role" IN ('ADMIN', 'SUPER_ADMIN')`);
+        expect(guardSql).toContain('resolve_inventory_movement_parent_facility');
+        expect(guardSql).toContain('inventory_items_active_facility_part_number_uq');
+        expect(guardSql).toContain(`jsonb_array_length`);
+        expect(guardSql).toContain(`jsonb_object_keys`);
+        expect(guardSql).toContain(`adjustment command must own exactly one movement`);
+        expect(guardSql).toContain(`NEW."result"->'movementId' IS DISTINCT FROM 'null'::jsonb`);
+        expect(guardSql).toContain(`inventory_mapping_command_is_valid`);
+        expect(guardSql).toContain(`NEW."mappingItemId"`);
+        expect(guardSql).toContain(`NEW."mappingFacilityId"`);
+    });
     it('adds only same-tenant reference keys in the first stage', () => {
         const sql = stage(stageNames[0]);
         expect(sql).toContain('"facilities_id_companyId_key"');

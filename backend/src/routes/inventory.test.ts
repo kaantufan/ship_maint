@@ -3,177 +3,232 @@ import { UserRole } from '@prisma/client';
 import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 
 const mocks = vi.hoisted(() => ({
-    db: {},
-    recordStockMovement: vi.fn(),
+    db: {
+        inventoryItem: { findMany: vi.fn(), findFirst: vi.fn() },
+        stockMovement: { findMany: vi.fn() },
+    } as any,
+    accessible: vi.fn(),
+    assertFacility: vi.fn(),
+    create: vi.fn(), update: vi.fn(), remove: vi.fn(), adjust: vi.fn(), assign: vi.fn(),
 }));
 
-vi.mock('../config/tenantPrisma', () => ({
-    getTenantPrisma: vi.fn(() => mocks.db),
-}));
-
-vi.mock('../config/logger', () => ({
-    default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
-}));
-
+vi.mock('../config/tenantPrisma', () => ({ getTenantPrisma: vi.fn(() => mocks.db) }));
+vi.mock('../config/logger', () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
+vi.mock('../services/facilityScopeService', async () => {
+    const actual = await vi.importActual<any>('../services/facilityScopeService');
+    return { ...actual, getAccessibleFacilityIds: mocks.accessible, assertEntityFacilityAccess: mocks.assertFacility };
+});
 vi.mock('../middleware', async () => {
     const { requireRole } = await import('../middleware/requireRole');
-    const { validateInventoryItemCreate, validateInventoryItemUpdate, validateStockMovement } = await import('../middleware/validators');
+    const validators = await import('../middleware/validators');
+    return { authenticate: (_req: unknown, _res: unknown, next: () => void) => next(), requireRole, ...validators };
+});
+vi.mock('../services/inventoryService', async () => {
+    const actual = await vi.importActual<any>('../services/inventoryService');
     return {
-        authenticate: (_req: unknown, _res: unknown, next: () => void) => next(),
-        requireRole,
-        validateInventoryItemCreate,
-        validateInventoryItemUpdate,
-        validateStockMovement,
+        ...actual,
+        createInventoryItem: mocks.create,
+        updateInventoryItem: mocks.update,
+        deleteInventoryItem: mocks.remove,
+        recordInventoryAdjustment: mocks.adjust,
+        assignLegacyInventoryFacility: mocks.assign,
     };
 });
 
-vi.mock('../services/inventoryService', () => ({
-    createInventoryItem: vi.fn(),
-    recordStockMovement: mocks.recordStockMovement,
-}));
-
-vi.mock('../services/workOrderService', () => ({
-    BusinessRuleError: class BusinessRuleError extends Error {},
-    OptimisticLockError: class OptimisticLockError extends Error {},
-}));
-
 import router from './inventory';
-import { BusinessRuleError, OptimisticLockError } from '../services/workOrderService';
+import { InventoryServiceError } from '../services/inventoryService';
 
 function routeStack(method: string, path: string) {
-    for (const layer of (router as any).stack) {
-        if (layer.route?.path === path && layer.route.methods[method]) {
-            return layer.route.stack.map((entry: any) => entry.handle);
-        }
-    }
-    throw new Error(`Route ${method} ${path} not found`);
+    const layer = (router as any).stack.find((entry: any) => entry.route?.path === path && entry.route.methods[method]);
+    if (!layer) throw new Error(`Route ${method} ${path} not found`);
+    return layer.route.stack.map((entry: any) => entry.handle);
 }
-
 async function runRoute(method: string, path: string, req: any, res: any) {
     for (const middleware of routeStack(method, path)) {
         let nextCalled = false;
-        await middleware(req, res, () => {
-            nextCalled = true;
-        });
+        await middleware(req, res, () => { nextCalled = true; });
         if (!nextCalled) break;
     }
 }
 
-const validMovement = {
-    type: 'OUT',
-    quantity: 2,
-    reason: 'Used during maintenance',
-    expectedVersion: 7,
-};
+const facilityId = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
+const key = 'b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22';
+const adjustment = { type: 'REMOVE', quantity: 2, reason: 'used', expectedVersion: 1, idempotencyKey: key };
 
-describe('inventory stock movement contract', () => {
+describe('CP2 facility-scoped inventory routes', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        mocks.recordStockMovement.mockResolvedValue({ id: 'movement-1' });
+        mocks.accessible.mockResolvedValue(null);
+        mocks.db.inventoryItem.findMany.mockResolvedValue([]);
+        mocks.db.inventoryItem.findFirst.mockResolvedValue(null);
+        mocks.db.stockMovement.findMany.mockResolvedValue([]);
+        mocks.create.mockResolvedValue({ id: 'item-1' });
+        mocks.update.mockResolvedValue({ id: 'item-1' });
+        mocks.remove.mockResolvedValue({ id: 'item-1', version: 2 });
+        mocks.adjust.mockResolvedValue({ kind: 'ADJUSTMENT', replayed: false });
+        mocks.assign.mockResolvedValue({ kind: 'ASSIGN_FACILITY', replayed: false });
+    });
+
+    it('declares static capability and reconciliation routes before /:id', () => {
+        const paths = (router as any).stack.filter((layer: any) => layer.route).map((layer: any) => layer.route.path);
+        expect(paths.indexOf('/capabilities')).toBeLessThan(paths.indexOf('/:id'));
+        expect(paths.indexOf('/legacy-unassigned')).toBeLessThan(paths.indexOf('/:id'));
+        expect(paths.indexOf('/:id/assign-facility')).toBeLessThan(paths.indexOf('/:id'));
     });
 
     it.each([
-        UserRole.VIEWER,
-        UserRole.REQUESTER,
-        UserRole.TECHNICIAN,
-        UserRole.MANAGER,
-    ])('denies %s before recording a stock movement', async (role) => {
-        const req = createMockReq({
-            user: createMockUser({ role }),
-            params: { id: 'item-1' },
-            body: { ...validMovement },
-        });
+        [UserRole.SUPER_ADMIN, true], [UserRole.ADMIN, true], [UserRole.MANAGER, false],
+        [UserRole.TECHNICIAN, false], [UserRole.VIEWER, false], [UserRole.REQUESTER, false],
+    ])('computes immutable server capabilities for %s', async (role, allowed) => {
+        const req = createMockReq({ user: createMockUser({ role }) });
         const res = createMockRes();
-
-        await runRoute('post', '/:id/movements', req, res);
-
-        expect(res.statusCode).toBe(403);
-        expect(res.body.error.code).toBe('INSUFFICIENT_ROLE');
-        expect(mocks.recordStockMovement).not.toHaveBeenCalled();
+        await runRoute('get', '/capabilities', req, res);
+        expect(res.body.data).toEqual({ view: true, adjust: allowed, manageCatalog: allowed, assignLegacyFacility: allowed });
     });
 
-    it.each([UserRole.ADMIN, UserRole.SUPER_ADMIN])(
-        'allows %s to record a stock movement with the expected item version',
-        async (role) => {
-            const req = createMockReq({
-                user: createMockUser({ role }),
-                params: { id: 'item-1' },
-                body: { ...validMovement },
-            });
+    it.each([UserRole.MANAGER, UserRole.TECHNICIAN, UserRole.VIEWER, UserRole.REQUESTER])(
+        'rejects %s before hostile adjustment body validation', async (role) => {
+            const req = createMockReq({ user: createMockUser({ role }), params: { id: 'item-1' }, body: { type: 'TRANSFER', quantity: '2' } });
             const res = createMockRes();
-
             await runRoute('post', '/:id/movements', req, res);
-
-            expect(res.statusCode).toBe(201);
-            expect(mocks.recordStockMovement).toHaveBeenCalledWith(
-                mocks.db,
-                'item-1',
-                validMovement,
-                req.user,
-            );
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error.code).toBe('INSUFFICIENT_ROLE');
+            expect(mocks.adjust).not.toHaveBeenCalled();
         },
     );
 
-    it.each([
-        ['workOrderId', '6e16f9ea-6851-4c1d-beca-344f54ca6f26'],
-        ['maintenanceRecordId', '321ef544-52c9-4f92-96ef-24072742abf1'],
-        ['parentReferenceId', 'f3f710bb-a7d6-41dc-abcc-a24ba0698d6a'],
-    ])('fails closed when a client supplies %s', async (field, value) => {
-        const req = createMockReq({
-            user: createMockUser({ role: UserRole.ADMIN }),
-            params: { id: 'item-1' },
-            body: { ...validMovement, [field]: value },
-        });
+    it.each([UserRole.MANAGER, UserRole.TECHNICIAN, UserRole.VIEWER, UserRole.REQUESTER])(
+        'rejects every catalog/mapping mutation for %s before validation', async (role) => {
+            for (const [method, path] of [
+                ['post', '/'], ['put', '/:id'], ['delete', '/:id'], ['post', '/:id/assign-facility'],
+            ] as const) {
+                const req = createMockReq({ user: createMockUser({ role }), params: { id: 'item-1' }, body: { hostile: true } });
+                const res = createMockRes();
+                await runRoute(method, path, req, res);
+                expect(res.statusCode).toBe(403);
+                expect(res.body.error.code).toBe('INSUFFICIENT_ROLE');
+            }
+            expect(mocks.create).not.toHaveBeenCalled();
+            expect(mocks.update).not.toHaveBeenCalled();
+            expect(mocks.remove).not.toHaveBeenCalled();
+            expect(mocks.assign).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([UserRole.ADMIN, UserRole.SUPER_ADMIN])('allows %s to submit an exact adjustment', async (role) => {
+        const req = createMockReq({ user: createMockUser({ role }), params: { id: 'item-1' }, body: adjustment });
         const res = createMockRes();
-
         await runRoute('post', '/:id/movements', req, res);
-
-        expect(res.statusCode).toBe(400);
-        expect(res.body.error.code).toBe('UNSUPPORTED_STOCK_MOVEMENT_FIELDS');
-        expect(mocks.recordStockMovement).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(201);
+        expect(mocks.adjust).toHaveBeenCalledWith(mocks.db, 'item-1', adjustment, req.user);
     });
 
-    it('requires expectedVersion before recording a stock movement', async () => {
-        const { expectedVersion: _expectedVersion, ...withoutVersion } = validMovement;
-        const req = createMockReq({
-            user: createMockUser({ role: UserRole.ADMIN }),
-            params: { id: 'item-1' },
-            body: withoutVersion,
-        });
+    it('returns 200 rather than 201 for a persisted replay', async () => {
+        mocks.adjust.mockResolvedValue({ kind: 'ADJUSTMENT', replayed: true });
+        const req = createMockReq({ user: createMockUser(), params: { id: 'item-1' }, body: adjustment });
         const res = createMockRes();
-
         await runRoute('post', '/:id/movements', req, res);
+        expect(res.statusCode).toBe(200);
+    });
 
+    it.each(['IN', 'OUT', 'TRANSFER', 'ADJUSTMENT'])('rejects legacy %s operation canonically', async (type) => {
+        const req = createMockReq({ user: createMockUser(), params: { id: 'item-1' }, body: { ...adjustment, type } });
+        const res = createMockRes();
+        await runRoute('post', '/:id/movements', req, res);
         expect(res.statusCode).toBe(400);
-        expect(res.body.error).toEqual(expect.objectContaining({
-            code: 'INVALID_STOCK_MOVEMENT',
-            message: 'Validation failed',
+        expect(res.body).toEqual({ error: { code: 'UNSUPPORTED_INVENTORY_OPERATION', message: expect.any(String) } });
+        expect(mocks.adjust).not.toHaveBeenCalled();
+    });
+
+    it('rejects generic parent IDs, canonical fields, numeric strings, fractions and overflow', async () => {
+        for (const body of [
+            { ...adjustment, workOrderId: facilityId },
+            { ...adjustment, currentStock: 8 },
+            { ...adjustment, quantity: '2' },
+            { ...adjustment, quantity: 1.5 },
+            { ...adjustment, quantity: 2_147_483_648 },
+        ]) {
+            const req = createMockReq({ user: createMockUser(), params: { id: 'item-1' }, body });
+            const res = createMockRes();
+            await runRoute('post', '/:id/movements', req, res);
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_INVENTORY_COMMAND');
+        }
+        expect(mocks.adjust).not.toHaveBeenCalled();
+    });
+
+    it('returns an empty list for a non-admin with no facility assignment', async () => {
+        mocks.accessible.mockResolvedValue([]);
+        const req = createMockReq({ user: createMockUser({ role: UserRole.TECHNICIAN }) });
+        const res = createMockRes();
+        await runRoute('get', '/', req, res);
+        expect(res.statusCode).toBe(200);
+        expect(mocks.db.inventoryItem.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ facilityId: expect.objectContaining({ in: [] }) }),
         }));
-        expect(mocks.recordStockMovement).not.toHaveBeenCalled();
     });
 
-    it.each([
-        [new BusinessRuleError('Inventory item not found'), 404, 'INVENTORY_ITEM_NOT_FOUND'],
-        [new BusinessRuleError('Insufficient stock'), 400, 'STOCK_MOVEMENT_REJECTED'],
-        [new OptimisticLockError('Stock changed'), 409, 'INVENTORY_VERSION_CONFLICT'],
-        [new Error('database unavailable'), 500, 'STOCK_MOVEMENT_FAILED'],
-    ])('returns a canonical error envelope for %s', async (error, status, code) => {
-        mocks.recordStockMovement.mockRejectedValueOnce(error);
-        const req = createMockReq({
-            user: createMockUser({ role: UserRole.ADMIN }),
-            params: { id: 'item-1' },
-            body: { ...validMovement },
-        });
+    it('turns an explicit inaccessible/invalid selector into indistinguishable 403', async () => {
+        mocks.accessible.mockResolvedValue([facilityId]);
+        for (const selector of ['not-a-uuid', 'c0eebc99-9c0b-4ef8-bb6d-6bb9bd380a33']) {
+            if (selector !== 'not-a-uuid') mocks.assertFacility.mockRejectedValueOnce({ code: 'FACILITY_ACCESS_DENIED' });
+            const req = createMockReq({ user: createMockUser({ role: UserRole.TECHNICIAN }), query: { facilityId: selector } });
+            const res = createMockRes();
+            await runRoute('get', '/', req, res);
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
+        }
+    });
+
+    it('uses metadata-safe 404 for unknown, cross-facility and quarantined direct IDs', async () => {
+        mocks.accessible.mockResolvedValue([facilityId]);
+        for (const path of ['/:id', '/:id/movements']) {
+            const req = createMockReq({ user: createMockUser({ role: UserRole.TECHNICIAN }), params: { id: 'foreign-or-null' } });
+            const res = createMockRes();
+            await runRoute('get', path, req, res);
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error.code).toBe('INVENTORY_ITEM_NOT_FOUND');
+        }
+    });
+
+    it('keeps legacy reconciliation admin-only and quarantined from normal list', async () => {
+        const denied = createMockRes();
+        await runRoute('get', '/legacy-unassigned', createMockReq({ user: createMockUser({ role: UserRole.MANAGER }) }), denied);
+        expect(denied.statusCode).toBe(403);
+        const allowed = createMockRes();
+        await runRoute('get', '/legacy-unassigned', createMockReq({ user: createMockUser({ role: UserRole.ADMIN }) }), allowed);
+        expect(mocks.db.inventoryItem.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { deletedAt: null, facilityId: null } }));
+    });
+
+    it('requires facility on create and expectedVersion on catalog writes', async () => {
+        const cases: Array<[string, string, any]> = [
+            ['post', '/', { name: 'Bolt' }],
+            ['put', '/:id', { name: 'Bolt' }],
+            ['delete', '/:id', {}],
+        ];
+        for (const [method, path, body] of cases) {
+            const req = createMockReq({ user: createMockUser(), params: { id: 'item-1' }, body });
+            const res = createMockRes();
+            await runRoute(method, path, req, res);
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error.code).toBe('INVALID_INVENTORY_COMMAND');
+        }
+    });
+
+    it('maps service errors without leaking alternate envelopes', async () => {
+        mocks.adjust.mockRejectedValue(new InventoryServiceError(409, 'INSUFFICIENT_STOCK', 'Insufficient stock'));
+        const req = createMockReq({ user: createMockUser(), params: { id: 'item-1' }, body: adjustment });
         const res = createMockRes();
-
         await runRoute('post', '/:id/movements', req, res);
+        expect(res.body).toEqual({ error: { code: 'INSUFFICIENT_STOCK', message: 'Insufficient stock' } });
+    });
 
-        expect(res.statusCode).toBe(status);
-        expect(res.body).toEqual({
-            error: {
-                code,
-                message: expect.any(String),
-            },
-        });
+    it('returns the exact canonical 500 envelope', async () => {
+        mocks.adjust.mockRejectedValue(new Error('database secret'));
+        const req = createMockReq({ user: createMockUser(), params: { id: 'item-1' }, body: adjustment });
+        const res = createMockRes();
+        await runRoute('post', '/:id/movements', req, res);
+        expect(res.statusCode).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INVENTORY_OPERATION_FAILED', message: 'Failed to adjust inventory' } });
     });
 });

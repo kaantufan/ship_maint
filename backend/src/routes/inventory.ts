@@ -1,269 +1,187 @@
-import { Router, Request, Response } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import {authenticate, requireRole, validateInventoryItemCreate, validateInventoryItemUpdate, validateStockMovement} from '../middleware';
+import {
+    authenticate, requireRole, validateInventoryAdjustment, validateInventoryDelete,
+    validateInventoryFacilityAssignment, validateInventoryItemCreate, validateInventoryItemUpdate,
+} from '../middleware';
 import logger from '../config/logger';
-import { createInventoryItem, recordStockMovement } from '../services/inventoryService';
-import { BusinessRuleError, OptimisticLockError } from '../services/workOrderService';
+import {
+    assignLegacyInventoryFacility, createInventoryItem, deleteInventoryItem,
+    InventoryServiceError, recordInventoryAdjustment, updateInventoryItem,
+} from '../services/inventoryService';
+import { assertEntityFacilityAccess, getAccessibleFacilityIds, isTenantAdmin } from '../services/facilityScopeService';
 
 const router = Router();
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-const STOCK_MOVEMENT_FIELDS = new Set(['type', 'quantity', 'reason', 'expectedVersion']);
+const sendError = (res: Response, status: number, code: string, message: string) =>
+    res.status(status).json({ error: { code, message } });
 
-// List inventory items (company-scoped via extension)
+function validationFailure(req: Request, res: Response): boolean {
+    const errors = validationResult(req);
+    if (errors.isEmpty()) return false;
+    const unsupported = typeof req.body?.type === 'string'
+        && ['IN', 'OUT', 'TRANSFER', 'ADJUSTMENT'].includes(req.body.type);
+    sendError(
+        res,
+        400,
+        unsupported ? 'UNSUPPORTED_INVENTORY_OPERATION' : 'INVALID_INVENTORY_COMMAND',
+        unsupported ? 'This inventory operation is not supported' : 'Inventory command validation failed',
+    );
+    return true;
+}
+
+function serviceFailure(res: Response, error: unknown, operation: string): void {
+    if (error instanceof InventoryServiceError) {
+        sendError(res, error.status, error.code, error.message);
+        return;
+    }
+    logger.error(`Inventory ${operation} error`, { error });
+    sendError(res, 500, 'INVENTORY_OPERATION_FAILED', `Failed to ${operation} inventory`);
+}
+
+async function operationalScope(req: Request) {
+    const db = getTenantPrisma(req.user!.companyId);
+    const facilityIds = await getAccessibleFacilityIds(db, req.user!);
+    return { db, facilityIds };
+}
+
+function operationalFacilityWhere(facilityIds: string[] | null) {
+    return {
+        deletedAt: null,
+        facilityId: { not: null, ...(facilityIds === null ? {} : { in: facilityIds }) },
+        facility: { deletedAt: null, isActive: true },
+    };
+}
+
+// Static paths are intentionally declared before /:id.
+router.get('/capabilities', authenticate, (req: Request, res: Response) => {
+    const canManage = isTenantAdmin(req.user!.role);
+    res.json({ success: true, data: { view: true, adjust: canManage, manageCatalog: canManage, assignLegacyFacility: canManage } });
+});
+
+router.get('/legacy-unassigned', authenticate, requireRole('ADMIN'), async (req: Request, res: Response) => {
+    try {
+        const db = getTenantPrisma(req.user!.companyId);
+        const items = await db.inventoryItem.findMany({
+            where: { deletedAt: null, facilityId: null },
+            include: { supplier: { select: { id: true, name: true } } },
+            orderBy: { name: 'asc' },
+        });
+        res.json({ success: true, data: items });
+    } catch (error) { serviceFailure(res, error, 'list legacy'); }
+});
+
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
-        const { lowStock, shortageOnly, search } = req.query;
-        const db = getTenantPrisma(req.user!.companyId);
-
-        const where: any = { deletedAt: null };
-        if (search) {
-            where.OR = [
-                { name: { contains: search as string, mode: 'insensitive' } },
-                { partNumber: { contains: search as string, mode: 'insensitive' } }
-            ];
+        for (const name of ['facilityId', 'search', 'lowStock', 'shortageOnly']) {
+            if (Array.isArray(req.query[name]) || (req.query[name] && typeof req.query[name] === 'object')) {
+                sendError(res, 400, 'INVALID_INVENTORY_COMMAND', `Invalid ${name} query value`); return;
+            }
         }
-
+        for (const name of ['lowStock', 'shortageOnly']) {
+            const value = req.query[name];
+            if (value !== undefined && value !== 'true' && value !== 'false') {
+                sendError(res, 400, 'INVALID_INVENTORY_COMMAND', `Invalid ${name} query value`); return;
+            }
+        }
+        const { db, facilityIds } = await operationalScope(req);
+        const selector = typeof req.query.facilityId === 'string' ? req.query.facilityId : undefined;
+        if (selector) {
+            if (!UUID.test(selector)) { sendError(res, 403, 'FACILITY_ACCESS_DENIED', 'You do not have access to this facility'); return; }
+            await assertEntityFacilityAccess(db, req.user!, selector, facilityIds);
+        }
+        const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
         const items = await db.inventoryItem.findMany({
-            where,
-            include: {
-                supplier: { select: { id: true, name: true } }
+            where: {
+                ...operationalFacilityWhere(facilityIds),
+                ...(selector ? { facilityId: selector } : {}),
+                ...(search ? { OR: [{ name: { contains: search, mode: 'insensitive' } }, { partNumber: { contains: search, mode: 'insensitive' } }] } : {}),
             },
-            orderBy: { name: 'asc' }
+            include: { supplier: { select: { id: true, name: true } }, facility: { select: { id: true, name: true } } },
+            orderBy: { name: 'asc' },
         });
-
         let result = items;
-        if (lowStock === 'true') {
-            result = items.filter(item => item.currentStock <= item.minimumStock);
-        }
-        if (shortageOnly === 'true') {
-            result = result.filter(item => item.currentStock < 0);
-        }
-
+        if (req.query.lowStock === 'true') result = result.filter((item) => item.currentStock <= item.minimumStock);
+        if (req.query.shortageOnly === 'true') result = result.filter((item) => item.currentStock === 0);
         res.json({ success: true, data: result });
-    } catch (error) {
-        logger.error('Inventory fetch error', { error });
-        res.status(500).json({ success: false, error: 'Failed to fetch inventory items' });
+    } catch (error: any) {
+        if (error?.code === 'FACILITY_ACCESS_DENIED') sendError(res, 403, 'FACILITY_ACCESS_DENIED', 'You do not have access to this facility');
+        else serviceFailure(res, error, 'list');
     }
 });
 
-// Get single inventory item with movement history
-router.get('/:id', authenticate, async (req: Request, res: Response) => {
+router.post('/', authenticate, requireRole('ADMIN'), validateInventoryItemCreate, async (req: Request, res: Response) => {
+    if (validationFailure(req, res)) return;
     try {
         const db = getTenantPrisma(req.user!.companyId);
-        const item = await db.inventoryItem.findFirst({
-            where: { id: req.params.id, deletedAt: null },
-            include: {
-                supplier: { select: { id: true, name: true } },
-                stockMovements: {
-                    include: {
-                        performedBy: { select: { id: true, name: true } }
-                    },
-                    orderBy: { createdAt: 'desc' },
-                    take: 50
-                }
-            }
-        });
-        if (!item) {
-            res.status(404).json({ success: false, error: 'Inventory item not found' });
-            return;
-        }
-        res.json({ success: true, data: item });
-    } catch {
-        res.status(500).json({ success: false, error: 'Failed to fetch inventory item' });
-    }
+        const item = await createInventoryItem(db, req.body, req.user!);
+        res.status(201).json({ success: true, data: item });
+    } catch (error) { serviceFailure(res, error, 'create'); }
 });
 
-// Create inventory item
-router.post('/', authenticate, requireRole('ADMIN'), validateInventoryItemCreate,
-    async (req: Request, res: Response) => {
-        try {
-            const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
-                return;
-            }
-            const db = getTenantPrisma(req.user!.companyId);
-            const item = await createInventoryItem(db, req.body, req.user!);
-            res.status(201).json({ success: true, data: item });
-        } catch (error: any) {
-            if (error.code === 'P2002') {
-                res.status(400).json({ success: false, error: 'Part number already exists' });
-                return;
-            }
-            logger.error('Inventory create error', { error });
-            res.status(500).json({ success: false, error: 'Failed to create inventory item' });
-        }
-    }
-);
+router.post('/:id/assign-facility', authenticate, requireRole('ADMIN'), validateInventoryFacilityAssignment, async (req: Request, res: Response) => {
+    if (validationFailure(req, res)) return;
+    try {
+        const db = getTenantPrisma(req.user!.companyId);
+        const result = await assignLegacyInventoryFacility(db, req.params.id, req.body, req.user!);
+        res.status(result.replayed ? 200 : 201).json({ success: true, data: result });
+    } catch (error) { serviceFailure(res, error, 'assign facility'); }
+});
 
-// Update inventory item
-router.put('/:id', authenticate, requireRole('ADMIN'), validateInventoryItemUpdate,
-    async (req: Request, res: Response) => {
-        try {
-            const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
-                return;
-            }
-            const db = getTenantPrisma(req.user!.companyId);
-
-            const existing = await db.inventoryItem.findFirst({
-                where: { id: req.params.id, deletedAt: null }
-            });
-            if (!existing) {
-                res.status(404).json({ success: false, error: 'Inventory item not found' });
-                return;
-            }
-
-            const { name, partNumber, description, unit, minimumStock, location, supplierId } = req.body;
-
-            // Update supplierNameSnapshot when supplierId changes
-            let supplierNameSnapshot: string | null | undefined = undefined;
-            if (supplierId !== undefined) {
-                if (supplierId) {
-                    const s = await db.supplier.findFirst({ where: { id: supplierId }, select: { name: true } });
-                    supplierNameSnapshot = s?.name ?? null;
-                } else {
-                    supplierNameSnapshot = null;
-                }
-            }
-
-            const item = await db.inventoryItem.update({
-                where: { id: req.params.id },
-                data: {
-                    name, partNumber, description, unit, minimumStock, location, supplierId,
-                    ...(supplierNameSnapshot !== undefined ? { supplierNameSnapshot } : {})
-                },
-                include: {
-                    supplier: { select: { id: true, name: true } }
-                }
-            });
-            res.json({ success: true, data: item });
-        } catch (error: any) {
-            if (error.code === 'P2002') {
-                res.status(400).json({ success: false, error: 'Part number already exists' });
-                return;
-            }
-            res.status(500).json({ success: false, error: 'Failed to update inventory item' });
-        }
-    }
-);
-
-// Delete inventory item (admin only)
-router.delete('/:id', authenticate, requireRole('ADMIN'),
-    async (req: Request, res: Response) => {
-        try {
-            const db = getTenantPrisma(req.user!.companyId);
-            const existing = await db.inventoryItem.findFirst({
-                where: { id: req.params.id, deletedAt: null }
-            });
-            if (!existing) {
-                res.status(404).json({ success: false, error: 'Inventory item not found' });
-                return;
-            }
-            await db.inventoryItem.update({
-                where: { id: req.params.id },
-                data: { deletedAt: new Date() }
-            });
-            res.json({ success: true, message: 'Inventory item deleted' });
-        } catch {
-            res.status(500).json({ success: false, error: 'Failed to delete inventory item' });
-        }
-    }
-);
-
-// ==================== STOCK MOVEMENTS ====================
-
-// Record stock movement (IN, OUT, TRANSFER, ADJUSTMENT)
-router.post('/:id/movements', authenticate, requireRole('ADMIN'), validateStockMovement,
-    async (req: Request, res: Response) => {
-        try {
-            const errors = validationResult(req);
-            if (!errors.isEmpty()) {
-                res.status(400).json({
-                    error: {
-                        code: 'INVALID_STOCK_MOVEMENT',
-                        message: 'Validation failed',
-                        details: errors.array(),
-                    },
-                });
-                return;
-            }
-
-            const unsupportedFields = Object.keys(req.body ?? {})
-                .filter(field => !STOCK_MOVEMENT_FIELDS.has(field));
-            if (unsupportedFields.length > 0) {
-                res.status(400).json({
-                    error: {
-                        code: 'UNSUPPORTED_STOCK_MOVEMENT_FIELDS',
-                        message: `Unsupported stock movement fields: ${unsupportedFields.join(', ')}`
-                    }
-                });
-                return;
-            }
-
-            const db = getTenantPrisma(req.user!.companyId);
-            const { type, quantity, reason, expectedVersion } = req.body;
-            const movement = await recordStockMovement(
-                db,
-                req.params.id,
-                { type, quantity, reason, expectedVersion },
-                req.user!
-            );
-            res.status(201).json({ success: true, data: movement });
-        } catch (error) {
-            if (error instanceof BusinessRuleError) {
-                const notFound = error.message.includes('not found');
-                res.status(notFound ? 404 : 400).json({
-                    error: {
-                        code: notFound ? 'INVENTORY_ITEM_NOT_FOUND' : 'STOCK_MOVEMENT_REJECTED',
-                        message: error.message,
-                    },
-                });
-                return;
-            }
-            if (error instanceof OptimisticLockError) {
-                res.status(409).json({
-                    error: { code: 'INVENTORY_VERSION_CONFLICT', message: error.message },
-                });
-                return;
-            }
-            logger.error('Stock movement error', { error });
-            res.status(500).json({
-                error: {
-                    code: 'STOCK_MOVEMENT_FAILED',
-                    message: 'Failed to record stock movement',
-                },
-            });
-        }
-    }
-);
-
-// Get stock movements for an item
 router.get('/:id/movements', authenticate, async (req: Request, res: Response) => {
     try {
-        const db = getTenantPrisma(req.user!.companyId);
+        const { db, facilityIds } = await operationalScope(req);
         const item = await db.inventoryItem.findFirst({
-            where: { id: req.params.id }
+            where: { id: req.params.id, ...operationalFacilityWhere(facilityIds) }, select: { id: true, facilityId: true },
         });
-        if (!item) {
-            res.status(404).json({ success: false, error: 'Inventory item not found' });
-            return;
-        }
-
+        if (!item) { sendError(res, 404, 'INVENTORY_ITEM_NOT_FOUND', 'Inventory item not found'); return; }
         const movements = await db.stockMovement.findMany({
-            where: { inventoryItemId: req.params.id },
-            include: {
-                performedBy: { select: { id: true, name: true } },
-                maintenanceRecord: { select: { id: true, workDescription: true } }
-            },
-            orderBy: { createdAt: 'desc' }
+            where: { inventoryItemId: item.id, facilityId: item.facilityId },
+            include: { performedBy: { select: { id: true, name: true } } }, orderBy: { createdAt: 'desc' },
         });
         res.json({ success: true, data: movements });
-    } catch {
-        res.status(500).json({ success: false, error: 'Failed to fetch stock movements' });
-    }
+    } catch (error) { serviceFailure(res, error, 'read history'); }
+});
+
+router.post('/:id/movements', authenticate, requireRole('ADMIN'), validateInventoryAdjustment, async (req: Request, res: Response) => {
+    if (validationFailure(req, res)) return;
+    try {
+        const db = getTenantPrisma(req.user!.companyId);
+        const result = await recordInventoryAdjustment(db, req.params.id, req.body, req.user!);
+        res.status(result.replayed ? 200 : 201).json({ success: true, data: result });
+    } catch (error) { serviceFailure(res, error, 'adjust'); }
+});
+
+router.get('/:id', authenticate, async (req: Request, res: Response) => {
+    try {
+        const { db, facilityIds } = await operationalScope(req);
+        const item = await db.inventoryItem.findFirst({
+            where: { id: req.params.id, ...operationalFacilityWhere(facilityIds) },
+            include: { supplier: { select: { id: true, name: true } }, facility: { select: { id: true, name: true } } },
+        });
+        if (!item) { sendError(res, 404, 'INVENTORY_ITEM_NOT_FOUND', 'Inventory item not found'); return; }
+        res.json({ success: true, data: item });
+    } catch (error) { serviceFailure(res, error, 'read'); }
+});
+
+router.put('/:id', authenticate, requireRole('ADMIN'), validateInventoryItemUpdate, async (req: Request, res: Response) => {
+    if (validationFailure(req, res)) return;
+    try {
+        const db = getTenantPrisma(req.user!.companyId);
+        const item = await updateInventoryItem(db, req.params.id, req.body, req.user!);
+        res.json({ success: true, data: item });
+    } catch (error) { serviceFailure(res, error, 'update'); }
+});
+
+router.delete('/:id', authenticate, requireRole('ADMIN'), validateInventoryDelete, async (req: Request, res: Response) => {
+    if (validationFailure(req, res)) return;
+    try {
+        const db = getTenantPrisma(req.user!.companyId);
+        const result = await deleteInventoryItem(db, req.params.id, req.body.expectedVersion, req.user!);
+        res.json({ success: true, data: result });
+    } catch (error) { serviceFailure(res, error, 'delete'); }
 });
 
 export default router;

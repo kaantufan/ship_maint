@@ -520,6 +520,7 @@ model Facility {
   complianceChecks ComplianceCheck[]
   inventoryItems   InventoryItem[]
   stockMovements   StockMovement[]
+  inventoryMappingCommands InventoryCommand[] @relation("InventoryCommandMappingFacility")
 
   @@unique([identifier, companyId])
   @@unique([id, companyId])
@@ -901,6 +902,7 @@ model InventoryItem {
 
   stockMovements  StockMovement[]
   billOfMaterials BillOfMaterial[]
+  mappingCommands InventoryCommand[] @relation("InventoryCommandMappingItem")
 
   @@unique([id, companyId])
   @@index([companyId])
@@ -942,6 +944,7 @@ enum InventoryCommandKind {
   RESTOCK
   REMOVE
   COUNT_CORRECTION
+  ASSIGN_FACILITY
 }
 
 enum InventoryCommandStatus {
@@ -958,17 +961,23 @@ model InventoryCommand {
   result            Json?
   actorId           String?
   actorNameSnapshot String
+  mappingItemId     String?
+  mappingFacilityId String?
   createdAt         DateTime               @default(now())
   completedAt       DateTime?
 
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   actor     User?   @relation("InventoryCommandActor", fields: [actorId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  mappingItem InventoryItem? @relation("InventoryCommandMappingItem", fields: [mappingItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  mappingFacility Facility? @relation("InventoryCommandMappingFacility", fields: [mappingFacilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   movements StockMovement[]
 
   @@unique([id, companyId])
   @@unique([companyId, idempotencyKey])
   @@index([companyId, createdAt])
+  @@index([companyId, mappingItemId])
+  @@index([companyId, mappingFacilityId])
   @@map("inventory_commands")
 }
 

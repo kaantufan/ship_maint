@@ -50,6 +50,13 @@ describe('CP2 inventory Prisma schema contract', () => {
         expect(command).toContain('@@unique([companyId, idempotencyKey])');
         expect(command).toContain('@@unique([id, companyId])');
         expect(command).toContain('@@index([companyId, createdAt])');
+        expect(command).toMatch(/mappingItemId\s+String\?/);
+        expect(command).toMatch(/mappingFacilityId\s+String\?/);
+        expect(command).toMatch(/mappingItem\s+InventoryItem\?\s+@relation\("InventoryCommandMappingItem", fields: \[mappingItemId, companyId\], references: \[id, companyId\], onDelete: Restrict, onUpdate: NoAction\)/);
+        expect(command).toMatch(/mappingFacility\s+Facility\?\s+@relation\("InventoryCommandMappingFacility", fields: \[mappingFacilityId, companyId\], references: \[id, companyId\], onDelete: Restrict, onUpdate: NoAction\)/);
+        expect(command).toContain('@@index([companyId, mappingItemId])');
+        expect(command).toContain('@@index([companyId, mappingFacilityId])');
+        expect(schema).toMatch(/enum InventoryCommandKind\s*{[\s\S]*ASSIGN_FACILITY/);
     });
 
     it('models one command to many movements through an explicit nullable foreign key', () => {

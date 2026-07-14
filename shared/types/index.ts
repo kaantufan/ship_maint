@@ -309,6 +309,7 @@ export interface InventoryItem extends BaseEntity {
   minimumStock: number;
   location?: string;
   companyId: string;
+  facilityId: string | null;
   supplierId?: string;
   supplier?: Supplier;
   version: number;
@@ -326,8 +327,33 @@ export interface StockMovement {
   maintenanceRecordId?: string;
   performedById: string;
   companyId: string;
+  facilityId: string | null;
+  inventoryCommandId?: string | null;
   createdAt: Date;
 }
+
+export type InventoryAdjustmentCommand =
+  | { type: 'RESTOCK'; quantity: number; reason?: string; expectedVersion: number; idempotencyKey: string }
+  | { type: 'REMOVE'; quantity: number; reason: string; expectedVersion: number; idempotencyKey: string }
+  | { type: 'COUNT_CORRECTION'; newQuantity: number; reason: string; expectedVersion: number; idempotencyKey: string };
+
+export interface InventoryCapabilities {
+  view: boolean;
+  adjust: boolean;
+  manageCatalog: boolean;
+  assignLegacyFacility: boolean;
+}
+
+export interface InventoryFacilityAssignmentInput {
+  facilityId: string;
+  expectedVersion: number;
+  idempotencyKey: string;
+  reason: string;
+}
+
+export type InventoryCommandResult =
+  | { kind: 'ADJUSTMENT'; commandId: string; movementId: string; itemId: string; facilityId: string; previousStock: number; newStock: number; version: number; replayed: boolean }
+  | { kind: 'ASSIGN_FACILITY'; commandId: string; movementId: null; itemId: string; facilityId: string; previousStock: number; newStock: number; version: number; replayed: boolean };
 
 // Supplier (tedarikçi)
 export interface Supplier extends BaseEntity {
