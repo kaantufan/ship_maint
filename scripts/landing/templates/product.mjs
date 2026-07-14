@@ -13,7 +13,7 @@ function renderJourney({ journey, language }) {
         <div class="product-step__number" aria-hidden="true">${String(index + 1).padStart(2, '0')}</div>
         <div class="product-capture" data-capture="synthetic" data-capture-domain="${escapeHtml(language.product.domain)}">
           <div class="product-capture__chrome"><span>${escapeHtml(language.product.domain)}</span><span>${escapeHtml(language.product.syntheticLabel)}</span></div>
-          <div class="product-capture__body"><p class="eyebrow">${escapeHtml(step.id)}</p><h3>${escapeHtml(step.label)}</h3><p>${escapeHtml(step.detail)}</p><p class="product-capture__signal"><span>${escapeHtml(step.signal)}</span><span aria-hidden="true">↗</span></p></div>
+          <div class="product-capture__body"><p class="eyebrow">${escapeHtml(language.locale === 'tr' ? `Adım ${index + 1}` : `Step ${index + 1}`)}</p><h3>${escapeHtml(step.label)}</h3><p>${escapeHtml(step.detail)}</p><p class="product-capture__signal"><span>${escapeHtml(step.signal)}</span><span aria-hidden="true">↗</span></p></div>
         </div>
       </li>`).join('')}
     </ol>
@@ -39,4 +39,3 @@ export function renderProductPage({ page, language, locale }) {
     </section>
   </div>`;
 }
-

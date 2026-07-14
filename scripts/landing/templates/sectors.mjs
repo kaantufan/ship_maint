@@ -53,16 +53,17 @@ function renderTab({ id, sector, index }) {
   return `<button class="sector-tab" id="sector-tab-${escapeHtml(id)}" type="button" role="tab" aria-controls="sector-panel-${escapeHtml(id)}" aria-selected="${selected}" tabindex="${selected ? '0' : '-1'}" data-sector-tab="${escapeHtml(id)}">${escapeHtml(sector.name)}</button>`;
 }
 
-function renderPanel({ id, sector, index }) {
+function renderPanel({ id, sector, index, locale }) {
   const panelId = `sector-panel-${id}`;
   const tabId = `sector-tab-${id}`;
   const visualLabel = sector.imageKey ?? 'none';
+  const textFirstLabel = locale === 'tr' ? 'Sektör görünümü metin tabanlı' : 'Text-first sector view';
   return `<article class="sector-panel" id="${escapeHtml(panelId)}" role="tabpanel" aria-labelledby="${escapeHtml(tabId)}" tabindex="0" data-sector-panel="${escapeHtml(id)}" data-image-key="${escapeHtml(visualLabel)}" data-sector-index="${index}">
     <div class="sector-panel__index" aria-hidden="true">${String(index + 1).padStart(2, '0')}</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">${escapeHtml(sector.name)}</p>
       <h3>${escapeHtml(sector.proofLine)}</h3>
-      <p class="sector-panel__note">${escapeHtml(sector.imageKey ? `Visual reference: ${sector.imageKey}` : 'Text-first sector view')}</p>
+      <p class="sector-panel__note">${escapeHtml(sector.imageKey ? `Visual reference: ${sector.imageKey}` : textFirstLabel)}</p>
       ${renderTerms(sector.terms)}
     </div>
   </article>`;
@@ -98,7 +99,7 @@ function renderFullAtlas({ language, locale, sectors }) {
         </div>
       </div>
       <div class="sector-atlas__panels">
-        ${SECTOR_IDS.map((id, index) => renderPanel({ id, sector: sectors[id], index })).join('')}
+        ${SECTOR_IDS.map((id, index) => renderPanel({ id, sector: sectors[id], index, locale })).join('')}
       </div>
     </div>
   </section>`;

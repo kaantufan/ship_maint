@@ -122,7 +122,7 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
   const stylesheets = [
     renderAssetLink(assetMap, 'css/tokens.css', 'rel="stylesheet"'),
     renderAssetLink(assetMap, 'css/base.css', 'rel="stylesheet"'),
-    routeId !== 'home' ? renderAssetLink(assetMap, 'css/pages.css', 'rel="stylesheet"') : '',
+    renderAssetLink(assetMap, 'css/pages.css', 'rel="stylesheet"'),
     routeId === 'home' ? renderAssetLink(assetMap, 'css/home.css', 'rel="stylesheet"') : '',
   ].filter(Boolean).join('\n    ');
   const scripts = [
