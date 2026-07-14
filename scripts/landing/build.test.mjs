@@ -4,9 +4,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { buildLanding } from './build.mjs';
+import { buildLanding, outputPathForUrl } from './build.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+test('route output paths reject traversal, queries, and non-root-relative URLs', () => {
+  assert.equal(outputPathForUrl('/tr/urun/'), 'tr/urun/index.html');
+  for (const value of ['../../secret', '/../secret', '/tr/urun/?draft=1', '/tr\\urun']) {
+    assert.throws(() => outputPathForUrl(value), /Invalid landing output URL/);
+  }
+});
 
 test('build writes only declared public files and a generated marker', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
@@ -24,28 +31,29 @@ test('build keeps media governance metadata out of the public tree', async () =>
   assert.equal(result.files.some((file) => file.includes('media-provenance')), false);
   const publicFiles = await readdir(path.join(outDir, 'assets'));
   assert.equal(publicFiles.some((file) => file.includes('media-provenance')), false);
-  const html = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  const html = await readFile(path.join(outDir, 'tr', 'index.html'), 'utf8');
   assert.doesNotMatch(html, /openai-imagegen|Codex design QA|media-provenance/i);
 });
 
-test('build emits a readable Turkish root document', async () => {
+test('build emits a readable Turkish commercial home document', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   await buildLanding({ outDir, publish: false });
-  const html = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  const html = await readFile(path.join(outDir, 'tr', 'index.html'), 'utf8');
   assert.match(html, /<html lang="tr">/);
   assert.match(html, /<main id="main-content"[^>]*>/);
-  assert.match(html, /Bakımın dili değişir/);
+  assert.match(html, /Bakımın dili sektörden sektöre değişir/);
 });
 
 test('layout emits static chrome, SEO alternates, and no inline script', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   await buildLanding({ outDir, publish: false });
-  const html = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  const html = await readFile(path.join(outDir, 'tr', 'index.html'), 'utf8');
   assert.match(html, /<a class="skip-link" href="#main-content">/);
   assert.match(html, /<nav class="site-nav" aria-label="Ana navigasyon"/);
   assert.match(html, /<link rel="alternate" hreflang="en"/);
+  assert.match(html, /<link rel="alternate" hreflang="x-default" href="https:\/\/neryth\.com\/">/);
   assert.match(html, /href="https:\/\/app\.neryth\.com\/login"/);
-  assert.match(html, /href="\/landing\.html#trust-boundary"/);
+  assert.match(html, /href="\/tr\/#trust-boundary"/);
   assert.match(html, /id="trust-boundary"/);
   assert.doesNotMatch(html, /<script(?![^>]+src=)/);
 });
@@ -54,20 +62,20 @@ test('build emits every bilingual route with reciprocal language metadata', asyn
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   const result = await buildLanding({ outDir, publish: false });
   const expectedRoutes = [
-    'landing.html',
-    'urun.html',
-    'cozumler.html',
-    'fiyatlandirma.html',
-    'kaynaklar.html',
-    'hakkimizda.html',
-    'iletisim.html',
+    'tr/index.html',
+    'tr/urun/index.html',
+    'tr/cozumler/index.html',
+    'tr/fiyatlandirma/index.html',
+    'tr/kaynaklar/index.html',
+    'tr/hakkimizda/index.html',
+    'tr/iletisim/index.html',
     'en/index.html',
-    'en/product.html',
-    'en/sectors.html',
-    'en/pricing.html',
-    'en/resources.html',
-    'en/about.html',
-    'en/contact.html',
+    'en/product/index.html',
+    'en/solutions/index.html',
+    'en/pricing/index.html',
+    'en/resources/index.html',
+    'en/about/index.html',
+    'en/contact/index.html',
   ];
   for (const route of expectedRoutes) {
     assert.ok(result.files.includes(route), `missing generated route ${route}`);
@@ -75,28 +83,53 @@ test('build emits every bilingual route with reciprocal language metadata', asyn
   }
   const english = await readFile(path.join(outDir, 'en/index.html'), 'utf8');
   assert.match(english, /<html lang="en"/);
-  assert.match(english, /hreflang="tr" href="https:\/\/neryth\.com\/landing\.html"/);
-  assert.match(english, /href="\/landing\.html"/);
+  assert.match(english, /hreflang="tr" href="https:\/\/neryth\.com\/tr\/"/);
+  assert.match(english, /href="\/tr\/"/);
   assert.match(english, /href="\/en\/#trust-boundary"/);
   assert.match(english, /id="trust-boundary"/);
+});
+
+test('build emits noindex locale gateways and legacy compatibility redirects outside the sitemap', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  const result = await buildLanding({ outDir, publish: false });
+  for (const gateway of ['index.html', 'landing.html']) {
+    const html = await readFile(path.join(outDir, gateway), 'utf8');
+    assert.match(html, /<meta name="robots" content="noindex,follow">/);
+    assert.match(html, /href="\/tr\/"/);
+    assert.match(html, /href="\/en\/"/);
+  }
+  for (const [legacy, target] of [
+    ['urun.html', '/tr/urun/'],
+    ['cozumler.html', '/tr/cozumler/'],
+    ['en/product.html', '/en/product/'],
+    ['en/sectors.html', '/en/solutions/'],
+  ]) {
+    assert.ok(result.files.includes(legacy));
+    const html = await readFile(path.join(outDir, legacy), 'utf8');
+    assert.match(html, /<meta name="robots" content="noindex,follow">/);
+    assert.match(html, new RegExp(`content="0;url=${target.replaceAll('/', '\\/')}"`));
+    assert.match(html, new RegExp(`rel="canonical" href="https:\\/\\/neryth\\.com${target.replaceAll('/', '\\/')}"`));
+  }
+  const sitemap = await readFile(path.join(outDir, 'sitemap.xml'), 'utf8');
+  assert.doesNotMatch(sitemap, /landing\.html|\.html<\/loc>/);
 });
 
 test('build keeps unapproved legal routes and footer links out of the preview tree', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   const result = await buildLanding({ outDir, publish: false });
   const files = result.files.join('\n');
-  const turkish = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  const turkish = await readFile(path.join(outDir, 'tr', 'index.html'), 'utf8');
   const english = await readFile(path.join(outDir, 'en/index.html'), 'utf8');
-  assert.doesNotMatch(files, /(?:guvenlik|gizlilik|kosullar|cerezler|security|privacy|terms|cookies|dpa)\.html/);
-  assert.doesNotMatch(turkish, /(?:guvenlik|gizlilik|kosullar|cerezler|security|privacy|terms|cookies|dpa)\.html/);
-  assert.doesNotMatch(english, /(?:security|privacy|terms|cookies|dpa)\.html/);
+  assert.doesNotMatch(files, /(?:^|\/)(?:guvenlik|gizlilik|kosullar|cerezler|security|privacy|terms|cookies|dpa)(?:\/|\.html)/m);
+  assert.doesNotMatch(turkish, /\/(?:guvenlik|gizlilik|kosullar|cerezler|security|privacy|terms|cookies|dpa)\//);
+  assert.doesNotMatch(english, /\/(?:security|privacy|terms|cookies|dpa)\//);
   assert.equal(result.releaseGate.status, 'HOLD');
 });
 
 test('home contains the whole maintenance proof chain before JavaScript runs', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   const result = await buildLanding({ outDir, publish: false });
-  const html = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  const html = await readFile(path.join(outDir, 'tr', 'index.html'), 'utf8');
   for (const id of ['hero', 'field-truth', 'sector-atlas', 'work-order-story', 'ai-receipts', 'trust-boundary', 'proof', 'closing-loop']) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
@@ -114,7 +147,7 @@ test('home contains the whole maintenance proof chain before JavaScript runs', a
 test('home hero exposes hashed responsive art direction with a static fallback', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   const result = await buildLanding({ outDir, publish: false });
-  const html = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  const html = await readFile(path.join(outDir, 'tr', 'index.html'), 'utf8');
   assert.match(html, /<picture class="home-hero__picture">/);
   assert.match(html, /media="\(max-width: 47\.99rem\)" type="image\/avif" srcset="\/assets\/hero-field-mobile-768\.[0-9a-f]{10}\.avif 768w"/);
   assert.match(html, /srcset="\/assets\/hero-field-960\.[0-9a-f]{10}\.avif 960w, \/assets\/hero-field-1500\.[0-9a-f]{10}\.avif 1500w"/);
@@ -139,18 +172,18 @@ test('navigation asset contains the progressive-enhancement focus contract', asy
 test('home loads one hashed motion controller after static chrome', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   const result = await buildLanding({ outDir, publish: false });
-  const html = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  const html = await readFile(path.join(outDir, 'tr', 'index.html'), 'utf8');
   assert.match(result.assetMap['js/motion.js'], /^assets\/motion\.[0-9a-f]{10}\.js$/);
   assert.match(html, new RegExp(`<script type="module" src="/${result.assetMap['js/motion.js'].replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}" defer></script>`));
   assert.equal((html.match(/assets\/motion\.[0-9a-f]{10}\.js/g) ?? []).length, 1);
-  const product = await readFile(path.join(outDir, 'urun.html'), 'utf8');
+  const product = await readFile(path.join(outDir, 'tr', 'urun', 'index.html'), 'utf8');
   assert.doesNotMatch(product, /assets\/motion\.[0-9a-f]{10}\.js/);
 });
 
 test('work-order story ships the static five-state contract and signature module', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   const result = await buildLanding({ outDir, publish: false });
-  const html = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  const html = await readFile(path.join(outDir, 'tr', 'index.html'), 'utf8');
   const storyScript = await readFile(path.join(outDir, result.assetMap['js/work-order-story.js']), 'utf8');
   const homeCss = await readFile(path.join(outDir, result.assetMap['css/home.css']), 'utf8');
   assert.match(result.assetMap['js/work-order-story.js'], /^assets\/work-order-story\.[0-9a-f]{10}\.js$/);

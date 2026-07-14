@@ -1,4 +1,4 @@
-import { APP_ORIGIN, ROUTES, SALES_EMAIL, SITE_ORIGIN } from '../config.mjs';
+import { APP_ORIGIN, MEDIA_CONTRACT, ROUTES, SALES_EMAIL, SITE_ORIGIN } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
 import { en } from '../content/en.mjs';
 import { tr } from '../content/tr.mjs';
@@ -60,7 +60,7 @@ function renderNavigation({ language, locale, routeId, routes, drawer = false })
   const securityRoute = getRoute('home', routes);
   const links = [
     { id: 'product', label: language.nav.product, href: routeHref(getRoute('product', routes), locale) },
-    { id: 'sectors', label: language.nav.sectors, href: routeHref(getRoute('sectors', routes), locale) },
+    { id: 'solutions', label: language.nav.sectors, href: routeHref(getRoute('solutions', routes), locale) },
     { id: 'trust', label: language.nav.security, href: `${routeHref(securityRoute, locale)}#trust-boundary` },
     { id: 'pricing', label: language.nav.pricing, href: routeHref(getRoute('pricing', routes), locale) },
     { id: 'resources', label: language.nav.resources, href: routeHref(getRoute('resources', routes), locale) },
@@ -104,7 +104,7 @@ function renderStaticHeader({ language, locale, routeId, routes }) {
 
 function renderFooter({ language, locale, routeId, routes, legalDocuments }) {
   const route = getRoute(routeId, routes);
-  const footerLinks = ['product', 'sectors', 'pricing', 'resources', 'about', 'contact'].map((id) => {
+  const footerLinks = ['product', 'solutions', 'pricing', 'resources', 'about', 'contact'].map((id) => {
     const target = getRoute(id, routes);
     return `<li>${renderNavLink({ href: routeHref(target, locale), label: CONTENT[locale].pages[id]?.eyebrow ?? id, current: id === route.id })}</li>`;
   }).join('');
@@ -149,12 +149,14 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
   const scripts = [
     renderAssetScript(assetMap, 'js/bootstrap.js'),
     renderAssetScript(assetMap, 'js/navigation.js'),
-    routeId === 'sectors' ? renderAssetScript(assetMap, 'js/sector-atlas.js') : '',
+    routeId === 'solutions' ? renderAssetScript(assetMap, 'js/sector-atlas.js') : '',
     routeId === 'home' ? renderAssetScript(assetMap, 'js/motion.js') : '',
     routeId === 'home' ? renderAssetScript(assetMap, 'js/work-order-story.js') : '',
   ].filter(Boolean).join('\n    ');
   const socialCard = assetMap?.['meta/social-card.svg'] || assetMap?.['social-card.svg'];
   const socialImage = socialCard ? `${SITE_ORIGIN}/${socialCard}` : '';
+  const socialImageAlt = MEDIA_CONTRACT.find((media) => media.id === 'social-card')?.alt?.[locale];
+  if (!socialImageAlt) throw new Error(`Missing social-card media alt contract: ${locale}`);
   return `<!doctype html>
 <html lang="${escapeHtml(language.locale)}">
   <head>
@@ -164,7 +166,7 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
     <link rel="canonical" href="${escapeHtml(canonical)}">
     <link rel="alternate" hreflang="${escapeHtml(locale)}" href="${escapeHtml(canonical)}">
     <link rel="alternate" hreflang="${escapeHtml(alternateLocale)}" href="${escapeHtml(alternate)}">
-    <link rel="alternate" hreflang="x-default" href="${escapeHtml(absoluteRouteHref(route, 'tr'))}">
+    <link rel="alternate" hreflang="x-default" href="${escapeHtml(`${SITE_ORIGIN}/`)}">
     <link rel="icon" href="/favicon.ico" sizes="32x32">
     <link rel="manifest" href="/site.webmanifest">
     ${stylesheets}
@@ -176,12 +178,12 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
     <meta property="og:description" content="${escapeHtml(pageDescription)}">
     <meta property="og:url" content="${escapeHtml(canonical)}">
     ${socialImage ? `<meta property="og:image" content="${escapeHtml(socialImage)}">
-    <meta property="og:image:alt" content="Neryth — Bakım operasyonları için kayıt zinciri">` : ''}
+    <meta property="og:image:alt" content="${escapeHtml(socialImageAlt)}">` : ''}
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="${escapeHtml(pageTitle)}">
     <meta name="twitter:description" content="${escapeHtml(pageDescription)}">
     ${socialImage ? `<meta name="twitter:image" content="${escapeHtml(socialImage)}">
-    <meta name="twitter:image:alt" content="Neryth — Bakım operasyonları için kayıt zinciri">` : ''}
+    <meta name="twitter:image:alt" content="${escapeHtml(socialImageAlt)}">` : ''}
   </head>
   <body>
     <a class="skip-link" href="#main-content">${escapeHtml(locale === 'tr' ? 'İçeriğe geç' : 'Skip to content')}</a>

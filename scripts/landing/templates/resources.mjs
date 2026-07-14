@@ -1,5 +1,6 @@
 import { SALES_EMAIL } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
+import { createMailto } from '../mailto.mjs';
 import { routeHref } from './route-links.mjs';
 
 function renderEvaluatorPath({ locale, content }) {
@@ -11,8 +12,8 @@ export function renderResourcesPage({ page, language, locale }) {
   if (!content?.pathTitle || !Array.isArray(content.pathSteps) || content.pathSteps.length < 3) {
     throw new Error('Resources page requires an evaluator path');
   }
-  const subject = locale === 'tr' ? 'Neryth Değerlendirme Görüşmesi' : 'Neryth Evaluation Conversation';
-  const mailto = `mailto:${SALES_EMAIL}?subject=${encodeURIComponent(subject)}`;
+  const subject = 'Bülten aboneliği / Newsletter';
+  const mailto = createMailto({ to: SALES_EMAIL, subject });
   return `<div class="page-shell page-shell--resources">
     <section class="page-intro page-intro--resources container" aria-labelledby="page-title">
       <p class="eyebrow">${escapeHtml(page.eyebrow)}</p>

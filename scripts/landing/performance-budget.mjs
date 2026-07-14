@@ -58,7 +58,7 @@ async function getReleaseHolds() {
 }
 
 async function firstViewportBytes(rootDir, files) {
-  const home = await readFile(path.join(rootDir, 'landing.html'), 'utf8');
+  const home = await readFile(path.join(rootDir, 'tr', 'index.html'), 'utf8');
   const referenced = new Set([...home.matchAll(/(?:href|src)="(\/assets\/[^"?#]+)"/g)].map((match) => match[1].replace(/^\//, '')));
   const critical = [...referenced].filter((file) => !/hero-field-/.test(file));
   const mobileAvif = [...home.matchAll(/\/assets\/hero-field-mobile-768\.[a-f0-9]+\.avif/g)][0]?.[0]?.replace(/^\//, '');

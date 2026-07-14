@@ -1,5 +1,6 @@
 import { SALES_EMAIL } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
+import { createMailto } from '../mailto.mjs';
 import { routeHref } from './route-links.mjs';
 
 function renderScope({ items }) {
@@ -15,7 +16,7 @@ export function renderPricingPage({ page, language, locale }) {
     throw new Error('Pricing page requires private-beta scope content');
   }
   const subject = locale === 'tr' ? 'Neryth Demo Talebi' : 'Neryth Demo Request';
-  const mailto = `mailto:${SALES_EMAIL}?subject=${encodeURIComponent(subject)}`;
+  const mailto = createMailto({ to: SALES_EMAIL, subject });
   return `<div class="page-shell page-shell--pricing">
     <section class="page-intro page-intro--pricing container" aria-labelledby="page-title">
       <p class="eyebrow">${escapeHtml(page.eyebrow)}</p>

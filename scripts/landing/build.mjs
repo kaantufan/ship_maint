@@ -5,7 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { checkRelease } from './release-check.mjs';
-import { ROUTES, SITE_ORIGIN } from './config.mjs';
+import { GATEWAY_ROUTES, LEGACY_REDIRECTS, MEDIA_CONTRACT, ROUTES, SITE_ORIGIN } from './config.mjs';
+import { validateLandingContract } from './contract.mjs';
 import { en } from './content/en.mjs';
 import { tr } from './content/tr.mjs';
 import { LEGAL_DOCUMENTS, PUBLIC_CLAIMS } from './content/claims.mjs';
@@ -21,6 +22,7 @@ import { renderContactPage } from './templates/contact.mjs';
 import { renderSimplePage } from './templates/page.mjs';
 import { renderSectorAtlas } from './templates/sectors.mjs';
 import { renderLegalPage } from './templates/legal.mjs';
+import { renderCompatibilityRedirect, renderLocaleGateway } from './templates/gateway.mjs';
 import { checkMedia } from './media-check.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -135,7 +137,7 @@ async function writeGeneratedMetaFiles(outDir, fsOps, routes) {
     name: 'Neryth',
     short_name: 'Neryth',
     description: 'Bakım operasyonları için kayıt zinciri.',
-    start_url: '/landing.html',
+    start_url: '/tr/',
     scope: '/',
     display: 'standalone',
     theme_color: '#0b3b45',
@@ -238,9 +240,21 @@ async function rollbackAfterBackupCleanupFailure({ backup, parent, target, targe
   );
 }
 
-function outputPathForRoute(route, locale) {
-  const relative = locale === 'tr' ? route.tr.replace(/^\//, '') : route.en.replace(/^\//, '');
+export function outputPathForUrl(urlPath) {
+  if (typeof urlPath !== 'string'
+    || !urlPath.startsWith('/')
+    || urlPath.includes('\\')
+    || /[?#]/.test(urlPath)
+    || urlPath.split('/').includes('..')) {
+    throw new Error(`Invalid landing output URL: ${urlPath}`);
+  }
+  if (urlPath === '/') return 'index.html';
+  const relative = urlPath.replace(/^\//, '');
   return relative.endsWith('/') ? `${relative}index.html` : relative;
+}
+
+function outputPathForRoute(route, locale) {
+  return outputPathForUrl(locale === 'tr' ? route.tr : route.en);
 }
 
 function renderRoute({ locale, routeId, assetMap, legalDocuments, publicClaims }) {
@@ -248,7 +262,7 @@ function renderRoute({ locale, routeId, assetMap, legalDocuments, publicClaims }
   const page = language.pages[routeId];
   let body;
   if (routeId === 'home') body = renderHome({ copy: language.home, locale, assetMap });
-  else if (routeId === 'sectors') {
+  else if (routeId === 'solutions') {
     body = `<div class="page-shell page-shell--sectors">
       <section class="page-intro container" aria-labelledby="page-title">
         <p class="eyebrow">${escapeHtml(page.eyebrow)}</p>
@@ -281,6 +295,7 @@ function renderRoute({ locale, routeId, assetMap, legalDocuments, publicClaims }
 }
 
 async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
+  const contract = validateLandingContract();
   const releaseGate = legalReleaseGate({ claims: PUBLIC_CLAIMS, documents: LEGAL_DOCUMENTS });
   const publicClaims = approvedClaims(PUBLIC_CLAIMS);
   const legalDocuments = approvedDocuments(LEGAL_DOCUMENTS);
@@ -306,6 +321,13 @@ async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
     if (!Object.hasOwn(assetMap, baseName)) assetMap[baseName] = emitted;
     assets.push(emitted);
   }
+  if (path.resolve(sourceDir) === path.resolve(publicSourceDir)) {
+    for (const media of MEDIA_CONTRACT) {
+      for (const source of media.sources) {
+        if (!assetMap[source]) throw new Error(`Landing media contract source was not emitted: ${media.id}:${source}`);
+      }
+    }
+  }
   await fsOps.writeFile(path.join(outDir, marker), 'generated\n');
   const generatedMetaFiles = await writeGeneratedMetaFiles(outDir, fsOps, routes);
   const htmlFiles = [];
@@ -318,7 +340,20 @@ async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
       htmlFiles.push(outputPath);
     }
   }
-  return { files: [marker, ...generatedMetaFiles, ...htmlFiles, ...assets], assetMap, releaseGate };
+  const gatewayHtml = renderLocaleGateway();
+  for (const gateway of GATEWAY_ROUTES) {
+    const outputPath = outputPathForUrl(gateway.path);
+    await fsOps.writeFile(path.join(outDir, outputPath), gatewayHtml);
+    htmlFiles.push(outputPath);
+  }
+  for (const redirect of LEGACY_REDIRECTS) {
+    const outputPath = outputPathForUrl(redirect.from);
+    const absoluteOutputPath = path.join(outDir, outputPath);
+    await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
+    await fsOps.writeFile(absoluteOutputPath, renderCompatibilityRedirect(redirect));
+    htmlFiles.push(outputPath);
+  }
+  return { files: [marker, ...generatedMetaFiles, ...htmlFiles, ...assets], assetMap, releaseGate, contract };
 }
 
 export async function buildLanding({ outDir = defaultOut, publish = true, fsOps: providedFsOps, sourceDir = publicSourceDir } = {}) {

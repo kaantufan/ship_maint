@@ -17,9 +17,9 @@ test('SEO checker accepts a freshly generated bilingual public site', async () =
 test('SEO checker rejects duplicate titles and missing sitemap routes', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-seo-'));
   await buildLanding({ outDir: root, publish: false });
-  const english = path.join(root, 'en', 'product.html');
+  const english = path.join(root, 'en', 'product', 'index.html');
   const englishHtml = await readFile(english, 'utf8');
-  const homepage = await readFile(path.join(root, 'landing.html'), 'utf8');
+  const homepage = await readFile(path.join(root, 'tr', 'index.html'), 'utf8');
   const homepageTitle = homepage.match(/<title>([\s\S]*?)<\/title>/i)?.[1];
   await writeFile(english, englishHtml.replace(/<title>[\s\S]*?<\/title>/i, `<title>${homepageTitle}</title>`));
   await assert.rejects(() => checkSeo(root), /duplicates title/);

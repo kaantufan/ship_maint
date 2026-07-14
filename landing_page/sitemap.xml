@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-    <url><loc>https://neryth.com/landing.html</loc></url>
+    <url><loc>https://neryth.com/tr/</loc></url>
     <url><loc>https://neryth.com/en/</loc></url>
-    <url><loc>https://neryth.com/urun.html</loc></url>
-    <url><loc>https://neryth.com/en/product.html</loc></url>
-    <url><loc>https://neryth.com/cozumler.html</loc></url>
-    <url><loc>https://neryth.com/en/sectors.html</loc></url>
-    <url><loc>https://neryth.com/fiyatlandirma.html</loc></url>
-    <url><loc>https://neryth.com/en/pricing.html</loc></url>
-    <url><loc>https://neryth.com/kaynaklar.html</loc></url>
-    <url><loc>https://neryth.com/en/resources.html</loc></url>
-    <url><loc>https://neryth.com/hakkimizda.html</loc></url>
-    <url><loc>https://neryth.com/en/about.html</loc></url>
-    <url><loc>https://neryth.com/iletisim.html</loc></url>
-    <url><loc>https://neryth.com/en/contact.html</loc></url>
+    <url><loc>https://neryth.com/tr/urun/</loc></url>
+    <url><loc>https://neryth.com/en/product/</loc></url>
+    <url><loc>https://neryth.com/tr/cozumler/</loc></url>
+    <url><loc>https://neryth.com/en/solutions/</loc></url>
+    <url><loc>https://neryth.com/tr/fiyatlandirma/</loc></url>
+    <url><loc>https://neryth.com/en/pricing/</loc></url>
+    <url><loc>https://neryth.com/tr/kaynaklar/</loc></url>
+    <url><loc>https://neryth.com/en/resources/</loc></url>
+    <url><loc>https://neryth.com/tr/hakkimizda/</loc></url>
+    <url><loc>https://neryth.com/en/about/</loc></url>
+    <url><loc>https://neryth.com/tr/iletisim/</loc></url>
+    <url><loc>https://neryth.com/en/contact/</loc></url>
 </urlset>

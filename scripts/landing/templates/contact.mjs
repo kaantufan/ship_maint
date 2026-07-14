@@ -1,5 +1,6 @@
 import { SALES_EMAIL } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
+import { createMailto } from '../mailto.mjs';
 import { routeHref } from './route-links.mjs';
 
 function demoMailto(locale) {
@@ -7,7 +8,7 @@ function demoMailto(locale) {
   const body = locale === 'tr'
     ? 'Sektör:\nTesis sayısı:\nEn acil bakım senaryosu:'
     : 'Sector:\nNumber of facilities:\nMost urgent maintenance scenario:';
-  return `mailto:${SALES_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  return createMailto({ to: SALES_EMAIL, subject, body });
 }
 
 export function renderContactPage({ page, language, locale }) {

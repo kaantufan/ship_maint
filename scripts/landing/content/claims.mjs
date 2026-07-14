@@ -8,11 +8,11 @@
  */
 
 export const LEGAL_ROUTE_DEFINITIONS = Object.freeze([
-  Object.freeze({ id: 'security', tr: '/guvenlik.html', en: '/en/security.html', required: true }),
-  Object.freeze({ id: 'privacy', tr: '/gizlilik.html', en: '/en/privacy.html', required: true }),
-  Object.freeze({ id: 'terms', tr: '/kosullar.html', en: '/en/terms.html', required: true }),
-  Object.freeze({ id: 'dpa', tr: '/dpa.html', en: '/en/dpa.html', required: false }),
-  Object.freeze({ id: 'cookies', tr: '/cerezler.html', en: '/en/cookies.html', required: true }),
+  Object.freeze({ id: 'security', tr: '/tr/guvenlik/', en: '/en/security/', required: true }),
+  Object.freeze({ id: 'privacy', tr: '/tr/gizlilik/', en: '/en/privacy/', required: true }),
+  Object.freeze({ id: 'terms', tr: '/tr/kosullar/', en: '/en/terms/', required: true }),
+  Object.freeze({ id: 'dpa', tr: '/tr/dpa/', en: '/en/dpa/', required: false }),
+  Object.freeze({ id: 'cookies', tr: '/tr/cerezler/', en: '/en/cookies/', required: true }),
 ]);
 
 /**

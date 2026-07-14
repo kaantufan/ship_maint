@@ -1,5 +1,6 @@
 import { SALES_EMAIL } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
+import { createMailto } from '../mailto.mjs';
 import { routeHref } from './route-links.mjs';
 
 function renderPrinciples({ principles }) {
@@ -11,7 +12,7 @@ export function renderAboutPage({ page, language, locale }) {
   if (!content?.quote || !Array.isArray(content.principles) || content.principles.length < 3) {
     throw new Error('About page requires a typographic narrative');
   }
-  const mailto = `mailto:${SALES_EMAIL}?subject=${encodeURIComponent(locale === 'tr' ? 'Neryth Hakkında' : 'About Neryth')}`;
+  const mailto = createMailto({ to: SALES_EMAIL, subject: locale === 'tr' ? 'Neryth Demo Talebi' : 'Neryth Demo Request' });
   return `<div class="page-shell page-shell--about">
     <section class="page-intro page-intro--about container" aria-labelledby="page-title">
       <p class="eyebrow">${escapeHtml(page.eyebrow)}</p>

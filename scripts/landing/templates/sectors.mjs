@@ -90,7 +90,7 @@ function renderFullAtlas({ language, locale, sectors }) {
   return `<section id="sector-atlas" class="sector-atlas sector-atlas--full" aria-labelledby="sector-atlas-title" data-sector-atlas>
     <div class="container">
       <div class="sector-atlas__header">
-        <div><p class="eyebrow">${escapeHtml(label)}</p><h2 id="sector-atlas-title">${escapeHtml(language.pages.sectors.heading)}</h2></div>
+        <div><p class="eyebrow">${escapeHtml(label)}</p><h2 id="sector-atlas-title">${escapeHtml(language.pages.solutions.heading)}</h2></div>
         <p class="sector-atlas__intro">${escapeHtml(intro)}</p>
       </div>
       <div class="sector-atlas__featured" aria-label="${escapeHtml(locale === 'tr' ? 'Öne çıkan sektörler' : 'Featured sectors')}">
@@ -114,7 +114,7 @@ function renderCompactAtlas({ language, locale, sectors }) {
     ? 'Sektör değişir; kayıt disiplininin omurgası aynı kalır.'
     : 'The sector changes; the backbone of a good record stays clear.';
   const explore = locale === 'tr' ? '11 sektörün tamamını incele' : 'Explore all 11 sectors';
-  const href = locale === 'tr' ? '/cozumler.html' : '/en/sectors.html';
+  const href = locale === 'tr' ? '/tr/cozumler/' : '/en/solutions/';
   return `<section id="sector-atlas" class="home-section home-atlas sector-atlas sector-atlas--compact" aria-labelledby="sector-title" data-sector-atlas data-motion-scene="sector-atlas">
     <div class="container home-section__grid">
       <div class="home-section__intro"><p class="home-section__index" aria-hidden="true">02</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Bağlamı koruyan' : 'Context-aware')}</p><h2 id="sector-title">${escapeHtml(language.home.sectors.title)}</h2></div>

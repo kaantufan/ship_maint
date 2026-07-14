@@ -2,7 +2,7 @@
   "name": "Neryth",
   "short_name": "Neryth",
   "description": "Bakım operasyonları için kayıt zinciri.",
-  "start_url": "/landing.html",
+  "start_url": "/tr/",
   "scope": "/",
   "display": "standalone",
   "theme_color": "#0b3b45",

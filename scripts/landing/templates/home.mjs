@@ -1,5 +1,7 @@
-import { SALES_EMAIL } from '../config.mjs';
+import { MEDIA_CONTRACT, SALES_EMAIL } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
+import { createMailto } from '../mailto.mjs';
+import { routeHref } from './route-links.mjs';
 import { renderSectorAtlas } from './sectors.mjs';
 
 const demoSubjects = Object.freeze({
@@ -26,6 +28,8 @@ function renderHeroMedia({ locale, assetMap = {} }) {
   const nextLabel = locale === 'tr' ? 'Sonraki adım' : 'Next step';
   const signalValue = locale === 'tr' ? 'Basınç dalgalanması' : 'Pressure variation';
   const nextValue = locale === 'tr' ? 'İnceleme bekliyor' : 'Inspection queued';
+  const imageAlt = MEDIA_CONTRACT.find((media) => media.id === 'home-hero')?.alt?.[locale];
+  if (!imageAlt) throw new Error(`Missing home hero media alt contract: ${locale}`);
 
   const asset = (file) => assetMap[`img/${file}`] ?? assetMap[file];
   const desktopAvif = asset('hero-field-1500.avif');
@@ -40,7 +44,7 @@ function renderHeroMedia({ locale, assetMap = {} }) {
       <source media="(max-width: 47.99rem)" type="image/webp" srcset="/${escapeHtml(mobileWebp)} 768w" sizes="100vw">
       <source type="image/avif" srcset="/${escapeHtml(mediumAvif)} 960w, /${escapeHtml(desktopAvif)} 1500w" sizes="(max-width: 80rem) 92vw, 43rem">
       <source type="image/webp" srcset="/${escapeHtml(mediumWebp)} 960w, /${escapeHtml(desktopWebp)} 1500w" sizes="(max-width: 80rem) 92vw, 43rem">
-      <img data-hero-image src="/${escapeHtml(desktopWebp)}" width="1500" height="938" fetchpriority="high" decoding="async" loading="eager" alt="${escapeHtml(locale === 'tr' ? 'Bir teknisyen pompa odasında sayaç değerini tabletle kaydediyor' : 'A technician records a meter reading on a tablet in a pump room')}" />
+      <img data-hero-image src="/${escapeHtml(desktopWebp)}" width="1500" height="938" fetchpriority="high" decoding="async" loading="eager" alt="${escapeHtml(imageAlt)}" />
     </picture>`
     : '';
 
@@ -62,9 +66,8 @@ function renderHeroMedia({ locale, assetMap = {} }) {
 }
 
 function renderClosing({ copy, locale }) {
-  const subject = encodeURIComponent(demoSubjects[locale] ?? demoSubjects.tr);
-  const mailto = `mailto:${SALES_EMAIL}?subject=${subject}`;
-  const productHref = locale === 'tr' ? '/urun.html' : '/en/product.html';
+  const mailto = createMailto({ to: SALES_EMAIL, subject: demoSubjects[locale] ?? demoSubjects.tr });
+  const productHref = locale === 'tr' ? '/tr/urun/' : '/en/product/';
   return `<section id="closing-loop" class="home-section home-closing" aria-labelledby="closing-title" data-motion-scene="closing-loop">
     <div class="container home-closing__inner">
       <div>
@@ -83,9 +86,8 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
   if (!copy?.hero || !copy?.field || !copy?.sectors || !copy?.workOrder || !copy?.ai || !copy?.trust || !copy?.proof || !copy?.closing) {
     throw new Error('Incomplete home narrative content');
   }
-  const subject = encodeURIComponent(demoSubjects[locale] ?? demoSubjects.tr);
-  const mailto = `mailto:${SALES_EMAIL}?subject=${subject}`;
-  const introHref = '#work-order-story';
+  const mailto = createMailto({ to: SALES_EMAIL, subject: demoSubjects[locale] ?? demoSubjects.tr });
+  const introHref = routeHref(locale, 'solutions');
 
   return `<div class="home-shell">
   <section id="hero" class="home-section home-hero" aria-labelledby="hero-title" data-motion-scene="hero">
@@ -96,7 +98,7 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
         <p class="home-hero__body">${escapeHtml(copy.hero.body)}</p>
         <div class="home-hero__actions">
           <a class="button button--amber" href="${escapeHtml(mailto)}">${escapeHtml(copy.hero.primary)} <span aria-hidden="true">↗</span></a>
-          <a class="text-link" href="${introHref}">${escapeHtml(copy.hero.secondary)} <span aria-hidden="true">↓</span></a>
+          <a class="text-link" href="${escapeHtml(introHref)}">${escapeHtml(copy.hero.secondary)} <span aria-hidden="true">↓</span></a>
         </div>
         <p class="home-hero__note">${escapeHtml(locale === 'tr' ? 'Sentetik demo verisi · Gerçek müşteri kaydı içermez' : 'Synthetic demo data · Contains no customer record')}</p>
       </div>

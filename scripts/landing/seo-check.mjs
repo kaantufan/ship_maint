@@ -126,7 +126,7 @@ export async function checkSeo(rootDir = defaultRoot) {
       .map((candidate) => [candidate.hreflang, candidate.href]));
     assert(alternates.get(locale) === expected, `${file} is missing its reciprocal ${locale} hreflang`);
     assert(alternates.get(locale === 'tr' ? 'en' : 'tr') === expectedCanonical(route, locale === 'tr' ? 'en' : 'tr'), `${file} has an incorrect reciprocal hreflang`);
-    assert(alternates.get('x-default') === expectedCanonical(route, 'tr'), `${file} has an incorrect x-default hreflang`);
+    assert(alternates.get('x-default') === `${SITE_ORIGIN}/`, `${file} has an incorrect x-default hreflang`);
 
     assert(metaValue(html, 'og:title', 'property') === title, `${file} has an incorrect og:title`);
     assert(metaValue(html, 'og:description', 'property') === description, `${file} has an incorrect og:description`);
@@ -162,7 +162,7 @@ export async function checkSeo(rootDir = defaultRoot) {
 
   const manifest = JSON.parse(await readFile(path.join(rootDir, 'site.webmanifest'), 'utf8'));
   assert(manifest.name === 'Neryth' && manifest.short_name === 'Neryth', 'web manifest brand name is incorrect');
-  assert(manifest.start_url === '/landing.html' && manifest.scope === '/', 'web manifest start/scope is incorrect');
+  assert(manifest.start_url === '/tr/' && manifest.scope === '/', 'web manifest start/scope is incorrect');
   assert(Array.isArray(manifest.icons) && manifest.icons.length >= 2, 'web manifest must contain self-hosted icons');
   for (const icon of manifest.icons) await assertLocalAsset(rootDir, icon.src, 'web manifest icon');
   await assertLocalAsset(rootDir, '/favicon.ico', 'favicon');
