@@ -273,8 +273,14 @@ describe('BOM component parent scope', () => {
         db.part.findFirst.mockResolvedValue({ id: 'part-1', system: { facilityId: 'facility-1' } });
         db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1' });
         db.billOfMaterial.create.mockRejectedValue(Object.assign(
-            new Error('BOM_OPERATIONAL_SCOPE_VIOLATION'),
-            { code: 'P2004', meta: { database_error: 'BOM_OPERATIONAL_SCOPE_VIOLATION' } },
+            new Error('Database constraint failed'),
+            {
+                code: 'P2004',
+                meta: {
+                    constraint: 'bill_of_materials_operational_scope_guard',
+                    database_error: 'BOM_OPERATIONAL_SCOPE_VIOLATION',
+                },
+            },
         ));
         const res = createMockRes();
 
@@ -336,6 +342,75 @@ describe('BOM component parent scope', () => {
         expect(res.body.error).toEqual({
             code: 'BOM_REFERENCE_NOT_FOUND',
             message: 'Part or inventory item not found',
+        });
+    });
+
+    it('re-scopes the successful PUT read before serializing inventory stock', async () => {
+        db.part.findFirst.mockResolvedValue({
+            id: 'part-1',
+            system: { facilityId: 'facility-1' },
+        });
+        db.billOfMaterial.updateMany.mockResolvedValue({ count: 1 });
+        db.billOfMaterial.findFirst.mockResolvedValue({
+            id: 'bom-1',
+            quantity: 2,
+            inventoryItem: { currentStock: 8, minimumStock: 2 },
+        });
+        const res = createMockRes();
+
+        await getRouteHandler('put', '/:partId/bom/:bomId')(
+            createMockReq({
+                user: createMockUser({ role: UserRole.ADMIN }),
+                params: { partId: 'part-1', bomId: 'bom-1' },
+                body: { quantity: 2 },
+            }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(db.billOfMaterial.findFirst).toHaveBeenCalledTimes(1);
+        expect(db.billOfMaterial.findFirst).toHaveBeenCalledWith({
+            where: {
+                id: 'bom-1',
+                companyId: 'company-1',
+                partId: 'part-1',
+                part: {
+                    companyId: 'company-1',
+                    deletedAt: null,
+                    system: {
+                        companyId: 'company-1',
+                        deletedAt: null,
+                        facilityId: 'facility-1',
+                        facility: {
+                            companyId: 'company-1',
+                            deletedAt: null,
+                            isActive: true,
+                        },
+                    },
+                },
+                inventoryItem: {
+                    companyId: 'company-1',
+                    deletedAt: null,
+                    facilityId: 'facility-1',
+                    facility: {
+                        companyId: 'company-1',
+                        deletedAt: null,
+                        isActive: true,
+                    },
+                },
+            },
+            include: {
+                inventoryItem: {
+                    select: {
+                        id: true,
+                        name: true,
+                        partNumber: true,
+                        unit: true,
+                        currentStock: true,
+                        minimumStock: true,
+                    },
+                },
+            },
         });
     });
 

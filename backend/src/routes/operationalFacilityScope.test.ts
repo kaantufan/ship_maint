@@ -586,8 +586,15 @@ describe('operational facility scope', () => {
         expect(db.$queryRaw).toHaveBeenCalledTimes(1);
         const inventorySql = db.$queryRaw.mock.calls[0];
         const inventorySqlText = inventorySql[0].join(' ');
+        const inventorySqlTemplate = inventorySql[0]
+            .join('__BIND__')
+            .replace(/\s+/g, ' ')
+            .trim();
         expect(inventorySqlText).toContain('INNER JOIN facilities');
-        expect(inventorySqlText).toContain('item."deletedAt" IS NULL');
+        expect(inventorySqlTemplate).toContain(
+            'WHERE item."currentStock" <= item."minimumStock"'
+        );
+        expect(inventorySqlTemplate).toContain('AND item."deletedAt" IS NULL');
         expect(inventorySqlText).toContain('item."facilityId" IS NOT NULL');
         expect(inventorySqlText).toContain('item."companyId"');
         expect(inventorySqlText).toContain('item."facilityId" = facility.id');
@@ -677,10 +684,20 @@ describe('operational facility scope', () => {
         expect(res.statusCode).toBe(200);
         const inventorySql = db.$queryRaw.mock.calls[0];
         const inventorySqlText = inventorySql[0].join(' ');
+        const inventorySqlTemplate = inventorySql[0]
+            .join('__BIND__')
+            .replace(/\s+/g, ' ')
+            .trim();
         expect(inventorySqlText).toContain('item."deletedAt" IS NULL');
         expect(inventorySqlText).toContain('facility."companyId" = item."companyId"');
         expect(inventorySqlText).toContain('facility."deletedAt" IS NULL');
         expect(inventorySqlText).toContain('facility."isActive" = true');
+        expect(inventorySqlTemplate).toContain(
+            'AND (__BIND__::text IS NULL OR item."facilityId" = __BIND__)'
+        );
+        expect(inventorySqlTemplate).toContain(
+            'OR item."facilityId" = ANY(__BIND__::text[]))'
+        );
         expect(inventorySql).toContain('company-1');
         expect(inventorySql.filter((value: unknown) => value === 'facility-1')).toHaveLength(2);
         expect(inventorySql).toContainEqual(['facility-1']);
