@@ -7,6 +7,7 @@ import { DownloadSimple as Download, X, ArrowsClockwise as RefreshCw, CheckCircl
 import { useServiceWorkerUpdate } from '../hooks/useServiceWorkerUpdate';
 import { hapticFeedback } from '../utils/pwa';
 import { useTranslation } from 'react-i18next';
+import { useEffect } from 'react';
 
 export default function UpdatePrompt() {
     const { t } = useTranslation();
@@ -18,12 +19,18 @@ export default function UpdatePrompt() {
         dismissOfflineReady,
     } = useServiceWorkerUpdate();
 
+    useEffect(() => {
+        if (!offlineReady || needRefresh) return undefined;
+        const timeout = window.setTimeout(dismissOfflineReady, 8000);
+        return () => window.clearTimeout(timeout);
+    }, [dismissOfflineReady, needRefresh, offlineReady]);
+
     return (
         <AnimatePresence>
             {/* Update Available */}
             {needRefresh && (
                 <motion.div
-                    className="fixed bottom-20 lg:bottom-6 left-4 right-4 lg:left-auto lg:right-6 lg:w-96 z-50
+                    className="fixed bottom-48 sm:bottom-24 lg:bottom-6 left-4 right-4 lg:left-auto lg:right-6 lg:w-96 z-50
                                bg-n-accent text-white rounded-lg shadow-elevated
                                p-4 flex items-start gap-3"
                     initial={{ y: 100, opacity: 0, scale: 0.9 }}
@@ -65,7 +72,8 @@ export default function UpdatePrompt() {
                     </div>
                     <button
                         onClick={dismissUpdate}
-                        className="text-white/50 hover:text-white p-0.5 transition-colors duration-200"
+                        aria-label={t('common.close')}
+                        className="min-h-11 min-w-11 flex items-center justify-center text-white/70 hover:text-white transition-colors duration-200"
                     >
                         <X className="w-4 h-4" />
                     </button>
@@ -75,7 +83,7 @@ export default function UpdatePrompt() {
             {/* Offline Ready */}
             {offlineReady && !needRefresh && (
                 <motion.div
-                    className="fixed bottom-20 lg:bottom-6 left-4 right-4 lg:left-auto lg:right-6 lg:w-80 z-50
+                    className="fixed bottom-48 sm:bottom-24 lg:bottom-6 left-4 right-4 lg:left-auto lg:right-6 lg:w-80 z-50
                                bg-n-ok text-white rounded-lg shadow-elevated
                                p-4 flex items-center gap-3"
                     initial={{ y: 100, opacity: 0, scale: 0.9 }}
@@ -92,7 +100,8 @@ export default function UpdatePrompt() {
                     </div>
                     <button
                         onClick={dismissOfflineReady}
-                        className="text-white/50 hover:text-white p-0.5 transition-colors duration-200"
+                        aria-label={t('common.close')}
+                        className="min-h-11 min-w-11 flex items-center justify-center text-white/70 hover:text-white transition-colors duration-200"
                     >
                         <X className="w-4 h-4" />
                     </button>

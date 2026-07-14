@@ -72,6 +72,14 @@ export const queryKeys = {
         capabilities: () => ['inventory', 'capabilities'] as const,
         legacy: () => ['inventory', 'legacy'] as const,
         list: (params: InventoryListParams = {}) => ['inventory', 'list', params] as const,
+        detail: (id: string) => ['inventory', 'detail', id] as const,
+        movements: (id: string) => ['inventory', 'movements', id] as const,
+        mutableRoots: () => [
+            ['inventory', 'list'],
+            ['inventory', 'detail'],
+            ['inventory', 'bom'],
+            ['inventory', 'movements'],
+        ] as const,
         forBom: (facilityId: string) => {
             if (typeof facilityId !== 'string' || !facilityId.trim()) {
                 throw new Error('A non-empty facility id is required for BOM inventory');

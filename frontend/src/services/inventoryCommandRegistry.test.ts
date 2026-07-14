@@ -2,11 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     clearInventoryCommand,
     clearInventoryCommandRegistry,
-    getInventoryCommandKey,
+    getInventoryCommand,
+    getUnresolvedInventoryCommands,
+    INVENTORY_COMMAND_STORAGE_KEY,
 } from './inventoryCommandRegistry';
 
 describe('inventoryCommandRegistry', () => {
     beforeEach(() => {
+        sessionStorage.clear();
         clearInventoryCommandRegistry();
         vi.spyOn(crypto, 'randomUUID')
             .mockReturnValueOnce('00000000-0000-4000-8000-000000000001')
@@ -17,15 +20,102 @@ describe('inventoryCommandRegistry', () => {
     afterEach(() => vi.restoreAllMocks());
 
     it('keeps a key for the same principal, item, and fingerprint but rotates on payload change', () => {
-        const first = getInventoryCommandKey('principal-a', 'adjustment', 'item-1', 'payload-a');
-        expect(getInventoryCommandKey('principal-a', 'adjustment', 'item-1', 'payload-a')).toBe(first);
-        expect(getInventoryCommandKey('principal-a', 'adjustment', 'item-1', 'payload-b')).not.toBe(first);
+        const payload = { type: 'REMOVE' as const, quantity: 1, reason: 'Issued', expectedVersion: 7 };
+        const first = getInventoryCommand('principal-a', 'adjustment', 'item-1', payload);
+        expect(getInventoryCommand('principal-a', 'adjustment', 'item-1', payload).idempotencyKey).toBe(first.idempotencyKey);
+        expect(getInventoryCommand('principal-a', 'adjustment', 'item-1', { ...payload, quantity: 2 }).idempotencyKey)
+            .not.toBe(first.idempotencyKey);
     });
 
     it('isolates principals and rotates after a definitive clear', () => {
-        const first = getInventoryCommandKey('principal-a', 'facility-mapping', 'item-1', 'payload-a');
-        expect(getInventoryCommandKey('principal-b', 'facility-mapping', 'item-1', 'payload-a')).not.toBe(first);
+        const payload = { facilityId: 'facility-1', reason: 'Register', expectedVersion: 4 };
+        const first = getInventoryCommand('principal-a', 'facility-mapping', 'item-1', payload);
+        expect(getInventoryCommand('principal-b', 'facility-mapping', 'item-1', payload).idempotencyKey)
+            .not.toBe(first.idempotencyKey);
         clearInventoryCommand('principal-a', 'facility-mapping', 'item-1');
-        expect(getInventoryCommandKey('principal-a', 'facility-mapping', 'item-1', 'payload-a')).not.toBe(first);
+        expect(getInventoryCommand('principal-a', 'facility-mapping', 'item-1', payload).idempotencyKey)
+            .not.toBe(first.idempotencyKey);
+    });
+
+    it('persists the exact unresolved REMOVE payload and rehydrates it after a module reset', async () => {
+        const payload = {
+            type: 'REMOVE' as const,
+            quantity: 3,
+            reason: 'Issued to WO-7',
+            expectedVersion: 9,
+        };
+        const command = getInventoryCommand('principal-a', 'adjustment', 'item-1', payload);
+        expect(command).toStrictEqual({
+            kind: 'adjustment',
+            itemId: 'item-1',
+            fingerprint: JSON.stringify(payload),
+            idempotencyKey: '00000000-0000-4000-8000-000000000001',
+            payload,
+        });
+
+        vi.resetModules();
+        const reloaded = await import('./inventoryCommandRegistry');
+        expect(reloaded.getUnresolvedInventoryCommands('principal-a')).toStrictEqual([command]);
+    });
+
+    it('persists count-correction and mapping drafts, rotates on conscious payload change, and clears definitively', () => {
+        const correction = getInventoryCommand('principal-a', 'adjustment', 'item-1', {
+            type: 'COUNT_CORRECTION', newQuantity: 8, reason: 'Counted', expectedVersion: 7,
+        });
+        const mapping = getInventoryCommand('principal-a', 'facility-mapping', 'legacy-1', {
+            facilityId: 'facility-2', reason: 'Register', expectedVersion: 4,
+        });
+        expect(getUnresolvedInventoryCommands('principal-a')).toStrictEqual([correction, mapping]);
+
+        const changed = getInventoryCommand('principal-a', 'facility-mapping', 'legacy-1', {
+            facilityId: 'facility-1', reason: 'Register', expectedVersion: 4,
+        });
+        expect(changed.idempotencyKey).not.toBe(mapping.idempotencyKey);
+        expect(getUnresolvedInventoryCommands('principal-a')).toStrictEqual([correction, changed]);
+
+        clearInventoryCommand('principal-a', 'adjustment', 'item-1');
+        expect(getUnresolvedInventoryCommands('principal-a')).toStrictEqual([changed]);
+    });
+
+    it('discards corrupted, unsupported-version, and foreign-principal storage without crossing principals', async () => {
+        sessionStorage.setItem(INVENTORY_COMMAND_STORAGE_KEY, '{broken');
+        vi.resetModules();
+        const invalidReload = await import('./inventoryCommandRegistry');
+        expect(invalidReload.getUnresolvedInventoryCommands('principal-a')).toStrictEqual([]);
+        expect(sessionStorage.getItem(INVENTORY_COMMAND_STORAGE_KEY)).toBeNull();
+
+        sessionStorage.setItem(INVENTORY_COMMAND_STORAGE_KEY, JSON.stringify({ version: 99, principal: 'principal-a', commands: [] }));
+        expect(getUnresolvedInventoryCommands('principal-a')).toStrictEqual([]);
+
+        sessionStorage.setItem(INVENTORY_COMMAND_STORAGE_KEY, JSON.stringify({
+            version: 1,
+            principal: 'principal-a',
+            commands: [{
+                kind: 'adjustment',
+                itemId: 'item-1',
+                fingerprint: JSON.stringify({ type: 'REMOVE', quantity: 1, reason: 'Issued', expectedVersion: 7, injected: true }),
+                idempotencyKey: 'not-a-uuid',
+                payload: { type: 'REMOVE', quantity: 1, reason: 'Issued', expectedVersion: 7, injected: true },
+            }],
+        }));
+        vi.resetModules();
+        const invalidSchemaReload = await import('./inventoryCommandRegistry');
+        expect(invalidSchemaReload.getUnresolvedInventoryCommands('principal-a')).toStrictEqual([]);
+        expect(sessionStorage.getItem(INVENTORY_COMMAND_STORAGE_KEY)).toBeNull();
+
+        getInventoryCommand('principal-a', 'adjustment', 'item-1', {
+            type: 'REMOVE', quantity: 1, reason: 'Issued', expectedVersion: 7,
+        });
+        expect(getUnresolvedInventoryCommands('principal-b')).toStrictEqual([]);
+        expect(sessionStorage.getItem(INVENTORY_COMMAND_STORAGE_KEY)).toBeNull();
+    });
+
+    it('clears the persisted registry at a session boundary', () => {
+        getInventoryCommand('principal-a', 'adjustment', 'item-1', {
+            type: 'REMOVE', quantity: 1, reason: 'Issued', expectedVersion: 7,
+        });
+        clearInventoryCommandRegistry();
+        expect(sessionStorage.getItem(INVENTORY_COMMAND_STORAGE_KEY)).toBeNull();
+        expect(getUnresolvedInventoryCommands('principal-a')).toStrictEqual([]);
     });
 });

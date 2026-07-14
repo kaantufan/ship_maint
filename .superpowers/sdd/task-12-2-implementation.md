@@ -1,87 +1,77 @@
-# Task 12.2 — Facility-safe inventory UI implementation report
+# Task 12.2 — Inventory uncertain-command hardening report
 
 Date: 2026-07-14
-Scope: CP2 Task 12.2 only
-Implementation branch: `codex/maintenance-inventory-procurement-audit-plan`
+Scope: CP2 Task 12.2 re-review 2
+Branch: `codex/maintenance-inventory-procurement-audit-plan`
 
 ## Outcome
 
-The inventory page now treats fresh backend capabilities as the sole authority for mutation controls, requires a usable facility prerequisite for facility-bound commands, and persists idempotency keys across the entire uncertain-command lifecycle. The review round reported P0=0, P1=2, and P2=7; every P1/P2 finding was reproduced by focused tests and closed in this fix.
+The re-review reported P0=0, P1=2, and P2=7. Every P1/P2 finding was reproduced or converted into an executable contract, implemented, and re-verified. Inventory adjustments and legacy facility mappings now survive a hard reload with the exact original payload, optimistic version, UUID idempotency key, and principal scope. Structured backend failures are normalized across both the real Axios interceptor shape and the pre-interceptor shape.
 
-No database, backend, dependency, infrastructure, Prisma baseline, tenant resolver, test-infrastructure, or `god-dashboard/` file was changed.
+No backend, database, dependency, infrastructure, Prisma baseline, tenant resolver, test-infrastructure, or `god-dashboard/` file changed.
 
-## Review findings closed
+## Findings closed
 
-- Persisted adjustment and legacy-mapping UUIDs in a principal + item + payload-fingerprint registry outside modal lifecycle state. Cancel, Escape, backdrop close, route close, and reopen reuse the same UUID; payload changes rotate it; success or definitive application rejection clears it; logout/session/principal changes clear the entire registry.
-- Classified no-response, timeout/abort, HTTP 408/425/429, and every 5xx response as uncertain. Only success or a structured non-retryable backend application rejection is definitive. Focused tests include 502/503/504 after-commit-style outcomes.
-- Made capabilities usable only after a fresh successful query. Fetching, error, and live revocation fail closed and close/guard catalog, adjustment, mapping, and delete workflows.
-- Added explicit facility loading, error/retry, and empty states. Creation and legacy mapping stay closed until at least one accessible facility is freshly available.
-- Replaced raw backend messages with localized error-code mappings for `PART_NUMBER_CONFLICT`, `INVENTORY_ITEM_IN_USE`, `INVENTORY_FACILITY_IMMUTABLE`, `INVENTORY_FACILITY_UNASSIGNED`, `FACILITY_ACCESS_DENIED`, and `INVENTORY_STOCK_OVERFLOW`.
-- Hardened update/delete exact-version payloads, conflict refresh/close behavior, and item-in-use recovery.
-- Completed the legacy mapping state-machine coverage for double-submit, uncertain retry, payload rotation, definitive rejection, immutable mapping, and all close/reopen paths.
-- Localized shared modal/confirmation/search accessibility copy and enforced 44px minimum dialog targets.
-- Widened the desktop facility filter column to 280px so the full Turkish option is visible.
+- Normalize real post-interceptor `errorCode + string error` failures and pre-interceptor structured failures. HTTP 408/425/429, all 5xx responses, no response, and `success: false` transport outcomes cannot become false success.
+- Persist unresolved `REMOVE`, `COUNT_CORRECTION`, and legacy-mapping commands in versioned principal-scoped `sessionStorage`. Corrupt, foreign-principal, duplicate, or schema-invalid envelopes are rejected safely.
+- Rehydrate the exact original payload, `expectedVersion`, and UUID after a hard reload. A newer recovery fetch is used only for display/current-state context and never silently converts the retry into a new command.
+- Rotate the UUID on payload changes; clear it only on success, definitive application rejection, or authenticated session boundary.
+- Invalidate only mutable inventory query roots after mutation. Capabilities and legacy reconciliation are not accidentally refreshed; legacy is invalidated explicitly only after mapping.
+- Normalize stale facility filters against fresh membership, close facility-bound drafts on live revocation, and reject whitespace-only mapping reasons.
+- Lock synchronous delete submissions, expose pending state, and prevent Escape/backdrop/cancel closure while the delete request is in flight.
+- Enforce modal autofocus/trapping over enabled visible controls only, including Shift+Tab, one-control dialogs, inert/hidden descendants, and exact trigger restoration.
+- Send strict mutation bodies with no `undefined` fields and treat server-side `{ success: false }` as failure.
+- Move the one-time PWA offline-ready toast to the mobile safe area, give its localized close action a 44×44 minimum target, and auto-dismiss it after eight seconds.
 
-## Files changed in the review fix
+## Files changed
 
-- `frontend/src/pages/Inventory.tsx` and `Inventory.test.tsx`: fail-closed capability/facility state machines, localized application errors, exact command/version behavior, persistent command keys, and 51 focused page tests.
-- `frontend/src/services/inventoryCommandRegistry.ts` and test: principal-scoped stable command-key registry.
-- `frontend/src/services/sessionBoundary.ts`: clears command keys at every authenticated-session boundary.
-- `frontend/src/components/Modal.tsx`, `SearchInput.tsx`, `ConfirmDialog.tsx`, and tests: localized accessible names/defaults, focus behavior, and 44px targets.
-- `frontend/src/i18n/locales/{en,tr,de,es,fr,ja,ko,pt,ru,zh,ar}.json`: 14 additional inventory strings with real translations at full parity.
+- `frontend/src/pages/Inventory.tsx` and `Inventory.test.tsx`: hard-reload command recovery, exact command retries, facility revocation, mutation invalidation, delete locking, strict payloads, and 62 page tests.
+- `frontend/src/services/inventoryCommandRegistry.ts` and test: versioned, validated, principal-scoped unresolved-command persistence.
+- `frontend/src/services/inventoryFailure.ts` and test: transport/application failure normalization and 15 exact-shape tests.
+- `frontend/src/services/queryKeys.ts` and test: explicit mutable inventory roots.
+- `frontend/src/components/Modal.tsx` and test: visible/enabled focus contract and trigger restoration.
+- `frontend/src/components/UpdatePrompt.tsx` and test: mobile safe-area placement, 44px close target, and timed dismissal.
 
 ## TDD evidence
 
-The strengthened focused suite was run before the fix and produced 29 failures / 24 passes. The final focused command covers the inventory page, command registry, API/query-key contracts, and shared modal/search/confirmation components:
+- Re-review RED: 5 focused files, 100 tests; 24 failed and 76 passed.
+- Re-review GREEN before final browser finding: 9 focused files, 123/123 passed.
+- Final toast regression test: 1/1 passed after moving the toast from `bottom-36` to `bottom-48`.
+- Final full frontend suite after the last code change: 68 files, 672/672 passed.
 
-- 7 files passed
-- 88/88 tests passed
-- `Inventory.test.tsx`: 51/51 passed
-- Runner warnings: 0
+## Production-bundle browser validation
 
-## Browser validation
+Playwright CLI exercised the final production Vite bundle at `http://127.0.0.1:4173/inventory` with deterministic authenticated API routes.
 
-Playwright CLI exercised the production Vite bundle at `http://127.0.0.1:4173/inventory` with deterministic authenticated API routes. This was the real production frontend bundle, not a component harness.
-
-Validated states and viewports:
-
-| Viewport/state | Result |
+| State | Verified result |
 |---|---|
-| 360×800 normal + adjustment modal | No horizontal overflow; close/cancel/save targets at least 44px |
-| 390×844 normal | No horizontal overflow |
-| 1440×900 normal | No horizontal overflow; facility selector 280px and full label visible |
-| 1440×900 legacy mapping | No default facility; close/cancel/submit targets at least 44px |
-| Capability revoked/error | Every mutation control fails closed; explicit retry state on error |
-| Facility error | Create/filter/stock adjustment fail closed; explicit retry and mapping blocker |
+| 360×800 normal | No horizontal overflow; 44px stock actions remain reachable. |
+| 360×800 offline-ready toast | Toast and stock action do not overlap; close target is at least 44×44; adjustment modal opens while toast is visible; toast auto-dismisses. |
+| 360×800 adjustment modal | Labelled dialog, enabled autofocus target, keyboard close, and 44px actions. |
+| 390×844 normal | No horizontal overflow; card actions remain visible. |
+| 1440×900 normal | Desktop table, facility context, and mutation controls render cleanly. |
+| 1440×900 legacy reconciliation | Quarantined legacy item and facility-assignment affordance render cleanly. |
+| Capability 503 | Two expected failed-resource console errors; all mutation controls fail closed. |
+| Facility 503 | Two expected failed-resource console errors; explicit retry/blocker state renders. |
+| Fault restoration | Capability/facility errors disappear, normal actions return, console errors/warnings are 0/0. |
 
-Final evidence paths:
-
-- `output/playwright/task-12-2/inventory-fix-360x800.png`
-- `output/playwright/task-12-2/inventory-fix-360x800-adjustment.png`
-- `output/playwright/task-12-2/inventory-fix-390x844.png`
-- `output/playwright/task-12-2/inventory-fix-1440x900.png`
-- `output/playwright/task-12-2/inventory-fix-1440x900-legacy.png`
-- `output/playwright/task-12-2/inventory-fix-1440-capability-revoked.png`
-- `output/playwright/task-12-2/inventory-fix-1440-capability-error.png`
-- `output/playwright/task-12-2/inventory-fix-1440-facility-error.png`
-
-The capability-error and facility-error captures were re-taken after an 8.8-second settled-state wait and compositor repaint, then visually inspected at original resolution; neither contains missing/black repaint artifacts. The local `output/` evidence remains gitignored.
+Tracked semantic evidence is under `.superpowers/sdd/evidence/task-12-2/`. Visually inspected screenshots are under the gitignored `output/playwright/task-12-2-r2/`. The compositor produced black repaint artifacts in two preliminary screenshots; both captures were discarded and re-taken with settled/animation-disabled rendering before this report.
 
 ## Final quality gates
 
-- Focused Vitest: 7 files, 88/88 passed.
-- Full frontend Vitest: 66 files, 637/637 passed.
+- Focused Vitest: 9 files, 123/123 passed.
+- Full frontend Vitest: 68 files, 672/672 passed.
 - Frontend ESLint with `--max-warnings=0`: passed, 0 warnings.
 - Frontend `tsc --noEmit`: passed.
-- Frontend production build: passed; 7,188 modules transformed.
-- Strict i18n parity: all 11 locales at 2,317 keys; missing 0, extra 0, empty 0.
+- Frontend production build: passed; 7,189 modules transformed.
+- Strict i18n parity: 11 locales at 2,317 keys; missing 0, extra 0, empty 0.
 - i18n sector-leak check: passed.
-- Browser required-state validation: passed; 44px targets and zero horizontal overflow confirmed.
+- Final production browser matrix: passed, including injected-fault restore at 0 errors / 0 warnings.
 - `git diff --check`: passed.
 
-## Risk and boundary notes
+## Risk and boundaries
 
-- The client intentionally retains a command UUID whenever delivery/application outcome is uncertain. This prevents duplicate stock effects but means the same principal and unchanged payload will continue to reuse that key until a definitive result or session boundary.
-- Capability and facility queries deliberately fail closed during refreshes. This can temporarily hide/disable mutation controls on slow networks, which is safer than authorizing from stale state.
-- Injected 503 browser scenarios naturally emit failed-resource entries while the fault is active; the rendered settled states were checked separately and the final screenshots are clean.
-- No live production database command was executed by this frontend-owned task. Backend transaction/idempotency contracts remain covered by the preceding CP2 backend tasks.
+- Uncertain commands intentionally remain pending until a success, a definitive application rejection, or a session boundary. This prevents duplicate stock effects at the cost of requiring an explicit same-command retry.
+- Principal scope is stable across hard reloads (`companyId:userId`) and is cleared by the existing authenticated session-boundary reset. A different principal cannot consume another principal's unresolved command.
+- Browser 503 injection deliberately produces failed-resource console errors while the fault is active; the post-restore clean console is the release condition.
+- No live database or production deployment operation was executed in this frontend-owned task.

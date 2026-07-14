@@ -114,6 +114,19 @@ describe('queryKeys.inventory', () => {
             .toEqual(queryKeys.inventory.all());
     });
 
+    it('exposes exact mutable-data roots without including capabilities or legacy reconciliation', () => {
+        expect(queryKeys.inventory.mutableRoots()).toStrictEqual([
+            ['inventory', 'list'],
+            ['inventory', 'detail'],
+            ['inventory', 'bom'],
+            ['inventory', 'movements'],
+        ]);
+        expect(queryKeys.inventory.mutableRoots()).not.toContainEqual(queryKeys.inventory.capabilities());
+        expect(queryKeys.inventory.mutableRoots()).not.toContainEqual(queryKeys.inventory.legacy());
+        expect(queryKeys.inventory.detail('item-1')).toStrictEqual(['inventory', 'detail', 'item-1']);
+        expect(queryKeys.inventory.movements('item-1')).toStrictEqual(['inventory', 'movements', 'item-1']);
+    });
+
     it('rejects a missing or blank BOM facility scope', () => {
         expect(() => queryKeys.inventory.forBom(undefined as never)).toThrow();
         expect(() => queryKeys.inventory.forBom('')).toThrow();
