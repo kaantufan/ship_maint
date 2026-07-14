@@ -71,6 +71,18 @@ test('build emits every bilingual route with reciprocal language metadata', asyn
   assert.match(english, /id="trust-boundary"/);
 });
 
+test('build keeps unapproved legal routes and footer links out of the preview tree', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  const result = await buildLanding({ outDir, publish: false });
+  const files = result.files.join('\n');
+  const turkish = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  const english = await readFile(path.join(outDir, 'en/index.html'), 'utf8');
+  assert.doesNotMatch(files, /(?:guvenlik|gizlilik|kosullar|cerezler|security|privacy|terms|cookies|dpa)\.html/);
+  assert.doesNotMatch(turkish, /(?:guvenlik|gizlilik|kosullar|cerezler|security|privacy|terms|cookies|dpa)\.html/);
+  assert.doesNotMatch(english, /(?:security|privacy|terms|cookies|dpa)\.html/);
+  assert.equal(result.releaseGate.status, 'HOLD');
+});
+
 test('home contains the whole maintenance proof chain before JavaScript runs', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   const result = await buildLanding({ outDir, publish: false });

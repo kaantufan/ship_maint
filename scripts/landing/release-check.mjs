@@ -6,7 +6,7 @@ const TEXT_EXT = /\.(?:html|css|js|mjs|json|xml|txt|webmanifest|svg)$/i;
 const forbiddenText = [
   /\x54\x4f\x44\x4f/i,
   /\x46\x49\x58\x4d\x45/i,
-  /placeholder/i,
+  /placeholder|lorem ipsum|legal review|do not publish|internal only|\b(?:legal|security|privacy|terms|cookie)\s+draft\b|\bdraft\s+(?:legal|security|privacy|terms|cookie)\b|\[draft\]|\bdraft\s*[-:]/i,
   /localhost|127\.0\.0\.1/i,
   /neryth\.app|app\.neryth\.io/i,
   /__activate_edit_mode|\bpostMessage\s*\(/i,

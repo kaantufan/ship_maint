@@ -97,3 +97,9 @@ test('release check ignores comment slashes that are not URL tokens', async () =
   await writeFile(path.join(root, 'landing.html'), '<script>\n// keep this local comment\nconst ready = true;\n</script>');
   await checkRelease(root, ['landing.html']);
 });
+
+test('release check rejects legal/security draft markers before publication', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'landing-release-'));
+  await writeFile(path.join(root, 'security.html'), '<main>LEGAL DRAFT: pending reviewer approval</main>');
+  await assert.rejects(() => checkRelease(root, ['security.html']), /forbidden content/);
+});

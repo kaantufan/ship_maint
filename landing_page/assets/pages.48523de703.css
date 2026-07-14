@@ -615,12 +615,16 @@
 }
 
 .resource-path__list li {
+  display: grid;
+  grid-template-columns: 2.7rem minmax(0, 1fr);
+  gap: 1rem;
+  align-items: center;
   border-block-end: 1px solid var(--line);
 }
 
 .resource-path__list a {
   display: grid;
-  grid-template-columns: 2.7rem minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 1rem;
   align-items: center;
   min-block-size: 4.8rem;
@@ -738,6 +742,7 @@
   .honest-scope,
   .honest-process,
   .resource-path,
+  .resource-note,
   .about-principles,
   .contact-agenda {
     grid-template-columns: 1fr;

@@ -2,12 +2,14 @@ import { APP_ORIGIN, ROUTES, SALES_EMAIL, SITE_ORIGIN } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
 import { en } from '../content/en.mjs';
 import { tr } from '../content/tr.mjs';
+import { LEGAL_DOCUMENTS } from '../content/claims.mjs';
+import { approvedDocuments, approvedLegalRoutes } from '../claims-check.mjs';
 
 const CONTENT = Object.freeze({ tr, en });
 const mailto = `mailto:${SALES_EMAIL}`;
 
-function getRoute(routeId) {
-  const route = ROUTES.find((candidate) => candidate.id === routeId);
+function getRoute(routeId, routes = ROUTES) {
+  const route = routes.find((candidate) => candidate.id === routeId);
   if (!route) throw new Error(`Unknown landing route: ${routeId}`);
   return route;
 }
@@ -20,12 +22,21 @@ function absoluteRouteHref(route, locale) {
   return `${SITE_ORIGIN}${routeHref(route, locale)}`;
 }
 
-function getContent(locale, routeId) {
+function getContent(locale, routeId, legalDocuments = []) {
   const language = CONTENT[locale];
   if (!language) throw new Error(`Unsupported landing locale: ${locale}`);
   const page = language.pages[routeId];
-  if (!page) throw new Error(`Missing ${locale} landing content for route: ${routeId}`);
-  return { language, page };
+  if (page) return { language, page, legalDocument: null };
+  const legalDocument = legalDocuments.find((document) => document.id === routeId && document.locale === locale);
+  if (!legalDocument) throw new Error(`Missing ${locale} landing content for route: ${routeId}`);
+  return {
+    language,
+    legalDocument,
+    page: {
+      title: legalDocument.title,
+      description: legalDocument.description || legalDocument.title,
+    },
+  };
 }
 
 function renderAssetLink(assetMap, key, attributes) {
@@ -44,16 +55,16 @@ function renderNavLink({ href, label, current = false, className = '' }) {
   return `<a${classes} href="${escapeHtml(href)}"${currentAttribute}>${escapeHtml(label)}</a>`;
 }
 
-function renderNavigation({ language, locale, routeId, drawer = false }) {
-  const route = getRoute(routeId);
-  const securityRoute = getRoute('home');
+function renderNavigation({ language, locale, routeId, routes, drawer = false }) {
+  const route = getRoute(routeId, routes);
+  const securityRoute = getRoute('home', routes);
   const links = [
-    { id: 'product', label: language.nav.product, href: routeHref(getRoute('product'), locale) },
-    { id: 'sectors', label: language.nav.sectors, href: routeHref(getRoute('sectors'), locale) },
-    { id: 'security', label: language.nav.security, href: `${routeHref(securityRoute, locale)}#trust-boundary` },
-    { id: 'pricing', label: language.nav.pricing, href: routeHref(getRoute('pricing'), locale) },
-    { id: 'resources', label: language.nav.resources, href: routeHref(getRoute('resources'), locale) },
-    { id: 'about', label: language.nav.about, href: routeHref(getRoute('about'), locale) },
+    { id: 'product', label: language.nav.product, href: routeHref(getRoute('product', routes), locale) },
+    { id: 'sectors', label: language.nav.sectors, href: routeHref(getRoute('sectors', routes), locale) },
+    { id: 'trust', label: language.nav.security, href: `${routeHref(securityRoute, locale)}#trust-boundary` },
+    { id: 'pricing', label: language.nav.pricing, href: routeHref(getRoute('pricing', routes), locale) },
+    { id: 'resources', label: language.nav.resources, href: routeHref(getRoute('resources', routes), locale) },
+    { id: 'about', label: language.nav.about, href: routeHref(getRoute('about', routes), locale) },
   ];
   const list = links.map((link) => `<li>${renderNavLink({
     href: link.href,
@@ -68,18 +79,18 @@ function renderNavigation({ language, locale, routeId, drawer = false }) {
   return `<ul class="${listClass}">${list}<li class="nav-list__login">${login}</li><li>${demo}</li><li>${languageLink}</li></ul>`;
 }
 
-function renderStaticHeader({ language, locale, routeId }) {
-  const homeHref = routeHref(getRoute('home'), locale);
+function renderStaticHeader({ language, locale, routeId, routes }) {
+  const homeHref = routeHref(getRoute('home', routes), locale);
   return `<header class="site-header">
   <div class="site-header__inner container">
     <a class="brand" href="${escapeHtml(homeHref)}" aria-label="Neryth — ${escapeHtml(language.languageName)}">
       <span class="brand__mark" aria-hidden="true">N</span><span class="brand__word">Neryth</span>
     </a>
     <nav class="site-nav" aria-label="${escapeHtml(language.nav.navigationLabel)}" data-nav-static>
-      ${renderNavigation({ language, locale, routeId })}
+      ${renderNavigation({ language, locale, routeId, routes })}
     </nav>
     <div class="site-header__actions">
-      <a class="language-link language-link--header" href="${escapeHtml(routeHref(getRoute(routeId), locale === 'tr' ? 'en' : 'tr'))}" aria-label="${escapeHtml(language.nav.languageLabel)}">${escapeHtml(language.alternateLanguageName)}</a>
+      <a class="language-link language-link--header" href="${escapeHtml(routeHref(getRoute(routeId, routes), locale === 'tr' ? 'en' : 'tr'))}" aria-label="${escapeHtml(language.nav.languageLabel)}">${escapeHtml(language.alternateLanguageName)}</a>
       <button class="menu-button" type="button" data-nav-trigger aria-controls="site-nav-drawer" aria-expanded="false">
         <span class="menu-button__icon" aria-hidden="true"><span></span><span></span></span><span class="menu-button__label">${escapeHtml(language.nav.menu)}</span>
       </button>
@@ -87,38 +98,46 @@ function renderStaticHeader({ language, locale, routeId }) {
   </div>
   <div class="nav-drawer" id="site-nav-drawer" data-nav-drawer hidden role="dialog" aria-label="${escapeHtml(language.nav.drawerLabel)}">
     <div class="nav-drawer__head"><span class="eyebrow">Neryth</span><button class="menu-button menu-button--close" type="button" data-nav-close aria-label="${escapeHtml(language.nav.close)}"><span aria-hidden="true">×</span></button></div>
-    <nav aria-label="${escapeHtml(language.nav.drawerLabel)}">${renderNavigation({ language, locale, routeId, drawer: true })}</nav>
+    <nav aria-label="${escapeHtml(language.nav.drawerLabel)}">${renderNavigation({ language, locale, routeId, routes, drawer: true })}</nav>
   </div>
 </header>`;
 }
 
-function renderFooter({ language, locale, routeId }) {
-  const route = getRoute(routeId);
+function renderFooter({ language, locale, routeId, routes, legalDocuments }) {
+  const route = getRoute(routeId, routes);
   const footerLinks = ['product', 'sectors', 'pricing', 'resources', 'about', 'contact'].map((id) => {
-    const target = getRoute(id);
+    const target = getRoute(id, routes);
     return `<li>${renderNavLink({ href: routeHref(target, locale), label: CONTENT[locale].pages[id]?.eyebrow ?? id, current: id === route.id })}</li>`;
   }).join('');
+  const legalLinks = legalDocuments
+    .filter((document) => document.locale === locale)
+    .map((document) => {
+      const target = getRoute(document.id, routes);
+      return `<li class="site-footer__legal-link">${renderNavLink({ href: routeHref(target, locale), label: document.navLabel || document.title, current: document.id === route.id })}</li>`;
+    }).join('');
   const alternateRoute = routeHref(route, locale === 'tr' ? 'en' : 'tr');
   return `<footer class="site-footer" data-nav-background>
   <div class="container site-footer__grid">
     <div class="site-footer__statement"><p class="eyebrow">Neryth / ${escapeHtml(language.languageName)}</p><p class="site-footer__claim">${escapeHtml(language.footer.statement)}</p><a class="text-link" href="${mailto}">${escapeHtml(language.footer.emailLabel)} <span aria-hidden="true">↗</span></a></div>
-    <nav class="site-footer__nav" aria-label="${escapeHtml(language.nav.navigationLabel)}"><ul>${footerLinks}</ul></nav>
+    <nav class="site-footer__nav" aria-label="${escapeHtml(language.nav.navigationLabel)}"><ul>${footerLinks}${legalLinks}</ul></nav>
     <div class="site-footer__aside"><a class="text-link" href="${escapeHtml(`${APP_ORIGIN}/login`)}">${escapeHtml(language.actions.appLogin)}</a><a class="text-link" href="${escapeHtml(alternateRoute)}">${escapeHtml(language.alternateLanguageName)}</a><p class="site-footer__note">${escapeHtml(language.footer.note)}</p></div>
   </div>
   <div class="container site-footer__bottom"><small>${escapeHtml(language.footer.copyright)}</small><small>${escapeHtml(language.footer.email)}</small></div>
 </footer>`;
 }
 
-export function renderLayout({ locale = 'tr', routeId = 'home', title, description, body = '', assetMap = {} }) {
-  const { language, page } = getContent(locale, routeId);
-  const route = getRoute(routeId);
+export function renderLayout({ locale = 'tr', routeId = 'home', title, description, body = '', assetMap = {}, legalDocuments = LEGAL_DOCUMENTS }) {
+  const normalizedLegalDocuments = approvedDocuments(legalDocuments);
+  const routes = [...ROUTES, ...approvedLegalRoutes(normalizedLegalDocuments)];
+  const { language, page } = getContent(locale, routeId, normalizedLegalDocuments);
+  const route = getRoute(routeId, routes);
   const pageTitle = title ?? page.title;
   const pageDescription = description ?? page.description;
   const canonical = absoluteRouteHref(route, locale);
   const alternateLocale = locale === 'tr' ? 'en' : 'tr';
   const alternate = absoluteRouteHref(route, alternateLocale);
-  const nav = renderStaticHeader({ language, locale, routeId });
-  const footer = renderFooter({ language, locale, routeId });
+  const nav = renderStaticHeader({ language, locale, routeId, routes });
+  const footer = renderFooter({ language, locale, routeId, routes, legalDocuments: normalizedLegalDocuments });
   const stylesheets = [
     renderAssetLink(assetMap, 'css/tokens.css', 'rel="stylesheet"'),
     renderAssetLink(assetMap, 'css/base.css', 'rel="stylesheet"'),

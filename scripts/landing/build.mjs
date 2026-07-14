@@ -7,6 +7,8 @@ import { checkRelease } from './release-check.mjs';
 import { ROUTES } from './config.mjs';
 import { en } from './content/en.mjs';
 import { tr } from './content/tr.mjs';
+import { LEGAL_DOCUMENTS, PUBLIC_CLAIMS } from './content/claims.mjs';
+import { approvedClaims, approvedDocuments, approvedLegalRoutes, legalReleaseGate } from './claims-check.mjs';
 import { escapeHtml } from './escape-html.mjs';
 import { renderLayout } from './templates/layout.mjs';
 import { renderHome } from './templates/home.mjs';
@@ -17,6 +19,7 @@ import { renderAboutPage } from './templates/about.mjs';
 import { renderContactPage } from './templates/contact.mjs';
 import { renderSimplePage } from './templates/page.mjs';
 import { renderSectorAtlas } from './templates/sectors.mjs';
+import { renderLegalPage } from './templates/legal.mjs';
 import { checkMedia } from './media-check.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -112,7 +115,7 @@ function outputPathForRoute(route, locale) {
   return relative.endsWith('/') ? `${relative}index.html` : relative;
 }
 
-function renderRoute({ locale, routeId, assetMap }) {
+function renderRoute({ locale, routeId, assetMap, legalDocuments, publicClaims }) {
   const language = locale === 'tr' ? tr : en;
   const page = language.pages[routeId];
   let body;
@@ -131,18 +134,30 @@ function renderRoute({ locale, routeId, assetMap }) {
   else if (routeId === 'resources') body = renderResourcesPage({ page, language, locale });
   else if (routeId === 'about') body = renderAboutPage({ page, language, locale });
   else if (routeId === 'contact') body = renderContactPage({ page, language, locale });
-  else body = renderSimplePage({ page, language, locale, routeId });
+  else {
+    const document = legalDocuments.find((candidate) => candidate.id === routeId && candidate.locale === locale);
+    if (!document) body = renderSimplePage({ page, language, locale, routeId });
+    else body = renderLegalPage({ document, claims: publicClaims, locale });
+  }
+  const pageTitle = page?.title ?? legalDocuments.find((candidate) => candidate.id === routeId && candidate.locale === locale)?.title;
+  const pageDescription = page?.description ?? legalDocuments.find((candidate) => candidate.id === routeId && candidate.locale === locale)?.description;
   return renderLayout({
     locale,
     routeId,
-    title: page.title,
-    description: page.description,
+    title: pageTitle,
+    description: pageDescription,
     body,
     assetMap,
+    legalDocuments,
   });
 }
 
 async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
+  const releaseGate = legalReleaseGate({ claims: PUBLIC_CLAIMS, documents: LEGAL_DOCUMENTS });
+  const publicClaims = approvedClaims(PUBLIC_CLAIMS);
+  const legalDocuments = approvedDocuments(LEGAL_DOCUMENTS);
+  const legalRoutes = approvedLegalRoutes(legalDocuments);
+  const routes = [...ROUTES, ...legalRoutes];
   if (path.resolve(sourceDir) === path.resolve(publicSourceDir)) await checkMedia();
   const assetMap = {};
   const sourceFiles = await collectSourceFiles(sourceDir);
@@ -166,15 +181,15 @@ async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
   await fsOps.writeFile(path.join(outDir, marker), 'generated\n');
   const htmlFiles = [];
   for (const locale of ['tr', 'en']) {
-    for (const route of ROUTES) {
+    for (const route of routes) {
       const outputPath = outputPathForRoute(route, locale);
       const absoluteOutputPath = path.join(outDir, outputPath);
       await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
-      await fsOps.writeFile(absoluteOutputPath, renderRoute({ locale, routeId: route.id, assetMap }));
+      await fsOps.writeFile(absoluteOutputPath, renderRoute({ locale, routeId: route.id, assetMap, legalDocuments, publicClaims }));
       htmlFiles.push(outputPath);
     }
   }
-  return { files: [marker, ...htmlFiles, ...assets], assetMap };
+  return { files: [marker, ...htmlFiles, ...assets], assetMap, releaseGate };
 }
 
 export async function buildLanding({ outDir = defaultOut, publish = true, fsOps: providedFsOps, sourceDir = publicSourceDir } = {}) {
@@ -190,7 +205,7 @@ export async function buildLanding({ outDir = defaultOut, publish = true, fsOps:
   let operationError;
 
   try {
-    const { files, assetMap } = await renderFiles(staging, fsOps, sourceDir);
+    const { files, assetMap, releaseGate } = await renderFiles(staging, fsOps, sourceDir);
     await checkRelease(staging, files);
     await setPublicModes(staging, files, fsOps);
     if (!publish) {
@@ -200,7 +215,7 @@ export async function buildLanding({ outDir = defaultOut, publish = true, fsOps:
         await fsOps.writeFile(path.join(target, file), await fsOps.readFile(path.join(staging, file)));
       }
       await setPublicModes(target, files, fsOps);
-      result = { files, assetMap };
+      result = { files, assetMap, releaseGate };
     } else {
       const backup = path.join(parent, `.${targetName}.backup-${randomUUID()}`);
       let hadTarget = false;
@@ -236,7 +251,7 @@ export async function buildLanding({ outDir = defaultOut, publish = true, fsOps:
           await rollbackAfterBackupCleanupFailure({ backup, parent, target, targetName, fsOps, cleanupError });
         }
       }
-      result = { files, assetMap };
+      result = { files, assetMap, releaseGate };
     }
   } catch (error) {
     operationError = error;
@@ -298,12 +313,24 @@ export async function verifyPublishedLanding() {
       if (freshHash !== publishedHash) throw new Error(`published landing changed file: ${file}`);
     }
     await checkRelease(defaultOut, actual);
+    return { files: expected, releaseGate: fresh.releaseGate };
   } finally {
     await rm(verifyDir, { recursive: true, force: true });
   }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv.includes('--verify')) await verifyPublishedLanding();
-  else await buildLanding();
+  if (process.argv.includes('--verify')) {
+    const result = await verifyPublishedLanding();
+    if (result.releaseGate.status === 'HOLD') {
+      console.warn(`LANDING RELEASE: HOLD (${result.releaseGate.missingDocuments.join(', ')})`);
+    } else {
+      console.log('LANDING RELEASE: GO');
+    }
+  } else {
+    const result = await buildLanding();
+    if (result.releaseGate.status === 'HOLD') {
+      console.warn(`LANDING PREVIEW: legal claim gate HOLD (${result.releaseGate.missingDocuments.join(', ')})`);
+    }
+  }
 }
