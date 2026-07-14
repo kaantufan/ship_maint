@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -86,6 +87,83 @@ function bom(
     };
 }
 
+function loaderClient(options: {
+    facilities?: unknown[];
+    inventoryItems?: unknown[];
+    itemProjections?: unknown[];
+    billsOfMaterial?: unknown[];
+    stockMovements?: unknown[];
+    movementProjections?: unknown[];
+    rejectInventoryRead?: Error;
+} = {}) {
+    const facilityFindMany = vi.fn().mockResolvedValue(options.facilities ?? []);
+    const inventoryFindMany = options.rejectInventoryRead
+        ? vi.fn().mockRejectedValue(options.rejectInventoryRead)
+        : vi.fn().mockResolvedValue(options.inventoryItems ?? []);
+    const bomFindMany = vi.fn().mockResolvedValue(options.billsOfMaterial ?? []);
+    const movementFindMany = vi.fn().mockResolvedValue(options.stockMovements ?? []);
+    const queryRaw = vi.fn()
+        .mockResolvedValueOnce(options.itemProjections ?? [])
+        .mockResolvedValueOnce(options.movementProjections ?? []);
+    return {
+        facility: { findMany: facilityFindMany },
+        inventoryItem: { findMany: inventoryFindMany },
+        billOfMaterial: { findMany: bomFindMany },
+        stockMovement: { findMany: movementFindMany },
+        $queryRaw: queryRaw,
+    };
+}
+
+type ParsedSqlRow = Record<string, string | null>;
+
+function splitSqlValues(row: string): Array<string | null> {
+    const values: string[] = [];
+    let current = '';
+    let quoted = false;
+    for (let index = 0; index < row.length; index += 1) {
+        const character = row[index];
+        if (character === "'") {
+            if (quoted && row[index + 1] === "'") {
+                current += "''";
+                index += 1;
+                continue;
+            }
+            quoted = !quoted;
+            current += character;
+            continue;
+        }
+        if (character === ',' && !quoted) {
+            values.push(current.trim());
+            current = '';
+        } else {
+            current += character;
+        }
+    }
+    values.push(current.trim());
+    return values.map((value) => {
+        if (value === 'NULL') return null;
+        if (value.startsWith("'") && value.endsWith("'")) {
+            return value.slice(1, -1).replace(/''/g, "'");
+        }
+        return value;
+    });
+}
+
+function parseFixtureRows(sql: string, table: string): ParsedSqlRow[] {
+    const escapedTable = table.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = sql.match(new RegExp(
+        `INSERT INTO "${escapedTable}" \\(([^)]*)\\) VALUES\\n([\\s\\S]*?);`,
+    ));
+    expect(match, `fixture insert for ${table}`).not.toBeNull();
+    const columns = [...match![1].matchAll(/"([^"]+)"/g)].map((entry) => entry[1]);
+    return match![2].trim().split('\n').map((line) => {
+        const row = line.trim().replace(/^\(/, '').replace(/\)[,;]?$/, '');
+        const values = splitSqlValues(row);
+        expect(values, `${table} fixture column count`).toHaveLength(columns.length);
+        return Object.fromEntries(columns.map((column, index) => [column, values[index]]));
+    });
+}
+
 describe('inventory scope deterministic report', () => {
     it('produces byte-identical canonical output and fingerprint for shuffled input', () => {
         const a = facility('facility-a');
@@ -104,6 +182,29 @@ describe('inventory scope deterministic report', () => {
         expect(canonicalJson({ z: 1, a: { y: 2, x: 3 } })).toBe(
             '{"a":{"x":3,"y":2},"z":1}',
         );
+    });
+
+    it('uses exact SHA-256 over the canonical payload with fingerprint excluded', () => {
+        const report = buildInventoryScopeReport(COMPANY_ID, snapshot({
+            facilities: [facility('facility-a')],
+            inventoryItems: [item('item-a', { currentStock: 7 })],
+        }));
+        const { fingerprint, ...payload } = report;
+        const independentDigest = createHash('sha256')
+            .update(canonicalJson(payload))
+            .digest('hex');
+
+        expect(fingerprint).toMatch(/^[0-9a-f]{64}$/);
+        expect(fingerprint).toBe(independentDigest);
+        expect(createHash('sha256')
+            .update(canonicalJson({ ...report, fingerprint: 'ignored-mutation' }))
+            .digest('hex')).not.toBe(fingerprint);
+
+        const changed = buildInventoryScopeReport(COMPANY_ID, snapshot({
+            facilities: [facility('facility-a')],
+            inventoryItems: [item('item-a', { currentStock: 8 })],
+        }));
+        expect(changed.fingerprint).not.toBe(fingerprint);
     });
 
     it('uses locale-independent code-unit ordering for Unicode evidence', () => {
@@ -213,6 +314,13 @@ describe('inventory scope deterministic report', () => {
         const report = buildInventoryScopeReport(COMPANY_ID, snapshot({
             facilities: [facility('only-active'), facility('inactive', false)],
             inventoryItems: [item('candidate'), item('deleted', { deletedAt: '2026-01-01' })],
+            billsOfMaterial: [bom(
+                'real-bom-evidence',
+                'candidate',
+                'part-active',
+                part('part-active', 'system-active', 'only-active'),
+                { id: 'candidate', companyId: COMPANY_ID, facilityId: null },
+            )],
         }));
 
         expect(report.facilities).toEqual({ activeCount: '1', deletedCount: '0', totalCount: '2' });
@@ -222,6 +330,57 @@ describe('inventory scope deterministic report', () => {
             facilityId: 'only-active',
             itemId: 'candidate',
         }]);
+    });
+
+    it('uses distinct BOM facilities and handles candidate/candidate plus mapped/mapped SKU conflicts', () => {
+        const inventoryItems = [
+            item('unanimous', { partNumber: 'UNIQUE' }),
+            item('candidate-dup-a', { partNumber: ' DUP-CANDIDATE ' }),
+            item('candidate-dup-b', { partNumber: 'dup-candidate' }),
+            item('mapped-dup-a', {
+                facilityId: 'facility-a', partNumber: ' DUP-MAPPED ',
+                facility: { id: 'facility-a', companyId: COMPANY_ID },
+            }),
+            item('mapped-dup-b', {
+                facilityId: 'facility-a', partNumber: 'dup-mapped',
+                facility: { id: 'facility-a', companyId: COMPANY_ID },
+            }),
+        ];
+        const inventoryRelation = (id: string) => ({ id, companyId: COMPANY_ID, facilityId: null });
+        const report = buildInventoryScopeReport(COMPANY_ID, snapshot({
+            facilities: [facility('facility-a'), facility('facility-b')],
+            inventoryItems,
+            billsOfMaterial: [
+                bom('unanimous-1', 'unanimous', 'part-a1', part('part-a1', 'system-a', 'facility-a'), inventoryRelation('unanimous')),
+                bom('unanimous-2', 'unanimous', 'part-a2', part('part-a2', 'system-a', 'facility-a'), inventoryRelation('unanimous')),
+                bom('candidate-a', 'candidate-dup-a', 'part-a1', part('part-a1', 'system-a', 'facility-a'), inventoryRelation('candidate-dup-a')),
+                bom('candidate-b', 'candidate-dup-b', 'part-a2', part('part-a2', 'system-a', 'facility-a'), inventoryRelation('candidate-dup-b')),
+            ],
+        }));
+
+        expect(report.candidates).toEqual([{
+            algorithm: 'unanimous-active-bom-parents',
+            evidence: { facilityIds: ['facility-a'], partIds: ['part-a1', 'part-a2'] },
+            facilityId: 'facility-a',
+            itemId: 'unanimous',
+        }]);
+        expect(report.quarantine.prospectiveDuplicateNormalizedSku.itemIds).toEqual([
+            'candidate-dup-a', 'candidate-dup-b',
+        ]);
+        expect(report.duplicateNormalizedSkus).toEqual([
+            {
+                facilityId: 'facility-a',
+                itemIds: ['candidate-dup-a', 'candidate-dup-b'],
+                normalizedPartNumber: 'dup-candidate',
+            },
+            {
+                facilityId: 'facility-a',
+                itemIds: ['mapped-dup-a', 'mapped-dup-b'],
+                normalizedPartNumber: 'dup-mapped',
+            },
+        ]);
+        expect(report.blockingFindings.filter((finding) =>
+            finding.category === 'MAPPED_SKU_DUPLICATE')).toHaveLength(2);
     });
 
     it('reports every tenant and BOM integrity category as blocking', () => {
@@ -615,6 +774,96 @@ describe('inventory scope CLI', () => {
         }] })).toBe(2);
     });
 
+    it('executes loader-backed exit 2 with one JSON document and one disconnect', async () => {
+        const client = loaderClient({
+            facilities: [{ ...facility('foreign-root'), companyId: OTHER_COMPANY_ID }],
+            inventoryItems: [{
+                id: 'nested-corruption', companyId: COMPANY_ID,
+                supplierId: 'foreign-supplier', partNumber: null,
+                currentStock: 0, deletedAt: null,
+                supplier: { id: 'foreign-supplier', companyId: OTHER_COMPANY_ID },
+            }],
+            itemProjections: [{
+                id: 'nested-corruption', facilityId: null, normalizedPartNumber: null,
+            }],
+        });
+        const dependencies = {
+            createTenantClient: vi.fn(() => client),
+            disconnect: vi.fn().mockResolvedValue(undefined),
+            stdout: vi.fn(),
+            stderr: vi.fn(),
+        };
+
+        const exit = await executeInventoryScopeCli(
+            ['--company-id', COMPANY_ID], undefined, dependencies,
+        );
+
+        expect(exit).toBe(2);
+        expect(dependencies.stdout).toHaveBeenCalledTimes(1);
+        const output = JSON.parse(dependencies.stdout.mock.calls[0][0]);
+        expect(output.blockingFindings).toContainEqual({
+            category: 'ROOT_COMPANY_SCOPE_VIOLATION',
+            entityId: 'foreign-root',
+            reason: 'Facility',
+        });
+        expect(output.blockingFindings).toContainEqual({
+            category: 'SUPPLIER_REFERENCE_INVALID',
+            entityId: 'nested-corruption',
+            reason: 'CROSS_TENANT',
+        });
+        expect(dependencies.stderr).not.toHaveBeenCalled();
+        expect(dependencies.disconnect).toHaveBeenCalledTimes(1);
+    });
+
+    it('executes loader-backed quarantine-only exit 0 with one JSON document', async () => {
+        const client = loaderClient({
+            facilities: [facility('facility-a'), facility('facility-b')],
+            inventoryItems: [{
+                id: 'quarantine-item', companyId: COMPANY_ID, supplierId: null,
+                partNumber: null, currentStock: 4, deletedAt: null, supplier: null,
+            }],
+            itemProjections: [{
+                id: 'quarantine-item', facilityId: null, normalizedPartNumber: null,
+            }],
+        });
+        const dependencies = {
+            createTenantClient: vi.fn(() => client),
+            disconnect: vi.fn().mockResolvedValue(undefined),
+            stdout: vi.fn(),
+            stderr: vi.fn(),
+        };
+
+        const exit = await executeInventoryScopeCli(
+            ['--company-id', COMPANY_ID], undefined, dependencies,
+        );
+
+        expect(exit).toBe(0);
+        expect(dependencies.stdout).toHaveBeenCalledTimes(1);
+        const output = JSON.parse(dependencies.stdout.mock.calls[0][0]);
+        expect(output.blockingFindings).toEqual([]);
+        expect(output.quarantine.zeroEvidence.itemIds).toEqual(['quarantine-item']);
+        expect(dependencies.disconnect).toHaveBeenCalledTimes(1);
+    });
+
+    it('executes loader rejection as exit 1 with no success JSON and one disconnect', async () => {
+        const client = loaderClient({ rejectInventoryRead: new Error('loader failed') });
+        const dependencies = {
+            createTenantClient: vi.fn(() => client),
+            disconnect: vi.fn().mockResolvedValue(undefined),
+            stdout: vi.fn(),
+            stderr: vi.fn(),
+        };
+
+        const exit = await executeInventoryScopeCli(
+            ['--company-id', COMPANY_ID], undefined, dependencies,
+        );
+
+        expect(exit).toBe(1);
+        expect(dependencies.stdout).not.toHaveBeenCalled();
+        expect(dependencies.stderr).toHaveBeenCalledOnce();
+        expect(dependencies.disconnect).toHaveBeenCalledTimes(1);
+    });
+
     it('loads tenant root rows without calling any write delegate', async () => {
         const findMany = vi.fn().mockResolvedValue([]);
         const writes = {
@@ -735,6 +984,8 @@ describe('inventory scope CLI', () => {
         expect(fixture).not.toMatch(/AUDIT_COMPANY_ID|DATABASE_URL|password/i);
         expect(fixture).toContain('mapped inventory items: 3');
         expect(fixture).toContain('quarantined inventory items: 4');
+        expect(fixture).toContain('Tenant 10000000-0000-4000-8000-000000000001: mapped=1, quarantined=0');
+        expect(fixture).toContain('Tenant 20000000-0000-4000-8000-000000000001: mapped=2, quarantined=4');
 
         const baseline = readFileSync(path.resolve(
             __dirname,
@@ -750,6 +1001,123 @@ describe('inventory scope CLI', () => {
             for (const column of columns) {
                 expect(tableBlock, `${table}.${column} must exist in baseline`).toContain(`"${column}"`);
             }
+        }
+
+        const companies = parseFixtureRows(fixture, 'companies');
+        const facilities = parseFixtureRows(fixture, 'facilities');
+        const systems = parseFixtureRows(fixture, 'systems');
+        const parts = parseFixtureRows(fixture, 'parts');
+        const items = parseFixtureRows(fixture, 'inventory_items');
+        const boms = parseFixtureRows(fixture, 'bill_of_materials');
+        const workOrders = parseFixtureRows(fixture, 'work_orders');
+        const maintenance = parseFixtureRows(fixture, 'maintenance_records');
+        const movements = parseFixtureRows(fixture, 'stock_movements');
+        const byId = (rows: ParsedSqlRow[]) => new Map(rows.map((row) => [row.id!, row]));
+        const companyIds = new Set(companies.map((row) => row.id));
+        const facilityById = byId(facilities);
+        const systemById = byId(systems);
+        const partById = byId(parts);
+        const itemById = byId(items);
+        const workOrderById = byId(workOrders);
+        const maintenanceById = byId(maintenance);
+
+        for (const row of facilities) expect(companyIds).toContain(row.companyId);
+        for (const row of systems) {
+            expect(facilityById.get(row.facilityId!)?.companyId).toBe(row.companyId);
+        }
+        for (const row of parts) {
+            expect(systemById.get(row.systemId!)?.companyId).toBe(row.companyId);
+        }
+        for (const row of items) expect(companyIds).toContain(row.companyId);
+        for (const row of boms) {
+            expect(partById.get(row.partId!)?.companyId).toBe(row.companyId);
+            expect(itemById.get(row.inventoryItemId!)?.companyId).toBe(row.companyId);
+        }
+        for (const row of workOrders) {
+            expect(facilityById.get(row.facilityId!)?.companyId).toBe(row.companyId);
+            expect(systemById.get(row.systemId!)?.companyId).toBe(row.companyId);
+            expect(partById.get(row.partId!)?.companyId).toBe(row.companyId);
+            const systemFacility = systemById.get(row.systemId!)?.facilityId;
+            const partSystem = systemById.get(partById.get(row.partId!)?.systemId ?? '');
+            expect(new Set([row.facilityId, systemFacility, partSystem?.facilityId])).toEqual(
+                new Set([row.facilityId]),
+            );
+        }
+        for (const row of maintenance) {
+            expect(partById.get(row.partId!)?.companyId).toBe(row.companyId);
+        }
+        for (const row of movements) {
+            expect(itemById.get(row.inventoryItemId!)?.companyId).toBe(row.companyId);
+            const parentFacilities: string[] = [];
+            if (row.workOrderId) {
+                const parent = workOrderById.get(row.workOrderId);
+                expect(parent?.companyId).toBe(row.companyId);
+                parentFacilities.push(parent!.facilityId!);
+            }
+            if (row.maintenanceRecordId) {
+                const parent = maintenanceById.get(row.maintenanceRecordId);
+                expect(parent?.companyId).toBe(row.companyId);
+                const parentPart = partById.get(parent!.partId!);
+                parentFacilities.push(systemById.get(parentPart!.systemId!)!.facilityId!);
+            }
+            expect(new Set(parentFacilities).size).toBeLessThanOrEqual(1);
+        }
+
+        const tenantExpectations = new Map([
+            ['10000000-0000-4000-8000-000000000001', {
+                facilities: 1, items: 1, stock: 10, movements: 1, delta: 2,
+                candidates: 1, zero: 0, multi: 0, duplicates: 0,
+            }],
+            ['20000000-0000-4000-8000-000000000001', {
+                facilities: 2, items: 6, stock: 67, movements: 2, delta: 5,
+                candidates: 2, zero: 1, multi: 1, duplicates: 2,
+            }],
+        ]);
+        for (const [companyId, expected] of tenantExpectations) {
+            const tenantFacilities = facilities.filter((row) =>
+                row.companyId === companyId && row.isActive === 'true' && row.deletedAt == null);
+            const tenantItems = items.filter((row) => row.companyId === companyId);
+            const tenantMovements = movements.filter((row) => row.companyId === companyId);
+            const bomFacilities = new Map<string, Set<string>>();
+            for (const relation of boms.filter((row) => row.companyId === companyId)) {
+                const relationPart = partById.get(relation.partId!)!;
+                const relationSystem = systemById.get(relationPart.systemId!)!;
+                const evidence = bomFacilities.get(relation.inventoryItemId!) ?? new Set<string>();
+                evidence.add(relationSystem.facilityId!);
+                bomFacilities.set(relation.inventoryItemId!, evidence);
+            }
+            const preliminary = tenantItems.flatMap((inventoryItem) => {
+                const evidence = [...(bomFacilities.get(inventoryItem.id!) ?? [])];
+                if (tenantFacilities.length === 1) {
+                    return [{ item: inventoryItem, facilityId: tenantFacilities[0].id! }];
+                }
+                return evidence.length === 1 ? [{ item: inventoryItem, facilityId: evidence[0] }] : [];
+            });
+            const duplicateGroups = new Map<string, string[]>();
+            for (const candidate of preliminary) {
+                const normalized = candidate.item.partNumber?.trim().toLowerCase();
+                if (!normalized) continue;
+                const key = `${candidate.facilityId}\u0000${normalized}`;
+                duplicateGroups.set(key, [...(duplicateGroups.get(key) ?? []), candidate.item.id!]);
+            }
+            const duplicateIds = new Set(
+                [...duplicateGroups.values()].filter((ids) => ids.length > 1).flat(),
+            );
+            const zeroCount = tenantFacilities.length === 1 ? 0 : tenantItems.filter((row) =>
+                (bomFacilities.get(row.id!)?.size ?? 0) === 0).length;
+            const multiCount = tenantFacilities.length === 1 ? 0 : tenantItems.filter((row) =>
+                (bomFacilities.get(row.id!)?.size ?? 0) > 1).length;
+
+            expect(tenantFacilities).toHaveLength(expected.facilities);
+            expect(tenantItems).toHaveLength(expected.items);
+            expect(tenantItems.reduce((sum, row) => sum + Number(row.currentStock), 0)).toBe(expected.stock);
+            expect(tenantMovements).toHaveLength(expected.movements);
+            expect(tenantMovements.reduce((sum, row) =>
+                sum + Number(row.newStock) - Number(row.previousStock), 0)).toBe(expected.delta);
+            expect(preliminary.filter((row) => !duplicateIds.has(row.item.id!))).toHaveLength(expected.candidates);
+            expect(zeroCount).toBe(expected.zero);
+            expect(multiCount).toBe(expected.multi);
+            expect(duplicateIds.size).toBe(expected.duplicates);
         }
     });
 });

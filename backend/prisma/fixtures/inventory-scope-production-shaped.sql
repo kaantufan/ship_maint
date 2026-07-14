@@ -10,6 +10,12 @@
 --   quarantined inventory items: 4
 --     - 1 zero evidence, 1 multi-facility evidence, 2 duplicate normalized SKU
 --   stock movements: 3 total; 2 receive facility snapshots, 1 remains null
+-- Per-tenant expectation (the audit CLI always runs for exactly one tenant):
+--   Tenant 10000000-0000-4000-8000-000000000001: mapped=1, quarantined=0;
+--     inventory rows=1, current stock=10, movement rows=1, signed delta=2.
+--   Tenant 20000000-0000-4000-8000-000000000001: mapped=2, quarantined=4
+--     (zero=1, multi=1, duplicate normalized SKU=2); inventory rows=6,
+--     current stock=67, movement rows=2, signed delta=5.
 -- Fingerprint totals before migration: inventory rows=7, current stock=77,
 -- movement rows=3, signed movement quantity total=7 (newStock-previousStock).
 
