@@ -445,12 +445,15 @@ test('gateway destinations ignore query, hash, and referrer open-redirect input'
 });
 
 test('gateway exposes two visible fixed locale links when JavaScript is disabled', async ({ browser }) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
-  await page.goto('/?next=https://evil.example/');
-  await expect(page.locator('main')).toBeVisible();
-  const hrefs = await page.locator('nav a').evaluateAll((links) => links.map((link) => link.getAttribute('href')).sort());
-  expect(hrefs).toEqual(['/en/', '/tr/']);
+  for (const route of ['/?next=https://evil.example/', '/landing.html?next=https://evil.example/']) {
+    await page.goto(route);
+    await expect(page.locator('main')).toBeVisible();
+    const hrefs = await page.locator('nav a').evaluateAll((links) => links.map((link) => link.getAttribute('href')).sort());
+    expect(hrefs).toEqual(['/en/', '/tr/']);
+    await expect(page.locator('link[rel="stylesheet"]')).toHaveAttribute('href', /^\/assets\/gateway\.[a-f0-9]{10}\.css$/);
+  }
   await context.close();
 });
 

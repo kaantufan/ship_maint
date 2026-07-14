@@ -59,5 +59,5 @@ test('public release scanner rejects an entire rendered private legal review tre
   const root = await mkdtemp(path.join(tmpdir(), 'neryth-private-legal-'));
   await renderLegalReview({ outDir: root });
   const files = await listFiles(root);
-  await assert.rejects(() => checkRelease(root, files), /forbidden content|forbidden private path/);
+  await assert.rejects(() => checkRelease(root, files), /forbidden content|forbidden private path|forbidden landing dotfile/i);
 });

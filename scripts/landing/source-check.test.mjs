@@ -26,3 +26,24 @@ test('landing source audit rejects executable injection, external runtime, and l
     await assert.rejects(() => checkLandingSources([file]), /forbidden|inline|unsafe|external runtime|undeclared/i);
   }
 });
+
+test('landing source audit fails closed on unknown, secret, and design-source extensions', async () => {
+  for (const fileName of [
+    '.env', 'secret.env', 'secret.bin', 'hero.tiff', 'hero.bmp', 'hero.psd',
+    'secret.sqlite', 'credentials.yml',
+  ]) {
+    const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-source-audit-'));
+    const file = path.join(root, fileName);
+    await writeFile(file, 'TOKEN=unsafe-secret-value');
+    await assert.rejects(() => checkLandingSources([file]), /forbidden landing (?:source extension|dotfile)/i);
+  }
+});
+
+test('landing source audit rejects arbitrary binary files with allowed extensions', async () => {
+  for (const fileName of ['secret.jpg', 'secret.webp', 'secret.woff2']) {
+    const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-source-audit-'));
+    const file = path.join(root, fileName);
+    await writeFile(file, 'OPENAI_API_KEY=unsafe-value');
+    await assert.rejects(() => checkLandingSources([file]), /forbidden landing source binary path/i);
+  }
+});

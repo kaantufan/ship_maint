@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
+import { assertPublicSourceAssetPath, GENERATED_MARKER } from './artifact-policy.mjs';
 import { checkRelease } from './release-check.mjs';
 import { GATEWAY_ROUTES, LEGACY_REDIRECTS, MEDIA_CONTRACT, ROUTES, SITE_ORIGIN } from './config.mjs';
 import { validateLandingContract } from './contract.mjs';
@@ -28,12 +29,11 @@ import { checkLandingSources } from './source-check.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const defaultOut = path.join(repoRoot, 'landing_page');
-const marker = '.generated-by-neryth-landing';
+const marker = GENERATED_MARKER;
 const defaultFsOps = { chmod, mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile };
 const PUBLIC_DIR_MODE = 0o755;
 const PUBLIC_FILE_MODE = 0o644;
 const publicSourceDir = path.join(repoRoot, 'scripts/landing/public-src');
-const forbiddenSourceBasename = /(?:^\.DS_Store$|~$|\.(?:map|zip|backup|bak|old|orig|tmp|swp|log|pem|key)(?:$|\.)|\.tar)/i;
 // Governance manifests are required for source-side review, but must never be
 // copied into the public tree where internal tooling and review metadata could
 // become discoverable by crawlers.
@@ -163,10 +163,16 @@ async function writeGeneratedMetaFiles(outDir, fsOps, routes) {
 }
 
 function assertSafeTarget(target) {
-  const isRepoAncestor = repoRoot.startsWith(`${target}${path.sep}`);
-  if (target === repoRoot || target === path.parse(target).root || isRepoAncestor) {
-    throw new Error(`Refusing to publish landing output to unsafe target: ${target}`);
-  }
+  if (target === defaultOut) return;
+  const temporaryRoot = path.resolve(tmpdir());
+  const relativeToTemp = path.relative(temporaryRoot, target);
+  const firstSegment = relativeToTemp.split(path.sep)[0];
+  const isDedicatedTemporaryTarget = relativeToTemp
+    && !relativeToTemp.startsWith(`..${path.sep}`)
+    && relativeToTemp !== '..'
+    && firstSegment.startsWith('neryth-landing-');
+  if (isDedicatedTemporaryTarget) return;
+  throw new Error(`Refusing to publish landing output to unsafe target: ${target}`);
 }
 
 async function setPublicModes(outDir, files, fsOps) {
@@ -180,10 +186,13 @@ async function collectSourceFiles(dir, prefix = '') {
   for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
     const relative = path.posix.join(prefix, entry.name);
     const absolute = path.join(dir, entry.name);
-    if (forbiddenSourceBasename.test(entry.name)) throw new Error(`Forbidden landing source file: ${relative}`);
     if (entry.isDirectory()) files.push(...await collectSourceFiles(absolute, relative));
     else if (entry.isFile()) {
-      if (!privateSourceFiles.has(relative)) files.push({ absolute, relative });
+      const policy = assertPublicSourceAssetPath(relative);
+      if (policy.private !== privateSourceFiles.has(relative)) {
+        throw new Error(`Landing private source policy mismatch: ${relative}`);
+      }
+      if (!policy.private) files.push({ absolute, relative });
     }
     else throw new Error(`Unsupported landing source entry: ${relative}`);
   }
@@ -315,19 +324,17 @@ function renderRoute({ locale, routeId, assetMap, legalDocuments, publicClaims }
   });
 }
 
-async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
+async function renderFiles(outDir, fsOps) {
   const contract = validateLandingContract();
   const releaseGate = legalReleaseGate({ claims: PUBLIC_CLAIMS, documents: LEGAL_DOCUMENTS });
   const publicClaims = approvedClaims(PUBLIC_CLAIMS);
   const legalDocuments = approvedDocuments(LEGAL_DOCUMENTS);
   const legalRoutes = approvedLegalRoutes(legalDocuments);
   const routes = [...ROUTES, ...legalRoutes];
-  if (path.resolve(sourceDir) === path.resolve(publicSourceDir)) {
-    await checkLandingSources();
-    await checkMedia();
-  }
+  await checkLandingSources();
+  await checkMedia();
   const assetMap = {};
-  const sourceFiles = await collectSourceFiles(sourceDir);
+  const sourceFiles = await collectSourceFiles(publicSourceDir);
   const assets = [];
   const emittedAssets = new Set();
   const sourceBasenames = new Map();
@@ -360,11 +367,9 @@ async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
     if (!Object.hasOwn(assetMap, baseName)) assetMap[baseName] = emitted;
     assets.push(emitted);
   }
-  if (path.resolve(sourceDir) === path.resolve(publicSourceDir)) {
-    for (const media of MEDIA_CONTRACT) {
-      for (const source of mediaSourcePaths(media)) {
-        if (!assetMap[source]) throw new Error(`Landing media contract source was not emitted: ${media.id}:${source}`);
-      }
+  for (const media of MEDIA_CONTRACT) {
+    for (const source of mediaSourcePaths(media)) {
+      if (!assetMap[source]) throw new Error(`Landing media contract source was not emitted: ${media.id}:${source}`);
     }
   }
   await fsOps.writeFile(path.join(outDir, marker), 'generated\n');
@@ -395,7 +400,15 @@ async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
   return { files: [marker, ...generatedMetaFiles, ...htmlFiles, ...assets], assetMap, releaseGate, contract };
 }
 
-export async function buildLanding({ outDir = defaultOut, publish = true, fsOps: providedFsOps, sourceDir = publicSourceDir } = {}) {
+export async function buildLanding(options = {}) {
+  if (Object.hasOwn(options, 'sourceDir') || Object.hasOwn(options, 'unsafeTestSourceDir')) {
+    throw new Error('Custom landing source directories are forbidden');
+  }
+  const {
+    outDir = defaultOut,
+    publish = true,
+    fsOps: providedFsOps,
+  } = options;
   const fsOps = { ...defaultFsOps, ...providedFsOps };
   const target = path.resolve(outDir);
   assertSafeTarget(target);
@@ -408,16 +421,18 @@ export async function buildLanding({ outDir = defaultOut, publish = true, fsOps:
   let operationError;
 
   try {
-    const { files, assetMap, releaseGate } = await renderFiles(staging, fsOps, sourceDir);
+    const { files, assetMap, releaseGate } = await renderFiles(staging, fsOps);
     await checkRelease(staging, files);
     await setPublicModes(staging, files, fsOps);
     if (!publish) {
+      await fsOps.rm(target, { recursive: true, force: true });
       await fsOps.mkdir(target, { recursive: true });
       for (const file of files) {
         await fsOps.mkdir(path.dirname(path.join(target, file)), { recursive: true });
         await fsOps.writeFile(path.join(target, file), await fsOps.readFile(path.join(staging, file)));
       }
       await setPublicModes(target, files, fsOps);
+      await checkRelease(target, files);
       result = { files, assetMap, releaseGate };
     } else {
       const backup = path.join(parent, `.${targetName}.backup-${randomUUID()}`);

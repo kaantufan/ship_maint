@@ -247,6 +247,9 @@ export async function checkSeo(rootDir = defaultRoot) {
     assert(metaValue(html, 'robots', 'name') === 'noindex,follow', `${gateway.path} gateway must be noindex`);
     const links = allTags(html, 'a').map((anchor) => anchor.href).sort();
     assert(JSON.stringify(links) === JSON.stringify(['/en/', '/tr/']), `${gateway.path} gateway must expose only the two locale links`);
+    const gatewayStyles = allTags(html, 'link').filter((link) => link.rel === 'stylesheet');
+    assert(gatewayStyles.length === 1 && gatewayStyles[0].href?.startsWith('/assets/gateway.'), `${gateway.path} gateway must use one self-hosted hashed stylesheet`);
+    await assertLocalAsset(rootDir, gatewayStyles[0].href, `${gateway.path} gateway stylesheet`);
     assert(allTags(html, 'script').length === 1 && allTags(html, 'script')[0].src?.startsWith('/assets/gateway.'), `${gateway.path} gateway must use one external hashed script`);
     assert(!/<script\b(?![^>]*\bsrc=)/i.test(html), `${gateway.path} gateway contains inline executable script`);
   }

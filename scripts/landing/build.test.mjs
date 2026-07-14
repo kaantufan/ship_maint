@@ -105,6 +105,7 @@ test('build emits noindex locale gateways and legacy compatibility redirects out
     assert.match(html, /href="\/tr\/"/);
     assert.match(html, /href="\/en\/"/);
     assert.match(html, new RegExp(`<script type="module" src="/${result.assetMap['js/gateway.js'].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"></script>`));
+    assert.match(html, new RegExp(`<link rel="stylesheet" href="/${result.assetMap['css/gateway.css'].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}">`));
     assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)/);
   }
   const gatewayScript = await readFile(path.join(outDir, result.assetMap['js/gateway.js']), 'utf8');
@@ -246,47 +247,23 @@ test('build maps public source files to ten-character content hashes', async () 
   assert.ok(result.files.includes(result.assetMap['js/bootstrap.js']));
 });
 
-test('build rejects public assets with an ambiguous basename and extension', async () => {
-  const sourceDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-source-'));
-  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
-  try {
-    await mkdir(path.join(sourceDir, 'css'), { recursive: true });
-    await mkdir(path.join(sourceDir, 'js'), { recursive: true });
-    await writeFile(path.join(sourceDir, 'css', 'tokens.css'), ':root{}');
-    await writeFile(path.join(sourceDir, 'js', 'bootstrap.js'), 'globalThis.__landingReady = true;');
-    await writeFile(path.join(sourceDir, 'css', 'shared.css'), 'main{display:block}');
-    await writeFile(path.join(sourceDir, 'js', 'shared.css'), 'main{display:grid}');
-
-    await assert.rejects(
-      () => buildLanding({ outDir, publish: false, sourceDir }),
-      /asset (?:filename|basename) collision/i,
-    );
-  } finally {
-    await rm(sourceDir, { recursive: true, force: true });
-    await rm(outDir, { recursive: true, force: true });
-  }
+test('non-publishing builds remove and audit stale target artifacts', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-stale-'));
+  await writeFile(path.join(outDir, 'secret.env'), 'TOKEN=stale-secret-value');
+  const result = await buildLanding({ outDir, publish: false });
+  await assert.rejects(() => access(path.join(outDir, 'secret.env')));
+  for (const file of result.files) await access(path.join(outDir, file));
 });
 
-test('build rejects forbidden source files before hashing them', async () => {
-  for (const forbiddenName of ['.DS_Store', 'legacy.backup']) {
-    const sourceDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-source-'));
-    const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
-    try {
-      await mkdir(path.join(sourceDir, 'css'), { recursive: true });
-      await mkdir(path.join(sourceDir, 'js'), { recursive: true });
-      await writeFile(path.join(sourceDir, 'css', 'tokens.css'), ':root{}');
-      await writeFile(path.join(sourceDir, 'js', 'bootstrap.js'), 'globalThis.__landingReady = true;');
-      await writeFile(path.join(sourceDir, 'css', forbiddenName), 'unsafe');
+test('production build API rejects custom source directories', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  await assert.rejects(() => buildLanding({ outDir, sourceDir: path.join(repoRoot, 'scripts/landing/public-src') }), /source directories are forbidden/);
+  await assert.rejects(() => buildLanding({ outDir, unsafeTestSourceDir: path.join(tmpdir(), 'neryth-landing-source-fixture') }), /source directories are forbidden/);
+});
 
-      await assert.rejects(
-        () => buildLanding({ outDir, publish: false, sourceDir }),
-        /forbidden landing source/i,
-      );
-      assert.deepEqual(await readdir(outDir), []);
-    } finally {
-      await rm(sourceDir, { recursive: true, force: true });
-      await rm(outDir, { recursive: true, force: true });
-    }
+test('build refuses destructive output targets outside landing or dedicated temp trees', async () => {
+  for (const outDir of [path.join(repoRoot, 'backend'), path.join(repoRoot, 'frontend'), path.join(repoRoot, 'docs', 'user-files')]) {
+    await assert.rejects(() => buildLanding({ outDir, publish: false }), /unsafe target/);
   }
 });
 

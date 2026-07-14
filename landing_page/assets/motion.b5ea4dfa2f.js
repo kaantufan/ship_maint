@@ -66,7 +66,7 @@ export function createMotionController({
   documentObject = globalThis.document,
   windowObject = globalThis.window,
   mediaQuery = windowObject?.matchMedia?.('(prefers-reduced-motion: reduce)'),
-  reportError = (error, method) => globalThis.console?.error?.(`[NerythMotion] ${method} failed`, error),
+  reportError = noop,
 } = {}) {
   const documentElement = documentObject?.documentElement;
   const listeners = new Set();

@@ -17,6 +17,31 @@ const PUBLIC_ROUTES = [
   '/en/contact/',
 ] as const;
 
+test('both no-JavaScript gateways provide styled 44px language controls and visible keyboard focus', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  for (const route of ['/', '/landing.html']) {
+    await page.goto(route);
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex,follow');
+    await expect(page.locator('link[rel="stylesheet"]')).toHaveAttribute('href', /^\/assets\/gateway\.[a-f0-9]{10}\.css$/);
+    const links = page.locator('nav a[href]');
+    await expect(links).toHaveCount(2);
+    for (const link of await links.all()) {
+      const box = await link.boundingBox();
+      expect(box, `${route} language link has no layout box`).not.toBeNull();
+      expect(box!.width, `${route} language link is narrower than 44px`).toBeGreaterThanOrEqual(44);
+      expect(box!.height, `${route} language link is shorter than 44px`).toBeGreaterThanOrEqual(44);
+    }
+    await page.keyboard.press('Tab');
+    await expect(links.first()).toBeFocused();
+    await expect(links.first()).toHaveCSS('outline-style', 'solid');
+    await expect(links.first()).toHaveCSS('outline-width', '3px');
+    const overflow = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
+    expect(overflow.scroll).toBeLessThanOrEqual(overflow.client + 1);
+  }
+  await context.close();
+});
+
 test('every public control has a name, valid relationships, and a 44px hit area', async ({ page }) => {
   for (const route of PUBLIC_ROUTES) {
     await page.goto(route, { waitUntil: 'domcontentloaded' });
