@@ -269,6 +269,34 @@ describe('Personnel component responsibilities', () => {
         expect(screen.getByRole('button', { name: 'Update' })).toBeEnabled();
     });
 
+    it('makes hydrated responsibilities actionable when the edited person has no facilities', async () => {
+        mockApi.personnel.getAll.mockResolvedValue({
+            data: [{
+                ...person,
+                facilityAssignments: [],
+                partAssignments: [{ partId: 'orphaned-part' }],
+            }],
+        });
+        const user = userEvent.setup();
+        renderPage();
+        await user.click(await screen.findByRole('button', { name: 'Edit: Ada Lovelace' }));
+
+        expect(screen.getByText('Select a facility to assign component responsibilities.')).toBeInTheDocument();
+        expect(screen.getByText('Some selected responsibilities are no longer available. Review them before saving.')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Update' })).toBeDisabled();
+        fireEvent.submit(screen.getByRole('button', { name: 'Update' }).closest('form')!);
+        expect(mockApi.personnel.update).not.toHaveBeenCalled();
+
+        await user.click(screen.getByRole('button', { name: 'Remove unavailable responsibilities' }));
+        expect(screen.queryByText('Some selected responsibilities are no longer available. Review them before saving.')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Update' })).toBeEnabled();
+        await user.click(screen.getByRole('button', { name: 'Update' }));
+
+        await waitFor(() => expect(mockApi.personnel.update).toHaveBeenCalledWith(
+            'person-1', expect.objectContaining({ facilityIds: [], partIds: [] }),
+        ));
+    });
+
     it('hides stale cached options and fails closed until an authoritative refetch resolves', async () => {
         mockApi.personnel.getAll.mockResolvedValue({
             data: [{

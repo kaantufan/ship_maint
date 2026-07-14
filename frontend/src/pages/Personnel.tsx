@@ -400,6 +400,24 @@ export default function Personnel() {
         return '-';
     };
 
+    const unavailableResponsibilitiesBlocker = responsibilityDataResolved
+        && !responsibilitySelectionValid ? (
+            <div className="mt-3 space-y-2" role="alert">
+                <p className="text-sm text-n-crit">
+                    {i18t('personnel.responsibilitiesInvalid')}
+                </p>
+                <button
+                    type="button"
+                    onClick={() => setSelectedPartIds((current) => current.filter(
+                        (partId) => partFacilityMap.has(partId),
+                    ))}
+                    className="btn-secondary min-h-11 text-sm"
+                >
+                    {i18t('personnel.removeUnavailableResponsibilities')}
+                </button>
+            </div>
+        ) : null;
+
     return (
         <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -710,9 +728,12 @@ export default function Personnel() {
                         </h3>
                         <p className="mt-1 text-xs text-n-muted">{i18t('components.responsibilityHelp')}</p>
                         {selectedFacilities.length === 0 ? (
-                            <p className="mt-3 text-sm text-n-muted">
-                                {i18t('personnel.selectFacilityForResponsibilities')}
-                            </p>
+                            <>
+                                <p className="mt-3 text-sm text-n-muted">
+                                    {i18t('personnel.selectFacilityForResponsibilities')}
+                                </p>
+                                {unavailableResponsibilitiesBlocker}
+                            </>
                         ) : (
                             <div className="mt-3 min-w-0 space-y-3">
                                 {selectedFacilities.length > 1 && (
@@ -786,22 +807,7 @@ export default function Personnel() {
                                         </div>
                                     )
                                 )}
-                                {responsibilityDataResolved && !responsibilitySelectionValid && (
-                                    <div className="space-y-2" role="alert">
-                                        <p className="text-sm text-n-crit">
-                                            {i18t('personnel.responsibilitiesInvalid')}
-                                        </p>
-                                        <button
-                                            type="button"
-                                            onClick={() => setSelectedPartIds((current) => current.filter(
-                                                (partId) => partFacilityMap.has(partId),
-                                            ))}
-                                            className="btn-secondary min-h-11 text-sm"
-                                        >
-                                            {i18t('personnel.removeUnavailableResponsibilities')}
-                                        </button>
-                                    </div>
-                                )}
+                                {unavailableResponsibilitiesBlocker}
                             </div>
                         )}
                     </section>
