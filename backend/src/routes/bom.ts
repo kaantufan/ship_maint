@@ -27,6 +27,26 @@ function buildActivePartWhere(partId: string, accessibleFacilityIds: string[] | 
     return { id: partId, ...buildActivePartParent(accessibleFacilityIds) };
 }
 
+function buildActivePartParentForFacility(facilityId: string) {
+    return {
+        deletedAt: null,
+        system: {
+            deletedAt: null,
+            facilityId,
+            facility: { deletedAt: null, isActive: true },
+        },
+    };
+}
+
+function buildOperationalInventoryForFacility(companyId: string, facilityId: string) {
+    return {
+        companyId,
+        deletedAt: null,
+        facilityId,
+        facility: { deletedAt: null, isActive: true },
+    };
+}
+
 // ─── GET /parts/:partId/bom — List BOM entries for a part ───────────
 
 router.get(
@@ -42,7 +62,10 @@ router.get(
             // unassigned UUID never exposes BOM or stock metadata.
             const part = await db.part.findFirst({
                 where: buildActivePartWhere(req.params.partId, accessibleFacilityIds),
-                select: { id: true },
+                select: {
+                    id: true,
+                    system: { select: { facilityId: true } },
+                },
             });
 
             if (!part) {
@@ -51,21 +74,18 @@ router.get(
                 });
             }
 
-            // InventoryItem has no facility owner yet. Until that migration lands,
-            // only tenant admins may see BOM-linked stock/catalog metadata.
-            if (accessibleFacilityIds !== null) {
-                return res.status(403).json({
-                    error: {
-                        code: 'BOM_INVENTORY_SCOPE_UNAVAILABLE',
-                        message: 'BOM inventory details require facility-scoped inventory',
-                    },
-                });
-            }
+            const partFacilityId = part.system.facilityId;
 
             const bomEntries = await db.billOfMaterial.findMany({
                 where: {
                     partId: req.params.partId,
-                    part: buildActivePartParent(accessibleFacilityIds),
+                    // Repeat both parent and inventory predicates at the read so
+                    // a concurrent parent change cannot widen the serialized rows.
+                    part: buildActivePartParentForFacility(partFacilityId),
+                    inventoryItem: buildOperationalInventoryForFacility(
+                        user.companyId,
+                        partFacilityId,
+                    ),
                 },
                 include: {
                     inventoryItem: {
@@ -120,7 +140,11 @@ router.post(
 
             // Verify part exists
             const part = await db.part.findFirst({
-                where: buildActivePartWhere(req.params.partId, null)
+                where: buildActivePartWhere(req.params.partId, null),
+                select: {
+                    id: true,
+                    system: { select: { facilityId: true } },
+                },
             });
 
             if (!part) {
@@ -131,7 +155,14 @@ router.post(
 
             // Verify inventory item exists
             const inventoryItem = await db.inventoryItem.findFirst({
-                where: { id: req.body.inventoryItemId, deletedAt: null }
+                where: {
+                    id: req.body.inventoryItemId,
+                    ...buildOperationalInventoryForFacility(
+                        user.companyId,
+                        part.system.facilityId,
+                    ),
+                },
+                select: { id: true },
             });
 
             if (!inventoryItem) {

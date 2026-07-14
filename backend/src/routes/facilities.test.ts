@@ -683,7 +683,11 @@ describe('Dashboard Routes', () => {
             expect(data).toHaveProperty('overdueMaintenance');
             expect(data).toHaveProperty('upcomingMaintenance');
             expect(data).toHaveProperty('lowStockItems');
+            expect(data).toHaveProperty('quarantinedInventoryItems');
             expect(data).toHaveProperty('openWorkOrders');
+            expect(mockPrisma.inventoryItem.count).toHaveBeenCalledWith({
+                where: { deletedAt: null, facilityId: null },
+            });
         });
 
         it('returns cached data when cache is warm', async () => {
@@ -994,8 +998,10 @@ describe('Dashboard Routes', () => {
                     id: { in: ['fac-viewer'] },
                 },
             });
-            expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+            expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.$queryRaw.mock.calls[0]).toContainEqual(['fac-viewer']);
             expect(res.body.data.lowStockItems).toBe(0);
+            expect(res.body.data.quarantinedInventoryItems).toBe(0);
             expect(res.body.data.personnel).toBe(0);
             expect(res.body.data.slas).toBe(0);
         });
@@ -1059,6 +1065,71 @@ describe('Suppliers Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.data).toHaveLength(2);
+            expect(mockPrisma.supplier.findMany).toHaveBeenCalledWith({
+                where: { deletedAt: null },
+                include: {
+                    _count: {
+                        select: {
+                            inventoryItems: {
+                                where: {
+                                    companyId: 'company-1',
+                                    deletedAt: null,
+                                    facilityId: { not: null },
+                                    facility: { deletedAt: null, isActive: true },
+                                },
+                            },
+                        },
+                    },
+                },
+                orderBy: { name: 'asc' },
+            });
+        });
+
+        it.each([
+            ['SUPER_ADMIN', null],
+            ['ADMIN', null],
+            ['MANAGER', ['fac-1']],
+            ['TECHNICIAN', ['fac-1']],
+            ['VIEWER', ['fac-1']],
+            ['REQUESTER', ['fac-1']],
+        ] as const)('keeps supplier counts inside the active %s facility scope', async (role, facilityIds) => {
+            if (facilityIds) {
+                mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-1' } as any]);
+            }
+            mockPrisma.supplier.findMany.mockResolvedValue([]);
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser({ role: role as any }),
+                query: {},
+            }), res);
+
+            const inventoryWhere = mockPrisma.supplier.findMany.mock.calls[0][0]
+                .include._count.select.inventoryItems.where;
+            expect(inventoryWhere).toEqual({
+                companyId: 'company-1',
+                deletedAt: null,
+                facilityId: facilityIds
+                    ? { not: null, in: ['fac-1'] }
+                    : { not: null },
+                facility: { deletedAt: null, isActive: true },
+            });
+        });
+
+        it('returns tenant-global suppliers with zero counts when the actor has no assignment', async () => {
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([]);
+            mockPrisma.supplier.findMany.mockResolvedValue([{ id: 's1', name: 'SupplierA' }]);
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser({ role: 'TECHNICIAN' as any }),
+                query: {},
+            }), res);
+
+            expect(mockPrisma.supplier.findMany.mock.calls[0][0].include).toBeUndefined();
+            expect(res.body.data).toEqual([
+                expect.objectContaining({ id: 's1', _count: { inventoryItems: 0 } }),
+            ]);
         });
 
         it('returns 500 on error', async () => {
@@ -1070,7 +1141,10 @@ describe('Suppliers Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch suppliers');
+            expect(res.body.error).toEqual({
+                code: 'SUPPLIER_LIST_FAILED',
+                message: 'Failed to fetch suppliers',
+            });
         });
     });
 
@@ -1099,6 +1173,50 @@ describe('Suppliers Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.data.name).toBe('Marine Parts Co.');
             expect(res.body.data.inventoryItems).toHaveLength(1);
+            expect(mockPrisma.supplier.findFirst).toHaveBeenCalledWith({
+                where: { id: 's1', deletedAt: null },
+                include: {
+                    inventoryItems: {
+                        where: {
+                            companyId: 'company-1',
+                            deletedAt: null,
+                            facilityId: { not: null },
+                            facility: { deletedAt: null, isActive: true },
+                        },
+                        select: { id: true, name: true, partNumber: true, currentStock: true },
+                    },
+                },
+            });
+        });
+
+        it('returns an empty inventory relation without querying it when assignments are empty', async () => {
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([]);
+            mockPrisma.supplier.findFirst.mockResolvedValue({ id: 's1', name: 'SupplierA' });
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser({ role: 'REQUESTER' as any }),
+                params: { id: 's1' },
+                query: {},
+            }), res);
+
+            expect(mockPrisma.supplier.findFirst.mock.calls[0][0].include).toBeUndefined();
+            expect(res.body.data.inventoryItems).toEqual([]);
+        });
+
+        it('authorizes a selected facility before querying supplier metadata', async () => {
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-1' } as any]);
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser({ role: 'MANAGER' as any }),
+                params: { id: 's1' },
+                query: { facilityId: 'fac-2' },
+            }), res);
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
+            expect(mockPrisma.supplier.findFirst).not.toHaveBeenCalled();
         });
 
         it('returns 404 when supplier not found', async () => {

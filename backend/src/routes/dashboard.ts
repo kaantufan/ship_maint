@@ -96,7 +96,31 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
         const certExpiryWindow = new Date();
         certExpiryWindow.setDate(certExpiryWindow.getDate() + 30);
 
-        const [facilityCount, partCount, pendingCount, overdueCount, upcomingCount, lowStockCount, openWorkOrderCount, expiringCertsCount, personnelCount, slaCount] = await Promise.all([
+        const hasOperationalInventoryScope = accessibleFacilityIds === null
+            || accessibleFacilityIds.length > 0;
+        const lowStockPromise = hasOperationalInventoryScope
+            ? db.$queryRaw<[{ count: bigint }]>`
+                SELECT COUNT(*) AS count
+                FROM inventory_items item
+                INNER JOIN facilities facility
+                    ON facility.id = item."facilityId"
+                   AND facility."companyId" = item."companyId"
+                WHERE item."currentStock" <= item."minimumStock"
+                  AND item."deletedAt" IS NULL
+                  AND item."companyId" = ${user.companyId}
+                  AND item."facilityId" IS NOT NULL
+                  AND facility."deletedAt" IS NULL
+                  AND facility."isActive" = true
+                  AND (${facilityId ?? null}::text IS NULL OR item."facilityId" = ${facilityId ?? null})
+                  AND (${accessibleFacilityIds === null}::boolean
+                       OR item."facilityId" = ANY(${accessibleFacilityIds ?? []}::text[]))
+            `.then((result: any) => Number(result[0]?.count || 0))
+            : Promise.resolve(0);
+        const quarantinedInventoryPromise = isAdmin
+            ? db.inventoryItem.count({ where: { deletedAt: null, facilityId: null } })
+            : Promise.resolve(0);
+
+        const [facilityCount, partCount, pendingCount, overdueCount, upcomingCount, lowStockCount, quarantinedInventoryCount, openWorkOrderCount, expiringCertsCount, personnelCount, slaCount] = await Promise.all([
             db.facility.count({ where: facilityWhere }),
             db.part.count({ where: partWhere }),
             db.maintenanceRecord.count({ where: { ...recordWhere, status: 'PENDING' } }),
@@ -107,14 +131,8 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
                     nextMaintenanceDate: { gte: now, lte: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000) }
                 }
             }),
-            // Inventory has no facility relation. Exposing its company-wide total to
-            // a facility-scoped user would leak data, so only admins receive it.
-            isAdmin ? db.$queryRaw<[{ count: bigint }]>`
-                SELECT COUNT(*) as count FROM inventory_items
-                WHERE "currentStock" <= "minimumStock"
-                AND "deletedAt" IS NULL
-                AND "companyId" = ${user.companyId}
-            `.then((result: any) => Number(result[0]?.count || 0)) : Promise.resolve(0),
+            lowStockPromise,
+            quarantinedInventoryPromise,
             // Open work orders count
             db.workOrder.count({
                 where: {
@@ -164,6 +182,7 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
             overdueMaintenance: overdueCount,
             upcomingMaintenance: upcomingCount,
             lowStockItems: lowStockCount,
+            quarantinedInventoryItems: quarantinedInventoryCount,
             openWorkOrders: openWorkOrderCount,
             personnel: personnelCount,
             slas: slaCount,

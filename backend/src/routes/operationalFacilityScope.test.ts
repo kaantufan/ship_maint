@@ -184,6 +184,9 @@ function makeDb() {
         billOfMaterial: {
             findMany: vi.fn().mockResolvedValue([]),
         },
+        inventoryItem: {
+            count: vi.fn().mockResolvedValue(0),
+        },
         certificate: { count: vi.fn().mockResolvedValue(0) },
         sLAConfig: { count: vi.fn().mockResolvedValue(0) },
         $queryRaw: vi.fn().mockResolvedValue([{ count: 0n }]),
@@ -372,8 +375,12 @@ describe('operational facility scope', () => {
     });
 
     it.each(nonAdminRoles)(
-        'fails BOM reads closed for %s until inventory has facility ownership',
+        'scopes BOM reads to the maintained component facility for %s',
         async (role) => {
+        db.part.findFirst.mockResolvedValue({
+            id: 'part-1',
+            system: { facilityId: 'facility-1' },
+        });
         const res = makeResponse();
 
         await getRouteHandler(bomRouter, 'get', '/:partId/bom')(
@@ -387,16 +394,33 @@ describe('operational facility scope', () => {
                 deletedAt: null,
                 system: activeSystemScope(['facility-1']),
             },
-            select: { id: true },
-        });
-        expect(res.statusCode).toBe(403);
-        expect(res.body).toEqual({
-            error: {
-                code: 'BOM_INVENTORY_SCOPE_UNAVAILABLE',
-                message: 'BOM inventory details require facility-scoped inventory',
+            select: {
+                id: true,
+                system: { select: { facilityId: true } },
             },
         });
-        expect(db.billOfMaterial.findMany).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(200);
+        expect(db.billOfMaterial.findMany).toHaveBeenCalledWith({
+            where: {
+                partId: 'part-1',
+                part: {
+                    deletedAt: null,
+                    system: {
+                        deletedAt: null,
+                        facilityId: 'facility-1',
+                        facility: { deletedAt: null, isActive: true },
+                    },
+                },
+                inventoryItem: {
+                    companyId: 'company-1',
+                    deletedAt: null,
+                    facilityId: 'facility-1',
+                    facility: { deletedAt: null, isActive: true },
+                },
+            },
+            include: expect.any(Object),
+            orderBy: { createdAt: 'asc' },
+        });
         }
     );
 
@@ -520,9 +544,10 @@ describe('operational facility scope', () => {
             where: { deletedAt: null, facilityId: { in: ['facility-1'] } },
         }));
 
+        const statsRes = makeResponse();
         await getRouteHandler(dashboardRouter, 'get', '/stats')(
             { user: manager, query: {} } as any,
-            makeResponse()
+            statsRes
         );
         expect(db.facility.count).toHaveBeenCalledWith({
             where: { deletedAt: null, id: { in: ['facility-1'] } },
@@ -537,6 +562,84 @@ describe('operational facility scope', () => {
         expect(db.certificate.count).toHaveBeenCalledWith({
             where: expect.objectContaining({ facilityId: { in: ['facility-1'] } }),
         });
+        expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+        const inventorySql = db.$queryRaw.mock.calls[0];
+        const inventorySqlText = inventorySql[0].join(' ');
+        expect(inventorySqlText).toContain('INNER JOIN facilities');
+        expect(inventorySqlText).toContain('item."facilityId" IS NOT NULL');
+        expect(inventorySqlText).toContain('facility."deletedAt" IS NULL');
+        expect(inventorySqlText).toContain('facility."isActive" = true');
+        expect(inventorySql).toContain('company-1');
+        expect(inventorySql).toContainEqual(['facility-1']);
+        expect(statsRes.body.data).toEqual(expect.objectContaining({
+            lowStockItems: 0,
+            quarantinedInventoryItems: 0,
+        }));
+    });
+
+    it.each([
+        UserRole.SUPER_ADMIN,
+        UserRole.ADMIN,
+        UserRole.MANAGER,
+        UserRole.TECHNICIAN,
+        UserRole.VIEWER,
+        UserRole.REQUESTER,
+    ])('keeps dashboard inventory rollups inside the active role scope for %s', async (role) => {
+        const user = userWithRole(role);
+        if (!['ADMIN', 'SUPER_ADMIN'].includes(role)) {
+            db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+        }
+        db.$queryRaw.mockResolvedValue([{ count: 2n }]);
+        db.inventoryItem.count.mockResolvedValue(3);
+        const res = makeResponse();
+
+        await getRouteHandler(dashboardRouter, 'get', '/stats')(
+            { user, query: {} } as any,
+            res
+        );
+
+        expect(res.body.data.lowStockItems).toBe(2);
+        if (['ADMIN', 'SUPER_ADMIN'].includes(role)) {
+            expect(db.inventoryItem.count).toHaveBeenCalledWith({
+                where: { deletedAt: null, facilityId: null },
+            });
+            expect(res.body.data.quarantinedInventoryItems).toBe(3);
+        } else {
+            expect(db.inventoryItem.count).not.toHaveBeenCalled();
+            expect(res.body.data.quarantinedInventoryItems).toBe(0);
+            expect(db.$queryRaw.mock.calls[0]).toContainEqual(['facility-1']);
+        }
+    });
+
+    it('returns zero inventory metrics without running an inventory query when assignments are empty', async () => {
+        db.facilityAssignment.findMany.mockResolvedValue([]);
+        const res = makeResponse();
+
+        await getRouteHandler(dashboardRouter, 'get', '/stats')(
+            { user: manager, query: {} } as any,
+            res
+        );
+
+        expect(db.$queryRaw).not.toHaveBeenCalled();
+        expect(db.inventoryItem.count).not.toHaveBeenCalled();
+        expect(res.body.data).toEqual(expect.objectContaining({
+            lowStockItems: 0,
+            quarantinedInventoryItems: 0,
+        }));
+    });
+
+    it('authorizes an explicit dashboard facility before any inventory query', async () => {
+        const res = makeResponse();
+
+        await getRouteHandler(dashboardRouter, 'get', '/stats')(
+            { user: manager, query: { facilityId: 'facility-2' } } as any,
+            res
+        );
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
+        expect(db.$queryRaw).not.toHaveBeenCalled();
+        expect(db.inventoryItem.count).not.toHaveBeenCalled();
     });
 
     it('does not serve cached dashboard data after a facility assignment is revoked', async () => {

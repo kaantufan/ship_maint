@@ -1583,7 +1583,9 @@ describe('BOM Routes', () => {
         const handler = getRouteHandler(bomRouter, 'get', '/:partId/bom');
 
         it('returns BOM entries for a part', async () => {
-            mockPrisma.part.findFirst.mockResolvedValue({ id: 'p-1', name: 'Engine' });
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', name: 'Engine', system: { facilityId: 'facility-1' },
+            });
             const bomEntries = [
                 {
                     id: 'bom-1', partId: 'p-1', inventoryItemId: 'inv-1', quantity: 2,
@@ -1665,7 +1667,9 @@ describe('BOM Routes', () => {
         });
 
         it('creates a BOM entry successfully', async () => {
-            mockPrisma.part.findFirst.mockResolvedValue({ id: 'p-1', name: 'Engine' });
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', name: 'Engine', system: { facilityId: 'facility-1' },
+            });
             mockPrisma.inventoryItem.findFirst.mockResolvedValue({ id: 'inv-1', name: 'Filter' });
             mockPrisma.billOfMaterial.findFirst.mockResolvedValue(null); // no duplicate
             mockPrisma.billOfMaterial.create.mockResolvedValue({
@@ -1703,7 +1707,9 @@ describe('BOM Routes', () => {
         });
 
         it('returns 404 when inventory item not found', async () => {
-            mockPrisma.part.findFirst.mockResolvedValue({ id: 'p-1' });
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', system: { facilityId: 'facility-1' },
+            });
             mockPrisma.inventoryItem.findFirst.mockResolvedValue(null);
 
             const req = createMockReq({
@@ -1723,7 +1729,9 @@ describe('BOM Routes', () => {
         });
 
         it('returns 409 when BOM entry already exists for the item', async () => {
-            mockPrisma.part.findFirst.mockResolvedValue({ id: 'p-1' });
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', system: { facilityId: 'facility-1' },
+            });
             mockPrisma.inventoryItem.findFirst.mockResolvedValue({ id: 'inv-1' });
             mockPrisma.billOfMaterial.findFirst.mockResolvedValue({ id: 'bom-existing' });
 
@@ -1744,7 +1752,9 @@ describe('BOM Routes', () => {
         });
 
         it('returns 500 on database error', async () => {
-            mockPrisma.part.findFirst.mockResolvedValue({ id: 'p-1' });
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', system: { facilityId: 'facility-1' },
+            });
             mockPrisma.inventoryItem.findFirst.mockResolvedValue({ id: 'inv-1' });
             mockPrisma.billOfMaterial.findFirst.mockResolvedValue(null);
             mockPrisma.billOfMaterial.create.mockRejectedValue(new Error('DB error'));

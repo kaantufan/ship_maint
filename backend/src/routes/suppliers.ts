@@ -3,23 +3,87 @@ import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {authenticate, requireRole, validateSupplierCreate, validateSupplierUpdate} from '../middleware';
 import logger from '../config/logger';
+import {
+    FacilityScopeError,
+    assertEntityFacilityAccess,
+    getAccessibleFacilityIds,
+} from '../services/facilityScopeService';
 
 const router = Router();
+
+function operationalInventoryWhere(
+    companyId: string,
+    facilityIds: string[] | null,
+    selectedFacilityId?: string,
+) {
+    return {
+        companyId,
+        deletedAt: null,
+        facilityId: {
+            not: null,
+            ...(selectedFacilityId
+                ? { equals: selectedFacilityId }
+                : facilityIds !== null ? { in: facilityIds } : {}),
+        },
+        facility: { deletedAt: null, isActive: true },
+    };
+}
+
+async function supplierInventoryScope(req: Request, db: any) {
+    const facilityIds = await getAccessibleFacilityIds(db, req.user!);
+    const rawSelector = req.query.facilityId;
+    const selectedFacilityId = typeof rawSelector === 'string' && rawSelector.length > 0
+        ? rawSelector
+        : undefined;
+    if (rawSelector !== undefined) {
+        await assertEntityFacilityAccess(db, req.user!, selectedFacilityId, facilityIds);
+    }
+    return { facilityIds, selectedFacilityId };
+}
+
+function sendScopeError(res: Response, error: unknown): boolean {
+    if (!(error instanceof FacilityScopeError)) return false;
+    res.status(error.status).json({ error: { code: error.code, message: error.message } });
+    return true;
+}
 
 // List suppliers (company-scoped)
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
         const db = getTenantPrisma(req.user!.companyId);
-        const suppliers = await db.supplier.findMany({
-            where: { deletedAt: null },
-            include: {
-                _count: { select: { inventoryItems: true } }
-            },
-            orderBy: { name: 'asc' }
-        });
+        const { facilityIds, selectedFacilityId } = await supplierInventoryScope(req, db);
+        const noOperationalScope = facilityIds !== null && facilityIds.length === 0;
+        const suppliers = noOperationalScope
+            ? (await db.supplier.findMany({
+                where: { deletedAt: null },
+                orderBy: { name: 'asc' },
+            })).map((supplier: any) => ({
+                ...supplier,
+                _count: { inventoryItems: 0 },
+            }))
+            : await db.supplier.findMany({
+                where: { deletedAt: null },
+                include: {
+                    _count: {
+                        select: {
+                            inventoryItems: {
+                                where: operationalInventoryWhere(
+                                    req.user!.companyId,
+                                    facilityIds,
+                                    selectedFacilityId,
+                                ),
+                            },
+                        },
+                    },
+                },
+                orderBy: { name: 'asc' },
+            });
         res.json({ success: true, data: suppliers });
-    } catch {
-        res.status(500).json({ success: false, error: 'Failed to fetch suppliers' });
+    } catch (error) {
+        if (sendScopeError(res, error)) return;
+        res.status(500).json({
+            error: { code: 'SUPPLIER_LIST_FAILED', message: 'Failed to fetch suppliers' },
+        });
     }
 });
 
@@ -27,20 +91,32 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 router.get('/:id', authenticate, async (req: Request, res: Response) => {
     try {
         const db = getTenantPrisma(req.user!.companyId);
-        const supplier = await db.supplier.findFirst({
-            where: { id: req.params.id, deletedAt: null },
-            include: {
-                inventoryItems: {
-                    select: { id: true, name: true, partNumber: true, currentStock: true }
-                }
-            }
-        });
+        const { facilityIds, selectedFacilityId } = await supplierInventoryScope(req, db);
+        const noOperationalScope = facilityIds !== null && facilityIds.length === 0;
+        const supplier = noOperationalScope
+            ? await db.supplier.findFirst({
+                where: { id: req.params.id, deletedAt: null },
+            }).then((result: any) => result ? { ...result, inventoryItems: [] } : null)
+            : await db.supplier.findFirst({
+                where: { id: req.params.id, deletedAt: null },
+                include: {
+                    inventoryItems: {
+                        where: operationalInventoryWhere(
+                            req.user!.companyId,
+                            facilityIds,
+                            selectedFacilityId,
+                        ),
+                        select: { id: true, name: true, partNumber: true, currentStock: true },
+                    },
+                },
+            });
         if (!supplier) {
             res.status(404).json({ error: { code: 'SUPPLIER_NOT_FOUND', message: 'Supplier not found' } });
             return;
         }
         res.json({ success: true, data: supplier });
-    } catch {
+    } catch (error) {
+        if (sendScopeError(res, error)) return;
         res.status(500).json({ error: { code: 'SUPPLIER_FETCH_FAILED', message: 'Failed to fetch supplier' } });
     }
 });
