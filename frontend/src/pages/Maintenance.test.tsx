@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import Maintenance from './Maintenance';
+import WorkOrderCreateModal from '../components/WorkOrderCreateModal';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
 
 const api = vi.hoisted(() => ({
@@ -11,6 +12,13 @@ const api = vi.hoisted(() => ({
     systems: { getAll: vi.fn() },
     parts: { getAll: vi.fn() },
     maintenanceTypes: { getAll: vi.fn() },
+    workOrders: {
+        getAssignablePersonnel: vi.fn(),
+        getTechnicianSuggestions: vi.fn(),
+        checkRepeatIssue: vi.fn(),
+        create: vi.fn(),
+    },
+    clientGet: vi.fn(),
 }));
 
 vi.mock('../services/api', () => ({
@@ -19,6 +27,10 @@ vi.mock('../services/api', () => ({
     systemsAPI: api.systems,
     partsAPI: api.parts,
     maintenanceTypesAPI: api.maintenanceTypes,
+    workOrdersAPI: api.workOrders,
+}));
+vi.mock('../services/client', () => ({
+    default: { get: api.clientGet },
 }));
 vi.mock('../hooks/useTerminology', () => ({
     useTerminology: () => ({ facility: 'Facility', facilities: 'Facilities', system: 'System', part: 'Part' }),
@@ -59,9 +71,9 @@ function LocationProbe() {
     return <output data-testid="location">{location.pathname}{location.search}</output>;
 }
 
-function renderPage(user: User, path = '/maintenance') {
+function renderPage(user: User, path = '/maintenance', providedClient?: QueryClient) {
     useAuthStore.setState({ user, isAuthenticated: true });
-    const client = new QueryClient({
+    const client = providedClient || new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
     const rendered = render(
@@ -74,6 +86,20 @@ function renderPage(user: User, path = '/maintenance') {
         </QueryClientProvider>,
     );
     return { ...rendered, client };
+}
+
+function renderWorkOrder(client: QueryClient) {
+    return render(
+        <QueryClientProvider client={client}>
+            <WorkOrderCreateModal
+                isOpen
+                onClose={vi.fn()}
+                facilities={[{ id: 'facility-1', name: 'North Plant' }]}
+                canAssign={false}
+                currentFacilityId="facility-1"
+            />
+        </QueryClientProvider>,
+    );
 }
 
 function deferred<T>() {
@@ -108,6 +134,9 @@ describe('Maintenance create deep-link, RBAC, and mobile controls', () => {
         api.maintenanceTypes.getAll.mockResolvedValue({ data: [] });
         api.systems.getAll.mockResolvedValue({ data: [] });
         api.parts.getAll.mockResolvedValue({ data: [] });
+        api.clientGet.mockResolvedValue({ data: { data: [] } });
+        api.workOrders.getTechnicianSuggestions.mockResolvedValue({ data: [] });
+        api.workOrders.getAssignablePersonnel.mockResolvedValue({ data: [] });
         useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
     });
 
@@ -229,6 +258,70 @@ describe('Maintenance deterministic component cascade', () => {
         expect(await screen.findByRole('option', { name: 'South Engine' })).toBeInTheDocument();
     });
 
+    it('writes canonical arrays to the shared systems and parts cache keys', async () => {
+        api.systems.getAll.mockResolvedValue({ data: [{ id: 'system-1', name: 'Engine' }] });
+        api.parts.getAll.mockResolvedValue({ data: [{ id: 'part-1', name: 'Spark Plug' }] });
+        const view = renderPage(makeUser('TECHNICIAN', ['MAINTENANCE_CREATE']));
+        const { facility, system } = await openCreateCascade();
+
+        fireEvent.change(facility, { target: { value: 'facility-1' } });
+        await screen.findByRole('option', { name: 'Engine' });
+        fireEvent.change(system, { target: { value: 'system-1' } });
+        await screen.findByRole('option', { name: 'Spark Plug' });
+
+        expect(view.client.getQueryData(['systems', 'facility-1'])).toEqual([{ id: 'system-1', name: 'Engine' }]);
+        expect(view.client.getQueryData(['parts', 'system-1'])).toEqual([{ id: 'part-1', name: 'Spark Plug' }]);
+    });
+
+    it('keeps shared cascade cache compatible in both consumer navigation directions', async () => {
+        const maintenanceFirstClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        api.systems.getAll.mockResolvedValueOnce({ data: [{ id: 'shared-system', name: 'Maintenance Engine' }] });
+        api.parts.getAll.mockResolvedValueOnce({ data: [{ id: 'maintenance-part', name: 'Maintenance Filter' }] });
+        const maintenanceView = renderPage(makeUser('TECHNICIAN', ['MAINTENANCE_CREATE']), '/maintenance', maintenanceFirstClient);
+        const maintenanceCascade = await openCreateCascade();
+        fireEvent.change(maintenanceCascade.facility, { target: { value: 'facility-1' } });
+        await screen.findByRole('option', { name: 'Maintenance Engine' });
+        fireEvent.change(maintenanceCascade.system, { target: { value: 'shared-system' } });
+        await screen.findByRole('option', { name: 'Maintenance Filter' });
+        expect(maintenanceFirstClient.getQueryData(['systems', 'facility-1'])).toEqual([{ id: 'shared-system', name: 'Maintenance Engine' }]);
+        expect(maintenanceFirstClient.getQueryData(['parts', 'shared-system'])).toEqual([{ id: 'maintenance-part', name: 'Maintenance Filter' }]);
+        maintenanceView.unmount();
+
+        api.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
+            ? [{ id: 'shared-system', name: 'Work Order Engine' }]
+            : [{ id: 'work-order-part', name: 'Work Order Filter' }] } }));
+        const workOrderAfterMaintenance = renderWorkOrder(maintenanceFirstClient);
+        await screen.findByRole('option', { name: 'Work Order Engine' });
+        fireEvent.change(screen.getByRole('combobox', { name: 'System' }), { target: { value: 'shared-system' } });
+        await screen.findByRole('option', { name: 'Work Order Filter' });
+        expect(maintenanceFirstClient.getQueryData(['systems', 'facility-1'])).toEqual([{ id: 'shared-system', name: 'Work Order Engine' }]);
+        expect(maintenanceFirstClient.getQueryData(['parts', 'shared-system'])).toEqual([{ id: 'work-order-part', name: 'Work Order Filter' }]);
+        workOrderAfterMaintenance.unmount();
+
+        const workOrderFirstClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        api.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
+            ? [{ id: 'shared-system', name: 'Origin Engine' }]
+            : [{ id: 'origin-part', name: 'Origin Filter' }] } }));
+        const workOrderView = renderWorkOrder(workOrderFirstClient);
+        await screen.findByRole('option', { name: 'Origin Engine' });
+        fireEvent.change(screen.getByRole('combobox', { name: 'System' }), { target: { value: 'shared-system' } });
+        await screen.findByRole('option', { name: 'Origin Filter' });
+        expect(workOrderFirstClient.getQueryData(['systems', 'facility-1'])).toEqual([{ id: 'shared-system', name: 'Origin Engine' }]);
+        expect(workOrderFirstClient.getQueryData(['parts', 'shared-system'])).toEqual([{ id: 'origin-part', name: 'Origin Filter' }]);
+        workOrderView.unmount();
+
+        api.systems.getAll.mockResolvedValueOnce({ data: [{ id: 'shared-system', name: 'Updated Engine' }] });
+        api.parts.getAll.mockResolvedValueOnce({ data: [{ id: 'updated-part', name: 'Updated Filter' }] });
+        renderPage(makeUser('TECHNICIAN', ['MAINTENANCE_CREATE']), '/maintenance', workOrderFirstClient);
+        const updatedMaintenanceCascade = await openCreateCascade();
+        fireEvent.change(updatedMaintenanceCascade.facility, { target: { value: 'facility-1' } });
+        await screen.findByRole('option', { name: 'Updated Engine' });
+        fireEvent.change(updatedMaintenanceCascade.system, { target: { value: 'shared-system' } });
+        await screen.findByRole('option', { name: 'Updated Filter' });
+        expect(workOrderFirstClient.getQueryData(['systems', 'facility-1'])).toEqual([{ id: 'shared-system', name: 'Updated Engine' }]);
+        expect(workOrderFirstClient.getQueryData(['parts', 'shared-system'])).toEqual([{ id: 'updated-part', name: 'Updated Filter' }]);
+    });
+
     it('renders component prerequisite, loading, empty, and error states with retry', async () => {
         const pending = deferred<{ data: never[] }>();
         api.systems.getAll.mockResolvedValue({ data: [
@@ -251,7 +344,10 @@ describe('Maintenance deterministic component cascade', () => {
         fireEvent.change(system, { target: { value: 'system-2' } });
         expect(await screen.findByText('components.partsLoadError')).toBeInTheDocument();
         api.parts.getAll.mockResolvedValueOnce({ data: [{ id: 'part-2', name: 'Filter' }] });
+        const partCallsBeforeRetry = api.parts.getAll.mock.calls.length;
         fireEvent.click(screen.getByRole('button', { name: 'components.retry' }));
+        await waitFor(() => expect(api.parts.getAll).toHaveBeenCalledTimes(partCallsBeforeRetry + 1));
+        expect(api.parts.getAll).toHaveBeenLastCalledWith({ systemId: 'system-2' });
         expect(await screen.findByRole('option', { name: 'Filter' })).toBeInTheDocument();
     });
 
@@ -268,7 +364,11 @@ describe('Maintenance deterministic component cascade', () => {
         expect(await screen.findByText('components.accessChanged')).toBeInTheDocument();
         expect(system).toHaveValue('');
         expect(part).toHaveValue('');
-        expect(screen.getByRole('button', { name: 'components.retry' })).toBeInTheDocument();
+        const retry = screen.getByRole('button', { name: 'components.retry' });
+        const callsBeforeRetry = api.systems.getAll.mock.calls.length;
+        fireEvent.click(retry);
+        await waitFor(() => expect(api.systems.getAll).toHaveBeenCalledTimes(callsBeforeRetry + 1));
+        expect(api.systems.getAll).toHaveBeenLastCalledWith('facility-1');
     });
 
     it('fails closed when system access changes with an exact 403 response', async () => {
@@ -303,15 +403,85 @@ describe('Maintenance deterministic component cascade', () => {
         fireEvent.change(facility, { target: { value: 'facility-2' } });
         expect(await screen.findByRole('option', { name: 'South Engine' })).toBeInTheDocument();
         oldSystems.resolve({ data: [{ id: 'system-old', name: 'Stale Engine' }] });
-        await waitFor(() => expect(view.client.getQueryData(['systems', 'facility-1'])).toEqual({ data: [{ id: 'system-old', name: 'Stale Engine' }] }));
+        await waitFor(() => expect(view.client.getQueryData(['systems', 'facility-1'])).toEqual([{ id: 'system-old', name: 'Stale Engine' }]));
         expect(screen.queryByRole('option', { name: 'Stale Engine' })).not.toBeInTheDocument();
 
         fireEvent.change(system, { target: { value: 'system-old' } });
         fireEvent.change(system, { target: { value: 'system-2' } });
         expect(await screen.findByRole('option', { name: 'South Filter' })).toBeInTheDocument();
         oldParts.resolve({ data: [{ id: 'part-old', name: 'Stale Filter' }] });
-        await waitFor(() => expect(view.client.getQueryData(['parts', 'system-old'])).toEqual({ data: [{ id: 'part-old', name: 'Stale Filter' }] }));
+        await waitFor(() => expect(view.client.getQueryData(['parts', 'system-old'])).toEqual([{ id: 'part-old', name: 'Stale Filter' }]));
         expect(screen.queryByRole('option', { name: 'Stale Filter' })).not.toBeInTheDocument();
+    });
+
+    it('hides preseeded options during authoritative reopen and fails closed on deferred 403', async () => {
+        const firstRequest = deferred<never>();
+        const secondRequest = deferred<never>();
+        api.systems.getAll.mockReturnValueOnce(firstRequest.promise).mockReturnValueOnce(secondRequest.promise);
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+        client.setQueryData(['systems', 'facility-1'], [{ id: 'stale-system', name: 'Revoked Engine' }]);
+        const view = renderPage(makeUser('TECHNICIAN', ['MAINTENANCE_CREATE']), '/maintenance', client);
+        const { facility, system } = await openCreateCascade();
+        fireEvent.change(facility, { target: { value: 'facility-1' } });
+        expect(system).toBeDisabled();
+        expect(screen.queryByRole('option', { name: 'Revoked Engine' })).not.toBeInTheDocument();
+        await waitFor(() => expect(api.systems.getAll).toHaveBeenCalledTimes(1));
+        firstRequest.reject(apiError(403));
+        expect(await screen.findByText('components.accessChanged')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Close test modal' }));
+        fireEvent.click(screen.getByRole('button', { name: 'maintenance.create' }));
+        fireEvent.change(screen.getByRole('combobox', { name: /^Facility \*$/ }), { target: { value: 'facility-1' } });
+        await waitFor(() => expect(api.systems.getAll).toHaveBeenCalledTimes(2));
+        expect(screen.getByRole('combobox', { name: /^System \*$/ })).toBeDisabled();
+        expect(screen.queryByRole('option', { name: 'Revoked Engine' })).not.toBeInTheDocument();
+        secondRequest.reject(apiError(403));
+        await screen.findByText('components.accessChanged');
+        expect(view.client.getQueryData(['systems', 'facility-1'])).toEqual([{ id: 'stale-system', name: 'Revoked Engine' }]);
+    });
+
+    it('hides preseeded component options until authoritative access is confirmed', async () => {
+        const partsRequest = deferred<never>();
+        api.systems.getAll.mockResolvedValue({ data: [{ id: 'system-1', name: 'Engine' }] });
+        api.parts.getAll.mockReturnValue(partsRequest.promise);
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+        client.setQueryData(['parts', 'system-1'], [{ id: 'revoked-part', name: 'Revoked Filter' }]);
+        renderPage(makeUser('TECHNICIAN', ['MAINTENANCE_CREATE']), '/maintenance', client);
+        const { facility, system, part } = await openCreateCascade();
+
+        fireEvent.change(facility, { target: { value: 'facility-1' } });
+        await screen.findByRole('option', { name: 'Engine' });
+        fireEvent.change(system, { target: { value: 'system-1' } });
+        expect(part).toBeDisabled();
+        expect(screen.queryByRole('option', { name: 'Revoked Filter' })).not.toBeInTheDocument();
+        await waitFor(() => expect(api.parts.getAll).toHaveBeenCalledWith({ systemId: 'system-1' }));
+        partsRequest.reject(apiError(403));
+        expect(await screen.findByText('components.accessChanged')).toBeInTheDocument();
+        expect(system).toHaveValue('');
+        expect(part).toHaveValue('');
+    });
+
+    it('clears selected descendants synchronously on facility and system changes', async () => {
+        const nextSystems = deferred<{ data: never[] }>();
+        api.systems.getAll.mockImplementation((facilityId: string) => facilityId === 'facility-2'
+            ? nextSystems.promise
+            : Promise.resolve({ data: [{ id: 'system-1', name: 'Engine' }, { id: 'system-2', name: 'Auxiliary' }] }));
+        api.parts.getAll.mockResolvedValue({ data: [{ id: 'part-1', name: 'Spark Plug' }] });
+        renderPage(makeUser('TECHNICIAN', ['MAINTENANCE_CREATE']));
+        const { facility, system, part } = await openCreateCascade();
+        fireEvent.change(facility, { target: { value: 'facility-1' } });
+        await screen.findByRole('option', { name: 'Engine' });
+        fireEvent.change(system, { target: { value: 'system-1' } });
+        await screen.findByRole('option', { name: 'Spark Plug' });
+        fireEvent.change(part, { target: { value: 'part-1' } });
+
+        fireEvent.change(system, { target: { value: 'system-2' } });
+        expect(part).toHaveValue('');
+        await screen.findByRole('option', { name: 'Spark Plug' });
+        fireEvent.change(part, { target: { value: 'part-1' } });
+        fireEvent.change(facility, { target: { value: 'facility-2' } });
+        expect(system).toHaveValue('');
+        expect(part).toHaveValue('');
     });
 
     it('clears facility, system, and component across close and reopen', async () => {

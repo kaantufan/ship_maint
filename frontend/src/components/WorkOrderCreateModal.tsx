@@ -103,8 +103,10 @@ function WorkOrderCreateModal({
         },
         enabled: isOpen && Boolean(form.facilityId),
         retry: false,
+        staleTime: 0,
+        refetchOnMount: 'always',
     });
-    const systems: any[] = systemsQuery.data || [];
+    const systems: any[] = systemsQuery.isFetching || systemsQuery.isError ? [] : systemsQuery.data || [];
 
     const partsQuery = useQuery({
         queryKey: queryKeys.parts.bySystem(form.systemId || undefined),
@@ -118,8 +120,10 @@ function WorkOrderCreateModal({
         },
         enabled: isOpen && Boolean(form.systemId),
         retry: false,
+        staleTime: 0,
+        refetchOnMount: 'always',
     });
-    const parts: any[] = partsQuery.data || [];
+    const parts: any[] = partsQuery.isFetching || partsQuery.isError ? [] : partsQuery.data || [];
 
     const { data: personnelData, isLoading: personnelLoading } = useQuery({
         queryKey: queryKeys.workOrders.assignablePersonnel(form.facilityId || undefined),
@@ -330,7 +334,7 @@ function WorkOrderCreateModal({
                                 setAccessChangedLevel(null);
                             }}
                             className="input w-full"
-                            disabled={!form.facilityId || systemsQuery.isLoading || systemsQuery.isError}
+                            disabled={!form.facilityId || systemsQuery.isFetching || systemsQuery.isError}
                         >
                             <option value="">
                                 {!form.facilityId
@@ -341,8 +345,8 @@ function WorkOrderCreateModal({
                                 <option key={s.id} value={s.id}>{s.name}</option>
                             ))}
                         </select>
-                        {form.facilityId && systemsQuery.isLoading && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.systemsLoading')}</p>}
-                        {form.facilityId && systemsQuery.isSuccess && systems.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.systemsEmpty')}</p>}
+                        {form.facilityId && systemsQuery.isFetching && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.systemsLoading')}</p>}
+                        {form.facilityId && systemsQuery.isSuccess && !systemsQuery.isFetching && systems.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.systemsEmpty')}</p>}
                         {systemsQuery.isError && (
                             <div className="mt-1 flex items-center gap-2">
                                 <p className="text-xs text-n-crit">{accessChangedLevel ? i18t('components.accessChanged') : i18t('components.systemsLoadError')}</p>
@@ -363,7 +367,7 @@ function WorkOrderCreateModal({
                             value={form.partId}
                             onChange={(e) => setForm({ ...form, partId: e.target.value })}
                             className="input w-full"
-                            disabled={!form.systemId || partsQuery.isLoading || partsQuery.isError}
+                            disabled={!form.systemId || partsQuery.isFetching || partsQuery.isError}
                         >
                             <option value="">
                                 {!form.facilityId
@@ -376,8 +380,8 @@ function WorkOrderCreateModal({
                                 <option key={p.id} value={p.id}>{p.name}</option>
                             ))}
                         </select>
-                        {form.systemId && partsQuery.isLoading && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.partsLoading')}</p>}
-                        {form.systemId && partsQuery.isSuccess && parts.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.partsEmpty')}</p>}
+                        {form.systemId && partsQuery.isFetching && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.partsLoading')}</p>}
+                        {form.systemId && partsQuery.isSuccess && !partsQuery.isFetching && parts.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.partsEmpty')}</p>}
                         {partsQuery.isError && accessChangedLevel !== 'parts' && (
                             <div className="mt-1 flex items-center gap-2">
                                 <p className="text-xs text-n-crit">{i18t('components.partsLoadError')}</p>

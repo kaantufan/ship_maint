@@ -135,16 +135,26 @@ export default function Maintenance() {
 
     const systemsQuery = useQuery({
         queryKey: queryKeys.systems.byFacility(selectedFacilityId),
-        queryFn: () => systemsAPI.getAll(selectedFacilityId),
+        queryFn: async () => {
+            const response = await systemsAPI.getAll(selectedFacilityId);
+            return response.data || [];
+        },
         enabled: isCreateOpen && Boolean(selectedFacilityId),
         retry: false,
+        staleTime: 0,
+        refetchOnMount: 'always',
     });
 
     const partsQuery = useQuery({
         queryKey: queryKeys.parts.bySystem(selectedSystemId),
-        queryFn: () => partsAPI.getAll({ systemId: selectedSystemId }),
+        queryFn: async () => {
+            const response = await partsAPI.getAll({ systemId: selectedSystemId });
+            return response.data || [];
+        },
         enabled: isCreateOpen && Boolean(selectedSystemId),
         retry: false,
+        staleTime: 0,
+        refetchOnMount: 'always',
     });
 
     useEffect(() => {
@@ -294,8 +304,8 @@ export default function Maintenance() {
 
     const facilities = facilitiesData?.data || [];
     const maintenanceTypes = maintenanceTypesData?.data || [];
-    const systems = systemsQuery.data?.data || [];
-    const parts = partsQuery.data?.data || [];
+    const systems = systemsQuery.isFetching || systemsQuery.isError ? [] : systemsQuery.data || [];
+    const parts = partsQuery.isFetching || partsQuery.isError ? [] : partsQuery.data || [];
 
     const statusCounts = {
         all: records.length,
@@ -534,15 +544,15 @@ export default function Maintenance() {
                                     setValue('partId', '');
                                     setAccessChangedLevel(null);
                                 }}
-                                disabled={!selectedFacilityId || systemsQuery.isLoading || systemsQuery.isError}
+                                disabled={!selectedFacilityId || systemsQuery.isFetching || systemsQuery.isError}
                             >
                                 <option value="">
                                     {!selectedFacilityId ? i18t('components.selectFacilityFirst') : i18t('common.select')}
                                 </option>
                                 {systems.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}
                             </select>
-                            {selectedFacilityId && systemsQuery.isLoading && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.systemsLoading')}</p>}
-                            {selectedFacilityId && systemsQuery.isSuccess && systems.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.systemsEmpty')}</p>}
+                            {selectedFacilityId && systemsQuery.isFetching && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.systemsLoading')}</p>}
+                            {selectedFacilityId && systemsQuery.isSuccess && !systemsQuery.isFetching && systems.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.systemsEmpty')}</p>}
                             {systemsQuery.isError && (
                                 <div className="mt-1 flex items-center gap-2">
                                     <p className="text-xs text-n-crit">{accessChangedLevel ? i18t('components.accessChanged') : i18t('components.systemsLoadError')}</p>
@@ -558,7 +568,7 @@ export default function Maintenance() {
                         </div>
                         <div>
                             <label className="label" htmlFor="maintenance-part">{t.part} *</label>
-                            <select id="maintenance-part" {...register('partId', { required: true })} className="select" disabled={!selectedSystemId || partsQuery.isLoading || partsQuery.isError}>
+                            <select id="maintenance-part" {...register('partId', { required: true })} className="select" disabled={!selectedSystemId || partsQuery.isFetching || partsQuery.isError}>
                                 <option value="">
                                     {!selectedFacilityId
                                         ? i18t('components.selectFacilityFirst')
@@ -568,8 +578,8 @@ export default function Maintenance() {
                                 </option>
                                 {parts.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
                             </select>
-                            {selectedSystemId && partsQuery.isLoading && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.partsLoading')}</p>}
-                            {selectedSystemId && partsQuery.isSuccess && parts.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.partsEmpty')}</p>}
+                            {selectedSystemId && partsQuery.isFetching && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.partsLoading')}</p>}
+                            {selectedSystemId && partsQuery.isSuccess && !partsQuery.isFetching && parts.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.partsEmpty')}</p>}
                             {partsQuery.isError && accessChangedLevel !== 'parts' && (
                                 <div className="mt-1 flex items-center gap-2">
                                     <p className="text-xs text-n-crit">{i18t('components.partsLoadError')}</p>
