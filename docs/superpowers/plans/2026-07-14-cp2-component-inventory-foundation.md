@@ -178,36 +178,62 @@ type InventoryCommandResult =
 
 ## CP2-D — UI and downstream integrity
 
-**Files**
-
-- Modify: `frontend/src/pages/Inventory.tsx`, its tests, inventory API and query keys, and `frontend/src/pages/FacilityDetail.tsx`.
-- Modify: `backend/src/routes/dashboard.ts`, `backend/src/routes/reports.ts`, `backend/src/services/reporting/reportEngine.ts`, `backend/src/workers/pdfWorker.ts`, `backend/src/routes/predictions.ts`, `backend/src/services/ai/partsDemand.ts`, `backend/src/services/maintenanceService.ts`, `backend/src/services/purchaseOrderService.ts`, seeds/demo seed, suppliers route.
-- Extend the corresponding report, PDF, prediction, AI, maintenance, PO, inventory, and facility-detail tests.
-- Modify all eleven locale files.
+This checkpoint is intentionally split into seven reviewer-gated commits. No later
+sub-checkpoint starts until the previous commit has an independent
+`P0/P1/P2/minor = 0/0/0/0` result.
 
 ### Task 10: Make every inventory reader facility-aware
 
-- [ ] **Step 1:** Inventory list/detail, supplier detail, dashboard low-stock, reports, PDF, predictions, and parts demand must filter by actor-accessible facility IDs and optional selected facility.
-- [ ] **Step 2:** Admin tenant rollups include mapped inventory only; quarantined count is a separate reconciliation metric.
-- [ ] **Step 3:** Raw SQL uses both `companyId` and facility scope.
-- [ ] **Step 4:** BOM selectors use `queryKeys.inventory.forBom(facilityId)` and never serialize stock from a cross-facility or null item.
-- [ ] **Step 5:** Add negative tests for every reader; no operational response may leak quarantine or another facility’s count/name/cost.
+#### Task 10.1: Operational readers
+
+- [ ] **Step 1:** Scope `backend/src/routes/dashboard.ts`, `backend/src/routes/suppliers.ts`, and `backend/src/routes/bom.ts` by active actor-accessible facilities. Admin rollups include mapped inventory only; quarantine is a separate admin reconciliation count.
+- [ ] **Step 2:** Supplier list counts and detail rows exclude quarantine, deleted items, and inaccessible facilities. A non-admin with no facility assignment receives count zero and an empty inventory relation.
+- [ ] **Step 3:** BOM GET/POST requires the maintained component facility to equal the inventory-item facility. Null legacy and cross-facility items receive deterministic domain errors before the database trigger.
+- [ ] **Step 4:** Extend `backend/src/routes/facilities.test.ts`, `backend/src/routes/operationalFacilityScope.test.ts`, and `backend/src/routes/bom.test.ts` with all-role, no-assignment, quarantine, cross-tenant, and cross-facility negatives.
+- [ ] **Step 5:** Run backend focused/full/static gates; independent review; commit `fix(inventory): scope operational inventory readers`.
+
+#### Task 10.2: Reports, PDF, and predictions
+
+- [ ] **Step 1:** Pass an actor-derived `InventoryReaderScope` to `backend/src/services/reporting/reportEngine.ts`; persist only the selected facility filter and re-resolve current assignments on every generate/regenerate/export.
+- [ ] **Step 2:** Scope `backend/src/routes/reports.ts`, report-engine raw SQL, and `backend/src/workers/pdfWorker.ts` by both `companyId` and facility IDs. The worker reloads `generatedBy` and current facility access because it does not run behind HTTP middleware.
+- [ ] **Step 3:** In `backend/src/routes/predictions.ts`, authorize the inventory item before reading cache. In `backend/src/services/ai/partsDemand.ts`, use tenant Prisma and immutable movement `facilityId`; never infer scope from optional maintenance/work-order parents.
+- [ ] **Step 4:** Extend `backend/src/routes/reports.test.ts`, `backend/src/services/reporting/reportEngine.test.ts`, `backend/src/workers/pdfWorker.test.ts`, `backend/src/routes/predictions.test.ts`, and `backend/src/services/ai/partsDemand.test.ts`. Include cache-before-auth, deleted actor, revoked assignment, quarantine, and raw-SQL scope negatives.
+- [ ] **Step 5:** Run focused/full/type/lint/raw-SQL gates; independent review; commit `fix(inventory): scope inventory analytics readers`.
 
 ### Task 11: Contain temporary pre-CP3 writers
 
-- [ ] **Step 1:** Until CP3 removes maintenance auto-deduction, require matching part/item facility, inventory CAS/version increment, and movement facility snapshot in the approval transaction.
-- [ ] **Step 2:** Until CP3 replaces PO receipt, require matching PO/item facility, inventory CAS/version increment, and movement snapshot.
-- [ ] **Step 3:** Add regression tests proving neither path can create a null facility movement or cross-facility stock change.
+#### Task 11.1: Temporary maintenance and purchase-order writers
+
+- [ ] **Step 1:** Add one transaction-local linked-stock-delta helper rather than copying CAS logic. It requires mapped same-facility items, safe-integer quantities, version/stock predicates, version increment, and immutable facility snapshots.
+- [ ] **Step 2:** Until CP3 removes maintenance auto-deduction, route approval deductions through that helper. Insufficient stock, null/cross-facility BOMs, stale versions, or post-CAS failures roll back the entire approval.
+- [ ] **Step 3:** Until CP3 replaces PO receipt, require PO/part/item facility equality, overflow-safe CAS, version increment, and a facility-snapshotted IN movement in the same transaction.
+- [ ] **Step 4:** Extend `backend/src/services/maintenanceService.test.ts` and `backend/src/services/purchaseOrderService.test.ts` with rollback, race, null/cross-facility, overflow, version, and snapshot assertions.
+- [ ] **Step 5:** Independent review; commit `fix(inventory): contain legacy stock writers`.
+
+#### Task 11.2: Seeds and cleanup
+
+- [ ] **Step 1:** Update `backend/prisma/seed.ts` and `backend/src/services/demoSeedService.ts` so every item has an explicit facility and every non-zero opening balance is created through a persisted RESTOCK `InventoryCommand` plus one facility-snapshotted movement.
+- [ ] **Step 2:** Demo cleanup deletes movements, then commands, then items so RESTRICT ledger foreign keys remain valid.
+- [ ] **Step 3:** Extend `backend/src/services/seeds.test.ts` with facility, command, movement, opening-balance, and cleanup-order contracts.
+- [ ] **Step 4:** Independent review; commit `fix(seed): preserve facility inventory ledger`.
 
 ### Task 12: Implement honest inventory UI
 
-- [ ] **Step 1:** Drive controls from server capabilities.
-- [ ] **Step 2:** Require facility on create; add facility filter/column and separate admin legacy-mapping view.
-- [ ] **Step 3:** Present Restock, Remove, and Count correction with correct labels and required reasons.
-- [ ] **Step 4:** Generate one UUID per stable payload; preserve it after uncertain timeout, disable double submit, and rotate it only after definitive response/payload change.
-- [ ] **Step 5:** On version conflict refetch and close; on insufficient stock refetch current stock and keep the modal actionable.
-- [ ] **Step 6:** Render mapping blockers explicitly; never auto-guess.
-- [ ] **Step 7:** Run UI tests at 360x800, 390x844, and 1440x900, i18n gates, spec review, and commit `fix(inventory): expose facility-safe stock operations`.
+#### Task 12.1: Typed frontend boundary and BOM selector
+
+- [ ] **Step 1:** Align `shared/types/index.ts`, `frontend/src/services/api/inventory.ts`, and API exports with the exact create/update/delete/adjust/map contracts. Create requires a non-null facility; clearable update fields use `null`; delete always requires `expectedVersion`.
+- [ ] **Step 2:** Add `queryKeys.inventory.forBom(facilityId)` and make `frontend/src/pages/FacilityDetail.tsx` request only inventory from the maintained component's facility.
+- [ ] **Step 3:** Extend `frontend/src/services/queryKeys.test.ts` and `frontend/src/pages/FacilityDetail.test.tsx`; run frontend type/build/lint gates; independent review; commit `refactor(inventory): type facility stock client`.
+
+#### Task 12.2: Inventory UI and i18n
+
+- [ ] **Step 1:** Drive catalog, adjustment, and legacy-mapping controls from server capabilities (`manageCatalog`, `adjust`, `assignLegacyFacility`), never a local role guess.
+- [ ] **Step 2:** Require facility on create; start stock at zero; add facility filter/column and separate admin legacy-reconciliation view.
+- [ ] **Step 3:** Present Restock, Remove, and Count correction with exact payloads. Remove/correction reasons are mandatory and canonical stock fields are never submitted.
+- [ ] **Step 4:** Generate one UUID per stable payload; preserve it after uncertain timeout, disable double submit, and rotate it only after a definitive response or payload change.
+- [ ] **Step 5:** Version conflict refetches and closes; insufficient stock refetches current stock/version and keeps the modal actionable; mapping blockers are explicit and never guessed.
+- [ ] **Step 6:** Update all eleven locales and `frontend/src/pages/Inventory.test.tsx`; cover capability disagreement, stable-key retry, query scope, error recovery, and legacy mapping.
+- [ ] **Step 7:** Run UI tests and browser checks at 360x800, 390x844, and 1440x900, strict i18n gates, independent review; commit `fix(inventory): expose facility-safe stock operations`.
 
 ## CP2-E — PostgreSQL and release checkpoint
 
@@ -216,16 +242,21 @@ type InventoryCommandResult =
 - CP2-A backend exact tests: `backend/src/routes/parts.test.ts`, `backend/src/routes/bom.test.ts`, `backend/src/routes/maintenance.test.ts`, `backend/src/services/maintenanceService.test.ts`, `backend/src/services/workOrderService.test.ts`, `backend/src/middleware/auth.test.ts`, `backend/src/__tests__/routes/simpleRoutes.test.ts`. Frontend exact tests: `Maintenance.test.tsx`, `WorkOrderCreateModal.test.tsx`, `SetupChecklist.test.tsx`, `PersonnelResponsibilities.test.tsx`, `FacilityDetail.test.tsx`.
 - CP2-B exact files are the schema, the four original staged migrations, the two forward-only mapping guard migrations (enum first, transactional guard second), audit script, production-shaped SQL fixture, inventory-scope service/test, tenant allowlist, shared types and seeds.
 - CP2-C exact tests are `backend/src/routes/inventory.test.ts`, `backend/src/services/inventoryService.test.ts`, `backend/src/services/inventoryScopeService.test.ts`, and `backend/src/routes/suppliers.test.ts`.
-- CP2-D exact tests are `backend/src/routes/reports.test.ts`, `backend/src/routes/predictions.test.ts`, `backend/src/services/ai/partsDemand.test.ts`, `backend/src/services/maintenanceService.test.ts`, `backend/src/services/purchaseOrderService.test.ts`, `backend/src/workers/pdfWorker.test.ts`, `frontend/src/pages/Inventory.test.tsx`, and `frontend/src/pages/FacilityDetail.test.tsx`.
+- CP2-D operational-reader tests are `backend/src/routes/facilities.test.ts`, `backend/src/routes/operationalFacilityScope.test.ts`, and `backend/src/routes/bom.test.ts`.
+- CP2-D analytics-reader tests are `backend/src/routes/reports.test.ts`, `backend/src/services/reporting/reportEngine.test.ts`, `backend/src/workers/pdfWorker.test.ts`, `backend/src/routes/predictions.test.ts`, and `backend/src/services/ai/partsDemand.test.ts`.
+- CP2-D writer/seed tests are `backend/src/services/maintenanceService.test.ts`, `backend/src/services/purchaseOrderService.test.ts`, and `backend/src/services/seeds.test.ts`.
+- CP2-D frontend tests are `frontend/src/services/queryKeys.test.ts`, `frontend/src/pages/Inventory.test.tsx`, and `frontend/src/pages/FacilityDetail.test.tsx`.
 
 ```bash
 cd backend
 npx vitest run src/routes/parts.test.ts src/routes/bom.test.ts src/routes/maintenance.test.ts src/services/maintenanceService.test.ts src/services/workOrderService.test.ts src/middleware/auth.test.ts src/__tests__/routes/simpleRoutes.test.ts
 npx vitest run src/services/inventoryScopeService.test.ts src/routes/inventory.test.ts src/services/inventoryService.test.ts src/routes/suppliers.test.ts
-npx vitest run src/routes/reports.test.ts src/routes/predictions.test.ts src/services/ai/partsDemand.test.ts src/services/maintenanceService.test.ts src/services/purchaseOrderService.test.ts src/workers/pdfWorker.test.ts
+npx vitest run src/routes/facilities.test.ts src/routes/operationalFacilityScope.test.ts src/routes/bom.test.ts
+npx vitest run src/routes/reports.test.ts src/services/reporting/reportEngine.test.ts src/workers/pdfWorker.test.ts src/routes/predictions.test.ts src/services/ai/partsDemand.test.ts
+npx vitest run src/services/maintenanceService.test.ts src/services/purchaseOrderService.test.ts src/services/seeds.test.ts
 cd ../frontend
 npx vitest run src/pages/Maintenance.test.tsx src/components/WorkOrderCreateModal.test.tsx src/components/SetupChecklist.test.tsx src/pages/PersonnelResponsibilities.test.tsx src/pages/FacilityDetail.test.tsx
-npx vitest run src/pages/Inventory.test.tsx src/pages/FacilityDetail.test.tsx
+npx vitest run src/services/queryKeys.test.ts src/pages/Inventory.test.tsx src/pages/FacilityDetail.test.tsx
 ```
 
 Representative red assertions are: assigned technician with zero `PartAssignment` sees facility parts; fractional/overflow CP2 quantities return 400; concurrent same-key creates one command/movement; cross-facility BOM returns conflict without stock serialization; final stock equals opening plus signed ledger delta. Implement the minimum route/service/constraint for the current assertion before running its full focused group.
