@@ -192,13 +192,13 @@ sub-checkpoint starts until the previous commit has an independent
 - [x] **Step 4:** Extend `backend/src/routes/facilities.test.ts`, `backend/src/routes/operationalFacilityScope.test.ts`, and `backend/src/routes/bom.test.ts` with all-role, no-assignment, quarantine, cross-tenant, and cross-facility negatives.
 - [x] **Step 5:** Run backend focused/full/static gates; independent review; commit `fix(inventory): scope operational inventory readers`.
 
-#### Task 10.2: Reports, PDF, and predictions
+#### Task 10.2: Reports, PDF, and predictions — COMPLETE (`a121fd0`, reviewer 0/0/0/0/0)
 
-- [ ] **Step 1:** Pass an actor-derived `InventoryReaderScope` to `backend/src/services/reporting/reportEngine.ts`; persist only the selected facility filter and re-resolve current assignments on every generate/regenerate/export.
-- [ ] **Step 2:** Scope `backend/src/routes/reports.ts`, report-engine raw SQL, and `backend/src/workers/pdfWorker.ts` by both `companyId` and facility IDs. The worker reloads `generatedBy` and current facility access because it does not run behind HTTP middleware.
-- [ ] **Step 3:** In `backend/src/routes/predictions.ts`, authorize the inventory item before reading cache. In `backend/src/services/ai/partsDemand.ts`, use tenant Prisma and immutable movement `facilityId`; never infer scope from optional maintenance/work-order parents.
-- [ ] **Step 4:** Extend `backend/src/routes/reports.test.ts`, `backend/src/services/reporting/reportEngine.test.ts`, `backend/src/workers/pdfWorker.test.ts`, `backend/src/routes/predictions.test.ts`, and `backend/src/services/ai/partsDemand.test.ts`. Include cache-before-auth, deleted actor, revoked assignment, quarantine, and raw-SQL scope negatives.
-- [ ] **Step 5:** Run focused/full/type/lint/raw-SQL gates; independent review; commit `fix(inventory): scope inventory analytics readers`.
+- [x] **Step 1:** Pass an actor-derived `InventoryReaderScope` to `backend/src/services/reporting/reportEngine.ts`; persist only the selected facility filter and re-resolve current assignments on every generate/regenerate/export.
+- [x] **Step 2:** Scope `backend/src/routes/reports.ts`, report-engine raw SQL, and `backend/src/workers/pdfWorker.ts` by both `companyId` and facility IDs. The worker reloads `generatedBy` and current facility access because it does not run behind HTTP middleware.
+- [x] **Step 3:** In `backend/src/routes/predictions.ts`, authorize the inventory item before reading cache. In `backend/src/services/ai/partsDemand.ts`, use tenant Prisma and immutable movement `facilityId`; never infer scope from optional maintenance/work-order parents.
+- [x] **Step 4:** Extend `backend/src/routes/reports.test.ts`, `backend/src/services/reporting/reportEngine.test.ts`, `backend/src/workers/pdfWorker.test.ts`, `backend/src/routes/predictions.test.ts`, and `backend/src/services/ai/partsDemand.test.ts`. Include cache-before-auth, deleted actor, revoked assignment, quarantine, and raw-SQL scope negatives.
+- [x] **Step 5:** Run focused/full/type/lint/raw-SQL gates; independent review; commit `fix(inventory): scope inventory analytics readers`.
 
 ### Task 11: Contain temporary pre-CP3 writers
 
