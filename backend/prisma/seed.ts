@@ -1,5 +1,6 @@
 import { PrismaClient, UserRole, UserStatus, CriticalLevel, Department, AdminRole } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { seedInventoryItemWithOpeningBalance } from '../src/services/seedInventoryLedger';
 
 const prisma = new PrismaClient();
 
@@ -221,7 +222,13 @@ async function main() {
     const adminPassword = await bcrypt.hash('DemoAdmin!2026', 10);
     const admin = await prisma.user.upsert({
         where: { email_companyId: { email: 'ops.admin@demo.com', companyId: company.id } },
-        update: { emailVerified: true },
+        update: {
+            emailVerified: true,
+            role: UserRole.ADMIN,
+            status: UserStatus.APPROVED,
+            isActive: true,
+            deletedAt: null,
+        },
         create: {
             email: 'ops.admin@demo.com',
             passwordHash: adminPassword,
@@ -450,74 +457,37 @@ async function main() {
         }
     });
 
-    const invOilFilter = await prisma.inventoryItem.create({
-        data: {
-            name: 'Oil Filter (Spare)',
-            partNumber: 'OF-001-SPR',
-            description: 'Main engine oil filter spare part',
-            unit: 'pcs',
-            currentStock: 5,
-            minimumStock: 2,
-            location: 'Warehouse A - Shelf 1',
+    const inventorySeeds = [
+        {
+            name: 'Oil Filter (Spare)', partNumber: 'OF-001-SPR',
+            description: 'Main engine oil filter spare part', unit: 'pcs', openingStock: 5,
+            minimumStock: 2, location: 'Warehouse A - Shelf 1', supplierId: supplier.id,
+        },
+        {
+            name: 'Air Filter (Spare)', partNumber: 'AF-001-SPR',
+            description: 'Generator air filter spare part', unit: 'pcs', openingStock: 3,
+            minimumStock: 2, location: 'Warehouse A - Shelf 2', supplierId: supplier.id,
+        },
+        {
+            name: 'Engine Oil 15W-40', partNumber: 'MY-15W40', description: 'Main engine oil',
+            unit: 'litre', openingStock: 200, minimumStock: 50,
+            location: 'Warehouse B - Tank 1', supplierId: supplier.id,
+        },
+        {
+            name: 'Gasket Set', partNumber: 'CS-001', description: 'Engine general gasket set',
+            unit: 'pcs', openingStock: 1, minimumStock: 2,
+            location: 'Warehouse A - Shelf 3', supplierId: null,
+        },
+    ];
+    for (const inventorySeed of inventorySeeds) {
+        await seedInventoryItemWithOpeningBalance(prisma, {
             companyId: company.id,
-            supplierId: supplier.id
-        }
-    });
-
-    await prisma.inventoryItem.create({
-        data: {
-            name: 'Air Filter (Spare)',
-            partNumber: 'AF-001-SPR',
-            description: 'Generator air filter spare part',
-            unit: 'pcs',
-            currentStock: 3,
-            minimumStock: 2,
-            location: 'Warehouse A - Shelf 2',
-            companyId: company.id,
-            supplierId: supplier.id
-        }
-    });
-
-    await prisma.inventoryItem.create({
-        data: {
-            name: 'Engine Oil 15W-40',
-            partNumber: 'MY-15W40',
-            description: 'Main engine oil',
-            unit: 'litre',
-            currentStock: 200,
-            minimumStock: 50,
-            location: 'Warehouse B - Tank 1',
-            companyId: company.id,
-            supplierId: supplier.id
-        }
-    });
-
-    await prisma.inventoryItem.create({
-        data: {
-            name: 'Gasket Set',
-            partNumber: 'CS-001',
-            description: 'Engine general gasket set',
-            unit: 'pcs',
-            currentStock: 1,
-            minimumStock: 2, // Should trigger LOW STOCK alert
-            location: 'Warehouse A - Shelf 3',
-            companyId: company.id
-        }
-    });
-
-    // Demo stock movement
-    await prisma.stockMovement.create({
-        data: {
-            type: 'IN',
-            quantity: 5,
-            previousStock: 0,
-            newStock: 5,
-            reason: 'Initial stock entry',
-            inventoryItemId: invOilFilter.id,
-            performedById: admin.id,
-            companyId: company.id
-        }
-    });
+            facilityId: facility.id,
+            actorId: admin.id,
+            actorName: admin.name,
+            ...inventorySeed,
+        });
+    }
 
     // Document template (global — companyId null)
     await prisma.documentTemplate.create({

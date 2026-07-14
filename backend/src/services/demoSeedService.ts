@@ -3,6 +3,7 @@ import { CriticalLevel, Sector, NotificationType, Prisma } from '@prisma/client'
 import logger from '../config/logger';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
+import { seedInventoryItemWithOpeningBalance } from './seedInventoryLedger';
 
 export type DemoSector = 'MARITIME' | 'MANUFACTURING';
 
@@ -56,10 +57,11 @@ interface DemoInventoryItemTemplate {
     partNumber: string;
     description: string;
     unit: string;
-    currentStock: number;
+    openingStock: number;
     minimumStock: number;
     location: string;
     useSupplier: boolean;
+    facilityIndex: number;
 }
 
 interface DemoChecklistItemTemplate {
@@ -173,9 +175,9 @@ const MARITIME_TEMPLATE: DemoTemplate = {
         address: 'Tuzla, Istanbul',
     },
     inventoryItems: [
-        { name: 'Oil Filter (Spare)', partNumber: 'OF-001-SPR', description: 'Main engine oil filter spare', unit: 'pcs', currentStock: 5, minimumStock: 2, location: 'Store A - Shelf 1', useSupplier: true },
-        { name: 'Engine Oil 15W-40', partNumber: 'MY-15W40', description: 'Main engine oil', unit: 'litre', currentStock: 200, minimumStock: 50, location: 'Store B - Tank 1', useSupplier: true },
-        { name: 'Gasket Set', partNumber: 'CS-DEMO-001', description: 'Engine general gasket set', unit: 'pcs', currentStock: 1, minimumStock: 2, location: 'Store A - Shelf 3', useSupplier: false }, // LOW STOCK
+        { name: 'Oil Filter (Spare)', partNumber: 'OF-001-SPR', description: 'Main engine oil filter spare', unit: 'pcs', openingStock: 5, minimumStock: 2, location: 'Store A - Shelf 1', useSupplier: true, facilityIndex: 0 },
+        { name: 'Engine Oil 15W-40', partNumber: 'MY-15W40', description: 'Main engine oil', unit: 'litre', openingStock: 200, minimumStock: 50, location: 'Store B - Tank 1', useSupplier: true, facilityIndex: 0 },
+        { name: 'Gasket Set', partNumber: 'CS-DEMO-001', description: 'Engine general gasket set', unit: 'pcs', openingStock: 0, minimumStock: 2, location: 'Store A - Shelf 3', useSupplier: false, facilityIndex: 1 }, // OUT OF STOCK
     ],
     maintenanceRecords: [
         { performedDateOffset: -27, workDescription: 'Periodic oil filter replacement completed. Old filter inspected, new filter installed.', notes: 'Filter used from stock.', useCorrectiveType: false, partIndex: 0, status: 'APPROVED' },
@@ -284,9 +286,9 @@ const MANUFACTURING_TEMPLATE: DemoTemplate = {
         address: 'Organized Industrial Zone, Istanbul',
     },
     inventoryItems: [
-        { name: 'Spindle Bearing (Spare)', partNumber: 'SB-001-SPR', description: 'CNC spindle bearing spare', unit: 'pcs', currentStock: 5, minimumStock: 2, location: 'Store A - Shelf 1', useSupplier: true },
-        { name: 'Hydraulic Oil ISO 46', partNumber: 'HYD-ISO46', description: 'Hydraulic system oil', unit: 'litre', currentStock: 200, minimumStock: 50, location: 'Store B - Tank 1', useSupplier: true },
-        { name: 'Gasket Set', partNumber: 'CS-DEMO-002', description: 'General purpose gasket set', unit: 'pcs', currentStock: 1, minimumStock: 2, location: 'Store A - Shelf 3', useSupplier: false }, // LOW STOCK
+        { name: 'Spindle Bearing (Spare)', partNumber: 'SB-001-SPR', description: 'CNC spindle bearing spare', unit: 'pcs', openingStock: 5, minimumStock: 2, location: 'Store A - Shelf 1', useSupplier: true, facilityIndex: 0 },
+        { name: 'Hydraulic Oil ISO 46', partNumber: 'HYD-ISO46', description: 'Hydraulic system oil', unit: 'litre', openingStock: 200, minimumStock: 50, location: 'Store B - Tank 1', useSupplier: true, facilityIndex: 0 },
+        { name: 'Gasket Set', partNumber: 'CS-DEMO-002', description: 'General purpose gasket set', unit: 'pcs', openingStock: 0, minimumStock: 2, location: 'Store A - Shelf 3', useSupplier: false, facilityIndex: 1 }, // OUT OF STOCK
     ],
     maintenanceRecords: [
         { performedDateOffset: -27, workDescription: 'Periodic spindle bearing inspection completed. Bearing lubricated and re-torqued.', notes: 'Lubricant used from stock.', useCorrectiveType: false, partIndex: 0, status: 'APPROVED' },
@@ -441,37 +443,40 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
         },
     });
 
-    const inventoryItems = await Promise.all(
-        template.inventoryItems.map(i =>
-            prisma.inventoryItem.create({
-                data: {
-                    name: i.name,
-                    partNumber: i.partNumber,
-                    description: i.description,
-                    unit: i.unit,
-                    currentStock: i.currentStock,
-                    minimumStock: i.minimumStock,
-                    location: i.location,
-                    companyId,
-                    ...(i.useSupplier ? { supplierId: supplier.id } : {}),
-                },
-            })
-        )
-    );
-
-    // Stock movement
-    await prisma.stockMovement.create({
-        data: {
-            type: 'IN',
-            quantity: 5,
-            previousStock: 0,
-            newStock: 5,
-            reason: 'Initial stock entry',
-            inventoryItemId: inventoryItems[0].id,
-            performedById: userId,
+    const inventoryActor = await prisma.user.findFirst({
+        where: {
+            id: userId,
             companyId,
+            deletedAt: null,
+            isActive: true,
+            status: 'APPROVED',
+            role: { in: ['ADMIN', 'SUPER_ADMIN'] },
         },
+        select: { id: true, name: true, role: true },
     });
+    if (!inventoryActor) {
+        throw new Error('Demo inventory seed requires an active approved administrator');
+    }
+
+    const inventoryItems = [];
+    for (const item of template.inventoryItems) {
+        const facility = facilities[item.facilityIndex];
+        if (!facility) throw new Error(`Demo inventory facilityIndex is invalid: ${item.facilityIndex}`);
+        inventoryItems.push(await seedInventoryItemWithOpeningBalance(prisma, {
+            companyId,
+            facilityId: facility.id,
+            actorId: inventoryActor.id,
+            actorName: inventoryActor.name,
+            name: item.name,
+            partNumber: item.partNumber,
+            description: item.description,
+            unit: item.unit,
+            openingStock: item.openingStock,
+            minimumStock: item.minimumStock,
+            location: item.location,
+            supplierId: item.useSupplier ? supplier.id : null,
+        }));
+    }
 
     // ============================================
     // MAINTENANCE RECORDS
@@ -614,6 +619,7 @@ export async function clearDemoData(companyId: string): Promise<{ affectedUserId
         // deletion and authorization-revision bumps share this transaction,
         // so a demo clear cannot leave an active stale scope token behind.
         await tx.stockMovement.deleteMany({ where: { companyId } });
+        await tx.inventoryCommand.deleteMany({ where: { companyId } });
         await tx.notification.deleteMany({ where: { companyId } });
         await tx.activityLog.deleteMany({ where: { companyId } });
         await tx.workOrderChecklist.deleteMany({ where: { companyId } });
