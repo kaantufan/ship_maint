@@ -85,6 +85,33 @@ test('resources route contains only real local evaluator destinations', async ({
   await expect(page.locator('body')).not.toContainText(/coming soon|placeholder|yakında|çok yakında/i);
 });
 
+test('resources evaluator links keep labels readable at the narrow mobile viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/kaynaklar.html');
+  const metrics = await page.locator('.resource-path__list a').evaluateAll((links) => links.map((link) => {
+    const spans = Array.from(link.children).map((child) => child.getBoundingClientRect());
+    const linkRect = link.getBoundingClientRect();
+    return {
+      childCount: spans.length,
+      linkWidth: linkRect.width,
+      labelEnd: spans[0]?.right ?? 0,
+      arrowStart: spans[1]?.left ?? 0,
+      arrowEnd: spans[1]?.right ?? 0,
+      linkEnd: linkRect.right,
+      scrollWidth: link.scrollWidth,
+      clientWidth: link.clientWidth,
+    };
+  }));
+  expect(metrics).toHaveLength(3);
+  for (const metric of metrics) {
+    expect(metric.childCount).toBe(2);
+    expect(metric.linkWidth).toBeGreaterThan(0);
+    expect(metric.labelEnd).toBeLessThanOrEqual(metric.arrowStart + 0.5);
+    expect(metric.arrowEnd).toBeLessThanOrEqual(metric.linkEnd + 0.5);
+    expect(metric.scrollWidth).toBeLessThanOrEqual(metric.clientWidth);
+  }
+});
+
 test('about route is a typographic narrative without synthetic people or corporate claims', async ({ page }) => {
   await page.goto('/hakkimizda.html');
   await expect(page.locator('.about-quote blockquote')).toBeVisible();
