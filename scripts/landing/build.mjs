@@ -10,6 +10,7 @@ import { tr } from './content/tr.mjs';
 import { renderLayout } from './templates/layout.mjs';
 import { renderHome } from './templates/home.mjs';
 import { renderSimplePage } from './templates/page.mjs';
+import { checkMedia } from './media-check.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const defaultOut = path.join(repoRoot, 'landing_page');
@@ -108,7 +109,7 @@ function renderRoute({ locale, routeId, assetMap }) {
   const language = locale === 'tr' ? tr : en;
   const page = language.pages[routeId];
   const body = routeId === 'home'
-    ? renderHome({ copy: language.home, locale })
+    ? renderHome({ copy: language.home, locale, assetMap })
     : renderSimplePage({ page, language, locale, routeId });
   return renderLayout({
     locale,
@@ -121,6 +122,7 @@ function renderRoute({ locale, routeId, assetMap }) {
 }
 
 async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
+  if (path.resolve(sourceDir) === path.resolve(publicSourceDir)) await checkMedia();
   const assetMap = {};
   const sourceFiles = await collectSourceFiles(sourceDir);
   const assets = [];

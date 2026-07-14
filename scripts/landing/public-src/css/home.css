@@ -77,6 +77,28 @@
   box-shadow: 1.2rem 1.2rem 0 color-mix(in srgb, var(--amber) 76%, var(--paper));
 }
 
+.home-hero__picture,
+.home-hero__picture img {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.home-hero__picture {
+  z-index: 1;
+  display: block;
+}
+
+.home-hero__picture img {
+  object-fit: cover;
+  object-position: center;
+}
+
+.home-hero__media[data-media-failed] .home-hero__picture {
+  display: none;
+}
+
 .home-signal-board {
   position: absolute;
   inset: 0;
@@ -577,6 +599,12 @@
 
   .home-hero__media {
     transform: translateY(1.5rem);
+  }
+}
+
+@media (max-width: 47.99rem) {
+  .home-hero__media {
+    aspect-ratio: 4 / 5;
   }
 }
 

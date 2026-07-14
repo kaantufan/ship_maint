@@ -88,6 +88,20 @@ test('home contains the whole maintenance proof chain before JavaScript runs', a
   assert.ok(result.assetMap['css/home.css']);
 });
 
+test('home hero exposes hashed responsive art direction with a static fallback', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  const result = await buildLanding({ outDir, publish: false });
+  const html = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  assert.match(html, /<picture class="home-hero__picture">/);
+  assert.match(html, /media="\(max-width: 47\.99rem\)" type="image\/avif" srcset="\/assets\/hero-field-mobile-768\.[0-9a-f]{10}\.avif 768w"/);
+  assert.match(html, /srcset="\/assets\/hero-field-960\.[0-9a-f]{10}\.avif 960w, \/assets\/hero-field-1500\.[0-9a-f]{10}\.avif 1500w"/);
+  assert.match(html, /<img data-hero-image[^>]+width="1500" height="938"[^>]+fetchpriority="high"/);
+  assert.match(html, /data-hero-fallback/);
+  assert.doesNotMatch(html, /srcset="\/img\/hero-field/);
+  const homeCss = await readFile(path.join(outDir, result.assetMap['css/home.css']), 'utf8');
+  assert.match(homeCss, /@media \(max-width: 47\.99rem\)[\s\S]*?aspect-ratio: 4 \/ 5/);
+});
+
 test('navigation asset contains the progressive-enhancement focus contract', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   const result = await buildLanding({ outDir, publish: false });

@@ -16,7 +16,7 @@ function renderStory(states) {
   return `<ol class="home-story__states">${states.map((state, index) => `<li data-story-step="${stateIds[index] ?? `step-${index + 1}`}" data-motion-item="${index + 1}"><span class="home-story__step" aria-hidden="true">0${index + 1}</span><span class="home-story__state">${escapeHtml(state)}</span></li>`).join('')}</ol>`;
 }
 
-function renderHeroMedia({ locale }) {
+function renderHeroMedia({ locale, assetMap = {} }) {
   const label = locale === 'tr'
     ? 'Sentetik bakım kaydı: saha sinyali ve sonraki adım'
     : 'Synthetic maintenance record: field signal and next step';
@@ -26,9 +26,26 @@ function renderHeroMedia({ locale }) {
   const signalValue = locale === 'tr' ? 'Basınç dalgalanması' : 'Pressure variation';
   const nextValue = locale === 'tr' ? 'İnceleme bekliyor' : 'Inspection queued';
 
+  const asset = (file) => assetMap[`img/${file}`] ?? assetMap[file];
+  const desktopAvif = asset('hero-field-1500.avif');
+  const desktopWebp = asset('hero-field-1500.webp');
+  const mediumAvif = asset('hero-field-960.avif');
+  const mediumWebp = asset('hero-field-960.webp');
+  const mobileAvif = asset('hero-field-mobile-768.avif');
+  const mobileWebp = asset('hero-field-mobile-768.webp');
+  const picture = desktopAvif && desktopWebp && mediumAvif && mediumWebp && mobileAvif && mobileWebp
+    ? `<picture class="home-hero__picture">
+      <source media="(max-width: 47.99rem)" type="image/avif" srcset="/${escapeHtml(mobileAvif)} 768w" sizes="100vw">
+      <source media="(max-width: 47.99rem)" type="image/webp" srcset="/${escapeHtml(mobileWebp)} 768w" sizes="100vw">
+      <source type="image/avif" srcset="/${escapeHtml(mediumAvif)} 960w, /${escapeHtml(desktopAvif)} 1500w" sizes="(max-width: 80rem) 92vw, 43rem">
+      <source type="image/webp" srcset="/${escapeHtml(mediumWebp)} 960w, /${escapeHtml(desktopWebp)} 1500w" sizes="(max-width: 80rem) 92vw, 43rem">
+      <img data-hero-image src="/${escapeHtml(desktopWebp)}" width="1500" height="938" fetchpriority="high" decoding="async" loading="eager" alt="${escapeHtml(locale === 'tr' ? 'Bir teknisyen pompa odasında sayaç değerini tabletle kaydediyor' : 'A technician records a meter reading on a tablet in a pump room')}" />
+    </picture>`
+    : '';
+
   return `<div class="home-hero__media" data-hero-media aria-label="${escapeHtml(label)}">
-    <div class="home-signal-board" aria-hidden="true">
-      <div class="home-signal-board__topline"><span>NERYTH / DEMO OPERATIONS</span><span>STATIC · SYNTHETIC RECORD</span></div>
+    <div class="home-signal-board" data-hero-fallback aria-hidden="true">
+      <div class="home-signal-board__topline"><span>NERYTH / DEMO OPERATIONS</span><span>DEMO · SYNTHETIC RECORD</span></div>
       <div class="home-signal-board__line"></div>
       <p class="home-signal-board__eyebrow">${escapeHtml(signalLabel)}</p>
       <p class="home-signal-board__signal">${escapeHtml(signalValue)}</p>
@@ -39,6 +56,7 @@ function renderHeroMedia({ locale }) {
       <div class="home-signal-board__trace"><span></span><span></span><span></span><span></span><span></span><span></span></div>
       <div class="home-signal-board__footer"><span>WO-DEMO-2041</span><span class="home-signal-board__status">REVIEW</span></div>
     </div>
+    ${picture}
   </div>`;
 }
 
@@ -60,7 +78,7 @@ function renderClosing({ copy, locale }) {
   </section>`;
 }
 
-export function renderHome({ copy, locale = 'tr' }) {
+export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
   if (!copy?.hero || !copy?.field || !copy?.sectors || !copy?.workOrder || !copy?.ai || !copy?.trust || !copy?.proof || !copy?.closing) {
     throw new Error('Incomplete home narrative content');
   }
@@ -81,7 +99,7 @@ export function renderHome({ copy, locale = 'tr' }) {
         </div>
         <p class="home-hero__note">${escapeHtml(locale === 'tr' ? 'Sentetik demo verisi · Gerçek müşteri kaydı içermez' : 'Synthetic demo data · Contains no customer record')}</p>
       </div>
-      ${renderHeroMedia({ locale })}
+      ${renderHeroMedia({ locale, assetMap })}
     </div>
   </section>
 
