@@ -1,6 +1,6 @@
 export const SITE_ORIGIN = 'https://neryth.com';
 export const APP_ORIGIN = 'https://app.neryth.com';
-export const SALES_EMAIL = 'hello@neryth.com';
+export const SALES_EMAIL = 'sales@neryth.com';
 
 export const LOCALES = Object.freeze([
   Object.freeze({ id: 'tr', languageName: 'Türkçe', direction: 'ltr', prefix: '/tr/' }),
@@ -39,10 +39,10 @@ export const LEGACY_REDIRECTS = Object.freeze([
 
 export const AVAILABILITY_CONTRACT = Object.freeze({
   stage: 'private-beta',
-  pricing: 'coming-soon',
+  pricing: 'case-by-case',
   selfServeSignup: false,
-  demoMinutes: 20,
-  responseBusinessDays: 1,
+  walkthroughMinutesTarget: 20,
+  walkthroughTiming: 'approximate',
 });
 
 export const MEDIA_CONTRACT = Object.freeze([

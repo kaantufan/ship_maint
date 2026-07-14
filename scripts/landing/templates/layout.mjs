@@ -150,6 +150,7 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
     renderAssetScript(assetMap, 'js/bootstrap.js'),
     renderAssetScript(assetMap, 'js/navigation.js'),
     routeId === 'solutions' ? renderAssetScript(assetMap, 'js/sector-atlas.js') : '',
+    routeId === 'product' ? renderAssetScript(assetMap, 'js/product-tabs.js') : '',
     routeId === 'home' ? renderAssetScript(assetMap, 'js/motion.js') : '',
     routeId === 'home' ? renderAssetScript(assetMap, 'js/work-order-story.js') : '',
   ].filter(Boolean).join('\n    ');

@@ -12,20 +12,20 @@ test('generated commercial pages contain the approved Turkish and English plan c
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-copy-'));
   await buildLanding({ outDir, publish: false });
   const expected = new Map([
-    ['tr/index.html', 'Bakımın dili sektörden sektöre değişir. Platform da öyle.'],
-    ['en/index.html', 'The language of maintenance changes by sector. So does the platform.'],
-    ['tr/urun/index.html', 'Sekiz modül, tek disiplin.'],
-    ['en/product/index.html', 'Eight modules, one discipline.'],
-    ['tr/cozumler/index.html', 'Sektörünüzün diliyle.'],
-    ['en/solutions/index.html', 'In your sector&#39;s language.'],
-    ['tr/fiyatlandirma/index.html', 'Şeffaf fiyatlandırma. Yakında.'],
-    ['en/pricing/index.html', 'Transparent pricing. Coming soon.'],
-    ['tr/kaynaklar/index.html', 'Bakım operasyonu kütüphanesi — aşama aşama.'],
-    ['en/resources/index.html', 'A maintenance operations library — coming together in stages.'],
-    ['tr/hakkimizda/index.html', 'İki kurucu. Tek ürün.'],
-    ['en/about/index.html', 'Two founders. One product.'],
-    ['tr/iletisim/index.html', 'Sunum yok. Canlı panelde yirmi dakika.'],
-    ['en/contact/index.html', 'No slideshow. Twenty minutes on a live panel.'],
+    ['tr/index.html', 'Bakım operasyonu, tesisinizin sektörüne göre şekillenir.'],
+    ['en/index.html', 'Maintenance operations shaped around each facility’s sector.'],
+    ['tr/urun/index.html', 'Bakım operasyonunun temel akışları, tek platformda.'],
+    ['en/product/index.html', 'Core maintenance workflows, in one platform.'],
+    ['tr/cozumler/index.html', 'Her tesis için sektörüne uygun bir başlangıç.'],
+    ['en/solutions/index.html', 'A sector-aware starting point for every facility.'],
+    ['tr/fiyatlandirma/index.html', 'Fiyatlandırma özel beta kapsamında belirleniyor.'],
+    ['en/pricing/index.html', 'Pricing is defined during the private beta.'],
+    ['tr/kaynaklar/index.html', 'Neryth’i değerlendirmek için kısa ve net kaynaklar.'],
+    ['en/resources/index.html', 'Clear resources for evaluating Neryth.'],
+    ['tr/hakkimizda/index.html', 'Bakım operasyonları için daha tutarlı bir kayıt düzeni.'],
+    ['en/about/index.html', 'A more consistent system of record for maintenance operations.'],
+    ['tr/iletisim/index.html', 'Neryth’i kendi tesis senaryonuzla inceleyin.'],
+    ['en/contact/index.html', 'Evaluate Neryth with a scenario from your facility.'],
   ]);
   for (const [file, copy] of expected) assert.match(await readFile(path.join(outDir, file), 'utf8'), new RegExp(copy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
@@ -47,12 +47,10 @@ test('templates escape localized copy and emit URL-safe mailto query values', as
   for (const mailto of mailtos) assert.doesNotMatch(mailto, /[\r\n <>"]/);
   const demo = mailtos.find((mailto) => mailto.includes('subject='));
   const parsed = new URL(demo.replaceAll('&amp;', '&'));
-  assert.equal(parsed.pathname, 'hello@neryth.com');
+  assert.equal(parsed.pathname, 'sales@neryth.com');
   assert.equal(parsed.searchParams.get('subject'), 'Neryth Demo Talebi');
   assert.match(parsed.searchParams.get('body'), /En acil bakım senaryosu:/);
-  assert.throws(() => createMailto({ to: 'hello@neryth.com?bcc=evil@example.com' }), /Invalid mailto recipient/);
-  assert.equal(
-    createMailto({ to: 'hello@neryth.com', subject: 'Demo\r\nBcc: evil@example.com' }),
-    'mailto:hello@neryth.com?subject=Demo%0D%0ABcc%3A%20evil%40example.com',
-  );
+  assert.throws(() => createMailto({ to: 'sales@neryth.com?bcc=evil@example.com' }), /Invalid mailto recipient/);
+  assert.throws(() => createMailto({ to: 'sales@neryth.com', subject: 'Demo\r\nBcc: evil@example.com' }), /Invalid mailto subject/);
+  assert.equal(createMailto({ to: 'sales@neryth.com', body: 'Sector:\nFacility:' }), 'mailto:sales@neryth.com?body=Sector%3A%0AFacility%3A');
 });

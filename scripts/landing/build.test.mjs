@@ -41,7 +41,7 @@ test('build emits a readable Turkish commercial home document', async () => {
   const html = await readFile(path.join(outDir, 'tr', 'index.html'), 'utf8');
   assert.match(html, /<html lang="tr">/);
   assert.match(html, /<main id="main-content"[^>]*>/);
-  assert.match(html, /Bakımın dili sektörden sektöre değişir/);
+  assert.match(html, /Bakım operasyonu, tesisinizin sektörüne göre şekillenir/);
 });
 
 test('layout emits static chrome, SEO alternates, and no inline script', async () => {

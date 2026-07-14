@@ -45,6 +45,19 @@ test('landing contract validates locale, page, claim, availability, legal, media
   assert.equal(result.redirects, LEGACY_REDIRECTS.length);
 });
 
+test('availability contract permits only case-by-case private beta with an approximate walkthrough target', () => {
+  assert.equal(AVAILABILITY_CONTRACT.stage, 'private-beta');
+  assert.equal(AVAILABILITY_CONTRACT.pricing, 'case-by-case');
+  assert.equal(AVAILABILITY_CONTRACT.walkthroughTiming, 'approximate');
+  assert.equal(AVAILABILITY_CONTRACT.walkthroughMinutesTarget, 20);
+  assert.equal(Object.hasOwn(AVAILABILITY_CONTRACT, 'responseBusinessDays'), false);
+
+  assert.throws(
+    () => validateLandingContract({ ...LANDING_CONTRACT, availability: { ...AVAILABILITY_CONTRACT, walkthroughTiming: 'guaranteed' } }),
+    /availability contract/i,
+  );
+});
+
 test('landing contract rejects missing localized page copy and unsafe redirect targets', () => {
   const missingPage = {
     ...LANDING_CONTRACT,
@@ -57,4 +70,57 @@ test('landing contract rejects missing localized page copy and unsafe redirect t
     redirects: [...LANDING_CONTRACT.redirects, { from: '/old.html', to: 'https://example.com/' }],
   };
   assert.throws(() => validateLandingContract(unsafeRedirect), /redirect contract/i);
+});
+
+test('landing contract requires the exact legacy redirect matrix', () => {
+  const alteredSource = {
+    ...LANDING_CONTRACT,
+    redirects: LANDING_CONTRACT.redirects.map((redirect, index) => index === 0 ? { ...redirect, from: '/old-product.html' } : redirect),
+  };
+  assert.throws(() => validateLandingContract(alteredSource), /redirect contract/i);
+
+  const crossLocale = {
+    ...LANDING_CONTRACT,
+    redirects: LANDING_CONTRACT.redirects.map((redirect, index) => index === 0 ? { ...redirect, locale: 'en' } : redirect),
+  };
+  assert.throws(() => validateLandingContract(crossLocale), /redirect contract/i);
+
+  const alteredTarget = {
+    ...LANDING_CONTRACT,
+    redirects: LANDING_CONTRACT.redirects.map((redirect, index) => index === 0 ? { ...redirect, to: '/tr/cozumler/' } : redirect),
+  };
+  assert.throws(() => validateLandingContract(alteredTarget), /redirect contract/i);
+
+  const alteredNoindex = {
+    ...LANDING_CONTRACT,
+    redirects: LANDING_CONTRACT.redirects.map((redirect, index) => index === 0 ? { ...redirect, noindex: false } : redirect),
+  };
+  assert.throws(() => validateLandingContract(alteredNoindex), /redirect contract/i);
+
+  const missingRecord = { ...LANDING_CONTRACT, redirects: LANDING_CONTRACT.redirects.slice(1) };
+  assert.throws(() => validateLandingContract(missingRecord), /redirect contract/i);
+});
+
+test('landing contract rejects missing nested template content', () => {
+  const modules = LANDING_CONTRACT.content.tr.product.modules.map((module, index) => index === 0 ? { ...module, body: '' } : module);
+  const missingModuleBody = {
+    ...LANDING_CONTRACT,
+    content: {
+      ...LANDING_CONTRACT.content,
+      tr: { ...LANDING_CONTRACT.content.tr, product: { ...LANDING_CONTRACT.content.tr.product, modules } },
+    },
+  };
+  assert.throws(() => validateLandingContract(missingModuleBody), /content contract.*product.*modules.*body/i);
+
+  const missingHomeCta = {
+    ...LANDING_CONTRACT,
+    content: {
+      ...LANDING_CONTRACT.content,
+      en: {
+        ...LANDING_CONTRACT.content.en,
+        home: { ...LANDING_CONTRACT.content.en.home, hero: { ...LANDING_CONTRACT.content.en.home.hero, primary: undefined } },
+      },
+    },
+  };
+  assert.throws(() => validateLandingContract(missingHomeCta), /content contract.*home.*hero.*primary/i);
 });

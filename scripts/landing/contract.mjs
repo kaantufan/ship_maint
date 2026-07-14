@@ -13,8 +13,8 @@ import { tr } from './content/tr.mjs';
 
 const PAGE_FIELDS = Object.freeze(['title', 'description', 'eyebrow', 'heading', 'intro']);
 const PAGE_IDS = Object.freeze(['home', 'product', 'solutions', 'pricing', 'resources', 'about', 'contact']);
-const AVAILABILITY_STAGES = new Set(['private-beta', 'public-beta', 'general-availability']);
-const PRICING_STAGES = new Set(['coming-soon', 'published']);
+const AVAILABILITY_STAGES = new Set(['private-beta']);
+const PRICING_STAGES = new Set(['case-by-case']);
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -72,12 +72,45 @@ function validatePages({ routes, localeIds, content }) {
   return count;
 }
 
+function validateContentNode(value, path) {
+  if (typeof value === 'string') {
+    requireString(value, `content contract ${path}`);
+    return;
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) throw new Error(`content contract ${path} must not be empty`);
+    value.forEach((entry, index) => validateContentNode(entry, `${path}[${index}]`));
+    return;
+  }
+  if (isRecord(value)) {
+    const entries = Object.entries(value);
+    if (entries.length === 0) throw new Error(`content contract ${path} must not be empty`);
+    for (const [key, entry] of entries) {
+      if (key === 'imageKey' && entry === null) continue;
+      validateContentNode(entry, `${path}.${key}`);
+    }
+    return;
+  }
+  throw new Error(`content contract ${path} is missing or invalid`);
+}
+
+function validateContent(content, localeIds) {
+  for (const locale of localeIds) {
+    const language = content[locale];
+    if (!isRecord(language)) throw new Error(`content contract ${locale} is missing`);
+    validateContentNode(language, locale);
+    if (language.product.modules.length !== 8) throw new Error(`content contract ${locale}.product.modules requires eight groups`);
+    if (language.product.proofStrip.length !== 4) throw new Error(`content contract ${locale}.product.proofStrip requires four items`);
+    if (language.product.proofTabs.length !== 4) throw new Error(`content contract ${locale}.product.proofTabs requires four items`);
+  }
+}
+
 function validateAvailability(availability) {
   if (!isRecord(availability) || !AVAILABILITY_STAGES.has(availability.stage)) throw new Error('availability contract has an invalid stage');
   if (!PRICING_STAGES.has(availability.pricing)) throw new Error('availability contract has an invalid pricing state');
   if (typeof availability.selfServeSignup !== 'boolean') throw new Error('availability contract selfServeSignup must be boolean');
-  if (!Number.isInteger(availability.demoMinutes) || availability.demoMinutes <= 0) throw new Error('availability contract demoMinutes must be positive');
-  if (!Number.isInteger(availability.responseBusinessDays) || availability.responseBusinessDays <= 0) throw new Error('availability contract responseBusinessDays must be positive');
+  if (!Number.isInteger(availability.walkthroughMinutesTarget) || availability.walkthroughMinutesTarget <= 0) throw new Error('availability contract walkthroughMinutesTarget must be positive');
+  if (availability.walkthroughTiming !== 'approximate') throw new Error('availability contract walkthroughTiming must be approximate');
   return availability.stage;
 }
 
@@ -107,11 +140,13 @@ function validateGateways(gateways) {
   return { count: paths.length, paths: new Set(paths) };
 }
 
-function validateRedirects(redirects, canonicalPaths, localeIds, gatewayPaths, expectedCount) {
+function validateRedirects(redirects, canonicalPaths, localeIds, gatewayPaths) {
   if (!Array.isArray(redirects)) throw new Error('redirect contract must be an array');
-  if (redirects.length !== expectedCount) throw new Error('redirect contract does not cover every legacy commercial page');
+  if (redirects.length !== LEGACY_REDIRECTS.length) throw new Error('redirect contract does not cover the exact legacy route matrix');
+  const expectedBySource = new Map(LEGACY_REDIRECTS.map((redirect) => [redirect.from, redirect]));
   const sources = new Set();
   for (const redirect of redirects) {
+    const expected = expectedBySource.get(redirect?.from);
     if (!localeIds.includes(redirect?.locale)
       || typeof redirect.from !== 'string'
       || !redirect.from.startsWith('/')
@@ -123,8 +158,15 @@ function validateRedirects(redirects, canonicalPaths, localeIds, gatewayPaths, e
       || redirect.noindex !== true) {
       throw new Error('redirect contract contains an invalid compatibility redirect');
     }
+    if (!expected
+      || redirect.to !== expected.to
+      || redirect.locale !== expected.locale
+      || redirect.noindex !== expected.noindex) {
+      throw new Error(`redirect contract differs from the exact legacy route matrix: ${redirect.from}`);
+    }
     sources.add(redirect.from);
   }
+  if ([...expectedBySource.keys()].some((source) => !sources.has(source))) throw new Error('redirect contract is missing an exact legacy route');
   return sources.size;
 }
 
@@ -162,12 +204,13 @@ export function validateLandingContract(contract = LANDING_CONTRACT) {
   const localeIds = validateLocales(contract.locales, contract.content);
   const { canonicalPaths } = validateRoutes(contract.routes, localeIds);
   const pages = validatePages({ routes: contract.routes, localeIds, content: contract.content });
+  validateContent(contract.content, localeIds);
   const claims = approvedClaims(contract.claims).length;
   const availability = validateAvailability(contract.availability);
   const legal = validateLegal(contract.legal, canonicalPaths);
   const media = validateMedia(contract.media, localeIds);
   const gatewayContract = validateGateways(contract.gateways);
-  const redirects = validateRedirects(contract.redirects, canonicalPaths, localeIds, gatewayContract.paths, (contract.routes.length - 1) * localeIds.length);
+  const redirects = validateRedirects(contract.redirects, canonicalPaths, localeIds, gatewayContract.paths);
   return Object.freeze({
     locales: Object.freeze(localeIds),
     pages,
