@@ -355,7 +355,41 @@
 }
 
 .home-story__record {
+  position: relative;
   align-self: start;
+}
+
+.home-story__signal {
+  position: absolute;
+  inset-block-start: clamp(9rem, 17vw, 14rem);
+  inset-inline-end: clamp(-3rem, -4vw, -1.25rem);
+  z-index: 2;
+  inline-size: clamp(7.5rem, 16vw, 12rem);
+  block-size: auto;
+  pointer-events: none;
+  color: var(--amber);
+  opacity: 0.96;
+  transform-origin: center;
+  transition: transform var(--motion-slow) var(--ease-morph), opacity var(--motion-base) var(--ease-enter);
+}
+
+.home-story__signal svg {
+  inline-size: 100%;
+  block-size: auto;
+  overflow: visible;
+}
+
+.home-story__signal-path {
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.5;
+}
+
+.home-story__signal-path--echo {
+  opacity: 0.35;
+  stroke-width: 1.5;
 }
 
 .home-record-id {
@@ -414,6 +448,14 @@
   min-block-size: 4.35rem;
   padding: 0.85rem 1.25rem 0.85rem 0;
   border-block-end: 1px solid rgb(247 243 234 / 17%);
+  opacity: 0.7;
+  transition: transform var(--motion-base) var(--ease-morph), opacity var(--motion-base) var(--ease-enter), border-color var(--motion-base) var(--ease-enter);
+}
+
+.home-story__states li[data-story-active="true"] {
+  border-block-end-color: color-mix(in srgb, var(--amber) 74%, transparent);
+  opacity: 1;
+  transform: translate3d(0.45rem, 0, 0);
 }
 
 .home-story__step {
@@ -592,9 +634,23 @@
 }
 
 @media (min-width: 64rem) and (prefers-reduced-motion: no-preference) {
-  .home-story__record {
+  html[data-motion-pin="true"] .home-story__record {
     position: sticky;
     inset-block-start: 7rem;
+  }
+
+  .home-story__grid {
+    min-block-size: max(52rem, 148svh);
+  }
+
+  .home-story__timeline {
+    block-size: max(54rem, 220svh);
+  }
+
+  .home-story__states {
+    block-size: 100%;
+    align-content: space-between;
+    gap: clamp(1rem, 2vw, 2rem);
   }
 
   .home-hero__media {
@@ -645,6 +701,18 @@
   html[data-motion="reduce"] .home-story__states::after {
     display: none;
   }
+
+  html[data-motion="reduce"] .home-story__states li,
+  html[data-motion="reduce"] .home-story__states li[data-story-active="true"] {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  html[data-motion="reduce"] .home-story__signal {
+    transform: none !important;
+    transition: none;
+  }
 }
 
 @media (max-width: 47.99rem) {
@@ -657,6 +725,16 @@
 
   .home-hero__media {
     aspect-ratio: 4 / 5;
+  }
+
+  .home-story__signal {
+    inset-block-start: calc(100% + 0.75rem);
+    inset-inline-end: 0;
+    inline-size: clamp(7rem, 32vw, 10rem);
+  }
+
+  .home-story__grid {
+    gap: 4.5rem;
   }
 }
 

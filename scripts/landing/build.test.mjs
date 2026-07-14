@@ -124,6 +124,24 @@ test('home loads one hashed motion controller after static chrome', async () => 
   assert.doesNotMatch(product, /assets\/motion\.[0-9a-f]{10}\.js/);
 });
 
+test('work-order story ships the static five-state contract and signature module', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  const result = await buildLanding({ outDir, publish: false });
+  const html = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  const storyScript = await readFile(path.join(outDir, result.assetMap['js/work-order-story.js']), 'utf8');
+  const homeCss = await readFile(path.join(outDir, result.assetMap['css/home.css']), 'utf8');
+  assert.match(result.assetMap['js/work-order-story.js'], /^assets\/work-order-story\.[0-9a-f]{10}\.js$/);
+  assert.match(html, new RegExp(`<script type="module" src="/${result.assetMap['js/work-order-story.js'].replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}" defer></script>`));
+  assert.match(html, /data-story-signal aria-hidden="true"/);
+  assert.match(html, /data-signal-path[^>]+d="M 8 48/);
+  assert.equal((html.match(/data-story-step="(?:opened|assigned|field|synced|reported)"/g) ?? []).length, 5);
+  assert.match(storyScript, /export function createWorkOrderScene/);
+  assert.match(storyScript, /getBoundingClientRect/);
+  assert.match(storyScript, /NerythMotion\.register/);
+  assert.match(homeCss, /html\[data-motion-pin="true"\] \.home-story__record/);
+  assert.match(homeCss, /min-width: 64rem/);
+});
+
 test('bootstrap preserves the server-rendered locale', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   const result = await buildLanding({ outDir, publish: false });

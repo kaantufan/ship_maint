@@ -11,3 +11,16 @@ test('reduced motion keeps every story state visible and starts no animation', a
   expect(sticky).toBe(false);
   await expect(page.locator('#work-order-story [data-story-step]')).toHaveCount(5);
 });
+
+test('scroll story preserves one work-order identity across five states', async ({ page }) => {
+  await page.goto('/landing.html');
+  const story = page.locator('#work-order-story');
+  await story.scrollIntoViewIfNeeded();
+  await expect(story.getByText('WO-DEMO-2041', { exact: true })).toBeVisible();
+
+  for (const state of ['opened', 'assigned', 'field', 'synced', 'reported']) {
+    await page.locator(`[data-story-step="${state}"]`).scrollIntoViewIfNeeded();
+    await expect(story).toHaveAttribute('data-active-state', state);
+    await expect(story.getByText('WO-DEMO-2041', { exact: true })).toHaveCount(1);
+  }
+});

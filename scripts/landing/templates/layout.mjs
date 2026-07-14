@@ -128,6 +128,7 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
     renderAssetScript(assetMap, 'js/bootstrap.js'),
     renderAssetScript(assetMap, 'js/navigation.js'),
     routeId === 'home' ? renderAssetScript(assetMap, 'js/motion.js') : '',
+    routeId === 'home' ? renderAssetScript(assetMap, 'js/work-order-story.js') : '',
   ].filter(Boolean).join('\n    ');
   return `<!doctype html>
 <html lang="${escapeHtml(language.locale)}">

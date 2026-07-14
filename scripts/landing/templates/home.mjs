@@ -125,6 +125,12 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
         <h2 id="work-order-title">${escapeHtml(copy.workOrder.title)}</h2>
         <p class="home-record-id">WO-DEMO-2041</p>
         <p class="home-story__caption">${escapeHtml(locale === 'tr' ? 'Neryth Demo Operations · Sentetik senaryo' : 'Neryth Demo Operations · Synthetic scenario')}</p>
+        <div class="home-story__signal" data-story-signal aria-hidden="true">
+          <svg viewBox="0 0 160 96" width="160" height="96" focusable="false" role="presentation">
+            <path class="home-story__signal-path" data-signal-path d="M 8 48 C 20 48 22 30 36 30 S 50 66 64 66 S 80 22 96 22 S 114 54 132 54 S 146 42 152 42"></path>
+            <path class="home-story__signal-path home-story__signal-path--echo" data-signal-path data-signal-path-echo d="M 8 66 C 22 66 28 56 40 56 S 54 76 68 76 S 84 48 98 48 S 114 64 128 64 S 144 58 152 58"></path>
+          </svg>
+        </div>
       </div>
       <div class="home-story__timeline"><p class="home-story__label">${escapeHtml(locale === 'tr' ? 'İş emrinin beş durağı' : 'Five states of one work order')}</p>${renderStory(copy.workOrder.states)}</div>
     </div>
