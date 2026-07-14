@@ -446,4 +446,24 @@ describe('CP2 linked stock delta contract', () => {
         tx.stockMovement.create.mockRejectedValue(failure);
         await expect(applyLinkedStockDelta(tx, input)).rejects.toBe(failure);
     });
+
+    it.each([
+        ['missing PO item id', { purchaseOrderId: 'po-1' }],
+        ['blank PO item id', { purchaseOrderId: 'po-1', purchaseOrderItemId: ' ' }],
+        ['missing PO id', { purchaseOrderItemId: 'line-1' }],
+        ['mixed PO and maintenance evidence', {
+            purchaseOrderId: 'po-1', purchaseOrderItemId: 'line-1', maintenanceRecordId: 'maintenance-1',
+        }],
+        ['extra PO parent field', {
+            purchaseOrderId: 'po-1', purchaseOrderItemId: 'line-1', workOrderId: '',
+        }],
+        ['unsupported parent field', { maintenanceRecordId: 'maintenance-1', extraEvidence: 'bypass' }],
+    ])('rejects malformed runtime parent shape: %s', async (_name, parent) => {
+        const tx = mockDb();
+        await expect(applyLinkedStockDelta(tx, { ...input, parent } as any))
+            .rejects.toMatchObject({ status: 400, code: 'INVALID_INVENTORY_COMMAND' });
+        expect(tx.inventoryItem.findFirst).not.toHaveBeenCalled();
+        expect(tx.inventoryItem.updateMany).not.toHaveBeenCalled();
+        expect(tx.stockMovement.create).not.toHaveBeenCalled();
+    });
 });

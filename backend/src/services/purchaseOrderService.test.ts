@@ -359,4 +359,101 @@ describe('purchaseOrderService.receive inventory mapping', () => {
     expect(tx.purchaseOrder.updateMany).not.toHaveBeenCalled();
     expect(tx.purchaseOrderItem.findMany).not.toHaveBeenCalled();
   });
+
+  it('rolls back both same-target lines when cumulative IN overflows on the second line', async () => {
+    const line1 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const line2 = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const partId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const initial = {
+      status: PurchaseOrderStatus.SENT,
+      stock: 2_147_483_646,
+      version: 1,
+      lines: [
+        { id: line1, partId, description: 'Line one', quantity: 1, receivedQty: 0 },
+        { id: line2, partId, description: 'Line two', quantity: 1, receivedQty: 0 },
+      ],
+      movements: [] as any[],
+    };
+    let committed = structuredClone(initial);
+    const itemUpdate = vi.fn();
+    const movementCreate = vi.fn();
+    const lineUpdate = vi.fn();
+    const statusUpdate = vi.fn();
+    const itemRead = vi.fn();
+
+    const db = {
+      $transaction: vi.fn(async (callback: (tx: any) => Promise<unknown>) => {
+        const draft = structuredClone(committed);
+        const tx = {
+          purchaseOrder: {
+            findFirst: vi.fn().mockImplementation(() => Promise.resolve({
+              id: PO_ID, companyId: COMPANY_ID, facilityId: FACILITY_ID,
+              poNumber: 'PO-2026-ABC123', status: draft.status, items: structuredClone(draft.lines),
+            })),
+            updateMany: statusUpdate.mockImplementation(({ where, data }: any) => {
+              if (where.status !== draft.status) return Promise.resolve({ count: 0 });
+              draft.status = data.status;
+              return Promise.resolve({ count: 1 });
+            }),
+          },
+          facility: { findFirst: vi.fn().mockResolvedValue({ id: FACILITY_ID }) },
+          user: { findFirst: vi.fn().mockResolvedValue({ id: 'user-1', name: 'Receiver' }) },
+          part: { findFirst: vi.fn().mockResolvedValue({ id: partId }) },
+          billOfMaterial: { findMany: vi.fn().mockImplementation(() => Promise.resolve([{
+            inventoryItem: {
+              id: 'inventory-1', companyId: COMPANY_ID, facilityId: FACILITY_ID,
+              currentStock: draft.stock, version: draft.version, deletedAt: null,
+            },
+          }])) },
+          purchaseOrderItem: {
+            updateMany: lineUpdate.mockImplementation(({ where, data }: any) => {
+              const line = draft.lines.find(candidate => candidate.id === where.id);
+              if (!line || line.receivedQty !== where.receivedQty) return Promise.resolve({ count: 0 });
+              line.receivedQty = data.receivedQty;
+              return Promise.resolve({ count: 1 });
+            }),
+            findMany: vi.fn().mockImplementation(() => Promise.resolve(structuredClone(draft.lines))),
+          },
+          inventoryItem: {
+            findFirst: itemRead.mockImplementation(() => Promise.resolve({
+              id: 'inventory-1', facilityId: FACILITY_ID,
+              currentStock: draft.stock, version: draft.version,
+            })),
+            updateMany: itemUpdate.mockImplementation(({ where, data }: any) => {
+              if (draft.version !== where.version.equals || draft.stock > where.currentStock.lte) {
+                return Promise.resolve({ count: 0 });
+              }
+              draft.stock += data.currentStock.increment;
+              draft.version += data.version.increment;
+              return Promise.resolve({ count: 1 });
+            }),
+          },
+          stockMovement: {
+            create: movementCreate.mockImplementation(({ data }: any) => {
+              draft.movements.push(data);
+              return Promise.resolve({ id: `movement-${draft.movements.length}` });
+            }),
+          },
+        };
+        try {
+          const result = await callback(tx);
+          committed = draft;
+          return result;
+        } catch (error) {
+          throw error;
+        }
+      }),
+    } as any;
+
+    await expect(purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [
+      { itemId: line1, receivedQty: 1 }, { itemId: line2, receivedQty: 1 },
+    ])).rejects.toMatchObject({ statusCode: 409, code: 'INVENTORY_STOCK_OVERFLOW' });
+
+    expect(committed).toEqual(initial);
+    expect(lineUpdate).toHaveBeenCalledTimes(2);
+    expect(itemRead).toHaveBeenCalledTimes(2);
+    expect(itemUpdate).toHaveBeenCalledOnce();
+    expect(movementCreate).toHaveBeenCalledOnce();
+    expect(statusUpdate).not.toHaveBeenCalled();
+  });
 });

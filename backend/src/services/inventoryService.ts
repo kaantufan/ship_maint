@@ -102,18 +102,25 @@ function validateLinkedStockDelta(input: LinkedStockDeltaInput): void {
     if (typeof input.reason !== 'string' || !input.reason.trim() || input.reason.trim().length > 1000) {
         fail(400, 'INVALID_INVENTORY_COMMAND', 'Inventory movement reason is invalid');
     }
-    const parentIds = [
-        input.parent?.maintenanceRecordId,
-        input.parent?.workOrderId,
-        input.parent?.purchaseOrderId,
-    ].filter((value) => typeof value === 'string' && value.trim().length > 0);
-    if (parentIds.length !== 1) {
+    if (!input.parent || typeof input.parent !== 'object' || Array.isArray(input.parent)) {
         fail(400, 'INVALID_INVENTORY_COMMAND', 'Inventory movement parent evidence is invalid');
     }
-    if ('purchaseOrderItemId' in input.parent && (
-        !input.parent.purchaseOrderId?.trim() || !input.parent.purchaseOrderItemId?.trim()
-    )) {
-        fail(400, 'INVALID_INVENTORY_COMMAND', 'Purchase order movement evidence is incomplete');
+    const runtimeParent = input.parent as unknown as Record<string, unknown>;
+    const keys = Object.keys(runtimeParent).sort();
+    const nonEmpty = (value: unknown) => typeof value === 'string' && value.trim().length > 0;
+    const maintenanceParent = keys.length === 1
+        && keys[0] === 'maintenanceRecordId'
+        && nonEmpty(runtimeParent.maintenanceRecordId);
+    const workOrderParent = keys.length === 1
+        && keys[0] === 'workOrderId'
+        && nonEmpty(runtimeParent.workOrderId);
+    const purchaseOrderParent = keys.length === 2
+        && keys[0] === 'purchaseOrderId'
+        && keys[1] === 'purchaseOrderItemId'
+        && nonEmpty(runtimeParent.purchaseOrderId)
+        && nonEmpty(runtimeParent.purchaseOrderItemId);
+    if (!maintenanceParent && !workOrderParent && !purchaseOrderParent) {
+        fail(400, 'INVALID_INVENTORY_COMMAND', 'Inventory movement parent evidence is invalid');
     }
 }
 
