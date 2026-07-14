@@ -4,6 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkRelease } from './release-check.mjs';
+import { ROUTES } from './config.mjs';
+import { en } from './content/en.mjs';
+import { tr } from './content/tr.mjs';
+import { renderLayout } from './templates/layout.mjs';
+import { renderSimplePage } from './templates/page.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const defaultOut = path.join(repoRoot, 'landing_page');
@@ -93,6 +98,25 @@ async function rollbackAfterBackupCleanupFailure({ backup, parent, target, targe
   );
 }
 
+function outputPathForRoute(route, locale) {
+  const relative = locale === 'tr' ? route.tr.replace(/^\//, '') : route.en.replace(/^\//, '');
+  return relative.endsWith('/') ? `${relative}index.html` : relative;
+}
+
+function renderRoute({ locale, routeId, assetMap }) {
+  const language = locale === 'tr' ? tr : en;
+  const page = language.pages[routeId];
+  const body = renderSimplePage({ page, language, locale, routeId });
+  return renderLayout({
+    locale,
+    routeId,
+    title: page.title,
+    description: page.description,
+    body,
+    assetMap,
+  });
+}
+
 async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
   const assetMap = {};
   const sourceFiles = await collectSourceFiles(sourceDir);
@@ -113,10 +137,18 @@ async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
     if (!Object.hasOwn(assetMap, baseName)) assetMap[baseName] = emitted;
     assets.push(emitted);
   }
-  const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/${assetMap['css/tokens.css']}"><title>Neryth</title></head><body><a href="#main-content">İçeriğe geç</a><main id="main-content"><h1>Bakımın dili değişir.</h1></main><script type="module" src="/${assetMap['js/bootstrap.js']}" defer></script></body></html>`;
   await fsOps.writeFile(path.join(outDir, marker), 'generated\n');
-  await fsOps.writeFile(path.join(outDir, 'landing.html'), html);
-  return { files: [marker, 'landing.html', ...assets], assetMap };
+  const htmlFiles = [];
+  for (const locale of ['tr', 'en']) {
+    for (const route of ROUTES) {
+      const outputPath = outputPathForRoute(route, locale);
+      const absoluteOutputPath = path.join(outDir, outputPath);
+      await fsOps.mkdir(path.dirname(absoluteOutputPath), { recursive: true });
+      await fsOps.writeFile(absoluteOutputPath, renderRoute({ locale, routeId: route.id, assetMap }));
+      htmlFiles.push(outputPath);
+    }
+  }
+  return { files: [marker, ...htmlFiles, ...assets], assetMap };
 }
 
 export async function buildLanding({ outDir = defaultOut, publish = true, fsOps: providedFsOps, sourceDir = publicSourceDir } = {}) {

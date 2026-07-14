@@ -1,0 +1,154 @@
+import { APP_ORIGIN, ROUTES, SALES_EMAIL, SITE_ORIGIN } from '../config.mjs';
+import { escapeHtml } from '../escape-html.mjs';
+import { en } from '../content/en.mjs';
+import { tr } from '../content/tr.mjs';
+
+const CONTENT = Object.freeze({ tr, en });
+const mailto = `mailto:${SALES_EMAIL}`;
+
+function getRoute(routeId) {
+  const route = ROUTES.find((candidate) => candidate.id === routeId);
+  if (!route) throw new Error(`Unknown landing route: ${routeId}`);
+  return route;
+}
+
+function routeHref(route, locale) {
+  return locale === 'en' ? route.en : route.tr;
+}
+
+function absoluteRouteHref(route, locale) {
+  return `${SITE_ORIGIN}${routeHref(route, locale)}`;
+}
+
+function getContent(locale, routeId) {
+  const language = CONTENT[locale];
+  if (!language) throw new Error(`Unsupported landing locale: ${locale}`);
+  const page = language.pages[routeId];
+  if (!page) throw new Error(`Missing ${locale} landing content for route: ${routeId}`);
+  return { language, page };
+}
+
+function renderAssetLink(assetMap, key, attributes) {
+  const asset = assetMap?.[key];
+  return asset ? `<link ${attributes} href="/${escapeHtml(asset)}">` : '';
+}
+
+function renderAssetScript(assetMap, key) {
+  const asset = assetMap?.[key];
+  return asset ? `<script type="module" src="/${escapeHtml(asset)}" defer></script>` : '';
+}
+
+function renderNavLink({ href, label, current = false, className = '' }) {
+  const currentAttribute = current ? ' aria-current="page"' : '';
+  const classes = className ? ` class="${escapeHtml(className)}"` : '';
+  return `<a${classes} href="${escapeHtml(href)}"${currentAttribute}>${escapeHtml(label)}</a>`;
+}
+
+function renderNavigation({ language, locale, routeId, drawer = false }) {
+  const route = getRoute(routeId);
+  const securityRoute = getRoute('product');
+  const links = [
+    { id: 'product', label: language.nav.product, href: routeHref(getRoute('product'), locale) },
+    { id: 'sectors', label: language.nav.sectors, href: routeHref(getRoute('sectors'), locale) },
+    { id: 'security', label: language.nav.security, href: `${routeHref(securityRoute, locale)}#trust-boundary` },
+    { id: 'pricing', label: language.nav.pricing, href: routeHref(getRoute('pricing'), locale) },
+    { id: 'resources', label: language.nav.resources, href: routeHref(getRoute('resources'), locale) },
+    { id: 'about', label: language.nav.about, href: routeHref(getRoute('about'), locale) },
+  ];
+  const list = links.map((link) => `<li>${renderNavLink({
+    href: link.href,
+    label: link.label,
+    current: link.id === routeId,
+  })}</li>`).join('');
+  const login = renderNavLink({ href: `${APP_ORIGIN}/login`, label: language.nav.login, className: 'button button--quiet' });
+  const demo = renderNavLink({ href: mailto, label: language.nav.demo, className: 'button button--amber' });
+  const languageRoute = routeHref(route, locale === 'tr' ? 'en' : 'tr');
+  const languageLink = renderNavLink({ href: languageRoute, label: language.alternateLanguageName, className: 'language-link' });
+  const listClass = drawer ? 'nav-list nav-list--drawer' : 'nav-list';
+  return `<ul class="${listClass}">${list}<li class="nav-list__login">${login}</li><li>${demo}</li><li>${languageLink}</li></ul>`;
+}
+
+function renderStaticHeader({ language, locale, routeId }) {
+  const homeHref = routeHref(getRoute('home'), locale);
+  return `<header class="site-header">
+  <div class="site-header__inner container">
+    <a class="brand" href="${escapeHtml(homeHref)}" aria-label="Neryth — ${escapeHtml(language.languageName)}">
+      <span class="brand__mark" aria-hidden="true">N</span><span class="brand__word">Neryth</span>
+    </a>
+    <nav class="site-nav" aria-label="${escapeHtml(language.nav.navigationLabel)}" data-nav-static>
+      ${renderNavigation({ language, locale, routeId })}
+    </nav>
+    <div class="site-header__actions">
+      <a class="language-link language-link--header" href="${escapeHtml(routeHref(getRoute(routeId), locale === 'tr' ? 'en' : 'tr'))}" aria-label="${escapeHtml(language.nav.languageLabel)}">${escapeHtml(language.alternateLanguageName)}</a>
+      <button class="menu-button" type="button" data-nav-trigger aria-controls="site-nav-drawer" aria-expanded="false">
+        <span class="menu-button__icon" aria-hidden="true"><span></span><span></span></span><span class="menu-button__label">${escapeHtml(language.nav.menu)}</span>
+      </button>
+    </div>
+  </div>
+  <div class="nav-drawer" id="site-nav-drawer" data-nav-drawer hidden role="dialog" aria-label="${escapeHtml(language.nav.drawerLabel)}">
+    <div class="nav-drawer__head"><span class="eyebrow">Neryth</span><button class="menu-button menu-button--close" type="button" data-nav-close aria-label="${escapeHtml(language.nav.close)}"><span aria-hidden="true">×</span></button></div>
+    <nav aria-label="${escapeHtml(language.nav.drawerLabel)}">${renderNavigation({ language, locale, routeId, drawer: true })}</nav>
+  </div>
+</header>`;
+}
+
+function renderFooter({ language, locale, routeId }) {
+  const route = getRoute(routeId);
+  const footerLinks = ['product', 'sectors', 'pricing', 'resources', 'about', 'contact'].map((id) => {
+    const target = getRoute(id);
+    return `<li>${renderNavLink({ href: routeHref(target, locale), label: CONTENT[locale].pages[id]?.eyebrow ?? id, current: id === route.id })}</li>`;
+  }).join('');
+  const alternateRoute = routeHref(route, locale === 'tr' ? 'en' : 'tr');
+  return `<footer class="site-footer" data-nav-background>
+  <div class="container site-footer__grid">
+    <div class="site-footer__statement"><p class="eyebrow">Neryth / ${escapeHtml(language.languageName)}</p><p class="site-footer__claim">${escapeHtml(language.footer.statement)}</p><a class="text-link" href="${mailto}">${escapeHtml(language.footer.emailLabel)} <span aria-hidden="true">↗</span></a></div>
+    <nav class="site-footer__nav" aria-label="${escapeHtml(language.nav.navigationLabel)}"><ul>${footerLinks}</ul></nav>
+    <div class="site-footer__aside"><a class="text-link" href="${escapeHtml(`${APP_ORIGIN}/login`)}">${escapeHtml(language.actions.appLogin)}</a><a class="text-link" href="${escapeHtml(alternateRoute)}">${escapeHtml(language.alternateLanguageName)}</a><p class="site-footer__note">${escapeHtml(language.footer.note)}</p></div>
+  </div>
+  <div class="container site-footer__bottom"><small>${escapeHtml(language.footer.copyright)}</small><small>${escapeHtml(language.footer.email)}</small></div>
+</footer>`;
+}
+
+export function renderLayout({ locale = 'tr', routeId = 'home', title, description, body = '', assetMap = {} }) {
+  const { language, page } = getContent(locale, routeId);
+  const route = getRoute(routeId);
+  const pageTitle = title ?? page.title;
+  const pageDescription = description ?? page.description;
+  const canonical = absoluteRouteHref(route, locale);
+  const alternateLocale = locale === 'tr' ? 'en' : 'tr';
+  const alternate = absoluteRouteHref(route, alternateLocale);
+  const nav = renderStaticHeader({ language, locale, routeId });
+  const footer = renderFooter({ language, locale, routeId });
+  return `<!doctype html>
+<html lang="${escapeHtml(language.locale)}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="${escapeHtml(pageDescription)}">
+    <link rel="canonical" href="${escapeHtml(canonical)}">
+    <link rel="alternate" hreflang="${escapeHtml(locale)}" href="${escapeHtml(canonical)}">
+    <link rel="alternate" hreflang="${escapeHtml(alternateLocale)}" href="${escapeHtml(alternate)}">
+    <link rel="alternate" hreflang="x-default" href="${escapeHtml(absoluteRouteHref(route, 'tr'))}">
+    ${renderAssetLink(assetMap, 'css/tokens.css', 'rel="stylesheet"')}
+    ${renderAssetLink(assetMap, 'css/base.css', 'rel="stylesheet"')}
+    <title>${escapeHtml(pageTitle)}</title>
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Neryth">
+    <meta property="og:locale" content="${escapeHtml(locale === 'tr' ? 'tr_TR' : 'en_US')}">
+    <meta property="og:title" content="${escapeHtml(pageTitle)}">
+    <meta property="og:description" content="${escapeHtml(pageDescription)}">
+    <meta property="og:url" content="${escapeHtml(canonical)}">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="${escapeHtml(pageTitle)}">
+    <meta name="twitter:description" content="${escapeHtml(pageDescription)}">
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">${escapeHtml(locale === 'tr' ? 'İçeriğe geç' : 'Skip to content')}</a>
+    ${nav}
+    <main id="main-content" tabindex="-1" data-nav-background>${body}</main>
+    ${footer}
+    ${renderAssetScript(assetMap, 'js/bootstrap.js')}
+    ${renderAssetScript(assetMap, 'js/navigation.js')}
+  </body>
+</html>`;
+}

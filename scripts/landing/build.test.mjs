@@ -23,8 +23,59 @@ test('build emits a readable Turkish root document', async () => {
   await buildLanding({ outDir, publish: false });
   const html = await readFile(path.join(outDir, 'landing.html'), 'utf8');
   assert.match(html, /<html lang="tr">/);
-  assert.match(html, /<main id="main-content">/);
+  assert.match(html, /<main id="main-content"[^>]*>/);
   assert.match(html, /Bakımın dili değişir/);
+});
+
+test('layout emits static chrome, SEO alternates, and no inline script', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  await buildLanding({ outDir, publish: false });
+  const html = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  assert.match(html, /<a class="skip-link" href="#main-content">/);
+  assert.match(html, /<nav class="site-nav" aria-label="Ana navigasyon"/);
+  assert.match(html, /<link rel="alternate" hreflang="en"/);
+  assert.match(html, /href="https:\/\/app\.neryth\.com\/login"/);
+  assert.doesNotMatch(html, /<script(?![^>]+src=)/);
+});
+
+test('build emits every bilingual route with reciprocal language metadata', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  const result = await buildLanding({ outDir, publish: false });
+  const expectedRoutes = [
+    'landing.html',
+    'urun.html',
+    'cozumler.html',
+    'fiyatlandirma.html',
+    'kaynaklar.html',
+    'hakkimizda.html',
+    'iletisim.html',
+    'en/index.html',
+    'en/product.html',
+    'en/sectors.html',
+    'en/pricing.html',
+    'en/resources.html',
+    'en/about.html',
+    'en/contact.html',
+  ];
+  for (const route of expectedRoutes) {
+    assert.ok(result.files.includes(route), `missing generated route ${route}`);
+    await access(path.join(outDir, route));
+  }
+  const english = await readFile(path.join(outDir, 'en/index.html'), 'utf8');
+  assert.match(english, /<html lang="en"/);
+  assert.match(english, /hreflang="tr" href="https:\/\/neryth\.com\/landing\.html"/);
+  assert.match(english, /href="\/landing\.html"/);
+});
+
+test('navigation asset contains the progressive-enhancement focus contract', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  const result = await buildLanding({ outDir, publish: false });
+  const navigation = await readFile(path.join(outDir, result.assetMap['js/navigation.js']), 'utf8');
+  assert.match(navigation, /data-nav-trigger/);
+  assert.match(navigation, /aria-expanded/);
+  assert.match(navigation, /event\.key === 'Escape'/);
+  assert.match(navigation, /event\.key !== 'Tab'/);
+  assert.match(navigation, /\.inert = open/);
 });
 
 test('build maps public source files to ten-character content hashes', async () => {
