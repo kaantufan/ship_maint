@@ -464,6 +464,19 @@ describe('maintenanceService', () => {
             expect(db.notification.create).not.toHaveBeenCalled();
         });
 
+        it('fails closed when the authoritative part facility is inactive or deleted', async () => {
+            const part = buildPart({ id: 'part-1', version: 1 });
+            db.maintenanceRecord.findFirst.mockResolvedValue(buildMaintenanceRecord({
+                id: 'mr-1', status: MaintenanceStatus.PENDING, partId: part.id, part,
+            }));
+            db.facility.findFirst.mockResolvedValue(null);
+            await expect(reviewMaintenanceRecord(
+                db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
+            )).rejects.toThrow('Record not found');
+            expect(db.maintenanceRecord.updateMany).not.toHaveBeenCalled();
+            expect(db.stockMovement.create).not.toHaveBeenCalled();
+        });
+
         it('should auto-deduct BOM inventory on APPROVED', async () => {
             const part = buildPart({
                 id: 'part-1', version: 1, runningHoursEnabled: false,
@@ -516,6 +529,9 @@ describe('maintenanceService', () => {
                     newStock: 8,
                     inventoryItemId: 'inv-1',
                     maintenanceRecordId: 'mr-1',
+                    facilityId: 'facility-1',
+                    performedById: 'admin-1',
+                    performedByNameSnapshot: 'Admin User',
                 }),
             });
 
@@ -667,6 +683,51 @@ describe('maintenanceService', () => {
             expect((db as any).stockMovement.create).not.toHaveBeenCalled();
         });
 
+        it.each([
+            ['null mapping', null],
+            ['cross-facility mapping', {
+                id: 'inv-1', name: 'Foreign', currentStock: 10, minimumStock: 1, version: 1,
+                companyId: 'company-1', facilityId: 'facility-2', deletedAt: null,
+            }],
+        ])('fails closed for %s in the maintenance BOM', async (_name, inventoryItem) => {
+            const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
+            const record = buildMaintenanceRecord({
+                id: 'mr-1', status: MaintenanceStatus.PENDING, partId: 'part-1',
+                performedDate: new Date('2026-02-15'), part,
+            });
+            db.maintenanceRecord.findFirst.mockResolvedValue(record);
+            db.part.updateMany.mockResolvedValue({ count: 1 });
+            (db as any).billOfMaterial.findMany.mockResolvedValue([{
+                id: 'bom-1', partId: 'part-1', inventoryItemId: 'inv-1', quantity: 1, inventoryItem,
+            }]);
+            await expect(reviewMaintenanceRecord(
+                db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
+            )).rejects.toThrow('Inventory mapping unavailable');
+            expect(db.inventoryItem.updateMany).not.toHaveBeenCalled();
+        });
+
+        it('rejects an invalid persisted BOM quantity before stock or movement writes', async () => {
+            const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
+            const record = buildMaintenanceRecord({
+                id: 'mr-1', status: MaintenanceStatus.PENDING, partId: 'part-1',
+                performedDate: new Date('2026-02-15'), part,
+            });
+            const item = {
+                id: 'inv-1', name: 'Filter', currentStock: 10, minimumStock: 1, version: 1,
+                companyId: 'company-1', facilityId: 'facility-1', deletedAt: null,
+            };
+            db.maintenanceRecord.findFirst.mockResolvedValue(record);
+            db.part.updateMany.mockResolvedValue({ count: 1 });
+            (db as any).billOfMaterial.findMany.mockResolvedValue([{
+                id: 'bom-1', partId: 'part-1', inventoryItemId: item.id, quantity: 0, inventoryItem: item,
+            }]);
+            await expect(reviewMaintenanceRecord(
+                db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
+            )).rejects.toMatchObject({ code: 'INVALID_INVENTORY_COMMAND' });
+            expect(db.inventoryItem.updateMany).not.toHaveBeenCalled();
+            expect(db.stockMovement.create).not.toHaveBeenCalled();
+        });
+
         it('should reject a PENDING record and recalculate nextMaintenanceDate', async () => {
             const part = buildPart({
                 id: 'part-1',
@@ -790,6 +851,33 @@ describe('maintenanceService', () => {
                 db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
             )).rejects.toBe(failure);
             expect(db.activityLog.create).not.toHaveBeenCalled();
+        });
+
+        it('propagates activity audit failure after stock work for full transaction rollback', async () => {
+            const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
+            const record = buildMaintenanceRecord({
+                id: 'mr-1', status: MaintenanceStatus.PENDING, partId: 'part-1',
+                performedDate: new Date('2026-02-15'), part,
+            });
+            const item = {
+                id: 'inv-1', name: 'Filter', currentStock: 4, minimumStock: 1, version: 1,
+                companyId: 'company-1', facilityId: 'facility-1', deletedAt: null,
+            };
+            db.maintenanceRecord.findFirst.mockResolvedValue(record);
+            db.part.updateMany.mockResolvedValue({ count: 1 });
+            (db as any).billOfMaterial.findMany.mockResolvedValue([{
+                id: 'bom-1', partId: 'part-1', inventoryItemId: item.id, quantity: 1, inventoryItem: item,
+            }]);
+            db.inventoryItem.findFirst.mockResolvedValue(item);
+            db.inventoryItem.updateMany.mockResolvedValue({ count: 1 });
+            db.stockMovement.create.mockResolvedValue({ id: 'movement-1' });
+            const failure = new Error('audit unavailable');
+            db.activityLog.create.mockRejectedValue(failure);
+
+            await expect(reviewMaintenanceRecord(
+                db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
+            )).rejects.toBe(failure);
+            expect(db.stockMovement.create).toHaveBeenCalledOnce();
         });
     });
 

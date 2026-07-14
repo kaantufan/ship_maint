@@ -38,7 +38,12 @@ export interface AssignInventoryFacilityInput {
 export type LinkedStockParent =
     | { maintenanceRecordId: string; workOrderId?: never; purchaseOrderId?: never }
     | { workOrderId: string; maintenanceRecordId?: never; purchaseOrderId?: never }
-    | { purchaseOrderId: string; maintenanceRecordId?: never; workOrderId?: never };
+    | {
+        purchaseOrderId: string;
+        purchaseOrderItemId: string;
+        maintenanceRecordId?: never;
+        workOrderId?: never;
+    };
 
 export interface LinkedStockDeltaInput {
     companyId: string;
@@ -104,6 +109,11 @@ function validateLinkedStockDelta(input: LinkedStockDeltaInput): void {
     ].filter((value) => typeof value === 'string' && value.trim().length > 0);
     if (parentIds.length !== 1) {
         fail(400, 'INVALID_INVENTORY_COMMAND', 'Inventory movement parent evidence is invalid');
+    }
+    if ('purchaseOrderItemId' in input.parent && (
+        !input.parent.purchaseOrderId?.trim() || !input.parent.purchaseOrderItemId?.trim()
+    )) {
+        fail(400, 'INVALID_INVENTORY_COMMAND', 'Purchase order movement evidence is incomplete');
     }
 }
 
@@ -178,13 +188,19 @@ export async function applyLinkedStockDelta(
     const newStock = input.direction === 'OUT'
         ? current.currentStock - input.quantity
         : current.currentStock + input.quantity;
+    const persistedReason = 'purchaseOrderItemId' in input.parent
+        ? `PO_RECEIPT purchaseOrderId=${input.parent.purchaseOrderId} purchaseOrderItemId=${input.parent.purchaseOrderItemId} ${input.reason.trim()}`
+        : input.reason.trim();
+    if (persistedReason.length > 1000) {
+        fail(400, 'INVALID_INVENTORY_COMMAND', 'Inventory movement reason is invalid');
+    }
     const movement = await tx.stockMovement.create({
         data: {
             type: input.direction === 'OUT' ? StockMovementType.OUT : StockMovementType.IN,
             quantity: input.quantity,
             previousStock: current.currentStock,
             newStock,
-            reason: input.reason.trim(),
+            reason: persistedReason,
             inventoryItemId: input.itemId,
             facilityId: input.facilityId,
             maintenanceRecordId: input.parent.maintenanceRecordId,

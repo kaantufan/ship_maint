@@ -461,7 +461,10 @@ export const purchaseOrderService = {
         throw new BadRequestError('Received quantity must be a positive whole number');
       }
       if (!Number.isSafeInteger(item.quantity) || !Number.isSafeInteger(item.receivedQty)) {
-        throw new ConflictError('Purchase order item quantity is invalid');
+        throw new ConflictError('Purchase order item quantity is invalid', 'PURCHASE_ORDER_QUANTITY_CORRUPT');
+      }
+      if (item.quantity < 1 || item.receivedQty < 0 || item.receivedQty > item.quantity) {
+        throw new ConflictError('Purchase order item quantity is invalid', 'PURCHASE_ORDER_QUANTITY_CORRUPT');
       }
       if (received.receivedQty > item.quantity - item.receivedQty) {
         throw new BadRequestError(`Received quantity exceeds remaining quantity for ${item.description}`);
@@ -510,6 +513,7 @@ export const purchaseOrderService = {
       prepared.push({ received, item, inventoryItem });
     }
 
+    const rollingInventoryVersions = new Map<string, number>();
     for (const entry of prepared) {
       const { received, item, inventoryItem } = entry;
 
@@ -529,17 +533,22 @@ export const purchaseOrderService = {
 
       if (inventoryItem) {
         try {
-          await applyLinkedStockDelta(prisma, {
+          const expectedVersion = rollingInventoryVersions.get(inventoryItem.id) ?? inventoryItem.version;
+          // Temporary schema boundary: StockMovement has no purchaseOrder FK.
+          // The helper persists both immutable PO IDs in the reason and leaves
+          // workOrderId/maintenanceRecordId empty; never manufacture a parent.
+          const stock = await applyLinkedStockDelta(prisma, {
             companyId,
             facilityId: po.facilityId,
             itemId: inventoryItem.id,
             direction: 'IN',
             quantity: received.receivedQty,
-            expectedVersion: inventoryItem.version,
+            expectedVersion,
             actor,
-            reason: `Received from PO ${po.poNumber}`,
-            parent: { purchaseOrderId: po.id },
+            reason: `poNumber=${po.poNumber}`,
+            parent: { purchaseOrderId: po.id, purchaseOrderItemId: item.id },
           });
+          rollingInventoryVersions.set(inventoryItem.id, stock.version);
         } catch (error) {
           if (error instanceof InventoryServiceError) {
             if (error.code === 'INVENTORY_ITEM_NOT_FOUND') {

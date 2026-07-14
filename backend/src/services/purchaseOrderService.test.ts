@@ -175,8 +175,125 @@ describe('purchaseOrderService.receive inventory mapping', () => {
         inventoryItemId: 'inventory-1', facilityId: FACILITY_ID,
         previousStock: 3, newStock: 5, performedByNameSnapshot: 'Receiver',
         workOrderId: undefined, maintenanceRecordId: undefined,
+        reason: `PO_RECEIPT purchaseOrderId=${PO_ID} purchaseOrderItemId=dddddddd-dddd-4ddd-8ddd-dddddddddddd poNumber=PO-2026-ABC123`,
       }),
     }));
+  });
+
+  it('receives two PO lines targeting one inventory item with rolling versions', async () => {
+    const line1 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const line2 = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const partId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const inventory = {
+      id: 'inventory-1', currentStock: 3, version: 2,
+      companyId: COMPANY_ID, facilityId: FACILITY_ID, deletedAt: null,
+    };
+    const tx = receiveTx([{ inventoryItem: inventory }]);
+    tx.purchaseOrder.findFirst.mockResolvedValue({
+      id: PO_ID, companyId: COMPANY_ID, facilityId: FACILITY_ID,
+      poNumber: 'PO-2026-ABC123', status: PurchaseOrderStatus.SENT,
+      items: [
+        { id: line1, partId, description: 'Line one', quantity: 2, receivedQty: 0 },
+        { id: line2, partId, description: 'Line two', quantity: 3, receivedQty: 0 },
+      ],
+    });
+    tx.purchaseOrderItem.findMany.mockResolvedValue([
+      { quantity: 2, receivedQty: 2 }, { quantity: 3, receivedQty: 3 },
+    ]);
+    tx.inventoryItem.findFirst
+      .mockResolvedValueOnce(inventory)
+      .mockResolvedValueOnce({ ...inventory, currentStock: 5, version: 3 });
+    tx.stockMovement.create
+      .mockResolvedValueOnce({ id: 'movement-1' })
+      .mockResolvedValueOnce({ id: 'movement-2' });
+    const db = tenantClient(tx);
+
+    await purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [
+      { itemId: line1, receivedQty: 2 }, { itemId: line2, receivedQty: 3 },
+    ]);
+
+    expect(tx.purchaseOrderItem.updateMany).toHaveBeenCalledTimes(2);
+    expect(tx.inventoryItem.updateMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      where: expect.objectContaining({ version: { equals: 2, lt: 2_147_483_647 } }),
+    }));
+    expect(tx.inventoryItem.updateMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: expect.objectContaining({ version: { equals: 3, lt: 2_147_483_647 } }),
+    }));
+    expect(tx.stockMovement.create).toHaveBeenNthCalledWith(2, { data: expect.objectContaining({
+      previousStock: 5, newStock: 8,
+      reason: `PO_RECEIPT purchaseOrderId=${PO_ID} purchaseOrderItemId=${line2} poNumber=PO-2026-ABC123`,
+    }) });
+    expect(tx.purchaseOrder.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { status: PurchaseOrderStatus.RECEIVED },
+    }));
+  });
+
+  it('rolls back a same-target multi-line receipt when the second inventory CAS loses a race', async () => {
+    const line1 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const line2 = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const partId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const inventory = {
+      id: 'inventory-1', currentStock: 3, version: 2,
+      companyId: COMPANY_ID, facilityId: FACILITY_ID, deletedAt: null,
+    };
+    const tx = receiveTx([{ inventoryItem: inventory }]);
+    tx.purchaseOrder.findFirst.mockResolvedValue({
+      id: PO_ID, companyId: COMPANY_ID, facilityId: FACILITY_ID,
+      poNumber: 'PO-2026-ABC123', status: PurchaseOrderStatus.SENT,
+      items: [
+        { id: line1, partId, description: 'Line one', quantity: 1, receivedQty: 0 },
+        { id: line2, partId, description: 'Line two', quantity: 1, receivedQty: 0 },
+      ],
+    });
+    tx.inventoryItem.findFirst
+      .mockResolvedValueOnce(inventory)
+      .mockResolvedValueOnce({ ...inventory, currentStock: 4, version: 3 })
+      .mockResolvedValueOnce({ ...inventory, currentStock: 4, version: 4 });
+    tx.inventoryItem.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    const db = tenantClient(tx);
+
+    await expect(purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [
+      { itemId: line1, receivedQty: 1 }, { itemId: line2, receivedQty: 1 },
+    ])).rejects.toMatchObject({ statusCode: 409, code: 'INVENTORY_VERSION_CONFLICT' });
+    expect(tx.stockMovement.create).toHaveBeenCalledOnce();
+    expect(tx.purchaseOrder.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { quantity: 0, receivedQty: 0 },
+    { quantity: -1, receivedQty: 0 },
+    { quantity: 2, receivedQty: -1 },
+    { quantity: 2, receivedQty: 3 },
+  ])('rejects corrupt persisted line state %o before any write', async ({ quantity, receivedQty }) => {
+    const tx = receiveTx([]);
+    const po = await tx.purchaseOrder.findFirst();
+    tx.purchaseOrder.findFirst.mockResolvedValue({
+      ...po, items: [{ ...po.items[0], quantity, receivedQty }],
+    });
+    const db = tenantClient(tx);
+    await expect(purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [{
+      itemId: po.items[0].id, receivedQty: 1,
+    }])).rejects.toMatchObject({ statusCode: 409, code: 'PURCHASE_ORDER_QUANTITY_CORRUPT' });
+    expect(tx.purchaseOrderItem.updateMany).not.toHaveBeenCalled();
+    expect(tx.inventoryItem.updateMany).not.toHaveBeenCalled();
+    expect(tx.purchaseOrder.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('propagates final PO status CAS failure after stock work for full rollback', async () => {
+    const inventoryItem = {
+      id: 'inventory-1', currentStock: 3, version: 1,
+      companyId: COMPANY_ID, facilityId: FACILITY_ID, deletedAt: null,
+    };
+    const tx = receiveTx([{ inventoryItem }]);
+    tx.purchaseOrder.updateMany.mockResolvedValue({ count: 0 });
+    const db = tenantClient(tx);
+    await expect(purchaseOrderService.receive(db, COMPANY_ID, PO_ID, 'user-1', [{
+      itemId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', receivedQty: 2,
+    }])).rejects.toMatchObject({ statusCode: 409 });
+    expect(tx.stockMovement.create).toHaveBeenCalledOnce();
+    expect(tx.purchaseOrder.updateMany).toHaveBeenCalledOnce();
   });
 
   it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])(

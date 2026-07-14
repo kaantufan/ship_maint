@@ -849,7 +849,9 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Record not found');
+            expect(res.body).toEqual({
+                error: { code: 'MAINTENANCE_NOT_FOUND', message: 'Record not found' },
+            });
         });
 
         it('returns 403 when user has no approval rights', async () => {
@@ -866,10 +868,10 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(403);
-            expect(res.body.error).toBe('No approval rights');
+            expect(res.body).toEqual({ error: { code: 'FORBIDDEN', message: 'No approval rights' } });
         });
 
-        it('returns 403 when record already reviewed', async () => {
+        it('returns a canonical conflict when the record was already reviewed', async () => {
             mockReviewMaintenanceRecord.mockRejectedValue(
                 new BusinessRuleError('Record has already been reviewed'),
             );
@@ -882,8 +884,10 @@ describe('Maintenance Routes', () => {
 
             await handler(req, res);
 
-            expect(res.statusCode).toBe(403);
-            expect(res.body.error).toBe('Record has already been reviewed');
+            expect(res.statusCode).toBe(409);
+            expect(res.body).toEqual({
+                error: { code: 'MAINTENANCE_ALREADY_REVIEWED', message: 'Record has already been reviewed' },
+            });
         });
 
         it('returns 409 on OptimisticLockError', async () => {
@@ -900,7 +904,28 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(409);
-            expect(res.body.error).toContain('modified by another user');
+            expect(res.body).toEqual({
+                error: {
+                    code: 'OPTIMISTIC_LOCK',
+                    message: 'Part was modified by another user during approval. Please try again.',
+                },
+            });
+        });
+
+        it('returns canonical mapping-unavailable errors', async () => {
+            mockReviewMaintenanceRecord.mockRejectedValue(
+                new BusinessRuleError('Inventory mapping unavailable for maintenance BOM'),
+            );
+            const req = createMockReq({ user: createMockUser(), params: { id: 'mr-1' }, body: { status: 'APPROVED' } });
+            const res = createMockRes();
+            await handler(req, res);
+            expect(res.statusCode).toBe(409);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'INVENTORY_MAPPING_UNAVAILABLE',
+                    message: 'Inventory mapping unavailable for maintenance BOM',
+                },
+            });
         });
 
         it('preserves canonical inventory errors from transactional BOM deduction', async () => {

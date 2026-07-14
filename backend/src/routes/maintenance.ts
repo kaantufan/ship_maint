@@ -400,16 +400,20 @@ router.patch('/:id/review',
             if (error instanceof BusinessRuleError) {
                 const msg = error.message;
                 if (msg.includes('not found')) {
-                    res.status(404).json({ success: false, error: msg });
-                } else if (msg.includes('No approval') || msg.includes('already')) {
-                    res.status(403).json({ success: false, error: msg });
+                    res.status(404).json({ error: { code: 'MAINTENANCE_NOT_FOUND', message: msg } });
+                } else if (msg.includes('No approval')) {
+                    res.status(403).json({ error: { code: 'FORBIDDEN', message: msg } });
+                } else if (msg.includes('already')) {
+                    res.status(409).json({ error: { code: 'MAINTENANCE_ALREADY_REVIEWED', message: msg } });
+                } else if (msg.includes('Inventory mapping unavailable')) {
+                    res.status(409).json({ error: { code: 'INVENTORY_MAPPING_UNAVAILABLE', message: msg } });
                 } else {
-                    res.status(400).json({ success: false, error: msg });
+                    res.status(400).json({ error: { code: 'BUSINESS_RULE', message: msg } });
                 }
                 return;
             }
             if (error instanceof OptimisticLockError) {
-                res.status(409).json({ success: false, error: error.message });
+                res.status(409).json({ error: { code: 'OPTIMISTIC_LOCK', message: error.message } });
                 return;
             }
             res.status(500).json({ success: false, error: 'Failed to update maintenance record' });

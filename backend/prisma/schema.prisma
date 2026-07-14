@@ -2003,6 +2003,7 @@ model PurchaseOrderItem {
   purchaseOrderId String
   partId          String?
   description     String
+  // DB CHECK: quantity >= 1 AND receivedQty >= 0 AND receivedQty <= quantity.
   quantity        Int
   unitPrice       Float
   totalPrice      Float?
