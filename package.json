@@ -35,7 +35,8 @@
     "audit:work-order-assignees": "npm run audit:work-order-assignees --prefix backend --",
     "build:landing": "node scripts/landing/build.mjs",
     "test:landing:unit": "node --test scripts/landing/*.test.mjs",
-    "check:landing-release": "node scripts/landing/build.mjs --verify"
+    "check:landing-release": "node scripts/landing/build.mjs --verify",
+    "test:landing": "npm run build:landing && playwright test -c tests/landing/playwright.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

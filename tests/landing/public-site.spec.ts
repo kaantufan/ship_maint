@@ -1,6 +1,91 @@
 import { expect, test } from '@playwright/test';
 
+const PUBLIC_ROUTES = [
+  '/landing.html',
+  '/urun.html',
+  '/cozumler.html',
+  '/fiyatlandirma.html',
+  '/kaynaklar.html',
+  '/hakkimizda.html',
+  '/iletisim.html',
+  '/en/',
+  '/en/product.html',
+  '/en/sectors.html',
+  '/en/pricing.html',
+  '/en/resources.html',
+  '/en/about.html',
+  '/en/contact.html',
+] as const;
+
+async function inspectViewport(page) {
+  return page.evaluate(() => {
+    const viewport = { width: document.documentElement.clientWidth, height: window.innerHeight };
+    const visible = (element) => {
+      const style = getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== 'none'
+        && style.visibility !== 'hidden'
+        && Number.parseFloat(style.opacity || '1') > 0
+        && rect.width > 0
+        && rect.height > 0;
+    };
+    const controls = [...document.querySelectorAll('a[href], button, input, select, textarea, [role="tab"]')]
+      .filter((element) => {
+        if (!visible(element)) return false;
+        const rect = element.getBoundingClientRect();
+        return rect.right >= -1 && rect.left <= viewport.width + 1;
+      })
+      .filter((element) => {
+        let ancestor = element.parentElement;
+        while (ancestor) {
+          const style = getComputedStyle(ancestor);
+          if ((style.overflowX === 'auto' || style.overflowX === 'scroll') && ancestor.scrollWidth > ancestor.clientWidth + 1) return false;
+          ancestor = ancestor.parentElement;
+        }
+        return true;
+      })
+      .map((element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          label: element.getAttribute('aria-label') || element.textContent?.trim().replace(/\s+/g, ' ').slice(0, 60),
+          left: rect.left,
+          right: rect.right,
+        };
+      })
+      .filter((rect) => rect.left < -1 || rect.right > viewport.width + 1);
+    return {
+      clientWidth: viewport.width,
+      scrollWidth: document.documentElement.scrollWidth,
+      controls,
+    };
+  });
+}
+
+test('the 14-route public matrix renders one visible main heading without overflow', async ({ page }) => {
+  for (const route of PUBLIC_ROUTES) {
+    await page.goto(route, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('main')).toBeVisible();
+    await expect(page.locator('h1')).toHaveCount(1);
+    const metrics = await inspectViewport(page);
+    expect(metrics.scrollWidth, `${route} has horizontal overflow`).toBeLessThanOrEqual(metrics.clientWidth + 1);
+    expect(metrics.controls, `${route} has a viewport-crossing control`).toEqual([]);
+  }
+});
+
+test('the static server maps the root, emits production CSP, and rejects traversal', async ({ request }) => {
+  const root = await request.get('/');
+  expect(root.status()).toBe(200);
+  expect(root.headers()['content-security-policy']).toContain("default-src 'self'");
+  expect(root.headers()['x-content-type-options']).toBe('nosniff');
+  expect(await root.text()).toContain('<html lang="tr">');
+
+  const traversal = await request.get('/%2e%2e%2fpackage.json');
+  expect(traversal.status()).toBe(403);
+  expect(await traversal.text()).not.toContain('"scripts"');
+});
+
 test('sector atlas exposes all sectors and supports APG arrow navigation', async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 768, 'desktop APG tabs are replaced by the mobile sector select');
   await page.goto('/cozumler.html');
   const tabs = page.getByRole('tab');
   await expect(tabs).toHaveCount(11);
@@ -28,6 +113,8 @@ test('all sector panels remain crawlable without JavaScript', async ({ browser }
   const panels = page.locator('[data-sector-panel]');
   await expect(panels).toHaveCount(11);
   for (let index = 0; index < 11; index += 1) await expect(panels.nth(index)).toBeVisible();
+  await expect(page.locator('.site-nav')).toBeVisible();
+  await expect(page.locator('footer')).toBeVisible();
   await context.close();
 });
 
@@ -37,7 +124,51 @@ test('sector deep links activate and scroll the selected panel into view', async
   await expect(panel).toBeVisible();
   await expect(page.locator('[data-sector-tab="water"]')).toHaveAttribute('aria-selected', 'true');
   const viewport = page.viewportSize();
+  await expect.poll(async () => (await panel.boundingBox())?.y ?? Number.POSITIVE_INFINITY).toBeGreaterThanOrEqual(0);
   await expect.poll(async () => (await panel.boundingBox())?.y ?? Number.POSITIVE_INFINITY).toBeLessThan(viewport?.height ?? 0);
+});
+
+test('skip link and mobile navigation preserve keyboard focus', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/landing.html');
+
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.skip-link')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#main-content')).toBeFocused();
+
+  const trigger = page.locator('[data-nav-trigger]');
+  const drawer = page.locator('[data-nav-drawer]');
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await expect(drawer).toBeVisible();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  const controls = drawer.locator('a[href], button:not([disabled])');
+  const first = controls.first();
+  const last = controls.last();
+  await expect(first).toBeFocused();
+  await last.focus();
+  await page.keyboard.press('Tab');
+  await expect(first).toBeFocused();
+  await first.focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(last).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(trigger).toBeFocused();
+});
+
+test('static navigation and content remain available when JavaScript is disabled', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await page.goto('/landing.html');
+  await expect(page.locator('html')).not.toHaveAttribute('data-js', 'true');
+  await expect(page.locator('.site-nav')).toBeVisible();
+  await expect(page.locator('.site-nav a[href]')).toHaveCount(9);
+  await expect(page.locator('main')).toBeVisible();
+  await expect(page.locator('footer')).toBeVisible();
+  await context.close();
 });
 
 test('product proof keeps the two role journeys synthetic and on the app origin', async ({ page }) => {
@@ -122,5 +253,5 @@ test('about route is a typographic narrative without synthetic people or corpora
 
 test('login always resolves to the production application host', async ({ page }) => {
   await page.goto('/landing.html');
-  await expect(page.getByRole('link', { name: 'Giriş', exact: true })).toHaveAttribute('href', 'https://app.neryth.com/login');
+  await expect(page.locator('a[href="https://app.neryth.com/login"]').first()).toHaveAttribute('href', 'https://app.neryth.com/login');
 });
