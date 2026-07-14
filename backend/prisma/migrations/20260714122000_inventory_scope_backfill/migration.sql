@@ -2,6 +2,243 @@
 -- Static contract tests cover this file in Task 5. Real PostgreSQL 16
 -- execution/rehearsal is intentionally deferred to Tasks 13 and 14.
 
+BEGIN;
+
+-- A safe manual rerun may encounter this stage's guards from a prior completed
+-- execution. Remove them inside the transaction before deterministic backfill;
+-- every guard is recreated before COMMIT, so no partial unguarded state escapes.
+DROP TRIGGER IF EXISTS "activity_logs_inventory_scope_cutover_guard" ON "activity_logs";
+DROP TRIGGER IF EXISTS "maintenance_records_movement_scope_guard" ON "maintenance_records";
+DROP TRIGGER IF EXISTS "work_orders_movement_scope_guard" ON "work_orders";
+DROP TRIGGER IF EXISTS "systems_inventory_bom_scope_guard" ON "systems";
+DROP TRIGGER IF EXISTS "parts_inventory_bom_scope_guard" ON "parts";
+DROP TRIGGER IF EXISTS "stock_movements_facility_guard" ON "stock_movements";
+DROP TRIGGER IF EXISTS "users_inventory_actor_company_guard" ON "users";
+DROP TRIGGER IF EXISTS "inventory_commands_scope_guard" ON "inventory_commands";
+DROP TRIGGER IF EXISTS "inventory_items_facility_guard" ON "inventory_items";
+DROP TRIGGER IF EXISTS "bill_of_materials_inventory_facility_guard" ON "bill_of_materials";
+
+-- Resolve each WorkOrder evidence chain without guessing. This argument-based
+-- core is also usable by BEFORE UPDATE guards where NEW is not visible through
+-- a table lookup yet.
+CREATE OR REPLACE FUNCTION resolve_work_order_facility_evidence(
+    p_company_id TEXT,
+    p_direct_facility_id TEXT,
+    p_system_id TEXT,
+    p_part_id TEXT
+)
+RETURNS TABLE (is_valid BOOLEAN, facility_id TEXT, reason TEXT)
+LANGUAGE plpgsql
+STABLE
+AS $$
+DECLARE
+    evidence_facilities TEXT[] := ARRAY[]::TEXT[];
+    resolved_facility_id TEXT;
+BEGIN
+    is_valid := true;
+    facility_id := NULL;
+    reason := NULL;
+
+    IF p_direct_facility_id IS NOT NULL THEN
+        SELECT facility."id"
+          INTO resolved_facility_id
+          FROM "facilities" facility
+         WHERE facility."id" = p_direct_facility_id
+           AND facility."companyId" = p_company_id;
+        IF NOT FOUND THEN
+            is_valid := false;
+            reason := 'work-order direct facility is missing or foreign';
+            RETURN NEXT;
+            RETURN;
+        END IF;
+        evidence_facilities := array_append(evidence_facilities, resolved_facility_id);
+    END IF;
+
+    IF p_system_id IS NOT NULL THEN
+        SELECT facility."id"
+          INTO resolved_facility_id
+          FROM "systems" system
+          JOIN "facilities" facility
+            ON facility."id" = system."facilityId"
+           AND facility."companyId" = system."companyId"
+         WHERE system."id" = p_system_id
+           AND system."companyId" = p_company_id;
+        IF NOT FOUND THEN
+            is_valid := false;
+            reason := 'work-order system chain is missing or foreign';
+            RETURN NEXT;
+            RETURN;
+        END IF;
+        evidence_facilities := array_append(evidence_facilities, resolved_facility_id);
+    END IF;
+
+    IF p_part_id IS NOT NULL THEN
+        SELECT facility."id"
+          INTO resolved_facility_id
+          FROM "parts" part
+          JOIN "systems" system
+            ON system."id" = part."systemId"
+           AND system."companyId" = part."companyId"
+          JOIN "facilities" facility
+            ON facility."id" = system."facilityId"
+           AND facility."companyId" = system."companyId"
+         WHERE part."id" = p_part_id
+           AND part."companyId" = p_company_id;
+        IF NOT FOUND THEN
+            is_valid := false;
+            reason := 'work-order part chain is missing or foreign';
+            RETURN NEXT;
+            RETURN;
+        END IF;
+        evidence_facilities := array_append(evidence_facilities, resolved_facility_id);
+    END IF;
+
+    IF cardinality(evidence_facilities) > 0 THEN
+        facility_id := evidence_facilities[1];
+        IF EXISTS (
+            SELECT 1 FROM unnest(evidence_facilities) evidence(facility)
+            WHERE evidence.facility IS DISTINCT FROM facility_id
+        ) THEN
+            is_valid := false;
+            facility_id := NULL;
+            reason := 'internal parent facility disagreement';
+        END IF;
+    END IF;
+    RETURN NEXT;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION resolve_maintenance_facility_evidence(
+    p_company_id TEXT,
+    p_part_id TEXT
+)
+RETURNS TABLE (is_valid BOOLEAN, facility_id TEXT, reason TEXT)
+LANGUAGE plpgsql
+STABLE
+AS $$
+BEGIN
+    IF p_part_id IS NULL THEN
+        is_valid := false;
+        facility_id := NULL;
+        reason := 'maintenance part is missing';
+        RETURN NEXT;
+        RETURN;
+    END IF;
+
+    SELECT evidence.is_valid, evidence.facility_id, evidence.reason
+      INTO is_valid, facility_id, reason
+      FROM resolve_work_order_facility_evidence(p_company_id, NULL, NULL, p_part_id) evidence;
+    RETURN NEXT;
+END
+$$;
+
+-- This is the canonical persisted-parent resolver used by backfill, mapping,
+-- movement insertion, and mutation guards. It returns one row and never guesses.
+CREATE OR REPLACE FUNCTION resolve_inventory_movement_parent_facility(
+    p_company_id TEXT,
+    work_order_id TEXT,
+    maintenance_record_id TEXT
+)
+RETURNS TABLE (is_valid BOOLEAN, has_parent BOOLEAN, facility_id TEXT, reason TEXT)
+LANGUAGE plpgsql
+STABLE
+AS $$
+DECLARE
+    work_order_found BOOLEAN := false;
+    maintenance_found BOOLEAN := false;
+    work_order_valid BOOLEAN := true;
+    maintenance_valid BOOLEAN := true;
+    work_order_facility_id TEXT;
+    maintenance_facility_id TEXT;
+    work_order_reason TEXT;
+    maintenance_reason TEXT;
+    work_order_direct_facility_id TEXT;
+    work_order_system_id TEXT;
+    work_order_part_id TEXT;
+    maintenance_part_id TEXT;
+BEGIN
+    is_valid := true;
+    has_parent := work_order_id IS NOT NULL OR maintenance_record_id IS NOT NULL;
+    facility_id := NULL;
+    reason := NULL;
+
+    IF work_order_id IS NOT NULL THEN
+        SELECT
+            work_order."facilityId",
+            work_order."systemId",
+            work_order."partId",
+            true
+          INTO
+            work_order_direct_facility_id,
+            work_order_system_id,
+            work_order_part_id,
+            work_order_found
+          FROM "work_orders" work_order
+         WHERE work_order."id" = work_order_id
+           AND work_order."companyId" = p_company_id;
+
+        IF work_order_found = false THEN
+            is_valid := false;
+            reason := 'work-order parent is missing or foreign';
+            RETURN NEXT;
+            RETURN;
+        END IF;
+
+        SELECT evidence.is_valid, evidence.facility_id, evidence.reason
+          INTO work_order_valid, work_order_facility_id, work_order_reason
+          FROM resolve_work_order_facility_evidence(
+              p_company_id,
+              work_order_direct_facility_id,
+              work_order_system_id,
+              work_order_part_id
+          ) evidence;
+        IF work_order_valid = false THEN
+            is_valid := false;
+            reason := work_order_reason;
+            RETURN NEXT;
+            RETURN;
+        END IF;
+    END IF;
+
+    IF maintenance_record_id IS NOT NULL THEN
+        SELECT maintenance."partId", true
+          INTO maintenance_part_id, maintenance_found
+          FROM "maintenance_records" maintenance
+         WHERE maintenance."id" = maintenance_record_id
+           AND maintenance."companyId" = p_company_id;
+
+        IF maintenance_found = false THEN
+            is_valid := false;
+            reason := 'maintenance parent is missing or foreign';
+            RETURN NEXT;
+            RETURN;
+        END IF;
+
+        SELECT evidence.is_valid, evidence.facility_id, evidence.reason
+          INTO maintenance_valid, maintenance_facility_id, maintenance_reason
+          FROM resolve_maintenance_facility_evidence(p_company_id, maintenance_part_id) evidence;
+        IF maintenance_valid = false THEN
+            is_valid := false;
+            reason := maintenance_reason;
+            RETURN NEXT;
+            RETURN;
+        END IF;
+    END IF;
+
+    IF work_order_facility_id IS NOT NULL
+       AND maintenance_facility_id IS NOT NULL
+       AND work_order_facility_id IS DISTINCT FROM maintenance_facility_id THEN
+        is_valid := false;
+        reason := 'internal parent facility disagreement';
+        RETURN NEXT;
+        RETURN;
+    END IF;
+
+    facility_id := COALESCE(work_order_facility_id, maintenance_facility_id);
+    RETURN NEXT;
+END
+$$;
+
 -- Map only unambiguous, active inventory rows. Candidate SKU conflicts include
 -- already-mapped rows as well as this cutover's candidate rows.
 WITH active_facility_counts AS (
@@ -20,8 +257,8 @@ bom_facility_evidence AS (
         COUNT(DISTINCT facility."id") AS facility_count,
         MIN(facility."id") AS facility_id,
         jsonb_build_object(
-            'partIds', jsonb_agg(DISTINCT part."id"),
-            'facilityIds', jsonb_agg(DISTINCT facility."id")
+            'partIds', jsonb_agg(DISTINCT part."id" ORDER BY part."id"),
+            'facilityIds', jsonb_agg(DISTINCT facility."id" ORDER BY facility."id")
         ) AS evidence
     FROM "bill_of_materials" bom
     JOIN "parts" part
@@ -181,61 +418,32 @@ WITH movement_parent_evidence AS (
     SELECT
         movement."id",
         movement."companyId",
-        movement."inventoryItemId",
         item."facilityId" AS item_facility_id,
-        work_order."facilityId" AS work_order_facility_id,
-        maintenance_facility."id" AS maintenance_facility_id,
-        CASE
-            WHEN work_order."facilityId" IS NOT NULL
-             AND maintenance_facility."id" IS NOT NULL
-             AND work_order."facilityId" <> maintenance_facility."id"
-            THEN true
-            ELSE false
-        END AS parent_conflict
+        resolver.facility_id AS parent_facility_id,
+        resolver.is_valid AS parent_is_valid,
+        resolver.reason AS parent_invalid_reason
     FROM "stock_movements" movement
     JOIN "inventory_items" item
       ON item."id" = movement."inventoryItemId"
      AND item."companyId" = movement."companyId"
-    LEFT JOIN "work_orders" work_order
-      ON work_order."id" = movement."workOrderId"
-     AND work_order."companyId" = movement."companyId"
-    LEFT JOIN "maintenance_records" maintenance
-      ON maintenance."id" = movement."maintenanceRecordId"
-     AND maintenance."companyId" = movement."companyId"
-    LEFT JOIN "parts" maintenance_part
-      ON maintenance_part."id" = maintenance."partId"
-     AND maintenance_part."companyId" = movement."companyId"
-    LEFT JOIN "systems" maintenance_system
-      ON maintenance_system."id" = maintenance_part."systemId"
-     AND maintenance_system."companyId" = movement."companyId"
-    LEFT JOIN "facilities" maintenance_facility
-      ON maintenance_facility."id" = maintenance_system."facilityId"
-     AND maintenance_facility."companyId" = movement."companyId"
+    JOIN LATERAL resolve_inventory_movement_parent_facility(
+        movement."companyId",
+        movement."workOrderId",
+        movement."maintenanceRecordId"
+    ) resolver ON true
     WHERE movement."facilityId" IS NULL
-),
-movement_candidates AS (
-    SELECT
-        evidence."id",
-        evidence."companyId",
-        evidence.item_facility_id,
-        COALESCE(
-            evidence.work_order_facility_id,
-            evidence.maintenance_facility_id
-        ) AS parent_facility_id,
-        evidence.parent_conflict
-    FROM movement_parent_evidence evidence
 ),
 consistent_movement_candidates AS (
     SELECT
-        candidate."id",
-        candidate."companyId",
-        COALESCE(candidate.parent_facility_id, candidate.item_facility_id) AS candidate_facility_id
-    FROM movement_candidates candidate
-    WHERE candidate.parent_conflict = false
+        evidence."id",
+        evidence."companyId",
+        COALESCE(evidence.parent_facility_id, evidence.item_facility_id) AS candidate_facility_id
+    FROM movement_parent_evidence evidence
+    WHERE evidence.parent_is_valid = true
       AND (
-          candidate.parent_facility_id IS NULL
-          OR candidate.item_facility_id IS NULL
-          OR candidate.parent_facility_id = candidate.item_facility_id
+          evidence.parent_facility_id IS NULL
+          OR evidence.item_facility_id IS NULL
+          OR evidence.parent_facility_id = evidence.item_facility_id
       )
 )
 UPDATE "stock_movements" movement
@@ -275,6 +483,27 @@ BEGIN
         WHERE movement."facilityId" IS NOT NULL AND facility."id" IS NULL
     ) THEN
         RAISE EXCEPTION 'CP2 preflight: stock movement has a foreign tenant facility';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM "stock_movements" movement
+        JOIN "inventory_items" item
+          ON item."id" = movement."inventoryItemId"
+         AND item."companyId" = movement."companyId"
+        JOIN LATERAL resolve_inventory_movement_parent_facility(
+            movement."companyId",
+            movement."workOrderId",
+            movement."maintenanceRecordId"
+        ) resolver ON true
+        WHERE movement."facilityId" IS NOT NULL
+          AND (
+              resolver.is_valid = false
+              OR (resolver.facility_id IS NOT NULL AND resolver.facility_id IS DISTINCT FROM movement."facilityId")
+              OR (item."facilityId" IS NOT NULL AND item."facilityId" IS DISTINCT FROM movement."facilityId")
+          )
+    ) THEN
+        RAISE EXCEPTION 'CP2 preflight: non-quarantined movement has invalid or conflicting parent evidence';
     END IF;
 
     IF EXISTS (
@@ -388,6 +617,7 @@ BEGIN
         SELECT 1 FROM "facilities" facility
         WHERE facility."id" = NEW."facilityId"
           AND facility."companyId" = NEW."companyId"
+          AND facility."isActive" = true
           AND facility."deletedAt" IS NULL
     ) THEN
         RAISE EXCEPTION 'invalid null-to-facility inventory mapping rejected';
@@ -406,13 +636,22 @@ BEGIN
     END IF;
 
     IF EXISTS (
-        SELECT 1 FROM "stock_movements" movement
+        SELECT 1
+        FROM "stock_movements" movement
+        JOIN LATERAL resolve_inventory_movement_parent_facility(
+            movement."companyId",
+            movement."workOrderId",
+            movement."maintenanceRecordId"
+        ) resolver ON true
         WHERE movement."inventoryItemId" = NEW."id"
           AND movement."companyId" = NEW."companyId"
-          AND movement."facilityId" IS NOT NULL
-          AND movement."facilityId" IS DISTINCT FROM NEW."facilityId"
+          AND (
+              resolver.is_valid = false
+              OR (resolver.facility_id IS NOT NULL AND resolver.facility_id IS DISTINCT FROM NEW."facilityId")
+              OR (movement."facilityId" IS NOT NULL AND movement."facilityId" IS DISTINCT FROM NEW."facilityId")
+          )
     ) THEN
-        RAISE EXCEPTION 'movement facility history prevents inventory mapping';
+        RAISE EXCEPTION 'movement parent or facility history prevents inventory mapping';
     END IF;
     RETURN NEW;
 END
@@ -437,21 +676,48 @@ BEGIN
         RAISE EXCEPTION 'cross-tenant inventory command actor rejected';
     END IF;
 
-    IF TG_OP = 'UPDATE' AND (
-        OLD."companyId" IS DISTINCT FROM NEW."companyId"
-        OR OLD."idempotencyKey" IS DISTINCT FROM NEW."idempotencyKey"
-        OR OLD."kind" IS DISTINCT FROM NEW."kind"
-        OR OLD."payloadHash" IS DISTINCT FROM NEW."payloadHash"
-        OR OLD."actorNameSnapshot" IS DISTINCT FROM NEW."actorNameSnapshot"
-        OR OLD."createdAt" IS DISTINCT FROM NEW."createdAt"
-    ) THEN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW."status" <> 'PENDING' OR NEW."result" IS NOT NULL OR NEW."completedAt" IS NOT NULL THEN
+            RAISE EXCEPTION 'inventory command must start pending without a result';
+        END IF;
+        RETURN NEW;
+    END IF;
+
+    IF OLD."id" IS DISTINCT FROM NEW."id"
+       OR OLD."companyId" IS DISTINCT FROM NEW."companyId"
+       OR OLD."actorNameSnapshot" IS DISTINCT FROM NEW."actorNameSnapshot"
+       OR OLD."idempotencyKey" IS DISTINCT FROM NEW."idempotencyKey"
+       OR OLD."kind" IS DISTINCT FROM NEW."kind"
+       OR OLD."payloadHash" IS DISTINCT FROM NEW."payloadHash"
+       OR OLD."createdAt" IS DISTINCT FROM NEW."createdAt" THEN
         RAISE EXCEPTION 'inventory command identity and actor snapshot are immutable';
     END IF;
 
-    IF TG_OP = 'UPDATE'
-       AND OLD."status" = 'COMPLETED'
-       AND NEW."status" IS DISTINCT FROM OLD."status" THEN
-        RAISE EXCEPTION 'completed inventory command status is immutable';
+    IF OLD."actorId" IS DISTINCT FROM NEW."actorId"
+       AND NOT (OLD."actorId" IS NOT NULL AND NEW."actorId" IS NULL) THEN
+        RAISE EXCEPTION 'inventory command actor reassignment is forbidden';
+    END IF;
+
+    IF OLD."status" = 'PENDING' AND NEW."status" = 'COMPLETED' THEN
+        IF OLD."result" IS NOT NULL
+           OR OLD."completedAt" IS NOT NULL
+           OR NEW."result" IS NULL
+           OR NEW."completedAt" IS NULL THEN
+            RAISE EXCEPTION 'inventory command completion must atomically set result and completedAt';
+        END IF;
+    ELSIF OLD."status" = 'PENDING' AND NEW."status" = 'PENDING' THEN
+        IF OLD."result" IS DISTINCT FROM NEW."result"
+           OR OLD."completedAt" IS DISTINCT FROM NEW."completedAt" THEN
+            RAISE EXCEPTION 'pending inventory command result is immutable until completion';
+        END IF;
+    ELSIF OLD."status" = 'COMPLETED' THEN
+        IF OLD."status" IS DISTINCT FROM NEW."status"
+           OR OLD."result" IS DISTINCT FROM NEW."result"
+           OR OLD."completedAt" IS DISTINCT FROM NEW."completedAt" THEN
+            RAISE EXCEPTION 'completed inventory command status, result, and completedAt are immutable';
+        END IF;
+    ELSE
+        RAISE EXCEPTION 'invalid inventory command status transition';
     END IF;
     RETURN NEW;
 END
@@ -459,9 +725,30 @@ $$;
 
 DROP TRIGGER IF EXISTS "inventory_commands_scope_guard" ON "inventory_commands";
 CREATE TRIGGER "inventory_commands_scope_guard"
-BEFORE INSERT OR UPDATE OF "companyId", "actorId", "actorNameSnapshot", "idempotencyKey", "kind", "payloadHash", "status", "createdAt"
+BEFORE INSERT OR UPDATE
 ON "inventory_commands"
 FOR EACH ROW EXECUTE FUNCTION enforce_inventory_command_scope();
+
+CREATE OR REPLACE FUNCTION enforce_inventory_actor_company_immutability()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF OLD."companyId" IS DISTINCT FROM NEW."companyId"
+       AND (
+           EXISTS (SELECT 1 FROM "inventory_commands" command WHERE command."actorId" = OLD."id")
+           OR EXISTS (SELECT 1 FROM "stock_movements" movement WHERE movement."performedById" = OLD."id")
+       ) THEN
+        RAISE EXCEPTION 'inventory ledger actor company is immutable while referenced';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+DROP TRIGGER IF EXISTS "users_inventory_actor_company_guard" ON "users";
+CREATE TRIGGER "users_inventory_actor_company_guard"
+BEFORE UPDATE OF "companyId" ON "users"
+FOR EACH ROW EXECUTE FUNCTION enforce_inventory_actor_company_immutability();
 
 CREATE OR REPLACE FUNCTION enforce_stock_movement_facility_scope()
 RETURNS trigger
@@ -470,18 +757,34 @@ AS $$
 DECLARE
     item_company_id TEXT;
     item_facility_id TEXT;
-    work_order_company_id TEXT;
-    work_order_facility_id TEXT;
-    maintenance_company_id TEXT;
-    maintenance_facility_id TEXT;
+    parent_is_valid BOOLEAN;
+    parent_facility_id TEXT;
+    parent_invalid_reason TEXT;
 BEGIN
-    IF TG_OP = 'UPDATE' AND (
-        OLD."facilityId" IS DISTINCT FROM NEW."facilityId"
-        OR OLD."companyId" IS DISTINCT FROM NEW."companyId"
-        OR OLD."inventoryItemId" IS DISTINCT FROM NEW."inventoryItemId"
-        OR OLD."inventoryCommandId" IS DISTINCT FROM NEW."inventoryCommandId"
-    ) THEN
-        RAISE EXCEPTION 'stock movement scope snapshots are immutable';
+    IF TG_OP = 'UPDATE' THEN
+        IF OLD."id" IS DISTINCT FROM NEW."id"
+           OR OLD."type" IS DISTINCT FROM NEW."type"
+           OR OLD."quantity" IS DISTINCT FROM NEW."quantity"
+           OR OLD."previousStock" IS DISTINCT FROM NEW."previousStock"
+           OR OLD."newStock" IS DISTINCT FROM NEW."newStock"
+           OR OLD."reason" IS DISTINCT FROM NEW."reason"
+           OR OLD."createdAt" IS DISTINCT FROM NEW."createdAt"
+           OR OLD."inventoryItemId" IS DISTINCT FROM NEW."inventoryItemId"
+           OR OLD."companyId" IS DISTINCT FROM NEW."companyId"
+           OR OLD."facilityId" IS DISTINCT FROM NEW."facilityId"
+           OR OLD."inventoryCommandId" IS DISTINCT FROM NEW."inventoryCommandId"
+           OR OLD."workOrderId" IS DISTINCT FROM NEW."workOrderId"
+           OR OLD."maintenanceRecordId" IS DISTINCT FROM NEW."maintenanceRecordId"
+           OR OLD."performedByNameSnapshot" IS DISTINCT FROM NEW."performedByNameSnapshot" THEN
+            RAISE EXCEPTION 'canonical stock movement ledger fields are immutable';
+        END IF;
+        IF OLD."performedById" IS DISTINCT FROM NEW."performedById"
+           AND NOT (OLD."performedById" IS NOT NULL AND NEW."performedById" IS NULL) THEN
+            RAISE EXCEPTION 'stock movement performer reassignment is forbidden';
+        END IF;
+        -- The only meaningful update is the actor FK's non-null-to-null action.
+        -- Do not revalidate quarantined legacy scope during that FK action.
+        RETURN NEW;
     END IF;
 
     SELECT item."companyId", item."facilityId"
@@ -514,37 +817,18 @@ BEGIN
         RAISE EXCEPTION 'cross-tenant stock movement actor rejected';
     END IF;
 
-    IF NEW."workOrderId" IS NOT NULL THEN
-        SELECT work_order."companyId", work_order."facilityId"
-          INTO work_order_company_id, work_order_facility_id
-          FROM "work_orders" work_order
-         WHERE work_order."id" = NEW."workOrderId";
-        IF work_order_company_id IS NULL OR work_order_company_id <> NEW."companyId" THEN
-            RAISE EXCEPTION 'cross-tenant work-order movement rejected';
-        END IF;
+    SELECT resolver.is_valid, resolver.facility_id, resolver.reason
+      INTO parent_is_valid, parent_facility_id, parent_invalid_reason
+      FROM resolve_inventory_movement_parent_facility(
+          NEW."companyId",
+          NEW."workOrderId",
+          NEW."maintenanceRecordId"
+      ) resolver;
+    IF parent_is_valid = false THEN
+        RAISE EXCEPTION 'invalid movement parent evidence: %', parent_invalid_reason;
     END IF;
-
-    IF NEW."maintenanceRecordId" IS NOT NULL THEN
-        SELECT maintenance."companyId", system."facilityId"
-          INTO maintenance_company_id, maintenance_facility_id
-          FROM "maintenance_records" maintenance
-          JOIN "parts" part
-            ON part."id" = maintenance."partId" AND part."companyId" = maintenance."companyId"
-          JOIN "systems" system
-            ON system."id" = part."systemId" AND system."companyId" = maintenance."companyId"
-         WHERE maintenance."id" = NEW."maintenanceRecordId";
-        IF maintenance_company_id IS NULL OR maintenance_company_id <> NEW."companyId" THEN
-            RAISE EXCEPTION 'cross-tenant maintenance movement rejected';
-        END IF;
-    END IF;
-
-    IF work_order_facility_id IS NOT NULL
-       AND maintenance_facility_id IS NOT NULL
-       AND work_order_facility_id IS DISTINCT FROM maintenance_facility_id THEN
-        RAISE EXCEPTION 'conflicting movement parent facilities rejected';
-    END IF;
-    IF COALESCE(work_order_facility_id, maintenance_facility_id) IS NOT NULL
-       AND COALESCE(work_order_facility_id, maintenance_facility_id) IS DISTINCT FROM NEW."facilityId" THEN
+    IF parent_facility_id IS NOT NULL
+       AND parent_facility_id IS DISTINCT FROM NEW."facilityId" THEN
         RAISE EXCEPTION 'inconsistent movement parent facility rejected';
     END IF;
     RETURN NEW;
@@ -553,7 +837,7 @@ $$;
 
 DROP TRIGGER IF EXISTS "stock_movements_facility_guard" ON "stock_movements";
 CREATE TRIGGER "stock_movements_facility_guard"
-BEFORE INSERT OR UPDATE OF "facilityId", "companyId", "inventoryItemId", "inventoryCommandId", "workOrderId", "maintenanceRecordId", "performedById"
+BEFORE INSERT OR UPDATE
 ON "stock_movements"
 FOR EACH ROW EXECUTE FUNCTION enforce_stock_movement_facility_scope();
 
@@ -567,6 +851,21 @@ DECLARE
     target_facility_id TEXT;
 BEGIN
     IF TG_TABLE_NAME = 'parts' THEN
+        IF (OLD."systemId" IS DISTINCT FROM NEW."systemId" OR OLD."companyId" IS DISTINCT FROM NEW."companyId")
+           AND EXISTS (
+               SELECT 1
+               FROM "stock_movements" movement
+               LEFT JOIN "maintenance_records" maintenance
+                 ON maintenance."id" = movement."maintenanceRecordId"
+                AND maintenance."companyId" = movement."companyId"
+               LEFT JOIN "work_orders" work_order
+                 ON work_order."id" = movement."workOrderId"
+                AND work_order."companyId" = movement."companyId"
+               WHERE maintenance."partId" = OLD."id" OR work_order."partId" = OLD."id"
+           ) THEN
+            RAISE EXCEPTION 'movement history blocks maintained-part reparenting';
+        END IF;
+
         SELECT system."companyId", system."facilityId"
           INTO target_company_id, target_facility_id
           FROM "systems" system
@@ -597,6 +896,29 @@ BEGIN
             RAISE EXCEPTION 'maintenance movement history blocks part facility mutation';
         END IF;
     ELSE
+        IF (OLD."facilityId" IS DISTINCT FROM NEW."facilityId" OR OLD."companyId" IS DISTINCT FROM NEW."companyId")
+           AND EXISTS (
+               SELECT 1
+               FROM "stock_movements" movement
+               LEFT JOIN "maintenance_records" maintenance
+                 ON maintenance."id" = movement."maintenanceRecordId"
+                AND maintenance."companyId" = movement."companyId"
+               LEFT JOIN "parts" maintenance_part
+                 ON maintenance_part."id" = maintenance."partId"
+                AND maintenance_part."companyId" = maintenance."companyId"
+               LEFT JOIN "work_orders" work_order
+                 ON work_order."id" = movement."workOrderId"
+                AND work_order."companyId" = movement."companyId"
+               LEFT JOIN "parts" work_order_part
+                 ON work_order_part."id" = work_order."partId"
+                AND work_order_part."companyId" = work_order."companyId"
+               WHERE maintenance_part."systemId" = OLD."id"
+                  OR work_order."systemId" = OLD."id"
+                  OR work_order_part."systemId" = OLD."id"
+           ) THEN
+            RAISE EXCEPTION 'movement history blocks maintained-system reparenting';
+        END IF;
+
         target_company_id := NEW."companyId";
         target_facility_id := NEW."facilityId";
         IF EXISTS (
@@ -644,44 +966,74 @@ RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 DECLARE
+    target_is_valid BOOLEAN;
     target_facility_id TEXT;
-    target_company_id TEXT;
+    target_invalid_reason TEXT;
 BEGIN
     IF TG_TABLE_NAME = 'work_orders' THEN
-        target_facility_id := NEW."facilityId";
-        target_company_id := NEW."companyId";
+        SELECT evidence.is_valid, evidence.facility_id, evidence.reason
+          INTO target_is_valid, target_facility_id, target_invalid_reason
+          FROM resolve_work_order_facility_evidence(
+              NEW."companyId",
+              NEW."facilityId",
+              NEW."systemId",
+              NEW."partId"
+          ) evidence;
+        IF target_is_valid = false THEN
+            RAISE EXCEPTION 'invalid work-order parent mutation: %', target_invalid_reason;
+        END IF;
+
         IF EXISTS (
-            SELECT 1 FROM "stock_movements" movement
-            WHERE movement."workOrderId" = NEW."id"
-              AND (
-                  movement."companyId" IS DISTINCT FROM target_company_id
-                  OR movement."facilityId" IS NULL
-                  OR movement."facilityId" IS DISTINCT FROM target_facility_id
-              )
+            SELECT 1
+            FROM "stock_movements" movement
+            JOIN LATERAL resolve_inventory_movement_parent_facility(
+                movement."companyId",
+                movement."workOrderId",
+                movement."maintenanceRecordId"
+            ) resolver ON true
+            WHERE movement."workOrderId" = OLD."id"
+              AND resolver.is_valid = false
         ) THEN
-            RAISE EXCEPTION 'stock movement history blocks work-order facility mutation';
+            RAISE EXCEPTION 'invalid persisted movement parent blocks work-order mutation';
+        END IF;
+        IF (
+            OLD."facilityId" IS DISTINCT FROM NEW."facilityId"
+            OR OLD."companyId" IS DISTINCT FROM NEW."companyId"
+            OR OLD."systemId" IS DISTINCT FROM NEW."systemId"
+            OR OLD."partId" IS DISTINCT FROM NEW."partId"
+        ) AND EXISTS (
+            SELECT 1 FROM "stock_movements" movement WHERE movement."workOrderId" = OLD."id"
+        ) THEN
+            RAISE EXCEPTION 'stock movement history blocks work-order reparenting';
         END IF;
     ELSE
-        SELECT part."companyId", system."facilityId"
-          INTO target_company_id, target_facility_id
-          FROM "parts" part
-          JOIN "systems" system
-            ON system."id" = part."systemId" AND system."companyId" = part."companyId"
-         WHERE part."id" = NEW."partId";
-
-        IF target_company_id IS NULL OR target_company_id <> NEW."companyId" THEN
-            RAISE EXCEPTION 'cross-tenant maintenance parent mutation rejected';
+        SELECT evidence.is_valid, evidence.facility_id, evidence.reason
+          INTO target_is_valid, target_facility_id, target_invalid_reason
+          FROM resolve_maintenance_facility_evidence(NEW."companyId", NEW."partId") evidence;
+        IF target_is_valid = false THEN
+            RAISE EXCEPTION 'invalid maintenance parent mutation: %', target_invalid_reason;
         END IF;
+
         IF EXISTS (
-            SELECT 1 FROM "stock_movements" movement
-            WHERE movement."maintenanceRecordId" = NEW."id"
-              AND (
-                  movement."companyId" IS DISTINCT FROM target_company_id
-                  OR movement."facilityId" IS NULL
-                  OR movement."facilityId" IS DISTINCT FROM target_facility_id
-              )
+            SELECT 1
+            FROM "stock_movements" movement
+            JOIN LATERAL resolve_inventory_movement_parent_facility(
+                movement."companyId",
+                movement."workOrderId",
+                movement."maintenanceRecordId"
+            ) resolver ON true
+            WHERE movement."maintenanceRecordId" = OLD."id"
+              AND resolver.is_valid = false
         ) THEN
-            RAISE EXCEPTION 'stock movement history blocks maintenance facility mutation';
+            RAISE EXCEPTION 'invalid persisted movement parent blocks maintenance mutation';
+        END IF;
+        IF (
+            OLD."partId" IS DISTINCT FROM NEW."partId"
+            OR OLD."companyId" IS DISTINCT FROM NEW."companyId"
+        ) AND EXISTS (
+            SELECT 1 FROM "stock_movements" movement WHERE movement."maintenanceRecordId" = OLD."id"
+        ) THEN
+            RAISE EXCEPTION 'stock movement history blocks maintenance reparenting';
         END IF;
     END IF;
     RETURN NEW;
@@ -690,7 +1042,7 @@ $$;
 
 DROP TRIGGER IF EXISTS "work_orders_movement_scope_guard" ON "work_orders";
 CREATE TRIGGER "work_orders_movement_scope_guard"
-BEFORE UPDATE OF "facilityId", "companyId" ON "work_orders"
+BEFORE UPDATE OF "facilityId", "companyId", "systemId", "partId" ON "work_orders"
 FOR EACH ROW EXECUTE FUNCTION enforce_movement_parent_scope_mutation();
 
 DROP TRIGGER IF EXISTS "maintenance_records_movement_scope_guard" ON "maintenance_records";
@@ -715,3 +1067,5 @@ DROP TRIGGER IF EXISTS "activity_logs_inventory_scope_cutover_guard" ON "activit
 CREATE TRIGGER "activity_logs_inventory_scope_cutover_guard"
 BEFORE UPDATE OR DELETE ON "activity_logs"
 FOR EACH ROW EXECUTE FUNCTION protect_inventory_scope_cutover_log();
+
+COMMIT;

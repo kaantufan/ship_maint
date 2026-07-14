@@ -16,6 +16,19 @@ function stage(name: (typeof stageNames)[number]): string {
     return readFileSync(migration, 'utf8');
 }
 
+function withoutLineComments(sql: string): string {
+    return sql.replace(/^\s*--.*$/gm, '').trim();
+}
+
+function functionBody(sql: string, name: string): string {
+    const match = sql.match(new RegExp(
+        `CREATE OR REPLACE FUNCTION ${name}\\([^)]*\\)[\\s\\S]*?AS \\$\\$([\\s\\S]*?)\\$\\$;`,
+        'm',
+    ));
+    expect(match, `${name} must exist`).not.toBeNull();
+    return match![1];
+}
+
 describe('CP2 staged inventory migration contract', () => {
     it('adds only same-tenant reference keys in the first stage', () => {
         const sql = stage(stageNames[0]);
@@ -47,6 +60,22 @@ describe('CP2 staged inventory migration contract', () => {
         expect(sql).not.toMatch(/ON DELETE CASCADE/);
     });
 
+    it('makes expansion and backfill atomic while leaving the concurrent index unwrapped', () => {
+        const expansion = withoutLineComments(stage(stageNames[1]));
+        const backfill = withoutLineComments(stage(stageNames[2]));
+        const concurrent = withoutLineComments(stage(stageNames[3]));
+        expect(expansion).toMatch(/^BEGIN\s*;/i);
+        expect(expansion).toMatch(/COMMIT\s*;$/i);
+        expect(expansion.indexOf('DROP CONSTRAINT')).toBeLessThan(expansion.indexOf('ADD CONSTRAINT'));
+        expect(backfill).toMatch(/^BEGIN\s*;/i);
+        expect(backfill).toMatch(/COMMIT\s*;$/i);
+        expect(backfill.indexOf('DROP TRIGGER IF EXISTS "stock_movements_facility_guard"')).toBeLessThan(backfill.indexOf('UPDATE "inventory_items"'));
+        expect(backfill.indexOf('UPDATE "inventory_items"')).toBeLessThan(backfill.indexOf('VALIDATE CONSTRAINT'));
+        expect(backfill.indexOf('VALIDATE CONSTRAINT')).toBeLessThan(backfill.indexOf('CREATE TRIGGER'));
+        expect(concurrent).not.toMatch(/^BEGIN\s*;/i);
+        expect(concurrent).not.toMatch(/COMMIT\s*;$/i);
+    });
+
     it('backfills only deterministic non-duplicate candidates and writes one audit per item', () => {
         const sql = stage(stageNames[2]);
         expect(sql).toContain('active_facility_counts');
@@ -69,6 +98,35 @@ describe('CP2 staged inventory migration contract', () => {
         expect(sql).toMatch(/NOT EXISTS[\s\S]*cutoverKey/);
         expect(sql).toContain('protect_inventory_scope_cutover_log');
         expect(sql).toContain('BEFORE UPDATE OR DELETE ON "activity_logs"');
+        expect(sql).toContain('jsonb_agg(DISTINCT part."id" ORDER BY part."id")');
+        expect(sql).toContain('jsonb_agg(DISTINCT facility."id" ORDER BY facility."id")');
+    });
+
+    it('uses one fail-closed parent resolver for direct, system, part, and maintenance evidence', () => {
+        const sql = stage(stageNames[2]);
+        const resolver = functionBody(sql, 'resolve_inventory_movement_parent_facility');
+        expect(resolver).toContain('work_order."facilityId"');
+        expect(resolver).toContain('work_order."systemId"');
+        expect(resolver).toContain('work_order."partId"');
+        expect(resolver).toContain('maintenance."partId"');
+        expect(resolver).toMatch(/work_order_id IS NOT NULL[\s\S]*work_order_found = false[\s\S]*is_valid := false/);
+        expect(resolver).toMatch(/maintenance_record_id IS NOT NULL[\s\S]*maintenance_found = false[\s\S]*is_valid := false/);
+        expect(resolver).toContain('internal parent facility disagreement');
+        expect(sql).toContain('JOIN LATERAL resolve_inventory_movement_parent_facility');
+        expect((sql.match(/resolve_inventory_movement_parent_facility\(/g) ?? []).length).toBeGreaterThanOrEqual(4);
+    });
+
+    it('applies resolver semantics to mapping, null history, and every parent mutation path', () => {
+        const sql = stage(stageNames[2]);
+        const mapping = functionBody(sql, 'enforce_inventory_item_facility_scope');
+        expect(mapping).toContain('resolve_inventory_movement_parent_facility');
+        expect(mapping).toMatch(/FROM "stock_movements" movement[\s\S]*movement\."inventoryItemId" = NEW\."id"/);
+        expect(mapping).not.toMatch(/movement\."facilityId" IS NOT NULL[\s\S]*resolve_inventory_movement_parent_facility/);
+        expect(mapping).toContain('facility."isActive" = true');
+        expect(sql).toContain('BEFORE UPDATE OF "facilityId", "companyId", "systemId", "partId" ON "work_orders"');
+        expect(sql).toContain('BEFORE UPDATE OF "partId", "companyId" ON "maintenance_records"');
+        expect(sql).toContain('BEFORE UPDATE OF "systemId", "companyId" ON "parts"');
+        expect(sql).toContain('BEFORE UPDATE OF "facilityId", "companyId" ON "systems"');
     });
 
     it('derives movement scope without rewriting stock, quantities, versions, or snapshots', () => {
@@ -76,7 +134,7 @@ describe('CP2 staged inventory migration contract', () => {
         expect(sql).toContain('movement_parent_evidence');
         expect(sql).toContain('"workOrderId"');
         expect(sql).toContain('"maintenanceRecordId"');
-        expect(sql).toContain('parent_conflict');
+        expect(sql).toContain('parent_is_valid');
         expect(sql).not.toMatch(/SET[\s\S]{0,120}"(?:currentStock|version|updatedAt|quantity|previousStock|newStock)"\s*=/i);
         expect(sql).not.toMatch(/DELETE\s+FROM\s+"(?:inventory_items|stock_movements|activity_logs)"/i);
         expect(sql).not.toMatch(/DROP (?:TABLE|COLUMN)/i);
@@ -94,12 +152,36 @@ describe('CP2 staged inventory migration contract', () => {
         expect(sql).toContain('enforce_movement_parent_scope_mutation');
         expect(sql).toContain('BEFORE UPDATE OF "systemId", "companyId" ON "parts"');
         expect(sql).toContain('BEFORE UPDATE OF "facilityId", "companyId" ON "systems"');
-        expect(sql).toContain('BEFORE UPDATE OF "facilityId", "companyId" ON "work_orders"');
+        expect(sql).toContain('BEFORE UPDATE OF "facilityId", "companyId", "systemId", "partId" ON "work_orders"');
         expect(sql).toContain('BEFORE UPDATE OF "partId", "companyId" ON "maintenance_records"');
         expect(sql).toContain('cross-tenant inventory command actor rejected');
         expect(sql).toMatch(/RAISE EXCEPTION[\s\S]*cross-facility/i);
         expect(sql).toMatch(/OLD\."facilityId" IS DISTINCT FROM NEW\."facilityId"/);
         expect(sql).not.toMatch(/NEW\."facilityId"\s*:=/);
+    });
+
+    it('freezes command identity/result and the complete movement ledger after insert', () => {
+        const sql = stage(stageNames[2]);
+        const command = functionBody(sql, 'enforce_inventory_command_scope');
+        for (const field of ['id', 'companyId', 'actorId', 'actorNameSnapshot', 'idempotencyKey', 'kind', 'payloadHash', 'createdAt']) {
+            expect(command).toContain(`OLD."${field}" IS DISTINCT FROM NEW."${field}"`);
+        }
+        expect(command).toMatch(/OLD\."actorId" IS NOT NULL[\s\S]*NEW\."actorId" IS NULL/);
+        expect(command).toMatch(/OLD\."status" = 'PENDING'[\s\S]*NEW\."status" = 'COMPLETED'/);
+        expect(command).toMatch(/NEW\."result" IS NOT NULL[\s\S]*NEW\."completedAt" IS NOT NULL/);
+        expect(command).toMatch(/OLD\."status" = 'COMPLETED'[\s\S]*result[\s\S]*completedAt[\s\S]*RAISE EXCEPTION/);
+
+        const movement = functionBody(sql, 'enforce_stock_movement_facility_scope');
+        for (const field of [
+            'id', 'type', 'quantity', 'previousStock', 'newStock', 'reason', 'createdAt',
+            'inventoryItemId', 'companyId', 'facilityId', 'inventoryCommandId',
+            'workOrderId', 'maintenanceRecordId', 'performedById', 'performedByNameSnapshot',
+        ]) {
+            expect(movement).toContain(`OLD."${field}" IS DISTINCT FROM NEW."${field}"`);
+        }
+        expect(movement).toMatch(/OLD\."performedById" IS NOT NULL[\s\S]*NEW\."performedById" IS NULL/);
+        expect(sql).toContain('enforce_inventory_actor_company_immutability');
+        expect(sql).toContain('BEFORE UPDATE OF "companyId" ON "users"');
     });
 
     it('creates the normalized active SKU index concurrently in its own stage', () => {

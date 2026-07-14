@@ -1,6 +1,8 @@
 -- CP2 inventory scope/idempotency expansion.
 -- This stage is deliberately nullable and contains no data backfill.
 
+BEGIN;
+
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'InventoryCommandKind') THEN
@@ -149,3 +151,5 @@ BEGIN
     END IF;
 END
 $$;
+
+COMMIT;
