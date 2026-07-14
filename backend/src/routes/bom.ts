@@ -10,6 +10,23 @@ import {
 
 const router = Router();
 
+function buildActivePartParent(accessibleFacilityIds: string[] | null) {
+    return {
+        deletedAt: null,
+        system: {
+            deletedAt: null,
+            ...(accessibleFacilityIds !== null
+                ? { facilityId: { in: accessibleFacilityIds } }
+                : {}),
+            facility: { deletedAt: null, isActive: true },
+        },
+    };
+}
+
+function buildActivePartWhere(partId: string, accessibleFacilityIds: string[] | null) {
+    return { id: partId, ...buildActivePartParent(accessibleFacilityIds) };
+}
+
 // ─── GET /parts/:partId/bom — List BOM entries for a part ───────────
 
 router.get(
@@ -24,13 +41,7 @@ router.get(
             // Resolve the component through its facility parent so a foreign or
             // unassigned UUID never exposes BOM or stock metadata.
             const part = await db.part.findFirst({
-                where: {
-                    id: req.params.partId,
-                    deletedAt: null,
-                    ...(accessibleFacilityIds !== null
-                        ? { system: { facilityId: { in: accessibleFacilityIds } } }
-                        : {}),
-                },
+                where: buildActivePartWhere(req.params.partId, accessibleFacilityIds),
                 select: { id: true },
             });
 
@@ -54,13 +65,7 @@ router.get(
             const bomEntries = await db.billOfMaterial.findMany({
                 where: {
                     partId: req.params.partId,
-                    ...(accessibleFacilityIds !== null
-                        ? {
-                            part: {
-                                system: { facilityId: { in: accessibleFacilityIds } },
-                            },
-                        }
-                        : {}),
+                    part: buildActivePartParent(accessibleFacilityIds),
                 },
                 include: {
                     inventoryItem: {
@@ -115,7 +120,7 @@ router.post(
 
             // Verify part exists
             const part = await db.part.findFirst({
-                where: { id: req.params.partId, deletedAt: null }
+                where: buildActivePartWhere(req.params.partId, null)
             });
 
             if (!part) {
@@ -209,7 +214,11 @@ router.put(
             const db = getTenantPrisma(user.companyId);
 
             const existing = await db.billOfMaterial.findFirst({
-                where: { id: req.params.bomId, partId: req.params.partId }
+                where: {
+                    id: req.params.bomId,
+                    partId: req.params.partId,
+                    part: buildActivePartParent(null),
+                }
             });
 
             if (!existing) {
@@ -261,7 +270,11 @@ router.delete(
             const db = getTenantPrisma(user.companyId);
 
             const existing = await db.billOfMaterial.findFirst({
-                where: { id: req.params.bomId, partId: req.params.partId }
+                where: {
+                    id: req.params.bomId,
+                    partId: req.params.partId,
+                    part: buildActivePartParent(null),
+                }
             });
 
             if (!existing) {

@@ -140,7 +140,13 @@ describe('Parts Routes', () => {
             expect(res.body.data[0]).toHaveProperty('daysRemaining');
             expect(mockPrisma.part.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { deletedAt: null },
+                    where: {
+                        deletedAt: null,
+                        system: {
+                            deletedAt: null,
+                            facility: { deletedAt: null, isActive: true },
+                        },
+                    },
                     orderBy: { name: 'asc' }})
             );
         });
@@ -159,7 +165,14 @@ describe('Parts Routes', () => {
             expect(res.body.success).toBe(true);
             expect(mockPrisma.part.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { deletedAt: null, systemId: 'sys-1' }})
+                    where: {
+                        deletedAt: null,
+                        systemId: 'sys-1',
+                        system: {
+                            deletedAt: null,
+                            facility: { deletedAt: null, isActive: true },
+                        },
+                    }})
             );
         });
 
@@ -178,11 +191,18 @@ describe('Parts Routes', () => {
             expect(res.body.success).toBe(true);
             expect(mockPrisma.part.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { deletedAt: null, system: { facilityId: 'fac-1' } }})
+                    where: {
+                        deletedAt: null,
+                        system: {
+                            deletedAt: null,
+                            facilityId: 'fac-1',
+                            facility: { deletedAt: null, isActive: true },
+                        },
+                    }})
             );
         });
 
-        it('scopes parts to assignments for TECHNICIAN role', async () => {
+        it('defaults to all active facility parts for TECHNICIAN role', async () => {
             const personnel = createMockPersonnel();
             mockPrisma.facilityAssignment.findMany.mockResolvedValue([
                 { facilityId: 'fac-1' } as any,
@@ -198,10 +218,15 @@ describe('Parts Routes', () => {
             expect(mockPrisma.part.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        assignments: { some: { userId: personnel.id } },
-                        system: { facilityId: { in: ['fac-1'] } },
+                        system: {
+                            deletedAt: null,
+                            facilityId: { in: ['fac-1'] },
+                            facility: { deletedAt: null, isActive: true },
+                        },
                     })})
             );
+            const where = mockPrisma.part.findMany.mock.calls[0][0].where;
+            expect(where.assignments).toBeUndefined();
         });
 
         it('calculates OVERDUE maintenance status for past-due parts', async () => {
@@ -283,7 +308,14 @@ describe('Parts Routes', () => {
             expect(res.body.data.id).toBe('part-1');
             expect(mockPrisma.part.findFirst).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { id: 'part-1', deletedAt: null }})
+                    where: {
+                        id: 'part-1',
+                        deletedAt: null,
+                        system: {
+                            deletedAt: null,
+                            facility: { deletedAt: null, isActive: true },
+                        },
+                    }})
             );
         });
 

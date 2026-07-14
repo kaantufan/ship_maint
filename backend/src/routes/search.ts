@@ -17,7 +17,7 @@ const router = Router();
  *
  * Tenant isolation: every query runs through the tenant-scoped Prisma client.
  * Facility isolation: every non-admin result is limited to assigned facilities;
- * technicians retain the narrower responsibility filter for components/work.
+ * work-order responsibility remains narrower for technicians.
  * Personnel results are only returned to MANAGER and above.
  */
 router.get('/', authenticate, async (req: Request, res: Response) => {
@@ -58,13 +58,17 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             facilityWhere.id = { in: accessibleFacilityIds };
         }
 
-        const partWhere: any = { deletedAt: null, name: contains };
-        if (accessibleFacilityIds !== null) {
-            partWhere.system = { facilityId: { in: accessibleFacilityIds } };
-        }
-        if (isTechnician) {
-            partWhere.assignments = { some: { userId: user.id } };
-        }
+        const partWhere: any = {
+            deletedAt: null,
+            name: contains,
+            system: {
+                deletedAt: null,
+                ...(accessibleFacilityIds !== null
+                    ? { facilityId: { in: accessibleFacilityIds } }
+                    : {}),
+                facility: { deletedAt: null, isActive: true },
+            },
+        };
 
         const personnelVisibility = await buildPersonnelVisibilityWhere(db, {
             id: user.id,

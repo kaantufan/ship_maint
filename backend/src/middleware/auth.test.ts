@@ -16,7 +16,7 @@ const { mockPrisma, mockPublish, mockOnRemote, capturedCallback } = vi.hoisted((
             user: { findUnique: vi.fn(), findFirst: vi.fn() },
             adminUser: { findUnique: vi.fn() },
             facility: { findFirst: vi.fn() },
-            facilityAssignment: { findUnique: vi.fn() },
+            facilityAssignment: { findUnique: vi.fn(), findMany: vi.fn() },
             part: { findFirst: vi.fn() },
             partAssignment: { findUnique: vi.fn() },
         },
@@ -498,11 +498,64 @@ describe('facility and part access middleware failures', () => {
         await checkPartAccess(req, res as any, next);
 
         expect(res.statusCode).toBe(500);
-        expect(res.body).toEqual({ success: false, error: 'Access check failed' });
-        expect(next).not.toHaveBeenCalled();
-        expect(mockPrisma.part.findFirst).toHaveBeenCalledWith({
-            where: { id: 'part-a', companyId: 'company-1' },
+        expect(res.body).toEqual({
+            error: { code: 'PART_ACCESS_CHECK_FAILED', message: 'Access check failed' },
         });
+        expect(next).not.toHaveBeenCalled();
+        expect(mockPrisma.part.findFirst).toHaveBeenCalled();
+    });
+
+    it('allows a technician to access a part through an assigned active facility without PartAssignment', async () => {
+        mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-a' }]);
+        mockPrisma.part.findFirst.mockResolvedValue({ id: 'part-a' });
+        const req = createMockReq({
+            user: createMockUser({ id: 'tech-1', role: 'TECHNICIAN' as any }),
+            params: { partId: 'part-a' },
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await checkPartAccess(req, res as any, next);
+
+        expect(next).toHaveBeenCalledOnce();
+        expect(mockPrisma.partAssignment.findUnique).not.toHaveBeenCalled();
+        expect(mockPrisma.part.findFirst).toHaveBeenCalledWith({
+            where: {
+                id: 'part-a',
+                deletedAt: null,
+                system: {
+                    deletedAt: null,
+                    facilityId: { in: ['facility-a'] },
+                    facility: { deletedAt: null, isActive: true },
+                },
+            },
+            select: { id: true },
+        });
+    });
+
+    it('returns metadata-safe PART_NOT_FOUND even when a stale PartAssignment exists', async () => {
+        mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-a' }]);
+        mockPrisma.partAssignment.findUnique.mockResolvedValue({
+            id: 'stale-assignment',
+            userId: 'tech-1',
+            partId: 'part-foreign',
+        });
+        mockPrisma.part.findFirst.mockResolvedValue(null);
+        const req = createMockReq({
+            user: createMockUser({ id: 'tech-1', role: 'TECHNICIAN' as any }),
+            params: { partId: 'part-foreign' },
+        });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        await checkPartAccess(req, res as any, next);
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body).toEqual({
+            error: { code: 'PART_NOT_FOUND', message: 'Part not found' },
+        });
+        expect(mockPrisma.partAssignment.findUnique).not.toHaveBeenCalled();
+        expect(next).not.toHaveBeenCalled();
     });
 });
 

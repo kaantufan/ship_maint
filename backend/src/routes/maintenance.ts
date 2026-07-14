@@ -26,6 +26,24 @@ import { protectedMediaHeaders } from '../middleware/protectedUploads';
 
 const router = Router();
 
+function buildActivePartScope(
+    accessibleFacilityIds: string[] | null,
+    facilityId?: string
+): Record<string, unknown> {
+    return {
+        deletedAt: null,
+        system: {
+            deletedAt: null,
+            ...(facilityId
+                ? { facilityId }
+                : accessibleFacilityIds !== null
+                    ? { facilityId: { in: accessibleFacilityIds } }
+                    : {}),
+            facility: { deletedAt: null, isActive: true },
+        },
+    };
+}
+
 const REQUESTER_DOCUMENT_SELECT = {
     id: true,
     title: true,
@@ -84,7 +102,12 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         const isRequester = user.role === UserRole.REQUESTER;
         const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
-        const whereClause: any = {};
+        const whereClause: any = {
+            part: buildActivePartScope(
+                accessibleFacilityIds,
+                facilityId as string | undefined
+            ),
+        };
 
         if (partId) whereClause.partId = partId as string;
         if (performedById && isRequester) {
@@ -100,15 +123,6 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         if (facilityId) {
             await assertEntityFacilityAccess(db, user, facilityId as string, accessibleFacilityIds);
-            whereClause.part = {
-                ...whereClause.part,
-                system: { facilityId: facilityId as string }
-            };
-        } else if (accessibleFacilityIds !== null) {
-            whereClause.part = {
-                ...whereClause.part,
-                system: { facilityId: { in: accessibleFacilityIds } },
-            };
         }
 
         if (maintenanceTypeId) {
@@ -163,14 +177,6 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                 { part: { system: { name: { contains: searchTerm, mode: 'insensitive' } } } },
                 { part: { system: { facility: { name: { contains: searchTerm, mode: 'insensitive' } } } } }
             ];
-        }
-
-        // Personnel only see records for assigned parts
-        if (user.role === UserRole.TECHNICIAN) {
-            whereClause.part = {
-                ...whereClause.part,
-                assignments: { some: { userId: user.id } }
-            };
         }
 
         const skip = (Number(page) - 1) * Number(limit);
@@ -238,13 +244,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         const record = await db.maintenanceRecord.findFirst({
             where: {
                 id: req.params.id,
-                ...(accessibleFacilityIds !== null
-                    ? {
-                        part: {
-                            system: { facilityId: { in: accessibleFacilityIds } },
-                        },
-                    }
-                    : {}),
+                part: buildActivePartScope(accessibleFacilityIds),
             },
             include: {
                 part: {

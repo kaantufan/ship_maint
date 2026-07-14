@@ -12,6 +12,21 @@ import {
 
 const router = Router();
 
+function buildActiveSystemScope(
+    accessibleFacilityIds: string[] | null,
+    facilityId?: string
+): Record<string, unknown> {
+    return {
+        deletedAt: null,
+        ...(facilityId
+            ? { facilityId }
+            : accessibleFacilityIds !== null
+                ? { facilityId: { in: accessibleFacilityIds } }
+                : {}),
+        facility: { deletedAt: null, isActive: true },
+    };
+}
+
 const SAFE_DOCUMENT_SELECT = {
     id: true,
     title: true,
@@ -71,11 +86,28 @@ function toPartMediaResponse(part: Record<string, any>): Record<string, any> {
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
         const { systemId, facilityId } = req.query;
+        const responsibility = req.query.responsibility ?? 'all';
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
         const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
-        const whereClause: any = { deletedAt: null };
+        if (responsibility !== 'all' && responsibility !== 'mine') {
+            res.status(400).json({
+                error: {
+                    code: 'INVALID_RESPONSIBILITY',
+                    message: 'Responsibility must be all or mine',
+                },
+            });
+            return;
+        }
+
+        const whereClause: any = {
+            deletedAt: null,
+            system: buildActiveSystemScope(
+                accessibleFacilityIds,
+                facilityId as string | undefined
+            ),
+        };
 
         if (systemId) {
             whereClause.systemId = systemId as string;
@@ -83,13 +115,9 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         if (facilityId) {
             await assertEntityFacilityAccess(db, user, facilityId as string, accessibleFacilityIds);
-            whereClause.system = { facilityId: facilityId as string };
-        } else if (accessibleFacilityIds !== null) {
-            whereClause.system = { facilityId: { in: accessibleFacilityIds } };
         }
 
-        // Personnel only see assigned parts
-        if (user.role === UserRole.TECHNICIAN) {
+        if (responsibility === 'mine') {
             whereClause.assignments = {
                 some: { userId: user.id }
             };
@@ -284,9 +312,7 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             where: {
                 id: req.params.id,
                 deletedAt: null,
-                ...(accessibleFacilityIds !== null
-                    ? { system: { facilityId: { in: accessibleFacilityIds } } }
-                    : {}),
+                system: buildActiveSystemScope(accessibleFacilityIds),
             },
             ...(isRequester
                 ? { select: requesterDetailSelect }
@@ -332,7 +358,11 @@ router.post('/',
 
             // Verify system belongs to user's company (extension handles scoping)
             const system = await db.system.findFirst({
-                where: { id: systemId, deletedAt: null }
+                where: {
+                    id: systemId,
+                    deletedAt: null,
+                    facility: { deletedAt: null, isActive: true },
+                }
             });
             if (!system) {
                 res.status(404).json({ error: { code: 'SYSTEM_NOT_FOUND', message: 'System not found' } });
@@ -402,7 +432,11 @@ router.put('/:id',
             const db = getTenantPrisma(req.user!.companyId);
 
             const existing = await db.part.findFirst({
-                where: { id: req.params.id, deletedAt: null }
+                where: {
+                    id: req.params.id,
+                    deletedAt: null,
+                    system: buildActiveSystemScope(null),
+                }
             });
             if (!existing) {
                 res.status(404).json({ success: false, error: 'Part not found' });
@@ -443,7 +477,11 @@ router.delete('/:id',
             const db = getTenantPrisma(req.user!.companyId);
 
             const existingDel = await db.part.findFirst({
-                where: { id: req.params.id, deletedAt: null }
+                where: {
+                    id: req.params.id,
+                    deletedAt: null,
+                    system: buildActiveSystemScope(null),
+                }
             });
             if (!existingDel) {
                 res.status(404).json({ success: false, error: 'Part not found' });

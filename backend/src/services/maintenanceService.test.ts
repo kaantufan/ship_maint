@@ -162,23 +162,36 @@ describe('maintenanceService', () => {
             ).rejects.toThrow('Part not found');
         });
 
-        it('should allow TECHNICIAN with part assignment to create a record', async () => {
+        it('allows a TECHNICIAN assigned to the facility with zero part assignments', async () => {
+            db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
             db.part.findFirst.mockResolvedValue(buildPart({ id: 'part-1' }));
-            (db as any).partAssignment.findFirst.mockResolvedValue({ id: 'pa-1', userId: 'personnel-1', partId: 'part-1' });
             db.maintenanceRecord.create.mockResolvedValue(buildMaintenanceRecord());
 
             await expect(
                 createMaintenanceRecord(db as any, validInput, buildPersonnelUser())
             ).resolves.not.toThrow();
+
+            expect((db as any).partAssignment.findFirst).not.toHaveBeenCalled();
+            expect(db.part.findFirst).toHaveBeenCalledWith({
+                where: {
+                    id: 'part-1',
+                    deletedAt: null,
+                    system: {
+                        deletedAt: null,
+                        facilityId: { in: ['facility-1'] },
+                        facility: { deletedAt: null, isActive: true },
+                    },
+                },
+            });
         });
 
-        it('should throw BusinessRuleError when TECHNICIAN has no part assignment', async () => {
-            db.part.findFirst.mockResolvedValue(buildPart({ id: 'part-1' }));
-            (db as any).partAssignment.findFirst.mockResolvedValue(null);
+        it('returns metadata-safe not found when the part is outside the assigned facility', async () => {
+            db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            db.part.findFirst.mockResolvedValue(null);
 
             await expect(
                 createMaintenanceRecord(db as any, validInput, buildPersonnelUser())
-            ).rejects.toThrow('No access to this part');
+            ).rejects.toThrow('Part not found');
         });
 
         it('should not check part assignment for ADMIN', async () => {

@@ -13,6 +13,7 @@ import {
     USER_AUTHORIZATION_STATE_SELECT,
 } from '../utils/userAuthorizationVersion';
 import { buildErrorResponse } from '../utils/errors';
+import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 
 // Short-lived user cache to avoid hitting DB on every single API call
 //
@@ -551,7 +552,9 @@ export const checkPartAccess = async (
 ): Promise<void> => {
     try {
         if (!req.user) {
-            res.status(401).json({ success: false, error: 'Not authenticated' });
+            res.status(401).json({
+                error: { code: 'AUTHENTICATION_REQUIRED', message: 'Not authenticated' },
+            });
             return;
         }
 
@@ -562,41 +565,34 @@ export const checkPartAccess = async (
             return;
         }
 
-        // Admin has access to all parts within their company
-        if (isAdminRole(req.user.role)) {
-            const part = await prisma.part.findFirst({
-                where: {
-                    id: partId,
-                    companyId: req.user.companyId
-                }
-            });
-
-            if (!part) {
-                res.status(403).json({ success: false, error: 'Part not in your company' });
-                return;
-            }
-
-            next();
-            return;
-        }
-
-        // Personnel need explicit part assignment
-        const access = await prisma.partAssignment.findUnique({
+        const db = getTenantPrisma(req.user.companyId);
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, req.user);
+        const part = await db.part.findFirst({
             where: {
-                userId_partId: {
-                    userId: req.user.id,
-                    partId: partId
-                }
-            }
+                id: partId,
+                deletedAt: null,
+                system: {
+                    deletedAt: null,
+                    ...(accessibleFacilityIds !== null
+                        ? { facilityId: { in: accessibleFacilityIds } }
+                        : {}),
+                    facility: { deletedAt: null, isActive: true },
+                },
+            },
+            select: { id: true },
         });
 
-        if (!access) {
-            res.status(403).json({ success: false, error: 'No access to this part' });
+        if (!part) {
+            res.status(404).json({
+                error: { code: 'PART_NOT_FOUND', message: 'Part not found' },
+            });
             return;
         }
 
         next();
     } catch {
-        res.status(500).json({ success: false, error: 'Access check failed' });
+        res.status(500).json({
+            error: { code: 'PART_ACCESS_CHECK_FAILED', message: 'Access check failed' },
+        });
     }
 };

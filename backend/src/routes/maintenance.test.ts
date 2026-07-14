@@ -201,7 +201,11 @@ describe('Maintenance Routes', () => {
                 expect.objectContaining({
                     where: expect.objectContaining({
                         part: expect.objectContaining({
-                            system: { facilityId: 'fac-1' }})})}),
+                            system: {
+                                deletedAt: null,
+                                facilityId: 'fac-1',
+                                facility: { deletedAt: null, isActive: true },
+                            }})})}),
             );
         });
 
@@ -354,9 +358,12 @@ describe('Maintenance Routes', () => {
             expect(call.where.OR).toBeUndefined();
         });
 
-        it('restricts TECHNICIAN to assigned parts only', async () => {
+        it('shows facility-scoped records to a TECHNICIAN with zero part assignments', async () => {
             mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
             mockPrisma.maintenanceRecord.count.mockResolvedValue(0);
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([
+                { facilityId: 'facility-1' } as any,
+            ]);
 
             const personnelUser = createMockPersonnel();
             const req = createMockReq({
@@ -367,9 +374,15 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             const call = mockPrisma.maintenanceRecord.findMany.mock.calls[0][0];
-            expect(call.where.part).toBeDefined();
-            expect(call.where.part.assignments).toEqual({
-                some: { userId: personnelUser.id }});
+            expect(call.where.part).toEqual({
+                deletedAt: null,
+                system: {
+                    deletedAt: null,
+                    facilityId: { in: ['facility-1'] },
+                    facility: { deletedAt: null, isActive: true },
+                },
+            });
+            expect(call.where.part.assignments).toBeUndefined();
         });
 
         it('does not fetch or serialize technician and approver identities for REQUESTER', async () => {

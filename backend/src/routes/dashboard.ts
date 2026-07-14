@@ -16,6 +16,24 @@ const router = Router();
 const isAdminRole = (role: UserRole): boolean =>
     role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN;
 
+function buildActivePartScope(
+    accessibleFacilityIds: string[] | null,
+    facilityId?: string
+): Record<string, unknown> {
+    return {
+        deletedAt: null,
+        system: {
+            deletedAt: null,
+            ...(facilityId
+                ? { facilityId }
+                : accessibleFacilityIds !== null
+                    ? { facilityId: { in: accessibleFacilityIds } }
+                    : {}),
+            facility: { deletedAt: null, isActive: true },
+        },
+    };
+}
+
 const sendDashboardScopeError = (res: Response, error: unknown): boolean => {
     if (!(error instanceof FacilityScopeError)) return false;
     res.status(error.status).json({ error: { code: error.code, message: error.message } });
@@ -26,7 +44,6 @@ const sendDashboardScopeError = (res: Response, error: unknown): boolean => {
 router.get('/stats', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
-        const isPersonnel = user.role === UserRole.TECHNICIAN;
         const isAdmin = isAdminRole(user.role);
         const facilityId = req.query.facilityId as string | undefined;
         const db = getTenantPrisma(user.companyId);
@@ -54,32 +71,18 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
         const now = new Date();
 
         const facilityWhere: any = { deletedAt: null };
-        const partWhere: any = { deletedAt: null };
-        const recordWhere: any = {};
+        const partWhere: any = buildActivePartScope(accessibleFacilityIds, facilityId);
+        const recordWhere: any = {
+            part: buildActivePartScope(accessibleFacilityIds, facilityId),
+        };
 
         if (accessibleFacilityIds !== null) {
             facilityWhere.id = { in: accessibleFacilityIds };
-            partWhere.system = { facilityId: { in: accessibleFacilityIds } };
-            recordWhere.part = { system: { facilityId: { in: accessibleFacilityIds } } };
-        }
-
-        if (isPersonnel) {
-            partWhere.assignments = { some: { userId: user.id } };
-            recordWhere.part = {
-                ...recordWhere.part,
-                assignments: { some: { userId: user.id } }
-            };
         }
 
         // Facility-level filtering
         if (facilityId) {
             facilityWhere.id = facilityId;
-            partWhere.system = { ...partWhere.system, facilityId };
-            if (recordWhere.part) {
-                recordWhere.part.system = { ...recordWhere.part.system, facilityId };
-            } else {
-                recordWhere.part = { system: { facilityId } };
-            }
         }
 
         // V7.1 — Sektör tespiti (KPI varyantları için)
@@ -220,21 +223,9 @@ router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
         futureDate.setDate(futureDate.getDate() + Number(days));
 
         const partWhere: any = {
-            deletedAt: null,
+            ...buildActivePartScope(accessibleFacilityIds, facilityId as string | undefined),
             nextMaintenanceDate: { gte: now, lte: futureDate }
         };
-
-        if (accessibleFacilityIds !== null) {
-            partWhere.system = { facilityId: { in: accessibleFacilityIds } };
-        }
-
-        if (user.role === UserRole.TECHNICIAN) {
-            partWhere.assignments = { some: { userId: user.id } };
-        }
-
-        if (facilityId) {
-            partWhere.system = { ...partWhere.system, facilityId: facilityId as string };
-        }
 
         const parts = await db.part.findMany({
             where: partWhere,
@@ -290,21 +281,9 @@ router.get('/overdue', authenticate, async (req: Request, res: Response) => {
         const now = new Date();
 
         const partWhere: any = {
-            deletedAt: null,
+            ...buildActivePartScope(accessibleFacilityIds, facilityId as string | undefined),
             nextMaintenanceDate: { lt: now }
         };
-
-        if (accessibleFacilityIds !== null) {
-            partWhere.system = { facilityId: { in: accessibleFacilityIds } };
-        }
-
-        if (user.role === UserRole.TECHNICIAN) {
-            partWhere.assignments = { some: { userId: user.id } };
-        }
-
-        if (facilityId) {
-            partWhere.system = { ...partWhere.system, facilityId: facilityId as string };
-        }
 
         const parts = await db.part.findMany({
             where: partWhere,
@@ -358,28 +337,12 @@ router.get('/activity', authenticate, async (req: Request, res: Response) => {
             await assertEntityFacilityAccess(db, user, facilityId as string, accessibleFacilityIds);
         }
 
-        const recordWhere: any = {};
-
-        if (accessibleFacilityIds !== null) {
-            recordWhere.part = {
-                system: { facilityId: { in: accessibleFacilityIds } }
-            };
-        }
-
-        if (user.role === UserRole.TECHNICIAN) {
-            recordWhere.part = {
-                ...recordWhere.part,
-                assignments: { some: { userId: user.id } }
-            };
-        }
-
-        if (facilityId) {
-            if (recordWhere.part) {
-                recordWhere.part.system = { ...recordWhere.part.system, facilityId: facilityId as string };
-            } else {
-                recordWhere.part = { system: { facilityId: facilityId as string } };
-            }
-        }
+        const recordWhere: any = {
+            part: buildActivePartScope(
+                accessibleFacilityIds,
+                facilityId as string | undefined
+            ),
+        };
 
         const recentRecords = await db.maintenanceRecord.findMany({
             where: recordWhere,
@@ -423,7 +386,6 @@ router.get('/recent-actions', authenticate, async (req: Request, res: Response) 
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
-        const isPersonnel = user.role === UserRole.TECHNICIAN;
         const isAdmin = isAdminRole(user.role);
         const facilityId = req.query.facilityId as string | undefined;
         const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
@@ -447,33 +409,17 @@ router.get('/recent-actions', authenticate, async (req: Request, res: Response) 
         }
 
         // Build facility filter for personnel (only see assigned facilities)
-        const maintenanceWhere: any = {};
+        const maintenanceWhere: any = {
+            part: buildActivePartScope(accessibleFacilityIds, facilityId),
+        };
         const workOrderWhere: any = { deletedAt: null };
 
         if (accessibleFacilityIds !== null) {
-            maintenanceWhere.part = {
-                system: { facilityId: { in: accessibleFacilityIds } }
-            };
             workOrderWhere.facilityId = { in: accessibleFacilityIds };
-        }
-
-        if (isPersonnel) {
-            maintenanceWhere.part = {
-                ...maintenanceWhere.part,
-                assignments: { some: { userId: user.id } }
-            };
         }
 
         // Facility-level filtering
         if (facilityId) {
-            if (maintenanceWhere.part) {
-                maintenanceWhere.part.system = {
-                    ...maintenanceWhere.part.system,
-                    facilityId
-                };
-            } else {
-                maintenanceWhere.part = { system: { facilityId } };
-            }
             workOrderWhere.facilityId = facilityId;
         }
 

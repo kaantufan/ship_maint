@@ -3,6 +3,7 @@ import { TenantPrismaClient } from '../config/tenantPrisma';
 import { notifyMaintenanceReview } from '../utils/notifications';
 import logger from '../config/logger';
 import { BusinessRuleError, OptimisticLockError } from './workOrderService';
+import { getAccessibleFacilityIds } from './facilityScopeService';
 
 // ─── Types ─────────────────────────────────────────────────────────────
 
@@ -56,30 +57,33 @@ const RECORD_INCLUDE = {
 
 /**
  * Create a new maintenance record.
- * TECHNICIAN must have a PartAssignment for the target part.
+ * The target part must belong to an active facility visible to the actor.
  */
 export async function createMaintenanceRecord(
     db: TenantPrismaClient,
     input: CreateMaintenanceInput,
     user: UserContext
 ) {
-    // Verify part exists (extension auto-scopes to tenant)
+    const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
+
+    // Resolve the active component through its authorization parents. A missing,
+    // deleted, foreign-tenant, or inaccessible parent is deliberately identical.
     const part = await db.part.findFirst({
-        where: { id: input.partId, deletedAt: null }
+        where: {
+            id: input.partId,
+            deletedAt: null,
+            system: {
+                deletedAt: null,
+                ...(accessibleFacilityIds !== null
+                    ? { facilityId: { in: accessibleFacilityIds } }
+                    : {}),
+                facility: { deletedAt: null, isActive: true },
+            },
+        }
     });
 
     if (!part) {
         throw new BusinessRuleError('Part not found');
-    }
-
-    // Personnel must have part assignment
-    if (user.role === UserRole.TECHNICIAN) {
-        const hasAccess = await db.partAssignment.findFirst({
-            where: { userId: user.id, partId: input.partId }
-        });
-        if (!hasAccess) {
-            throw new BusinessRuleError('No access to this part');
-        }
     }
 
     const performer = await db.user.findFirst({ where: { id: user.id }, select: { name: true } });
