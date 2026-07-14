@@ -35,13 +35,39 @@ type InventoryCapabilities = {
   adjust: boolean;
   assignLegacyFacility: boolean;
 };
+
+type InventoryCommandResult =
+  | {
+      kind: 'ADJUSTMENT';
+      commandId: string;
+      movementId: string;
+      itemId: string;
+      facilityId: string;
+      previousStock: number;
+      newStock: number;
+      version: number;
+      replayed: boolean;
+    }
+  | {
+      kind: 'ASSIGN_FACILITY';
+      commandId: string;
+      movementId: null;
+      itemId: string;
+      facilityId: string;
+      previousStock: number;
+      newStock: number;
+      version: number;
+      replayed: boolean;
+    };
 ```
 
 - `GET /parts?facilityId=&systemId=&responsibility=all|mine`; default is `all`.
 - `PartAssignment` never grants or removes access.
 - `RESTOCK` adds, `REMOVE` subtracts, and `COUNT_CORRECTION` stores the signed delta while setting the counted total.
 - `TRANSFER` is rejected because paired warehouse transfer is outside this release.
+- Legacy facility assignment is a persisted `ASSIGN_FACILITY` command and never creates a fake or zero-quantity stock movement.
 - Quantity remains PostgreSQL/Prisma `Int` in CP2; validators require `Number.isSafeInteger`, command quantity `1..2_147_483_647`, counted stock `0..2_147_483_647`, and an overflow-safe result. CP3 performs the single Decimal conversion.
+- Catalog creation always starts at zero stock. `currentStock` is canonical server state and is rejected on create/update; opening stock is entered through the same persisted, idempotent `RESTOCK` command as every later receipt.
 
 ## CP2-A — Maintained component visibility and terminology
 
@@ -83,7 +109,7 @@ type InventoryCapabilities = {
 **Files**
 
 - Modify: `backend/prisma/schema.prisma`, `backend/src/config/tenantPrisma.ts`, `shared/types/index.ts`, `backend/prisma/seed.ts`, `backend/src/services/demoSeedService.ts`.
-- Create staged migration files: `backend/prisma/migrations/20260714120000_scope_reference_keys/migration.sql`, `backend/prisma/migrations/20260714121000_inventory_scope_idempotency_expand/migration.sql`, `backend/prisma/migrations/20260714122000_inventory_scope_backfill/migration.sql`, and `backend/prisma/migrations/20260714122500_inventory_active_sku_unique/migration.sql`.
+- Create staged migration files: `backend/prisma/migrations/20260714120000_scope_reference_keys/migration.sql`, `backend/prisma/migrations/20260714121000_inventory_scope_idempotency_expand/migration.sql`, `backend/prisma/migrations/20260714122000_inventory_scope_backfill/migration.sql`, `backend/prisma/migrations/20260714122500_inventory_active_sku_unique/migration.sql`, `backend/prisma/migrations/20260714123000_inventory_assign_facility_kind/migration.sql`, and `backend/prisma/migrations/20260714123100_inventory_mapping_guard/migration.sql`.
 - Create: `backend/scripts/auditInventoryScope.ts`, `backend/prisma/fixtures/inventory-scope-production-shaped.sql`.
 - Create: `backend/src/services/inventoryScopeService.ts` and its test.
 
@@ -106,6 +132,7 @@ type InventoryCapabilities = {
 - [ ] **Step 8:** Add `CHECK ("inventoryCommandId" IS NULL OR (("type" = 'ADJUSTMENT' AND "quantity" <> 0) OR ("type" IN ('IN','OUT') AND "quantity" > 0)))` as `NOT VALID`, preflight new-command rows, then validate. This enforces signed CP2 corrections without reinterpreting legacy rows; service never creates `TRANSFER`.
 - [ ] **Step 9:** Never mutate stock, version, timestamps, or movement counts during backfill.
 - [ ] **Step 10:** Run `db:generate`, `prisma validate`, schema tests, and DB review after each stage before commit `feat(inventory): add facility scope and command ledger`.
+- [ ] **Step 11:** Before Task 9, add `ASSIGN_FACILITY` in its own enum migration, then add a transactional mapping guard migration. The guard stores explicit mapping item/facility context on the command and permits item/snapshot `NULL -> facility` only while the same transaction presents that exact pending command; every other ledger mutation remains rejected.
 
 ### Task 6: Add a read-only inventory preflight
 
@@ -143,9 +170,10 @@ type InventoryCapabilities = {
 - [ ] **Step 1:** Update and delete require `expectedVersion`, increment version, and never accept facility mutation.
 - [ ] **Step 2:** Validate supplier through tenant Prisma; foreign/missing supplier is metadata-safe not found.
 - [ ] **Step 3:** Block delete while active BOM relations exist; preserve all ledger rows.
-- [ ] **Step 4:** Map only null facility to a facility compatible with every BOM/movement; fill consistent null movement snapshots in the same transaction.
+- [ ] **Step 4:** Map only null facility to a facility compatible with every BOM/movement; fill consistent null movement snapshots in the same transaction. Set a transaction-local proof containing the pending `ASSIGN_FACILITY` command ID. DB triggers must bind that proof to the same company, actor, item, and target facility before allowing either the item assignment or snapshot repair.
 - [ ] **Step 5:** Reject duplicate facility part number, multi-facility BOM, conflicting movement, or concurrent mapping/adjustment deterministically.
-- [ ] **Step 6:** Run focused tests, raw SQL/upsert checks, lint, typecheck, and spec/quality review; commit `fix(inventory): serialize facility-scoped stock commands`.
+- [ ] **Step 6:** Complete mapping with zero command-linked movements, an exact result JSON, and a semantic audit record. Command completion and movement triggers reject mismatched command kinds, item/facility context, actor scope, result identity, or ledger cardinality.
+- [ ] **Step 7:** Run focused tests, raw SQL/upsert checks, lint, typecheck, and spec/quality review; commit `fix(inventory): serialize facility-scoped stock commands`.
 
 ## CP2-D — UI and downstream integrity
 
@@ -185,7 +213,7 @@ type InventoryCapabilities = {
 ### Exact implementation and test manifest
 
 - CP2-A backend exact tests: `backend/src/routes/parts.test.ts`, `backend/src/routes/bom.test.ts`, `backend/src/routes/maintenance.test.ts`, `backend/src/services/maintenanceService.test.ts`, `backend/src/services/workOrderService.test.ts`, `backend/src/middleware/auth.test.ts`, `backend/src/__tests__/routes/simpleRoutes.test.ts`. Frontend exact tests: `Maintenance.test.tsx`, `WorkOrderCreateModal.test.tsx`, `SetupChecklist.test.tsx`, `PersonnelResponsibilities.test.tsx`, `FacilityDetail.test.tsx`.
-- CP2-B exact files are the schema, four named migrations (including the 122500 normalized SKU index), audit script, production-shaped SQL fixture, inventory-scope service/test, tenant allowlist, shared types and seeds.
+- CP2-B exact files are the schema, the four original staged migrations, the two forward-only mapping guard migrations (enum first, transactional guard second), audit script, production-shaped SQL fixture, inventory-scope service/test, tenant allowlist, shared types and seeds.
 - CP2-C exact tests are `backend/src/routes/inventory.test.ts`, `backend/src/services/inventoryService.test.ts`, `backend/src/services/inventoryScopeService.test.ts`, and `backend/src/routes/suppliers.test.ts`.
 - CP2-D exact tests are `backend/src/routes/reports.test.ts`, `backend/src/routes/predictions.test.ts`, `backend/src/services/ai/partsDemand.test.ts`, `backend/src/services/maintenanceService.test.ts`, `backend/src/services/purchaseOrderService.test.ts`, `backend/src/workers/pdfWorker.test.ts`, `frontend/src/pages/Inventory.test.tsx`, and `frontend/src/pages/FacilityDetail.test.tsx`.
 
