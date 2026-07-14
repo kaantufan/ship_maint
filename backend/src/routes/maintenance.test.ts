@@ -77,6 +77,7 @@ vi.mock('../services/workOrderService', () => {
 
 import maintenanceRouter from './maintenance';
 import { BusinessRuleError, OptimisticLockError } from '../services/workOrderService';
+import { InventoryServiceError } from '../services/inventoryService';
 
 // ─── Helper to extract route handlers from Express Router ──────────────────
 
@@ -900,6 +901,23 @@ describe('Maintenance Routes', () => {
 
             expect(res.statusCode).toBe(409);
             expect(res.body.error).toContain('modified by another user');
+        });
+
+        it('preserves canonical inventory errors from transactional BOM deduction', async () => {
+            mockReviewMaintenanceRecord.mockRejectedValue(
+                new InventoryServiceError(409, 'INSUFFICIENT_STOCK', 'Insufficient stock'),
+            );
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { id: 'mr-1' },
+                body: { status: 'APPROVED' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body).toEqual({ error: { code: 'INSUFFICIENT_STOCK', message: 'Insufficient stock' } });
         });
 
         it('returns 500 on unexpected error', async () => {

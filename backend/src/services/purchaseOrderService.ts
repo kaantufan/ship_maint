@@ -4,6 +4,7 @@ import { TenantPrismaClient } from '../config/tenantPrisma';
 import logger from '../config/logger';
 import { buildReportHtml, generatePDF } from './reporting/pdfGenerator';
 import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
+import { applyLinkedStockDelta, InventoryServiceError } from './inventoryService';
 
 interface CreatePurchaseOrderInput {
   facilityId: string;
@@ -419,6 +420,10 @@ export const purchaseOrderService = {
       ));
     }
 
+    if (!Array.isArray(receivedItems) || receivedItems.length === 0) {
+      throw new BadRequestError('At least one purchase order item must be received');
+    }
+
     const po = await prisma.purchaseOrder.findFirst({
       where: { id, companyId },
       include: { items: true }
@@ -432,6 +437,18 @@ export const purchaseOrderService = {
       throw new ConflictError('Only sent purchase orders can be received');
     }
 
+    const facility = await prisma.facility.findFirst({
+      where: { id: po.facilityId, companyId, isActive: true, deletedAt: null },
+      select: { id: true },
+    });
+    if (!facility) throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
+
+    const actor = await prisma.user.findFirst({
+      where: { id: userId, companyId, isActive: true, deletedAt: null },
+      select: { id: true, name: true },
+    });
+    if (!actor) throw new NotFoundError('Receiving actor not found', 'RECEIVING_ACTOR_NOT_FOUND');
+
     const receivedIds = receivedItems.map((item) => item.itemId);
     if (new Set(receivedIds).size !== receivedIds.length) {
       throw new BadRequestError('Each purchase order item may only be received once per request');
@@ -440,15 +457,61 @@ export const purchaseOrderService = {
     for (const received of receivedItems) {
       const item = po.items.find((candidate) => candidate.id === received.itemId);
       if (!item) throw new BadRequestError('Purchase order item not found');
+      if (!Number.isSafeInteger(received.receivedQty) || received.receivedQty <= 0) {
+        throw new BadRequestError('Received quantity must be a positive whole number');
+      }
+      if (!Number.isSafeInteger(item.quantity) || !Number.isSafeInteger(item.receivedQty)) {
+        throw new ConflictError('Purchase order item quantity is invalid');
+      }
       if (received.receivedQty > item.quantity - item.receivedQty) {
         throw new BadRequestError(`Received quantity exceeds remaining quantity for ${item.description}`);
       }
     }
 
-    // Update received quantities
+    const prepared = [] as Array<{
+      received: { itemId: string; receivedQty: number };
+      item: typeof po.items[number];
+      inventoryItem: any | null;
+    }>;
     for (const received of receivedItems) {
-      const item = po.items.find(i => i.id === received.itemId);
-      if (!item) continue;
+      const item = po.items.find(i => i.id === received.itemId)!;
+      let inventoryItem: any | null = null;
+      if (item.partId) {
+        const part = await prisma.part.findFirst({
+          where: {
+            id: item.partId,
+            companyId,
+            deletedAt: null,
+            system: {
+              companyId,
+              facilityId: po.facilityId,
+              deletedAt: null,
+              facility: { companyId, isActive: true, deletedAt: null },
+            },
+          },
+          select: { id: true },
+        });
+        if (!part) throw new BadRequestError('Purchase order item does not belong to the purchase order facility');
+
+        const bomMappings = await prisma.billOfMaterial.findMany({
+          where: { partId: item.partId, companyId },
+          include: { inventoryItem: true },
+          take: 2,
+        });
+        if (bomMappings.length !== 1) {
+          throw new ConflictError('Part must have exactly one inventory BOM mapping before receiving');
+        }
+        inventoryItem = bomMappings[0].inventoryItem;
+        if (!inventoryItem || inventoryItem.companyId !== companyId
+          || inventoryItem.facilityId !== po.facilityId || inventoryItem.deletedAt) {
+          throw new ConflictError('Inventory mapping is unavailable for the purchase order facility');
+        }
+      }
+      prepared.push({ received, item, inventoryItem });
+    }
+
+    for (const entry of prepared) {
+      const { received, item, inventoryItem } = entry;
 
       const newReceivedQty = item.receivedQty + received.receivedQty;
       
@@ -464,45 +527,27 @@ export const purchaseOrderService = {
         throw new ConflictError('Purchase order item was changed by another request; retry receiving');
       }
 
-      // Update inventory if partId exists
-      if (item.partId) {
-        // Resolve the explicit BOM relation; part numbers are not unique and
-        // must never be used to choose an arbitrary inventory row.
-        const bomMappings = await prisma.billOfMaterial.findMany({
-          where: { partId: item.partId, companyId },
-          include: { inventoryItem: true },
-          take: 2,
-        });
-        if (bomMappings.length > 1) {
-          throw new ConflictError('Part maps to multiple inventory items; select a unique BOM mapping before receiving');
-        }
-        const inventoryItem = bomMappings[0]?.inventoryItem ?? null;
-
-        if (inventoryItem) {
-          const previousStock = inventoryItem.currentStock;
-          const newStock = previousStock + received.receivedQty;
-
-          const inventoryUpdate = await prisma.inventoryItem.updateMany({
-            where: { id: inventoryItem.id, companyId, currentStock: previousStock },
-            data: { currentStock: newStock }
+      if (inventoryItem) {
+        try {
+          await applyLinkedStockDelta(prisma, {
+            companyId,
+            facilityId: po.facilityId,
+            itemId: inventoryItem.id,
+            direction: 'IN',
+            quantity: received.receivedQty,
+            expectedVersion: inventoryItem.version,
+            actor,
+            reason: `Received from PO ${po.poNumber}`,
+            parent: { purchaseOrderId: po.id },
           });
-          if (inventoryUpdate.count !== 1) {
-            throw new ConflictError('Inventory stock was changed by another request; retry receiving');
-          }
-
-          // Create stock movement record
-          await prisma.stockMovement.create({
-            data: {
-              inventoryItemId: inventoryItem.id,
-              type: 'IN',
-              quantity: received.receivedQty,
-              previousStock,
-              newStock,
-              reason: `Received from PO ${po.poNumber}`,
-              performedById: userId,
-              companyId
+        } catch (error) {
+          if (error instanceof InventoryServiceError) {
+            if (error.code === 'INVENTORY_ITEM_NOT_FOUND') {
+              throw new ConflictError('Inventory mapping is unavailable for the purchase order facility');
             }
-          });
+            throw new ConflictError(error.message, error.code);
+          }
+          throw error;
         }
       }
     }
@@ -522,13 +567,18 @@ export const purchaseOrderService = {
       newStatus = PurchaseOrderStatus.PARTIALLY_RECEIVED;
     }
 
-    const updated = await prisma.purchaseOrder.update({
-      where: { id },
+    const statusUpdate = await prisma.purchaseOrder.updateMany({
+      where: { id, companyId, status: po.status },
       data: { status: newStatus },
-      include: {
-        items: true
-      }
     });
+    if (statusUpdate.count !== 1) {
+      throw new ConflictError('Purchase order was changed by another request; retry receiving');
+    }
+    const updated = await prisma.purchaseOrder.findFirst({
+      where: { id, companyId },
+      include: { items: true },
+    });
+    if (!updated) throw new NotFoundError('Purchase order not found', 'PURCHASE_ORDER_NOT_FOUND');
 
     logger.info('Purchase order received', { 
       poId: id, 

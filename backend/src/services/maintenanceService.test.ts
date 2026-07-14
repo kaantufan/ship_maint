@@ -19,10 +19,6 @@ vi.mock('../config/logger', () => ({
     },
 }));
 
-vi.mock('../utils/notifications', () => ({
-    notifyMaintenanceReview: vi.fn().mockResolvedValue(undefined),
-}));
-
 // Import after mocks
 import {
     createMaintenanceRecord,
@@ -31,8 +27,6 @@ import {
     deleteMaintenanceRecord,
 } from './maintenanceService';
 import { BusinessRuleError, OptimisticLockError } from './workOrderService';
-import logger from '../config/logger';
-import { notifyMaintenanceReview } from '../utils/notifications';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -114,6 +108,12 @@ describe('maintenanceService', () => {
         vi.clearAllMocks();
         resetFactoryCounters();
         db = createMockDb();
+        db.facility.findFirst.mockResolvedValue({ id: 'facility-1', name: 'Main Facility' });
+        db.user.findFirst.mockImplementation(({ where }: any) => Promise.resolve({
+            id: where.id,
+            name: where.id === 'approver-1' ? 'Chief Engineer' : 'Admin User',
+        }));
+        db.maintenanceRecord.updateMany.mockResolvedValue({ count: 1 });
     });
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -410,7 +410,7 @@ describe('maintenanceService', () => {
             // Verify part dates were updated
             expect(db.part.updateMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { id: 'part-1', version: 3 },
+                    where: { id: 'part-1', companyId: 'company-1', deletedAt: null, version: 3 },
                     data: expect.objectContaining({
                         lastMaintenanceDate: record.performedDate,
                         version: { increment: 1 },
@@ -418,8 +418,12 @@ describe('maintenanceService', () => {
                 })
             );
 
-            // Verify notification was sent
-            expect(notifyMaintenanceReview).toHaveBeenCalledWith('mr-1', 'APPROVED', 'Admin User');
+            expect(db.notification.create).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({
+                    type: 'MAINTENANCE_APPROVED',
+                    companyId: 'company-1',
+                }),
+            }));
         });
 
         it('should throw OptimisticLockError when part version conflicts on approval', async () => {
@@ -441,6 +445,23 @@ describe('maintenanceService', () => {
             await expect(
                 reviewMaintenanceRecord(db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser())
             ).rejects.toThrow(OptimisticLockError);
+        });
+
+        it('uses a PENDING status CAS to reject a concurrent second approval', async () => {
+            const part = buildPart({ id: 'part-1', version: 1, runningHoursEnabled: false });
+            const record = buildMaintenanceRecord({
+                id: 'mr-1', status: MaintenanceStatus.PENDING, partId: 'part-1',
+                performedDate: new Date('2026-02-15'), part,
+            });
+            db.maintenanceRecord.findFirst.mockResolvedValue(record);
+            db.maintenanceRecord.updateMany.mockResolvedValue({ count: 0 });
+
+            await expect(reviewMaintenanceRecord(
+                db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
+            )).rejects.toThrow(OptimisticLockError);
+            expect(db.part.updateMany).not.toHaveBeenCalled();
+            expect(db.stockMovement.create).not.toHaveBeenCalled();
+            expect(db.notification.create).not.toHaveBeenCalled();
         });
 
         it('should auto-deduct BOM inventory on APPROVED', async () => {
@@ -466,6 +487,9 @@ describe('maintenanceService', () => {
                         name: 'Oil Filter',
                         currentStock: 10,
                         minimumStock: 3,
+                        version: 4,
+                        companyId: 'company-1',
+                        facilityId: 'facility-1',
                         deletedAt: null,
                     },
                 },
@@ -475,8 +499,9 @@ describe('maintenanceService', () => {
             db.maintenanceRecord.update.mockResolvedValue({ ...record, status: 'APPROVED' });
             db.part.updateMany.mockResolvedValue({ count: 1 });
             (db as any).billOfMaterial.findMany.mockResolvedValue(bomEntries);
-            (db as any).stockMovement.create.mockResolvedValue({});
-            db.inventoryItem.update.mockResolvedValue({});
+            db.inventoryItem.findFirst.mockResolvedValue(bomEntries[0].inventoryItem);
+            db.inventoryItem.updateMany.mockResolvedValue({ count: 1 });
+            (db as any).stockMovement.create.mockResolvedValue({ id: 'movement-1' });
 
             await reviewMaintenanceRecord(
                 db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
@@ -494,14 +519,16 @@ describe('maintenanceService', () => {
                 }),
             });
 
-            // Should update inventory stock
-            expect(db.inventoryItem.update).toHaveBeenCalledWith({
-                where: { id: 'inv-1' },
-                data: { currentStock: 8, version: { increment: 1 } },
-            });
+            expect(db.inventoryItem.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({
+                    id: 'inv-1', companyId: 'company-1', facilityId: 'facility-1',
+                    version: { equals: 4, lt: 2_147_483_647 }, currentStock: { gte: 2 },
+                }),
+                data: { currentStock: { decrement: 2 }, version: { increment: 1 } },
+            }));
         });
 
-        it('should log a warning when BOM deduction causes negative stock', async () => {
+        it('rejects insufficient BOM stock instead of writing a negative balance', async () => {
             const part = buildPart({
                 id: 'part-1', version: 1, runningHoursEnabled: false,
             });
@@ -524,6 +551,9 @@ describe('maintenanceService', () => {
                         name: 'Gasket',
                         currentStock: 2,
                         minimumStock: 1,
+                        version: 1,
+                        companyId: 'company-1',
+                        facilityId: 'facility-1',
                         deletedAt: null,
                     },
                 },
@@ -533,24 +563,16 @@ describe('maintenanceService', () => {
             db.maintenanceRecord.update.mockResolvedValue({ ...record, status: 'APPROVED' });
             db.part.updateMany.mockResolvedValue({ count: 1 });
             (db as any).billOfMaterial.findMany.mockResolvedValue(bomEntries);
-            (db as any).stockMovement.create.mockResolvedValue({});
-            db.inventoryItem.update.mockResolvedValue({});
+            db.inventoryItem.findFirst.mockResolvedValue(bomEntries[0].inventoryItem);
 
-            await reviewMaintenanceRecord(
+            await expect(reviewMaintenanceRecord(
                 db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
-            );
-
-            // newStock = 2 - 5 = -3 → should log shortage warning
-            expect(logger.warn).toHaveBeenCalledWith(
-                'BOM deduction caused stock shortage',
-                expect.objectContaining({
-                    inventoryItemId: 'inv-1',
-                    shortage: 3,
-                })
-            );
+            )).rejects.toMatchObject({ code: 'INSUFFICIENT_STOCK' });
+            expect((db as any).stockMovement.create).not.toHaveBeenCalled();
+            expect(db.notification.create).not.toHaveBeenCalled();
         });
 
-        it('should log low stock warning when stock drops below minimum', async () => {
+        it('writes low-stock notifications inside the approval transaction', async () => {
             const part = buildPart({
                 id: 'part-1', version: 1, runningHoursEnabled: false,
             });
@@ -573,6 +595,9 @@ describe('maintenanceService', () => {
                         name: 'Bearing',
                         currentStock: 5,
                         minimumStock: 4,
+                        version: 1,
+                        companyId: 'company-1',
+                        facilityId: 'facility-1',
                         deletedAt: null,
                     },
                 },
@@ -582,25 +607,24 @@ describe('maintenanceService', () => {
             db.maintenanceRecord.update.mockResolvedValue({ ...record, status: 'APPROVED' });
             db.part.updateMany.mockResolvedValue({ count: 1 });
             (db as any).billOfMaterial.findMany.mockResolvedValue(bomEntries);
-            (db as any).stockMovement.create.mockResolvedValue({});
-            db.inventoryItem.update.mockResolvedValue({});
+            db.inventoryItem.findFirst.mockResolvedValue(bomEntries[0].inventoryItem);
+            db.inventoryItem.updateMany.mockResolvedValue({ count: 1 });
+            (db as any).stockMovement.create.mockResolvedValue({ id: 'movement-1' });
+            db.user.findMany.mockResolvedValue([{ id: 'admin-1' }]);
 
             await reviewMaintenanceRecord(
                 db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
             );
 
-            // newStock = 5 - 3 = 2, which is > 0 but < minimumStock (4)
-            expect(logger.warn).toHaveBeenCalledWith(
-                'BOM deduction caused low stock',
-                expect.objectContaining({
-                    inventoryItemId: 'inv-1',
-                    newStock: 2,
-                    minimumStock: 4,
-                })
-            );
+            expect(db.notification.createMany).toHaveBeenCalledWith({
+                data: [expect.objectContaining({
+                    type: 'LOW_STOCK', userId: 'admin-1', companyId: 'company-1',
+                    metadata: expect.objectContaining({ facilityId: 'facility-1', maintenanceRecordId: 'mr-1' }),
+                })],
+            });
         });
 
-        it('should skip deleted inventory items during BOM deduction', async () => {
+        it('fails closed for a deleted BOM inventory item', async () => {
             const part = buildPart({
                 id: 'part-1', version: 1, runningHoursEnabled: false,
             });
@@ -623,6 +647,9 @@ describe('maintenanceService', () => {
                         name: 'Deleted Item',
                         currentStock: 10,
                         minimumStock: 1,
+                        version: 1,
+                        companyId: 'company-1',
+                        facilityId: 'facility-1',
                         deletedAt: new Date(), // soft-deleted
                     },
                 },
@@ -633,11 +660,10 @@ describe('maintenanceService', () => {
             db.part.updateMany.mockResolvedValue({ count: 1 });
             (db as any).billOfMaterial.findMany.mockResolvedValue(bomEntries);
 
-            await reviewMaintenanceRecord(
+            await expect(reviewMaintenanceRecord(
                 db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
-            );
+            )).rejects.toThrow('Inventory mapping unavailable');
 
-            // Should NOT create a stock movement for deleted items
             expect((db as any).stockMovement.create).not.toHaveBeenCalled();
         });
 
@@ -671,7 +697,7 @@ describe('maintenanceService', () => {
 
             expect(db.part.updateMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { id: 'part-1', version: 2 },
+                    where: { id: 'part-1', companyId: 'company-1', deletedAt: null, version: 2 },
                     data: expect.objectContaining({
                         nextMaintenanceDate: expectedNextDate,
                         version: { increment: 1 },
@@ -740,7 +766,7 @@ describe('maintenanceService', () => {
             expect(partUpdateCall.data.nextMaintenanceHours).toBe(1700); // 1200 + 500
         });
 
-        it('should gracefully handle notification failure without affecting the result', async () => {
+        it('propagates notification failure so the approval transaction rolls back', async () => {
             const part = buildPart({
                 id: 'part-1', version: 1, runningHoursEnabled: false,
             });
@@ -757,19 +783,13 @@ describe('maintenanceService', () => {
             db.part.updateMany.mockResolvedValue({ count: 1 });
             (db as any).billOfMaterial.findMany.mockResolvedValue([]);
 
-            // Make notification fail
-            (notifyMaintenanceReview as any).mockRejectedValue(new Error('Notification service down'));
+            const failure = new Error('Notification service down');
+            db.notification.create.mockRejectedValue(failure);
 
-            const result = await reviewMaintenanceRecord(
+            await expect(reviewMaintenanceRecord(
                 db as any, 'mr-1', { status: 'APPROVED' }, buildAdminUser()
-            );
-
-            // Should still return successfully
-            expect(result).toBeDefined();
-            expect(logger.error).toHaveBeenCalledWith(
-                'Failed to send review notification',
-                expect.objectContaining({ error: expect.any(Error) })
-            );
+            )).rejects.toBe(failure);
+            expect(db.activityLog.create).not.toHaveBeenCalled();
         });
     });
 

@@ -35,6 +35,32 @@ export interface AssignInventoryFacilityInput {
     facilityId: string; expectedVersion: number; idempotencyKey: string; reason: string;
 }
 
+export type LinkedStockParent =
+    | { maintenanceRecordId: string; workOrderId?: never; purchaseOrderId?: never }
+    | { workOrderId: string; maintenanceRecordId?: never; purchaseOrderId?: never }
+    | { purchaseOrderId: string; maintenanceRecordId?: never; workOrderId?: never };
+
+export interface LinkedStockDeltaInput {
+    companyId: string;
+    facilityId: string;
+    itemId: string;
+    direction: 'IN' | 'OUT';
+    quantity: number;
+    expectedVersion: number;
+    actor: { id: string; name: string };
+    reason: string;
+    parent: LinkedStockParent;
+}
+
+export interface LinkedStockDeltaResult {
+    movementId: string;
+    itemId: string;
+    facilityId: string;
+    previousStock: number;
+    newStock: number;
+    version: number;
+}
+
 export class InventoryServiceError extends Error {
     constructor(readonly status: number, readonly code: string, message: string) {
         super(message);
@@ -46,6 +72,138 @@ export class InventoryServiceError extends Error {
 const fail = (status: number, code: string, message: string): never => {
     throw new InventoryServiceError(status, code, message);
 };
+
+const linkedItemWhere = (input: LinkedStockDeltaInput) => ({
+    id: input.itemId,
+    companyId: input.companyId,
+    facilityId: input.facilityId,
+    deletedAt: null,
+    facility: { isActive: true, deletedAt: null },
+});
+
+function validateLinkedStockDelta(input: LinkedStockDeltaInput): void {
+    if (!['IN', 'OUT'].includes(input.direction)) {
+        fail(400, 'INVALID_INVENTORY_COMMAND', 'Inventory movement direction is invalid');
+    }
+    if (!Number.isSafeInteger(input.quantity) || input.quantity < 1 || input.quantity > INT_MAX) {
+        fail(400, 'INVALID_INVENTORY_COMMAND', 'Inventory quantity is out of range');
+    }
+    if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1 || input.expectedVersion > INT_MAX) {
+        fail(400, 'INVALID_INVENTORY_COMMAND', 'expectedVersion is out of range');
+    }
+    if (!input.companyId || !input.facilityId || !input.itemId || !input.actor?.id || !input.actor.name?.trim()) {
+        fail(400, 'INVALID_INVENTORY_COMMAND', 'Linked inventory evidence is incomplete');
+    }
+    if (typeof input.reason !== 'string' || !input.reason.trim() || input.reason.trim().length > 1000) {
+        fail(400, 'INVALID_INVENTORY_COMMAND', 'Inventory movement reason is invalid');
+    }
+    const parentIds = [
+        input.parent?.maintenanceRecordId,
+        input.parent?.workOrderId,
+        input.parent?.purchaseOrderId,
+    ].filter((value) => typeof value === 'string' && value.trim().length > 0);
+    if (parentIds.length !== 1) {
+        fail(400, 'INVALID_INVENTORY_COMMAND', 'Inventory movement parent evidence is invalid');
+    }
+}
+
+/**
+ * Apply a stock delta inside the caller's interactive transaction.
+ *
+ * This helper deliberately never opens a transaction: the domain parent write,
+ * item CAS, and immutable ledger row must commit or roll back as one unit.
+ */
+export async function applyLinkedStockDelta(
+    tx: TenantPrismaClient,
+    input: LinkedStockDeltaInput,
+): Promise<LinkedStockDeltaResult> {
+    validateLinkedStockDelta(input);
+
+    const select = {
+        id: true, currentStock: true, version: true, facilityId: true,
+    } as const;
+    const current = await tx.inventoryItem.findFirst({
+        where: linkedItemWhere(input),
+        select,
+    });
+    if (!current || !current.facilityId) {
+        throw new InventoryServiceError(404, 'INVENTORY_ITEM_NOT_FOUND', 'Inventory item not found');
+    }
+    if (current.version !== input.expectedVersion || current.version === INT_MAX) {
+        fail(409, 'INVENTORY_VERSION_CONFLICT', 'Inventory stock was modified; refresh and retry');
+    }
+    if (input.direction === 'OUT' && current.currentStock < input.quantity) {
+        fail(409, 'INSUFFICIENT_STOCK', 'Insufficient stock');
+    }
+    if (input.direction === 'IN' && current.currentStock > INT_MAX - input.quantity) {
+        fail(409, 'INVENTORY_STOCK_OVERFLOW', 'Resulting stock exceeds the supported range');
+    }
+
+    const where: any = {
+        ...linkedItemWhere(input),
+        version: { equals: input.expectedVersion, lt: INT_MAX },
+        currentStock: input.direction === 'OUT'
+            ? { gte: input.quantity }
+            : { lte: INT_MAX - input.quantity },
+    };
+    const updated = await tx.inventoryItem.updateMany({
+        where,
+        data: {
+            currentStock: input.direction === 'OUT'
+                ? { decrement: input.quantity }
+                : { increment: input.quantity },
+            version: { increment: 1 },
+        },
+    });
+    if (updated.count !== 1) {
+        const latest = await tx.inventoryItem.findFirst({
+            where: linkedItemWhere(input),
+            select,
+        });
+        if (!latest || !latest.facilityId) {
+            throw new InventoryServiceError(404, 'INVENTORY_ITEM_NOT_FOUND', 'Inventory item not found');
+        }
+        if (latest.version !== input.expectedVersion || latest.version === INT_MAX) {
+            fail(409, 'INVENTORY_VERSION_CONFLICT', 'Inventory stock was modified; refresh and retry');
+        }
+        if (input.direction === 'OUT' && latest.currentStock < input.quantity) {
+            fail(409, 'INSUFFICIENT_STOCK', 'Insufficient stock');
+        }
+        if (input.direction === 'IN' && latest.currentStock > INT_MAX - input.quantity) {
+            fail(409, 'INVENTORY_STOCK_OVERFLOW', 'Resulting stock exceeds the supported range');
+        }
+        fail(409, 'INVENTORY_VERSION_CONFLICT', 'Inventory stock was modified; refresh and retry');
+    }
+
+    const newStock = input.direction === 'OUT'
+        ? current.currentStock - input.quantity
+        : current.currentStock + input.quantity;
+    const movement = await tx.stockMovement.create({
+        data: {
+            type: input.direction === 'OUT' ? StockMovementType.OUT : StockMovementType.IN,
+            quantity: input.quantity,
+            previousStock: current.currentStock,
+            newStock,
+            reason: input.reason.trim(),
+            inventoryItemId: input.itemId,
+            facilityId: input.facilityId,
+            maintenanceRecordId: input.parent.maintenanceRecordId,
+            workOrderId: input.parent.workOrderId,
+            performedById: input.actor.id,
+            performedByNameSnapshot: input.actor.name.trim(),
+            companyId: input.companyId,
+        },
+    });
+
+    return {
+        movementId: movement.id,
+        itemId: input.itemId,
+        facilityId: input.facilityId,
+        previousStock: current.currentStock,
+        newStock,
+        version: input.expectedVersion + 1,
+    };
+}
 const requireAdmin = (actor: FacilityScopeUser) => {
     if (!isTenantAdmin(actor.role)) fail(403, 'INSUFFICIENT_ROLE', 'Administrator role is required');
 };

@@ -13,6 +13,7 @@ import {
     deleteMaintenanceRecord
 } from '../services/maintenanceService';
 import { BusinessRuleError, OptimisticLockError } from '../services/workOrderService';
+import { InventoryServiceError } from '../services/inventoryService';
 import { photoService } from '../services/photoService';
 import {
     FacilityScopeError,
@@ -385,6 +386,17 @@ router.patch('/:id/review',
             });
             res.json({ success: true, data: toMaintenanceRecordResponse(record) });
         } catch (error) {
+            const inventoryError = error as InventoryServiceError;
+            if (error instanceof InventoryServiceError || (
+                inventoryError?.name === 'InventoryServiceError'
+                && Number.isInteger(inventoryError.status)
+                && typeof inventoryError.code === 'string'
+            )) {
+                res.status(inventoryError.status).json({
+                    error: { code: inventoryError.code, message: inventoryError.message },
+                });
+                return;
+            }
             if (error instanceof BusinessRuleError) {
                 const msg = error.message;
                 if (msg.includes('not found')) {

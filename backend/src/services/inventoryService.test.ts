@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
 import {
+    applyLinkedStockDelta,
     assignLegacyInventoryFacility,
     createInventoryItem,
     deleteInventoryItem,
@@ -344,5 +345,105 @@ describe('CP2 inventory service contract', () => {
 
     it('uses typed service errors', () => {
         expect(new InventoryServiceError(409, 'X', 'x')).toMatchObject({ status: 409, code: 'X' });
+    });
+});
+
+describe('CP2 linked stock delta contract', () => {
+    const input = {
+        companyId: actor.companyId,
+        facilityId,
+        itemId: 'item-1',
+        direction: 'OUT' as const,
+        quantity: 2,
+        expectedVersion: 1,
+        actor: { id: actor.id, name: actor.name },
+        reason: 'Maintenance approval',
+        parent: { maintenanceRecordId: 'maintenance-1' },
+    };
+
+    it('uses a transaction-local scoped CAS and writes one immutable movement snapshot', async () => {
+        const tx = mockDb();
+
+        const result = await applyLinkedStockDelta(tx, input);
+
+        expect(tx.$transaction).not.toHaveBeenCalled();
+        expect(tx.inventoryItem.updateMany).toHaveBeenCalledWith({
+            where: {
+                id: 'item-1', companyId: actor.companyId, facilityId, deletedAt: null,
+                facility: { isActive: true, deletedAt: null },
+                version: { equals: 1, lt: 2_147_483_647 }, currentStock: { gte: 2 },
+            },
+            data: { currentStock: { decrement: 2 }, version: { increment: 1 } },
+        });
+        expect(tx.stockMovement.create).toHaveBeenCalledTimes(1);
+        expect(tx.stockMovement.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            facilityId, companyId: actor.companyId, inventoryItemId: 'item-1',
+            maintenanceRecordId: 'maintenance-1', performedById: actor.id,
+            performedByNameSnapshot: actor.name, type: 'OUT', quantity: 2,
+            previousStock: 10, newStock: 8,
+        }) });
+        expect(result).toEqual(expect.objectContaining({ previousStock: 10, newStock: 8, version: 2 }));
+    });
+
+    it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])('rejects unsafe quantity %s before touching stock', async (quantity) => {
+        const tx = mockDb();
+        await expect(applyLinkedStockDelta(tx, { ...input, quantity }))
+            .rejects.toMatchObject({ status: 400, code: 'INVALID_INVENTORY_COMMAND' });
+        expect(tx.inventoryItem.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('fails closed for a null, foreign, deleted, or inactive item mapping', async () => {
+        const tx = mockDb();
+        tx.inventoryItem.findFirst.mockResolvedValue(null);
+        await expect(applyLinkedStockDelta(tx, input))
+            .rejects.toMatchObject({ status: 404, code: 'INVENTORY_ITEM_NOT_FOUND' });
+        expect(tx.inventoryItem.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects insufficient stock without creating a movement', async () => {
+        const tx = mockDb();
+        tx.inventoryItem.findFirst.mockResolvedValue({
+            id: 'item-1', name: 'Bolt', currentStock: 1, minimumStock: 0,
+            version: 1, facilityId, deletedAt: null,
+        });
+        await expect(applyLinkedStockDelta(tx, input))
+            .rejects.toMatchObject({ status: 409, code: 'INSUFFICIENT_STOCK' });
+        expect(tx.stockMovement.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects IN overflow and version exhaustion before CAS', async () => {
+        const overflowTx = mockDb();
+        overflowTx.inventoryItem.findFirst.mockResolvedValue({
+            id: 'item-1', name: 'Bolt', currentStock: 2_147_483_647,
+            minimumStock: 0, version: 1, facilityId, deletedAt: null,
+        });
+        await expect(applyLinkedStockDelta(overflowTx, { ...input, direction: 'IN', quantity: 1 }))
+            .rejects.toMatchObject({ status: 409, code: 'INVENTORY_STOCK_OVERFLOW' });
+
+        const versionTx = mockDb();
+        versionTx.inventoryItem.findFirst.mockResolvedValue({
+            id: 'item-1', name: 'Bolt', currentStock: 10,
+            minimumStock: 0, version: 2_147_483_647, facilityId, deletedAt: null,
+        });
+        await expect(applyLinkedStockDelta(versionTx, { ...input, expectedVersion: 2_147_483_647 }))
+            .rejects.toMatchObject({ status: 409, code: 'INVENTORY_VERSION_CONFLICT' });
+    });
+
+    it('classifies a zero-row CAS from a safe scoped re-read', async () => {
+        const tx = mockDb();
+        tx.inventoryItem.updateMany.mockResolvedValue({ count: 0 });
+        tx.inventoryItem.findFirst
+            .mockResolvedValueOnce({ id: 'item-1', name: 'Bolt', currentStock: 10, minimumStock: 0, version: 1, facilityId })
+            .mockResolvedValueOnce({ id: 'item-1', name: 'Bolt', currentStock: 10, minimumStock: 0, version: 2, facilityId });
+        await expect(applyLinkedStockDelta(tx, input))
+            .rejects.toMatchObject({ status: 409, code: 'INVENTORY_VERSION_CONFLICT' });
+        expect(tx.stockMovement.create).not.toHaveBeenCalled();
+    });
+
+    it('propagates movement failure so the caller transaction can roll back the CAS', async () => {
+        const tx = mockDb();
+        const failure = new Error('ledger unavailable');
+        tx.stockMovement.create.mockRejectedValue(failure);
+        await expect(applyLinkedStockDelta(tx, input)).rejects.toBe(failure);
     });
 });

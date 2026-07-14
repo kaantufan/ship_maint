@@ -1,9 +1,8 @@
-import { MaintenanceStatus, UserRole, StockMovementType } from '@prisma/client';
+import { LogAction, MaintenanceStatus, NotificationType, UserRole } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
-import { notifyMaintenanceReview } from '../utils/notifications';
-import logger from '../config/logger';
 import { BusinessRuleError, OptimisticLockError } from './workOrderService';
 import { getAccessibleFacilityIds } from './facilityScopeService';
+import { applyLinkedStockDelta } from './inventoryService';
 
 // ─── Types ─────────────────────────────────────────────────────────────
 
@@ -175,152 +174,153 @@ export async function reviewMaintenanceRecord(
     input: ReviewMaintenanceInput,
     user: UserContext
 ) {
-    // Check approval rights
     const hasApprovalRights =
         user.role === UserRole.ADMIN ||
         (user.rank && user.rank.canApprove === true);
-
     if (!hasApprovalRights) {
         throw new BusinessRuleError('No approval rights');
     }
 
     const existing = await db.maintenanceRecord.findFirst({
-        where: { id },
+        where: { id, companyId: user.companyId },
         include: { part: true }
     });
-
     if (!existing) {
         throw new BusinessRuleError('Record not found');
     }
-
     if (existing.status !== MaintenanceStatus.PENDING) {
         throw new BusinessRuleError('Record has already been reviewed');
     }
 
-    // Atomic transaction: update record + update part dates
-    const result = await db.$transaction(async (tx: any) => {
-        // Update maintenance record
-        const approver = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
+    return db.$transaction(async (tx: any) => {
+        const facility = await tx.facility.findFirst({
+            where: {
+                companyId: user.companyId,
+                isActive: true,
+                deletedAt: null,
+                systems: {
+                    some: {
+                        deletedAt: null,
+                        parts: { some: { id: existing.partId, companyId: user.companyId, deletedAt: null } },
+                    },
+                },
+            },
+            select: { id: true, name: true },
+        });
+        if (!facility) throw new BusinessRuleError('Record not found');
 
-        const record = await tx.maintenanceRecord.update({
-            where: { id },
+        const approver = await tx.user.findFirst({
+            where: { id: user.id, companyId: user.companyId, isActive: true, deletedAt: null },
+            select: { id: true, name: true },
+        });
+        if (!approver) throw new BusinessRuleError('No approval rights');
+
+        const reviewUpdate = await tx.maintenanceRecord.updateMany({
+            where: { id, companyId: user.companyId, status: MaintenanceStatus.PENDING },
             data: {
                 status: input.status as MaintenanceStatus,
                 reviewComment: input.reviewComment,
                 approvedById: user.id,
-                approvedByNameSnapshot: approver?.name ?? null,
+                approvedByNameSnapshot: approver.name,
                 approvedAt: new Date()
-            },
-            include: RECORD_INCLUDE
+            }
         });
+        if (reviewUpdate.count !== 1) {
+            throw new OptimisticLockError('Maintenance record was already reviewed; refresh and retry.');
+        }
 
-        // Update part dates on APPROVED
         if (input.status === 'APPROVED') {
             const part = existing.part;
             const nextDate = new Date(existing.performedDate);
             nextDate.setDate(nextDate.getDate() + part.maintenanceIntervalDays);
-
-            // Build update data for Part
             const partUpdateData: any = {
                 lastMaintenanceDate: existing.performedDate,
                 nextMaintenanceDate: nextDate,
                 version: { increment: 1 }
             };
-
-            // Running Hours: update hours-based fields if reading was provided
-            if (part.runningHoursEnabled && (record as any).runningHoursReading != null) {
-                const hoursReading = (record as any).runningHoursReading as number;
+            if (part.runningHoursEnabled && (existing as any).runningHoursReading != null) {
+                const hoursReading = (existing as any).runningHoursReading as number;
                 partUpdateData.currentRunningHours = hoursReading;
                 partUpdateData.lastMaintenanceHours = hoursReading;
-
                 if (part.maintenanceIntervalHours) {
                     partUpdateData.nextMaintenanceHours = hoursReading + part.maintenanceIntervalHours;
                 }
             }
 
-            // Optimistic lock on Part version
             const updateResult = await tx.part.updateMany({
                 where: {
                     id: existing.partId,
-                    version: (part as any).version // Only update if version matches
+                    companyId: user.companyId,
+                    deletedAt: null,
+                    version: (part as any).version
                 },
                 data: partUpdateData
             });
-
             if (updateResult.count === 0) {
                 throw new OptimisticLockError(
                     'Part was modified by another user during approval. Please try again.'
                 );
             }
 
-            // ─── BOM Auto Stock Deduction ──────────────────────────────
-            // When maintenance is approved, auto-deduct all BOM items from inventory
             const bomEntries = await tx.billOfMaterial.findMany({
-                where: { partId: existing.partId },
+                where: { partId: existing.partId, companyId: user.companyId },
                 include: { inventoryItem: true }
             });
-
+            const lowStockItems: Array<{ id: string; name: string; stock: number; minimum: number }> = [];
             for (const bom of bomEntries) {
                 const item = bom.inventoryItem;
-                if (!item || item.deletedAt) continue;
-
-                const newStock = item.currentStock - bom.quantity;
-
-                // Create OUT movement — allow negative stock to surface actual shortage
-                await tx.stockMovement.create({
-                    data: {
-                        type: StockMovementType.OUT,
-                        quantity: bom.quantity,
-                        previousStock: item.currentStock,
-                        newStock,
-                        reason: `Maintenance approval - ${part.name} (BOM auto-deduction)`,
-                        inventoryItemId: item.id,
-                        maintenanceRecordId: id,
-                        performedById: user.id,
-                        companyId: user.companyId
-                    }
-                });
-
-                // Update inventory stock — negative value = shortage
-                await tx.inventoryItem.update({
-                    where: { id: item.id },
-                    data: {
-                        currentStock: newStock,
-                        version: { increment: 1 }
-                    }
-                });
-
-                // Log shortage warning
-                if (newStock < 0) {
-                    logger.warn('BOM deduction caused stock shortage', {
-                        inventoryItemId: item.id,
-                        name: item.name,
-                        shortage: Math.abs(newStock),
-                        minimumStock: item.minimumStock
-                    });
-                } else if (newStock < item.minimumStock) {
-                    logger.warn('BOM deduction caused low stock', {
-                        inventoryItemId: item.id,
-                        name: item.name,
-                        newStock,
-                        minimumStock: item.minimumStock
-                    });
+                if (!item || item.companyId !== user.companyId || item.facilityId !== facility.id || item.deletedAt) {
+                    throw new BusinessRuleError('Inventory mapping unavailable for maintenance BOM');
                 }
+                const stock = await applyLinkedStockDelta(tx, {
+                    companyId: user.companyId,
+                    facilityId: facility.id,
+                    itemId: item.id,
+                    direction: 'OUT',
+                    quantity: bom.quantity,
+                    expectedVersion: item.version,
+                    actor: { id: approver.id, name: approver.name },
+                    reason: `Maintenance approval - ${part.name} (BOM auto-deduction)`,
+                    parent: { maintenanceRecordId: id },
+                });
+                if (stock.newStock <= item.minimumStock) {
+                    lowStockItems.push({ id: item.id, name: item.name, stock: stock.newStock, minimum: item.minimumStock });
+                }
+            }
+
+            if (lowStockItems.length) {
+                const admins = await tx.user.findMany({
+                    where: {
+                        companyId: user.companyId,
+                        role: { in: [UserRole.ADMIN, UserRole.SUPER_ADMIN] },
+                        isActive: true,
+                        deletedAt: null,
+                    },
+                    select: { id: true },
+                });
+                if (admins.length) await tx.notification.createMany({
+                    data: lowStockItems.flatMap(item => admins.map((admin: { id: string }) => ({
+                        type: NotificationType.LOW_STOCK,
+                        title: 'Low Stock Alert (BOM)',
+                        message: `${item.name} stock level dropped below minimum after maintenance (Current: ${item.stock}, Minimum: ${item.minimum}). Part: ${part.name}`,
+                        metadata: { inventoryItemId: item.id, facilityId: facility.id, maintenanceRecordId: id },
+                        userId: admin.id,
+                        companyId: user.companyId,
+                    }))),
+                });
             }
         }
 
-        // On REJECTED, recalculate nextMaintenanceDate based on lastMaintenanceDate
-        // This rolls back any incorrect date assumptions
         if (input.status === 'REJECTED') {
             const part = existing.part;
-            // Recalculate from the last approved maintenance date
             if (part.lastMaintenanceDate) {
                 const correctedNextDate = new Date(part.lastMaintenanceDate);
                 correctedNextDate.setDate(correctedNextDate.getDate() + part.maintenanceIntervalDays);
-
-                await tx.part.updateMany({
+                const rejectedPartUpdate = await tx.part.updateMany({
                     where: {
                         id: existing.partId,
+                        companyId: user.companyId,
+                        deletedAt: null,
                         version: (part as any).version
                     },
                     data: {
@@ -328,26 +328,48 @@ export async function reviewMaintenanceRecord(
                         version: { increment: 1 }
                     }
                 });
+                if (rejectedPartUpdate.count !== 1) {
+                    throw new OptimisticLockError('Part was modified by another user during review. Please try again.');
+                }
             }
         }
 
-        return record;
+        if (existing.performedById) await tx.notification.create({
+            data: {
+                type: input.status === 'APPROVED'
+                    ? NotificationType.MAINTENANCE_APPROVED
+                    : NotificationType.MAINTENANCE_REJECTED,
+                title: `${input.status === 'APPROVED' ? 'Approved' : 'Rejected'}: ${existing.part.name}`,
+                message: `${existing.part.name} maintenance record ${input.status.toLowerCase()} by ${approver.name}`,
+                metadata: {
+                    maintenanceRecordId: id,
+                    partName: existing.part.name,
+                    facilityName: facility.name,
+                    status: input.status,
+                },
+                userId: existing.performedById,
+                companyId: user.companyId,
+            },
+        });
+        await tx.activityLog.create({
+            data: {
+                action: LogAction.UPDATE,
+                entityType: 'MaintenanceRecord',
+                entityId: id,
+                description: `Maintenance record ${input.status.toLowerCase()}`,
+                metadata: { status: input.status, facilityId: facility.id },
+                userId: approver.id,
+                userNameSnapshot: approver.name,
+                companyId: user.companyId,
+            },
+        });
+        const reviewed = await tx.maintenanceRecord.findFirst({
+            where: { id, companyId: user.companyId },
+            include: RECORD_INCLUDE,
+        });
+        if (!reviewed) throw new OptimisticLockError('Maintenance record changed during review; refresh and retry.');
+        return reviewed;
     });
-
-    // Notification (fire-and-forget, outside transaction)
-    try {
-        await notifyMaintenanceReview(id, input.status, user.name);
-    } catch (notifErr) {
-        logger.error('Failed to send review notification', { error: notifErr });
-    }
-
-    // BOM low stock notifications (fire-and-forget, after approval)
-    if (input.status === 'APPROVED') {
-        sendBomLowStockNotifications(db, existing.partId, user.companyId)
-            .catch(e => logger.error('Failed to send BOM low stock notifications', { error: e }));
-    }
-
-    return result;
 }
 
 /**
@@ -377,43 +399,4 @@ export async function deleteMaintenanceRecord(
     }
 
     await db.maintenanceRecord.delete({ where: { id } });
-}
-
-/**
- * Send low stock notifications for BOM items that fell below minimum after deduction.
- */
-async function sendBomLowStockNotifications(
-    db: TenantPrismaClient,
-    partId: string,
-    companyId: string
-): Promise<void> {
-    const bomEntries = await db.billOfMaterial.findMany({
-        where: { partId },
-        include: { inventoryItem: true, part: { select: { name: true } } }
-    });
-
-    const lowStockItems = bomEntries.filter(
-        bom => bom.inventoryItem && !bom.inventoryItem.deletedAt &&
-               bom.inventoryItem.currentStock <= bom.inventoryItem.minimumStock
-    );
-
-    if (lowStockItems.length === 0) return;
-
-    const admins = await db.user.findMany({
-        where: { role: UserRole.ADMIN, isActive: true }
-    });
-
-    if (admins.length === 0) return;
-
-    const notifications = lowStockItems.flatMap(bom =>
-        admins.map(admin => ({
-            type: 'LOW_STOCK' as any,
-            title: 'Low Stock Alert (BOM)',
-            message: `${bom.inventoryItem.name} stock level dropped below minimum after maintenance (Current: ${bom.inventoryItem.currentStock}, Minimum: ${bom.inventoryItem.minimumStock}). Part: ${bom.part.name}`,
-            userId: admin.id,
-            companyId
-        }))
-    );
-
-    await db.notification.createMany({ data: notifications });
 }
