@@ -1,7 +1,7 @@
 import { SITE_ORIGIN } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
 
-function documentShell({ locale, title, canonical, body, refresh }) {
+function documentShell({ locale, title, canonical, body, refresh, script }) {
   return `<!doctype html>
 <html lang="${escapeHtml(locale)}">
   <head>
@@ -13,16 +13,19 @@ ${refresh ? `    <meta http-equiv="refresh" content="0;url=${escapeHtml(refresh)
 ` : ''}
     <title>${escapeHtml(title)}</title>
   </head>
-  <body>${body}</body>
+  <body>${body}${script ? `<script type="module" src="/${escapeHtml(script)}"></script>` : ''}</body>
 </html>`;
 }
 
-export function renderLocaleGateway() {
+export function renderLocaleGateway(assetMap = {}) {
+  const gatewayScript = assetMap['js/gateway.js'];
+  if (!gatewayScript) throw new Error('Locale gateway requires its hashed external script');
   return documentShell({
     locale: 'tr',
     title: 'Dil seçin — Neryth / Choose a language — Neryth',
     canonical: '/tr/',
     body: `<main><h1>Neryth</h1><p>Dil seçin / Choose a language</p><nav aria-label="Dil seçimi / Language selection"><a href="/tr/">Türkçe</a> <a href="/en/" hreflang="en">English</a></nav></main>`,
+    script: gatewayScript,
   });
 }
 

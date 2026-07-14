@@ -104,7 +104,12 @@ test('build emits noindex locale gateways and legacy compatibility redirects out
     assert.match(html, /<meta name="robots" content="noindex,follow">/);
     assert.match(html, /href="\/tr\/"/);
     assert.match(html, /href="\/en\/"/);
+    assert.match(html, new RegExp(`<script type="module" src="/${result.assetMap['js/gateway.js'].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"></script>`));
+    assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)/);
   }
+  const gatewayScript = await readFile(path.join(outDir, result.assetMap['js/gateway.js']), 'utf8');
+  assert.match(gatewayScript, /Object\.freeze\(\{ tr: '\/tr\/', en: '\/en\/' \}\)/);
+  assert.doesNotMatch(gatewayScript, /referrer|location\.(?:search|hash)|URLSearchParams/i);
   for (const [legacy, target] of [
     ['urun.html', '/tr/urun/'],
     ['cozumler.html', '/tr/cozumler/'],
@@ -127,8 +132,8 @@ test('build keeps unapproved legal routes and footer links out of the preview tr
   const files = result.files.join('\n');
   const turkish = await readFile(path.join(outDir, 'tr', 'index.html'), 'utf8');
   const english = await readFile(path.join(outDir, 'en/index.html'), 'utf8');
-  assert.doesNotMatch(files, /(?:^|\/)(?:guvenlik|gizlilik|kosullar|cerezler|security|privacy|terms|cookies|dpa)(?:\/|\.html)/m);
-  assert.doesNotMatch(turkish, /\/(?:guvenlik|gizlilik|kosullar|cerezler|security|privacy|terms|cookies|dpa)\//);
+  assert.doesNotMatch(files, /(?:^|\/)(?:guvenlik|gizlilik|kullanim-kosullari|cerez-politikasi|security|privacy|terms|cookies|dpa)(?:\/|\.html)/m);
+  assert.doesNotMatch(turkish, /\/(?:guvenlik|gizlilik|kullanim-kosullari|cerez-politikasi|security|privacy|terms|cookies|dpa)\//);
   assert.doesNotMatch(english, /\/(?:security|privacy|terms|cookies|dpa)\//);
   assert.equal(result.releaseGate.status, 'HOLD');
 });

@@ -66,13 +66,19 @@ test('empty claim collections are a valid preview but keep the final release on 
   const gate = legalReleaseGate();
   assert.equal(gate.status, 'HOLD');
   assert.equal(approvedLegalRoutes().length, 0);
-  assert.match(gate.missingDocuments.join(','), /security:tr/);
+  assert.deepEqual(gate.missingDocuments, [
+    'privacy:tr', 'privacy:en',
+    'terms:tr', 'terms:en',
+    'cookies:tr', 'cookies:en',
+    'security:tr', 'security:en',
+    'dpa:tr', 'dpa:en',
+  ]);
 });
 
-test('legal routes are published only for a complete bilingual document pair', () => {
+test('one complete bilingual document pair stays private until every required pair is approved', () => {
   const docs = [document('privacy', 'tr'), document('privacy', 'en')];
   assert.equal(approvedDocuments(docs).length, 2);
-  assert.equal(approvedLegalRoutes(docs).length, 1);
+  assert.equal(approvedLegalRoutes(docs).length, 0);
   assert.equal(approvedLegalRoutes([docs[0]]).length, 0);
 });
 
@@ -85,10 +91,28 @@ test('an unpaired legal document cannot break or leak into the shared footer', (
   assert.doesNotMatch(html, /privacy|gizlilik/i);
 });
 
+test('single, partial, and draft legal sets cannot expose a public legal route', () => {
+  assert.equal(approvedLegalRoutes([document('privacy', 'tr')]).length, 0);
+  assert.equal(approvedLegalRoutes([
+    document('privacy', 'tr'),
+    document('terms', 'en'),
+    document('cookies', 'tr'),
+    document('security', 'en'),
+    document('dpa', 'tr'),
+  ]).length, 0);
+  assert.throws(
+    () => approvedLegalRoutes([
+      document('privacy', 'tr', 'PRIVACY DRAFT: pending review'),
+      document('privacy', 'en', 'PRIVACY DRAFT: pending review'),
+    ]),
+    /draft marker/,
+  );
+});
+
 test('the final gate reaches GO only when required documents exist in both languages', () => {
-  const docs = ['security', 'privacy', 'terms', 'cookies'].flatMap((id) => [document(id, 'tr'), document(id, 'en')]);
+  const docs = ['privacy', 'terms', 'cookies', 'security', 'dpa'].flatMap((id) => [document(id, 'tr'), document(id, 'en')]);
   const gate = legalReleaseGate({ documents: docs });
   assert.equal(gate.status, 'GO');
   assert.deepEqual(gate.missingDocuments, []);
-  assert.equal(gate.routeCount, 4);
+  assert.equal(gate.routeCount, 5);
 });

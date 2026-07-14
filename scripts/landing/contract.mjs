@@ -44,6 +44,13 @@ const EXPECTED_LEGACY_REDIRECTS = Object.freeze([
   Object.freeze({ from: '/en/about.html', to: '/en/about/', locale: 'en', noindex: true }),
   Object.freeze({ from: '/en/contact.html', to: '/en/contact/', locale: 'en', noindex: true }),
 ]);
+const EXPECTED_LEGAL_ROUTES = Object.freeze([
+  Object.freeze({ id: 'privacy', tr: '/tr/gizlilik/', en: '/en/privacy/', required: true }),
+  Object.freeze({ id: 'terms', tr: '/tr/kullanim-kosullari/', en: '/en/terms/', required: true }),
+  Object.freeze({ id: 'cookies', tr: '/tr/cerez-politikasi/', en: '/en/cookies/', required: true }),
+  Object.freeze({ id: 'security', tr: '/tr/guvenlik/', en: '/en/security/', required: true }),
+  Object.freeze({ id: 'dpa', tr: '/tr/dpa/', en: '/en/dpa/', required: true }),
+]);
 const AVAILABILITY_STAGES = new Set(['private-beta']);
 const PRICING_STAGES = new Set(['case-by-case']);
 const SAFE_CONTENT_ID = /^[a-z][a-z0-9-]*$/;
@@ -412,12 +419,20 @@ function validateRedirects(redirects, canonicalPaths, localeIds, gatewayPaths) {
 }
 
 function validateLegal(legal, canonicalPaths) {
-  if (!isRecord(legal) || !Array.isArray(legal.definitions) || !Array.isArray(legal.documents)) throw new Error('legal contract is invalid');
+  requireExactObject(legal, 'legal contract', ['definitions', 'documents', 'claims']);
+  if (!Array.isArray(legal.definitions) || !Array.isArray(legal.documents) || !Array.isArray(legal.claims)) throw new Error('legal contract is invalid');
+  if (legal.definitions.length !== EXPECTED_LEGAL_ROUTES.length) throw new Error('legal contract must contain the exact five required route definitions');
+  const expectedById = new Map(EXPECTED_LEGAL_ROUTES.map((definition) => [definition.id, definition]));
   const ids = new Set();
   const paths = new Set();
   for (const definition of legal.definitions) {
+    requireExactObject(definition, `legal contract ${definition?.id ?? 'unknown'}`, ['id', 'tr', 'en', 'required']);
     const id = requireString(definition.id, 'legal contract id');
     if (ids.has(id)) throw new Error(`legal contract has duplicate id: ${id}`);
+    const expected = expectedById.get(id);
+    if (!expected || definition.tr !== expected.tr || definition.en !== expected.en || definition.required !== true) {
+      throw new Error(`legal contract differs from the exact required route matrix: ${id}`);
+    }
     ids.add(id);
     for (const locale of ['tr', 'en']) {
       const routePath = requireString(definition[locale], `legal contract ${definition.id}:${locale}`);
@@ -425,6 +440,7 @@ function validateLegal(legal, canonicalPaths) {
       paths.add(routePath);
     }
   }
+  if ([...expectedById.keys()].some((id) => !ids.has(id))) throw new Error('legal contract is missing a required route definition');
   return legalReleaseGate({ claims: legal.claims, documents: legal.documents });
 }
 

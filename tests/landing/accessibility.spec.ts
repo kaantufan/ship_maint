@@ -1,20 +1,20 @@
 import { expect, test } from '@playwright/test';
 
 const PUBLIC_ROUTES = [
-  '/landing.html',
-  '/urun.html',
-  '/cozumler.html',
-  '/fiyatlandirma.html',
-  '/kaynaklar.html',
-  '/hakkimizda.html',
-  '/iletisim.html',
+  '/tr/',
+  '/tr/urun/',
+  '/tr/cozumler/',
+  '/tr/fiyatlandirma/',
+  '/tr/kaynaklar/',
+  '/tr/hakkimizda/',
+  '/tr/iletisim/',
   '/en/',
-  '/en/product.html',
-  '/en/sectors.html',
-  '/en/pricing.html',
-  '/en/resources.html',
-  '/en/about.html',
-  '/en/contact.html',
+  '/en/product/',
+  '/en/solutions/',
+  '/en/pricing/',
+  '/en/resources/',
+  '/en/about/',
+  '/en/contact/',
 ] as const;
 
 test('every public control has a name, valid relationships, and a 44px hit area', async ({ page }) => {
@@ -72,20 +72,18 @@ test('heading levels do not jump and this release has no forms', async ({ page }
 });
 
 test('hidden sector panels contain no focusable descendants', async ({ page }) => {
-  await page.goto('/cozumler.html');
-  const hiddenFocusables = await page.locator('[data-sector-panel][hidden]').evaluateAll((panels) => panels.flatMap((panel) => [
-    ...panel.querySelectorAll('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])'),
-  ].map((element) => element.outerHTML.slice(0, 160))));
-  expect(hiddenFocusables).toEqual([]);
-  const hiddenPanelsCanReceiveFocus = await page.locator('[data-sector-panel][hidden]').evaluateAll((panels) => panels.map((panel) => {
+  await page.goto('/tr/cozumler/');
+  const hiddenPanels = await page.locator('[data-sector-panel][hidden]').evaluateAll((panels) => panels.map((panel) => {
+    const inert = 'inert' in panel ? panel.inert : false;
     panel.focus();
-    return document.activeElement === panel;
+    return { inert, canReceiveFocus: document.activeElement === panel };
   }));
-  expect(hiddenPanelsCanReceiveFocus).not.toContain(true);
+  expect(hiddenPanels.every(({ inert }) => inert)).toBe(true);
+  expect(hiddenPanels.every(({ canReceiveFocus }) => !canReceiveFocus)).toBe(true);
 });
 
 test('recorded light-theme token pairs meet the AA text contrast threshold', async ({ page }) => {
-  await page.goto('/landing.html');
+  await page.goto('/tr/');
   const ratios = await page.evaluate(() => {
     const style = getComputedStyle(document.documentElement);
     const parse = (value) => {

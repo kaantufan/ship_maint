@@ -96,6 +96,28 @@ test('landing contract rejects missing localized page copy and unsafe redirect t
   assert.throws(() => validateLandingContract(unsafeRedirect), /redirect contract/i);
 });
 
+test('landing contract requires the exact five bilingual legal HOLD routes', () => {
+  const expected = [
+    { id: 'privacy', tr: '/tr/gizlilik/', en: '/en/privacy/', required: true },
+    { id: 'terms', tr: '/tr/kullanim-kosullari/', en: '/en/terms/', required: true },
+    { id: 'cookies', tr: '/tr/cerez-politikasi/', en: '/en/cookies/', required: true },
+    { id: 'security', tr: '/tr/guvenlik/', en: '/en/security/', required: true },
+    { id: 'dpa', tr: '/tr/dpa/', en: '/en/dpa/', required: true },
+  ];
+  assert.deepEqual(LANDING_CONTRACT.legal.definitions, expected);
+  for (const mutation of [
+    expected.slice(0, 4),
+    expected.map((entry) => entry.id === 'dpa' ? { ...entry, required: false } : entry),
+    expected.map((entry) => entry.id === 'terms' ? { ...entry, tr: '/tr/kosullar/' } : entry),
+    expected.map((entry) => entry.id === 'cookies' ? { ...entry, tr: '/tr/cerezler/' } : entry),
+  ]) {
+    assert.throws(
+      () => validateLandingContract({ ...LANDING_CONTRACT, legal: { ...LANDING_CONTRACT.legal, definitions: mutation } }),
+      /legal contract/i,
+    );
+  }
+});
+
 test('landing contract requires the exact legacy redirect matrix', () => {
   const alteredSource = {
     ...LANDING_CONTRACT,

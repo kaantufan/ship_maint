@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('home art direction loads the correct hero master without copy overlap', async ({ page }) => {
-  await page.goto('/landing.html', { waitUntil: 'domcontentloaded' });
+  await page.goto('/tr/', { waitUntil: 'domcontentloaded' });
   const image = page.locator('[data-hero-image]');
   await expect.poll(async () => image.evaluate((node) => node.complete && node.naturalWidth > 0)).toBe(true);
   await expect(page.locator('[data-hero-media]')).toBeVisible();
@@ -27,7 +27,7 @@ test('home art direction loads the correct hero master without copy overlap', as
   expect(geometry.media?.height).toBeGreaterThan(0);
   expect(geometry.titleFontSize).toBeTruthy();
   expect(geometry.titleLineHeight).toBeTruthy();
-  expect(geometry.imageSource).toMatch(/\/assets\/hero-field-(?:mobile-768|960|1500)\.[a-f0-9]+\.(?:avif|webp)$/);
+  expect(geometry.imageSource).toMatch(/\/assets\/home-hero-(?:480|768|1200|1500)\.[a-f0-9]+\.(?:avif|webp|jpg)$/);
   expect(geometry.pictureDisplay).toBe('block');
   expect(geometry.fallbackHidden).toBe(true);
 
@@ -38,7 +38,7 @@ test('home art direction loads the correct hero master without copy overlap', as
 });
 
 test('sector atlas keeps the active proof readable at every art direction', async ({ page }) => {
-  await page.goto('/cozumler.html', { waitUntil: 'domcontentloaded' });
+  await page.goto('/tr/cozumler/', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('[data-sector-panel="default"]')).toBeVisible();
   const metrics = await page.evaluate(() => {
     const panel = document.querySelector('[data-sector-panel="default"]')?.getBoundingClientRect();

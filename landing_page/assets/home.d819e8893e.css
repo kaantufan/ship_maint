@@ -143,8 +143,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .home-hero__ambient span { animation: none; transform: none; }
-  .home-hero__picture { transform: none; }
+  .home-hero__ambient span { animation: none; transform: none !important; }
+  .home-hero__picture,
+  .home-hero__picture picture { transform: none; }
   .home-story__states li,
   .home-story__signal { transition: none; transform: none; }
 }

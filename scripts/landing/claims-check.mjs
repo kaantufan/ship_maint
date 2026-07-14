@@ -176,9 +176,14 @@ export function approvedDocuments(documents = LEGAL_DOCUMENTS) {
 export function approvedLegalRoutes(documents = LEGAL_DOCUMENTS) {
   const normalized = approvedDocuments(documents);
   const byKey = new Map(normalized.map((document) => [`${document.id}:${document.locale}`, document]));
-  // A legal page is published only when its translated counterpart is also
-  // approved. This prevents a language switch or hreflang link from opening a
-  // missing or unreviewed legal document.
+  // Legal publication is an all-or-nothing release. Publishing one approved
+  // pair while another required policy is still missing would make the footer,
+  // sitemap, and legal posture incomplete. Keep every legal route private until
+  // all five bilingual pairs have approval metadata and evidence.
+  const completeRequiredSet = REQUIRED_DOCUMENT_IDS.every((id) => (
+    byKey.has(`${id}:tr`) && byKey.has(`${id}:en`)
+  ));
+  if (!completeRequiredSet) return Object.freeze([]);
   return Object.freeze(
     LEGAL_ROUTE_DEFINITIONS
       .filter((definition) => byKey.has(`${definition.id}:tr`) && byKey.has(`${definition.id}:en`))

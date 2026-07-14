@@ -24,6 +24,7 @@ import { renderSectorAtlas } from './templates/sectors.mjs';
 import { renderLegalPage } from './templates/legal.mjs';
 import { renderCompatibilityRedirect, renderLocaleGateway } from './templates/gateway.mjs';
 import { checkMedia } from './media-check.mjs';
+import { checkLandingSources } from './source-check.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const defaultOut = path.join(repoRoot, 'landing_page');
@@ -321,7 +322,10 @@ async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
   const legalDocuments = approvedDocuments(LEGAL_DOCUMENTS);
   const legalRoutes = approvedLegalRoutes(legalDocuments);
   const routes = [...ROUTES, ...legalRoutes];
-  if (path.resolve(sourceDir) === path.resolve(publicSourceDir)) await checkMedia();
+  if (path.resolve(sourceDir) === path.resolve(publicSourceDir)) {
+    await checkLandingSources();
+    await checkMedia();
+  }
   const assetMap = {};
   const sourceFiles = await collectSourceFiles(sourceDir);
   const assets = [];
@@ -375,7 +379,7 @@ async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
       htmlFiles.push(outputPath);
     }
   }
-  const gatewayHtml = renderLocaleGateway();
+  const gatewayHtml = renderLocaleGateway(assetMap);
   for (const gateway of GATEWAY_ROUTES) {
     const outputPath = outputPathForUrl(gateway.path);
     await fsOps.writeFile(path.join(outDir, outputPath), gatewayHtml);
