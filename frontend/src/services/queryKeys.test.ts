@@ -125,6 +125,21 @@ describe('queryKeys.inventory', () => {
     });
 });
 
+describe('queryKeys.bom', () => {
+    it('isolates a component BOM by both facility and part', () => {
+        expect(queryKeys.bom.byFacilityPart('facility-1', 'part-1')).toEqual([
+            'bom',
+            'facility',
+            'facility-1',
+            'part',
+            'part-1',
+        ]);
+        expect(queryKeys.bom.byFacilityPart('facility-2', 'part-1')).not.toEqual(
+            queryKeys.bom.byFacilityPart('facility-1', 'part-1'),
+        );
+    });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Branding
 // ─────────────────────────────────────────────────────────────────────────────

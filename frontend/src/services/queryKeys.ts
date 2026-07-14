@@ -81,6 +81,9 @@ export const queryKeys = {
     // BOM
     bom: {
         byPart: (partId: string | undefined) => ['bom', partId] as const,
+        byFacilityPart: (facilityId: string, partId: string) => (
+            ['bom', 'facility', facilityId, 'part', partId] as const
+        ),
     },
 
     // Measurements (manual entry — see components/measurements/ManualMeasurementForm)

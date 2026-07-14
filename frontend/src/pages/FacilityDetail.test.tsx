@@ -252,7 +252,42 @@ describe('FacilityDetail facility-scoped BOM inventory', () => {
         }));
     });
 
-    it('uses a distinct facility query and clears stale selector data after route changes', async () => {
+    it('closes and resets the owned BOM scope before a route facility can load', async () => {
+        const facilityTwo = {
+            ...facility,
+            id: 'facility-2',
+            systems: [{
+                ...facility.systems[0],
+                id: 'system-2',
+                name: 'Facility two system',
+                parts: [{
+                    ...facility.systems[0].parts[0],
+                    id: 'part-2',
+                    name: 'Facility two filter housing',
+                }],
+            }],
+        };
+        mockFacilitiesAPI.getById.mockImplementation(async (requestedFacilityId: string) => ({
+            data: requestedFacilityId === 'facility-2' ? facilityTwo : facility,
+        }));
+        mockBomAPI.getByPart.mockImplementation(async (partId: string) => ({
+            success: true,
+            data: partId === 'part-1' ? [{
+                id: 'bom-1',
+                quantity: 1,
+                notes: 'Old facility BOM evidence',
+                partId: 'part-1',
+                inventoryItemId: 'item-old-bom',
+                inventoryItem: {
+                    ...facilityOneItem,
+                    id: 'item-old-bom',
+                    name: 'Old BOM material',
+                },
+                companyId: 'company-1',
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            }] : [],
+        }));
         mockInventoryAPI.getAll.mockImplementation(async ({ facilityId }: { facilityId: string }) => ({
             success: true,
             data: facilityId === 'facility-1' ? [facilityOneItem] : [facilityTwoItem],
@@ -261,18 +296,45 @@ describe('FacilityDetail facility-scoped BOM inventory', () => {
         await openBomModal();
 
         const selector = await screen.findByRole('combobox');
+        await screen.findByRole('option', { name: /Facility one spark plug/ });
         fireEvent.change(selector, { target: { value: 'item-1' } });
         expect(selector).toHaveValue('item-1');
+        expect(screen.getByText(/Old facility BOM evidence/)).toBeInTheDocument();
 
         fireEvent.click(screen.getByRole('button', { name: 'Switch facility' }));
 
-        await waitFor(() => expect(mockInventoryAPI.getAll).toHaveBeenCalledWith({
+        await waitFor(() => expect(mockFacilitiesAPI.getById).toHaveBeenCalledWith('facility-2'));
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Bill of materials' }))
+            .not.toBeInTheDocument());
+        await waitFor(() => expect(screen.queryByText(/Old facility BOM evidence/))
+            .not.toBeInTheDocument());
+        expect(mockInventoryAPI.getAll).not.toHaveBeenCalledWith({
             facilityId: 'facility-2',
             limit: 500,
+        });
+        expect(mockBomAPI.create).not.toHaveBeenCalled();
+
+        const newSystemToggle = await screen.findByRole('button', { expanded: false });
+        fireEvent.click(newSystemToggle);
+        fireEvent.click(await screen.findByRole('button', {
+            name: 'Bill of materials: Facility two filter housing',
         }));
-        await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue(''));
-        expect(screen.queryByRole('option', { name: /Facility one spark plug/ })).not.toBeInTheDocument();
-        expect(await screen.findByRole('option', { name: /Facility two filter/ })).toBeInTheDocument();
+
+        const newSelector = await screen.findByRole('combobox');
+        expect(newSelector).toHaveValue('');
+        await screen.findByRole('option', { name: /Facility two filter/ });
+        fireEvent.change(newSelector, { target: { value: 'item-2' } });
+        expect(newSelector).toHaveValue('item-2');
+        fireEvent.click(screen.getByRole('button', { name: 'Add material' }));
+
+        await waitFor(() => expect(mockBomAPI.create).toHaveBeenCalledWith('part-2', {
+            inventoryItemId: 'item-2',
+            quantity: 1,
+            notes: undefined,
+        }));
+        expect(mockBomAPI.create).not.toHaveBeenCalledWith('part-1', expect.objectContaining({
+            inventoryItemId: 'item-2',
+        }));
     });
 
     it('keeps an empty or failed inventory response safe', async () => {

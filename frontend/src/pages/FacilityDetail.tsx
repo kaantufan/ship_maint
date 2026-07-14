@@ -70,11 +70,20 @@ export default function FacilityDetail() {
     const [measurementModal, setMeasurementModal] = useState<{ isOpen: boolean; part?: any }>({ isOpen: false });
 
     // BOM modal state
-    const [bomModal, setBomModal] = useState<{ isOpen: boolean; part?: any }>({ isOpen: false });
+    const [bomModal, setBomModal] = useState<{
+        isOpen: boolean;
+        part?: any;
+        facilityId?: string;
+    }>({ isOpen: false });
     const [bomNewItemId, setBomNewItemId] = useState('');
     const [bomNewQty, setBomNewQty] = useState('1');
     const [bomNewNotes, setBomNewNotes] = useState('');
     const [bomLoading, setBomLoading] = useState(false);
+
+    const isBomScopeCurrent = bomModal.isOpen
+        && !!bomModal.part
+        && !!facilityId
+        && bomModal.facilityId === facilityId;
 
     // Queries
     const { data: facility, isLoading } = useQuery({
@@ -85,9 +94,14 @@ export default function FacilityDetail() {
 
     // BOM query — only when bomModal is open
     const { data: bomData, refetch: refetchBom } = useQuery({
-        queryKey: queryKeys.bom.byPart(bomModal.part?.id),
-        queryFn: () => bomAPI.getByPart(bomModal.part!.id),
-        enabled: bomModal.isOpen && !!bomModal.part
+        queryKey: isBomScopeCurrent
+            ? queryKeys.bom.byFacilityPart(facilityId, bomModal.part.id)
+            : ['bom', 'facility', 'disabled'],
+        queryFn: () => {
+            if (!isBomScopeCurrent) throw new Error('A current facility part is required for BOM');
+            return bomAPI.getByPart(bomModal.part.id);
+        },
+        enabled: isBomScopeCurrent,
     });
 
     // Inventory items for BOM dropdown
@@ -99,14 +113,26 @@ export default function FacilityDetail() {
             if (!facilityId) throw new Error('A facility is required for BOM inventory');
             return inventoryAPI.getAll({ facilityId, limit: 500 });
         },
-        enabled: bomModal.isOpen && facilityId.length > 0,
+        enabled: isBomScopeCurrent,
     });
 
-    const inventoryItems = inventoryData?.data ?? EMPTY_INVENTORY_ITEMS;
-    const bomEntries: BillOfMaterial[] = bomData?.data ?? EMPTY_BOM_ENTRIES;
+    const inventoryItems = isBomScopeCurrent
+        ? inventoryData?.data ?? EMPTY_INVENTORY_ITEMS
+        : EMPTY_INVENTORY_ITEMS;
+    const bomEntries: BillOfMaterial[] = isBomScopeCurrent
+        ? bomData?.data ?? EMPTY_BOM_ENTRIES
+        : EMPTY_BOM_ENTRIES;
 
     useEffect(() => {
+        setBomModal((current) => (
+            current.isOpen && current.facilityId !== facilityId
+                ? { isOpen: false }
+                : current
+        ));
         setBomNewItemId('');
+        setBomNewQty('1');
+        setBomNewNotes('');
+        setBomLoading(false);
     }, [facilityId]);
 
     useEffect(() => {
@@ -258,7 +284,7 @@ export default function FacilityDetail() {
     // BOM handlers
     const handleBomAdd = async () => {
         const selectedItem = inventoryItems.find((item) => item.id === bomNewItemId);
-        if (!bomModal.part || !selectedItem || selectedItem.facilityId !== facilityId) return;
+        if (!isBomScopeCurrent || !bomModal.part || !selectedItem || selectedItem.facilityId !== facilityId) return;
         const qty = parseInt(bomNewQty);
         if (isNaN(qty) || qty < 1) {
             toast.error(i18t('bom.qtyMin'));
@@ -284,7 +310,7 @@ export default function FacilityDetail() {
     };
 
     const handleBomDelete = async (bomId: string) => {
-        if (!bomModal.part) return;
+        if (!isBomScopeCurrent || !bomModal.part) return;
         try {
             await bomAPI.delete(bomModal.part.id, bomId);
             toast.success(i18t('bom.removed'));
@@ -480,7 +506,7 @@ export default function FacilityDetail() {
                                                         {/* BOM Button */}
                                                         {canManage && (
                                                             <button
-                                                                onClick={() => { setBomModal({ isOpen: true, part }); setBomNewItemId(''); setBomNewQty('1'); setBomNewNotes(''); }}
+                                                                onClick={() => { setBomModal({ isOpen: true, part, facilityId }); setBomNewItemId(''); setBomNewQty('1'); setBomNewNotes(''); }}
                                                                 className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--n-radius-btn)] text-n-ok transition-colors duration-150 hover:bg-n-ok/10"
                                                                 title={i18t('bom.title')}
                                                                 aria-label={`${i18t('bom.title')}: ${part.name}`}
@@ -696,7 +722,7 @@ export default function FacilityDetail() {
             </Modal>
 
             {/* BOM (Bill of Materials) Modal */}
-            <Modal isOpen={bomModal.isOpen} onClose={() => setBomModal({ isOpen: false })} title={i18t('bom.modalTitle', { part: bomModal.part?.name || '' })}>
+            <Modal isOpen={isBomScopeCurrent} onClose={() => setBomModal({ isOpen: false })} title={i18t('bom.modalTitle', { part: isBomScopeCurrent ? bomModal.part?.name || '' : '' })}>
                 <div className="space-y-4">
                     {/* Current BOM Entries */}
                     <div>
