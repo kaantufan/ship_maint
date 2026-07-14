@@ -8,6 +8,7 @@ import { ROUTES } from './config.mjs';
 import { en } from './content/en.mjs';
 import { tr } from './content/tr.mjs';
 import { renderLayout } from './templates/layout.mjs';
+import { renderHome } from './templates/home.mjs';
 import { renderSimplePage } from './templates/page.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -106,7 +107,9 @@ function outputPathForRoute(route, locale) {
 function renderRoute({ locale, routeId, assetMap }) {
   const language = locale === 'tr' ? tr : en;
   const page = language.pages[routeId];
-  const body = renderSimplePage({ page, language, locale, routeId });
+  const body = routeId === 'home'
+    ? renderHome({ copy: language.home, locale })
+    : renderSimplePage({ page, language, locale, routeId });
   return renderLayout({
     locale,
     routeId,

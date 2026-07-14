@@ -55,6 +55,44 @@ export const en = Object.freeze({
   direction: 'ltr',
   languageName: 'English',
   alternateLanguageName: 'Türkçe',
+  home: Object.freeze({
+    hero: Object.freeze({
+      eyebrow: '11 sectors · One record chain',
+      title: 'Maintenance has a clearer language. The record chain stays intact.',
+      body: 'Neryth keeps the work order, field evidence, and maintenance decision in one flow that respects your facility’s sector language.',
+      primary: 'See your scenario',
+      secondary: '90-sec product tour',
+    }),
+    field: Object.freeze({
+      title: 'Evidence starts in the field.',
+      items: ['Photo', 'Meter', 'Sign-off'],
+    }),
+    sectors: Object.freeze({
+      title: '11 sectors, your facility’s language.',
+      featured: ['Maritime', 'Aviation', 'Manufacturing', 'Energy', 'Water & Wastewater'],
+    }),
+    workOrder: Object.freeze({
+      title: 'One work order. The same record from start to finish.',
+      states: ['Issue opened', 'The right technician assigned', 'Checklist completed in the field', 'Synced when the connection returned', 'Closing evidence became a report'],
+    }),
+    ai: Object.freeze({
+      title: 'Not an answer; an answer with a source.',
+      citation: 'MAN-DEMO-001 · §6.3 · p.142',
+    }),
+    trust: Object.freeze({
+      title: 'Boundaries stay visible.',
+      items: ['Tenant', 'Facility', 'Role'],
+    }),
+    proof: Object.freeze({
+      title: 'Private beta, measurable scenarios.',
+      body: 'We build one maintenance scenario together during the demo, then write down the scope, data needs, and success measure before the next step.',
+    }),
+    closing: Object.freeze({
+      title: 'Maintenance has a clearer language. The record stays together.',
+      primary: 'See your scenario',
+      secondary: 'Explore the product',
+    }),
+  }),
   nav: Object.freeze({
     product: 'Product',
     sectors: 'Sectors',
@@ -84,4 +122,3 @@ export const en = Object.freeze({
   }),
   pages: enPages,
 });
-

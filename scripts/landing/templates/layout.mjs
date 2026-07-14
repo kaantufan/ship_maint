@@ -131,6 +131,7 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
     <link rel="alternate" hreflang="x-default" href="${escapeHtml(absoluteRouteHref(route, 'tr'))}">
     ${renderAssetLink(assetMap, 'css/tokens.css', 'rel="stylesheet"')}
     ${renderAssetLink(assetMap, 'css/base.css', 'rel="stylesheet"')}
+    ${routeId === 'home' ? renderAssetLink(assetMap, 'css/home.css', 'rel="stylesheet"') : ''}
     <title>${escapeHtml(pageTitle)}</title>
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Neryth">

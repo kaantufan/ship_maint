@@ -67,6 +67,23 @@ test('build emits every bilingual route with reciprocal language metadata', asyn
   assert.match(english, /href="\/landing\.html"/);
 });
 
+test('home contains the whole maintenance proof chain before JavaScript runs', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  const result = await buildLanding({ outDir, publish: false });
+  const html = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  for (const id of ['hero', 'field-truth', 'sector-atlas', 'work-order-story', 'ai-receipts', 'trust-boundary', 'proof', 'closing-loop']) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+  assert.match(html, /WO-DEMO-2041/);
+  assert.match(html, /MAN-DEMO-001/);
+  assert.doesNotMatch(html, /Trusted by|SOC 2|müşterimiz/i);
+  assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
+  assert.equal((html.match(/<h2\b/g) ?? []).length, 7);
+  assert.match(html, /<ol class="home-story__states">[\s\S]*data-story-step="opened"[\s\S]*data-story-step="reported"/);
+  assert.doesNotMatch(html, /class="[^"]*hidden/);
+  assert.ok(result.assetMap['css/home.css']);
+});
+
 test('navigation asset contains the progressive-enhancement focus contract', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   const result = await buildLanding({ outDir, publish: false });

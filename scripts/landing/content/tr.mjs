@@ -55,6 +55,44 @@ export const tr = Object.freeze({
   direction: 'ltr',
   languageName: 'Türkçe',
   alternateLanguageName: 'English',
+  home: Object.freeze({
+    hero: Object.freeze({
+      eyebrow: '11 sektör · Tek kayıt zinciri',
+      title: 'Bakımın dili değişir. Kayıt zinciri değişmez.',
+      body: 'Neryth; iş emrini, saha kanıtını ve bakım kararını tesisinizin sektör diliyle aynı akışta tutar.',
+      primary: 'Kendi senaryonla gör',
+      secondary: '90 sn ürün turu',
+    }),
+    field: Object.freeze({
+      title: 'Kanıt sahada doğar.',
+      items: ['Fotoğraf', 'Sayaç', 'İmza'],
+    }),
+    sectors: Object.freeze({
+      title: '11 sektör, tesisinizin dili.',
+      featured: ['Denizcilik', 'Havacılık', 'Üretim', 'Enerji', 'Su ve Atık Su'],
+    }),
+    workOrder: Object.freeze({
+      title: 'Tek iş emri. Baştan sona aynı kayıt.',
+      states: ['Arıza açıldı', 'Doğru teknisyen atandı', 'Checklist sahada tamamlandı', 'Bağlantı gelince senkronlandı', 'Kapanış kanıtı rapora dönüştü'],
+    }),
+    ai: Object.freeze({
+      title: 'Cevap değil; kaynaklı cevap.',
+      citation: 'MAN-DEMO-001 · §6.3 · s.142',
+    }),
+    trust: Object.freeze({
+      title: 'Sınırlar görünür.',
+      items: ['Tenant', 'Facility', 'Role'],
+    }),
+    proof: Object.freeze({
+      title: 'Özel beta, ölçülebilir senaryolar.',
+      body: 'Demo boyunca tek bakım senaryosunu birlikte kurar; kapsamı, veri ihtiyacını ve başarı ölçüsünü görüşme sonunda yazılı netleştiririz.',
+    }),
+    closing: Object.freeze({
+      title: 'Bakımın dili değişir. Kayıt tek yerde kalır.',
+      primary: 'Kendi senaryonla gör',
+      secondary: 'Ürünü incele',
+    }),
+  }),
   nav: Object.freeze({
     product: 'Ürün',
     sectors: 'Sektörler',
@@ -84,4 +122,3 @@ export const tr = Object.freeze({
   }),
   pages: trPages,
 });
-
