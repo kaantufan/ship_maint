@@ -9,6 +9,7 @@ import {
     assertEntityFacilityAccess,
     facilityScopeFingerprint,
     getAccessibleFacilityIds,
+    parseOptionalFacilitySelector,
 } from '../services/facilityScopeService';
 
 const router = Router();
@@ -45,7 +46,7 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const isAdmin = isAdminRole(user.role);
-        const facilityId = req.query.facilityId as string | undefined;
+        const facilityId = parseOptionalFacilitySelector(req.query.facilityId);
         const db = getTenantPrisma(user.companyId);
         const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
         const scopeFingerprint = facilityScopeFingerprint(accessibleFacilityIds);
@@ -103,7 +104,7 @@ router.get('/stats', authenticate, async (req: Request, res: Response) => {
                 SELECT COUNT(*) AS count
                 FROM inventory_items item
                 INNER JOIN facilities facility
-                    ON facility.id = item."facilityId"
+                    ON item."facilityId" = facility.id
                    AND facility."companyId" = item."companyId"
                 WHERE item."currentStock" <= item."minimumStock"
                   AND item."deletedAt" IS NULL

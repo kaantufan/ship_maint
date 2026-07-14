@@ -192,6 +192,19 @@ export class FacilityScopeError extends Error {
     }
 }
 
+/** Parse an optional query selector without allowing arrays, objects, or blanks into Prisma. */
+export function parseOptionalFacilitySelector(value: unknown): string | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string' || value.trim().length === 0) {
+        throw new FacilityScopeError(
+            400,
+            'INVALID_FACILITY_SELECTOR',
+            'facilityId must be a non-empty scalar string'
+        );
+    }
+    return value.trim();
+}
+
 export const isTenantAdmin = (role: UserRole): boolean =>
     role === UserRole.ADMIN || role === UserRole.SUPER_ADMIN;
 

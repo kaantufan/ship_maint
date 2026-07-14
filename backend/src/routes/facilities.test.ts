@@ -1204,6 +1204,42 @@ describe('Suppliers Routes', () => {
             expect(res.body.data.inventoryItems).toEqual([]);
         });
 
+        it.each([
+            ['SUPER_ADMIN', null],
+            ['ADMIN', null],
+            ['MANAGER', ['fac-1']],
+            ['TECHNICIAN', ['fac-1']],
+            ['VIEWER', ['fac-1']],
+            ['REQUESTER', ['fac-1']],
+        ] as const)('keeps supplier detail inventory inside the active %s facility scope', async (role, facilityIds) => {
+            if (facilityIds) {
+                mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-1' } as any]);
+            }
+            mockPrisma.supplier.findFirst.mockResolvedValue({
+                id: 's1',
+                name: 'SupplierA',
+                inventoryItems: [],
+            });
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser({ role: role as any }),
+                params: { id: 's1' },
+                query: {},
+            }), res);
+
+            const inventoryWhere = mockPrisma.supplier.findFirst.mock.calls[0][0]
+                .include.inventoryItems.where;
+            expect(inventoryWhere).toEqual({
+                companyId: 'company-1',
+                deletedAt: null,
+                facilityId: facilityIds
+                    ? { not: null, in: ['fac-1'] }
+                    : { not: null },
+                facility: { deletedAt: null, isActive: true },
+            });
+        });
+
         it('authorizes a selected facility before querying supplier metadata', async () => {
             mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-1' } as any]);
             const res = createMockRes();
@@ -1216,6 +1252,27 @@ describe('Suppliers Routes', () => {
 
             expect(res.statusCode).toBe(403);
             expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
+            expect(mockPrisma.supplier.findFirst).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['blank', ''],
+            ['array', ['fac-1']],
+            ['object', { id: 'fac-1' }],
+        ])('rejects a %s supplier facility selector with canonical 400', async (_name, facilityId) => {
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser({ role: 'ADMIN' as any }),
+                params: { id: 's1' },
+                query: { facilityId },
+            }), res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual({
+                code: 'INVALID_FACILITY_SELECTOR',
+                message: 'facilityId must be a non-empty scalar string',
+            });
             expect(mockPrisma.supplier.findFirst).not.toHaveBeenCalled();
         });
 

@@ -12,6 +12,11 @@ const stageNames = [
 
 const mappingEnumPath = path.join(migrationsRoot, '20260714123000_inventory_assign_facility_kind', 'migration.sql');
 const mappingGuardPath = path.join(migrationsRoot, '20260714123100_inventory_mapping_guard', 'migration.sql');
+const bomOperationalGuardPath = path.join(
+    migrationsRoot,
+    '20260714123300_bom_operational_scope_guard',
+    'migration.sql',
+);
 
 function stage(name: (typeof stageNames)[number]): string {
     const migration = path.join(migrationsRoot, name, 'migration.sql');
@@ -120,6 +125,36 @@ function validateMappingProofGuards(sql: string): string[] {
 }
 
 describe('CP2 staged inventory migration contract', () => {
+    it('revalidates every BOM write against active same-tenant operational parents', () => {
+        expect(existsSync(bomOperationalGuardPath)).toBe(true);
+        const sql = readFileSync(bomOperationalGuardPath, 'utf8');
+        const guard = functionBody(sql, 'enforce_bom_inventory_facility_scope');
+
+        for (const token of [
+            `part."companyId" = NEW."companyId"`,
+            `part."deletedAt" IS NULL`,
+            `system."companyId" = NEW."companyId"`,
+            `system."deletedAt" IS NULL`,
+            `part_facility."companyId" = NEW."companyId"`,
+            `part_facility."deletedAt" IS NULL`,
+            `part_facility."isActive" = true`,
+            `item."companyId" = NEW."companyId"`,
+            `item."deletedAt" IS NULL`,
+            `item."facilityId" IS NOT NULL`,
+            `item_facility."companyId" = NEW."companyId"`,
+            `item_facility."deletedAt" IS NULL`,
+            `item_facility."isActive" = true`,
+            `item."facilityId" = system."facilityId"`,
+            `FOR SHARE OF part, system, part_facility, item, item_facility`,
+            `BOM_OPERATIONAL_SCOPE_VIOLATION`,
+        ]) {
+            expect(guard).toContain(token);
+        }
+        expect(sql).toContain('BEFORE INSERT OR UPDATE');
+        expect(sql).not.toContain('UPDATE "bill_of_materials"');
+        expect(sql).not.toContain('DELETE FROM "bill_of_materials"');
+    });
+
     it('introduces mapping enum before the transactional guard and mutation-locks proof context', () => {
         expect(existsSync(mappingEnumPath)).toBe(true);
         expect(existsSync(mappingGuardPath)).toBe(true);

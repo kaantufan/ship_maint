@@ -7,6 +7,7 @@ import {
     FacilityScopeError,
     assertEntityFacilityAccess,
     getAccessibleFacilityIds,
+    parseOptionalFacilitySelector,
 } from '../services/facilityScopeService';
 
 const router = Router();
@@ -30,12 +31,9 @@ function operationalInventoryWhere(
 }
 
 async function supplierInventoryScope(req: Request, db: any) {
+    const selectedFacilityId = parseOptionalFacilitySelector(req.query.facilityId);
     const facilityIds = await getAccessibleFacilityIds(db, req.user!);
-    const rawSelector = req.query.facilityId;
-    const selectedFacilityId = typeof rawSelector === 'string' && rawSelector.length > 0
-        ? rawSelector
-        : undefined;
-    if (rawSelector !== undefined) {
+    if (selectedFacilityId !== undefined) {
         await assertEntityFacilityAccess(db, req.user!, selectedFacilityId, facilityIds);
     }
     return { facilityIds, selectedFacilityId };

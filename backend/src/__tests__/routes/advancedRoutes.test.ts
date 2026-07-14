@@ -1803,8 +1803,11 @@ describe('BOM Routes', () => {
         });
 
         it('updates a BOM entry quantity', async () => {
-            mockPrisma.billOfMaterial.findFirst.mockResolvedValue({ id: 'bom-1', partId: 'p-1' });
-            mockPrisma.billOfMaterial.update.mockResolvedValue({
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', system: { facilityId: 'facility-1' },
+            });
+            mockPrisma.billOfMaterial.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.billOfMaterial.findFirst.mockResolvedValue({
                 id: 'bom-1', quantity: 5, notes: 'Updated',
                 inventoryItem: { id: 'inv-1', name: 'Filter', partNumber: 'FLT-001', unit: 'pcs', currentStock: 10, minimumStock: 5 }});
 
@@ -1841,8 +1844,10 @@ describe('BOM Routes', () => {
         });
 
         it('returns 500 on database error', async () => {
-            mockPrisma.billOfMaterial.findFirst.mockResolvedValue({ id: 'bom-1' });
-            mockPrisma.billOfMaterial.update.mockRejectedValue(new Error('DB error'));
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', system: { facilityId: 'facility-1' },
+            });
+            mockPrisma.billOfMaterial.updateMany.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -1865,8 +1870,10 @@ describe('BOM Routes', () => {
         const handler = getRouteHandler(bomRouter, 'delete', '/:partId/bom/:bomId');
 
         it('deletes a BOM entry', async () => {
-            mockPrisma.billOfMaterial.findFirst.mockResolvedValue({ id: 'bom-1', partId: 'p-1' });
-            mockPrisma.billOfMaterial.delete.mockResolvedValue({});
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', system: { facilityId: 'facility-1' },
+            });
+            mockPrisma.billOfMaterial.deleteMany.mockResolvedValue({ count: 1 });
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -1899,8 +1906,10 @@ describe('BOM Routes', () => {
         });
 
         it('returns 500 on database error', async () => {
-            mockPrisma.billOfMaterial.findFirst.mockResolvedValue({ id: 'bom-1' });
-            mockPrisma.billOfMaterial.delete.mockRejectedValue(new Error('DB error'));
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', system: { facilityId: 'facility-1' },
+            });
+            mockPrisma.billOfMaterial.deleteMany.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
                 user: createMockUser(),

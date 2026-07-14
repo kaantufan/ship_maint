@@ -391,8 +391,18 @@ describe('operational facility scope', () => {
         expect(db.part.findFirst).toHaveBeenCalledWith({
             where: {
                 id: 'part-1',
+                companyId: 'company-1',
                 deletedAt: null,
-                system: activeSystemScope(['facility-1']),
+                system: {
+                    companyId: 'company-1',
+                    deletedAt: null,
+                    facilityId: { in: ['facility-1'] },
+                    facility: {
+                        companyId: 'company-1',
+                        deletedAt: null,
+                        isActive: true,
+                    },
+                },
             },
             select: {
                 id: true,
@@ -402,20 +412,31 @@ describe('operational facility scope', () => {
         expect(res.statusCode).toBe(200);
         expect(db.billOfMaterial.findMany).toHaveBeenCalledWith({
             where: {
+                companyId: 'company-1',
                 partId: 'part-1',
                 part: {
+                    companyId: 'company-1',
                     deletedAt: null,
                     system: {
+                        companyId: 'company-1',
                         deletedAt: null,
                         facilityId: 'facility-1',
-                        facility: { deletedAt: null, isActive: true },
+                        facility: {
+                            companyId: 'company-1',
+                            deletedAt: null,
+                            isActive: true,
+                        },
                     },
                 },
                 inventoryItem: {
                     companyId: 'company-1',
                     deletedAt: null,
                     facilityId: 'facility-1',
-                    facility: { deletedAt: null, isActive: true },
+                    facility: {
+                        companyId: 'company-1',
+                        deletedAt: null,
+                        isActive: true,
+                    },
                 },
             },
             include: expect.any(Object),
@@ -566,7 +587,10 @@ describe('operational facility scope', () => {
         const inventorySql = db.$queryRaw.mock.calls[0];
         const inventorySqlText = inventorySql[0].join(' ');
         expect(inventorySqlText).toContain('INNER JOIN facilities');
+        expect(inventorySqlText).toContain('item."deletedAt" IS NULL');
         expect(inventorySqlText).toContain('item."facilityId" IS NOT NULL');
+        expect(inventorySqlText).toContain('item."companyId"');
+        expect(inventorySqlText).toContain('item."facilityId" = facility.id');
         expect(inventorySqlText).toContain('facility."deletedAt" IS NULL');
         expect(inventorySqlText).toContain('facility."isActive" = true');
         expect(inventorySql).toContain('company-1');
@@ -640,6 +664,47 @@ describe('operational facility scope', () => {
         expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
         expect(db.$queryRaw).not.toHaveBeenCalled();
         expect(db.inventoryItem.count).not.toHaveBeenCalled();
+    });
+
+    it('binds an authorized selected facility together with tenant and assignment scope', async () => {
+        const res = makeResponse();
+
+        await getRouteHandler(dashboardRouter, 'get', '/stats')(
+            { user: manager, query: { facilityId: 'facility-1' } } as any,
+            res
+        );
+
+        expect(res.statusCode).toBe(200);
+        const inventorySql = db.$queryRaw.mock.calls[0];
+        const inventorySqlText = inventorySql[0].join(' ');
+        expect(inventorySqlText).toContain('item."deletedAt" IS NULL');
+        expect(inventorySqlText).toContain('facility."companyId" = item."companyId"');
+        expect(inventorySqlText).toContain('facility."deletedAt" IS NULL');
+        expect(inventorySqlText).toContain('facility."isActive" = true');
+        expect(inventorySql).toContain('company-1');
+        expect(inventorySql.filter((value: unknown) => value === 'facility-1')).toHaveLength(2);
+        expect(inventorySql).toContainEqual(['facility-1']);
+    });
+
+    it.each([
+        ['blank', ''],
+        ['array', ['facility-1']],
+        ['object', { id: 'facility-1' }],
+    ])('rejects a %s dashboard facility selector with canonical 400 before Prisma', async (_name, facilityId) => {
+        const res = makeResponse();
+
+        await getRouteHandler(dashboardRouter, 'get', '/stats')(
+            { user: userWithRole(UserRole.ADMIN), query: { facilityId } } as any,
+            res
+        );
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body.error).toEqual({
+            code: 'INVALID_FACILITY_SELECTOR',
+            message: 'facilityId must be a non-empty scalar string',
+        });
+        expect(db.facility.findUnique).not.toHaveBeenCalled();
+        expect(db.$queryRaw).not.toHaveBeenCalled();
     });
 
     it('does not serve cached dashboard data after a facility assignment is revoked', async () => {

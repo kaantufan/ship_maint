@@ -10,30 +10,41 @@ import {
 
 const router = Router();
 
-function buildActivePartParent(accessibleFacilityIds: string[] | null) {
+function buildActivePartParent(
+    companyId: string,
+    accessibleFacilityIds: string[] | null,
+) {
     return {
+        companyId,
         deletedAt: null,
         system: {
+            companyId,
             deletedAt: null,
             ...(accessibleFacilityIds !== null
                 ? { facilityId: { in: accessibleFacilityIds } }
                 : {}),
-            facility: { deletedAt: null, isActive: true },
+            facility: { companyId, deletedAt: null, isActive: true },
         },
     };
 }
 
-function buildActivePartWhere(partId: string, accessibleFacilityIds: string[] | null) {
-    return { id: partId, ...buildActivePartParent(accessibleFacilityIds) };
+function buildActivePartWhere(
+    companyId: string,
+    partId: string,
+    accessibleFacilityIds: string[] | null,
+) {
+    return { id: partId, ...buildActivePartParent(companyId, accessibleFacilityIds) };
 }
 
-function buildActivePartParentForFacility(facilityId: string) {
+function buildActivePartParentForFacility(companyId: string, facilityId: string) {
     return {
+        companyId,
         deletedAt: null,
         system: {
+            companyId,
             deletedAt: null,
             facilityId,
-            facility: { deletedAt: null, isActive: true },
+            facility: { companyId, deletedAt: null, isActive: true },
         },
     };
 }
@@ -43,8 +54,81 @@ function buildOperationalInventoryForFacility(companyId: string, facilityId: str
         companyId,
         deletedAt: null,
         facilityId,
-        facility: { deletedAt: null, isActive: true },
+        facility: { companyId, deletedAt: null, isActive: true },
     };
+}
+
+function buildOperationalBomWhere(
+    companyId: string,
+    partId: string,
+    facilityId: string,
+    bomId?: string,
+) {
+    return {
+        ...(bomId ? { id: bomId } : {}),
+        companyId,
+        partId,
+        part: buildActivePartParentForFacility(companyId, facilityId),
+        inventoryItem: buildOperationalInventoryForFacility(companyId, facilityId),
+    };
+}
+
+const operationalInventoryInclude = {
+    inventoryItem: {
+        select: {
+            id: true,
+            name: true,
+            partNumber: true,
+            unit: true,
+            currentStock: true,
+            minimumStock: true,
+        },
+    },
+} as const;
+
+function errorContains(error: unknown, marker: string): boolean {
+    if (!(error instanceof Error) && (typeof error !== 'object' || error === null)) return false;
+    const candidate = error as { message?: unknown; meta?: unknown };
+    const message = typeof candidate.message === 'string' ? candidate.message : '';
+    let metadata: string;
+    try {
+        metadata = JSON.stringify(candidate.meta ?? '');
+    } catch {
+        metadata = '';
+    }
+    return message.includes(marker) || metadata.includes(marker);
+}
+
+function sendBomConstraintError(res: Response, error: unknown): boolean {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === 'P2002') {
+        res.status(409).json({
+            error: {
+                code: 'BOM_ENTRY_EXISTS',
+                message: 'This inventory item is already in the BOM for this part',
+            },
+        });
+        return true;
+    }
+    if (code === 'P2003') {
+        res.status(404).json({
+            error: {
+                code: 'BOM_REFERENCE_NOT_FOUND',
+                message: 'Part or inventory item not found',
+            },
+        });
+        return true;
+    }
+    if (errorContains(error, 'BOM_OPERATIONAL_SCOPE_VIOLATION')) {
+        res.status(409).json({
+            error: {
+                code: 'BOM_OPERATIONAL_SCOPE_CONFLICT',
+                message: 'BOM operational scope changed; refresh and retry',
+            },
+        });
+        return true;
+    }
+    return false;
 }
 
 // ─── GET /parts/:partId/bom — List BOM entries for a part ───────────
@@ -61,7 +145,11 @@ router.get(
             // Resolve the component through its facility parent so a foreign or
             // unassigned UUID never exposes BOM or stock metadata.
             const part = await db.part.findFirst({
-                where: buildActivePartWhere(req.params.partId, accessibleFacilityIds),
+                where: buildActivePartWhere(
+                    user.companyId,
+                    req.params.partId,
+                    accessibleFacilityIds,
+                ),
                 select: {
                     id: true,
                     system: { select: { facilityId: true } },
@@ -77,28 +165,14 @@ router.get(
             const partFacilityId = part.system.facilityId;
 
             const bomEntries = await db.billOfMaterial.findMany({
-                where: {
-                    partId: req.params.partId,
-                    // Repeat both parent and inventory predicates at the read so
-                    // a concurrent parent change cannot widen the serialized rows.
-                    part: buildActivePartParentForFacility(partFacilityId),
-                    inventoryItem: buildOperationalInventoryForFacility(
-                        user.companyId,
-                        partFacilityId,
-                    ),
-                },
-                include: {
-                    inventoryItem: {
-                        select: {
-                            id: true,
-                            name: true,
-                            partNumber: true,
-                            unit: true,
-                            currentStock: true,
-                            minimumStock: true
-                        }
-                    }
-                },
+                // Repeat both parent and inventory predicates at the read so a
+                // concurrent parent change cannot widen the serialized rows.
+                where: buildOperationalBomWhere(
+                    user.companyId,
+                    req.params.partId,
+                    partFacilityId,
+                ),
+                include: operationalInventoryInclude,
                 orderBy: { createdAt: 'asc' }
             });
 
@@ -140,7 +214,7 @@ router.post(
 
             // Verify part exists
             const part = await db.part.findFirst({
-                where: buildActivePartWhere(req.params.partId, null),
+                where: buildActivePartWhere(user.companyId, req.params.partId, null),
                 select: {
                     id: true,
                     system: { select: { facilityId: true } },
@@ -177,6 +251,7 @@ router.post(
             // Check for duplicate
             const existing = await db.billOfMaterial.findFirst({
                 where: {
+                    companyId: user.companyId,
                     partId: req.params.partId,
                     inventoryItemId: req.body.inventoryItemId
                 }
@@ -199,22 +274,12 @@ router.post(
                     notes: req.body.notes || null,
                     companyId: user.companyId
                 },
-                include: {
-                    inventoryItem: {
-                        select: {
-                            id: true,
-                            name: true,
-                            partNumber: true,
-                            unit: true,
-                            currentStock: true,
-                            minimumStock: true
-                        }
-                    }
-                }
+                include: operationalInventoryInclude,
             });
 
             res.status(201).json({ success: true, data: bomEntry });
         } catch (err) {
+            if (sendBomConstraintError(res, err)) return;
             logger.error('Failed to create BOM entry', { error: err });
             res.status(500).json({
                 error: { code: 'BOM_CREATE_FAILED', message: 'Failed to create BOM entry' },
@@ -244,15 +309,15 @@ router.put(
             const user = (req as any).user;
             const db = getTenantPrisma(user.companyId);
 
-            const existing = await db.billOfMaterial.findFirst({
-                where: {
-                    id: req.params.bomId,
-                    partId: req.params.partId,
-                    part: buildActivePartParent(null),
-                }
+            const part = await db.part.findFirst({
+                where: buildActivePartWhere(user.companyId, req.params.partId, null),
+                select: {
+                    id: true,
+                    system: { select: { facilityId: true } },
+                },
             });
 
-            if (!existing) {
+            if (!part) {
                 return res.status(404).json({
                     error: { code: 'BOM_ENTRY_NOT_FOUND', message: 'BOM entry not found' },
                 });
@@ -262,25 +327,38 @@ router.put(
             if (req.body.quantity !== undefined) updateData.quantity = req.body.quantity;
             if (req.body.notes !== undefined) updateData.notes = req.body.notes;
 
-            const bomEntry = await db.billOfMaterial.update({
-                where: { id: req.params.bomId },
+            const operationalWhere = buildOperationalBomWhere(
+                user.companyId,
+                req.params.partId,
+                part.system.facilityId,
+                req.params.bomId,
+            );
+            const updated = await db.billOfMaterial.updateMany({
+                where: operationalWhere,
                 data: updateData,
-                include: {
-                    inventoryItem: {
-                        select: {
-                            id: true,
-                            name: true,
-                            partNumber: true,
-                            unit: true,
-                            currentStock: true,
-                            minimumStock: true
-                        }
-                    }
-                }
             });
+            if (updated.count !== 1) {
+                return res.status(404).json({
+                    error: { code: 'BOM_ENTRY_NOT_FOUND', message: 'BOM entry not found' },
+                });
+            }
+
+            const bomEntry = await db.billOfMaterial.findFirst({
+                where: operationalWhere,
+                include: operationalInventoryInclude,
+            });
+            if (!bomEntry) {
+                return res.status(409).json({
+                    error: {
+                        code: 'BOM_OPERATIONAL_SCOPE_CONFLICT',
+                        message: 'BOM operational scope changed; refresh and retry',
+                    },
+                });
+            }
 
             res.json({ success: true, data: bomEntry });
         } catch (err) {
+            if (sendBomConstraintError(res, err)) return;
             logger.error('Failed to update BOM entry', { error: err });
             res.status(500).json({
                 error: { code: 'BOM_UPDATE_FAILED', message: 'Failed to update BOM entry' },
@@ -300,21 +378,33 @@ router.delete(
             const user = (req as any).user;
             const db = getTenantPrisma(user.companyId);
 
-            const existing = await db.billOfMaterial.findFirst({
-                where: {
-                    id: req.params.bomId,
-                    partId: req.params.partId,
-                    part: buildActivePartParent(null),
-                }
+            const part = await db.part.findFirst({
+                where: buildActivePartWhere(user.companyId, req.params.partId, null),
+                select: {
+                    id: true,
+                    system: { select: { facilityId: true } },
+                },
             });
 
-            if (!existing) {
+            if (!part) {
                 return res.status(404).json({
                     error: { code: 'BOM_ENTRY_NOT_FOUND', message: 'BOM entry not found' },
                 });
             }
 
-            await db.billOfMaterial.delete({ where: { id: req.params.bomId } });
+            const deleted = await db.billOfMaterial.deleteMany({
+                where: buildOperationalBomWhere(
+                    user.companyId,
+                    req.params.partId,
+                    part.system.facilityId,
+                    req.params.bomId,
+                ),
+            });
+            if (deleted.count !== 1) {
+                return res.status(404).json({
+                    error: { code: 'BOM_ENTRY_NOT_FOUND', message: 'BOM entry not found' },
+                });
+            }
 
             res.json({ success: true, message: 'BOM entry deleted' });
         } catch (err) {

@@ -42,7 +42,9 @@ beforeEach(() => {
         findFirst: vi.fn().mockResolvedValue(null),
         create: vi.fn(),
         update: vi.fn(),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         delete: vi.fn(),
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
     };
     mockGetTenantPrisma.mockReturnValue(db);
 });
@@ -65,11 +67,17 @@ describe('BOM component parent scope', () => {
         expect(db.part.findFirst).toHaveBeenCalledWith({
             where: {
                 id: 'part-1',
+                companyId: 'company-1',
                 deletedAt: null,
                 system: {
+                    companyId: 'company-1',
                     deletedAt: null,
                     facilityId: { in: ['facility-1'] },
-                    facility: { deletedAt: null, isActive: true },
+                    facility: {
+                        companyId: 'company-1',
+                        deletedAt: null,
+                        isActive: true,
+                    },
                 },
             },
             select: {
@@ -80,20 +88,31 @@ describe('BOM component parent scope', () => {
         expect(res.statusCode).toBe(200);
         expect(db.billOfMaterial.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: {
+                companyId: 'company-1',
                 partId: 'part-1',
                 part: {
+                    companyId: 'company-1',
                     deletedAt: null,
                     system: {
+                        companyId: 'company-1',
                         deletedAt: null,
                         facilityId: 'facility-1',
-                        facility: { deletedAt: null, isActive: true },
+                        facility: {
+                            companyId: 'company-1',
+                            deletedAt: null,
+                            isActive: true,
+                        },
                     },
                 },
                 inventoryItem: {
                     companyId: 'company-1',
                     deletedAt: null,
                     facilityId: 'facility-1',
-                    facility: { deletedAt: null, isActive: true },
+                    facility: {
+                        companyId: 'company-1',
+                        deletedAt: null,
+                        isActive: true,
+                    },
                 },
             },
         }));
@@ -144,7 +163,11 @@ describe('BOM component parent scope', () => {
                 companyId: 'company-1',
                 deletedAt: null,
                 facilityId: 'facility-1',
-                facility: { deletedAt: null, isActive: true },
+                facility: {
+                    companyId: 'company-1',
+                    deletedAt: null,
+                    isActive: true,
+                },
             });
     });
 
@@ -201,7 +224,11 @@ describe('BOM component parent scope', () => {
                 companyId: 'company-1',
                 deletedAt: null,
                 facilityId: 'facility-1',
-                facility: { deletedAt: null, isActive: true },
+                facility: {
+                    companyId: 'company-1',
+                    deletedAt: null,
+                    isActive: true,
+                },
             },
             select: { id: true },
         });
@@ -231,10 +258,133 @@ describe('BOM component parent scope', () => {
                 companyId: 'company-1',
                 deletedAt: null,
                 facilityId: 'facility-1',
-                facility: { deletedAt: null, isActive: true },
+                facility: {
+                    companyId: 'company-1',
+                    deletedAt: null,
+                    isActive: true,
+                },
             },
             select: { id: true },
         });
         expect(db.billOfMaterial.create).toHaveBeenCalledTimes(1);
     });
+
+    it('classifies a transaction-time operational-scope race as a canonical conflict', async () => {
+        db.part.findFirst.mockResolvedValue({ id: 'part-1', system: { facilityId: 'facility-1' } });
+        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1' });
+        db.billOfMaterial.create.mockRejectedValue(Object.assign(
+            new Error('BOM_OPERATIONAL_SCOPE_VIOLATION'),
+            { code: 'P2004', meta: { database_error: 'BOM_OPERATIONAL_SCOPE_VIOLATION' } },
+        ));
+        const res = createMockRes();
+
+        await getRouteHandler('post', '/:partId/bom')(
+            createMockReq({
+                user: createMockUser({ role: UserRole.ADMIN }),
+                params: { partId: 'part-1' },
+                body: { inventoryItemId: 'item-1', quantity: 1 },
+            }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error).toEqual({
+            code: 'BOM_OPERATIONAL_SCOPE_CONFLICT',
+            message: 'BOM operational scope changed; refresh and retry',
+        });
+    });
+
+    it('classifies a create-time unique race as the canonical duplicate conflict', async () => {
+        db.part.findFirst.mockResolvedValue({ id: 'part-1', system: { facilityId: 'facility-1' } });
+        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1' });
+        db.billOfMaterial.create.mockRejectedValue(Object.assign(new Error('duplicate'), {
+            code: 'P2002',
+        }));
+        const res = createMockRes();
+
+        await getRouteHandler('post', '/:partId/bom')(
+            createMockReq({
+                user: createMockUser({ role: UserRole.ADMIN }),
+                params: { partId: 'part-1' },
+                body: { inventoryItemId: 'item-1', quantity: 1 },
+            }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(409);
+        expect(res.body.error.code).toBe('BOM_ENTRY_EXISTS');
+    });
+
+    it('classifies a create-time foreign-key race as canonical metadata-safe not-found', async () => {
+        db.part.findFirst.mockResolvedValue({ id: 'part-1', system: { facilityId: 'facility-1' } });
+        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1' });
+        db.billOfMaterial.create.mockRejectedValue(Object.assign(new Error('foreign key'), {
+            code: 'P2003',
+        }));
+        const res = createMockRes();
+
+        await getRouteHandler('post', '/:partId/bom')(
+            createMockReq({
+                user: createMockUser({ role: UserRole.ADMIN }),
+                params: { partId: 'part-1' },
+                body: { inventoryItemId: 'item-1', quantity: 1 },
+            }),
+            res,
+        );
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error).toEqual({
+            code: 'BOM_REFERENCE_NOT_FOUND',
+            message: 'Part or inventory item not found',
+        });
+    });
+
+    it.each([
+        ['put', 'updateMany'],
+        ['delete', 'deleteMany'],
+    ] as const)(
+        'fails closed for hostile legacy BOM relations on %s without serializing inventory stock',
+        async (method, mutation) => {
+            db.part.findFirst.mockResolvedValue({
+                id: 'part-1',
+                system: { facilityId: 'facility-1' },
+            });
+            db.billOfMaterial[mutation].mockResolvedValue({ count: 0 });
+            db.billOfMaterial.update.mockResolvedValue({
+                id: 'bom-legacy',
+                inventoryItem: { currentStock: 999, minimumStock: 1 },
+            });
+            const res = createMockRes();
+
+            await getRouteHandler(method, '/:partId/bom/:bomId')(
+                createMockReq({
+                    user: createMockUser({ role: UserRole.ADMIN }),
+                    params: { partId: 'part-1', bomId: 'bom-legacy' },
+                    body: method === 'put' ? { quantity: 2 } : {},
+                }),
+                res,
+            );
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error.code).toBe('BOM_ENTRY_NOT_FOUND');
+            expect(db.billOfMaterial[mutation]).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({
+                    id: 'bom-legacy',
+                    companyId: 'company-1',
+                    partId: 'part-1',
+                    part: expect.objectContaining({
+                        companyId: 'company-1',
+                        deletedAt: null,
+                    }),
+                    inventoryItem: expect.objectContaining({
+                        companyId: 'company-1',
+                        deletedAt: null,
+                        facilityId: 'facility-1',
+                    }),
+                }),
+            }));
+            expect(db.billOfMaterial.update).not.toHaveBeenCalled();
+            expect(res.body.data).toBeUndefined();
+        },
+    );
 });
