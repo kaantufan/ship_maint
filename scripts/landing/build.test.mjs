@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { access, mkdtemp, readFile, readdir } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { buildLanding } from './build.mjs';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 test('build writes only declared public files and a generated marker', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
@@ -11,6 +14,8 @@ test('build writes only declared public files and a generated marker', async () 
   assert.ok(result.files.includes('.generated-by-neryth-landing'));
   for (const file of result.files) await access(path.join(outDir, file));
   assert.equal((await readdir(outDir)).some((name) => name.endsWith('.zip')), false);
+  assert.equal((await stat(outDir)).mode & 0o777, 0o755);
+  for (const file of result.files) assert.equal((await stat(path.join(outDir, file))).mode & 0o777, 0o644);
 });
 
 test('build emits a readable Turkish root document', async () => {
@@ -20,4 +25,80 @@ test('build emits a readable Turkish root document', async () => {
   assert.match(html, /<html lang="tr">/);
   assert.match(html, /<main id="main-content">/);
   assert.match(html, /Bakımın dili değişir/);
+});
+
+test('publish restores the previous public tree when staging promotion fails', async () => {
+  const parent = await mkdtemp(path.join(tmpdir(), 'neryth-landing-rollback-'));
+  const outDir = path.join(parent, 'public');
+  await mkdir(outDir);
+  await writeFile(path.join(outDir, 'legacy.txt'), 'legacy\n');
+
+  const stagingPrefixes = [];
+  let failPromotion = true;
+  const fsOps = {
+    mkdtemp: async (prefix) => {
+      stagingPrefixes.push(prefix);
+      return mkdtemp(prefix);
+    },
+    rename: async (source, destination) => {
+      if (failPromotion && destination === outDir && source.startsWith(path.join(parent, '.public.staging-'))) {
+        failPromotion = false;
+        const error = new Error('simulated staging promotion failure');
+        error.code = 'EIO';
+        throw error;
+      }
+      return rename(source, destination);
+    },
+  };
+
+  await assert.rejects(
+    () => buildLanding({ outDir, fsOps }),
+    /simulated staging promotion failure/,
+  );
+
+  assert.equal(stagingPrefixes.length, 1);
+  assert.equal(path.dirname(stagingPrefixes[0]), parent);
+  assert.equal(await readFile(path.join(outDir, 'legacy.txt'), 'utf8'), 'legacy\n');
+  assert.deepEqual(
+    (await readdir(parent)).filter((name) => name.startsWith('.public.')),
+    [],
+  );
+});
+
+test('publish refuses the repository root and filesystem root as targets', async () => {
+  for (const outDir of [repoRoot, path.parse(repoRoot).root]) {
+    await assert.rejects(
+      () => buildLanding({ outDir }),
+      new RegExp(`unsafe target: ${outDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+    );
+  }
+});
+
+test('publish surfaces a rollback failure instead of hiding it', async () => {
+  const parent = await mkdtemp(path.join(tmpdir(), 'neryth-landing-rollback-failure-'));
+  const outDir = path.join(parent, 'public');
+  await mkdir(outDir);
+  await writeFile(path.join(outDir, 'legacy.txt'), 'legacy\n');
+
+  const fsOps = {
+    rename: async (source, destination) => {
+      if (destination === outDir && source.startsWith(path.join(parent, '.public.staging-'))) {
+        const error = new Error('simulated staging promotion failure');
+        error.code = 'EIO';
+        throw error;
+      }
+      if (destination === outDir && source.startsWith(path.join(parent, '.public.backup-'))) {
+        const error = new Error('simulated rollback failure');
+        error.code = 'EIO';
+        throw error;
+      }
+      return rename(source, destination);
+    },
+  };
+
+  await assert.rejects(
+    () => buildLanding({ outDir, fsOps }),
+    (error) => error instanceof AggregateError && /rollback failed/.test(error.message),
+  );
+  assert.equal((await readdir(parent)).some((name) => name.startsWith('.public.backup-')), true);
 });
