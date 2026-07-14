@@ -234,8 +234,10 @@ describe('seedInventoryItemWithOpeningBalance', () => {
         expect(state.movements).toHaveLength(1);
         expect(state.movements[0]).toMatchObject({
             type: 'IN', quantity: 5, previousStock: 0, newStock: 5,
+            reason: 'Seed opening balance',
             inventoryItemId: state.items[0].id, facilityId: 'facility-a',
             inventoryCommandId: state.commands[0].id,
+            maintenanceRecordId: null, workOrderId: null,
             performedById: 'admin-a', performedByNameSnapshot: 'Seed Admin', companyId: 'company-a',
         });
         expect(state.commands[0]).toMatchObject({
