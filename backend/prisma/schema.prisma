@@ -285,6 +285,7 @@ model Company {
   ranks                Rank[]
   maintenanceTypes     MaintenanceType[]
   inventoryItems       InventoryItem[]
+  inventoryCommands    InventoryCommand[]
   suppliers            Supplier[]
   documents            Document[]
   workOrders           WorkOrder[]
@@ -406,6 +407,7 @@ model User {
   maintenanceRecords      MaintenanceRecord[]
   approvedRecords         MaintenanceRecord[]      @relation("ApprovedBy")
   stockMovements          StockMovement[]
+  inventoryCommands       InventoryCommand[] @relation("InventoryCommandActor")
   activityLogs            ActivityLog[]
   notifications           Notification[]
   uploadedDocuments       Document[]               @relation("UploadedDocuments")
@@ -516,8 +518,11 @@ model Facility {
   certificates     Certificate[]
   surveys          Survey[]
   complianceChecks ComplianceCheck[]
+  inventoryItems   InventoryItem[]
+  stockMovements   StockMovement[]
 
   @@unique([identifier, companyId])
+  @@unique([id, companyId])
   @@index([companyId])
   @@map("facilities")
 }
@@ -596,6 +601,7 @@ model Part {
   // V7 Phase 2: Purchase Order line items (B-11 ön gereksinimi)
   purchaseOrderItems PurchaseOrderItem[]
 
+  @@unique([id, companyId])
   @@index([companyId])
   @@index([companyId, nextMaintenanceDate])
   @@index([companyId, systemId])
@@ -883,6 +889,9 @@ model InventoryItem {
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
+  facilityId String?
+  facility   Facility? @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
   supplierId           String?
   supplierNameSnapshot String?
   /// Snapshot of supplier name at time of last association.
@@ -893,7 +902,9 @@ model InventoryItem {
   stockMovements  StockMovement[]
   billOfMaterials BillOfMaterial[]
 
+  @@unique([id, companyId])
   @@index([companyId])
+  @@index([companyId, facilityId, deletedAt])
   @@map("inventory_items")
 }
 
@@ -909,11 +920,11 @@ model BillOfMaterial {
   updatedAt DateTime @updatedAt
 
   partId          String
-  part            Part          @relation(fields: [partId], references: [id], onDelete: Cascade)
+  part            Part          @relation(fields: [partId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   inventoryItemId String
-  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   companyId       String
-  company         Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  company         Company       @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([partId, inventoryItemId])
   @@index([companyId])
@@ -927,6 +938,40 @@ enum StockMovementType {
   ADJUSTMENT
 }
 
+enum InventoryCommandKind {
+  RESTOCK
+  REMOVE
+  COUNT_CORRECTION
+}
+
+enum InventoryCommandStatus {
+  PENDING
+  COMPLETED
+}
+
+model InventoryCommand {
+  id                String                 @id @default(uuid())
+  idempotencyKey    String
+  kind              InventoryCommandKind
+  payloadHash       String
+  status            InventoryCommandStatus @default(PENDING)
+  result            Json?
+  actorId           String?
+  actorNameSnapshot String
+  createdAt         DateTime               @default(now())
+  completedAt       DateTime?
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  actor     User?   @relation("InventoryCommandActor", fields: [actorId], references: [id], onDelete: SetNull)
+  movements StockMovement[]
+
+  @@unique([id, companyId])
+  @@unique([companyId, idempotencyKey])
+  @@index([companyId, createdAt])
+  @@map("inventory_commands")
+}
+
 model StockMovement {
   id            String            @id @default(uuid())
   type          StockMovementType
@@ -937,7 +982,13 @@ model StockMovement {
   createdAt     DateTime          @default(now())
 
   inventoryItemId String
-  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  facilityId String?
+  facility   Facility? @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  inventoryCommandId String?
+  inventoryCommand   InventoryCommand? @relation(fields: [inventoryCommandId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
 
   maintenanceRecordId String?
   maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: SetNull)
@@ -950,11 +1001,13 @@ model StockMovement {
   performedBy             User?   @relation(fields: [performedById], references: [id], onDelete: SetNull)
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([companyId])
   @@index([companyId, createdAt])
   @@index([companyId, inventoryItemId, createdAt])
+  @@index([companyId, facilityId, createdAt])
+  @@index([inventoryCommandId])
   @@map("stock_movements")
 }
 

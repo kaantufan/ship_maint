@@ -19,6 +19,7 @@ const TENANT_SCOPED_MODELS = new Set([
     'workOrderChecklist',
     'inventoryItem',
     'stockMovement',
+    'inventoryCommand',
     'supplier',
     'document',
     'photo',
