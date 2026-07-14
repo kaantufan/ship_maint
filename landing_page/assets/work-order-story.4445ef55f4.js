@@ -88,7 +88,7 @@ function setPinCapability() {
   const reducedMedia = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   const sync = () => {
     const saveData = globalThis.navigator?.connection?.saveData === true;
-    const allowed = Boolean(desktopMedia?.matches) && !Boolean(reducedMedia?.matches) && !saveData;
+    const allowed = desktopMedia?.matches === true && reducedMedia?.matches !== true && !saveData;
     if (allowed) documentElement.dataset.motionPin = 'true';
     else delete documentElement.dataset.motionPin;
   };
