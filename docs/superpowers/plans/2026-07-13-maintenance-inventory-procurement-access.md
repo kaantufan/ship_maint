@@ -143,6 +143,10 @@ Passing legacy tests do not disprove the findings: several tests mock layer boun
 
 ## Delivery Sequence
 
+> **2026-07-14 execution refinement:** CP1 is complete. Tasks 3-12 are superseded for execution detail by three independently reviewed checkpoint plans: [CP2 component and inventory foundation](./2026-07-14-cp2-component-inventory-foundation.md), [CP3 material and procurement workflows](./2026-07-14-cp3-material-procurement-workflows.md), and [CP4 access, SLA, offline, and release](./2026-07-14-cp4-access-sla-offline-release.md). This document remains the audit/decision source; the newer files own exact migration staging, interfaces, test order, reviewer gates, and commits.
+
+The locked execution order is CP2 -> CP3 -> clean admin-branch integration -> CP4. CP2 and CP3 may not be declared complete on mock tests alone; both require PostgreSQL 16 + pgvector migration and concurrency rehearsal. CP4 may not enforce embedding `facilityId NOT NULL` until reconciliation has zero unresolved rows. Every checkpoint requires independent spec and quality reviewers with P0=0, P1=0, and P2=0.
+
 ```text
 PR-1 Security containment (Tasks 1, 2, and Task 4 inventory authorization)
   -> PR-2 Inventory scope/idempotency + component visibility (remaining Task 4, then Task 3)
