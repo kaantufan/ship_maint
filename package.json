@@ -32,7 +32,9 @@
     "test:coverage-governance": "node --test scripts/check-coverage.test.cjs",
     "test:e2e": "playwright test",
     "test:user-audit": "bash scripts/run-user-testing-audit.sh",
-    "audit:work-order-assignees": "npm run audit:work-order-assignees --prefix backend --"
+    "audit:work-order-assignees": "npm run audit:work-order-assignees --prefix backend --",
+    "build:landing": "node scripts/landing/build.mjs",
+    "test:landing:unit": "node --test scripts/landing/*.test.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

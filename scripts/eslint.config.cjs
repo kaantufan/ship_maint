@@ -52,4 +52,10 @@ module.exports = [
             },
         },
     },
+    {
+        files: ['scripts/landing/**/*.mjs'],
+        languageOptions: {
+            sourceType: 'module',
+        },
+    },
 ];
