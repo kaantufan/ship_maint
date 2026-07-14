@@ -151,6 +151,18 @@ function getRouteHandler(router: any, method: string, path: string) {
     throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
 }
 
+function activeSystemScope(facilityIds: string[]) {
+    return {
+        deletedAt: null,
+        facilityId: { in: facilityIds },
+        facility: { deletedAt: null, isActive: true },
+    };
+}
+
+function activePartScope(facilityIds: string[]) {
+    return { deletedAt: null, system: activeSystemScope(facilityIds) };
+}
+
 // ─── Shared setup ───────────────────────────────────────────────────────────
 
 let mockPrisma: MockPrismaClient;
@@ -775,7 +787,7 @@ describe('Dashboard Routes', () => {
             expect(res.body.data[0]).toHaveProperty('facility', 'Vessel Alpha');
         });
 
-        it('scopes upcoming maintenance to personnel assignments', async () => {
+        it('scopes upcoming maintenance to active assigned facilities without a part ACL', async () => {
             const personnel = createMockPersonnel();
             mockPrisma.facilityAssignment.findMany.mockResolvedValue([
                 { facilityId: 'fac-1' } as any,
@@ -794,10 +806,11 @@ describe('Dashboard Routes', () => {
             expect(mockPrisma.part.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        assignments: { some: { userId: personnel.id } },
-                        system: { facilityId: { in: ['fac-1'] } },
+                        system: activeSystemScope(['fac-1']),
                     })})
             );
+            expect(mockPrisma.part.findMany.mock.calls[0][0].where.assignments)
+                .toBeUndefined();
         });
 
         it('returns 500 on error', async () => {
@@ -845,7 +858,7 @@ describe('Dashboard Routes', () => {
             expect(res.body.data[0].daysOverdue).toBeGreaterThanOrEqual(10);
         });
 
-        it('scopes overdue maintenance to personnel assignments', async () => {
+        it('scopes overdue maintenance to active assigned facilities without a part ACL', async () => {
             const personnel = createMockPersonnel();
             mockPrisma.facilityAssignment.findMany.mockResolvedValue([
                 { facilityId: 'fac-1' } as any,
@@ -863,10 +876,11 @@ describe('Dashboard Routes', () => {
             expect(mockPrisma.part.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        assignments: { some: { userId: personnel.id } },
-                        system: { facilityId: { in: ['fac-1'] } },
+                        system: activeSystemScope(['fac-1']),
                     })})
             );
+            expect(mockPrisma.part.findMany.mock.calls[0][0].where.assignments)
+                .toBeUndefined();
         });
 
         it('returns 500 on error', async () => {
@@ -917,7 +931,7 @@ describe('Dashboard Routes', () => {
             expect(res.body.data[0].facility).toBe('Ferry Gamma');
         });
 
-        it('scopes activity to personnel assignments', async () => {
+        it('scopes activity to active assigned facilities without a part ACL', async () => {
             const personnel = createMockPersonnel();
             mockPrisma.facilityAssignment.findMany.mockResolvedValue([
                 { facilityId: 'fac-1' } as any,
@@ -935,11 +949,10 @@ describe('Dashboard Routes', () => {
             expect(mockPrisma.maintenanceRecord.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        part: {
-                            assignments: { some: { userId: personnel.id } },
-                            system: { facilityId: { in: ['fac-1'] } },
-                        }})})
+                        part: activePartScope(['fac-1'])})})
             );
+            expect(mockPrisma.maintenanceRecord.findMany.mock.calls[0][0]
+                .where.part.assignments).toBeUndefined();
         });
 
         it('returns 500 on error', async () => {
@@ -1002,9 +1015,7 @@ describe('Dashboard Routes', () => {
             expect(res.body.success).toBe(true);
             expect(mockPrisma.maintenanceRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
                 where: {
-                    part: {
-                        system: { facilityId: { in: ['fac-manager'] } },
-                    },
+                    part: activePartScope(['fac-manager']),
                 },
             }));
             expect(mockPrisma.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({

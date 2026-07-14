@@ -137,6 +137,18 @@ function userWithRole(role: UserRole) {
     return { ...manager, id: `${role.toLowerCase()}-1`, role };
 }
 
+function activeSystemScope(facilityIds?: string[]) {
+    return {
+        deletedAt: null,
+        ...(facilityIds ? { facilityId: { in: facilityIds } } : {}),
+        facility: { deletedAt: null, isActive: true },
+    };
+}
+
+function activePartScope(facilityIds?: string[]) {
+    return { deletedAt: null, system: activeSystemScope(facilityIds) };
+}
+
 function makeDb() {
     return {
         facilityAssignment: {
@@ -203,7 +215,7 @@ describe('operational facility scope', () => {
         }));
         expect(db.part.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
-                system: { facilityId: { in: ['facility-1'] } },
+                system: activeSystemScope(['facility-1']),
             }),
         }));
         expect(db.user.findMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -261,7 +273,7 @@ describe('operational facility scope', () => {
 
         expect(db.part.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
-                system: { facilityId: { in: ['facility-1'] } },
+                system: activeSystemScope(['facility-1']),
             }),
         }));
         expect(db.system.findMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -270,10 +282,13 @@ describe('operational facility scope', () => {
         expect(db.maintenanceRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
                 part: expect.objectContaining({
-                    system: { facilityId: { in: ['facility-1'] } },
+                    system: activeSystemScope(['facility-1']),
                 }),
             }),
         }));
+        expect(db.part.findMany.mock.calls[0][0].where.assignments).toBeUndefined();
+        expect(db.maintenanceRecord.findMany.mock.calls[0][0].where.part.assignments)
+            .toBeUndefined();
         }
     );
 
@@ -328,7 +343,7 @@ describe('operational facility scope', () => {
             where: {
                 id: 'part-2',
                 deletedAt: null,
-                system: { facilityId: { in: ['facility-1'] } },
+                system: activeSystemScope(['facility-1']),
             },
         }));
 
@@ -351,7 +366,7 @@ describe('operational facility scope', () => {
         expect(db.maintenanceRecord.findFirst).toHaveBeenCalledWith(expect.objectContaining({
             where: {
                 id: 'maintenance-2',
-                part: { system: { facilityId: { in: ['facility-1'] } } },
+                part: activePartScope(['facility-1']),
             },
         }));
     });
@@ -370,7 +385,7 @@ describe('operational facility scope', () => {
             where: {
                 id: 'part-1',
                 deletedAt: null,
-                system: { facilityId: { in: ['facility-1'] } },
+                system: activeSystemScope(['facility-1']),
             },
             select: { id: true },
         });
@@ -427,9 +442,15 @@ describe('operational facility scope', () => {
         );
 
         expect(db.facilityAssignment.findMany).not.toHaveBeenCalled();
-        expect(db.part.findMany.mock.calls[0][0].where.system).toBeUndefined();
+        expect(db.part.findMany.mock.calls[0][0].where.system)
+            .toEqual(activeSystemScope());
+        expect(db.part.findMany.mock.calls[0][0].where.system.facilityId)
+            .toBeUndefined();
         expect(db.system.findMany.mock.calls[0][0].where.facilityId).toBeUndefined();
-        expect(db.maintenanceRecord.findMany.mock.calls[0][0].where.part).toBeUndefined();
+        expect(db.maintenanceRecord.findMany.mock.calls[0][0].where.part)
+            .toEqual(activePartScope());
+        expect(db.maintenanceRecord.findMany.mock.calls[0][0].where.part.system.facilityId)
+            .toBeUndefined();
     });
 
     it('does not request assignment projections for REQUESTER component detail', async () => {
@@ -460,7 +481,7 @@ describe('operational facility scope', () => {
 
         expect(db.part.findMany).toHaveBeenCalledWith(expect.objectContaining({
             where: expect.objectContaining({
-                system: { facilityId: { in: ['facility-1'] } },
+                system: activeSystemScope(['facility-1']),
             }),
         }));
     });
@@ -472,7 +493,7 @@ describe('operational facility scope', () => {
         );
         expect(db.part.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
             where: expect.objectContaining({
-                system: { facilityId: { in: ['facility-1'] } },
+                system: activeSystemScope(['facility-1']),
             }),
         }));
 
@@ -482,7 +503,7 @@ describe('operational facility scope', () => {
         );
         expect(db.maintenanceRecord.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
             where: {
-                part: { system: { facilityId: { in: ['facility-1'] } } },
+                part: activePartScope(['facility-1']),
             },
         }));
 
@@ -492,7 +513,7 @@ describe('operational facility scope', () => {
         );
         expect(db.maintenanceRecord.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
             where: {
-                part: { system: { facilityId: { in: ['facility-1'] } } },
+                part: activePartScope(['facility-1']),
             },
         }));
         expect(db.workOrder.findMany).toHaveBeenLastCalledWith(expect.objectContaining({

@@ -625,7 +625,9 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Part not found');
+            expect(res.body).toEqual({
+                error: { code: 'PART_NOT_FOUND', message: 'Part not found' },
+            });
         });
 
         it('returns 403 when BusinessRuleError contains "No access"', async () => {

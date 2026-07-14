@@ -310,7 +310,9 @@ router.post('/',
             if (error instanceof BusinessRuleError) {
                 const msg = error.message;
                 if (msg.includes('not found')) {
-                    res.status(404).json({ success: false, error: msg });
+                    res.status(404).json({
+                        error: { code: 'PART_NOT_FOUND', message: 'Part not found' },
+                    });
                 } else if (msg.includes('No access')) {
                     res.status(403).json({ success: false, error: msg });
                 } else {
