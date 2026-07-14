@@ -74,6 +74,9 @@ function createEnvironment({ reduced = false } = {}) {
     emitScroll() {
       windowListeners.get('scroll')?.listener();
     },
+    emitResize() {
+      windowListeners.get('resize')?.listener();
+    },
   };
 }
 
@@ -91,6 +94,7 @@ test('controller exposes a reduced preference, one passive scroll loop, and norm
   assert.equal(controller.reduced, false);
   assert.equal(environment.documentObject.documentElement.dataset.motion, 'full');
   assert.equal(environment.windowListeners.get('scroll').options.passive, true);
+  assert.equal(environment.windowListeners.get('resize').options.passive, true);
   controller.register(scene);
   environment.flushFrames();
   assert.equal(updates.length, 1);
@@ -100,8 +104,12 @@ test('controller exposes a reduced preference, one passive scroll loop, and norm
   environment.emitScroll();
   environment.flushFrames();
   assert.equal(updates.length, 2);
+  environment.emitResize();
+  environment.flushFrames();
+  assert.equal(updates.length, 3);
   controller.destroy();
   assert.equal(environment.windowListeners.has('scroll'), false);
+  assert.equal(environment.windowListeners.has('resize'), false);
 });
 
 test('reduced motion never initializes scenes and pauses active scenes on visibility changes', () => {
@@ -132,4 +140,44 @@ test('reduced motion never initializes scenes and pauses active scenes on visibi
   assert.deepEqual(calls, ['init', 'pause', 'resume', 'update', 'destroy']);
   controller.destroy();
   assert.deepEqual(calls, ['init', 'pause', 'resume', 'update', 'destroy']);
+});
+
+test('scene and subscriber errors do not stop sibling updates or teardown', () => {
+  const environment = createEnvironment();
+  const errors = [];
+  const updates = [];
+  const controller = createMotionController({
+    ...environment,
+    reportError: (error, method) => errors.push({ error, method }),
+  });
+  const throwing = {
+    init() {},
+    update() { throw new Error('update failed'); },
+    pause() { throw new Error('pause failed'); },
+    resume() { throw new Error('resume failed'); },
+    destroy() { throw new Error('destroy failed'); },
+  };
+  const healthy = {
+    init() {},
+    update() { updates.push('update'); },
+    pause() { updates.push('pause'); },
+    resume() { updates.push('resume'); },
+    destroy() { updates.push('destroy'); },
+  };
+  controller.subscribe(() => { throw new Error('subscriber failed'); });
+  controller.register(throwing);
+  controller.register(healthy);
+
+  environment.flushFrames();
+  assert.deepEqual(updates, ['update']);
+  environment.emitVisibility(true);
+  environment.emitVisibility(false);
+  environment.flushFrames();
+  assert.deepEqual(updates, ['update', 'pause', 'resume', 'update']);
+  environment.emitMedia(true);
+  assert.deepEqual(updates, ['update', 'pause', 'resume', 'update', 'destroy']);
+  controller.destroy();
+  assert.equal(errors.length, 6);
+  assert.equal(environment.windowListeners.has('scroll'), false);
+  assert.equal(environment.windowListeners.has('resize'), false);
 });

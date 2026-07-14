@@ -7,6 +7,7 @@ test('reduced motion keeps every story state visible and starts no animation', a
   const running = await page.evaluate(() => document.getAnimations().filter((item) => item.playState === 'running').length);
   expect(running).toBe(0);
   await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduce');
-  const sticky = await page.locator('#work-order-story').evaluate((node) => ['sticky', 'fixed'].includes(getComputedStyle(node).position));
+  const sticky = await page.locator('.home-story__record').evaluate((node) => ['sticky', 'fixed'].includes(getComputedStyle(node).position));
   expect(sticky).toBe(false);
+  await expect(page.locator('#work-order-story [data-story-step]')).toHaveCount(5);
 });

@@ -41,10 +41,20 @@ function addMediaListener(media, listener) {
   return noop;
 }
 
-function callScene(scene, method, ...args) {
+function callScene(scene, method, reportError, ...args) {
   const callback = scene?.[method];
-  if (typeof callback !== 'function') return;
-  callback.apply(scene, args);
+  if (typeof callback !== 'function') return true;
+  try {
+    callback.apply(scene, args);
+    return true;
+  } catch (error) {
+    try {
+      reportError(error, method);
+    } catch {
+      // Diagnostics must never become a second failure in the render loop.
+    }
+    return false;
+  }
 }
 
 /**
@@ -56,6 +66,7 @@ export function createMotionController({
   documentObject = globalThis.document,
   windowObject = globalThis.window,
   mediaQuery = windowObject?.matchMedia?.('(prefers-reduced-motion: reduce)'),
+  reportError = (error, method) => globalThis.console?.error?.(`[NerythMotion] ${method} failed`, error),
 } = {}) {
   const documentElement = documentObject?.documentElement;
   const listeners = new Set();
@@ -65,6 +76,7 @@ export function createMotionController({
   let reduced = Boolean(media.matches);
   let destroyed = false;
   let rafId = null;
+  let frameKind = null;
   let pausedByVisibility = Boolean(documentObject?.hidden);
 
   const setMotionAttribute = () => {
@@ -73,17 +85,19 @@ export function createMotionController({
 
   const cancelFrame = () => {
     if (rafId === null) return;
-    if (typeof windowObject?.cancelAnimationFrame === 'function') windowObject.cancelAnimationFrame(rafId);
-    else globalThis.clearTimeout?.(rafId);
+    if (frameKind === 'raf' && typeof windowObject?.cancelAnimationFrame === 'function') windowObject.cancelAnimationFrame(rafId);
+    else if (frameKind === 'timeout') globalThis.clearTimeout?.(rafId);
     rafId = null;
+    frameKind = null;
   };
 
   const updateScenes = (timestamp = 0) => {
     rafId = null;
+    frameKind = null;
     if (destroyed || reduced || pausedByVisibility) return;
     for (const scene of activeScenes) {
       const viewport = getViewportProgress({ scene, documentObject, windowObject });
-      callScene(scene, 'update', viewport.progress, {
+      callScene(scene, 'update', reportError, viewport.progress, {
         rect: viewport.rect,
         root: viewport.target,
         timestamp,
@@ -95,26 +109,43 @@ export function createMotionController({
   const schedule = () => {
     if (destroyed || reduced || pausedByVisibility || rafId !== null) return;
     if (typeof windowObject?.requestAnimationFrame === 'function') {
+      frameKind = 'raf';
       rafId = windowObject.requestAnimationFrame(updateScenes);
     } else {
+      frameKind = 'timeout';
       rafId = globalThis.setTimeout?.(() => updateScenes(Date.now()), 0) ?? null;
+      if (rafId === null) frameKind = null;
     }
   };
 
   const notifyListeners = () => {
-    for (const listener of listeners) listener(reduced);
+    for (const listener of listeners) {
+      try {
+        listener(reduced);
+      } catch (error) {
+        try {
+          reportError(error, 'subscribe');
+        } catch {
+          // Diagnostics must never prevent the next listener from running.
+        }
+      }
+    }
   };
 
   const activateScene = (scene) => {
     if (reduced || destroyed || activeScenes.has(scene)) return;
-    callScene(scene, 'init');
-    activeScenes.add(scene);
+    const initialized = callScene(scene, 'init', reportError);
+    if (initialized) activeScenes.add(scene);
+    else callScene(scene, 'destroy', reportError);
   };
 
   const deactivateScene = (scene) => {
     if (!activeScenes.has(scene)) return;
-    callScene(scene, 'destroy');
-    activeScenes.delete(scene);
+    try {
+      callScene(scene, 'destroy', reportError);
+    } finally {
+      activeScenes.delete(scene);
+    }
   };
 
   const handlePreferenceChange = (event) => {
@@ -139,18 +170,20 @@ export function createMotionController({
     pausedByVisibility = Boolean(documentObject?.hidden);
     if (pausedByVisibility) {
       cancelFrame();
-      for (const scene of activeScenes) callScene(scene, 'pause');
+      for (const scene of activeScenes) callScene(scene, 'pause', reportError);
       return;
     }
-    for (const scene of activeScenes) callScene(scene, 'resume');
+    for (const scene of activeScenes) callScene(scene, 'resume', reportError);
     schedule();
   };
 
   const onScroll = () => schedule();
+  const onResize = () => schedule();
   const removeMediaListener = addMediaListener(media, handlePreferenceChange);
 
   if (typeof windowObject?.addEventListener === 'function') {
     windowObject.addEventListener('scroll', onScroll, { passive: true });
+    windowObject.addEventListener('resize', onResize, { passive: true });
   }
   if (typeof documentObject?.addEventListener === 'function') {
     documentObject.addEventListener('visibilitychange', handleVisibilityChange);
@@ -184,9 +217,46 @@ export function createMotionController({
       if (destroyed) return;
       destroyed = true;
       cancelFrame();
-      removeMediaListener();
-      if (typeof windowObject?.removeEventListener === 'function') windowObject.removeEventListener('scroll', onScroll);
-      if (typeof documentObject?.removeEventListener === 'function') documentObject.removeEventListener('visibilitychange', handleVisibilityChange);
+      try {
+        removeMediaListener();
+      } catch (error) {
+        try {
+          reportError(error, 'media cleanup');
+        } catch {
+          // Continue tearing down listeners even if diagnostics fail.
+        }
+      }
+      if (typeof windowObject?.removeEventListener === 'function') {
+        try {
+          windowObject.removeEventListener('scroll', onScroll);
+        } catch (error) {
+          try {
+            reportError(error, 'scroll cleanup');
+          } catch {
+            // Continue tearing down the remaining listeners.
+          }
+        }
+        try {
+          windowObject.removeEventListener('resize', onResize);
+        } catch (error) {
+          try {
+            reportError(error, 'resize cleanup');
+          } catch {
+            // Listener cleanup is best effort and must remain non-blocking.
+          }
+        }
+      }
+      if (typeof documentObject?.removeEventListener === 'function') {
+        try {
+          documentObject.removeEventListener('visibilitychange', handleVisibilityChange);
+        } catch (error) {
+          try {
+            reportError(error, 'visibility cleanup');
+          } catch {
+            // Scene teardown below still needs to run.
+          }
+        }
+      }
       for (const scene of [...activeScenes]) deactivateScene(scene);
       activeScenes.clear();
       scenes.clear();
