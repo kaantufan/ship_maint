@@ -107,6 +107,14 @@ function WorkOrderCreateModal({
         refetchOnMount: 'always',
     });
     const systems: any[] = systemsQuery.isFetching || systemsQuery.isError ? [] : systemsQuery.data || [];
+    const selectedSystemIsInvalid = Boolean(form.systemId)
+        && systemsQuery.isSuccess
+        && !systemsQuery.isFetching
+        && !systemsQuery.data?.some((system: any) => system.id === form.systemId);
+    const parentScopeBlocked = systemsQuery.isFetching
+        || systemsQuery.isError
+        || selectedSystemIsInvalid
+        || accessChangedLevel !== null;
 
     const partsQuery = useQuery({
         queryKey: queryKeys.parts.bySystem(form.systemId || undefined),
@@ -118,27 +126,20 @@ function WorkOrderCreateModal({
             });
             return data.data || [];
         },
-        enabled: isOpen && Boolean(form.systemId),
+        enabled: isOpen && Boolean(form.systemId) && !parentScopeBlocked,
         retry: false,
         staleTime: 0,
         refetchOnMount: 'always',
     });
-    const parts: any[] = partsQuery.isFetching || partsQuery.isError ? [] : partsQuery.data || [];
-    const selectedSystemIsInvalid = Boolean(form.systemId)
-        && systemsQuery.isSuccess
-        && !systemsQuery.isFetching
-        && !systemsQuery.data?.some((system: any) => system.id === form.systemId);
+    const parts: any[] = parentScopeBlocked || partsQuery.isFetching || partsQuery.isError ? [] : partsQuery.data || [];
     const selectedPartIsInvalid = Boolean(form.partId)
         && partsQuery.isSuccess
         && !partsQuery.isFetching
         && !partsQuery.data?.some((part: any) => part.id === form.partId);
-    const cascadeSubmissionBlocked = systemsQuery.isFetching
-        || systemsQuery.isError
+    const cascadeSubmissionBlocked = parentScopeBlocked
         || partsQuery.isFetching
         || partsQuery.isError
-        || selectedSystemIsInvalid
-        || selectedPartIsInvalid
-        || accessChangedLevel !== null;
+        || selectedPartIsInvalid;
 
     const { data: personnelData, isLoading: personnelLoading } = useQuery({
         queryKey: queryKeys.workOrders.assignablePersonnel(form.facilityId || undefined),
@@ -184,14 +185,14 @@ function WorkOrderCreateModal({
     }, [systemsQuery.data, systemsQuery.isFetching, systemsQuery.isSuccess]);
 
     useEffect(() => {
-        if (!partsQuery.isSuccess || partsQuery.isFetching) return;
+        if (parentScopeBlocked || !partsQuery.isSuccess || partsQuery.isFetching) return;
         setForm((current) => {
             if (!current.partId || partsQuery.data?.some((part: any) => part.id === current.partId)) {
                 return current;
             }
             return { ...current, partId: '' };
         });
-    }, [partsQuery.data, partsQuery.isFetching, partsQuery.isSuccess]);
+    }, [parentScopeBlocked, partsQuery.data, partsQuery.isFetching, partsQuery.isSuccess]);
 
     // Repeat issue check (debounced)
     useEffect(() => {
@@ -403,7 +404,7 @@ function WorkOrderCreateModal({
                             value={form.partId}
                             onChange={(e) => setForm({ ...form, partId: e.target.value })}
                             className="input w-full"
-                            disabled={!form.systemId || partsQuery.isFetching || partsQuery.isError}
+                            disabled={!form.systemId || parentScopeBlocked || partsQuery.isFetching || partsQuery.isError}
                         >
                             <option value="">
                                 {!form.facilityId
@@ -416,9 +417,9 @@ function WorkOrderCreateModal({
                                 <option key={p.id} value={p.id}>{p.name}</option>
                             ))}
                         </select>
-                        {form.systemId && partsQuery.isFetching && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.partsLoading')}</p>}
-                        {form.systemId && partsQuery.isSuccess && !partsQuery.isFetching && parts.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.partsEmpty')}</p>}
-                        {partsQuery.isError && accessChangedLevel !== 'parts' && (
+                        {!parentScopeBlocked && form.systemId && partsQuery.isFetching && <p className="text-xs text-n-muted mt-1" role="status">{i18t('components.partsLoading')}</p>}
+                        {!parentScopeBlocked && form.systemId && partsQuery.isSuccess && !partsQuery.isFetching && parts.length === 0 && <p className="text-xs text-n-muted mt-1">{i18t('components.partsEmpty')}</p>}
+                        {!parentScopeBlocked && partsQuery.isError && accessChangedLevel !== 'parts' && (
                             <div className="mt-1 flex items-center gap-2">
                                 <p className="text-xs text-n-crit">{i18t('components.partsLoadError')}</p>
                                 <button type="button" className="text-xs text-n-accent" onClick={() => void partsQuery.refetch()}>{i18t('components.retry')}</button>

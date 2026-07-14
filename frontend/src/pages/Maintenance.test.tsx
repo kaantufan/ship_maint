@@ -565,6 +565,59 @@ describe('Maintenance deterministic component cascade', () => {
         expect(api.maintenance.create).not.toHaveBeenCalled();
     });
 
+    it('gates cached components until parent and child scopes are authoritative again', async () => {
+        const systemsRefetch = deferred<{ data: Array<{ id: string; name: string }> }>();
+        const partsRefetch = deferred<{ data: Array<{ id: string; name: string }> }>();
+        let systemsMode: 'initial' | 'deferred' | 'recovered' = 'initial';
+        let partsMode: 'initial' | 'deferred' = 'initial';
+        api.systems.getAll.mockImplementation(() => {
+            if (systemsMode === 'deferred') return systemsRefetch.promise;
+            return Promise.resolve({ data: [{ id: 'system-1', name: 'Engine' }] });
+        });
+        api.parts.getAll.mockImplementation(() => {
+            if (partsMode === 'deferred') return partsRefetch.promise;
+            return Promise.resolve({ data: [{ id: 'part-1', name: 'Spark Plug' }] });
+        });
+        const view = renderPage(makeUser('TECHNICIAN', ['MAINTENANCE_CREATE']));
+        const { facility, system, part } = await openCreateCascade();
+
+        fireEvent.change(facility, { target: { value: 'facility-1' } });
+        await screen.findByRole('option', { name: 'Engine' });
+        fireEvent.change(system, { target: { value: 'system-1' } });
+        await screen.findByRole('option', { name: 'Spark Plug' });
+        fireEvent.change(part, { target: { value: 'part-1' } });
+
+        systemsMode = 'deferred';
+        partsMode = 'deferred';
+        const parentRefetch = view.client.refetchQueries({ queryKey: ['systems', 'facility-1'], exact: true });
+        await screen.findByText('components.systemsLoading');
+        expect(part).toBeDisabled();
+        expect(screen.queryByRole('option', { name: 'Spark Plug' })).not.toBeInTheDocument();
+        expect(screen.queryByText('components.partsLoading')).not.toBeInTheDocument();
+        expect(screen.queryByText('components.partsEmpty')).not.toBeInTheDocument();
+        expect(screen.queryByText('components.partsLoadError')).not.toBeInTheDocument();
+
+        systemsRefetch.reject(new Error('systems unavailable'));
+        await parentRefetch;
+        await screen.findByText('components.systemsLoadError');
+        expect(part).toBeDisabled();
+        expect(screen.queryByRole('option', { name: 'Spark Plug' })).not.toBeInTheDocument();
+        expect(screen.queryByText('components.partsLoading')).not.toBeInTheDocument();
+        expect(screen.queryByText('components.partsEmpty')).not.toBeInTheDocument();
+        expect(screen.queryByText('components.partsLoadError')).not.toBeInTheDocument();
+
+        systemsMode = 'recovered';
+        fireEvent.click(screen.getByRole('button', { name: 'components.retry' }));
+        await waitFor(() => expect(api.parts.getAll).toHaveBeenCalledTimes(2));
+        expect(await screen.findByText('components.partsLoading')).toBeInTheDocument();
+        expect(part).toBeDisabled();
+        expect(screen.queryByRole('option', { name: 'Spark Plug' })).not.toBeInTheDocument();
+
+        partsRefetch.resolve({ data: [{ id: 'part-1', name: 'Spark Plug' }] });
+        expect(await screen.findByRole('option', { name: 'Spark Plug' })).toBeInTheDocument();
+        expect(part).not.toBeDisabled();
+    });
+
     it('clears facility, system, and component across close and reopen', async () => {
         api.systems.getAll.mockResolvedValue({ data: [{ id: 'system-1', name: 'Engine' }] });
         api.parts.getAll.mockResolvedValue({ data: [{ id: 'part-1', name: 'Spark Plug' }] });
