@@ -1,5 +1,6 @@
 import { SALES_EMAIL } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
+import { renderSectorAtlas } from './sectors.mjs';
 
 const demoSubjects = Object.freeze({
   tr: 'Neryth Demo Talebi',
@@ -110,12 +111,7 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
     </div>
   </section>
 
-  <section id="sector-atlas" class="home-section home-atlas" aria-labelledby="sector-title" data-motion-scene="sector-atlas">
-    <div class="container home-section__grid">
-      <div class="home-section__intro"><p class="home-section__index" aria-hidden="true">02</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Bağlamı koruyan' : 'Context-aware')}</p><h2 id="sector-title">${escapeHtml(copy.sectors.title)}</h2></div>
-      <div class="home-atlas__body"><p class="home-atlas__lead">${escapeHtml(locale === 'tr' ? 'Sektör değişir; kayıt disiplininin omurgası aynı kalır.' : 'The sector changes; the backbone of a good record stays clear.')}</p>${renderList(copy.sectors.featured, 'home-sector-list')}</div>
-    </div>
-  </section>
+  ${renderSectorAtlas({ locale, compact: true })}
 
   <section id="work-order-story" class="home-section home-story" aria-labelledby="work-order-title" data-motion-scene="work-order-story">
     <div class="container home-story__grid">

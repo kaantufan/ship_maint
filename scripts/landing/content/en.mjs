@@ -50,11 +50,58 @@ const enPages = Object.freeze({
   }),
 });
 
+const enSectorAtlas = Object.freeze({
+  default: Object.freeze({ name: 'General maintenance', proofLine: 'Keep assets, maintenance plans, and work-order records in one operating flow.', terms: ['Asset', 'Planned maintenance', 'Work order'], imageKey: null, href: '/en/sectors.html#sector-default' }),
+  maritime: Object.freeze({ name: 'Maritime', proofLine: 'Carry vessel, machinery, and shift context together in the maintenance record.', terms: ['Vessel', 'Engine room', 'Shift'], imageKey: null, href: '/en/sectors.html#sector-maritime' }),
+  aviation: Object.freeze({ name: 'Aviation', proofLine: 'Organize aviation maintenance checks and evidence steps in one record chain.', terms: ['Airworthiness', 'Checklist', 'Evidence'], imageKey: null, href: '/en/sectors.html#sector-aviation' }),
+  manufacturing: Object.freeze({ name: 'Manufacturing', proofLine: 'Bring line, equipment, and downtime context into work-order prioritization.', terms: ['Line', 'Equipment', 'Downtime'], imageKey: null, href: '/en/sectors.html#sector-manufacturing' }),
+  facility: Object.freeze({ name: 'Facility management', proofLine: 'Connect building, area, and service requests to work orders the team can follow.', terms: ['Building', 'Area', 'Service request'], imageKey: null, href: '/en/sectors.html#sector-facility' }),
+  transportation: Object.freeze({ name: 'Transportation', proofLine: 'Keep vehicle, route, and meter context alongside field records.', terms: ['Vehicle', 'Route', 'Meter'], imageKey: null, href: '/en/sectors.html#sector-transportation' }),
+  energy: Object.freeze({ name: 'Energy', proofLine: 'Organize measurement and maintenance steps for field equipment by facility.', terms: ['Equipment', 'Measurement', 'Facility'], imageKey: null, href: '/en/sectors.html#sector-energy' }),
+  telecommunications: Object.freeze({ name: 'Telecommunications', proofLine: 'Bring field assets and intervention steps together with facility and team context.', terms: ['Field asset', 'Intervention', 'Team'], imageKey: null, href: '/en/sectors.html#sector-telecommunications' }),
+  agriculture: Object.freeze({ name: 'Agriculture', proofLine: 'Keep equipment, plot, and seasonal maintenance work in one plan and record flow.', terms: ['Equipment', 'Plot', 'Seasonal maintenance'], imageKey: null, href: '/en/sectors.html#sector-agriculture' }),
+  construction: Object.freeze({ name: 'Construction', proofLine: 'Make site assets and field checks visible through accountable team steps.', terms: ['Site', 'Field check', 'Accountable team'], imageKey: null, href: '/en/sectors.html#sector-construction' }),
+  water: Object.freeze({ name: 'Water & wastewater', proofLine: 'Bring pump, line, and facility maintenance records together with measurement context.', terms: ['Pump', 'Line', 'Facility'], imageKey: null, href: '/en/sectors.html#sector-water' }),
+});
+
+const enProduct = Object.freeze({
+  kicker: 'Two roles · One record chain',
+  lead: 'The technician turns a field signal into evidence; the manager follows the same record through priority, assignment, and reporting.',
+  syntheticLabel: 'SYNTHETIC / DEMO',
+  domain: 'app.neryth.com',
+  journeys: Object.freeze([
+    Object.freeze({
+      id: 'technician',
+      role: 'Technician',
+      title: 'Turn the field signal into a record.',
+      steps: Object.freeze([
+        Object.freeze({ id: 'receive', label: 'Receive', detail: 'See the assigned work with its priority and facility context.', signal: 'WO-DEMO-2041 · New' }),
+        Object.freeze({ id: 'inspect', label: 'Inspect', detail: 'Open the checklist and existing maintenance note in the same record.', signal: 'Checklist · 04 steps' }),
+        Object.freeze({ id: 'record', label: 'Record evidence', detail: 'Attach field evidence such as a photo, meter reading, or sign-off.', signal: 'Evidence · 03 items' }),
+        Object.freeze({ id: 'sync', label: 'Sync', detail: 'Move changes into the record chain when the connection returns.', signal: 'Sync · Ready' }),
+      ]),
+    }),
+    Object.freeze({
+      id: 'manager',
+      role: 'Manager',
+      title: 'Carry the same record into a decision.',
+      steps: Object.freeze([
+        Object.freeze({ id: 'prioritize', label: 'Prioritize', detail: 'Order open work by facility and operational context.', signal: 'Queue · 08 open' }),
+        Object.freeze({ id: 'assign', label: 'Assign', detail: 'Route the work to the right team member and facility role.', signal: 'Assignment · Field team' }),
+        Object.freeze({ id: 'verify', label: 'Verify', detail: 'Review field evidence and completed checklist steps.', signal: 'Review · Evidence found' }),
+        Object.freeze({ id: 'report', label: 'Report', detail: 'Carry closing evidence into an operations-facing report.', signal: 'Report · Ready' }),
+      ]),
+    }),
+  ]),
+});
+
 export const en = Object.freeze({
   locale: 'en',
   direction: 'ltr',
   languageName: 'English',
   alternateLanguageName: 'Türkçe',
+  sectorAtlas: enSectorAtlas,
+  product: enProduct,
   home: Object.freeze({
     hero: Object.freeze({
       eyebrow: '11 sectors · One record chain',

@@ -122,11 +122,13 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
   const stylesheets = [
     renderAssetLink(assetMap, 'css/tokens.css', 'rel="stylesheet"'),
     renderAssetLink(assetMap, 'css/base.css', 'rel="stylesheet"'),
+    routeId !== 'home' ? renderAssetLink(assetMap, 'css/pages.css', 'rel="stylesheet"') : '',
     routeId === 'home' ? renderAssetLink(assetMap, 'css/home.css', 'rel="stylesheet"') : '',
   ].filter(Boolean).join('\n    ');
   const scripts = [
     renderAssetScript(assetMap, 'js/bootstrap.js'),
     renderAssetScript(assetMap, 'js/navigation.js'),
+    routeId === 'sectors' ? renderAssetScript(assetMap, 'js/sector-atlas.js') : '',
     routeId === 'home' ? renderAssetScript(assetMap, 'js/motion.js') : '',
     routeId === 'home' ? renderAssetScript(assetMap, 'js/work-order-story.js') : '',
   ].filter(Boolean).join('\n    ');

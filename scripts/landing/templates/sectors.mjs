@@ -1,0 +1,125 @@
+import { escapeHtml } from '../escape-html.mjs';
+import { en } from '../content/en.mjs';
+import { tr } from '../content/tr.mjs';
+
+export const SECTOR_IDS = Object.freeze([
+  'default',
+  'maritime',
+  'aviation',
+  'manufacturing',
+  'facility',
+  'transportation',
+  'energy',
+  'telecommunications',
+  'agriculture',
+  'construction',
+  'water',
+]);
+
+const COMPACT_IDS = Object.freeze(['maritime', 'aviation', 'manufacturing', 'energy', 'water']);
+
+function getLanguage(locale, content) {
+  if (content?.sectorAtlas) return content;
+  if (locale === 'tr') return tr;
+  if (locale === 'en') return en;
+  throw new Error(`Unsupported landing locale: ${locale}`);
+}
+
+function getSectors(language) {
+  const entries = language.sectorAtlas;
+  if (!entries || typeof entries !== 'object') throw new Error('Missing sector atlas content');
+  for (const id of SECTOR_IDS) {
+    const sector = entries[id];
+    if (!sector || typeof sector.name !== 'string' || typeof sector.proofLine !== 'string' || !Array.isArray(sector.terms) || !Object.hasOwn(sector, 'imageKey') || typeof sector.href !== 'string') {
+      throw new Error(`Incomplete sector atlas content: ${id}`);
+    }
+  }
+  return entries;
+}
+
+function renderTerms(terms) {
+  return `<ul class="sector-panel__terms">${terms.map((term) => `<li>${escapeHtml(term)}</li>`).join('')}</ul>`;
+}
+
+function renderFeaturedCard({ id, sector }) {
+  return `<a class="sector-feature-card" href="${escapeHtml(sector.href)}" data-sector-featured-link="${escapeHtml(id)}">
+    <span class="sector-feature-card__name">${escapeHtml(sector.name)}</span>
+    <span class="sector-feature-card__arrow" aria-hidden="true">↗</span>
+  </a>`;
+}
+
+function renderTab({ id, sector, index }) {
+  const selected = index === 0;
+  return `<button class="sector-tab" id="sector-tab-${escapeHtml(id)}" type="button" role="tab" aria-controls="sector-panel-${escapeHtml(id)}" aria-selected="${selected}" tabindex="${selected ? '0' : '-1'}" data-sector-tab="${escapeHtml(id)}">${escapeHtml(sector.name)}</button>`;
+}
+
+function renderPanel({ id, sector, index }) {
+  const panelId = `sector-panel-${id}`;
+  const tabId = `sector-tab-${id}`;
+  const visualLabel = sector.imageKey ?? 'none';
+  return `<article class="sector-panel" id="${escapeHtml(panelId)}" role="tabpanel" aria-labelledby="${escapeHtml(tabId)}" tabindex="0" data-sector-panel="${escapeHtml(id)}" data-image-key="${escapeHtml(visualLabel)}" data-sector-index="${index}">
+    <div class="sector-panel__index" aria-hidden="true">${String(index + 1).padStart(2, '0')}</div>
+    <div class="sector-panel__copy">
+      <p class="eyebrow">${escapeHtml(sector.name)}</p>
+      <h3>${escapeHtml(sector.proofLine)}</h3>
+      <p class="sector-panel__note">${escapeHtml(sector.imageKey ? `Visual reference: ${sector.imageKey}` : 'Text-first sector view')}</p>
+      ${renderTerms(sector.terms)}
+    </div>
+  </article>`;
+}
+
+function renderNativeSelect({ sectors, locale }) {
+  const label = locale === 'tr' ? 'Sektör seçin' : 'Choose a sector';
+  return `<label class="sector-atlas__select-label" for="sector-select">${escapeHtml(label)}
+    <select id="sector-select" class="sector-atlas__select" data-sector-select>
+      ${SECTOR_IDS.map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(sectors[id].name)}</option>`).join('')}
+    </select>
+  </label>`;
+}
+
+function renderFullAtlas({ language, locale, sectors }) {
+  const label = locale === 'tr' ? 'Sektörler' : 'Sectors';
+  const intro = locale === 'tr'
+    ? 'Sektör dili değişir; iş emrinin kayıt disiplini görünür kalır.'
+    : 'The sector language changes; the record discipline of a work order stays visible.';
+  return `<section id="sector-atlas" class="sector-atlas sector-atlas--full" aria-labelledby="sector-atlas-title" data-sector-atlas>
+    <div class="container">
+      <div class="sector-atlas__header">
+        <div><p class="eyebrow">${escapeHtml(label)}</p><h2 id="sector-atlas-title">${escapeHtml(language.pages.sectors.heading)}</h2></div>
+        <p class="sector-atlas__intro">${escapeHtml(intro)}</p>
+      </div>
+      <div class="sector-atlas__featured" aria-label="${escapeHtml(locale === 'tr' ? 'Öne çıkan sektörler' : 'Featured sectors')}">
+        ${COMPACT_IDS.slice(0, 3).map((id) => renderFeaturedCard({ id, sector: sectors[id] })).join('')}
+      </div>
+      <div class="sector-atlas__mobile-control">${renderNativeSelect({ sectors, locale })}</div>
+      <div class="sector-atlas__tabs-wrap">
+        <div class="sector-atlas__tabs" role="tablist" aria-label="${escapeHtml(locale === 'tr' ? 'Sektör seçimi' : 'Sector selection')}" data-sector-tabs>
+          ${SECTOR_IDS.map((id, index) => renderTab({ id, sector: sectors[id], index })).join('')}
+        </div>
+      </div>
+      <div class="sector-atlas__panels">
+        ${SECTOR_IDS.map((id, index) => renderPanel({ id, sector: sectors[id], index })).join('')}
+      </div>
+    </div>
+  </section>`;
+}
+
+function renderCompactAtlas({ language, locale, sectors }) {
+  const intro = locale === 'tr'
+    ? 'Sektör değişir; kayıt disiplininin omurgası aynı kalır.'
+    : 'The sector changes; the backbone of a good record stays clear.';
+  const explore = locale === 'tr' ? '11 sektörün tamamını incele' : 'Explore all 11 sectors';
+  const href = locale === 'tr' ? '/cozumler.html' : '/en/sectors.html';
+  return `<section id="sector-atlas" class="home-section home-atlas sector-atlas sector-atlas--compact" aria-labelledby="sector-title" data-sector-atlas data-motion-scene="sector-atlas">
+    <div class="container home-section__grid">
+      <div class="home-section__intro"><p class="home-section__index" aria-hidden="true">02</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Bağlamı koruyan' : 'Context-aware')}</p><h2 id="sector-title">${escapeHtml(language.home.sectors.title)}</h2></div>
+      <div class="home-atlas__body"><p class="home-atlas__lead">${escapeHtml(intro)}</p><div class="sector-atlas__compact-list">${COMPACT_IDS.map((id) => renderFeaturedCard({ id, sector: sectors[id] })).join('')}</div><a class="text-link" href="${escapeHtml(href)}">${escapeHtml(explore)} <span aria-hidden="true">↗</span></a></div>
+    </div>
+  </section>`;
+}
+
+export function renderSectorAtlas({ locale = 'tr', compact = false, content } = {}) {
+  const language = getLanguage(locale, content);
+  const sectors = getSectors(language);
+  return compact ? renderCompactAtlas({ language, locale, sectors }) : renderFullAtlas({ language, locale, sectors });
+}

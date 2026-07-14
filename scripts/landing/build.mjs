@@ -7,9 +7,12 @@ import { checkRelease } from './release-check.mjs';
 import { ROUTES } from './config.mjs';
 import { en } from './content/en.mjs';
 import { tr } from './content/tr.mjs';
+import { escapeHtml } from './escape-html.mjs';
 import { renderLayout } from './templates/layout.mjs';
 import { renderHome } from './templates/home.mjs';
+import { renderProductPage } from './templates/product.mjs';
 import { renderSimplePage } from './templates/page.mjs';
+import { renderSectorAtlas } from './templates/sectors.mjs';
 import { checkMedia } from './media-check.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -108,9 +111,19 @@ function outputPathForRoute(route, locale) {
 function renderRoute({ locale, routeId, assetMap }) {
   const language = locale === 'tr' ? tr : en;
   const page = language.pages[routeId];
-  const body = routeId === 'home'
-    ? renderHome({ copy: language.home, locale, assetMap })
-    : renderSimplePage({ page, language, locale, routeId });
+  let body;
+  if (routeId === 'home') body = renderHome({ copy: language.home, locale, assetMap });
+  else if (routeId === 'sectors') {
+    body = `<div class="page-shell page-shell--sectors">
+      <section class="page-intro container" aria-labelledby="page-title">
+        <p class="eyebrow">${escapeHtml(page.eyebrow)}</p>
+        <h1 id="page-title">${escapeHtml(page.heading)}</h1>
+        <p class="page-intro__lead">${escapeHtml(page.intro)}</p>
+      </section>
+      ${renderSectorAtlas({ locale })}
+    </div>`;
+  } else if (routeId === 'product') body = renderProductPage({ page, language, locale });
+  else body = renderSimplePage({ page, language, locale, routeId });
   return renderLayout({
     locale,
     routeId,
