@@ -69,6 +69,8 @@ export const queryKeys = {
     // Inventory
     inventory: {
         all: () => ['inventory'] as const,
+        capabilities: () => ['inventory', 'capabilities'] as const,
+        legacy: () => ['inventory', 'legacy'] as const,
         list: (params: InventoryListParams = {}) => ['inventory', 'list', params] as const,
         forBom: (facilityId: string) => {
             if (typeof facilityId !== 'string' || !facilityId.trim()) {
