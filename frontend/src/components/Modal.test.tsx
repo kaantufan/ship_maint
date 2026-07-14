@@ -22,6 +22,8 @@ import { render, screen, fireEvent, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import Modal from './Modal';
 
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+
 // Render portal inline (happy-dom has no real body portal attachment).
 vi.mock('react-dom', async (importOriginal) => {
     const actual = await importOriginal<typeof import('react-dom')>();
@@ -192,7 +194,7 @@ describe('Modal — focus and interaction (B6)', () => {
             // X-close-button. With the B6 fix, only isOpen changes trigger
             // Effect A — a parent re-render changing onClose identity must not.
             const activeEl = document.activeElement;
-            const xCloseButton = document.querySelector('[aria-label="Close dialog"]');
+            const xCloseButton = screen.getByRole('button', { name: 'common.close' });
             expect(activeEl).not.toBe(xCloseButton);
         } finally {
             window.requestAnimationFrame = origRAF;
@@ -231,9 +233,19 @@ describe('Modal — focus and interaction (B6)', () => {
 
         // Tab from last focusable — should wrap to first (the X close button)
         fireEvent.keyDown(document, { key: 'Tab', shiftKey: false });
-        // We verify that Tab key event reaches the modal's keydown handler
-        // (no assertion on exact element — DOM cycle depends on modal content)
-        // The important thing: no error thrown means the handler ran
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'common.close' }));
+    });
+
+    it('localizes the close name and exposes a 44px minimum hit target', async () => {
+        await renderAndFlush(
+            <Modal isOpen title="Accessible close" onClose={() => {}}>
+                <p>Content</p>
+            </Modal>
+        );
+
+        const closeButton = screen.getByRole('button', { name: 'common.close' });
+        expect(closeButton).toHaveClass('min-h-11', 'min-w-11');
+        expect(closeButton).not.toHaveAttribute('aria-label', 'Close dialog');
     });
 
     // -----------------------------------------------------------------------

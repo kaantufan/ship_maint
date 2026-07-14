@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import React, { useEffect } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Inventory from './Inventory';
+import { clearInventoryCommandRegistry } from '../services/inventoryCommandRegistry';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 
@@ -48,29 +50,46 @@ vi.mock('../components/SearchInput', () => ({
 vi.mock('../components/HintButton', () => ({ default: () => null }));
 vi.mock('../components/StockLevelBar', () => ({ default: () => null }));
 vi.mock('../components/ConfirmDialog', () => ({
-    default: ({ isOpen, onConfirm, title, confirmText }: {
+    default: ({ isOpen, onClose, onConfirm, title, confirmText, cancelText }: {
         isOpen: boolean;
+        onClose: () => void;
         onConfirm: () => void;
         title: string;
         confirmText: string;
+        cancelText: string;
     }) => isOpen ? (
         <section role="dialog" aria-label={title}>
+            <button type="button" onClick={onClose}>{cancelText}</button>
             <button type="button" onClick={onConfirm}>{confirmText}</button>
         </section>
     ) : null,
 }));
 vi.mock('../components/Modal', () => ({
-    default: ({ isOpen, onClose, title, children }: {
+    default: function MockModal({ isOpen, onClose, title, children }: {
         isOpen: boolean;
         onClose: () => void;
         title: string;
         children: React.ReactNode;
-    }) => isOpen ? (
-        <section role="dialog" aria-label={title}>
-            <button type="button" onClick={onClose}>test.close</button>
-            {children}
-        </section>
-    ) : null,
+    }) {
+        useEffect(() => {
+            if (!isOpen) return undefined;
+            const closeOnEscape = (event: KeyboardEvent) => {
+                if (event.key === 'Escape') onClose();
+            };
+            document.addEventListener('keydown', closeOnEscape);
+            return () => document.removeEventListener('keydown', closeOnEscape);
+        }, [isOpen, onClose]);
+        return isOpen ? (
+            <section role="dialog" aria-label={title} onClick={(event) => {
+                if (event.target === event.currentTarget) onClose();
+            }}>
+                <div>
+                    <button type="button" onClick={onClose}>test.close</button>
+                    {children}
+                </div>
+            </section>
+        ) : null;
+    },
 }));
 
 const facilities = [
@@ -140,9 +159,28 @@ async function openAdjustment(itemName = 'Spark Plug') {
     return { user, dialog: screen.getByRole('dialog', { name: `inventory.adjustItemTitle:${itemName}` }) as HTMLElement };
 }
 
+async function openMapping() {
+    const user = userEvent.setup();
+    const legacyToggle = await screen.findByRole('button', { name: 'inventory.legacyReconciliation' });
+    if (!screen.queryByText('Legacy Seal')) await user.click(legacyToggle);
+    await user.click(await screen.findByRole('button', { name: 'inventory.assignFacilityTitle:Legacy Seal' }));
+    return {
+        user,
+        dialog: screen.getByRole('dialog', { name: 'inventory.assignFacilityTitle:Legacy Seal' }) as HTMLElement,
+    };
+}
+
+async function fillAndSubmitMapping(dialog: HTMLElement, user: ReturnType<typeof userEvent.setup>, facilityId = 'facility-1', reason = 'Physical register') {
+    await user.selectOptions(within(dialog).getByLabelText('inventory.facility'), facilityId);
+    await user.clear(within(dialog).getByLabelText('inventory.mappingReason'));
+    await user.type(within(dialog).getByLabelText('inventory.mappingReason'), reason);
+    await user.click(within(dialog).getByRole('button', { name: /inventory\.(assignFacilityAction|retrySameCommand)/ }));
+}
+
 describe('Inventory facility-safe operations', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        clearInventoryCommandRegistry();
         mocks.inventoryAPI.getCapabilities.mockResolvedValue({
             success: true,
             data: { view: true, manageCatalog: true, adjust: true, assignLegacyFacility: true },
@@ -163,14 +201,14 @@ describe('Inventory facility-safe operations', () => {
     it('keeps mutations closed while capabilities load and obeys server capabilities over local role', async () => {
         let resolveCapabilities!: (value: unknown) => void;
         mocks.inventoryAPI.getCapabilities.mockReturnValueOnce(new Promise((resolve) => { resolveCapabilities = resolve; }));
-        const { unmount } = renderPage('SUPER_ADMIN');
+        const { queryClient, unmount } = renderPage('SUPER_ADMIN');
 
         expect((await screen.findAllByText('Spark Plug')).length).toBeGreaterThan(0);
         expect(screen.queryByRole('button', { name: 'common.newItem' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /inventory.adjustItem/ })).not.toBeInTheDocument();
 
         resolveCapabilities({ success: true, data: { view: true, manageCatalog: false, adjust: false, assignLegacyFacility: false } });
-        await waitFor(() => expect(mocks.inventoryAPI.getCapabilities).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(queryClient.getQueryState(['inventory', 'capabilities'])?.status).toBe('success'));
         expect(screen.queryByRole('button', { name: 'common.newItem' })).not.toBeInTheDocument();
 
         unmount();
@@ -194,6 +232,7 @@ describe('Inventory facility-safe operations', () => {
         ));
         expect(screen.getByTestId('inventory-desktop')).toHaveClass('md:block');
         expect(screen.getByTestId('inventory-mobile')).toHaveClass('md:hidden');
+        expect(screen.getByRole('combobox', { name: 'inventory.facilityFilter' }).closest('section')).toHaveClass('xl:grid-cols-[minmax(240px,1fr)_280px_auto_auto]');
     });
 
     it('creates in an explicitly selected facility without submitting canonical stock state', async () => {
@@ -229,17 +268,21 @@ describe('Inventory facility-safe operations', () => {
 
         await waitFor(() => expect(mocks.inventoryAPI.adjust).toHaveBeenCalledTimes(1));
         const command = mocks.inventoryAPI.adjust.mock.calls[0][1];
-        expect(command).toEqual(expect.objectContaining({ type, [amountField]: Number(amount), expectedVersion: 7, idempotencyKey: expect.any(String) }));
-        expect(command).not.toHaveProperty(type === 'COUNT_CORRECTION' ? 'quantity' : 'newQuantity');
-        expect(command).not.toHaveProperty('currentStock');
-        expect(command).not.toHaveProperty('facilityId');
+        const reason = type === 'RESTOCK' ? {} : { reason: 'Cycle count' };
+        expect(command).toEqual({
+            type,
+            [amountField]: Number(amount),
+            ...reason,
+            expectedVersion: 7,
+            idempotencyKey: expect.any(String),
+        });
         expect(screen.queryByRole('option', { name: /transfer/i })).not.toBeInTheDocument();
     });
 
-    it('requires a reason for remove and count correction', async () => {
+    it.each(['REMOVE', 'COUNT_CORRECTION'] as const)('requires a reason for %s', async (type) => {
         renderPage();
         const { user, dialog } = await openAdjustment();
-        await user.selectOptions(within(dialog).getByLabelText('inventory.movementType'), 'REMOVE');
+        await user.selectOptions(within(dialog).getByLabelText('inventory.movementType'), type);
         await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
         expect(await within(dialog).findByText('inventory.reasonRequired')).toBeInTheDocument();
         expect(mocks.inventoryAPI.adjust).not.toHaveBeenCalled();
@@ -395,5 +438,299 @@ describe('Inventory facility-safe operations', () => {
         const user = userEvent.setup();
         await user.click(screen.getByRole('button', { name: 'common.retry' }));
         await waitFor(() => expect(mocks.inventoryAPI.getAll).toHaveBeenCalledTimes(2));
+    });
+
+    it('fails closed while fresh capabilities are refetching and after a refetch error', async () => {
+        let rejectCapabilities!: (reason: unknown) => void;
+        mocks.inventoryAPI.getCapabilities
+            .mockResolvedValueOnce({ success: true, data: { view: true, manageCatalog: true, adjust: true, assignLegacyFacility: true } })
+            .mockReturnValueOnce(new Promise((_, reject) => { rejectCapabilities = reject; }));
+        const { queryClient } = renderPage();
+        expect(await screen.findByRole('button', { name: 'common.newItem' })).toBeInTheDocument();
+
+        void queryClient.invalidateQueries({ queryKey: ['inventory', 'capabilities'] });
+        await waitFor(() => expect(screen.queryByRole('button', { name: 'common.newItem' })).not.toBeInTheDocument());
+        rejectCapabilities(new Error('capability endpoint offline'));
+        expect(await screen.findByText('inventory.capabilitiesFailed')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'common.newItem' })).not.toBeInTheDocument();
+    });
+
+    it.each(['catalog', 'adjustment', 'mapping', 'delete'] as const)('closes an open %s workflow when its capability is revoked', async (workflow) => {
+        const { queryClient } = renderPage();
+        const user = userEvent.setup();
+        if (workflow === 'catalog') {
+            await user.click(await screen.findByRole('button', { name: 'common.newItem' }));
+            expect(screen.getByRole('dialog', { name: 'inventory.newItem' })).toBeInTheDocument();
+        } else if (workflow === 'adjustment') {
+            await openAdjustment();
+        } else if (workflow === 'mapping') {
+            await openMapping();
+        } else {
+            const row = (await screen.findAllByText('Spark Plug'))[0].closest('[data-inventory-item]');
+            if (!row) throw new Error('Inventory item row missing');
+            await user.click(within(row as HTMLElement).getByRole('button', { name: 'inventory.deleteItemTitle:Spark Plug' }));
+            expect(screen.getByRole('dialog', { name: 'inventory.deleteItem' })).toBeInTheDocument();
+        }
+
+        queryClient.setQueryData(['inventory', 'capabilities'], {
+            success: true,
+            data: {
+                view: true,
+                manageCatalog: workflow === 'adjustment' || workflow === 'mapping',
+                adjust: workflow !== 'adjustment',
+                assignLegacyFacility: workflow !== 'mapping',
+            },
+        });
+        await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    });
+
+    it('renders distinct facility loading, error with retry, and empty states while create stays fail-closed', async () => {
+        let rejectFacilities!: (reason: unknown) => void;
+        mocks.facilitiesAPI.getAll.mockReturnValueOnce(new Promise((_, reject) => { rejectFacilities = reject; }));
+        renderPage();
+        expect(await screen.findByText('inventory.facilitiesLoading')).toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: 'common.newItem' })).toBeDisabled();
+
+        rejectFacilities(new Error('facility endpoint offline'));
+        expect(await screen.findByText('inventory.facilitiesLoadFailed')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'common.newItem' })).toBeDisabled();
+
+        mocks.facilitiesAPI.getAll.mockResolvedValueOnce({ data: [] });
+        await userEvent.setup().click(screen.getByRole('button', { name: 'inventory.retryFacilities' }));
+        expect(await screen.findByText('inventory.noAccessibleFacilities')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'common.newItem' })).toBeDisabled();
+    });
+
+    it('shows an explicit legacy mapping blocker when facilities are unusable', async () => {
+        mocks.facilitiesAPI.getAll.mockRejectedValueOnce(new Error('offline'));
+        renderPage();
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'inventory.legacyReconciliation' }));
+        expect(await screen.findByText('inventory.mappingFacilitiesBlocked')).toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: 'inventory.assignFacilityTitle:Legacy Seal' })).toBeDisabled();
+    });
+
+    it.each([408, 425, 429, 500, 502, 503, 504])('treats HTTP %s as uncertain and retries an adjustment with the same key', async (status) => {
+        mocks.inventoryAPI.adjust
+            .mockRejectedValueOnce({ response: { status, data: { error: { code: 'UPSTREAM_FAILURE', message: 'raw upstream text' } } } })
+            .mockResolvedValueOnce({ success: true, data: {} });
+        renderPage();
+        const { user, dialog } = await openAdjustment();
+        await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
+        await waitFor(() => expect(mocks.inventoryAPI.adjust).toHaveBeenCalledTimes(1));
+        const firstKey = mocks.inventoryAPI.adjust.mock.calls[0][1].idempotencyKey;
+        expect(await within(dialog).findByText('inventory.uncertainRetry')).toBeInTheDocument();
+        expect(mocks.toast.error).not.toHaveBeenCalledWith('raw upstream text');
+        await user.click(within(dialog).getByRole('button', { name: 'inventory.retrySameCommand' }));
+        await waitFor(() => expect(mocks.inventoryAPI.adjust).toHaveBeenCalledTimes(2));
+        expect(mocks.inventoryAPI.adjust.mock.calls[1][1].idempotencyKey).toBe(firstKey);
+    });
+
+    it.each(['cancel', 'escape', 'backdrop', 'route'] as const)('retains an uncertain adjustment key across %s close and reopen', async (closeMode) => {
+        mocks.inventoryAPI.adjust.mockRejectedValue({ response: { status: 503, data: { error: { code: 'SERVICE_UNAVAILABLE' } } } });
+        const firstRender = renderPage();
+        let { user, dialog } = await openAdjustment();
+        await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
+        await waitFor(() => expect(mocks.inventoryAPI.adjust).toHaveBeenCalledTimes(1));
+        const firstKey = mocks.inventoryAPI.adjust.mock.calls[0][1].idempotencyKey;
+
+        if (closeMode === 'cancel') await user.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+        else if (closeMode === 'escape') fireEvent.keyDown(document, { key: 'Escape' });
+        else if (closeMode === 'backdrop') fireEvent.click(dialog);
+        else firstRender.unmount();
+
+        if (closeMode === 'route') renderPage();
+        ({ user, dialog } = await openAdjustment());
+        await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
+        await waitFor(() => expect(mocks.inventoryAPI.adjust).toHaveBeenCalledTimes(2));
+        expect(mocks.inventoryAPI.adjust.mock.calls[1][1].idempotencyKey).toBe(firstKey);
+    });
+
+    it.each(['cancel', 'escape', 'backdrop', 'route'] as const)('retains an uncertain mapping key across %s close and reopen', async (closeMode) => {
+        mocks.inventoryAPI.assignFacility.mockRejectedValue({ response: { status: 504, data: { error: { code: 'GATEWAY_TIMEOUT' } } } });
+        const firstRender = renderPage();
+        let { user, dialog } = await openMapping();
+        await fillAndSubmitMapping(dialog, user);
+        await waitFor(() => expect(mocks.inventoryAPI.assignFacility).toHaveBeenCalledTimes(1));
+        const firstKey = mocks.inventoryAPI.assignFacility.mock.calls[0][1].idempotencyKey;
+
+        if (closeMode === 'cancel') await user.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+        else if (closeMode === 'escape') fireEvent.keyDown(document, { key: 'Escape' });
+        else if (closeMode === 'backdrop') fireEvent.click(dialog);
+        else firstRender.unmount();
+
+        if (closeMode === 'route') renderPage();
+        ({ user, dialog } = await openMapping());
+        await fillAndSubmitMapping(dialog, user);
+        await waitFor(() => expect(mocks.inventoryAPI.assignFacility).toHaveBeenCalledTimes(2));
+        expect(mocks.inventoryAPI.assignFacility.mock.calls[1][1].idempotencyKey).toBe(firstKey);
+    });
+
+    it('rotates mapping keys on payload change and after a definitive rejection', async () => {
+        mocks.inventoryAPI.assignFacility
+            .mockRejectedValueOnce({ response: { status: 503, data: { error: { code: 'SERVICE_UNAVAILABLE' } } } })
+            .mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'LEGACY_INVENTORY_MAPPING_CONFLICT' } } } })
+            .mockResolvedValueOnce({ success: true, data: {} });
+        renderPage();
+        const { user, dialog } = await openMapping();
+        await fillAndSubmitMapping(dialog, user);
+        await waitFor(() => expect(mocks.inventoryAPI.assignFacility).toHaveBeenCalledTimes(1));
+        const uncertainKey = mocks.inventoryAPI.assignFacility.mock.calls[0][1].idempotencyKey;
+
+        await fillAndSubmitMapping(dialog, user, 'facility-2', 'Different verified source');
+        await waitFor(() => expect(mocks.inventoryAPI.assignFacility).toHaveBeenCalledTimes(2));
+        const rejectedKey = mocks.inventoryAPI.assignFacility.mock.calls[1][1].idempotencyKey;
+        expect(rejectedKey).not.toBe(uncertainKey);
+        await user.click(within(dialog).getByRole('button', { name: 'inventory.assignFacilityAction' }));
+        await waitFor(() => expect(mocks.inventoryAPI.assignFacility).toHaveBeenCalledTimes(3));
+        expect(mocks.inventoryAPI.assignFacility.mock.calls[2][1].idempotencyKey).not.toBe(rejectedKey);
+    });
+
+    it('blocks a synchronous mapping double submit and sends an exact payload', async () => {
+        let resolve!: (value: unknown) => void;
+        mocks.inventoryAPI.assignFacility.mockReturnValue(new Promise((done) => { resolve = done; }));
+        renderPage();
+        const { user, dialog } = await openMapping();
+        await user.selectOptions(within(dialog).getByLabelText('inventory.facility'), 'facility-2');
+        await user.type(within(dialog).getByLabelText('inventory.mappingReason'), 'Verified source');
+        const form = within(dialog).getByRole('button', { name: 'inventory.assignFacilityAction' }).closest('form');
+        if (!form) throw new Error('Mapping form missing');
+        await act(async () => {
+            fireEvent.submit(form);
+            fireEvent.submit(form);
+            await Promise.resolve();
+        });
+        await waitFor(() => expect(mocks.inventoryAPI.assignFacility).toHaveBeenCalledTimes(1));
+        expect(mocks.inventoryAPI.assignFacility.mock.calls[0]).toEqual(['legacy-1', {
+            facilityId: 'facility-2',
+            expectedVersion: 4,
+            reason: 'Verified source',
+            idempotencyKey: expect.any(String),
+        }]);
+        await act(async () => { resolve({ success: true, data: {} }); });
+    });
+
+    it('uses exact update and delete versions and localizes application rejections without raw messages', async () => {
+        mocks.inventoryAPI.update.mockRejectedValueOnce({
+            response: { status: 409, data: { error: { code: 'PART_NUMBER_CONFLICT', message: 'raw duplicate text' } } },
+        });
+        mocks.inventoryAPI.delete.mockRejectedValueOnce({
+            response: { status: 409, data: { error: { code: 'INVENTORY_ITEM_IN_USE', message: 'raw relation text' } } },
+        });
+        renderPage();
+        const user = userEvent.setup();
+        const row = (await screen.findAllByText('Spark Plug'))[0].closest('[data-inventory-item]');
+        if (!row) throw new Error('Inventory item row missing');
+        await user.click(within(row as HTMLElement).getByRole('button', { name: 'inventory.editItemTitle:Spark Plug' }));
+        const editDialog = screen.getByRole('dialog', { name: 'common.editItem' });
+        const name = within(editDialog).getByLabelText('inventory.itemName');
+        await user.clear(name);
+        await user.type(name, 'Updated Spark Plug');
+        await user.click(within(editDialog).getByRole('button', { name: 'common.update' }));
+        await waitFor(() => expect(mocks.inventoryAPI.update).toHaveBeenCalledTimes(1));
+        expect(mocks.inventoryAPI.update.mock.calls[0]).toEqual(['item-1', {
+            name: 'Updated Spark Plug',
+            unit: 'pcs',
+            minimumStock: 2,
+            partNumber: 'SP-001',
+            description: 'Ignition component',
+            location: 'Shelf A',
+            supplierId: null,
+            expectedVersion: 7,
+        }]);
+        expect(mocks.toast.error).toHaveBeenCalledWith('inventory.partNumberConflict');
+        expect(mocks.toast.error).not.toHaveBeenCalledWith('raw duplicate text');
+
+        await user.click(within(row as HTMLElement).getByRole('button', { name: 'inventory.deleteItemTitle:Spark Plug' }));
+        const deleteDialog = screen.getByRole('dialog', { name: 'inventory.deleteItem' });
+        expect(within(deleteDialog).getByRole('button', { name: 'common.cancel' })).toBeInTheDocument();
+        await user.click(within(deleteDialog).getByRole('button', { name: 'common.delete' }));
+        await waitFor(() => expect(mocks.inventoryAPI.delete).toHaveBeenCalledWith('item-1', 7));
+        expect(mocks.toast.error).toHaveBeenCalledWith('inventory.itemInUse');
+        expect(mocks.toast.error).not.toHaveBeenCalledWith('raw relation text');
+    });
+
+    it('closes and refetches legacy inventory after an immutable facility rejection', async () => {
+        mocks.inventoryAPI.assignFacility.mockRejectedValueOnce({
+            response: { status: 409, data: { error: { code: 'INVENTORY_FACILITY_IMMUTABLE', message: 'raw immutable text' } } },
+        });
+        renderPage();
+        const { user, dialog } = await openMapping();
+        await fillAndSubmitMapping(dialog, user);
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'inventory.assignFacilityTitle:Legacy Seal' })).not.toBeInTheDocument());
+        expect(mocks.toast.error).toHaveBeenCalledWith('inventory.facilityImmutable');
+        expect(mocks.toast.error).not.toHaveBeenCalledWith('raw immutable text');
+        await waitFor(() => expect(mocks.inventoryAPI.getLegacyUnassigned.mock.calls.length).toBeGreaterThan(1));
+    });
+
+    it.each([
+        ['INVENTORY_FACILITY_UNASSIGNED', 'inventory.facilityUnassigned'],
+        ['FACILITY_ACCESS_DENIED', 'inventory.facilityAccessDenied'],
+        ['INVENTORY_STOCK_OVERFLOW', 'inventory.stockOverflow'],
+    ] as const)('maps %s to localized actionable copy without exposing backend text', async (code, translationKey) => {
+        mocks.inventoryAPI.adjust.mockRejectedValueOnce({
+            response: { status: 409, data: { error: { code, message: 'raw backend detail' } } },
+        });
+        renderPage();
+        const { user, dialog } = await openAdjustment();
+        await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
+        await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith(translationKey));
+        expect(mocks.toast.error).not.toHaveBeenCalledWith('raw backend detail');
+    });
+
+    it.each(['update', 'delete'] as const)('closes and refetches after a %s version conflict', async (operation) => {
+        const conflict = {
+            response: { status: 409, data: { error: { code: 'INVENTORY_VERSION_CONFLICT', message: 'raw conflict' } } },
+        };
+        if (operation === 'update') mocks.inventoryAPI.update.mockRejectedValueOnce(conflict);
+        else mocks.inventoryAPI.delete.mockRejectedValueOnce(conflict);
+        renderPage();
+        const user = userEvent.setup();
+        const row = (await screen.findAllByText('Spark Plug'))[0].closest('[data-inventory-item]');
+        if (!row) throw new Error('Inventory item row missing');
+
+        if (operation === 'update') {
+            await user.click(within(row as HTMLElement).getByRole('button', { name: 'inventory.editItemTitle:Spark Plug' }));
+            const dialog = screen.getByRole('dialog', { name: 'common.editItem' });
+            await user.click(within(dialog).getByRole('button', { name: 'common.update' }));
+        } else {
+            await user.click(within(row as HTMLElement).getByRole('button', { name: 'inventory.deleteItemTitle:Spark Plug' }));
+            await user.click(within(screen.getByRole('dialog', { name: 'inventory.deleteItem' })).getByRole('button', { name: 'common.delete' }));
+        }
+
+        await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+        await waitFor(() => expect(mocks.inventoryAPI.getAll.mock.calls.length).toBeGreaterThan(1));
+        expect(mocks.toast.error).toHaveBeenCalledWith('inventory.versionConflict');
+        expect(mocks.toast.error).not.toHaveBeenCalledWith('raw conflict');
+    });
+
+    it('keeps mapping open without guessing after a mapping conflict', async () => {
+        mocks.inventoryAPI.assignFacility.mockRejectedValueOnce({
+            response: { status: 409, data: { error: { code: 'LEGACY_INVENTORY_MAPPING_CONFLICT', message: 'raw mapping detail' } } },
+        });
+        renderPage();
+        const { user, dialog } = await openMapping();
+        await fillAndSubmitMapping(dialog, user, 'facility-2', 'Verified source');
+        await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('inventory.mappingConflict'));
+        expect(dialog).toBeInTheDocument();
+        expect(within(dialog).getByLabelText('inventory.facility')).toHaveValue('facility-2');
+        expect(mocks.toast.error).not.toHaveBeenCalledWith('raw mapping detail');
+    });
+
+    it('clears unresolved command keys when the authenticated session is cleared', async () => {
+        mocks.inventoryAPI.adjust.mockRejectedValue({ response: { status: 502, data: { error: { code: 'BAD_GATEWAY' } } } });
+        const firstRender = renderPage('VIEWER');
+        let { user, dialog } = await openAdjustment();
+        await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
+        await waitFor(() => expect(mocks.inventoryAPI.adjust).toHaveBeenCalledTimes(1));
+        const firstPrincipalKey = mocks.inventoryAPI.adjust.mock.calls[0][1].idempotencyKey;
+        firstRender.unmount();
+
+        useAuthStore.getState().logout();
+        renderPage('ADMIN');
+        ({ user, dialog } = await openAdjustment());
+        await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
+        await waitFor(() => expect(mocks.inventoryAPI.adjust).toHaveBeenCalledTimes(2));
+        expect(mocks.inventoryAPI.adjust.mock.calls[1][1].idempotencyKey).not.toBe(firstPrincipalKey);
     });
 });

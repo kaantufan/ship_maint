@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useForm } from 'react-hook-form';
@@ -27,6 +27,8 @@ import StockLevelBar from '../components/StockLevelBar';
 import { useTerminology } from '../hooks/useTerminology';
 import { facilitiesAPI, inventoryAPI, suppliersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
+import { clearInventoryCommand, getInventoryCommandKey } from '../services/inventoryCommandRegistry';
+import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
 
 interface CatalogForm {
@@ -69,11 +71,6 @@ interface ApiFailure {
     };
 }
 
-interface StableKey {
-    fingerprint: string;
-    key: string;
-}
-
 const emptyCatalog: CatalogForm = {
     name: '',
     partNumber: '',
@@ -92,32 +89,54 @@ const emptyAdjustment: AdjustmentForm = {
     reason: '',
 };
 
-function getFailure(error: unknown): { status?: number; code?: string; message?: string; definitive: boolean } {
+const localizedFailureKeys: Record<string, string> = {
+    PART_NUMBER_CONFLICT: 'inventory.partNumberConflict',
+    INVENTORY_ITEM_IN_USE: 'inventory.itemInUse',
+    INVENTORY_FACILITY_IMMUTABLE: 'inventory.facilityImmutable',
+    INVENTORY_FACILITY_UNASSIGNED: 'inventory.facilityUnassigned',
+    FACILITY_ACCESS_DENIED: 'inventory.facilityAccessDenied',
+    INVENTORY_STOCK_OVERFLOW: 'inventory.stockOverflow',
+    INVENTORY_VERSION_CONFLICT: 'inventory.versionConflict',
+    INSUFFICIENT_STOCK: 'inventory.insufficientStockRetry',
+    IDEMPOTENCY_KEY_REUSED: 'inventory.idempotencyKeyReused',
+    LEGACY_INVENTORY_MAPPING_CONFLICT: 'inventory.mappingConflict',
+};
+
+function getFailure(error: unknown): { status?: number; code?: string; definitive: boolean } {
     const response = (error as ApiFailure)?.response;
     const payload = response?.data?.error;
-    if (typeof payload === 'string') {
-        return { status: response?.status, message: payload, definitive: Boolean(response) };
-    }
+    const status = response?.status;
+    const code = typeof payload === 'object' && payload !== null && typeof payload.code === 'string'
+        ? payload.code
+        : undefined;
+    const uncertainTransport = !response
+        || status === undefined
+        || status === 408
+        || status === 425
+        || status === 429
+        || status >= 500;
     return {
-        status: response?.status,
-        code: typeof payload?.code === 'string' ? payload.code : undefined,
-        message: typeof payload?.message === 'string' ? payload.message : undefined,
-        definitive: Boolean(response),
+        status,
+        code,
+        definitive: !uncertainTransport && Boolean(code),
     };
 }
 
-function stableKey(ref: React.MutableRefObject<StableKey | null>, fingerprint: string): string {
-    if (ref.current?.fingerprint === fingerprint) return ref.current.key;
-    const next = { fingerprint, key: crypto.randomUUID() };
-    ref.current = next;
-    return next.key;
+function failureTranslationKey(code: string | undefined, fallback: string): string {
+    return code ? localizedFailureKeys[code] ?? fallback : fallback;
 }
 
 export default function Inventory() {
     const { t } = useTranslation();
     const terminology = useTerminology();
     const queryClient = useQueryClient();
+    const user = useAuthStore((state) => state.user);
+    const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+    const sessionEpoch = useAuthStore((state) => state.sessionEpoch);
     const currentFacilityId = useFacilityStore((state) => state.currentFacilityId);
+    const principal = isAuthenticated && user
+        ? `${sessionEpoch}:${user.companyId}:${user.id}`
+        : null;
 
     const [facilityFilter, setFacilityFilter] = useState(currentFacilityId ?? '');
     const [searchQuery, setSearchQuery] = useState('');
@@ -135,8 +154,6 @@ export default function Inventory() {
     const [submittingAdjustment, setSubmittingAdjustment] = useState(false);
     const [submittingMapping, setSubmittingMapping] = useState(false);
 
-    const adjustmentKey = useRef<StableKey | null>(null);
-    const mappingKey = useRef<StableKey | null>(null);
     const adjustmentSubmitLock = useRef(false);
     const mappingSubmitLock = useRef(false);
 
@@ -149,13 +166,22 @@ export default function Inventory() {
         queryKey: queryKeys.inventory.capabilities(),
         queryFn: inventoryAPI.getCapabilities,
     });
-    const capabilities = capabilitiesQuery.data?.data;
+    const capabilities = capabilitiesQuery.isSuccess && !capabilitiesQuery.isFetching && !capabilitiesQuery.isError
+        ? capabilitiesQuery.data?.data
+        : undefined;
+    const canManageCatalog = capabilities?.manageCatalog === true;
+    const canAdjust = capabilities?.adjust === true;
+    const canAssignLegacyFacility = capabilities?.assignLegacyFacility === true;
 
     const facilitiesQuery = useQuery({
         queryKey: queryKeys.facilities.all(),
         queryFn: facilitiesAPI.getAll,
     });
     const facilities = (facilitiesQuery.data?.data ?? []) as FacilityOption[];
+    const facilitiesReady = facilitiesQuery.isSuccess
+        && !facilitiesQuery.isFetching
+        && !facilitiesQuery.isError
+        && facilities.length > 0;
 
     const inventoryParams = {
         facilityId: facilityFilter || undefined,
@@ -171,14 +197,14 @@ export default function Inventory() {
     const suppliersQuery = useQuery({
         queryKey: queryKeys.suppliers.all(),
         queryFn: suppliersAPI.getAll,
-        enabled: capabilities?.manageCatalog === true,
+        enabled: canManageCatalog,
     });
     const suppliers = (suppliersQuery.data?.data ?? []) as SupplierOption[];
 
     const legacyQuery = useQuery({
         queryKey: queryKeys.inventory.legacy(),
         queryFn: inventoryAPI.getLegacyUnassigned,
-        enabled: capabilities?.assignLegacyFacility === true && showLegacy,
+        enabled: canAssignLegacyFacility && showLegacy,
     });
 
     const invalidateInventory = useCallback(async () => {
@@ -206,6 +232,7 @@ export default function Inventory() {
     });
 
     const openCatalog = (item?: InventoryItem) => {
+        if (!canManageCatalog || (!item && !facilitiesReady)) return;
         setEditingItem(item ?? null);
         catalogForm.reset(item ? {
             name: item.name,
@@ -221,6 +248,10 @@ export default function Inventory() {
     };
 
     const submitCatalog = async (values: CatalogForm) => {
+        if (!canManageCatalog || (!editingItem && !facilitiesReady)) {
+            closeCatalog();
+            return;
+        }
         const catalog = {
             name: values.name.trim(),
             unit: values.unit,
@@ -251,12 +282,18 @@ export default function Inventory() {
                 closeCatalog();
                 return;
             }
-            toast.error(failure.message || t(editingItem ? 'common.couldNotUpdate' : 'common.couldNotAdd'));
+            toast.error(t(failureTranslationKey(
+                failure.code,
+                editingItem ? 'common.couldNotUpdate' : 'common.couldNotAdd',
+            )));
         }
     };
 
     const confirmDelete = async () => {
-        if (!deleteTarget) return;
+        if (!deleteTarget || !canManageCatalog) {
+            setDeleteTarget(null);
+            return;
+        }
         try {
             await deleteMutation.mutateAsync(deleteTarget);
             toast.success(t('common.deleted'));
@@ -270,12 +307,16 @@ export default function Inventory() {
                 await invalidateInventory();
                 return;
             }
-            toast.error(failure.message || t('common.couldNotDelete'));
+            toast.error(t(failureTranslationKey(failure.code, 'common.couldNotDelete')));
+            if (failure.code === 'INVENTORY_ITEM_IN_USE') {
+                setDeleteTarget(null);
+                await invalidateInventory();
+            }
         }
     };
 
     const openAdjustment = (item: InventoryItem) => {
-        adjustmentKey.current = null;
+        if (!canAdjust) return;
         setAdjustmentUncertain(false);
         setAdjustmentNotice(null);
         setAdjustingItem(item);
@@ -284,7 +325,6 @@ export default function Inventory() {
 
     const closeAdjustment = () => {
         if (submittingAdjustment) return;
-        adjustmentKey.current = null;
         setAdjustmentUncertain(false);
         setAdjustmentNotice(null);
         setAdjustingItem(null);
@@ -292,27 +332,36 @@ export default function Inventory() {
     };
 
     const submitAdjustment = async (values: AdjustmentForm) => {
-        if (!adjustingItem || adjustmentSubmitLock.current) return;
+        if (!adjustingItem || !principal || !canAdjust || adjustmentSubmitLock.current) {
+            if (!canAdjust) setAdjustingItem(null);
+            return;
+        }
+        const item = adjustingItem;
         adjustmentSubmitLock.current = true;
         setSubmittingAdjustment(true);
         setAdjustmentNotice(null);
         const reason = values.reason.trim();
         const normalized = {
-            itemId: adjustingItem.id,
+            itemId: item.id,
             type: values.type,
             amount: values.type === 'COUNT_CORRECTION' ? Number(values.newQuantity) : Number(values.quantity),
             reason,
-            expectedVersion: adjustingItem.version,
+            expectedVersion: item.version,
         };
-        const idempotencyKey = stableKey(adjustmentKey, JSON.stringify(normalized));
+        const idempotencyKey = getInventoryCommandKey(
+            principal,
+            'adjustment',
+            item.id,
+            JSON.stringify(normalized),
+        );
         const command: InventoryAdjustmentCommand = values.type === 'COUNT_CORRECTION'
-            ? { type: values.type, newQuantity: normalized.amount, reason, expectedVersion: adjustingItem.version, idempotencyKey }
+            ? { type: values.type, newQuantity: normalized.amount, reason, expectedVersion: item.version, idempotencyKey }
             : values.type === 'REMOVE'
-                ? { type: values.type, quantity: normalized.amount, reason, expectedVersion: adjustingItem.version, idempotencyKey }
-                : { type: values.type, quantity: normalized.amount, ...(reason ? { reason } : {}), expectedVersion: adjustingItem.version, idempotencyKey };
+                ? { type: values.type, quantity: normalized.amount, reason, expectedVersion: item.version, idempotencyKey }
+                : { type: values.type, quantity: normalized.amount, ...(reason ? { reason } : {}), expectedVersion: item.version, idempotencyKey };
         try {
-            await adjustmentMutation.mutateAsync({ id: adjustingItem.id, command });
-            adjustmentKey.current = null;
+            await adjustmentMutation.mutateAsync({ id: item.id, command });
+            clearInventoryCommand(principal, 'adjustment', item.id);
             toast.success(t('inventory.movementSaved'));
             await invalidateInventory();
             setAdjustingItem(null);
@@ -325,7 +374,7 @@ export default function Inventory() {
                 toast.error(t('inventory.uncertainRetry'));
                 return;
             }
-            adjustmentKey.current = null;
+            clearInventoryCommand(principal, 'adjustment', item.id);
             setAdjustmentUncertain(false);
             if (failure.code === 'INVENTORY_VERSION_CONFLICT') {
                 toast.error(t('inventory.versionConflict'));
@@ -335,7 +384,7 @@ export default function Inventory() {
             }
             if (failure.code === 'INSUFFICIENT_STOCK') {
                 try {
-                    const refreshed = await inventoryAPI.getById(adjustingItem.id);
+                    const refreshed = await inventoryAPI.getById(item.id);
                     setAdjustingItem(refreshed.data);
                     setAdjustmentNotice('inventory.insufficientStockRetry');
                     await invalidateInventory();
@@ -348,7 +397,7 @@ export default function Inventory() {
                 toast.error(t('inventory.idempotencyKeyReused'));
                 return;
             }
-            toast.error(failure.message || t('common.operationFailed'));
+            toast.error(t(failureTranslationKey(failure.code, 'common.operationFailed')));
         } finally {
             adjustmentSubmitLock.current = false;
             setSubmittingAdjustment(false);
@@ -356,7 +405,7 @@ export default function Inventory() {
     };
 
     const openMapping = (item: InventoryItem) => {
-        mappingKey.current = null;
+        if (!canAssignLegacyFacility || !facilitiesReady) return;
         setMappingUncertain(false);
         setMappingItem(item);
         mappingForm.reset({ facilityId: '', reason: '' });
@@ -364,31 +413,39 @@ export default function Inventory() {
 
     const closeMapping = () => {
         if (submittingMapping) return;
-        mappingKey.current = null;
         setMappingUncertain(false);
         setMappingItem(null);
         mappingForm.reset({ facilityId: '', reason: '' });
     };
 
     const submitMapping = async (values: MappingForm) => {
-        if (!mappingItem || mappingSubmitLock.current) return;
+        if (!mappingItem || !principal || !canAssignLegacyFacility || !facilitiesReady || mappingSubmitLock.current) {
+            if (!canAssignLegacyFacility || !facilitiesReady) setMappingItem(null);
+            return;
+        }
+        const item = mappingItem;
         mappingSubmitLock.current = true;
         setSubmittingMapping(true);
         const normalized = {
-            itemId: mappingItem.id,
+            itemId: item.id,
             facilityId: values.facilityId,
-            expectedVersion: mappingItem.version,
+            expectedVersion: item.version,
             reason: values.reason.trim(),
         };
         const input: InventoryFacilityAssignmentInput = {
             facilityId: normalized.facilityId,
             expectedVersion: normalized.expectedVersion,
             reason: normalized.reason,
-            idempotencyKey: stableKey(mappingKey, JSON.stringify(normalized)),
+            idempotencyKey: getInventoryCommandKey(
+                principal,
+                'facility-mapping',
+                item.id,
+                JSON.stringify(normalized),
+            ),
         };
         try {
-            await mappingMutation.mutateAsync({ id: mappingItem.id, input });
-            mappingKey.current = null;
+            await mappingMutation.mutateAsync({ id: item.id, input });
+            clearInventoryCommand(principal, 'facility-mapping', item.id);
             toast.success(t('inventory.facilityAssigned'));
             setMappingItem(null);
             mappingForm.reset({ facilityId: '', reason: '' });
@@ -403,7 +460,7 @@ export default function Inventory() {
                 toast.error(t('inventory.uncertainRetry'));
                 return;
             }
-            mappingKey.current = null;
+            clearInventoryCommand(principal, 'facility-mapping', item.id);
             setMappingUncertain(false);
             if (failure.code === 'IDEMPOTENCY_KEY_REUSED') toast.error(t('inventory.idempotencyKeyReused'));
             else if (failure.code === 'LEGACY_INVENTORY_MAPPING_CONFLICT') toast.error(t('inventory.mappingConflict'));
@@ -411,18 +468,46 @@ export default function Inventory() {
                 toast.error(t('inventory.versionConflict'));
                 setMappingItem(null);
                 await queryClient.invalidateQueries({ queryKey: queryKeys.inventory.legacy() });
-            } else toast.error(failure.message || t('common.operationFailed'));
+            } else if (failure.code === 'INVENTORY_FACILITY_IMMUTABLE') {
+                toast.error(t('inventory.facilityImmutable'));
+                setMappingItem(null);
+                await Promise.all([
+                    queryClient.invalidateQueries({ queryKey: queryKeys.inventory.legacy() }),
+                    invalidateInventory(),
+                ]);
+            } else toast.error(t(failureTranslationKey(failure.code, 'common.operationFailed')));
         } finally {
             mappingSubmitLock.current = false;
             setSubmittingMapping(false);
         }
     };
 
+    useEffect(() => {
+        if (canManageCatalog) return;
+        closeCatalog();
+        setDeleteTarget(null);
+    }, [canManageCatalog, closeCatalog]);
+
+    useEffect(() => {
+        if (canAdjust) return;
+        setAdjustingItem(null);
+        setAdjustmentUncertain(false);
+        setAdjustmentNotice(null);
+        adjustmentForm.reset(emptyAdjustment);
+    }, [adjustmentForm, canAdjust]);
+
+    useEffect(() => {
+        if (canAssignLegacyFacility && facilitiesReady) return;
+        setMappingItem(null);
+        setMappingUncertain(false);
+        mappingForm.reset({ facilityId: '', reason: '' });
+    }, [canAssignLegacyFacility, facilitiesReady, mappingForm]);
+
     const items = [...(inventoryQuery.data?.data ?? [])].sort((left, right) => left.name.localeCompare(right.name));
 
     const itemActions = (item: InventoryItem) => (
         <div className="flex justify-end gap-1">
-            {capabilities?.adjust && (
+            {canAdjust && (
                 <button
                     type="button"
                     onClick={() => openAdjustment(item)}
@@ -433,12 +518,12 @@ export default function Inventory() {
                     <RefreshCw className="h-4 w-4" />
                 </button>
             )}
-            {capabilities?.manageCatalog && (
+            {canManageCatalog && (
                 <>
-                    <button type="button" onClick={() => openCatalog(item)} className="min-h-11 min-w-11 rounded-lg p-2 text-n-muted hover:text-n-text-sub" aria-label={`${t('common.edit')}: ${item.name}`}>
+                    <button type="button" onClick={() => openCatalog(item)} className="min-h-11 min-w-11 rounded-lg p-2 text-n-muted hover:text-n-text-sub" aria-label={t('inventory.editItemTitle', { name: item.name })}>
                         <Edit className="h-4 w-4" />
                     </button>
-                    <button type="button" onClick={() => setDeleteTarget(item)} className="min-h-11 min-w-11 rounded-lg p-2 text-n-muted hover:text-n-crit" aria-label={`${t('common.delete')}: ${item.name}`}>
+                    <button type="button" onClick={() => setDeleteTarget(item)} className="min-h-11 min-w-11 rounded-lg p-2 text-n-muted hover:text-n-crit" aria-label={t('inventory.deleteItemTitle', { name: item.name })}>
                         <Trash2 className="h-4 w-4" />
                     </button>
                 </>
@@ -457,13 +542,13 @@ export default function Inventory() {
                     <p className="page-subtitle">{t('inventory.subtitle')}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                    {capabilities?.assignLegacyFacility && (
+                    {canAssignLegacyFacility && (
                         <button type="button" className="btn-secondary min-h-11" onClick={() => setShowLegacy((value) => !value)}>
                             {t('inventory.legacyReconciliation')}
                         </button>
                     )}
-                    {capabilities?.manageCatalog && (
-                        <button type="button" className="btn-primary min-h-11" onClick={() => openCatalog()}>
+                    {canManageCatalog && (
+                        <button type="button" className="btn-primary min-h-11" onClick={() => openCatalog()} disabled={!facilitiesReady}>
                             <Plus className="mr-2 h-5 w-5" />{t('common.newItem')}
                         </button>
                     )}
@@ -477,10 +562,27 @@ export default function Inventory() {
                 </div>
             )}
 
-            <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(240px,1fr)_220px_auto_auto]">
+            {(facilitiesQuery.isLoading || facilitiesQuery.isFetching) && (
+                <div role="status" className="card p-4 text-sm text-n-muted">
+                    {t('inventory.facilitiesLoading')}
+                </div>
+            )}
+            {facilitiesQuery.isError && (
+                <div role="alert" className="card border border-n-crit/30 p-4">
+                    <p className="text-sm text-n-crit">{t('inventory.facilitiesLoadFailed')}</p>
+                    <button type="button" className="btn-secondary mt-3 min-h-11" onClick={() => facilitiesQuery.refetch()}>{t('inventory.retryFacilities')}</button>
+                </div>
+            )}
+            {facilitiesQuery.isSuccess && !facilitiesQuery.isFetching && facilities.length === 0 && (
+                <div role="alert" className="card border border-n-warn/30 p-4 text-sm text-n-warn">
+                    {t('inventory.noAccessibleFacilities')}
+                </div>
+            )}
+
+            <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(240px,1fr)_280px_auto_auto]">
                 <SearchInput value={searchQuery} onChange={setSearchQuery} placeholder={t('inventory.searchPlaceholder')} />
                 <label className="sr-only" htmlFor="inventory-facility-filter">{t('inventory.facilityFilter')}</label>
-                <select id="inventory-facility-filter" className="select min-h-11" aria-label={t('inventory.facilityFilter')} value={facilityFilter} onChange={(event) => setFacilityFilter(event.target.value)}>
+                <select id="inventory-facility-filter" className="select min-h-11" aria-label={t('inventory.facilityFilter')} value={facilityFilter} onChange={(event) => setFacilityFilter(event.target.value)} disabled={!facilitiesReady}>
                     <option value="">{t('inventory.allFacilities')}</option>
                     {facilities.map((facility) => <option key={facility.id} value={facility.id}>{facility.name}</option>)}
                 </select>
@@ -551,13 +653,16 @@ export default function Inventory() {
                 </>
             )}
 
-            {capabilities?.assignLegacyFacility && showLegacy && (
+            {canAssignLegacyFacility && showLegacy && (
                 <section className="card space-y-4 p-5" aria-labelledby="legacy-heading">
                     <div><h2 id="legacy-heading" className="text-lg font-semibold">{t('inventory.legacyReconciliation')}</h2><p className="mt-1 text-sm text-n-warn">{t('inventory.legacyBlocker')}</p></div>
+                    {!facilitiesReady && (
+                        <p role="alert" className="rounded-lg bg-n-warn/10 p-3 text-sm text-n-warn">{t('inventory.mappingFacilitiesBlocked')}</p>
+                    )}
                     {legacyQuery.isLoading ? <p>{t('inventory.legacyLoading')}</p> : legacyQuery.isError ? (
                         <div role="alert"><p>{t('inventory.legacyLoadFailed')}</p><button type="button" className="btn-secondary mt-2 min-h-11" onClick={() => legacyQuery.refetch()}>{t('common.retry')}</button></div>
                     ) : (legacyQuery.data?.data.length ?? 0) === 0 ? <p>{t('inventory.noLegacyItems')}</p> : (
-                        <ul className="divide-y divide-n-border">{legacyQuery.data?.data.map((item) => <li key={item.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-medium">{item.name}</p><p className="text-sm text-n-muted">{item.partNumber ?? t('inventory.notAvailable')}</p></div><button type="button" className="btn-secondary min-h-11" onClick={() => openMapping(item)} aria-label={t('inventory.assignFacilityTitle', { name: item.name })}>{t('inventory.assignFacilityAction')}</button></li>)}</ul>
+                        <ul className="divide-y divide-n-border">{legacyQuery.data?.data.map((item) => <li key={item.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-medium">{item.name}</p><p className="text-sm text-n-muted">{item.partNumber ?? t('inventory.notAvailable')}</p></div><button type="button" className="btn-secondary min-h-11" onClick={() => openMapping(item)} aria-label={t('inventory.assignFacilityTitle', { name: item.name })} disabled={!facilitiesReady}>{t('inventory.assignFacilityAction')}</button></li>)}</ul>
                     )}
                 </section>
             )}
@@ -568,14 +673,14 @@ export default function Inventory() {
                     <div className="grid gap-4 sm:grid-cols-2">
                         <div><label className="label" htmlFor="inventory-name">{t('inventory.itemName')}</label><input id="inventory-name" className="input" {...catalogForm.register('name', { required: t('common.nameRequired') })} />{catalogForm.formState.errors.name && <p className="mt-1 text-sm text-n-crit">{catalogForm.formState.errors.name.message}</p>}</div>
                         {!editingItem && <div><label className="label" htmlFor="inventory-create-facility">{t('inventory.facility')}</label><select id="inventory-create-facility" className="select" {...catalogForm.register('facilityId', { required: t('inventory.facilityRequired') })}><option value="">{t('common.select')}</option>{facilities.map((facility) => <option key={facility.id} value={facility.id}>{facility.name}</option>)}</select>{catalogForm.formState.errors.facilityId && <p className="mt-1 text-sm text-n-crit">{catalogForm.formState.errors.facilityId.message}</p>}</div>}
-                        <div><label className="label" htmlFor="inventory-part-number">{terminology.part} {t('inventory.number')}</label><input id="inventory-part-number" className="input" placeholder={t('inventory.partNumberPlaceholder')} {...catalogForm.register('partNumber')} /></div>
+                        <div><label className="label" htmlFor="inventory-part-number">{t('inventory.partNumberLabel', { part: terminology.part })}</label><input id="inventory-part-number" className="input" placeholder={t('inventory.partNumberPlaceholder')} {...catalogForm.register('partNumber')} /></div>
                         <div><label className="label" htmlFor="inventory-unit">{t('inventory.unit')}</label><select id="inventory-unit" className="select" {...catalogForm.register('unit', { required: true })}>{['pcs', 'kg', 'lt', 'mt', 'box', 'set'].map((unit) => <option key={unit} value={unit}>{t(`units.${unit}`, unit)}</option>)}</select></div>
                         <div><label className="label" htmlFor="inventory-minimum">{t('inventory.minimumStock')}</label><input id="inventory-minimum" type="number" min="0" className="input" {...catalogForm.register('minimumStock', { required: true, valueAsNumber: true, min: { value: 0, message: t('inventory.stockMin') } })} /></div>
                         <div><label className="label" htmlFor="inventory-location">{t('inventory.location')}</label><input id="inventory-location" className="input" placeholder={t('inventory.locationPlaceholder')} {...catalogForm.register('location')} /></div>
                         <div><label className="label" htmlFor="inventory-supplier">{t('inventory.supplier')}</label><select id="inventory-supplier" className="select" {...catalogForm.register('supplierId')}><option value="">{t('common.select')}</option>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></div>
                     </div>
                     <div><label className="label" htmlFor="inventory-description">{t('common.description')}</label><textarea id="inventory-description" className="input" rows={2} {...catalogForm.register('description')} /></div>
-                    <div className="flex justify-end gap-3"><button type="button" className="btn-secondary min-h-11" onClick={closeCatalog}>{t('common.cancel')}</button><button type="submit" className="btn-primary min-h-11" disabled={createMutation.isPending || updateMutation.isPending}>{(createMutation.isPending || updateMutation.isPending) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{editingItem ? t('common.update') : t('common.add')}</button></div>
+                    <div className="flex justify-end gap-3"><button type="button" className="btn-secondary min-h-11" onClick={closeCatalog}>{t('common.cancel')}</button><button type="submit" className="btn-primary min-h-11" disabled={!canManageCatalog || (!editingItem && !facilitiesReady) || createMutation.isPending || updateMutation.isPending}>{(createMutation.isPending || updateMutation.isPending) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{editingItem ? t('common.update') : t('common.add')}</button></div>
                 </form>
             </Modal>
 
@@ -587,7 +692,7 @@ export default function Inventory() {
                     <div><label className="label" htmlFor="inventory-adjustment-type">{t('inventory.movementType')}</label><select id="inventory-adjustment-type" className="select" {...adjustmentForm.register('type')}><option value="RESTOCK">{t('inventory.restock')}</option><option value="REMOVE">{t('inventory.remove')}</option><option value="COUNT_CORRECTION">{t('inventory.countCorrection')}</option></select></div>
                     {adjustmentType === 'COUNT_CORRECTION' ? <div><label className="label" htmlFor="inventory-new-quantity">{t('inventory.countedStock')}</label><input id="inventory-new-quantity" type="number" min="0" className="input" {...adjustmentForm.register('newQuantity', { required: true, valueAsNumber: true, min: 0 })} /></div> : <div><label className="label" htmlFor="inventory-quantity">{t('inventory.quantity')}</label><input id="inventory-quantity" type="number" min="1" className="input" {...adjustmentForm.register('quantity', { required: true, valueAsNumber: true, min: 1 })} /></div>}
                     <div><label className="label" htmlFor="inventory-reason">{t('inventory.movementReason')}</label><textarea id="inventory-reason" className="input" rows={3} {...adjustmentForm.register('reason', { validate: (value) => adjustmentType === 'RESTOCK' || value.trim().length > 0 || t('inventory.reasonRequired') })} />{adjustmentForm.formState.errors.reason && <p className="mt-1 text-sm text-n-crit">{adjustmentForm.formState.errors.reason.message}</p>}</div>
-                    <div className="flex justify-end gap-3"><button type="button" className="btn-secondary min-h-11" onClick={closeAdjustment}>{t('common.cancel')}</button><button type="submit" className="btn-primary min-h-11" disabled={submittingAdjustment}>{submittingAdjustment && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{adjustmentUncertain ? t('inventory.retrySameCommand') : t('common.save')}</button></div>
+                    <div className="flex justify-end gap-3"><button type="button" className="btn-secondary min-h-11" onClick={closeAdjustment}>{t('common.cancel')}</button><button type="submit" className="btn-primary min-h-11" disabled={!canAdjust || submittingAdjustment}>{submittingAdjustment && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{adjustmentUncertain ? t('inventory.retrySameCommand') : t('common.save')}</button></div>
                 </form>
             </Modal>
 
@@ -597,11 +702,11 @@ export default function Inventory() {
                     {mappingUncertain && <p role="alert" className="text-sm text-n-warn">{t('inventory.uncertainRetry')}</p>}
                     <div><label className="label" htmlFor="inventory-mapping-facility">{t('inventory.facility')}</label><select id="inventory-mapping-facility" className="select" {...mappingForm.register('facilityId', { required: t('inventory.facilityRequired') })}><option value="">{t('common.select')}</option>{facilities.map((facility) => <option key={facility.id} value={facility.id}>{facility.name}</option>)}</select>{mappingForm.formState.errors.facilityId && <p className="mt-1 text-sm text-n-crit">{mappingForm.formState.errors.facilityId.message}</p>}</div>
                     <div><label className="label" htmlFor="inventory-mapping-reason">{t('inventory.mappingReason')}</label><textarea id="inventory-mapping-reason" className="input" rows={3} {...mappingForm.register('reason', { required: t('inventory.reasonRequired') })} />{mappingForm.formState.errors.reason && <p className="mt-1 text-sm text-n-crit">{mappingForm.formState.errors.reason.message}</p>}</div>
-                    <div className="flex justify-end gap-3"><button type="button" className="btn-secondary min-h-11" onClick={closeMapping}>{t('common.cancel')}</button><button type="submit" className="btn-primary min-h-11" disabled={submittingMapping}>{submittingMapping && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{mappingUncertain ? t('inventory.retrySameCommand') : t('inventory.assignFacilityAction')}</button></div>
+                    <div className="flex justify-end gap-3"><button type="button" className="btn-secondary min-h-11" onClick={closeMapping}>{t('common.cancel')}</button><button type="submit" className="btn-primary min-h-11" disabled={!canAssignLegacyFacility || !facilitiesReady || submittingMapping}>{submittingMapping && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{mappingUncertain ? t('inventory.retrySameCommand') : t('inventory.assignFacilityAction')}</button></div>
                 </form>
             </Modal>
 
-            <ConfirmDialog isOpen={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} onConfirm={confirmDelete} title={t('inventory.deleteItem')} message={t('common.deleteConfirm')} confirmText={t('common.delete')} isDestructive />
+            <ConfirmDialog isOpen={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} onConfirm={confirmDelete} title={t('inventory.deleteItem')} message={t('common.deleteConfirm')} confirmText={t('common.delete')} cancelText={t('common.cancel')} isDestructive />
         </div>
     );
 }

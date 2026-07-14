@@ -3,6 +3,7 @@ import { useBrandingStore } from '../store/brandingStore';
 import { useChatStore } from '../store/chatStore';
 import { useFacilityStore } from '../store/facilityStore';
 import { useSelectionStore } from '../store/selectionStore';
+import { clearInventoryCommandRegistry } from './inventoryCommandRegistry';
 
 /**
  * Drop every piece of client state that can carry tenant or authorization-
@@ -10,6 +11,7 @@ import { useSelectionStore } from '../store/selectionStore';
  * import authStore so auth transitions can call it without creating a cycle.
  */
 export function resetSessionScopedClientState(): void {
+    clearInventoryCommandRegistry();
     resetSessionQueryCache();
     useFacilityStore.getState().clearCurrentFacility();
     useSelectionStore.getState().setSelectionMode(false);

@@ -6,91 +6,82 @@ Implementation branch: `codex/maintenance-inventory-procurement-audit-plan`
 
 ## Outcome
 
-The inventory page now treats backend capabilities as the sole authority for mutation controls, scopes inventory discovery and creation by facility, exposes only the three canonical stock commands, and provides an explicit legacy-facility reconciliation workflow. Stock-changing requests use stable idempotency keys across uncertain retries and rotate those keys when the payload changes or the server gives a definitive response.
+The inventory page now treats fresh backend capabilities as the sole authority for mutation controls, requires a usable facility prerequisite for facility-bound commands, and persists idempotency keys across the entire uncertain-command lifecycle. The review round reported P0=0, P1=2, and P2=7; every P1/P2 finding was reproduced by focused tests and closed in this fix.
 
-No database, backend, dependency, infrastructure, Prisma baseline, tenant resolver, test-infrastructure, or `god-dashboard/` file was changed by this task.
+No database, backend, dependency, infrastructure, Prisma baseline, tenant resolver, test-infrastructure, or `god-dashboard/` file was changed.
 
-## Files changed
+## Review findings closed
 
-- `frontend/src/pages/Inventory.tsx`
-  - Replaced local-role mutation guesses with `/inventory/capabilities` query state.
-  - Kept mutation controls absent while capabilities are loading and safely disabled on capability-load failure.
-  - Added explicit facility filter, facility column, mobile facility context, and facility-bound create input.
-  - Removed canonical-stock input from item creation; new items are explained as zero-stock catalog records.
-  - Restricted stock operations to `RESTOCK`, `REMOVE`, and `COUNT_CORRECTION` with the exact command shape expected by the API.
-  - Required a reason for removal and count correction.
-  - Added synchronous double-submit locks and stable request-key state machines for adjustment and legacy mapping.
-  - Added separate handling for version conflicts, insufficient stock refreshes, idempotency-key reuse, and uncertain network outcomes.
-  - Added capability-gated legacy reconciliation with no default facility guess.
-  - Added explicit loading, failure, empty, and retry states.
-  - Added responsive mobile cards and desktop table layouts with 44px minimum action targets.
-  - Localized interpolated modal/button labels as full natural-language strings instead of concatenating punctuation.
-- `frontend/src/pages/Inventory.test.tsx`
-  - Added 17 focused tests covering capability authority, facility scoping, zero-stock creation, exact adjustment payloads, reason validation, idempotency transitions, double submit, conflict handling, legacy reconciliation, and error recovery.
-- `frontend/src/services/queryKeys.ts`
-  - Added stable inventory query keys for capabilities and legacy-unassigned records.
-- `frontend/src/i18n/locales/{en,tr,de,es,fr,ja,ko,pt,ru,zh,ar}.json`
-  - Added the Task 12.2 inventory copy at full 11-locale parity.
-  - Added natural interpolated labels for adjustment title, current stock value, and facility assignment title.
-  - Removed the obsolete transfer implication from the inventory help copy.
+- Persisted adjustment and legacy-mapping UUIDs in a principal + item + payload-fingerprint registry outside modal lifecycle state. Cancel, Escape, backdrop close, route close, and reopen reuse the same UUID; payload changes rotate it; success or definitive application rejection clears it; logout/session/principal changes clear the entire registry.
+- Classified no-response, timeout/abort, HTTP 408/425/429, and every 5xx response as uncertain. Only success or a structured non-retryable backend application rejection is definitive. Focused tests include 502/503/504 after-commit-style outcomes.
+- Made capabilities usable only after a fresh successful query. Fetching, error, and live revocation fail closed and close/guard catalog, adjustment, mapping, and delete workflows.
+- Added explicit facility loading, error/retry, and empty states. Creation and legacy mapping stay closed until at least one accessible facility is freshly available.
+- Replaced raw backend messages with localized error-code mappings for `PART_NUMBER_CONFLICT`, `INVENTORY_ITEM_IN_USE`, `INVENTORY_FACILITY_IMMUTABLE`, `INVENTORY_FACILITY_UNASSIGNED`, `FACILITY_ACCESS_DENIED`, and `INVENTORY_STOCK_OVERFLOW`.
+- Hardened update/delete exact-version payloads, conflict refresh/close behavior, and item-in-use recovery.
+- Completed the legacy mapping state-machine coverage for double-submit, uncertain retry, payload rotation, definitive rejection, immutable mapping, and all close/reopen paths.
+- Localized shared modal/confirmation/search accessibility copy and enforced 44px minimum dialog targets.
+- Widened the desktop facility filter column to 280px so the full Turkish option is visible.
+
+## Files changed in the review fix
+
+- `frontend/src/pages/Inventory.tsx` and `Inventory.test.tsx`: fail-closed capability/facility state machines, localized application errors, exact command/version behavior, persistent command keys, and 51 focused page tests.
+- `frontend/src/services/inventoryCommandRegistry.ts` and test: principal-scoped stable command-key registry.
+- `frontend/src/services/sessionBoundary.ts`: clears command keys at every authenticated-session boundary.
+- `frontend/src/components/Modal.tsx`, `SearchInput.tsx`, `ConfirmDialog.tsx`, and tests: localized accessible names/defaults, focus behavior, and 44px targets.
+- `frontend/src/i18n/locales/{en,tr,de,es,fr,ja,ko,pt,ru,zh,ar}.json`: 14 additional inventory strings with real translations at full parity.
 
 ## TDD evidence
 
-The focused inventory suite was replaced before implementation and initially produced 15 tests with 14 failures and 1 pass. After implementation and edge-case expansion, the final suite contains 17 passing tests.
+The strengthened focused suite was run before the fix and produced 29 failures / 24 passes. The final focused command covers the inventory page, command registry, API/query-key contracts, and shared modal/search/confirmation components:
 
-Final focused result:
-
-- `frontend/src/pages/Inventory.test.tsx`: 17/17 passed
-- Test runner warnings: 0
+- 7 files passed
+- 88/88 tests passed
+- `Inventory.test.tsx`: 51/51 passed
+- Runner warnings: 0
 
 ## Browser validation
 
-Browser validation used Playwright CLI against the production Vite preview at `http://127.0.0.1:4173/inventory`. Authentication and API responses were deterministically routed in the CLI session because this task does not own live database/bootstrap state; the rendered application is the real production frontend bundle, not a component harness.
+Playwright CLI exercised the production Vite bundle at `http://127.0.0.1:4173/inventory` with deterministic authenticated API routes. This was the real production frontend bundle, not a component harness.
 
-Validated viewports:
+Validated states and viewports:
 
-| Viewport | Layout/state | Horizontal overflow | Console errors | Console warnings |
-|---|---|---:|---:|---:|
-| 360×800 | Mobile inventory + adjustment modal | No (`360/360`) | 0 | 0 |
-| 390×844 | Mobile inventory list | No (`390/390`) | 0 | 0 |
-| 1440×900 | Desktop inventory + legacy mapping | No (`1440/1440`) | 0 | 0 |
+| Viewport/state | Result |
+|---|---|
+| 360×800 normal + adjustment modal | No horizontal overflow; close/cancel/save targets at least 44px |
+| 390×844 normal | No horizontal overflow |
+| 1440×900 normal | No horizontal overflow; facility selector 280px and full label visible |
+| 1440×900 legacy mapping | No default facility; close/cancel/submit targets at least 44px |
+| Capability revoked/error | Every mutation control fails closed; explicit retry state on error |
+| Facility error | Create/filter/stock adjustment fail closed; explicit retry and mapping blocker |
 
-Interaction evidence confirmed:
+Final evidence paths:
 
-- The adjustment control is announced as `Spark Plug için stok düzelt`.
-- The adjustment modal displays `Kullanılabilir stok: 10` with natural spacing.
-- Only Stok girişi, Stoktan çıkar, and Sayım düzeltmesi are offered.
-- The legacy action and modal are announced as `Legacy Seal için tesis ata`.
-- Legacy mapping opens with `Seçiniz`; no facility is guessed.
-- The source-verification warning and reason field are visible.
-- Mobile and desktop modal layouts are not clipped.
+- `output/playwright/task-12-2/inventory-fix-360x800.png`
+- `output/playwright/task-12-2/inventory-fix-360x800-adjustment.png`
+- `output/playwright/task-12-2/inventory-fix-390x844.png`
+- `output/playwright/task-12-2/inventory-fix-1440x900.png`
+- `output/playwright/task-12-2/inventory-fix-1440x900-legacy.png`
+- `output/playwright/task-12-2/inventory-fix-1440-capability-revoked.png`
+- `output/playwright/task-12-2/inventory-fix-1440-capability-error.png`
+- `output/playwright/task-12-2/inventory-fix-1440-facility-error.png`
 
-Local evidence paths:
-
-- `output/playwright/task-12-2/inventory-360x800.png`
-- `output/playwright/task-12-2/inventory-360x800-adjustment.png`
-- `output/playwright/task-12-2/inventory-390x844.png`
-- `output/playwright/task-12-2/inventory-1440x900.png`
-- `output/playwright/task-12-2/inventory-1440x900-legacy-mapping.png`
-- `output/playwright/task-12-2/.playwright-cli/page-2026-07-14T13-50-15-712Z.yml`
-- `output/playwright/task-12-2/.playwright-cli/page-2026-07-14T13-50-37-609Z.yml`
-
-The `output/` tree is intentionally gitignored and remains local validation evidence.
+The capability-error and facility-error captures were re-taken after an 8.8-second settled-state wait and compositor repaint, then visually inspected at original resolution; neither contains missing/black repaint artifacts. The local `output/` evidence remains gitignored.
 
 ## Final quality gates
 
-- `npm test` in `frontend/`: 63 files, 598/598 tests passed.
-- `npm run lint -- --max-warnings=0` in `frontend/`: passed with 0 warnings.
-- `npm run build` in `frontend/`: TypeScript and Vite production build passed; 7,187 modules transformed.
-- `npm run check:i18n-leak`: passed.
-- `node scripts/check-i18n-parity.js --strict`: all 11 locales at 2,303 keys; missing 0, extra 0, empty 0.
+- Focused Vitest: 7 files, 88/88 passed.
+- Full frontend Vitest: 66 files, 637/637 passed.
+- Frontend ESLint with `--max-warnings=0`: passed, 0 warnings.
+- Frontend `tsc --noEmit`: passed.
+- Frontend production build: passed; 7,188 modules transformed.
+- Strict i18n parity: all 11 locales at 2,317 keys; missing 0, extra 0, empty 0.
+- i18n sector-leak check: passed.
+- Browser required-state validation: passed; 44px targets and zero horizontal overflow confirmed.
 - `git diff --check`: passed.
-- Browser console: 0 errors, 0 warnings at all required viewports.
 
-## Risk and review notes
+## Risk and boundary notes
 
-- The API remains authoritative. The client never derives mutation permission from the authenticated user's role.
-- An uncertain transport result intentionally retains the same idempotency key. A payload change or definitive server result rotates it.
-- Insufficient-stock recovery refreshes the item before a retry; an unresolved refresh leaves the user with an explicit close-and-retry instruction.
-- Legacy reconciliation intentionally requires a human-verified facility and reason; it does not infer from the current facility selector.
-- No production database flow was exercised in this frontend-owned task. Backend command-contract and transactional behavior are covered by the preceding CP2 backend tasks and their gates.
+- The client intentionally retains a command UUID whenever delivery/application outcome is uncertain. This prevents duplicate stock effects but means the same principal and unchanged payload will continue to reuse that key until a definitive result or session boundary.
+- Capability and facility queries deliberately fail closed during refreshes. This can temporarily hide/disable mutation controls on slow networks, which is safer than authorizing from stale state.
+- Injected 503 browser scenarios naturally emit failed-resource entries while the fault is active; the rendered settled states were checked separately and the final screenshots are clean.
+- No live production database command was executed by this frontend-owned task. Backend transaction/idempotency contracts remain covered by the preceding CP2 backend tasks.

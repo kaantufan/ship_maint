@@ -2,6 +2,7 @@ import { useEffect, useRef, useCallback, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X } from '@phosphor-icons/react';
+import { useTranslation } from 'react-i18next';
 
 interface ModalProps {
     isOpen: boolean;
@@ -12,6 +13,7 @@ interface ModalProps {
 }
 
 export default function Modal({ isOpen, onClose, title, children, size = 'md' }: ModalProps) {
+    const { t } = useTranslation();
     const modalRef = useRef<HTMLDivElement>(null);
     const triggerRef = useRef<HTMLElement | null>(null);
     const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
@@ -135,9 +137,10 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
                         <div className="flex items-center justify-between px-6 py-4 divider">
                             <h2 id="modal-title" className="text-base font-semibold text-n-text">{title}</h2>
                             <button
+                                type="button"
                                 onClick={onClose}
-                                aria-label="Close dialog"
-                                className="p-1.5 text-n-muted hover:text-n-text hover:bg-n-panel-alt rounded-lg transition-all duration-180"
+                                aria-label={t('common.close')}
+                                className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-n-muted transition-all duration-180 hover:bg-n-panel-alt hover:text-n-text"
                             >
                                 <X className="w-4 h-4" />
                             </button>
