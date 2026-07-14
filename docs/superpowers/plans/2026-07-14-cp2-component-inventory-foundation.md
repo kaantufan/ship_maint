@@ -184,13 +184,13 @@ sub-checkpoint starts until the previous commit has an independent
 
 ### Task 10: Make every inventory reader facility-aware
 
-#### Task 10.1: Operational readers
+#### Task 10.1: Operational readers — COMPLETE (`99472ea`, reviewer 0/0/0/0/0)
 
-- [ ] **Step 1:** Scope `backend/src/routes/dashboard.ts`, `backend/src/routes/suppliers.ts`, and `backend/src/routes/bom.ts` by active actor-accessible facilities. Admin rollups include mapped inventory only; quarantine is a separate admin reconciliation count.
-- [ ] **Step 2:** Supplier list counts and detail rows exclude quarantine, deleted items, and inaccessible facilities. A non-admin with no facility assignment receives count zero and an empty inventory relation.
-- [ ] **Step 3:** BOM GET/POST requires the maintained component facility to equal the inventory-item facility. Null legacy and cross-facility items receive deterministic domain errors before the database trigger.
-- [ ] **Step 4:** Extend `backend/src/routes/facilities.test.ts`, `backend/src/routes/operationalFacilityScope.test.ts`, and `backend/src/routes/bom.test.ts` with all-role, no-assignment, quarantine, cross-tenant, and cross-facility negatives.
-- [ ] **Step 5:** Run backend focused/full/static gates; independent review; commit `fix(inventory): scope operational inventory readers`.
+- [x] **Step 1:** Scope `backend/src/routes/dashboard.ts`, `backend/src/routes/suppliers.ts`, and `backend/src/routes/bom.ts` by active actor-accessible facilities. Admin rollups include mapped inventory only; quarantine is a separate admin reconciliation count.
+- [x] **Step 2:** Supplier list counts and detail rows exclude quarantine, deleted items, and inaccessible facilities. A non-admin with no facility assignment receives count zero and an empty inventory relation.
+- [x] **Step 3:** BOM GET/POST requires the maintained component facility to equal the inventory-item facility. Null legacy and cross-facility items receive deterministic domain errors before the database trigger.
+- [x] **Step 4:** Extend `backend/src/routes/facilities.test.ts`, `backend/src/routes/operationalFacilityScope.test.ts`, and `backend/src/routes/bom.test.ts` with all-role, no-assignment, quarantine, cross-tenant, and cross-facility negatives.
+- [x] **Step 5:** Run backend focused/full/static gates; independent review; commit `fix(inventory): scope operational inventory readers`.
 
 #### Task 10.2: Reports, PDF, and predictions
 
