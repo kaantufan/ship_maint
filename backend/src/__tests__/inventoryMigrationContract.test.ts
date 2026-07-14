@@ -29,6 +29,70 @@ function functionBody(sql: string, name: string): string {
     return match![1];
 }
 
+type LedgerConstraintSpec = {
+    name: string;
+    action: 'ON DELETE RESTRICT ON UPDATE NO ACTION' | 'ON DELETE SET NULL ON UPDATE NO ACTION';
+    requiresDrop: boolean;
+};
+
+const ledgerConstraintSpecs: LedgerConstraintSpec[] = [
+    {
+        name: 'stock_movements_workOrderId_fkey',
+        action: 'ON DELETE RESTRICT ON UPDATE NO ACTION',
+        requiresDrop: true,
+    },
+    {
+        name: 'stock_movements_maintenanceRecordId_fkey',
+        action: 'ON DELETE RESTRICT ON UPDATE NO ACTION',
+        requiresDrop: true,
+    },
+    {
+        name: 'stock_movements_performedById_fkey',
+        action: 'ON DELETE SET NULL ON UPDATE NO ACTION',
+        requiresDrop: true,
+    },
+    {
+        name: 'inventory_commands_actorId_fkey',
+        action: 'ON DELETE SET NULL ON UPDATE NO ACTION',
+        requiresDrop: false,
+    },
+];
+
+function validateLedgerConstraintChains(expansion: string, backfill: string): string[] {
+    const errors: string[] = [];
+
+    for (const spec of ledgerConstraintSpecs) {
+        const dropToken = `DROP CONSTRAINT IF EXISTS "${spec.name}"`;
+        const addToken = `ADD CONSTRAINT "${spec.name}"`;
+        const validateToken = `VALIDATE CONSTRAINT "${spec.name}"`;
+        const dropAt = expansion.indexOf(dropToken);
+        const addAt = expansion.indexOf(addToken);
+        const validateAt = backfill.indexOf(validateToken);
+
+        if (spec.requiresDrop && dropAt < 0) errors.push(`${spec.name}:drop`);
+        if (addAt < 0) errors.push(`${spec.name}:add`);
+        if (validateAt < 0) errors.push(`${spec.name}:validate`);
+        if (spec.requiresDrop && dropAt >= addAt) errors.push(`${spec.name}:order`);
+
+        if (addAt >= 0) {
+            const blockEnd = expansion.indexOf('END IF;', addAt);
+            const addBlock = expansion.slice(addAt, blockEnd);
+            if (!addBlock.includes(spec.action)) errors.push(`${spec.name}:action`);
+            if (!addBlock.includes('NOT VALID')) errors.push(`${spec.name}:not-valid`);
+        }
+    }
+
+    return errors;
+}
+
+function removeConstraintClause(sql: string, constraint: string, clause: string): string {
+    const addAt = sql.indexOf(`ADD CONSTRAINT "${constraint}"`);
+    if (addAt < 0) return sql;
+    const blockEnd = sql.indexOf('END IF;', addAt);
+    const block = sql.slice(addAt, blockEnd);
+    return `${sql.slice(0, addAt)}${block.replace(clause, '')}${sql.slice(blockEnd)}`;
+}
+
 describe('CP2 staged inventory migration contract', () => {
     it('adds only same-tenant reference keys in the first stage', () => {
         const sql = stage(stageNames[0]);
@@ -67,6 +131,37 @@ describe('CP2 staged inventory migration contract', () => {
             ));
         }
         expect(sql).toMatch(/ADD CONSTRAINT "stock_movements_performedById_fkey"[\s\S]{0,220}ON DELETE SET NULL ON UPDATE NO ACTION NOT VALID/);
+    });
+
+    it('mutation-locks every immutable-ledger FK replacement chain and action', () => {
+        const expansion = stage(stageNames[1]);
+        const backfill = stage(stageNames[2]);
+        expect(validateLedgerConstraintChains(expansion, backfill)).toEqual([]);
+
+        for (const spec of ledgerConstraintSpecs) {
+            if (spec.requiresDrop) {
+                const withoutDrop = expansion.replace(
+                    `DROP CONSTRAINT IF EXISTS "${spec.name}"`,
+                    `DROP CONSTRAINT IF EXISTS "removed_${spec.name}"`,
+                );
+                expect(validateLedgerConstraintChains(withoutDrop, backfill)).toContain(`${spec.name}:drop`);
+            }
+
+            const withoutAdd = expansion.replace(
+                `ADD CONSTRAINT "${spec.name}"`,
+                `ADD CONSTRAINT "removed_${spec.name}"`,
+            );
+            expect(validateLedgerConstraintChains(withoutAdd, backfill)).toContain(`${spec.name}:add`);
+
+            const withoutValidate = backfill.replace(
+                `VALIDATE CONSTRAINT "${spec.name}"`,
+                `VALIDATE CONSTRAINT "removed_${spec.name}"`,
+            );
+            expect(validateLedgerConstraintChains(expansion, withoutValidate)).toContain(`${spec.name}:validate`);
+
+            const withoutAction = removeConstraintClause(expansion, spec.name, spec.action);
+            expect(validateLedgerConstraintChains(withoutAction, backfill)).toContain(`${spec.name}:action`);
+        }
     });
 
     it('makes expansion and backfill atomic while leaving the concurrent index unwrapped', () => {
