@@ -32,6 +32,7 @@ type InventoryAdjustmentCommand =
 
 type InventoryCapabilities = {
   view: boolean;
+  manageCatalog: boolean;
   adjust: boolean;
   assignLegacyFacility: boolean;
 };
