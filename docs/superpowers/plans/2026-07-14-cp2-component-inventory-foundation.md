@@ -210,12 +210,12 @@ sub-checkpoint starts until the previous commit has an independent
 - [x] **Step 4:** Extend `backend/src/services/maintenanceService.test.ts` and `backend/src/services/purchaseOrderService.test.ts` with rollback, race, null/cross-facility, overflow, version, and snapshot assertions.
 - [x] **Step 5:** Independent review; commit `fix(inventory): contain legacy stock writers`.
 
-#### Task 11.2: Seeds and cleanup
+#### Task 11.2: Seeds and cleanup — COMPLETE (`2dfc539`, reviewer 0/0/0/0/0)
 
-- [ ] **Step 1:** Update `backend/prisma/seed.ts` and `backend/src/services/demoSeedService.ts` so every item has an explicit facility and every non-zero opening balance is created through a persisted RESTOCK `InventoryCommand` plus one facility-snapshotted movement.
-- [ ] **Step 2:** Demo cleanup deletes movements, then commands, then items so RESTRICT ledger foreign keys remain valid.
-- [ ] **Step 3:** Extend `backend/src/services/seeds.test.ts` with facility, command, movement, opening-balance, and cleanup-order contracts.
-- [ ] **Step 4:** Independent review; commit `fix(seed): preserve facility inventory ledger`.
+- [x] **Step 1:** Update `backend/prisma/seed.ts` and `backend/src/services/demoSeedService.ts` so every item has an explicit facility and every non-zero opening balance is created through a persisted RESTOCK `InventoryCommand` plus one facility-snapshotted movement.
+- [x] **Step 2:** Demo cleanup deletes movements, then commands, then items so RESTRICT ledger foreign keys remain valid.
+- [x] **Step 3:** Extend `backend/src/services/seeds.test.ts` with facility, command, movement, opening-balance, and cleanup-order contracts.
+- [x] **Step 4:** Independent review; commit `fix(seed): preserve facility inventory ledger`.
 
 ### Task 12: Implement honest inventory UI
 
