@@ -76,9 +76,38 @@ function hashPayload(payload: Record<string, unknown>): string {
 
 function validateActorAndIntegers(actor: InventoryActor, expectedVersion: number): void {
     requireAdmin(actor);
-    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || expectedVersion >= INT_MAX) {
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || expectedVersion > INT_MAX) {
         fail(400, 'INVALID_INVENTORY_COMMAND', 'expectedVersion is out of range');
     }
+    if (expectedVersion === INT_MAX) {
+        fail(409, 'INVENTORY_VERSION_CONFLICT', 'Inventory item version is exhausted');
+    }
+}
+
+function assertCatalogString(
+    value: unknown,
+    field: string,
+    max: number,
+    options: { nullable?: boolean; nonEmpty?: boolean } = {},
+): void {
+    if (value === undefined || (value === null && options.nullable)) return;
+    if (typeof value !== 'string') throw new InventoryServiceError(400, 'INVALID_INVENTORY_COMMAND', `${field} must be a string`);
+    const trimmed = value.trim();
+    if (options.nonEmpty && trimmed.length === 0) fail(400, 'INVALID_INVENTORY_COMMAND', `${field} cannot be empty`);
+    if (trimmed.length > max) fail(400, 'INVALID_INVENTORY_COMMAND', `${field} is too long`);
+}
+
+function validateCatalogInput(input: CreateInventoryItemInput | UpdateInventoryItemInput, create: boolean): void {
+    assertCatalogString(input.name, 'name', 255, { nonEmpty: true });
+    if (create && typeof input.name !== 'string') fail(400, 'INVALID_INVENTORY_COMMAND', 'name is required');
+    assertCatalogString(input.partNumber, 'partNumber', 100, { nullable: true });
+    assertCatalogString(input.description, 'description', 1000, { nullable: true });
+    assertCatalogString(input.unit, 'unit', 50, { nonEmpty: true });
+    assertCatalogString(input.location, 'location', 255, { nullable: true });
+    if (input.minimumStock !== undefined && (
+        typeof input.minimumStock !== 'number' || !Number.isSafeInteger(input.minimumStock)
+        || input.minimumStock < 0 || input.minimumStock > INT_MAX
+    )) fail(400, 'INVALID_INVENTORY_COMMAND', 'minimumStock is out of range');
 }
 
 async function validateSupplier(tx: any, supplierId: string | null | undefined) {
@@ -156,22 +185,48 @@ function mappingPayload(actor: InventoryActor, itemId: string, input: AssignInve
     };
 }
 
-function replayCompleted(command: any, actor: InventoryActor, hash: string): InventoryCommandResult {
+function replayCompleted(
+    command: any,
+    actor: InventoryActor,
+    hash: string,
+    expected: { kind: 'ADJUSTMENT' | 'ASSIGN_FACILITY'; commandKind: InventoryCommandKind; itemId: string; facilityId: string },
+): InventoryCommandResult {
     if (command.actorId !== actor.id || command.payloadHash !== hash || command.status !== InventoryCommandStatus.COMPLETED || !command.result) {
         fail(409, 'IDEMPOTENCY_KEY_REUSED', 'Idempotency key was already used for another command');
     }
-    return { ...(command.result as object), replayed: true } as InventoryCommandResult;
+    const result = command.result;
+    const exactKeys = ['kind', 'commandId', 'movementId', 'itemId', 'facilityId', 'previousStock', 'newStock', 'version', 'replayed'];
+    const validObject = typeof result === 'object' && result !== null && !Array.isArray(result)
+        && Object.keys(result).length === exactKeys.length
+        && exactKeys.every((key) => Object.prototype.hasOwnProperty.call(result, key));
+    const movementValid = expected.kind === 'ADJUSTMENT'
+        ? typeof result?.movementId === 'string' && result.movementId.length > 0
+        : result?.movementId === null;
+    const contextValid = typeof command.id === 'string' && command.kind === expected.commandKind
+        && result?.kind === expected.kind && result?.commandId === command.id
+        && result?.itemId === expected.itemId && result?.facilityId === expected.facilityId
+        && movementValid && result?.replayed === false
+        && Number.isSafeInteger(result?.previousStock) && result.previousStock >= 0 && result.previousStock <= INT_MAX
+        && Number.isSafeInteger(result?.newStock) && result.newStock >= 0 && result.newStock <= INT_MAX
+        && Number.isSafeInteger(result?.version) && result.version >= 1 && result.version <= INT_MAX;
+    const mappingContextValid = expected.kind !== 'ASSIGN_FACILITY'
+        || (command.mappingItemId === expected.itemId && command.mappingFacilityId === expected.facilityId);
+    if (!validObject || !contextValid || !mappingContextValid) {
+        fail(409, 'IDEMPOTENCY_KEY_REUSED', 'Stored idempotency result failed integrity validation');
+    }
+    return { ...result, replayed: true } as InventoryCommandResult;
 }
 
 export async function createInventoryItem(db: TenantPrismaClient, input: CreateInventoryItemInput, actor: InventoryActor) {
     requireAdmin(actor);
     assertExactFields(input, new Set(['name', 'partNumber', 'description', 'unit', 'minimumStock', 'location', 'supplierId', 'facilityId']));
+    validateCatalogInput(input, true);
     if ('currentStock' in input) fail(400, 'INVALID_INVENTORY_COMMAND', 'Opening stock must be recorded with RESTOCK');
     try {
         return await db.$transaction(async (tx: any) => {
             await requireActiveFacility(tx, input.facilityId);
             const supplier = await validateSupplier(tx, input.supplierId);
-            return tx.inventoryItem.create({
+            const item = await tx.inventoryItem.create({
                 data: {
                     name: input.name.trim(), partNumber: normalizePartNumber(input.partNumber),
                     description: input.description, unit: input.unit?.trim() || 'adet', currentStock: 0,
@@ -179,8 +234,8 @@ export async function createInventoryItem(db: TenantPrismaClient, input: CreateI
                     supplierId: supplier?.id ?? null, supplierNameSnapshot: supplier?.name ?? null,
                     facilityId: input.facilityId, companyId: actor.companyId,
                 },
-                include: { supplier: { select: { id: true, name: true } } },
             });
+            return { ...item, supplier: supplier ? { id: supplier.id, name: supplier.name } : null };
         });
     } catch (error) {
         if (error instanceof InventoryServiceError) throw error;
@@ -192,11 +247,14 @@ export async function createInventoryItem(db: TenantPrismaClient, input: CreateI
 export async function updateInventoryItem(db: TenantPrismaClient, itemId: string, input: UpdateInventoryItemInput, actor: InventoryActor) {
     validateActorAndIntegers(actor, input.expectedVersion);
     assertExactFields(input, new Set(['name', 'partNumber', 'description', 'unit', 'minimumStock', 'location', 'supplierId', 'expectedVersion']));
-    await findAdminCatalogItem(db, itemId, actor);
+    validateCatalogInput(input, false);
+    const catalogFields = Object.keys(input).filter((field) => field !== 'expectedVersion');
+    if (catalogFields.length === 0) fail(400, 'INVALID_INVENTORY_COMMAND', 'At least one catalog field is required');
+    const existing = await findAdminCatalogItem(db, itemId, actor);
     try {
         return await db.$transaction(async (tx: any) => {
             const supplier = await validateSupplier(tx, input.supplierId);
-            const data: Record<string, unknown> = { version: { increment: 1 } };
+            const data: Record<string, unknown> = {};
             for (const field of ['name', 'description', 'unit', 'minimumStock', 'location'] as const) {
                 if (input[field] !== undefined) data[field] = typeof input[field] === 'string' ? input[field]!.trim() : input[field];
             }
@@ -205,12 +263,21 @@ export async function updateInventoryItem(db: TenantPrismaClient, itemId: string
                 data.supplierId = supplier?.id ?? null;
                 data.supplierNameSnapshot = supplier?.name ?? null;
             }
+            if (Object.entries(data).every(([field, value]) => (existing as any)[field] === value)) {
+                fail(400, 'INVALID_INVENTORY_COMMAND', 'Catalog update does not change any value');
+            }
+            data.version = { increment: 1 };
             const updated = await tx.inventoryItem.updateMany({
                 where: { id: itemId, deletedAt: null, version: { equals: input.expectedVersion, lt: INT_MAX } },
                 data,
             });
             if (updated.count !== 1) fail(409, 'INVENTORY_VERSION_CONFLICT', 'Inventory item was modified; refresh and retry');
-            return tx.inventoryItem.findFirst({ where: { id: itemId, deletedAt: null }, include: { supplier: { select: { id: true, name: true } } } });
+            const item = await tx.inventoryItem.findFirst({ where: { id: itemId, deletedAt: null } });
+            if (!item) fail(404, 'INVENTORY_ITEM_NOT_FOUND', 'Inventory item not found');
+            const linkedSupplier = item.supplierId
+                ? await tx.supplier.findFirst({ where: { id: item.supplierId, deletedAt: null }, select: { id: true, name: true } })
+                : null;
+            return { ...item, supplier: linkedSupplier };
         });
     } catch (error) {
         if (error instanceof InventoryServiceError) throw error;
@@ -269,7 +336,9 @@ export async function recordInventoryAdjustment(
     const normalized = commandPayload(actor, itemId, input);
     const payloadHash = hashPayload(normalized);
     const existing = await db.inventoryCommand.findFirst({ where: { idempotencyKey } });
-    if (existing) return replayCompleted(existing, actor, payloadHash);
+    if (existing) return replayCompleted(existing, actor, payloadHash, {
+        kind: 'ADJUSTMENT', commandKind: input.type as InventoryCommandKind, itemId, facilityId: authorized.facilityId,
+    });
     if (authorized.version !== input.expectedVersion) {
         fail(409, 'INVENTORY_VERSION_CONFLICT', 'Inventory stock was modified; refresh and retry');
     }
@@ -359,7 +428,9 @@ export async function recordInventoryAdjustment(
         if (isP2002(error)) {
             await findAuthorizedOperationalItem(db, itemId, actor);
             const winner = await db.inventoryCommand.findFirst({ where: { idempotencyKey } });
-            if (winner) return replayCompleted(winner, actor, payloadHash);
+            if (winner) return replayCompleted(winner, actor, payloadHash, {
+                kind: 'ADJUSTMENT', commandKind: input.type as InventoryCommandKind, itemId, facilityId: authorized.facilityId,
+            });
         }
         throw error;
     }
@@ -383,7 +454,9 @@ export async function assignLegacyInventoryFacility(
     const stored = await db.inventoryCommand.findFirst({ where: { idempotencyKey } });
     if (stored) {
         await requireActiveFacility(db, input.facilityId);
-        return replayCompleted(stored, actor, payloadHash);
+        return replayCompleted(stored, actor, payloadHash, {
+            kind: 'ASSIGN_FACILITY', commandKind: InventoryCommandKind.ASSIGN_FACILITY, itemId, facilityId: input.facilityId,
+        });
     }
     if (item.facilityId !== null) fail(409, 'INVENTORY_FACILITY_IMMUTABLE', 'Inventory facility is already assigned');
     await requireActiveFacility(db, input.facilityId);
@@ -437,8 +510,15 @@ export async function assignLegacyInventoryFacility(
     } catch (error) {
         if (error instanceof InventoryServiceError) throw error;
         if (isP2002(error)) {
+            const replayItem = await findAdminCatalogItem(db, itemId, actor);
+            await requireActiveFacility(db, input.facilityId);
+            if (replayItem.facilityId !== input.facilityId) {
+                fail(409, 'LEGACY_INVENTORY_MAPPING_CONFLICT', 'Legacy inventory mapping winner has a different facility');
+            }
             const winner = await db.inventoryCommand.findFirst({ where: { idempotencyKey } });
-            if (winner) return replayCompleted(winner, actor, payloadHash);
+            if (winner) return replayCompleted(winner, actor, payloadHash, {
+                kind: 'ASSIGN_FACILITY', commandKind: InventoryCommandKind.ASSIGN_FACILITY, itemId, facilityId: input.facilityId,
+            });
         }
         if (isMappingConstraintError(error)) {
             fail(409, 'LEGACY_INVENTORY_MAPPING_CONFLICT', 'Legacy inventory mapping conflicted with another write');

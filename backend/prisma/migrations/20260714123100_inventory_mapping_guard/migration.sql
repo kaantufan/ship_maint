@@ -50,6 +50,7 @@ AS $$
           AND command."mappingItemId" = expected_item_id
           AND command."mappingFacilityId" = expected_facility_id
           AND actor."role" IN ('ADMIN', 'SUPER_ADMIN')
+          AND actor."status" = 'APPROVED'
           AND actor."isActive" = true
           AND actor."deletedAt" IS NULL
           AND facility."isActive" = true
@@ -238,6 +239,7 @@ DECLARE
     item_company_id TEXT; item_facility_id TEXT; parent_is_valid BOOLEAN;
     parent_facility_id TEXT; parent_invalid_reason TEXT; proof_command_id TEXT;
     command_kind "InventoryCommandKind"; command_status "InventoryCommandStatus";
+    command_actor_id TEXT;
 BEGIN
     IF TG_OP = 'UPDATE' THEN
         IF OLD."facilityId" IS NULL AND NEW."facilityId" IS NOT NULL
@@ -252,6 +254,21 @@ BEGIN
             IF proof_command_id IS NULL OR NOT inventory_mapping_command_is_valid(
                 proof_command_id, NEW."companyId", NEW."inventoryItemId", NEW."facilityId"
             ) THEN RAISE EXCEPTION 'invalid movement mapping proof rejected'; END IF;
+            SELECT item."companyId", item."facilityId" INTO item_company_id, item_facility_id
+              FROM "inventory_items" item WHERE item."id" = NEW."inventoryItemId";
+            IF item_company_id IS DISTINCT FROM NEW."companyId"
+               OR item_facility_id IS DISTINCT FROM NEW."facilityId" THEN
+                RAISE EXCEPTION 'movement mapping item target mismatch rejected';
+            END IF;
+            SELECT resolver.is_valid, resolver.facility_id, resolver.reason
+              INTO parent_is_valid, parent_facility_id, parent_invalid_reason
+              FROM resolve_inventory_movement_parent_facility(
+                  NEW."companyId", NEW."workOrderId", NEW."maintenanceRecordId"
+              ) resolver;
+            IF parent_is_valid IS NOT TRUE
+               OR (parent_facility_id IS NOT NULL AND parent_facility_id IS DISTINCT FROM NEW."facilityId") THEN
+                RAISE EXCEPTION 'movement mapping parent scope mismatch rejected: %', parent_invalid_reason;
+            END IF;
         ELSIF OLD."id" IS DISTINCT FROM NEW."id" OR OLD."type" IS DISTINCT FROM NEW."type"
            OR OLD."quantity" IS DISTINCT FROM NEW."quantity" OR OLD."previousStock" IS DISTINCT FROM NEW."previousStock"
            OR OLD."newStock" IS DISTINCT FROM NEW."newStock" OR OLD."reason" IS DISTINCT FROM NEW."reason"
@@ -281,11 +298,14 @@ BEGIN
         RAISE EXCEPTION 'stock movement closing balance invariant rejected';
     END IF;
     IF NEW."inventoryCommandId" IS NOT NULL THEN
-        SELECT command."kind", command."status" INTO command_kind, command_status
+        SELECT command."kind", command."status", command."actorId" INTO command_kind, command_status, command_actor_id
           FROM "inventory_commands" command
          WHERE command."id" = NEW."inventoryCommandId" AND command."companyId" = NEW."companyId";
         IF command_kind IS NULL OR command_status <> 'PENDING' OR command_kind = 'ASSIGN_FACILITY' THEN
             RAISE EXCEPTION 'invalid or completed inventory command movement rejected';
+        END IF;
+        IF command_actor_id IS DISTINCT FROM NEW."performedById" THEN
+            RAISE EXCEPTION 'command-linked movement actor mismatch rejected';
         END IF;
         IF (command_kind = 'RESTOCK' AND (NEW."type" <> 'IN' OR NEW."quantity" <= 0))
            OR (command_kind = 'REMOVE' AND (NEW."type" <> 'OUT' OR NEW."quantity" <= 0))

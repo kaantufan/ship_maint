@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
     db: {
         inventoryItem: { findMany: vi.fn(), findFirst: vi.fn() },
         stockMovement: { findMany: vi.fn() },
+        supplier: { findMany: vi.fn() },
     } as any,
     accessible: vi.fn(),
     assertFacility: vi.fn(),
@@ -62,6 +63,7 @@ describe('CP2 facility-scoped inventory routes', () => {
         mocks.db.inventoryItem.findMany.mockResolvedValue([]);
         mocks.db.inventoryItem.findFirst.mockResolvedValue(null);
         mocks.db.stockMovement.findMany.mockResolvedValue([]);
+        mocks.db.supplier.findMany.mockResolvedValue([]);
         mocks.create.mockResolvedValue({ id: 'item-1' });
         mocks.update.mockResolvedValue({ id: 'item-1' });
         mocks.remove.mockResolvedValue({ id: 'item-1', version: 2 });
@@ -198,6 +200,30 @@ describe('CP2 facility-scoped inventory routes', () => {
         const allowed = createMockRes();
         await runRoute('get', '/legacy-unassigned', createMockReq({ user: createMockUser({ role: UserRole.ADMIN }) }), allowed);
         expect(mocks.db.inventoryItem.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { deletedAt: null, facilityId: null } }));
+    });
+
+    it('batch-hydrates supplier summaries through the tenant-scoped delegate', async () => {
+        const rawItem = { id: 'item-1', name: 'Bolt', facilityId, supplierId: 'supplier-1' };
+        mocks.db.inventoryItem.findMany.mockResolvedValue([rawItem]);
+        mocks.db.supplier.findMany.mockResolvedValue([{ id: 'supplier-1', name: 'Safe supplier' }]);
+        const listRes = createMockRes();
+        await runRoute('get', '/', createMockReq({ user: createMockUser() }), listRes);
+        expect(mocks.db.inventoryItem.findMany.mock.calls.at(-1)?.[0]).not.toHaveProperty('include.supplier');
+        expect(mocks.db.supplier.findMany).toHaveBeenCalledWith({
+            where: { id: { in: ['supplier-1'] }, deletedAt: null }, select: { id: true, name: true },
+        });
+        expect(listRes.body.data[0].supplier).toEqual({ id: 'supplier-1', name: 'Safe supplier' });
+
+        mocks.db.inventoryItem.findFirst.mockResolvedValue(rawItem);
+        const detailRes = createMockRes();
+        await runRoute('get', '/:id', createMockReq({ user: createMockUser(), params: { id: 'item-1' } }), detailRes);
+        expect(mocks.db.inventoryItem.findFirst.mock.calls.at(-1)?.[0]).not.toHaveProperty('include.supplier');
+        expect(detailRes.body.data.supplier).toEqual({ id: 'supplier-1', name: 'Safe supplier' });
+
+        const legacyRes = createMockRes();
+        await runRoute('get', '/legacy-unassigned', createMockReq({ user: createMockUser() }), legacyRes);
+        expect(mocks.db.inventoryItem.findMany.mock.calls.at(-1)?.[0]).not.toHaveProperty('include.supplier');
+        expect(legacyRes.body.data[0].supplier).toEqual({ id: 'supplier-1', name: 'Safe supplier' });
     });
 
     it('requires facility on create and expectedVersion on catalog writes', async () => {

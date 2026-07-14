@@ -227,7 +227,6 @@ export const validateMaintenanceUpdate = [
 // Inventory validations. These deliberately avoid express-validator's numeric
 // coercion: stock/version values are canonical JSON numbers, never strings.
 const INT_MAX = 2_147_483_647;
-const VERSION_MAX = INT_MAX - 1;
 const INVENTORY_CREATE_FIELDS = new Set([
     'name', 'partNumber', 'description', 'unit', 'minimumStock', 'location', 'supplierId', 'facilityId',
 ]);
@@ -260,15 +259,31 @@ const optionalNullableUuid = (field: string) => body(field).optional().custom((v
     }
     return true;
 });
+const catalogString = (
+    field: string,
+    max: number,
+    options: { required?: boolean; nullable?: boolean; nonEmpty?: boolean } = {},
+) => {
+    let validator = body(field);
+    if (!options.required) validator = validator.optional();
+    return validator.custom((value) => {
+        if (value === null && options.nullable) return true;
+        if (typeof value !== 'string') throw new Error(`${field} must be a string`);
+        const trimmed = value.trim();
+        if ((options.required || options.nonEmpty) && trimmed.length === 0) throw new Error(`${field} cannot be empty`);
+        if (trimmed.length > max) throw new Error(`${field} must be at most ${max} characters`);
+        return true;
+    });
+};
 
 export const validateInventoryItemCreate = [
     exactBody(INVENTORY_CREATE_FIELDS),
-    validateRequiredString('name'),
-    validateOptionalString('partNumber', 100),
-    validateOptionalString('description', 1000),
-    validateOptionalString('unit', 50),
+    catalogString('name', 255, { required: true }),
+    catalogString('partNumber', 100, { nullable: true }),
+    catalogString('description', 1000, { nullable: true }),
+    catalogString('unit', 50, { nonEmpty: true }),
     jsonInt('minimumStock', 0, INT_MAX, true),
-    validateOptionalString('location'),
+    catalogString('location', 255, { nullable: true }),
     optionalNullableUuid('supplierId'),
     validateUUID('facilityId', 'body'),
 ];
@@ -281,14 +296,14 @@ export const validateInventoryItemUpdate = [
         }
         return true;
     }),
-    validateOptionalString('name'),
-    validateOptionalString('partNumber', 100),
-    validateOptionalString('description', 1000),
-    validateOptionalString('unit', 50),
+    catalogString('name', 255, { nonEmpty: true }),
+    catalogString('partNumber', 100, { nullable: true }),
+    catalogString('description', 1000, { nullable: true }),
+    catalogString('unit', 50, { nonEmpty: true }),
     jsonInt('minimumStock', 0, INT_MAX, true),
-    validateOptionalString('location'),
+    catalogString('location', 255, { nullable: true }),
     optionalNullableUuid('supplierId'),
-    jsonInt('expectedVersion', 1, VERSION_MAX),
+    jsonInt('expectedVersion', 1, INT_MAX),
 ];
 
 const ADJUSTMENT_BASE_FIELDS = ['type', 'reason', 'expectedVersion', 'idempotencyKey'];
@@ -305,7 +320,7 @@ export const validateInventoryAdjustment = [
             throw new Error('inventory quantity is out of range');
         }
         if (typeof value.expectedVersion !== 'number' || !Number.isSafeInteger(value.expectedVersion)
-            || value.expectedVersion < 1 || value.expectedVersion > VERSION_MAX) {
+            || value.expectedVersion < 1 || value.expectedVersion > INT_MAX) {
             throw new Error('expectedVersion is out of range');
         }
         if (typeof value.idempotencyKey !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.idempotencyKey)) {
@@ -324,13 +339,13 @@ export const validateInventoryAdjustment = [
 
 export const validateInventoryDelete = [
     exactBody(new Set(['expectedVersion'])),
-    jsonInt('expectedVersion', 1, VERSION_MAX),
+    jsonInt('expectedVersion', 1, INT_MAX),
 ];
 
 export const validateInventoryFacilityAssignment = [
     exactBody(new Set(['facilityId', 'expectedVersion', 'idempotencyKey', 'reason'])),
     validateUUID('facilityId', 'body'),
-    jsonInt('expectedVersion', 1, VERSION_MAX),
+    jsonInt('expectedVersion', 1, INT_MAX),
     validateUUID('idempotencyKey', 'body'),
     body('reason').custom((value) => typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 1000),
 ];

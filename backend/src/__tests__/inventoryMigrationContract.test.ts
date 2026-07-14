@@ -96,6 +96,29 @@ function removeConstraintClause(sql: string, constraint: string, clause: string)
     return `${sql.slice(0, addAt)}${block.replace(clause, '')}${sql.slice(blockEnd)}`;
 }
 
+function validateMappingProofGuards(sql: string): string[] {
+    const errors: string[] = [];
+    const proof = functionBody(sql, 'inventory_mapping_command_is_valid');
+    const movement = functionBody(sql, 'enforce_stock_movement_facility_scope');
+    const required: Array<[string, string, string]> = [
+        ['proof-command-id', proof, `command."id" = proof_command_id`],
+        ['proof-company', proof, `command."companyId" = expected_company_id`],
+        ['proof-kind', proof, `command."kind" = 'ASSIGN_FACILITY'`],
+        ['proof-status', proof, `command."status" = 'PENDING'`],
+        ['proof-item', proof, `command."mappingItemId" = expected_item_id`],
+        ['proof-facility', proof, `command."mappingFacilityId" = expected_facility_id`],
+        ['approved-actor', proof, `actor."status" = 'APPROVED'`],
+        ['mapped-item-read', movement, `SELECT item."companyId", item."facilityId" INTO item_company_id, item_facility_id`],
+        ['mapped-item-target', movement, `item_facility_id IS DISTINCT FROM NEW."facilityId"`],
+        ['parent-valid', movement, `parent_is_valid IS NOT TRUE`],
+        ['parent-target', movement, `parent_facility_id IS DISTINCT FROM NEW."facilityId"`],
+        ['command-actor-read', movement, `command."actorId"`],
+        ['command-actor-match', movement, `command_actor_id IS DISTINCT FROM NEW."performedById"`],
+    ];
+    for (const [name, body, token] of required) if (!body.includes(token)) errors.push(name);
+    return errors;
+}
+
 describe('CP2 staged inventory migration contract', () => {
     it('introduces mapping enum before the transactional guard and mutation-locks proof context', () => {
         expect(existsSync(mappingEnumPath)).toBe(true);
@@ -112,6 +135,7 @@ describe('CP2 staged inventory migration contract', () => {
         expect(guardSql).toContain(`command."kind" = 'ASSIGN_FACILITY'`);
         expect(guardSql).toContain(`command."status" = 'PENDING'`);
         expect(guardSql).toContain(`actor."role" IN ('ADMIN', 'SUPER_ADMIN')`);
+        expect(guardSql).toContain(`actor."status" = 'APPROVED'`);
         expect(guardSql).toContain('resolve_inventory_movement_parent_facility');
         expect(guardSql).toContain('inventory_items_active_facility_part_number_uq');
         expect(guardSql).toContain(`jsonb_array_length`);
@@ -119,8 +143,31 @@ describe('CP2 staged inventory migration contract', () => {
         expect(guardSql).toContain(`adjustment command must own exactly one movement`);
         expect(guardSql).toContain(`NEW."result"->'movementId' IS DISTINCT FROM 'null'::jsonb`);
         expect(guardSql).toContain(`inventory_mapping_command_is_valid`);
+        expect(guardSql).toContain(`item_facility_id IS DISTINCT FROM NEW."facilityId"`);
+        expect(guardSql).toContain(`parent_is_valid IS NOT TRUE`);
+        expect(guardSql).toContain(`parent_facility_id IS DISTINCT FROM NEW."facilityId"`);
+        expect(guardSql).toContain(`command_actor_id IS DISTINCT FROM NEW."performedById"`);
+        expect(guardSql).toContain(`command-linked movement actor mismatch rejected`);
         expect(guardSql).toContain(`NEW."mappingItemId"`);
         expect(guardSql).toContain(`NEW."mappingFacilityId"`);
+        expect(validateMappingProofGuards(guardSql)).toEqual([]);
+        for (const [name, token] of [
+            ['proof-command-id', `command."id" = proof_command_id`],
+            ['proof-company', `command."companyId" = expected_company_id`],
+            ['proof-kind', `command."kind" = 'ASSIGN_FACILITY'`],
+            ['proof-status', `command."status" = 'PENDING'`],
+            ['proof-item', `command."mappingItemId" = expected_item_id`],
+            ['proof-facility', `command."mappingFacilityId" = expected_facility_id`],
+            ['approved-actor', `actor."status" = 'APPROVED'`],
+            ['mapped-item-read', `SELECT item."companyId", item."facilityId" INTO item_company_id, item_facility_id`],
+            ['mapped-item-target', `item_facility_id IS DISTINCT FROM NEW."facilityId"`],
+            ['parent-valid', `parent_is_valid IS NOT TRUE`],
+            ['parent-target', `parent_facility_id IS DISTINCT FROM NEW."facilityId"`],
+            ['command-actor-read', `command."actorId"`],
+            ['command-actor-match', `command_actor_id IS DISTINCT FROM NEW."performedById"`],
+        ]) {
+            expect(validateMappingProofGuards(guardSql.split(token).join(`removed_${name}`))).toContain(name);
+        }
     });
     it('adds only same-tenant reference keys in the first stage', () => {
         const sql = stage(stageNames[0]);

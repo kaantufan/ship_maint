@@ -165,6 +165,11 @@ describe('CP2 inventory command validators', () => {
         expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt' })).isEmpty()).toBe(false);
         expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt', facilityId, currentStock: 2 })).isEmpty()).toBe(false);
         expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt', facilityId, minimumStock: '2' })).isEmpty()).toBe(false);
+        expect((await runValidation(validateInventoryItemCreate, { name: false, facilityId })).isEmpty()).toBe(false);
+        expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt', facilityId, partNumber: 0 })).isEmpty()).toBe(false);
+        expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt', facilityId, description: false })).isEmpty()).toBe(false);
+        expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt', facilityId, unit: 0 })).isEmpty()).toBe(false);
+        expect((await runValidation(validateInventoryItemCreate, { name: 'Bolt', facilityId, location: false })).isEmpty()).toBe(false);
     });
 
     it('requires a catalog field plus an in-range integer version and rejects canonical fields', async () => {
@@ -172,10 +177,15 @@ describe('CP2 inventory command validators', () => {
         for (const body of [
             { expectedVersion: 1 },
             { name: 'Bolt', expectedVersion: '1' },
-            { name: 'Bolt', expectedVersion: 2147483647 },
             { name: 'Bolt', expectedVersion: 1, facilityId },
             { name: 'Bolt', expectedVersion: 1, surprise: true },
         ]) expect((await runValidation(validateInventoryItemUpdate, body)).isEmpty()).toBe(false);
+        expect((await runValidation(validateInventoryItemUpdate, {
+            partNumber: null, description: null, location: null, supplierId: null, expectedVersion: 1,
+        })).isEmpty()).toBe(true);
+        expect((await runValidation(validateInventoryItemUpdate, { name: false, expectedVersion: 1 })).isEmpty()).toBe(false);
+        expect((await runValidation(validateInventoryItemUpdate, { description: 0, expectedVersion: 1 })).isEmpty()).toBe(false);
+        expect((await runValidation(validateInventoryItemUpdate, { name: 'Bolt', expectedVersion: 2_147_483_647 })).isEmpty()).toBe(true);
     });
 
     it('accepts only the exact RESTOCK, REMOVE and COUNT_CORRECTION shapes', async () => {
@@ -197,6 +207,8 @@ describe('CP2 inventory command validators', () => {
         expect((await runValidation(validateInventoryDelete, { expectedVersion: 1, force: true })).isEmpty()).toBe(false);
         expect((await runValidation(validateInventoryFacilityAssignment, { facilityId, expectedVersion: 1, idempotencyKey: key, reason: 'legacy reconciliation' })).isEmpty()).toBe(true);
         expect((await runValidation(validateInventoryFacilityAssignment, { facilityId, expectedVersion: 1, idempotencyKey: key, reason: ' ' })).isEmpty()).toBe(false);
+        expect((await runValidation(validateInventoryDelete, { expectedVersion: 2_147_483_647 })).isEmpty()).toBe(true);
+        expect((await runValidation(validateInventoryFacilityAssignment, { facilityId, expectedVersion: 2_147_483_647, idempotencyKey: key, reason: 'map' })).isEmpty()).toBe(true);
     });
 });
 

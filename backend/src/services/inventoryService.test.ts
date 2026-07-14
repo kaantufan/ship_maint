@@ -61,6 +61,24 @@ describe('CP2 inventory service contract', () => {
         expect(db.inventoryItem.create).not.toHaveBeenCalled();
     });
 
+    it('serializes catalog suppliers only from a direct tenant-scoped lookup', async () => {
+        db.supplier.findFirst.mockResolvedValue({ id: 'supplier-1', name: 'Safe supplier' });
+        const created = await createInventoryItem(db, {
+            name: 'Bolt', facilityId, supplierId: 'supplier-1',
+        }, actor);
+        expect(db.inventoryItem.create.mock.calls[0][0]).not.toHaveProperty('include.supplier');
+        expect(created.supplier).toEqual({ id: 'supplier-1', name: 'Safe supplier' });
+    });
+
+    it('rejects false/zero catalog strings on direct service entry', async () => {
+        await expect(createInventoryItem(db, { name: false, facilityId } as any, actor))
+            .rejects.toMatchObject({ status: 400, code: 'INVALID_INVENTORY_COMMAND' });
+        await expect(createInventoryItem(db, { name: 'Bolt', facilityId, partNumber: 0 } as any, actor))
+            .rejects.toMatchObject({ status: 400, code: 'INVALID_INVENTORY_COMMAND' });
+        await expect(updateInventoryItem(db, 'item-1', { description: false, expectedVersion: 1 } as any, actor))
+            .rejects.toMatchObject({ status: 400, code: 'INVALID_INVENTORY_COMMAND' });
+    });
+
     it.each([UserRole.MANAGER, UserRole.TECHNICIAN, UserRole.VIEWER, UserRole.REQUESTER])(
         'repeats mutation authorization for %s inside the service', async (role) => {
             await expect(recordInventoryAdjustment(db, 'item-1', {
@@ -113,6 +131,7 @@ describe('CP2 inventory service contract', () => {
             type: 'RESTOCK', quantity: 4, reason: ' received ', expectedVersion: 1, idempotencyKey: key,
         }, actor);
         db.inventoryCommand.findFirst.mockResolvedValue({
+            id: 'command-1', kind: 'RESTOCK',
             actorId: actor.id, payloadHash: db.inventoryCommand.create.mock.calls[0][0].data.payloadHash,
             status: 'COMPLETED', result: first,
         });
@@ -130,10 +149,23 @@ describe('CP2 inventory service contract', () => {
         }, actor)).rejects.toMatchObject({ status: 409, code: 'IDEMPOTENCY_KEY_REUSED' });
     });
 
+    it('rejects a malformed or identity-mismatched persisted replay result', async () => {
+        const input = { type: 'RESTOCK' as const, quantity: 1, expectedVersion: 1, idempotencyKey: key };
+        const first = await recordInventoryAdjustment(db, 'item-1', input, actor);
+        const payloadHash = db.inventoryCommand.create.mock.calls[0][0].data.payloadHash;
+        db.inventoryCommand.findFirst.mockResolvedValue({
+            id: 'command-1', actorId: actor.id, payloadHash, kind: 'RESTOCK', status: 'COMPLETED',
+            result: { ...first, commandId: 'different-command' },
+        });
+        await expect(recordInventoryAdjustment(db, 'item-1', input, actor))
+            .rejects.toMatchObject({ status: 409, code: 'IDEMPOTENCY_KEY_REUSED' });
+    });
+
     it('turns the concurrent idempotency P2002 loser into an authorized replay', async () => {
         const input = { type: 'RESTOCK' as const, quantity: 1, expectedVersion: 1, idempotencyKey: key };
         const first = await recordInventoryAdjustment(db, 'item-1', input, actor);
         const winner = {
+            id: 'command-1', kind: 'RESTOCK',
             actorId: actor.id,
             payloadHash: db.inventoryCommand.create.mock.calls[0][0].data.payloadHash,
             status: 'COMPLETED',
@@ -184,6 +216,16 @@ describe('CP2 inventory service contract', () => {
         expect(db.$transaction).not.toHaveBeenCalled();
     });
 
+    it('maps INT_MAX adjustment and mapping versions to domain conflicts before a transaction', async () => {
+        await expect(recordInventoryAdjustment(db, 'item-1', {
+            type: 'RESTOCK', quantity: 1, expectedVersion: 2_147_483_647, idempotencyKey: key,
+        }, actor)).rejects.toMatchObject({ status: 409, code: 'INVENTORY_VERSION_CONFLICT' });
+        await expect(assignLegacyInventoryFacility(db, 'item-1', {
+            facilityId, expectedVersion: 2_147_483_647, idempotencyKey: key, reason: 'map',
+        }, actor)).rejects.toMatchObject({ status: 409, code: 'INVENTORY_VERSION_CONFLICT' });
+        expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
     it('maps null legacy scope with a pending proof and no fake movement', async () => {
         db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: 10, version: 1, facilityId: null });
         const result = await assignLegacyInventoryFacility(db, 'item-1', {
@@ -201,6 +243,7 @@ describe('CP2 inventory service contract', () => {
         const input = { facilityId, expectedVersion: 1, idempotencyKey: key, reason: ' map ' };
         const first = await assignLegacyInventoryFacility(db, 'item-1', input, actor);
         const winner = {
+            id: 'command-1', kind: 'ASSIGN_FACILITY', mappingItemId: 'item-1', mappingFacilityId: facilityId,
             actorId: actor.id,
             payloadHash: db.inventoryCommand.create.mock.calls[0][0].data.payloadHash,
             status: 'COMPLETED', result: first,
@@ -211,6 +254,34 @@ describe('CP2 inventory service contract', () => {
         db.inventoryCommand.findFirst.mockResolvedValue(null);
         await expect(assignLegacyInventoryFacility(db, 'item-1', { ...input, idempotencyKey: 'c0eebc99-9c0b-4ef8-bb6d-6bb9bd380a33' }, actor))
             .rejects.toMatchObject({ status: 409, code: 'INVENTORY_FACILITY_IMMUTABLE' });
+    });
+
+    it('reauthorizes item and target before replaying a mapping P2002 winner', async () => {
+        const input = { facilityId, expectedVersion: 1, idempotencyKey: key, reason: 'map' };
+        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: 10, version: 1, facilityId: null });
+        const first = await assignLegacyInventoryFacility(db, 'item-1', input, actor);
+        const winner = {
+            id: 'command-1', actorId: actor.id, kind: 'ASSIGN_FACILITY', mappingItemId: 'item-1',
+            mappingFacilityId: facilityId, payloadHash: db.inventoryCommand.create.mock.calls[0][0].data.payloadHash,
+            status: 'COMPLETED', result: first,
+        };
+        db.inventoryItem.findFirst.mockReset()
+            .mockResolvedValueOnce({ id: 'item-1', currentStock: 10, version: 1, facilityId: null })
+            .mockResolvedValueOnce({ id: 'item-1', currentStock: 10, version: 2, facilityId });
+        db.inventoryCommand.findFirst.mockReset().mockResolvedValueOnce(null).mockResolvedValueOnce(winner);
+        db.facility.findFirst.mockClear();
+        db.$transaction.mockRejectedValueOnce({ code: 'P2002' });
+        expect((await assignLegacyInventoryFacility(db, 'item-1', input, actor)).replayed).toBe(true);
+        expect(db.inventoryItem.findFirst).toHaveBeenCalledTimes(2);
+        expect(db.facility.findFirst.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it('maps P2034 to a deterministic conflict without partial result replay', async () => {
+        db.inventoryItem.findFirst.mockResolvedValue({ id: 'item-1', currentStock: 10, version: 1, facilityId: null });
+        db.$transaction.mockRejectedValueOnce({ code: 'P2034' });
+        await expect(assignLegacyInventoryFacility(db, 'item-1', {
+            facilityId, expectedVersion: 1, idempotencyKey: key, reason: 'map',
+        }, actor)).rejects.toMatchObject({ status: 409, code: 'LEGACY_INVENTORY_MAPPING_CONFLICT' });
     });
 
     it('blocks mapping when BOM or movement history points elsewhere', async () => {
@@ -238,6 +309,15 @@ describe('CP2 inventory service contract', () => {
         db.$transaction.mockRejectedValueOnce({ code: 'P2002' });
         await expect(updateInventoryItem(db, 'item-1', { partNumber: 'sku-2', expectedVersion: 1 }, actor))
             .rejects.toMatchObject({ status: 409, code: 'PART_NUMBER_CONFLICT' });
+    });
+
+    it('rejects semantic catalog no-ops and maps INT_MAX to a domain conflict', async () => {
+        await expect(updateInventoryItem(db, 'item-1', { name: ' Bolt ', expectedVersion: 1 }, actor))
+            .rejects.toMatchObject({ status: 400, code: 'INVALID_INVENTORY_COMMAND' });
+        await expect(updateInventoryItem(db, 'item-1', { name: 'Changed', expectedVersion: 2_147_483_647 }, actor))
+            .rejects.toMatchObject({ status: 409, code: 'INVENTORY_VERSION_CONFLICT' });
+        await expect(deleteInventoryItem(db, 'item-1', 2_147_483_647, actor))
+            .rejects.toMatchObject({ status: 409, code: 'INVENTORY_VERSION_CONFLICT' });
     });
 
     it('rolls every post-CAS write failure out through the transaction', async () => {

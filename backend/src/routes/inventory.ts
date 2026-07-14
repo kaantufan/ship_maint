@@ -55,6 +55,20 @@ function operationalFacilityWhere(facilityIds: string[] | null) {
     };
 }
 
+async function hydrateSupplierSummaries(db: any, items: any[]) {
+    const supplierIds = [...new Set(items
+        .map((item) => item.supplierId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0))];
+    const suppliers = supplierIds.length > 0
+        ? await db.supplier.findMany({
+            where: { id: { in: supplierIds }, deletedAt: null },
+            select: { id: true, name: true },
+        })
+        : [];
+    const byId = new Map(suppliers.map((supplier: { id: string; name: string }) => [supplier.id, supplier]));
+    return items.map((item) => ({ ...item, supplier: item.supplierId ? byId.get(item.supplierId) ?? null : null }));
+}
+
 // Static paths are intentionally declared before /:id.
 router.get('/capabilities', authenticate, (req: Request, res: Response) => {
     const canManage = isTenantAdmin(req.user!.role);
@@ -66,10 +80,9 @@ router.get('/legacy-unassigned', authenticate, requireRole('ADMIN'), async (req:
         const db = getTenantPrisma(req.user!.companyId);
         const items = await db.inventoryItem.findMany({
             where: { deletedAt: null, facilityId: null },
-            include: { supplier: { select: { id: true, name: true } } },
             orderBy: { name: 'asc' },
         });
-        res.json({ success: true, data: items });
+        res.json({ success: true, data: await hydrateSupplierSummaries(db, items) });
     } catch (error) { serviceFailure(res, error, 'list legacy'); }
 });
 
@@ -99,10 +112,10 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                 ...(selector ? { facilityId: selector } : {}),
                 ...(search ? { OR: [{ name: { contains: search, mode: 'insensitive' } }, { partNumber: { contains: search, mode: 'insensitive' } }] } : {}),
             },
-            include: { supplier: { select: { id: true, name: true } }, facility: { select: { id: true, name: true } } },
+            include: { facility: { select: { id: true, name: true } } },
             orderBy: { name: 'asc' },
         });
-        let result = items;
+        let result = await hydrateSupplierSummaries(db, items);
         if (req.query.lowStock === 'true') result = result.filter((item) => item.currentStock <= item.minimumStock);
         if (req.query.shortageOnly === 'true') result = result.filter((item) => item.currentStock === 0);
         res.json({ success: true, data: result });
@@ -159,10 +172,10 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
         const { db, facilityIds } = await operationalScope(req);
         const item = await db.inventoryItem.findFirst({
             where: { id: req.params.id, ...operationalFacilityWhere(facilityIds) },
-            include: { supplier: { select: { id: true, name: true } }, facility: { select: { id: true, name: true } } },
+            include: { facility: { select: { id: true, name: true } } },
         });
         if (!item) { sendError(res, 404, 'INVENTORY_ITEM_NOT_FOUND', 'Inventory item not found'); return; }
-        res.json({ success: true, data: item });
+        res.json({ success: true, data: (await hydrateSupplierSummaries(db, [item]))[0] });
     } catch (error) { serviceFailure(res, error, 'read'); }
 });
 

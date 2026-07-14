@@ -76,7 +76,7 @@ export default function Inventory() {
 
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingItem, setEditingItem] = useState<any>(null);
-    const [deleteId, setDeleteId] = useState<string | null>(null);
+    const [deleteTarget, setDeleteTarget] = useState<{ id: string; version: number } | null>(null);
     const [movementModal, setMovementModal] = useState<{
         isOpen: boolean;
         itemId?: string;
@@ -107,7 +107,7 @@ export default function Inventory() {
 
     // Mutations
     const createMutation = useMutation({
-        mutationFn: (data: InventoryForm) => inventoryAPI.create(data),
+        mutationFn: (data: InventoryForm) => inventoryAPI.createLegacy(data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
             toast.success(t('inventory.itemAdded'));
@@ -135,11 +135,11 @@ export default function Inventory() {
     });
 
     const deleteMutation = useMutation({
-        mutationFn: (id: string) => inventoryAPI.delete(id),
+        mutationFn: (target: { id: string; version: number }) => inventoryAPI.delete(target.id, target.version),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
             toast.success(t('common.deleted'));
-            setDeleteId(null);
+            setDeleteTarget(null);
         },
         onError: (error: unknown) => toast.error(getApiErrorMessage(error, t('common.couldNotDelete')))
     });
@@ -194,7 +194,7 @@ export default function Inventory() {
     }, []);
 
     const closeDeleteDialog = useCallback(() => {
-        setDeleteId(null);
+        setDeleteTarget(null);
     }, []);
 
     const onSubmit = (data: InventoryForm) => {
@@ -390,7 +390,7 @@ export default function Inventory() {
                                                             <button onClick={() => openModal(item)} className="p-2 text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime" title={t('common.edit')}>
                                                                 <Edit className="w-4 h-4" />
                                                             </button>
-                                                            <button onClick={() => setDeleteId(item.id)} className="p-2 text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime" title={t('common.delete')}>
+                                                            <button onClick={() => setDeleteTarget({ id: item.id, version: item.version })} className="p-2 text-n-muted hover:text-n-crit transition-colors duration-200 ease-maritime" title={t('common.delete')}>
                                                                 <Trash2 className="w-4 h-4" />
                                                             </button>
                                                         </>
@@ -505,9 +505,9 @@ export default function Inventory() {
 
             {/* Delete Confirmation */}
             <ConfirmDialog
-                isOpen={!!deleteId}
+                isOpen={!!deleteTarget}
                 onClose={closeDeleteDialog}
-                onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
+                onConfirm={() => deleteTarget && deleteMutation.mutate(deleteTarget)}
                 title={t('inventory.deleteItem')}
                 message={t('common.deleteConfirm')}
                 confirmText={t('common.delete')}
