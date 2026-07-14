@@ -233,6 +233,7 @@ describe('seedDemoData', () => {
             id: `movement-${mockPrisma.stockMovement.create.mock.calls.length}`,
             ...data,
         }));
+        mockPrisma.stockMovement.findMany.mockResolvedValue([]);
         mockPrisma.user.findFirst.mockResolvedValue({
             id: userId,
             companyId,
@@ -483,6 +484,7 @@ describe('seedDemoData (MANUFACTURING sector)', () => {
         mockPrisma.inventoryCommand.findFirst.mockResolvedValue(null);
         mockPrisma.inventoryCommand.create.mockImplementation(async ({ data }: any) => ({ id: 'cmd-mfg', ...data }));
         mockPrisma.stockMovement.create.mockImplementation(async ({ data }: any) => ({ id: 'movement-mfg', ...data }));
+        mockPrisma.stockMovement.findMany.mockResolvedValue([]);
         mockPrisma.user.findFirst.mockResolvedValue({
             id: userId,
             companyId,

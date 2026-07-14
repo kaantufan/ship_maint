@@ -43,15 +43,30 @@ function validateInput(input: SeedInventoryItemInput): void {
     }
 }
 
-function exactCompletedResult(command: any, item: any, payloadHash: string, openingStock: number): boolean {
+const EVIDENCE_CONFLICT = 'Stored seed inventory evidence conflict';
+
+function exactCompletedResult(
+    command: any,
+    item: any,
+    payloadHash: string,
+    idempotencyKey: string,
+    companyId: string,
+    openingStock: number,
+): boolean {
     const result = command?.result;
     const keys = [
         'kind', 'commandId', 'movementId', 'itemId', 'facilityId',
         'previousStock', 'newStock', 'version', 'replayed',
     ];
-    return command.kind === 'RESTOCK'
+    return command.companyId === companyId
+        && command.idempotencyKey === idempotencyKey
+        && command.kind === 'RESTOCK'
         && command.status === 'COMPLETED'
         && command.payloadHash === payloadHash
+        && command.completedAt !== null
+        && command.completedAt !== undefined
+        && command.mappingItemId === null
+        && command.mappingFacilityId === null
         && result !== null
         && typeof result === 'object'
         && !Array.isArray(result)
@@ -66,6 +81,13 @@ function exactCompletedResult(command: any, item: any, payloadHash: string, open
         && result.newStock === openingStock
         && result.version === 2
         && result.replayed === false;
+}
+
+function exactItemEvidence(item: any, companyId: string, facilityId: string, stock: number, version: number): boolean {
+    return item?.companyId === companyId
+        && item.facilityId === facilityId
+        && item.currentStock === stock
+        && item.version === version;
 }
 
 function exactOpeningMovement(movement: any, command: any, item: any, actor: any, openingStock: number): boolean {
@@ -132,6 +154,10 @@ export async function seedInventoryItemWithOpeningBalance(
             throw new Error('Seed inventory actor snapshot does not match the current actor');
         }
 
+        const existingCommand = await tx.inventoryCommand.findFirst({
+            where: { companyId: input.companyId, idempotencyKey },
+        });
+
         let item = await tx.inventoryItem.findFirst({
             where: {
                 companyId: input.companyId,
@@ -140,6 +166,10 @@ export async function seedInventoryItemWithOpeningBalance(
                 deletedAt: null,
             },
         });
+
+        if (!item && existingCommand) {
+            throw new Error(EVIDENCE_CONFLICT);
+        }
 
         if (!item) {
             item = await tx.inventoryItem.create({
@@ -158,13 +188,21 @@ export async function seedInventoryItemWithOpeningBalance(
             });
         }
 
-        const existingCommand = await tx.inventoryCommand.findFirst({
-            where: { companyId: input.companyId, idempotencyKey },
-        });
-
         if (input.openingStock === 0) {
-            if (existingCommand) {
-                throw new Error('Zero-opening seed inventory cannot own an opening command');
+            const movements = await tx.stockMovement.findMany({
+                where: {
+                    companyId: input.companyId,
+                    inventoryItemId: item.id,
+                    facilityId: input.facilityId,
+                },
+                take: 1,
+            });
+            if (
+                existingCommand
+                || !exactItemEvidence(item, input.companyId, input.facilityId, 0, 1)
+                || movements.length !== 0
+            ) {
+                throw new Error(EVIDENCE_CONFLICT);
             }
             return item;
         }
@@ -180,17 +218,25 @@ export async function seedInventoryItemWithOpeningBalance(
             if (
                 existingCommand.actorId !== actor.id
                 || existingCommand.actorNameSnapshot !== actor.name
-                || !exactCompletedResult(existingCommand, item, payloadHash, input.openingStock)
+                || !exactItemEvidence(item, input.companyId, input.facilityId, input.openingStock, 2)
+                || !exactCompletedResult(
+                    existingCommand,
+                    item,
+                    payloadHash,
+                    idempotencyKey,
+                    input.companyId,
+                    input.openingStock,
+                )
                 || movements.length !== 1
                 || !exactOpeningMovement(movements[0], existingCommand, item, actor, input.openingStock)
             ) {
-                throw new Error('Stored seed inventory opening command failed integrity validation');
+                throw new Error(EVIDENCE_CONFLICT);
             }
             return item;
         }
 
         if (item.currentStock !== 0 || item.version !== 1) {
-            throw new Error('Seed inventory item has stock without its deterministic opening ledger');
+            throw new Error(EVIDENCE_CONFLICT);
         }
 
         const command = await tx.inventoryCommand.create({

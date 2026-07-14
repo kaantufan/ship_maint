@@ -7,6 +7,11 @@ type State = {
     movements: any[];
 };
 
+type EvidenceMutation = {
+    label: string;
+    mutate: (state: State) => void;
+};
+
 const baseInput = {
     companyId: 'company-a',
     facilityId: 'facility-a',
@@ -24,21 +29,51 @@ const baseInput = {
 
 function buildDb(options: {
     failStage?: 'command' | 'movement' | 'complete';
-    invalidActor?: boolean;
+    facilityOverride?: Record<string, unknown>;
+    actorOverride?: Record<string, unknown>;
 } = {}) {
     const state: State = { items: [], commands: [], movements: [] };
     const db: any = {};
+    const facilityA = {
+        id: 'facility-a', companyId: 'company-a', isActive: true, deletedAt: null,
+        ...options.facilityOverride,
+    };
+    const facilityB = {
+        id: 'facility-b', companyId: 'company-a', isActive: true, deletedAt: null,
+    };
+    const actor = {
+        id: 'admin-a', companyId: 'company-a', name: 'Seed Admin', role: 'ADMIN',
+        status: 'APPROVED', isActive: true, deletedAt: null,
+        ...options.actorOverride,
+    };
+    const matchesFilter = (actual: unknown, expected: any): boolean => {
+        if (expected === undefined) return true;
+        if (expected !== null && typeof expected === 'object' && !(expected instanceof Date)) {
+            if ('equals' in expected) return actual === expected.equals;
+            if ('in' in expected) return expected.in.includes(actual);
+            if ('not' in expected) return actual !== expected.not;
+        }
+        return actual === expected;
+    };
     db.facility = {
-        findFirst: vi.fn(async ({ where }: any) => (
-            where.companyId === 'company-a' && ['facility-a', 'facility-b'].includes(where.id)
-                ? { id: where.id }
-                : null
-        )),
+        findFirst: vi.fn(async ({ where }: any) => [facilityA, facilityB].find(candidate => (
+            matchesFilter(candidate.id, where.id)
+            && matchesFilter(candidate.companyId, where.companyId)
+            && matchesFilter(candidate.isActive, where.isActive)
+            && matchesFilter(candidate.deletedAt, where.deletedAt)
+        )) ?? null),
     };
     db.user = {
-        findFirst: vi.fn(async () => options.invalidActor ? null : ({
-            id: 'admin-a', name: 'Seed Admin', role: 'ADMIN', status: 'APPROVED', isActive: true,
-        })),
+        findFirst: vi.fn(async ({ where }: any) => (
+            matchesFilter(actor.id, where.id)
+            && matchesFilter(actor.companyId, where.companyId)
+            && matchesFilter(actor.isActive, where.isActive)
+            && matchesFilter(actor.deletedAt, where.deletedAt)
+            && matchesFilter(actor.status, where.status)
+            && matchesFilter(actor.role, where.role)
+                ? actor
+                : null
+        )),
     };
     db.inventoryItem = {
         findFirst: vi.fn(async ({ where }: any) => state.items.find(item => (
@@ -65,7 +100,14 @@ function buildDb(options: {
         )) ?? null),
         create: vi.fn(async ({ data }: any) => {
             if (options.failStage === 'command') throw new Error('command insert failed');
-            const command = { id: `command-${state.commands.length + 1}`, result: null, completedAt: null, ...data };
+            const command = {
+                id: `command-${state.commands.length + 1}`,
+                result: null,
+                completedAt: null,
+                mappingItemId: null,
+                mappingFacilityId: null,
+                ...data,
+            };
             state.commands.push(command);
             return command;
         }),
@@ -78,8 +120,10 @@ function buildDb(options: {
     };
     db.stockMovement = {
         findMany: vi.fn(async ({ where, take }: any) => state.movements.filter(movement => (
-            movement.companyId === where.companyId
-            && movement.inventoryCommandId === where.inventoryCommandId
+            matchesFilter(movement.companyId, where.companyId)
+            && matchesFilter(movement.inventoryCommandId, where.inventoryCommandId)
+            && matchesFilter(movement.inventoryItemId, where.inventoryItemId)
+            && matchesFilter(movement.facilityId, where.facilityId)
         )).slice(0, take)),
         create: vi.fn(async ({ data }: any) => {
             if (options.failStage === 'movement') throw new Error('movement insert failed');
@@ -101,6 +145,74 @@ function buildDb(options: {
     });
     return { db, state };
 }
+
+function writeCounts(db: any) {
+    return {
+        itemCreate: db.inventoryItem.create.mock.calls.length,
+        itemUpdate: db.inventoryItem.updateMany.mock.calls.length,
+        commandCreate: db.inventoryCommand.create.mock.calls.length,
+        commandUpdate: db.inventoryCommand.update.mock.calls.length,
+        movementCreate: db.stockMovement.create.mock.calls.length,
+    };
+}
+
+async function expectEvidenceConflictWithoutWrites(db: any, before: ReturnType<typeof writeCounts>) {
+    await expect(seedInventoryItemWithOpeningBalance(db, baseInput))
+        .rejects.toThrow('Stored seed inventory evidence conflict');
+    expect(writeCounts(db)).toEqual(before);
+}
+
+const commandEvidenceMutations: EvidenceMutation[] = [
+    { label: 'null completedAt', mutate: state => { state.commands[0].completedAt = null; } },
+    { label: 'missing completedAt', mutate: state => { delete state.commands[0].completedAt; } },
+    { label: 'wrong command id', mutate: state => { state.commands[0].id = 'wrong-command'; } },
+    { label: 'wrong company', mutate: state => { state.commands[0].companyId = 'company-b'; } },
+    { label: 'wrong idempotency key', mutate: state => { state.commands[0].idempotencyKey = 'wrong-key'; } },
+    { label: 'wrong kind', mutate: state => { state.commands[0].kind = 'REMOVE'; } },
+    { label: 'pending status', mutate: state => { state.commands[0].status = 'PENDING'; } },
+    { label: 'wrong payload hash', mutate: state => { state.commands[0].payloadHash = 'wrong-hash'; } },
+    { label: 'wrong actor id', mutate: state => { state.commands[0].actorId = 'other-admin'; } },
+    { label: 'wrong actor snapshot', mutate: state => { state.commands[0].actorNameSnapshot = 'Other Admin'; } },
+    { label: 'non-null mapping item', mutate: state => { state.commands[0].mappingItemId = 'item-1'; } },
+    { label: 'non-null mapping facility', mutate: state => { state.commands[0].mappingFacilityId = 'facility-a'; } },
+    { label: 'missing mapping item context', mutate: state => { delete state.commands[0].mappingItemId; } },
+    { label: 'missing mapping facility context', mutate: state => { delete state.commands[0].mappingFacilityId; } },
+    { label: 'null result', mutate: state => { state.commands[0].result = null; } },
+    { label: 'array result', mutate: state => { state.commands[0].result = []; } },
+    { label: 'extra result key', mutate: state => { state.commands[0].result.extra = true; } },
+    { label: 'missing result key', mutate: state => { delete state.commands[0].result.version; } },
+    { label: 'wrong result kind', mutate: state => { state.commands[0].result.kind = 'RESTOCK'; } },
+    { label: 'wrong result command', mutate: state => { state.commands[0].result.commandId = 'wrong-command'; } },
+    { label: 'wrong result movement', mutate: state => { state.commands[0].result.movementId = 'wrong-movement'; } },
+    { label: 'wrong result item', mutate: state => { state.commands[0].result.itemId = 'wrong-item'; } },
+    { label: 'wrong result facility', mutate: state => { state.commands[0].result.facilityId = 'facility-b'; } },
+    { label: 'wrong result previous stock', mutate: state => { state.commands[0].result.previousStock = 1; } },
+    { label: 'wrong result new stock', mutate: state => { state.commands[0].result.newStock = 6; } },
+    { label: 'wrong result version', mutate: state => { state.commands[0].result.version = 3; } },
+    { label: 'replayed result', mutate: state => { state.commands[0].result.replayed = true; } },
+];
+
+const movementEvidenceMutations: EvidenceMutation[] = [
+    { label: 'zero movements', mutate: state => { state.movements.splice(0); } },
+    { label: 'two movements', mutate: state => { state.movements.push({ ...state.movements[0], id: 'movement-2' }); } },
+    { label: 'wrong movement id', mutate: state => { state.movements[0].id = 'wrong-movement'; } },
+    { label: 'wrong movement type', mutate: state => { state.movements[0].type = 'OUT'; } },
+    { label: 'wrong movement quantity', mutate: state => { state.movements[0].quantity = 4; } },
+    { label: 'wrong movement previous stock', mutate: state => { state.movements[0].previousStock = 1; } },
+    { label: 'wrong movement new stock', mutate: state => { state.movements[0].newStock = 6; } },
+    { label: 'wrong movement item', mutate: state => { state.movements[0].inventoryItemId = 'wrong-item'; } },
+    { label: 'wrong movement facility', mutate: state => { state.movements[0].facilityId = 'facility-b'; } },
+    { label: 'wrong movement command', mutate: state => { state.movements[0].inventoryCommandId = 'wrong-command'; } },
+    { label: 'wrong movement actor', mutate: state => { state.movements[0].performedById = 'other-admin'; } },
+    { label: 'wrong movement actor snapshot', mutate: state => { state.movements[0].performedByNameSnapshot = 'Other Admin'; } },
+    { label: 'wrong movement company', mutate: state => { state.movements[0].companyId = 'company-b'; } },
+];
+
+const itemEvidenceMutations: EvidenceMutation[] = [
+    { label: 'wrong item current stock', mutate: state => { state.items[0].currentStock = 4; } },
+    { label: 'wrong item version', mutate: state => { state.items[0].version = 3; } },
+    { label: 'wrong item facility', mutate: state => { state.items[0].facilityId = 'facility-b'; } },
+];
 
 describe('seedInventoryItemWithOpeningBalance', () => {
     it('persists an exact RESTOCK command lifecycle and one opening IN movement', async () => {
@@ -159,16 +271,88 @@ describe('seedInventoryItemWithOpeningBalance', () => {
         expect(state.movements).toHaveLength(1);
     });
 
-    it('rejects a rerun when the persisted opening movement snapshots do not match', async () => {
+    it.each(commandEvidenceMutations)('rejects mutated command evidence: $label', async ({ mutate }) => {
         const { db, state } = buildDb();
         await seedInventoryItemWithOpeningBalance(db, baseInput);
-        state.movements[0].performedByNameSnapshot = 'Wrong Actor';
+        const before = writeCounts(db);
+        mutate(state);
+
+        await expectEvidenceConflictWithoutWrites(db, before);
+    });
+
+    it.each(movementEvidenceMutations)('rejects mutated movement evidence: $label', async ({ mutate }) => {
+        const { db, state } = buildDb();
+        await seedInventoryItemWithOpeningBalance(db, baseInput);
+        const before = writeCounts(db);
+        mutate(state);
+
+        await expectEvidenceConflictWithoutWrites(db, before);
+    });
+
+    it.each(itemEvidenceMutations)('rejects mutated item evidence: $label', async ({ mutate }) => {
+        const { db, state } = buildDb();
+        await seedInventoryItemWithOpeningBalance(db, baseInput);
+        const before = writeCounts(db);
+        mutate(state);
+
+        await expectEvidenceConflictWithoutWrites(db, before);
+    });
+
+    it('requires pristine zero-opening evidence on rerun', async () => {
+        const { db, state } = buildDb();
+        const zeroInput = { ...baseInput, openingStock: 0 };
+        await seedInventoryItemWithOpeningBalance(db, zeroInput);
+        const before = writeCounts(db);
+
+        await seedInventoryItemWithOpeningBalance(db, zeroInput);
+
+        expect(writeCounts(db)).toEqual(before);
+        expect(state).toMatchObject({
+            items: [{ currentStock: 0, version: 1, facilityId: 'facility-a' }],
+            commands: [],
+            movements: [],
+        });
+    });
+
+    it.each([
+        ['non-zero item stock', (state: State) => { state.items[0].currentStock = 1; }],
+        ['non-initial item version', (state: State) => { state.items[0].version = 2; }],
+        ['matching command', (state: State, db: any) => {
+            const idempotencyKey = db.inventoryCommand.findFirst.mock.calls.at(-1)[0].where.idempotencyKey;
+            state.commands.push({ id: 'rogue-command', companyId: 'company-a', idempotencyKey });
+        }],
+        ['matching movement', (state: State) => {
+            state.movements.push({
+                id: 'rogue-movement', companyId: 'company-a', inventoryItemId: state.items[0].id,
+                facilityId: 'facility-a', inventoryCommandId: null,
+            });
+        }],
+    ] as const)('rejects dirty zero-opening evidence: %s', async (_label, mutate) => {
+        const { db, state } = buildDb();
+        const zeroInput = { ...baseInput, openingStock: 0 };
+        await seedInventoryItemWithOpeningBalance(db, zeroInput);
+        const before = writeCounts(db);
+        mutate(state, db);
+
+        await expect(seedInventoryItemWithOpeningBalance(db, zeroInput))
+            .rejects.toThrow('Stored seed inventory evidence conflict');
+        expect(writeCounts(db)).toEqual(before);
+    });
+
+    it.each([
+        ['wrong id', { id: 'facility-x' }],
+        ['foreign tenant', { companyId: 'company-b' }],
+        ['inactive', { isActive: false }],
+        ['deleted', { deletedAt: new Date('2026-01-01T00:00:00.000Z') }],
+    ])('rejects a tempting facility row when %s predicate does not match', async (_label, facilityOverride) => {
+        const { db, state } = buildDb({ facilityOverride });
 
         await expect(seedInventoryItemWithOpeningBalance(db, baseInput))
-            .rejects.toThrow('Stored seed inventory opening command failed integrity validation');
-        expect(state.items).toHaveLength(1);
-        expect(state.commands).toHaveLength(1);
-        expect(state.movements).toHaveLength(1);
+            .rejects.toThrow('Seed inventory facility must be active in the same tenant');
+        expect(state).toEqual({ items: [], commands: [], movements: [] });
+        expect(writeCounts(db)).toEqual({
+            itemCreate: 0, itemUpdate: 0, commandCreate: 0, commandUpdate: 0, movementCreate: 0,
+        });
     });
 
     it('uses facility-specific deterministic identities for the same SKU', async () => {
@@ -195,11 +379,32 @@ describe('seedInventoryItemWithOpeningBalance', () => {
         expect(state).toEqual({ items: [], commands: [], movements: [] });
     });
 
-    it('rejects a seed actor that is not current active approved ADMIN/SUPER_ADMIN', async () => {
-        const { db, state } = buildDb({ invalidActor: true });
+    it.each([
+        ['wrong id', { id: 'admin-x' }],
+        ['foreign tenant', { companyId: 'company-b' }],
+        ['inactive', { isActive: false }],
+        ['deleted', { deletedAt: new Date('2026-01-01T00:00:00.000Z') }],
+        ['unapproved', { status: 'PENDING' }],
+        ['manager role', { role: 'MANAGER' }],
+        ['technician role', { role: 'TECHNICIAN' }],
+        ['viewer role', { role: 'VIEWER' }],
+        ['requester role', { role: 'REQUESTER' }],
+    ])('rejects a tempting actor row when %s predicate does not match', async (_label, actorOverride) => {
+        const { db, state } = buildDb({ actorOverride });
 
         await expect(seedInventoryItemWithOpeningBalance(db, baseInput))
             .rejects.toThrow('Seed inventory actor must be an active approved administrator');
         expect(state).toEqual({ items: [], commands: [], movements: [] });
+        expect(writeCounts(db)).toEqual({
+            itemCreate: 0, itemUpdate: 0, commandCreate: 0, commandUpdate: 0, movementCreate: 0,
+        });
+    });
+
+    it('accepts SUPER_ADMIN as the other exact canonical opening actor role', async () => {
+        const { db, state } = buildDb({ actorOverride: { role: 'SUPER_ADMIN' } });
+
+        await seedInventoryItemWithOpeningBalance(db, baseInput);
+
+        expect(state.commands[0]).toMatchObject({ actorId: 'admin-a', actorNameSnapshot: 'Seed Admin' });
     });
 });
