@@ -87,6 +87,45 @@ describe('queryKeys.workOrders', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Inventory
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('queryKeys.inventory', () => {
+    it('scopes BOM inventory keys by the exact facility id', () => {
+        expect(queryKeys.inventory.forBom('facility-1')).toEqual([
+            'inventory',
+            'bom',
+            'facility-1',
+        ]);
+        expect(queryKeys.inventory.forBom('facility-2')).not.toEqual(
+            queryKeys.inventory.forBom('facility-1'),
+        );
+    });
+
+    it('keeps list and BOM keys below the inventory invalidation root', () => {
+        expect(queryKeys.inventory.list({ facilityId: 'facility-1' })).toEqual([
+            'inventory',
+            'list',
+            { facilityId: 'facility-1' },
+        ]);
+        expect(queryKeys.inventory.list({ facilityId: 'facility-1' }).slice(0, 1))
+            .toEqual(queryKeys.inventory.all());
+        expect(queryKeys.inventory.forBom('facility-1').slice(0, 1))
+            .toEqual(queryKeys.inventory.all());
+    });
+
+    it('rejects a missing or blank BOM facility scope', () => {
+        expect(() => queryKeys.inventory.forBom(undefined as never)).toThrow();
+        expect(() => queryKeys.inventory.forBom('')).toThrow();
+
+        if (false) {
+            // @ts-expect-error A BOM inventory key cannot be global.
+            queryKeys.inventory.forBom();
+        }
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Branding
 // ─────────────────────────────────────────────────────────────────────────────
 

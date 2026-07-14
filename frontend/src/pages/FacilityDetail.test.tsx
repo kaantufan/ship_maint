@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 
-const { mockFacilitiesAPI, mockAuthState } = vi.hoisted(() => ({
+const { mockFacilitiesAPI, mockInventoryAPI, mockBomAPI, mockAuthState } = vi.hoisted(() => ({
     mockFacilitiesAPI: { getById: vi.fn() },
+    mockInventoryAPI: { getAll: vi.fn() },
+    mockBomAPI: { getByPart: vi.fn(), create: vi.fn(), delete: vi.fn() },
     mockAuthState: {
         user: {
             id: 'admin-1',
@@ -22,8 +24,8 @@ vi.mock('../services/api', () => ({
     systemsAPI: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     partsAPI: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     runningHoursAPI: { update: vi.fn() },
-    bomAPI: { getByPart: vi.fn(), create: vi.fn(), delete: vi.fn() },
-    inventoryAPI: { getAll: vi.fn() },
+    bomAPI: mockBomAPI,
+    inventoryAPI: mockInventoryAPI,
     qrAPI: { getQRInfo: vi.fn() },
 }));
 
@@ -53,6 +55,9 @@ const translations: Record<string, string> = {
     'facilities.addPart': 'Add Part',
     'measurements.addButton': 'Add measurement',
     'bom.title': 'Bill of materials',
+    'bom.modalTitle': 'Bill of materials',
+    'bom.inventoryItem': 'Inventory item',
+    'bom.addMaterial': 'Add material',
     'runningHours.updateCounter': 'Update counter',
     'qr.title': 'QR Code',
     'qrPrint.printLabels': 'Print labels',
@@ -60,7 +65,9 @@ const translations: Record<string, string> = {
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key: string, fallback?: string) => translations[key] ?? fallback ?? key,
+        t: (key: string, fallback?: string | Record<string, unknown>) => (
+            translations[key] ?? (typeof fallback === 'string' ? fallback : key)
+        ),
     }),
 }));
 
@@ -88,6 +95,19 @@ const facility = {
     }],
 };
 
+function FacilityRoute() {
+    const navigate = useNavigate();
+
+    return (
+        <>
+            <button type="button" onClick={() => navigate('/facilities/facility-2')}>
+                Switch facility
+            </button>
+            <FacilityDetail />
+        </>
+    );
+}
+
 function renderPage() {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -100,7 +120,7 @@ function renderPage() {
                 future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
             >
                 <Routes>
-                    <Route path="/facilities/:id" element={<FacilityDetail />} />
+                    <Route path="/facilities/:id" element={<FacilityRoute />} />
                 </Routes>
             </MemoryRouter>
         </QueryClientProvider>,
@@ -111,6 +131,9 @@ describe('FacilityDetail responsive hierarchy actions', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockFacilitiesAPI.getById.mockResolvedValue({ data: facility });
+        mockBomAPI.getByPart.mockResolvedValue({ success: true, data: [] });
+        mockBomAPI.create.mockResolvedValue({ success: true, data: {} });
+        mockInventoryAPI.getAll.mockResolvedValue({ success: true, data: [] });
     });
 
     it('wraps the header and keeps primary actions reachable on narrow screens', async () => {
@@ -165,5 +188,116 @@ describe('FacilityDetail responsive hierarchy actions', () => {
         const partQr = screen.getByRole('button', { name: `QR Code: ${partName}` });
         expect(partQr).toHaveClass('min-h-11', 'min-w-11');
         expect(partQr.parentElement).toHaveClass('flex-wrap', 'w-full', 'sm:w-auto');
+    });
+});
+
+const facilityOneItem = {
+    id: 'item-1',
+    name: 'Facility one spark plug',
+    partNumber: 'SP-1',
+    description: null,
+    unit: 'pcs',
+    currentStock: 9,
+    minimumStock: 2,
+    location: null,
+    companyId: 'company-1',
+    facilityId: 'facility-1',
+    supplierId: null,
+    supplier: null,
+    supplierNameSnapshot: null,
+    version: 1,
+    deletedAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+};
+
+const facilityTwoItem = {
+    ...facilityOneItem,
+    id: 'item-2',
+    name: 'Facility two filter',
+    partNumber: 'FL-2',
+    facilityId: 'facility-2',
+};
+
+async function openBomModal() {
+    const systemToggle = await screen.findByRole('button', { expanded: false });
+    fireEvent.click(systemToggle);
+    fireEvent.click(await screen.findByRole('button', {
+        name: `Bill of materials: ${facility.systems[0].parts[0].name}`,
+    }));
+}
+
+describe('FacilityDetail facility-scoped BOM inventory', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockFacilitiesAPI.getById.mockImplementation(async (facilityId: string) => ({
+            data: { ...facility, id: facilityId },
+        }));
+        mockBomAPI.getByPart.mockResolvedValue({ success: true, data: [] });
+        mockBomAPI.create.mockResolvedValue({ success: true, data: {} });
+        mockInventoryAPI.getAll.mockResolvedValue({ success: true, data: [] });
+    });
+
+    it('does not fetch inventory before the BOM opens and then sends the exact facility selector', async () => {
+        renderPage();
+
+        await screen.findByRole('heading', { name: facility.name });
+        expect(mockInventoryAPI.getAll).not.toHaveBeenCalled();
+
+        await openBomModal();
+
+        await waitFor(() => expect(mockInventoryAPI.getAll).toHaveBeenCalledWith({
+            facilityId: 'facility-1',
+            limit: 500,
+        }));
+    });
+
+    it('uses a distinct facility query and clears stale selector data after route changes', async () => {
+        mockInventoryAPI.getAll.mockImplementation(async ({ facilityId }: { facilityId: string }) => ({
+            success: true,
+            data: facilityId === 'facility-1' ? [facilityOneItem] : [facilityTwoItem],
+        }));
+        renderPage();
+        await openBomModal();
+
+        const selector = await screen.findByRole('combobox');
+        fireEvent.change(selector, { target: { value: 'item-1' } });
+        expect(selector).toHaveValue('item-1');
+
+        fireEvent.click(screen.getByRole('button', { name: 'Switch facility' }));
+
+        await waitFor(() => expect(mockInventoryAPI.getAll).toHaveBeenCalledWith({
+            facilityId: 'facility-2',
+            limit: 500,
+        }));
+        await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue(''));
+        expect(screen.queryByRole('option', { name: /Facility one spark plug/ })).not.toBeInTheDocument();
+        expect(await screen.findByRole('option', { name: /Facility two filter/ })).toBeInTheDocument();
+    });
+
+    it('keeps an empty or failed inventory response safe', async () => {
+        mockInventoryAPI.getAll.mockRejectedValue(new Error('inventory unavailable'));
+        renderPage();
+
+        await openBomModal();
+
+        await waitFor(() => expect(mockInventoryAPI.getAll).toHaveBeenCalledOnce());
+        expect(screen.getByRole('combobox')).toHaveValue('');
+        expect(screen.getAllByRole('option')).toHaveLength(1);
+    });
+
+    it('creates a BOM entry only from the current facility inventory response', async () => {
+        mockInventoryAPI.getAll.mockResolvedValue({ success: true, data: [facilityOneItem] });
+        renderPage();
+        await openBomModal();
+
+        fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'item-1' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add material' }));
+
+        await waitFor(() => expect(mockBomAPI.create).toHaveBeenCalledWith('part-1', {
+            inventoryItemId: 'item-1',
+            quantity: 1,
+            notes: undefined,
+        }));
     });
 });

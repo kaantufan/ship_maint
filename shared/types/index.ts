@@ -302,17 +302,20 @@ export interface RunningHoursLog {
 // Inventory Item (envanter)
 export interface InventoryItem extends BaseEntity {
   name: string;
-  partNumber?: string;
-  description?: string;
+  partNumber: string | null;
+  description: string | null;
   unit: string;
   currentStock: number;
   minimumStock: number;
-  location?: string;
+  location: string | null;
+  version: number;
+  deletedAt: Date | null;
   companyId: string;
   facilityId: string | null;
-  supplierId?: string;
-  supplier?: Supplier;
-  version: number;
+  facility?: { id: string; name: string } | null;
+  supplierId: string | null;
+  supplierNameSnapshot: string | null;
+  supplier: { id: string; name: string } | null;
 }
 
 // Stock Movement (stok hareketi)
@@ -322,14 +325,64 @@ export interface StockMovement {
   quantity: number;
   previousStock: number;
   newStock: number;
-  reason?: string;
+  reason: string | null;
   inventoryItemId: string;
-  maintenanceRecordId?: string;
-  performedById: string;
+  maintenanceRecordId: string | null;
+  workOrderId: string | null;
+  performedById: string | null;
+  performedByNameSnapshot: string | null;
+  performedBy?: { id: string; name: string } | null;
   companyId: string;
   facilityId: string | null;
-  inventoryCommandId?: string | null;
+  inventoryCommandId: string | null;
   createdAt: Date;
+}
+
+export interface InventoryListParams {
+  facilityId?: string;
+  search?: string;
+  lowStock?: boolean | 'true' | 'false';
+  shortageOnly?: boolean | 'true' | 'false';
+  limit?: number;
+}
+
+export interface InventoryCreateInput {
+  name: string;
+  partNumber?: string | null;
+  description?: string | null;
+  unit?: string;
+  minimumStock?: number;
+  location?: string | null;
+  supplierId?: string | null;
+  facilityId: string;
+}
+
+interface InventoryMutableCatalogFields {
+  name: string;
+  partNumber: string | null;
+  description: string | null;
+  unit: string;
+  minimumStock: number;
+  location: string | null;
+  supplierId: string | null;
+}
+
+type RequireAtLeastOne<T> = {
+  [Key in keyof T]-?: Required<Pick<T, Key>> & Partial<Omit<T, Key>>;
+}[keyof T];
+
+export type InventoryUpdateInput = RequireAtLeastOne<InventoryMutableCatalogFields> & {
+  expectedVersion: number;
+};
+
+export interface InventoryDeleteResult {
+  id: string;
+  version: number;
+}
+
+export interface InventoryApiResponse<T> {
+  success: true;
+  data: T;
 }
 
 export type InventoryAdjustmentCommand =

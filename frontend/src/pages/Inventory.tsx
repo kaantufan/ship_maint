@@ -21,6 +21,13 @@ import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useForm } from 'react-hook-form';
 import StockLevelBar from "../components/StockLevelBar";
+import { useFacilityStore } from '../store/facilityStore';
+import type {
+    InventoryAdjustmentCommand,
+    InventoryCreateInput,
+    InventoryItem,
+    InventoryUpdateInput,
+} from '@shared/types';
 
 interface InventoryForm {
     name: string;
@@ -38,8 +45,6 @@ interface MovementForm {
     quantity: number;
     reason?: string;
 }
-
-type MovementPayload = MovementForm & { expectedVersion: number };
 
 interface ApiErrorResponse {
     response?: {
@@ -73,9 +78,10 @@ export default function Inventory() {
     const terminology = useTerminology();
     const queryClient = useQueryClient();
     const canManage = isAdmin(user);
+    const currentFacilityId = useFacilityStore((state) => state.currentFacilityId);
 
     const [isModalOpen, setIsModalOpen] = useState(false);
-    const [editingItem, setEditingItem] = useState<any>(null);
+    const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<{ id: string; version: number } | null>(null);
     const [movementModal, setMovementModal] = useState<{
         isOpen: boolean;
@@ -91,13 +97,14 @@ export default function Inventory() {
     const movementForm = useForm<MovementForm>({ defaultValues: { type: 'IN', quantity: 1 } });
 
     // Queries
+    const inventoryListParams = {
+        search: searchQuery || undefined,
+        lowStock: showLowStock || undefined,
+        shortageOnly: showShortageOnly || undefined,
+    };
     const { data, isLoading } = useQuery({
-        queryKey: queryKeys.inventory.all(searchQuery, showLowStock, showShortageOnly),
-        queryFn: () => inventoryAPI.getAll({
-            search: searchQuery || undefined,
-            lowStock: showLowStock || undefined,
-            shortageOnly: showShortageOnly || undefined
-        })
+        queryKey: queryKeys.inventory.list(inventoryListParams),
+        queryFn: () => inventoryAPI.getAll(inventoryListParams),
     });
 
     const { data: suppliersData } = useQuery({
@@ -107,7 +114,7 @@ export default function Inventory() {
 
     // Mutations
     const createMutation = useMutation({
-        mutationFn: (data: InventoryForm) => inventoryAPI.createLegacy(data),
+        mutationFn: (data: InventoryCreateInput) => inventoryAPI.create(data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
             toast.success(t('inventory.itemAdded'));
@@ -117,7 +124,7 @@ export default function Inventory() {
     });
 
     const updateMutation = useMutation({
-        mutationFn: ({ id, data }: { id: string; data: any }) => inventoryAPI.update(id, data),
+        mutationFn: ({ id, data }: { id: string; data: InventoryUpdateInput }) => inventoryAPI.update(id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
             toast.success(t('common.updated'));
@@ -145,7 +152,9 @@ export default function Inventory() {
     });
 
     const movementMutation = useMutation({
-        mutationFn: ({ id, data }: { id: string; data: MovementPayload }) => inventoryAPI.addMovement(id, data),
+        mutationFn: ({ id, command }: { id: string; command: InventoryAdjustmentCommand }) => (
+            inventoryAPI.adjust(id, command)
+        ),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
             toast.success(t('inventory.movementSaved'));
@@ -163,7 +172,7 @@ export default function Inventory() {
         }
     });
 
-    const openModal = (item?: any) => {
+    const openModal = (item?: InventoryItem) => {
         if (item) {
             setEditingItem(item);
             reset({
@@ -198,19 +207,26 @@ export default function Inventory() {
     }, []);
 
     const onSubmit = (data: InventoryForm) => {
-        const payload = {
-            ...data,
-            currentStock: Number(data.currentStock),
+        const catalog = {
+            name: data.name,
+            unit: data.unit,
             minimumStock: Number(data.minimumStock),
-            partNumber: data.partNumber?.trim() || undefined,
-            description: data.description?.trim() || undefined,
-            location: data.location?.trim() || undefined,
-            supplierId: data.supplierId || undefined,
+            partNumber: data.partNumber?.trim() || null,
+            description: data.description?.trim() || null,
+            location: data.location?.trim() || null,
+            supplierId: data.supplierId || null,
         };
         if (editingItem) {
-            updateMutation.mutate({ id: editingItem.id, data: { ...payload, version: editingItem.version } });
+            updateMutation.mutate({
+                id: editingItem.id,
+                data: { ...catalog, expectedVersion: editingItem.version },
+            });
         } else {
-            createMutation.mutate(payload as InventoryForm);
+            if (!currentFacilityId) {
+                toast.error(t('components.selectFacilityFirst'));
+                return;
+            }
+            createMutation.mutate({ ...catalog, facilityId: currentFacilityId });
         }
     };
 
@@ -223,17 +239,35 @@ export default function Inventory() {
             return;
         }
 
-        movementMutation.mutate({
-            id: itemId,
-            data: {
-                ...data,
-                quantity: Number(data.quantity),
+        const quantity = Number(data.quantity);
+        const reason = data.reason?.trim();
+        const idempotencyKey = crypto.randomUUID();
+        let command: InventoryAdjustmentCommand;
+        if (data.type === 'IN') {
+            command = {
+                type: 'RESTOCK',
+                quantity,
+                reason,
                 expectedVersion: itemVersion,
-            }
-        });
+                idempotencyKey,
+            };
+        } else if (data.type === 'OUT' && reason) {
+            command = {
+                type: 'REMOVE',
+                quantity,
+                reason,
+                expectedVersion: itemVersion,
+                idempotencyKey,
+            };
+        } else {
+            toast.error(t('common.operationFailed'));
+            return;
+        }
+
+        movementMutation.mutate({ id: itemId, command });
     };
 
-    const items = [...(data?.data || [])].sort((a: any, b: any) => {
+    const items = [...(data?.data || [])].sort((a, b) => {
         const aShortage = a.currentStock < 0 ? 1 : 0;
         const bShortage = b.currentStock < 0 ? 1 : 0;
         if (aShortage !== bShortage) return bShortage - aShortage;
@@ -320,7 +354,7 @@ export default function Inventory() {
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-n-border/50">
-                                {items.map((item: any) => {
+                                {items.map((item) => {
                                     const isLow = item.currentStock <= item.minimumStock;
                                     const isShortage = item.currentStock < 0;
                                     const movementLabel = `${t('inventory.movements')}: ${item.name}`;

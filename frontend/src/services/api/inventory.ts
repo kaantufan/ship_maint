@@ -1,55 +1,48 @@
 import type {
     InventoryAdjustmentCommand,
+    InventoryApiResponse,
     InventoryCapabilities,
+    InventoryCommandResult,
+    InventoryCreateInput,
+    InventoryDeleteResult,
     InventoryFacilityAssignmentInput,
     InventoryItem,
+    InventoryListParams,
+    InventoryUpdateInput,
+    StockMovement,
 } from '@shared/types';
 import api from '../client';
 
-type InventoryListParams = {
-    facilityId?: string;
-    search?: string;
-    lowStock?: boolean | 'true' | 'false';
-    shortageOnly?: boolean | 'true' | 'false';
-    limit?: number;
-};
-
-type InventoryCreateInput = Pick<InventoryItem, 'name'> & { facilityId: string } & Partial<Pick<
-    InventoryItem,
-    'partNumber' | 'description' | 'unit' | 'minimumStock' | 'location' | 'supplierId'
->>;
-type InventoryUpdateInput = {
-    name?: string;
-    partNumber?: string | null;
-    description?: string | null;
-    unit?: string;
-    minimumStock?: number;
-    location?: string | null;
-    supplierId?: string | null;
-    expectedVersion: number;
-};
+export type {
+    InventoryAdjustmentCommand,
+    InventoryCreateInput,
+    InventoryFacilityAssignmentInput,
+    InventoryListParams,
+    InventoryUpdateInput,
+} from '@shared/types';
 
 export const inventoryAPI = {
-    getCapabilities: async (): Promise<{ success: true; data: InventoryCapabilities }> =>
+    getCapabilities: async (): Promise<InventoryApiResponse<InventoryCapabilities>> =>
         (await api.get('/inventory/capabilities')).data,
-    getAll: async (params?: InventoryListParams) => (await api.get('/inventory', { params })).data,
-    getLegacyUnassigned: async () => (await api.get('/inventory/legacy-unassigned')).data,
-    getById: async (id: string) => (await api.get(`/inventory/${id}`)).data,
-    create: async (itemData: InventoryCreateInput) => (await api.post('/inventory', itemData)).data,
-    /** @deprecated Task 12 removes the pre-facility Inventory page form. */
-    createLegacy: async (itemData: unknown) => (await api.post('/inventory', itemData)).data,
-    update: async (id: string, itemData: InventoryUpdateInput) => (await api.put(`/inventory/${id}`, itemData)).data,
-    delete: async (id: string, expectedVersion: number) =>
+    getAll: async (params?: InventoryListParams): Promise<InventoryApiResponse<InventoryItem[]>> =>
+        (await api.get('/inventory', { params })).data,
+    getLegacyUnassigned: async (): Promise<InventoryApiResponse<InventoryItem[]>> =>
+        (await api.get('/inventory/legacy-unassigned')).data,
+    getById: async (id: string): Promise<InventoryApiResponse<InventoryItem>> =>
+        (await api.get(`/inventory/${id}`)).data,
+    create: async (itemData: InventoryCreateInput): Promise<InventoryApiResponse<InventoryItem>> =>
+        (await api.post('/inventory', itemData)).data,
+    update: async (id: string, itemData: InventoryUpdateInput): Promise<InventoryApiResponse<InventoryItem>> =>
+        (await api.put(`/inventory/${id}`, itemData)).data,
+    delete: async (id: string, expectedVersion: number): Promise<InventoryApiResponse<InventoryDeleteResult>> =>
         (await api.delete(`/inventory/${id}`, { data: { expectedVersion } })).data,
-    adjust: async (id: string, command: InventoryAdjustmentCommand) =>
+    adjust: async (id: string, command: InventoryAdjustmentCommand): Promise<InventoryApiResponse<InventoryCommandResult>> =>
         (await api.post(`/inventory/${id}/movements`, command)).data,
-    /** @deprecated Task 12 migrates the current Inventory page to `adjust`. */
-    addMovement: async (id: string, command: unknown) =>
-        (await api.post(`/inventory/${id}/movements`, command)).data,
-    assignFacility: async (id: string, input: InventoryFacilityAssignmentInput) =>
+    assignFacility: async (id: string, input: InventoryFacilityAssignmentInput): Promise<InventoryApiResponse<InventoryCommandResult>> =>
         (await api.post(`/inventory/${id}/assign-facility`, input)).data,
-    getMovements: async (id: string) => (await api.get(`/inventory/${id}/movements`)).data,
-    getLowStock: async (facilityId?: string) =>
+    getMovements: async (id: string): Promise<InventoryApiResponse<StockMovement[]>> =>
+        (await api.get(`/inventory/${id}/movements`)).data,
+    getLowStock: async (facilityId?: string): Promise<InventoryApiResponse<InventoryItem[]>> =>
         (await api.get('/inventory', { params: { lowStock: 'true', facilityId } })).data,
 };
 

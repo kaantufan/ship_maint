@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Inventory from './Inventory';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
+import { useFacilityStore } from '../store/facilityStore';
 
 const mocks = vi.hoisted(() => ({
     inventoryAPI: {
@@ -11,7 +12,7 @@ const mocks = vi.hoisted(() => ({
         create: vi.fn(),
         update: vi.fn(),
         delete: vi.fn(),
-        addMovement: vi.fn(),
+        adjust: vi.fn(),
     },
     suppliersAPI: { getAll: vi.fn() },
     toast: { success: vi.fn(), error: vi.fn() },
@@ -123,9 +124,10 @@ describe('Inventory stock movement authorization and concurrency', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mocks.inventoryAPI.getAll.mockResolvedValue({ data: [inventoryItem] });
-        mocks.inventoryAPI.addMovement.mockResolvedValue({ data: { id: 'movement-1' } });
+        mocks.inventoryAPI.adjust.mockResolvedValue({ data: { id: 'movement-1' } });
         mocks.suppliersAPI.getAll.mockResolvedValue({ data: [] });
         useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
+        useFacilityStore.setState({ currentFacilityId: 'facility-1' });
     });
 
     it.each(['VIEWER', 'REQUESTER', 'TECHNICIAN', 'MANAGER'] as const)(
@@ -149,12 +151,13 @@ describe('Inventory stock movement authorization and concurrency', () => {
             await user.type(quantity, '2');
             await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
 
-            await waitFor(() => expect(mocks.inventoryAPI.addMovement).toHaveBeenCalledWith(
+            await waitFor(() => expect(mocks.inventoryAPI.adjust).toHaveBeenCalledWith(
                 'item-1',
                 expect.objectContaining({
-                    type: 'IN',
+                    type: 'RESTOCK',
                     quantity: 2,
                     expectedVersion: 7,
+                    idempotencyKey: expect.any(String),
                 }),
             ));
         },
@@ -176,7 +179,7 @@ describe('Inventory stock movement authorization and concurrency', () => {
     });
 
     it('shows the canonical 400 message instead of passing an error object to toast', async () => {
-        mocks.inventoryAPI.addMovement.mockRejectedValueOnce({
+        mocks.inventoryAPI.adjust.mockRejectedValueOnce({
             response: {
                 status: 400,
                 data: { error: { code: 'INVALID_STOCK_MOVEMENT', message: 'Movement is invalid' } },
@@ -194,7 +197,7 @@ describe('Inventory stock movement authorization and concurrency', () => {
         [{ response: { status: 400, data: { error: 'Legacy movement failure' } } }, 'Legacy movement failure'],
         [{ response: { status: 500, data: {} } }, 'common.operationFailed'],
     ])('falls back safely for non-canonical movement errors', async (error, expectedMessage) => {
-        mocks.inventoryAPI.addMovement.mockRejectedValueOnce(error);
+        mocks.inventoryAPI.adjust.mockRejectedValueOnce(error);
         renderPage(makeUser('ADMIN'));
         const { user, dialog } = await openMovementModal();
 
@@ -242,7 +245,7 @@ describe('Inventory stock movement authorization and concurrency', () => {
     });
 
     it('reports a 409, closes stale input, and refetches inventory', async () => {
-        mocks.inventoryAPI.addMovement.mockRejectedValueOnce({
+        mocks.inventoryAPI.adjust.mockRejectedValueOnce({
             response: {
                 status: 409,
                 data: { error: { code: 'OPTIMISTIC_LOCK_CONFLICT', message: 'Stock changed' } },

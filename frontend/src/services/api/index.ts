@@ -5,6 +5,13 @@ export { partsAPI, runningHoursAPI, bomAPI } from './parts';
 export { maintenanceAPI, maintenanceTypesAPI } from './maintenance';
 export { workOrdersAPI } from './workOrders';
 export { inventoryAPI, suppliersAPI } from './inventory';
+export type {
+    InventoryAdjustmentCommand,
+    InventoryCreateInput,
+    InventoryFacilityAssignmentInput,
+    InventoryListParams,
+    InventoryUpdateInput,
+} from './inventory';
 export { personnelAPI, ranksAPI } from './personnel';
 export { dashboardAPI, fleetAPI } from './dashboard';
 export { notificationsAPI } from './notifications';

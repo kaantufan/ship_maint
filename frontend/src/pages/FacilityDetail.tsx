@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -32,9 +32,14 @@ import QRPrintSheet from '../components/QRPrintSheet';
 import ManualMeasurementForm from '../components/measurements/ManualMeasurementForm';
 import { useForm } from 'react-hook-form';
 import { format } from 'date-fns';
+import type { BillOfMaterial, InventoryItem } from '@shared/types';
+
+const EMPTY_INVENTORY_ITEMS: InventoryItem[] = [];
+const EMPTY_BOM_ENTRIES: BillOfMaterial[] = [];
 
 export default function FacilityDetail() {
     const { id } = useParams<{ id: string }>();
+    const facilityId = id?.trim() ?? '';
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const user = useAuthStore((state) => state.user);
@@ -87,10 +92,28 @@ export default function FacilityDetail() {
 
     // Inventory items for BOM dropdown
     const { data: inventoryData } = useQuery({
-        queryKey: queryKeys.inventory.forBom(),
-        queryFn: () => inventoryAPI.getAll({ limit: 500 }),
-        enabled: bomModal.isOpen
+        queryKey: facilityId
+            ? queryKeys.inventory.forBom(facilityId)
+            : ['inventory', 'bom', 'disabled'],
+        queryFn: () => {
+            if (!facilityId) throw new Error('A facility is required for BOM inventory');
+            return inventoryAPI.getAll({ facilityId, limit: 500 });
+        },
+        enabled: bomModal.isOpen && facilityId.length > 0,
     });
+
+    const inventoryItems = inventoryData?.data ?? EMPTY_INVENTORY_ITEMS;
+    const bomEntries: BillOfMaterial[] = bomData?.data ?? EMPTY_BOM_ENTRIES;
+
+    useEffect(() => {
+        setBomNewItemId('');
+    }, [facilityId]);
+
+    useEffect(() => {
+        if (bomNewItemId && !inventoryItems.some((item) => item.id === bomNewItemId)) {
+            setBomNewItemId('');
+        }
+    }, [bomNewItemId, inventoryItems]);
 
     // Mutations
     const systemMutations = {
@@ -234,7 +257,8 @@ export default function FacilityDetail() {
 
     // BOM handlers
     const handleBomAdd = async () => {
-        if (!bomModal.part || !bomNewItemId) return;
+        const selectedItem = inventoryItems.find((item) => item.id === bomNewItemId);
+        if (!bomModal.part || !selectedItem || selectedItem.facilityId !== facilityId) return;
         const qty = parseInt(bomNewQty);
         if (isNaN(qty) || qty < 1) {
             toast.error(i18t('bom.qtyMin'));
@@ -243,7 +267,7 @@ export default function FacilityDetail() {
         setBomLoading(true);
         try {
             await bomAPI.create(bomModal.part.id, {
-                inventoryItemId: bomNewItemId,
+                inventoryItemId: selectedItem.id,
                 quantity: qty,
                 notes: bomNewNotes || undefined
             });
@@ -677,7 +701,7 @@ export default function FacilityDetail() {
                     {/* Current BOM Entries */}
                     <div>
                         <h4 className="text-sm font-medium text-n-text-sub mb-2">{i18t('bom.definedMaterials')}</h4>
-                        {(!bomData?.data || bomData.data.length === 0) ? (
+                        {bomEntries.length === 0 ? (
                             <div className="text-center py-6 bg-n-panel-alt rounded-lg">
                                 <Package className="w-8 h-8 text-n-muted mx-auto mb-2" />
                                 <p className="text-sm text-n-muted">{i18t('bom.empty')}</p>
@@ -685,7 +709,7 @@ export default function FacilityDetail() {
                             </div>
                         ) : (
                             <div className="space-y-1.5 max-h-60 overflow-y-auto">
-                                {bomData.data.map((bom: any) => (
+                                {bomEntries.map((bom) => (
                                     <div key={bom.id} className="flex items-center justify-between py-2 px-3 bg-n-panel-alt rounded-lg">
                                         <div className="flex-1 min-w-0">
                                             <div className="flex items-center gap-2">
@@ -729,9 +753,9 @@ export default function FacilityDetail() {
                                     className="input"
                                 >
                                     <option value="">{i18t('common.select2')}</option>
-                                    {(inventoryData?.data || [])
-                                        .filter((item: any) => !bomData?.data?.some((b: any) => b.inventoryItemId === item.id))
-                                        .map((item: any) => (
+                                    {inventoryItems
+                                        .filter((item) => !bomEntries.some((entry) => entry.inventoryItemId === item.id))
+                                        .map((item) => (
                                             <option key={item.id} value={item.id}>
                                                 {item.name}{item.partNumber ? ` (#${item.partNumber})` : ''} — Stock: {item.currentStock} {item.unit}
                                             </option>

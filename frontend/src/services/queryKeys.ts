@@ -6,6 +6,8 @@
  *        useQuery({ queryKey: queryKeys.facilities.all(), ... })
  */
 
+import type { InventoryListParams } from '@shared/types';
+
 export const queryKeys = {
     // Auth
     auth: {
@@ -66,8 +68,14 @@ export const queryKeys = {
 
     // Inventory
     inventory: {
-        all: (...filters: any[]) => ['inventory', ...filters] as const,
-        forBom: () => ['inventory-for-bom'] as const,
+        all: () => ['inventory'] as const,
+        list: (params: InventoryListParams = {}) => ['inventory', 'list', params] as const,
+        forBom: (facilityId: string) => {
+            if (typeof facilityId !== 'string' || !facilityId.trim()) {
+                throw new Error('A non-empty facility id is required for BOM inventory');
+            }
+            return ['inventory', 'bom', facilityId] as const;
+        },
     },
 
     // BOM
