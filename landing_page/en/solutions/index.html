@@ -10,9 +10,11 @@
     <link rel="alternate" hreflang="x-default" href="https://neryth.com/">
     <link rel="icon" href="/favicon.ico" sizes="32x32">
     <link rel="manifest" href="/site.webmanifest">
-    <link rel="stylesheet" href="/assets/tokens.d074272568.css">
-    <link rel="stylesheet" href="/assets/base.4506e576f5.css">
-    <link rel="stylesheet" href="/assets/pages.48523de703.css">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-display-latin-ext.571b840666.woff2">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-sans-latin-ext.80ea976644.woff2">
+    <link rel="stylesheet" href="/assets/tokens.7b002a6c71.css">
+    <link rel="stylesheet" href="/assets/base.c00d0382e4.css">
+    <link rel="stylesheet" href="/assets/pages.e8e3e4ba13.css">
     <title>Solutions — Neryth sector presets</title>
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Neryth">
@@ -32,10 +34,10 @@
     <a class="skip-link" href="#main-content">Skip to content</a>
     <header class="site-header">
   <div class="site-header__inner container">
-    <a class="brand" href="/en/" aria-label="Neryth — English">
-      <span class="brand__mark" aria-hidden="true">N</span><span class="brand__word">Neryth</span>
+    <a class="brand" href="/en/" aria-label="Neryth — English" data-nav-background>
+      <img class="brand__mark" src="/assets/neryth-mark.e35e7ec177.svg" width="32" height="32" alt=""><span class="brand__word">Neryth</span>
     </a>
-    <nav class="site-nav" aria-label="Main navigation" data-nav-static>
+    <nav class="site-nav" aria-label="Main navigation" data-nav-static data-nav-background>
       <ul class="nav-list"><li><a href="/en/product/">Product</a></li><li><a href="/en/solutions/" aria-current="page">Solutions</a></li><li><a href="/en/#trust-boundary">Permission boundary</a></li><li><a href="/en/pricing/">Pricing</a></li><li><a href="/en/resources/">Resources</a></li><li><a href="/en/about/">About</a></li><li class="nav-list__login"><a class="button button--quiet" href="https://app.neryth.com/login">Log in</a></li><li><a class="button button--amber" href="mailto:sales@neryth.com">Request demo</a></li><li><a class="language-link" href="/tr/cozumler/">Türkçe</a></li></ul>
     </nav>
     <div class="site-header__actions">
@@ -50,15 +52,15 @@
   </div>
 </header>
     <main id="main-content" tabindex="-1" data-nav-background><div class="page-shell page-shell--sectors">
-      <section class="page-intro container" aria-labelledby="page-title">
+      <section class="page-intro container" aria-labelledby="page-title" data-reveal>
         <p class="eyebrow">Solutions · 11 sectors</p>
         <h1 id="page-title">A sector-aware starting point for every facility.</h1>
         <p class="page-intro__lead">A sector preset provides a starting point for facility terminology and relevant work context while the core record discipline remains consistent.</p>
       </section>
       <section id="sector-atlas" class="sector-atlas sector-atlas--full" aria-labelledby="sector-atlas-title" data-sector-atlas>
     <div class="container">
-      <div class="sector-atlas__header">
-        <div><p class="eyebrow">Sectors</p><h2 id="sector-atlas-title">A sector-aware starting point for every facility.</h2></div>
+      <div class="sector-atlas__header" data-reveal>
+        <div><p class="eyebrow">Sectors · Private beta</p><h2 id="sector-atlas-title">A sector-aware starting point for every facility.</h2></div>
         <p class="sector-atlas__intro">The sector language changes; the record discipline of a work order stays visible.</p>
       </div>
       <div class="sector-atlas__featured" aria-label="Featured sectors">
@@ -84,94 +86,116 @@
         </div>
       </div>
       <div class="sector-atlas__panels">
-        <article class="sector-panel" id="sector-panel-default" role="tabpanel" aria-labelledby="sector-tab-default" tabindex="0" data-sector-panel="default" data-image-key="none" data-sector-index="0">
+        <article class="sector-panel" id="sector-panel-default" role="tabpanel" aria-labelledby="sector-tab-default" tabindex="0" data-sector-panel="default" data-image-key="sector-default" data-sector-index="0" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">01</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Default</p>
       <h3>A starting context for general maintenance terminology and a shared operations view.</h3>
-      <p class="sector-panel__note">Text-first sector view</p>
+      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
       <ul class="sector-panel__terms"><li>Asset</li><li>Work order</li><li>Preventive maintenance</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-default">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
-  </article><article class="sector-panel" id="sector-panel-maritime" role="tabpanel" aria-labelledby="sector-tab-maritime" tabindex="0" data-sector-panel="maritime" data-image-key="none" data-sector-index="1">
+    <div class="sector-panel__media" data-media-slot="sector-default" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
+  </article><article class="sector-panel" id="sector-panel-maritime" role="tabpanel" aria-labelledby="sector-tab-maritime" tabindex="0" data-sector-panel="maritime" data-image-key="sector-maritime" data-sector-index="1" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">02</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Maritime</p>
       <h3>A sector preset that organizes vessel, machinery, and watch terminology in facility context.</h3>
-      <p class="sector-panel__note">Text-first sector view</p>
+      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
       <ul class="sector-panel__terms"><li>Vessel</li><li>Machinery</li><li>Watch</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-maritime">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
-  </article><article class="sector-panel" id="sector-panel-aviation" role="tabpanel" aria-labelledby="sector-tab-aviation" tabindex="0" data-sector-panel="aviation" data-image-key="none" data-sector-index="2">
+    <div class="sector-panel__media" data-media-slot="sector-maritime" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
+  </article><article class="sector-panel" id="sector-panel-aviation" role="tabpanel" aria-labelledby="sector-tab-aviation" tabindex="0" data-sector-panel="aviation" data-image-key="sector-aviation" data-sector-index="2" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">03</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Aviation</p>
       <h3>Sector context for airworthiness, inspection, and maintenance record terminology.</h3>
-      <p class="sector-panel__note">Text-first sector view</p>
+      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
       <ul class="sector-panel__terms"><li>Aircraft</li><li>Inspection</li><li>Maintenance record</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-aviation">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
-  </article><article class="sector-panel" id="sector-panel-manufacturing" role="tabpanel" aria-labelledby="sector-tab-manufacturing" tabindex="0" data-sector-panel="manufacturing" data-image-key="none" data-sector-index="3">
+    <div class="sector-panel__media" data-media-slot="sector-aviation" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
+  </article><article class="sector-panel" id="sector-panel-manufacturing" role="tabpanel" aria-labelledby="sector-tab-manufacturing" tabindex="0" data-sector-panel="manufacturing" data-image-key="sector-manufacturing" data-sector-index="3" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">04</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Manufacturing</p>
       <h3>Manufacturing context using line, equipment, downtime, and OEE terminology.</h3>
-      <p class="sector-panel__note">Text-first sector view</p>
+      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
       <ul class="sector-panel__terms"><li>Line</li><li>Equipment</li><li>OEE</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-manufacturing">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
-  </article><article class="sector-panel" id="sector-panel-facility" role="tabpanel" aria-labelledby="sector-tab-facility" tabindex="0" data-sector-panel="facility" data-image-key="none" data-sector-index="4">
+    <div class="sector-panel__media" data-media-slot="sector-manufacturing" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
+  </article><article class="sector-panel" id="sector-panel-facility" role="tabpanel" aria-labelledby="sector-tab-facility" tabindex="0" data-sector-panel="facility" data-image-key="sector-facility" data-sector-index="4" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">05</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Facility Management</p>
       <h3>Facility context for building, area, service request, and HVAC terminology.</h3>
-      <p class="sector-panel__note">Text-first sector view</p>
+      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
       <ul class="sector-panel__terms"><li>Building</li><li>Service request</li><li>HVAC</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-facility">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
-  </article><article class="sector-panel" id="sector-panel-transportation" role="tabpanel" aria-labelledby="sector-tab-transportation" tabindex="0" data-sector-panel="transportation" data-image-key="none" data-sector-index="5">
+    <div class="sector-panel__media" data-media-slot="sector-facility" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
+  </article><article class="sector-panel" id="sector-panel-transportation" role="tabpanel" aria-labelledby="sector-tab-transportation" tabindex="0" data-sector-panel="transportation" data-image-key="sector-transportation" data-sector-index="5" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">06</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Transportation</p>
       <h3>Transportation context for vehicle, fleet, route, and mileage terminology.</h3>
-      <p class="sector-panel__note">Text-first sector view</p>
+      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
       <ul class="sector-panel__terms"><li>Vehicle</li><li>Fleet</li><li>Mileage</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-transportation">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
-  </article><article class="sector-panel" id="sector-panel-energy" role="tabpanel" aria-labelledby="sector-tab-energy" tabindex="0" data-sector-panel="energy" data-image-key="none" data-sector-index="6">
+    <div class="sector-panel__media" data-media-slot="sector-transportation" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
+  </article><article class="sector-panel" id="sector-panel-energy" role="tabpanel" aria-labelledby="sector-tab-energy" tabindex="0" data-sector-panel="energy" data-image-key="sector-energy" data-sector-index="6" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">07</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Energy</p>
       <h3>Energy context for plant, equipment, measurement, and maintenance terminology.</h3>
-      <p class="sector-panel__note">Text-first sector view</p>
+      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
       <ul class="sector-panel__terms"><li>Plant</li><li>Measurement</li><li>Maintenance</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-energy">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
-  </article><article class="sector-panel" id="sector-panel-telecommunications" role="tabpanel" aria-labelledby="sector-tab-telecommunications" tabindex="0" data-sector-panel="telecommunications" data-image-key="none" data-sector-index="7">
+    <div class="sector-panel__media" data-media-slot="sector-energy" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
+  </article><article class="sector-panel" id="sector-panel-telecommunications" role="tabpanel" aria-labelledby="sector-tab-telecommunications" tabindex="0" data-sector-panel="telecommunications" data-image-key="sector-telecommunications" data-sector-index="7" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">08</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Telecommunications</p>
       <h3>Telecommunications context for site, asset, intervention, and crew terminology.</h3>
-      <p class="sector-panel__note">Text-first sector view</p>
+      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
       <ul class="sector-panel__terms"><li>Site</li><li>Asset</li><li>Intervention</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-telecommunications">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
-  </article><article class="sector-panel" id="sector-panel-agriculture" role="tabpanel" aria-labelledby="sector-tab-agriculture" tabindex="0" data-sector-panel="agriculture" data-image-key="none" data-sector-index="8">
+    <div class="sector-panel__media" data-media-slot="sector-telecommunications" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
+  </article><article class="sector-panel" id="sector-panel-agriculture" role="tabpanel" aria-labelledby="sector-tab-agriculture" tabindex="0" data-sector-panel="agriculture" data-image-key="sector-agriculture" data-sector-index="8" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">09</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Agriculture</p>
       <h3>Agriculture context for equipment, plot, irrigation, and season terminology.</h3>
-      <p class="sector-panel__note">Text-first sector view</p>
+      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
       <ul class="sector-panel__terms"><li>Equipment</li><li>Plot</li><li>Irrigation</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-agriculture">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
-  </article><article class="sector-panel" id="sector-panel-construction" role="tabpanel" aria-labelledby="sector-tab-construction" tabindex="0" data-sector-panel="construction" data-image-key="none" data-sector-index="9">
+    <div class="sector-panel__media" data-media-slot="sector-agriculture" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
+  </article><article class="sector-panel" id="sector-panel-construction" role="tabpanel" aria-labelledby="sector-tab-construction" tabindex="0" data-sector-panel="construction" data-image-key="sector-construction" data-sector-index="9" data-reveal data-reveal-order="1">
     <div class="sector-panel__index" aria-hidden="true">10</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Construction</p>
       <h3>Construction context for jobsite, equipment, inspection, and work-area terminology.</h3>
-      <p class="sector-panel__note">Text-first sector view</p>
+      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
       <ul class="sector-panel__terms"><li>Jobsite</li><li>Equipment</li><li>Inspection</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-construction">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
-  </article><article class="sector-panel" id="sector-panel-water" role="tabpanel" aria-labelledby="sector-tab-water" tabindex="0" data-sector-panel="water" data-image-key="none" data-sector-index="10">
+    <div class="sector-panel__media" data-media-slot="sector-construction" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
+  </article><article class="sector-panel" id="sector-panel-water" role="tabpanel" aria-labelledby="sector-tab-water" tabindex="0" data-sector-panel="water" data-image-key="sector-water" data-sector-index="10" data-reveal data-reveal-order="0">
     <div class="sector-panel__index" aria-hidden="true">11</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">Water &amp; Wastewater</p>
       <h3>Water and wastewater context for pump, line, plant, and measurement terminology.</h3>
-      <p class="sector-panel__note">Text-first sector view</p>
+      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">All sectors</span><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div>
       <ul class="sector-panel__terms"><li>Pump</li><li>Line</li><li>Measurement</li></ul>
+      <a class="text-link sector-panel__anchor" href="/en/solutions/#sector-water">Explore this sector <span aria-hidden="true">#</span></a>
     </div>
+    <div class="sector-panel__media" data-media-slot="sector-water" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
   </article>
       </div>
     </div>
@@ -180,13 +204,20 @@
     <footer class="site-footer" data-nav-background>
   <div class="container site-footer__grid">
     <div class="site-footer__statement"><p class="eyebrow">Neryth / English</p><p class="site-footer__claim">Maintenance operations with facility-level sector presets. Private beta.</p><a class="text-link" href="mailto:sales@neryth.com">Email the team <span aria-hidden="true">↗</span></a></div>
-    <nav class="site-footer__nav" aria-label="Main navigation"><ul><li><a href="/en/product/">Product</a></li><li><a href="/en/solutions/" aria-current="page">Solutions · 11 sectors</a></li><li><a href="/en/pricing/">Pricing</a></li><li><a href="/en/resources/">Resources</a></li><li><a href="/en/about/">About</a></li><li><a href="/en/contact/">Contact</a></li></ul></nav>
-    <div class="site-footer__aside"><a class="text-link" href="https://app.neryth.com/login">Log in to Neryth</a><a class="text-link" href="/tr/cozumler/">Türkçe</a><p class="site-footer__note">Product scope is evaluated together with the facility scenario.</p></div>
+    <details class="footer-disclosure" data-footer-disclosure open>
+      <summary>Pages</summary>
+      <nav class="site-footer__nav" aria-label="Main navigation"><ul><li><a href="/en/product/">Product</a></li><li><a href="/en/solutions/" aria-current="page">Solutions · 11 sectors</a></li><li><a href="/en/pricing/">Pricing</a></li><li><a href="/en/resources/">Resources</a></li><li><a href="/en/about/">About</a></li><li><a href="/en/contact/">Contact</a></li></ul></nav>
+    </details>
+    <details class="footer-disclosure" data-footer-disclosure open>
+      <summary>Access</summary>
+      <div class="site-footer__aside"><a class="text-link" href="https://app.neryth.com/login">Log in to Neryth</a><a class="text-link" href="/tr/cozumler/">Türkçe</a><p class="site-footer__note">Product scope is evaluated together with the facility scenario.</p></div>
+    </details>
   </div>
   <div class="container site-footer__bottom"><small>Neryth · 2026</small><small>sales@neryth.com</small></div>
 </footer>
     <script type="module" src="/assets/bootstrap.898b18b1ca.js" defer></script>
-    <script type="module" src="/assets/navigation.a774a469f2.js" defer></script>
-    <script type="module" src="/assets/sector-atlas.32d71dfa8d.js" defer></script>
+    <script type="module" src="/assets/navigation.6b27892fe8.js" defer></script>
+    <script type="module" src="/assets/experience.83761d0d6c.js" defer></script>
+    <script type="module" src="/assets/sector-atlas.f1724b3381.js" defer></script>
   </body>
 </html>

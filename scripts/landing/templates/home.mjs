@@ -48,7 +48,7 @@ function renderHeroMedia({ locale, assetMap = {} }) {
     </picture>`
     : '';
 
-  return `<div class="home-hero__media" data-hero-media aria-label="${escapeHtml(label)}">
+  return `<div class="home-hero__media" data-hero-media data-parallax aria-label="${escapeHtml(label)}">
     <div class="home-signal-board" data-hero-fallback aria-hidden="true">
       <div class="home-signal-board__topline"><span>NERYTH / DEMO OPERATIONS</span><span>DEMO · SYNTHETIC RECORD</span></div>
       <div class="home-signal-board__line"></div>
@@ -69,7 +69,7 @@ function renderClosing({ copy, locale }) {
   const mailto = createMailto({ to: SALES_EMAIL, subject: demoSubjects[locale] ?? demoSubjects.tr });
   const productHref = locale === 'tr' ? '/tr/urun/' : '/en/product/';
   return `<section id="closing-loop" class="home-section home-closing" aria-labelledby="closing-title" data-motion-scene="closing-loop">
-    <div class="container home-closing__inner">
+    <div class="container home-closing__inner" data-reveal>
       <div>
         <p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Birlikte başlayalım' : 'Start together')}</p>
         <h2 id="closing-title">${escapeHtml(copy.closing.title)}</h2>
@@ -91,8 +91,9 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
 
   return `<div class="home-shell">
   <section id="hero" class="home-section home-hero" aria-labelledby="hero-title" data-motion-scene="hero">
+    <div class="home-hero__ambient" aria-hidden="true"><span></span><span></span><span></span></div>
     <div class="container home-hero__grid">
-      <div class="home-hero__copy">
+      <div class="home-hero__copy" data-reveal>
         <p class="eyebrow">${escapeHtml(copy.hero.eyebrow)}</p>
         <h1 id="hero-title">${escapeHtml(copy.hero.title)}</h1>
         <p class="home-hero__body">${escapeHtml(copy.hero.body)}</p>
@@ -108,8 +109,8 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
 
   <section id="field-truth" class="home-section home-field" aria-labelledby="field-title" data-motion-scene="field-truth">
     <div class="container home-section__grid">
-      <div class="home-section__intro"><p class="home-section__index" aria-hidden="true">01</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Sahadan gelen' : 'From the field')}</p><h2 id="field-title">${escapeHtml(copy.field.title)}</h2></div>
-      <div class="home-field__evidence">${renderList(copy.field.items, 'home-evidence-list')}</div>
+      <div class="home-section__intro" data-reveal><p class="home-section__index" aria-hidden="true">01</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Sahadan gelen' : 'From the field')}</p><h2 id="field-title">${escapeHtml(copy.field.title)}</h2></div>
+      <div class="home-field__evidence" data-reveal><div class="home-field__media" data-media-slot="product-field" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>${renderList(copy.field.items, 'home-evidence-list')}</div>
     </div>
   </section>
 
@@ -117,7 +118,7 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
 
   <section id="work-order-story" class="home-section home-story" aria-labelledby="work-order-title" data-motion-scene="work-order-story">
     <div class="container home-story__grid">
-      <div class="home-story__record" data-story-record>
+      <div class="home-story__record" data-story-record data-reveal>
         <p class="home-section__index" aria-hidden="true">03</p>
         <p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Kayıt zinciri' : 'Record chain')}</p>
         <h2 id="work-order-title">${escapeHtml(copy.workOrder.title)}</h2>
@@ -130,26 +131,26 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
           </svg>
         </div>
       </div>
-      <div class="home-story__timeline"><p class="home-story__label">${escapeHtml(locale === 'tr' ? 'İş emrinin beş durağı' : 'Five states of one work order')}</p>${renderStory(copy.workOrder.states)}</div>
+      <div class="home-story__timeline" data-reveal><p class="home-story__label">${escapeHtml(locale === 'tr' ? 'İş emrinin beş durağı' : 'Five states of one work order')}</p>${renderStory(copy.workOrder.states)}</div>
     </div>
   </section>
 
   <section id="ai-receipts" class="home-section home-ai" aria-labelledby="ai-title" data-motion-scene="ai-receipts">
     <div class="container home-section__grid">
-      <div class="home-section__intro"><p class="home-section__index" aria-hidden="true">04</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Bakım bilgisinde' : 'In maintenance knowledge')}</p><h2 id="ai-title">${escapeHtml(copy.ai.title)}</h2></div>
-      <div class="home-ai__receipt"><p class="home-ai__quote">${escapeHtml(locale === 'tr' ? 'Bir sonraki kararı destekleyen kaynak görünür kalır.' : 'The source behind the next decision stays visible.')}</p><p class="home-ai__source"><span class="home-record-id">MAN-DEMO-001</span><span class="home-ai__label">${escapeHtml(locale === 'tr' ? 'Sentetik kaynak' : 'Synthetic reference')}</span><cite>${escapeHtml(copy.ai.citation)}</cite></p></div>
+      <div class="home-section__intro" data-reveal><p class="home-section__index" aria-hidden="true">04</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Bakım bilgisinde' : 'In maintenance knowledge')}</p><h2 id="ai-title">${escapeHtml(copy.ai.title)}</h2></div>
+      <div class="home-ai__receipt" data-reveal><p class="home-ai__quote">${escapeHtml(locale === 'tr' ? 'Bir sonraki kararı destekleyen kaynak görünür kalır.' : 'The source behind the next decision stays visible.')}</p><p class="home-ai__source"><span class="home-record-id">MAN-DEMO-001</span><span class="home-ai__label">${escapeHtml(locale === 'tr' ? 'Sentetik kaynak' : 'Synthetic reference')}</span><cite>${escapeHtml(copy.ai.citation)}</cite></p></div>
     </div>
   </section>
 
   <section id="trust-boundary" class="home-section home-trust" aria-labelledby="trust-title" data-motion-scene="trust-boundary">
     <div class="container home-section__grid">
-      <div class="home-section__intro"><p class="home-section__index" aria-hidden="true">05</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Sınırları olan' : 'Bounded by design')}</p><h2 id="trust-title">${escapeHtml(copy.trust.title)}</h2></div>
+      <div class="home-section__intro" data-reveal><p class="home-section__index" aria-hidden="true">05</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Sınırları olan' : 'Bounded by design')}</p><h2 id="trust-title">${escapeHtml(copy.trust.title)}</h2></div>
       <ol class="home-trust__layers">${copy.trust.items.map((item, index) => `<li data-trust-layer="${index + 1}" data-motion-item="${index + 1}"><span class="home-trust__number" aria-hidden="true">0${index + 1}</span><span>${escapeHtml(item)}</span></li>`).join('')}</ol>
     </div>
   </section>
 
   <section id="proof" class="home-section home-proof" aria-labelledby="proof-title" data-motion-scene="proof">
-    <div class="container home-proof__inner"><p class="home-section__index" aria-hidden="true">06</p><div><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Gerçekçi başlangıç' : 'A realistic start')}</p><h2 id="proof-title">${escapeHtml(copy.proof.title)}</h2><p class="home-proof__body">${escapeHtml(copy.proof.body)}</p></div></div>
+    <div class="container home-proof__inner" data-reveal><p class="home-section__index" aria-hidden="true">06</p><div><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Gerçekçi başlangıç' : 'A realistic start')}</p><h2 id="proof-title">${escapeHtml(copy.proof.title)}</h2><p class="home-proof__body">${escapeHtml(copy.proof.body)}</p></div></div>
   </section>
 
   ${renderClosing({ copy, locale })}

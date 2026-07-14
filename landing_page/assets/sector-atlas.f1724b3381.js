@@ -16,7 +16,11 @@ function setHash(id) {
 }
 
 function scrollToPanel(id) {
-  globalThis.document?.getElementById(`sector-panel-${id}`)?.scrollIntoView({ block: 'start', behavior: 'auto' });
+  const panel = globalThis.document?.getElementById(`sector-panel-${id}`);
+  const rect = panel?.getBoundingClientRect?.();
+  if (!rect || typeof globalThis.scrollTo !== 'function') return;
+  const headerOffset = 88;
+  globalThis.scrollTo({ top: Math.max(0, rect.top + Number(globalThis.scrollY ?? 0) - headerOffset), behavior: 'auto' });
 }
 
 export function activateSector(id, { updateHash = false, focus = false, scroll = false } = {}) {
@@ -70,7 +74,7 @@ if (root) {
 
   select?.addEventListener('change', () => {
     activateSector(select.value, { updateHash: true, focus: false });
-    globalThis.document?.getElementById(`sector-panel-${normalizeId(select.value)}`)?.scrollIntoView({ block: 'start' });
+    scrollToPanel(normalizeId(select.value));
   });
 
   globalThis.addEventListener('hashchange', () => activateSector(globalThis.location.hash, { updateHash: false, scroll: true }));

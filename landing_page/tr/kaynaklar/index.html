@@ -10,9 +10,11 @@
     <link rel="alternate" hreflang="x-default" href="https://neryth.com/">
     <link rel="icon" href="/favicon.ico" sizes="32x32">
     <link rel="manifest" href="/site.webmanifest">
-    <link rel="stylesheet" href="/assets/tokens.d074272568.css">
-    <link rel="stylesheet" href="/assets/base.4506e576f5.css">
-    <link rel="stylesheet" href="/assets/pages.48523de703.css">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-display-latin-ext.571b840666.woff2">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-sans-latin-ext.80ea976644.woff2">
+    <link rel="stylesheet" href="/assets/tokens.7b002a6c71.css">
+    <link rel="stylesheet" href="/assets/base.c00d0382e4.css">
+    <link rel="stylesheet" href="/assets/pages.e8e3e4ba13.css">
     <title>Kaynaklar — Neryth’i değerlendirin</title>
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Neryth">
@@ -32,10 +34,10 @@
     <a class="skip-link" href="#main-content">İçeriğe geç</a>
     <header class="site-header">
   <div class="site-header__inner container">
-    <a class="brand" href="/tr/" aria-label="Neryth — Türkçe">
-      <span class="brand__mark" aria-hidden="true">N</span><span class="brand__word">Neryth</span>
+    <a class="brand" href="/tr/" aria-label="Neryth — Türkçe" data-nav-background>
+      <img class="brand__mark" src="/assets/neryth-mark.e35e7ec177.svg" width="32" height="32" alt=""><span class="brand__word">Neryth</span>
     </a>
-    <nav class="site-nav" aria-label="Ana navigasyon" data-nav-static>
+    <nav class="site-nav" aria-label="Ana navigasyon" data-nav-static data-nav-background>
       <ul class="nav-list"><li><a href="/tr/urun/">Ürün</a></li><li><a href="/tr/cozumler/">Çözümler</a></li><li><a href="/tr/#trust-boundary">Yetki sınırı</a></li><li><a href="/tr/fiyatlandirma/">Fiyatlandırma</a></li><li><a href="/tr/kaynaklar/" aria-current="page">Kaynaklar</a></li><li><a href="/tr/hakkimizda/">Hakkımızda</a></li><li class="nav-list__login"><a class="button button--quiet" href="https://app.neryth.com/login">Giriş</a></li><li><a class="button button--amber" href="mailto:sales@neryth.com">Demo talep et</a></li><li><a class="language-link" href="/en/resources/">English</a></li></ul>
     </nav>
     <div class="site-header__actions">
@@ -50,17 +52,17 @@
   </div>
 </header>
     <main id="main-content" tabindex="-1" data-nav-background><div class="page-shell page-shell--resources">
-    <section class="page-intro page-intro--resources container" aria-labelledby="page-title">
+    <section class="page-intro page-intro--resources container" aria-labelledby="page-title" data-reveal>
       <p class="eyebrow">Kaynaklar</p>
       <h1 id="page-title">Neryth’i değerlendirmek için kısa ve net kaynaklar.</h1>
       <p class="page-intro__lead">Ürün kapsamını, sektör ön ayarlarını ve özel beta yaklaşımını mevcut sayfalardan inceleyin.</p>
       <p class="page-intro__context">Bu sayfadaki bağlantılar yalnızca mevcut yerel ürün içeriğine gider.</p>
     </section>
     <section class="resource-path container" aria-labelledby="resource-path-title">
-      <div class="resource-path__header"><p class="eyebrow">Değerlendirme yolları</p><h2 id="resource-path-title">Temel kapsamı üç kısa durakta inceleyin.</h2><p>Ürün yetenekleri, sektör ön ayarları ve özel beta fiyatlandırma durumu.</p></div>
+      <div class="resource-path__header" data-reveal><p class="eyebrow">Değerlendirme yolları</p><h2 id="resource-path-title">Temel kapsamı üç kısa durakta inceleyin.</h2><p>Ürün yetenekleri, sektör ön ayarları ve özel beta fiyatlandırma durumu.</p></div>
       <ol class="resource-path__list"><li><span class="resource-path__number" aria-hidden="true">01</span><a href="/tr/urun/"><span>Ürün özeti</span><span aria-hidden="true">↗</span></a></li><li><span class="resource-path__number" aria-hidden="true">02</span><a href="/tr/cozumler/"><span>Sektör matrisi</span><span aria-hidden="true">↗</span></a></li><li><span class="resource-path__number" aria-hidden="true">03</span><a href="/tr/fiyatlandirma/"><span>Özel beta fiyatlandırma durumu</span><span aria-hidden="true">↗</span></a></li></ol>
     </section>
-    <section class="resource-note container" aria-labelledby="resource-note-title">
+    <section class="resource-note container" aria-labelledby="resource-note-title" data-reveal>
       <div class="resource-note__mark" aria-hidden="true">N/</div>
       <div><p class="eyebrow">Sık sorulan sorular</p><h2 id="resource-note-title">Değerlendirme öncesi net noktalar.</h2><dl><div><dt>Özel beta ne anlama geliyor?</dt><dd>Ürün kapsamı ve devreye alma yaklaşımı her tesis senaryosu için birlikte değerlendirilir.</dd></div><div><dt>Ürün kapsamını nereden inceleyebilirim?</dt><dd>Ürün sayfası sekiz yetenek grubunu ve dört sentetik örnek akışı gösterir.</dd></div><div><dt>Sektör ön ayarı nasıl uygulanır?</dt><dd>Ön ayar şirket yerine tesis bazında seçilir ve terminoloji için başlangıç bağlamı sağlar.</dd></div><div><dt>Fiyat nasıl belirlenir?</dt><dd>Tesis sayısı, operasyon kapsamı ve devreye alma ihtiyaçları özel beta içinde vaka bazında ele alınır.</dd></div></dl></div>
     </section>
@@ -68,12 +70,19 @@
     <footer class="site-footer" data-nav-background>
   <div class="container site-footer__grid">
     <div class="site-footer__statement"><p class="eyebrow">Neryth / Türkçe</p><p class="site-footer__claim">Tesis bazlı sektör ön ayarlarıyla bakım operasyonu. Özel beta.</p><a class="text-link" href="mailto:sales@neryth.com">Ekibe e-posta gönderin <span aria-hidden="true">↗</span></a></div>
-    <nav class="site-footer__nav" aria-label="Ana navigasyon"><ul><li><a href="/tr/urun/">Ürün</a></li><li><a href="/tr/cozumler/">Çözümler · 11 sektör</a></li><li><a href="/tr/fiyatlandirma/">Fiyatlandırma</a></li><li><a href="/tr/kaynaklar/" aria-current="page">Kaynaklar</a></li><li><a href="/tr/hakkimizda/">Hakkımızda</a></li><li><a href="/tr/iletisim/">İletişim</a></li></ul></nav>
-    <div class="site-footer__aside"><a class="text-link" href="https://app.neryth.com/login">Neryth’e giriş yap</a><a class="text-link" href="/en/resources/">English</a><p class="site-footer__note">Ürün kapsamı tesis senaryosuyla birlikte değerlendirilir.</p></div>
+    <details class="footer-disclosure" data-footer-disclosure open>
+      <summary>Sayfalar</summary>
+      <nav class="site-footer__nav" aria-label="Ana navigasyon"><ul><li><a href="/tr/urun/">Ürün</a></li><li><a href="/tr/cozumler/">Çözümler · 11 sektör</a></li><li><a href="/tr/fiyatlandirma/">Fiyatlandırma</a></li><li><a href="/tr/kaynaklar/" aria-current="page">Kaynaklar</a></li><li><a href="/tr/hakkimizda/">Hakkımızda</a></li><li><a href="/tr/iletisim/">İletişim</a></li></ul></nav>
+    </details>
+    <details class="footer-disclosure" data-footer-disclosure open>
+      <summary>Erişim</summary>
+      <div class="site-footer__aside"><a class="text-link" href="https://app.neryth.com/login">Neryth’e giriş yap</a><a class="text-link" href="/en/resources/">English</a><p class="site-footer__note">Ürün kapsamı tesis senaryosuyla birlikte değerlendirilir.</p></div>
+    </details>
   </div>
   <div class="container site-footer__bottom"><small>Neryth · 2026</small><small>sales@neryth.com</small></div>
 </footer>
     <script type="module" src="/assets/bootstrap.898b18b1ca.js" defer></script>
-    <script type="module" src="/assets/navigation.a774a469f2.js" defer></script>
+    <script type="module" src="/assets/navigation.6b27892fe8.js" defer></script>
+    <script type="module" src="/assets/experience.83761d0d6c.js" defer></script>
   </body>
 </html>

@@ -54,9 +54,8 @@ function stateFromProgress(steps, progress, context = {}, active = -1) {
       ratio: visibilityRatio(step.getBoundingClientRect?.(), viewportHeight),
     })).filter(({ ratio }) => ratio >= 0.45);
     if (candidates.length) {
-      // The signal follows the state closest to the visual reading line. This
-      // keeps scrollIntoViewIfNeeded deterministic even when the section is
-      // taller than the viewport and avoids a second scroll listener.
+      // The signal follows the state closest to the visual reading line, even
+      // when the section is taller than the viewport, without a second listener.
       const readingLine = viewportHeight * 0.46;
       const next = candidates.find(({ index, rect }) => index === active + 1 && rect.top >= readingLine);
       if (next) return next.index;

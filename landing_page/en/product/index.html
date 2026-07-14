@@ -10,9 +10,11 @@
     <link rel="alternate" hreflang="x-default" href="https://neryth.com/">
     <link rel="icon" href="/favicon.ico" sizes="32x32">
     <link rel="manifest" href="/site.webmanifest">
-    <link rel="stylesheet" href="/assets/tokens.d074272568.css">
-    <link rel="stylesheet" href="/assets/base.4506e576f5.css">
-    <link rel="stylesheet" href="/assets/pages.48523de703.css">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-display-latin-ext.571b840666.woff2">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-sans-latin-ext.80ea976644.woff2">
+    <link rel="stylesheet" href="/assets/tokens.7b002a6c71.css">
+    <link rel="stylesheet" href="/assets/base.c00d0382e4.css">
+    <link rel="stylesheet" href="/assets/pages.e8e3e4ba13.css">
     <title>Product — Neryth maintenance workflows</title>
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Neryth">
@@ -32,10 +34,10 @@
     <a class="skip-link" href="#main-content">Skip to content</a>
     <header class="site-header">
   <div class="site-header__inner container">
-    <a class="brand" href="/en/" aria-label="Neryth — English">
-      <span class="brand__mark" aria-hidden="true">N</span><span class="brand__word">Neryth</span>
+    <a class="brand" href="/en/" aria-label="Neryth — English" data-nav-background>
+      <img class="brand__mark" src="/assets/neryth-mark.e35e7ec177.svg" width="32" height="32" alt=""><span class="brand__word">Neryth</span>
     </a>
-    <nav class="site-nav" aria-label="Main navigation" data-nav-static>
+    <nav class="site-nav" aria-label="Main navigation" data-nav-static data-nav-background>
       <ul class="nav-list"><li><a href="/en/product/" aria-current="page">Product</a></li><li><a href="/en/solutions/">Solutions</a></li><li><a href="/en/#trust-boundary">Permission boundary</a></li><li><a href="/en/pricing/">Pricing</a></li><li><a href="/en/resources/">Resources</a></li><li><a href="/en/about/">About</a></li><li class="nav-list__login"><a class="button button--quiet" href="https://app.neryth.com/login">Log in</a></li><li><a class="button button--amber" href="mailto:sales@neryth.com">Request demo</a></li><li><a class="language-link" href="/tr/urun/">Türkçe</a></li></ul>
     </nav>
     <div class="site-header__actions">
@@ -50,7 +52,7 @@
   </div>
 </header>
     <main id="main-content" tabindex="-1" data-nav-background><div class="page-shell page-shell--product">
-    <section class="page-intro page-intro--product container" aria-labelledby="page-title">
+    <section class="page-intro page-intro--product container" aria-labelledby="page-title" data-reveal>
       <p class="eyebrow">Product</p>
       <h1 id="page-title">Core maintenance workflows, in one platform.</h1>
       <p class="page-intro__lead">Work orders, preventive maintenance, checklists, stock, manuals, and reports work within one system of record.</p>
@@ -59,45 +61,53 @@
     </section>
     <section class="product-proof container" aria-labelledby="product-proof-title">
       <div class="product-proof__intro"><p class="eyebrow">Product scope</p><h2 id="product-proof-title">Eight capability groups behind a maintenance record.</h2></div>
+      <div class="product-field-slot" data-media-slot="product-field" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
       <ol class="product-journey__steps"><li class="product-step" data-capability-group>
     <span class="product-step__number" aria-hidden="true">01</span>
-    <div class="product-capture"><p class="eyebrow">Work orders &amp; SLA</p><h3>Status and SLA targets in one record.</h3><p>Opening details, priority, owner, status, and SLA target are tracked on the work order; notifications carry relevant changes to the team. Technician suggestions may use completed work history; assignment stays under user control.</p></div>
+    <div class="product-capture" data-reveal data-reveal-order="0"><div class="product-capture__meta"><p class="eyebrow">Work orders &amp; SLA</p><span class="availability-tag" data-availability="all-sectors">All sectors</span></div><h3>Status and SLA targets in one record.</h3><p>Opening details, priority, owner, status, and SLA target are tracked on the work order; notifications carry relevant changes to the team. Technician suggestions may use completed work history; assignment stays under user control.</p></div>
   </li><li class="product-step" data-capability-group>
     <span class="product-step__number" aria-hidden="true">02</span>
-    <div class="product-capture"><p class="eyebrow">Preventive maintenance</p><h3>The plan stays connected to completed work.</h3><p>Time, running hours, or manually entered meter values can support maintenance schedules; users record physical measurements.</p></div>
+    <div class="product-capture" data-reveal data-reveal-order="1"><div class="product-capture__meta"><p class="eyebrow">Preventive maintenance</p><span class="availability-tag" data-availability="all-sectors">All sectors</span></div><h3>The plan stays connected to completed work.</h3><p>Time, running hours, or manually entered meter values can support maintenance schedules; users record physical measurements.</p></div>
   </li><li class="product-step" data-capability-group>
     <span class="product-step__number" aria-hidden="true">03</span>
-    <div class="product-capture"><p class="eyebrow">Checklists</p><h3>Field inputs share one structure.</h3><p>Text, number, yes-no, dropdown, photo, and signature fields can be used together in the maintenance record.</p></div>
+    <div class="product-capture" data-reveal data-reveal-order="0"><div class="product-capture__meta"><p class="eyebrow">Checklists</p><span class="availability-tag" data-availability="all-sectors">All sectors</span></div><h3>Field inputs share one structure.</h3><p>Text, number, yes-no, dropdown, photo, and signature fields can be used together in the maintenance record.</p></div>
   </li><li class="product-step" data-capability-group>
     <span class="product-step__number" aria-hidden="true">04</span>
-    <div class="product-capture"><p class="eyebrow">Stock &amp; BOM</p><h3>Part usage keeps the asset context.</h3><p>Stock records, asset bills of materials, and part movements on work orders are tracked in the same operations context.</p></div>
+    <div class="product-capture" data-reveal data-reveal-order="1"><div class="product-capture__meta"><p class="eyebrow">Stock &amp; BOM</p><span class="availability-tag" data-availability="all-sectors">All sectors</span></div><h3>Part usage keeps the asset context.</h3><p>Stock records, asset bills of materials, and part movements on work orders are tracked in the same operations context.</p></div>
   </li><li class="product-step" data-capability-group>
     <span class="product-step__number" aria-hidden="true">05</span>
-    <div class="product-capture"><p class="eyebrow">Manuals &amp; AI-assisted search</p><h3>Relevant source context stays with the answer.</h3><p>Search can use manual and document passages scoped to the facility, and relevant source context can be shown to the user.</p></div>
+    <div class="product-capture" data-reveal data-reveal-order="0"><div class="product-capture__meta"><p class="eyebrow">Manuals &amp; AI-assisted search</p><span class="availability-tag" data-availability="all-sectors">All sectors</span></div><h3>Relevant source context stays with the answer.</h3><p>Search can use manual and document passages scoped to the facility, and relevant source context can be shown to the user.</p></div>
   </li><li class="product-step" data-capability-group>
     <span class="product-step__number" aria-hidden="true">06</span>
-    <div class="product-capture"><p class="eyebrow">Reports &amp; export</p><h3>Operations data becomes reviewable output.</h3><p>Analytics and reporting views provide PDF, CSV, and JSON output for relevant data.</p></div>
+    <div class="product-capture" data-reveal data-reveal-order="1"><div class="product-capture__meta"><p class="eyebrow">Reports &amp; export</p><span class="availability-tag" data-availability="all-sectors">All sectors</span></div><h3>Operations data becomes reviewable output.</h3><p>Analytics and reporting views provide PDF, CSV, and JSON output for relevant data.</p></div>
   </li><li class="product-step" data-capability-group>
     <span class="product-step__number" aria-hidden="true">07</span>
-    <div class="product-capture"><p class="eyebrow">Mobile field tools</p><h3>Field workflows in a responsive web interface.</h3><p>The responsive web experience supports QR navigation to a record, photo capture, and photo upload.</p></div>
+    <div class="product-capture" data-reveal data-reveal-order="0"><div class="product-capture__meta"><p class="eyebrow">Mobile field tools</p><span class="availability-tag" data-availability="all-sectors">All sectors</span></div><h3>Field workflows in a responsive web interface.</h3><p>The responsive web experience supports QR navigation to a record, photo capture, and photo upload.</p></div>
   </li><li class="product-step" data-capability-group>
     <span class="product-step__number" aria-hidden="true">08</span>
-    <div class="product-capture"><p class="eyebrow">Sector-dependent modules</p><h3>Relevant capabilities follow the facility sector.</h3><p>Fleet, certificate and compliance records, and surveys where applicable can be available by sector. The current certificate warning threshold is 30 days.</p></div>
+    <div class="product-capture" data-reveal data-reveal-order="1"><div class="product-capture__meta"><p class="eyebrow">Sector-dependent modules</p><span class="availability-tag" data-availability="sector-dependent">Sector-dependent</span></div><h3>Relevant capabilities follow the facility sector.</h3><p>Fleet, certificate and compliance records, and surveys where applicable can be available by sector. The current certificate warning threshold is 30 days.</p></div>
   </li></ol>
     </section>
-    <section class="honest-process container" aria-labelledby="product-tour-title"><div><p class="eyebrow">Synthetic demo data</p><h2 id="product-tour-title">Four product workflows, under user control.</h2><p>Every example below uses synthetic demo data.</p></div><div class="product-proof-tabs" data-product-proof-controller><div role="tablist" aria-label="Product workflows"><button type="button" role="tab" id="product-proof-tab-work-orders" aria-controls="product-proof-panel-work-orders" aria-selected="true" tabindex="0" data-product-proof-tab="work-orders">Work orders</button><button type="button" role="tab" id="product-proof-tab-manual-assistant" aria-controls="product-proof-panel-manual-assistant" aria-selected="false" tabindex="-1" data-product-proof-tab="manual-assistant">Manual assistant</button><button type="button" role="tab" id="product-proof-tab-checklist" aria-controls="product-proof-panel-checklist" aria-selected="false" tabindex="-1" data-product-proof-tab="checklist">Checklist</button><button type="button" role="tab" id="product-proof-tab-reports" aria-controls="product-proof-panel-reports" aria-selected="false" tabindex="-1" data-product-proof-tab="reports">Reports</button></div><div class="product-proof-tabs__panels"><article role="tabpanel" id="product-proof-panel-work-orders" aria-labelledby="product-proof-tab-work-orders" tabindex="0" data-product-proof-panel="work-orders"><p class="eyebrow">Synthetic demo data</p><h3>WO-DEMO-2041</h3><p>Priority, status, owner, and SLA target appear in one synthetic work order record.</p></article><article role="tabpanel" id="product-proof-panel-manual-assistant" aria-labelledby="product-proof-tab-manual-assistant" tabindex="0" data-product-proof-panel="manual-assistant"><p class="eyebrow">Synthetic demo data</p><h3>MAN-DEMO-001</h3><p>A synthetic facility-scoped passage and its relevant source context are shown together.</p></article><article role="tabpanel" id="product-proof-panel-checklist" aria-labelledby="product-proof-tab-checklist" tabindex="0" data-product-proof-panel="checklist"><p class="eyebrow">Synthetic demo data</p><h3>CHK-DEMO-118</h3><p>Text, number, yes-no, dropdown, photo, and signature fields appear in the synthetic example.</p></article><article role="tabpanel" id="product-proof-panel-reports" aria-labelledby="product-proof-tab-reports" tabindex="0" data-product-proof-panel="reports"><p class="eyebrow">Synthetic demo data</p><h3>RPT-DEMO-032</h3><p>PDF, CSV, and JSON options are shown for synthetic maintenance data.</p></article></div></div></section>
-    <section class="page-cta container" aria-labelledby="product-cta-title"><div><h2 id="product-cta-title">Evaluate a scenario from your facility.</h2><p>For a private-beta product walkthrough, share your sector, facility count, and maintenance scenario by email.</p></div><div class="page-cta__actions"><a class="button button--amber" href="mailto:sales@neryth.com?subject=Neryth%20Demo%20Request">Request demo</a><a class="text-link" href="/en/solutions/">See solutions</a></div></section>
+    <section class="honest-process honest-process--product container" aria-labelledby="product-tour-title"><div data-reveal><p class="eyebrow"><span class="availability-tag" data-availability="private-beta">Private beta</span></p><h2 id="product-tour-title">Four product workflows, under user control.</h2><p>Every example below uses synthetic demo data.</p></div><div class="product-proof-tabs" data-product-proof-controller><div role="tablist" aria-label="Product workflows"><button type="button" role="tab" id="product-proof-tab-work-orders" aria-controls="product-proof-panel-work-orders" aria-selected="true" tabindex="0" data-product-proof-tab="work-orders">Work orders</button><button type="button" role="tab" id="product-proof-tab-manual-assistant" aria-controls="product-proof-panel-manual-assistant" aria-selected="false" tabindex="-1" data-product-proof-tab="manual-assistant">Manual assistant</button><button type="button" role="tab" id="product-proof-tab-checklist" aria-controls="product-proof-panel-checklist" aria-selected="false" tabindex="-1" data-product-proof-tab="checklist">Checklist</button><button type="button" role="tab" id="product-proof-tab-reports" aria-controls="product-proof-panel-reports" aria-selected="false" tabindex="-1" data-product-proof-tab="reports">Reports</button></div><div class="product-proof-tabs__panels"><article role="tabpanel" id="product-proof-panel-work-orders" aria-labelledby="product-proof-tab-work-orders" tabindex="0" aria-hidden="false" data-product-proof-panel="work-orders" data-proof-active="true"><div class="product-proof-tabs__index" aria-hidden="true">01</div><div><p class="eyebrow">Synthetic demo data</p><h3>WO-DEMO-2041</h3><p>Priority, status, owner, and SLA target appear in one synthetic work order record.</p></div><div class="product-proof-tabs__visual" aria-hidden="true"><span></span><span></span><span></span></div></article><article role="tabpanel" id="product-proof-panel-manual-assistant" aria-labelledby="product-proof-tab-manual-assistant" tabindex="0" aria-hidden="false" data-product-proof-panel="manual-assistant" data-proof-active="false"><div class="product-proof-tabs__index" aria-hidden="true">02</div><div><p class="eyebrow">Synthetic demo data</p><h3>MAN-DEMO-001</h3><p>A synthetic facility-scoped passage and its relevant source context are shown together.</p></div><div class="product-proof-tabs__visual" aria-hidden="true"><span></span><span></span><span></span></div></article><article role="tabpanel" id="product-proof-panel-checklist" aria-labelledby="product-proof-tab-checklist" tabindex="0" aria-hidden="false" data-product-proof-panel="checklist" data-proof-active="false"><div class="product-proof-tabs__index" aria-hidden="true">03</div><div><p class="eyebrow">Synthetic demo data</p><h3>CHK-DEMO-118</h3><p>Text, number, yes-no, dropdown, photo, and signature fields appear in the synthetic example.</p></div><div class="product-proof-tabs__visual" aria-hidden="true"><span></span><span></span><span></span></div></article><article role="tabpanel" id="product-proof-panel-reports" aria-labelledby="product-proof-tab-reports" tabindex="0" aria-hidden="false" data-product-proof-panel="reports" data-proof-active="false"><div class="product-proof-tabs__index" aria-hidden="true">04</div><div><p class="eyebrow">Synthetic demo data</p><h3>RPT-DEMO-032</h3><p>PDF, CSV, and JSON options are shown for synthetic maintenance data.</p></div><div class="product-proof-tabs__visual" aria-hidden="true"><span></span><span></span><span></span></div></article></div></div></section>
+    <section class="page-cta container" aria-labelledby="product-cta-title" data-reveal><div><h2 id="product-cta-title">Evaluate a scenario from your facility.</h2><p>For a private-beta product walkthrough, share your sector, facility count, and maintenance scenario by email.</p></div><div class="page-cta__actions"><a class="button button--amber" href="mailto:sales@neryth.com?subject=Neryth%20Demo%20Request">Request demo</a><a class="text-link" href="/en/solutions/">See solutions</a></div></section>
   </div></main>
     <footer class="site-footer" data-nav-background>
   <div class="container site-footer__grid">
     <div class="site-footer__statement"><p class="eyebrow">Neryth / English</p><p class="site-footer__claim">Maintenance operations with facility-level sector presets. Private beta.</p><a class="text-link" href="mailto:sales@neryth.com">Email the team <span aria-hidden="true">↗</span></a></div>
-    <nav class="site-footer__nav" aria-label="Main navigation"><ul><li><a href="/en/product/" aria-current="page">Product</a></li><li><a href="/en/solutions/">Solutions · 11 sectors</a></li><li><a href="/en/pricing/">Pricing</a></li><li><a href="/en/resources/">Resources</a></li><li><a href="/en/about/">About</a></li><li><a href="/en/contact/">Contact</a></li></ul></nav>
-    <div class="site-footer__aside"><a class="text-link" href="https://app.neryth.com/login">Log in to Neryth</a><a class="text-link" href="/tr/urun/">Türkçe</a><p class="site-footer__note">Product scope is evaluated together with the facility scenario.</p></div>
+    <details class="footer-disclosure" data-footer-disclosure open>
+      <summary>Pages</summary>
+      <nav class="site-footer__nav" aria-label="Main navigation"><ul><li><a href="/en/product/" aria-current="page">Product</a></li><li><a href="/en/solutions/">Solutions · 11 sectors</a></li><li><a href="/en/pricing/">Pricing</a></li><li><a href="/en/resources/">Resources</a></li><li><a href="/en/about/">About</a></li><li><a href="/en/contact/">Contact</a></li></ul></nav>
+    </details>
+    <details class="footer-disclosure" data-footer-disclosure open>
+      <summary>Access</summary>
+      <div class="site-footer__aside"><a class="text-link" href="https://app.neryth.com/login">Log in to Neryth</a><a class="text-link" href="/tr/urun/">Türkçe</a><p class="site-footer__note">Product scope is evaluated together with the facility scenario.</p></div>
+    </details>
   </div>
   <div class="container site-footer__bottom"><small>Neryth · 2026</small><small>sales@neryth.com</small></div>
 </footer>
     <script type="module" src="/assets/bootstrap.898b18b1ca.js" defer></script>
-    <script type="module" src="/assets/navigation.a774a469f2.js" defer></script>
-    <script type="module" src="/assets/product-tabs.7a4c0ee840.js" defer></script>
+    <script type="module" src="/assets/navigation.6b27892fe8.js" defer></script>
+    <script type="module" src="/assets/experience.83761d0d6c.js" defer></script>
+    <script type="module" src="/assets/product-tabs.2a6cd51a9d.js" defer></script>
   </body>
 </html>

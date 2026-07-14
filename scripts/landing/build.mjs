@@ -189,6 +189,10 @@ async function collectSourceFiles(dir, prefix = '') {
 
 export async function emitHashedAsset(sourcePath, outputDir) {
   const body = await readFile(sourcePath);
+  return emitHashedBody({ body, sourcePath, outputDir });
+}
+
+async function emitHashedBody({ body, sourcePath, outputDir }) {
   const ext = path.extname(sourcePath);
   const stem = path.basename(sourcePath, ext);
   const hash = createHash('sha256').update(body).digest('hex').slice(0, 10);
@@ -196,6 +200,16 @@ export async function emitHashedAsset(sourcePath, outputDir) {
   await mkdir(path.join(outputDir, 'assets'), { recursive: true });
   await writeFile(path.join(outputDir, fileName), body);
   return fileName;
+}
+
+function rewriteCssAssetReferences(body, source, assetMap) {
+  const css = body.toString('utf8');
+  return Buffer.from(css.replace(/url\((['"]?)(\.\.\/[^'"\)]+)\1\)/g, (match, quote, reference) => {
+    const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source.relative), reference));
+    const emitted = assetMap[resolved];
+    if (!emitted) throw new Error(`Landing CSS references an unknown asset: ${source.relative} -> ${reference}`);
+    return `url("/${emitted}")`;
+  }));
 }
 
 async function rollbackAfterBackupCleanupFailure({ backup, parent, target, targetName, fsOps, cleanupError }) {
@@ -264,7 +278,7 @@ function renderRoute({ locale, routeId, assetMap, legalDocuments, publicClaims }
   if (routeId === 'home') body = renderHome({ copy: language.home, locale, assetMap });
   else if (routeId === 'solutions') {
     body = `<div class="page-shell page-shell--sectors">
-      <section class="page-intro container" aria-labelledby="page-title">
+      <section class="page-intro container" aria-labelledby="page-title" data-reveal>
         <p class="eyebrow">${escapeHtml(page.eyebrow)}</p>
         <h1 id="page-title">${escapeHtml(page.heading)}</h1>
         <p class="page-intro__lead">${escapeHtml(page.intro)}</p>
@@ -307,16 +321,31 @@ async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
   const assets = [];
   const emittedAssets = new Set();
   const sourceBasenames = new Map();
+
   for (const source of sourceFiles) {
-    const emitted = await emitHashedAsset(source.absolute, outDir);
-    if (emittedAssets.has(emitted)) throw new Error(`Landing asset filename collision: ${emitted}`);
-    emittedAssets.add(emitted);
     const baseName = path.basename(source.relative);
     const previousSource = sourceBasenames.get(baseName);
     if (previousSource) {
       throw new Error(`Landing asset basename collision: ${baseName} (${previousSource}, ${source.relative})`);
     }
     sourceBasenames.set(baseName, source.relative);
+  }
+
+  // Emit binary and script assets before stylesheets so CSS can point at the
+  // final hashed font/media filenames without runtime URL rewriting.
+  const orderedSources = [
+    ...sourceFiles.filter((source) => path.extname(source.relative) !== '.css'),
+    ...sourceFiles.filter((source) => path.extname(source.relative) === '.css'),
+  ];
+  for (const source of orderedSources) {
+    const original = await readFile(source.absolute);
+    const body = path.extname(source.relative) === '.css'
+      ? rewriteCssAssetReferences(original, source, assetMap)
+      : original;
+    const emitted = await emitHashedBody({ body, sourcePath: source.absolute, outputDir: outDir });
+    if (emittedAssets.has(emitted)) throw new Error(`Landing asset filename collision: ${emitted}`);
+    emittedAssets.add(emitted);
+    const baseName = path.basename(source.relative);
     assetMap[source.relative] = emitted;
     if (!Object.hasOwn(assetMap, baseName)) assetMap[baseName] = emitted;
     assets.push(emitted);

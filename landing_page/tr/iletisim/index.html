@@ -10,9 +10,11 @@
     <link rel="alternate" hreflang="x-default" href="https://neryth.com/">
     <link rel="icon" href="/favicon.ico" sizes="32x32">
     <link rel="manifest" href="/site.webmanifest">
-    <link rel="stylesheet" href="/assets/tokens.d074272568.css">
-    <link rel="stylesheet" href="/assets/base.4506e576f5.css">
-    <link rel="stylesheet" href="/assets/pages.48523de703.css">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-display-latin-ext.571b840666.woff2">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-sans-latin-ext.80ea976644.woff2">
+    <link rel="stylesheet" href="/assets/tokens.7b002a6c71.css">
+    <link rel="stylesheet" href="/assets/base.c00d0382e4.css">
+    <link rel="stylesheet" href="/assets/pages.e8e3e4ba13.css">
     <title>İletişim — Neryth özel beta</title>
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Neryth">
@@ -32,10 +34,10 @@
     <a class="skip-link" href="#main-content">İçeriğe geç</a>
     <header class="site-header">
   <div class="site-header__inner container">
-    <a class="brand" href="/tr/" aria-label="Neryth — Türkçe">
-      <span class="brand__mark" aria-hidden="true">N</span><span class="brand__word">Neryth</span>
+    <a class="brand" href="/tr/" aria-label="Neryth — Türkçe" data-nav-background>
+      <img class="brand__mark" src="/assets/neryth-mark.e35e7ec177.svg" width="32" height="32" alt=""><span class="brand__word">Neryth</span>
     </a>
-    <nav class="site-nav" aria-label="Ana navigasyon" data-nav-static>
+    <nav class="site-nav" aria-label="Ana navigasyon" data-nav-static data-nav-background>
       <ul class="nav-list"><li><a href="/tr/urun/">Ürün</a></li><li><a href="/tr/cozumler/">Çözümler</a></li><li><a href="/tr/#trust-boundary">Yetki sınırı</a></li><li><a href="/tr/fiyatlandirma/">Fiyatlandırma</a></li><li><a href="/tr/kaynaklar/">Kaynaklar</a></li><li><a href="/tr/hakkimizda/">Hakkımızda</a></li><li class="nav-list__login"><a class="button button--quiet" href="https://app.neryth.com/login">Giriş</a></li><li><a class="button button--amber" href="mailto:sales@neryth.com">Demo talep et</a></li><li><a class="language-link" href="/en/contact/">English</a></li></ul>
     </nav>
     <div class="site-header__actions">
@@ -50,17 +52,17 @@
   </div>
 </header>
     <main id="main-content" tabindex="-1" data-nav-background><div class="page-shell page-shell--contact">
-    <section class="page-intro page-intro--contact container" aria-labelledby="page-title">
+    <section class="page-intro page-intro--contact container" aria-labelledby="page-title" data-reveal>
       <p class="eyebrow">İletişim</p>
       <h1 id="page-title">Neryth’i kendi tesis senaryonuzla inceleyin.</h1>
       <p class="page-intro__lead">Sektörünüzü, tesis sayınızı ve ele almak istediğiniz bakım senaryosunu e-posta taslağıyla paylaşın.</p>
       <div class="page-intro__actions"><a class="button button--amber" href="mailto:sales@neryth.com?subject=Neryth%20Demo%20Talebi&amp;body=Sekt%C3%B6r%3A%0ATesis%20say%C4%B1s%C4%B1%3A%0AEn%20acil%20bak%C4%B1m%20senaryosu%3A">E-posta oluştur</a><a class="button button--quiet" href="/tr/urun/">Ürünü incele</a></div>
     </section>
     <section class="contact-agenda container" aria-labelledby="email-copy-title">
-      <div class="contact-agenda__intro"><p class="eyebrow">E-posta taslağı</p><h2 id="email-copy-title">Üç kısa bilgi yeterli.</h2><p>Bağlantı, kendi e-posta uygulamanızda düzenleyebileceğiniz bir taslak açar.</p></div>
+      <div class="contact-agenda__intro" data-reveal><p class="eyebrow">E-posta taslağı</p><h2 id="email-copy-title">Üç kısa bilgi yeterli.</h2><p>Bağlantı, kendi e-posta uygulamanızda düzenleyebileceğiniz bir taslak açar.</p></div>
       <ol class="contact-agenda__list"><li><span class="contact-agenda__number" aria-hidden="true">01</span><p>Sektör</p></li><li><span class="contact-agenda__number" aria-hidden="true">02</span><p>Tesis sayısı</p></li><li><span class="contact-agenda__number" aria-hidden="true">03</span><p>Ele alınacak bakım senaryosu</p></li></ol>
     </section>
-    <section class="contact-channel container" aria-label="E-posta oluştur">
+    <section class="contact-channel container" aria-label="E-posta oluştur" data-reveal>
       <div><p>Ürün turu için yaklaşık 20 dakika hedeflenir; kapsam tesis senaryosuna göre değişebilir.</p></div>
       <a class="contact-channel__email" href="mailto:sales@neryth.com?subject=Neryth%20Demo%20Talebi&amp;body=Sekt%C3%B6r%3A%0ATesis%20say%C4%B1s%C4%B1%3A%0AEn%20acil%20bak%C4%B1m%20senaryosu%3A">E-posta oluştur</a>
     </section>
@@ -68,12 +70,19 @@
     <footer class="site-footer" data-nav-background>
   <div class="container site-footer__grid">
     <div class="site-footer__statement"><p class="eyebrow">Neryth / Türkçe</p><p class="site-footer__claim">Tesis bazlı sektör ön ayarlarıyla bakım operasyonu. Özel beta.</p><a class="text-link" href="mailto:sales@neryth.com">Ekibe e-posta gönderin <span aria-hidden="true">↗</span></a></div>
-    <nav class="site-footer__nav" aria-label="Ana navigasyon"><ul><li><a href="/tr/urun/">Ürün</a></li><li><a href="/tr/cozumler/">Çözümler · 11 sektör</a></li><li><a href="/tr/fiyatlandirma/">Fiyatlandırma</a></li><li><a href="/tr/kaynaklar/">Kaynaklar</a></li><li><a href="/tr/hakkimizda/">Hakkımızda</a></li><li><a href="/tr/iletisim/" aria-current="page">İletişim</a></li></ul></nav>
-    <div class="site-footer__aside"><a class="text-link" href="https://app.neryth.com/login">Neryth’e giriş yap</a><a class="text-link" href="/en/contact/">English</a><p class="site-footer__note">Ürün kapsamı tesis senaryosuyla birlikte değerlendirilir.</p></div>
+    <details class="footer-disclosure" data-footer-disclosure open>
+      <summary>Sayfalar</summary>
+      <nav class="site-footer__nav" aria-label="Ana navigasyon"><ul><li><a href="/tr/urun/">Ürün</a></li><li><a href="/tr/cozumler/">Çözümler · 11 sektör</a></li><li><a href="/tr/fiyatlandirma/">Fiyatlandırma</a></li><li><a href="/tr/kaynaklar/">Kaynaklar</a></li><li><a href="/tr/hakkimizda/">Hakkımızda</a></li><li><a href="/tr/iletisim/" aria-current="page">İletişim</a></li></ul></nav>
+    </details>
+    <details class="footer-disclosure" data-footer-disclosure open>
+      <summary>Erişim</summary>
+      <div class="site-footer__aside"><a class="text-link" href="https://app.neryth.com/login">Neryth’e giriş yap</a><a class="text-link" href="/en/contact/">English</a><p class="site-footer__note">Ürün kapsamı tesis senaryosuyla birlikte değerlendirilir.</p></div>
+    </details>
   </div>
   <div class="container site-footer__bottom"><small>Neryth · 2026</small><small>sales@neryth.com</small></div>
 </footer>
     <script type="module" src="/assets/bootstrap.898b18b1ca.js" defer></script>
-    <script type="module" src="/assets/navigation.a774a469f2.js" defer></script>
+    <script type="module" src="/assets/navigation.6b27892fe8.js" defer></script>
+    <script type="module" src="/assets/experience.83761d0d6c.js" defer></script>
   </body>
 </html>

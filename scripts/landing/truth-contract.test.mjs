@@ -60,5 +60,7 @@ test('product page renders approved proof strip, eight capability groups, and fo
   const controller = await readFile(path.join(outDir, 'assets', scriptName), 'utf8');
   assert.match(controller, /addEventListener\('click'/);
   assert.match(controller, /ArrowLeft/);
-  assert.match(controller, /panel\.hidden = !selected/);
+  assert.match(controller, /panel\.dataset\.proofActive = String\(selected\)/);
+  assert.match(controller, /panel\.setAttribute\('aria-hidden', String\(!selected\)\)/);
+  assert.doesNotMatch(controller, /setInterval|setTimeout|\.click\(\)/);
 });

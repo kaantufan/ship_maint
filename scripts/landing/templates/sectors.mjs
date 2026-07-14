@@ -1,4 +1,5 @@
 import { escapeHtml } from '../escape-html.mjs';
+import { AVAILABILITY_CONTRACT } from '../config.mjs';
 import { en } from '../content/en.mjs';
 import { tr } from '../content/tr.mjs';
 
@@ -60,16 +61,20 @@ function renderTab({ id, sector, index }) {
 function renderPanel({ id, sector, index, locale }) {
   const panelId = `sector-panel-${id}`;
   const tabId = `sector-tab-${id}`;
-  const visualLabel = sector.imageKey ?? 'none';
-  const textFirstLabel = locale === 'tr' ? 'Sektör görünümü metin tabanlı' : 'Text-first sector view';
-  return `<article class="sector-panel" id="${escapeHtml(panelId)}" role="tabpanel" aria-labelledby="${escapeHtml(tabId)}" tabindex="0" data-sector-panel="${escapeHtml(id)}" data-image-key="${escapeHtml(visualLabel)}" data-sector-index="${index}">
+  const mediaKey = sector.imageKey ?? `sector-${id}`;
+  const labels = locale === 'tr'
+    ? { all: 'Tüm sektörler', dependent: 'Sektöre bağlı', beta: 'Özel beta', inspect: 'Bu sektörü incele' }
+    : { all: 'All sectors', dependent: 'Sector-dependent', beta: 'Private beta', inspect: 'Explore this sector' };
+  return `<article class="sector-panel" id="${escapeHtml(panelId)}" role="tabpanel" aria-labelledby="${escapeHtml(tabId)}" tabindex="0" data-sector-panel="${escapeHtml(id)}" data-image-key="${escapeHtml(mediaKey)}" data-sector-index="${index}" data-reveal data-reveal-order="${index % 2}">
     <div class="sector-panel__index" aria-hidden="true">${String(index + 1).padStart(2, '0')}</div>
     <div class="sector-panel__copy">
       <p class="eyebrow">${escapeHtml(sector.name)}</p>
       <h3>${escapeHtml(sector.proofLine)}</h3>
-      <p class="sector-panel__note">${escapeHtml(sector.imageKey ? `Visual reference: ${sector.imageKey}` : textFirstLabel)}</p>
+      <div class="sector-panel__availability"><span class="availability-tag" data-availability="all-sectors">${escapeHtml(labels.all)}</span><span class="availability-tag" data-availability="sector-dependent">${escapeHtml(labels.dependent)}</span></div>
       ${renderTerms(sector.terms)}
+      <a class="text-link sector-panel__anchor" href="${escapeHtml(sector.href)}">${escapeHtml(labels.inspect)} <span aria-hidden="true">#</span></a>
     </div>
+    <div class="sector-panel__media" data-media-slot="${escapeHtml(mediaKey)}" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
   </article>`;
 }
 
@@ -87,10 +92,11 @@ function renderFullAtlas({ language, locale, sectors }) {
   const intro = locale === 'tr'
     ? 'Sektör dili değişir; iş emrinin kayıt disiplini görünür kalır.'
     : 'The sector language changes; the record discipline of a work order stays visible.';
+  const betaLabel = AVAILABILITY_CONTRACT.stage === 'private-beta' ? (locale === 'tr' ? 'Özel beta' : 'Private beta') : '';
   return `<section id="sector-atlas" class="sector-atlas sector-atlas--full" aria-labelledby="sector-atlas-title" data-sector-atlas>
     <div class="container">
-      <div class="sector-atlas__header">
-        <div><p class="eyebrow">${escapeHtml(label)}</p><h2 id="sector-atlas-title">${escapeHtml(language.pages.solutions.heading)}</h2></div>
+      <div class="sector-atlas__header" data-reveal>
+        <div><p class="eyebrow">${escapeHtml(label)}${betaLabel ? ` · ${escapeHtml(betaLabel)}` : ''}</p><h2 id="sector-atlas-title">${escapeHtml(language.pages.solutions.heading)}</h2></div>
         <p class="sector-atlas__intro">${escapeHtml(intro)}</p>
       </div>
       <div class="sector-atlas__featured" aria-label="${escapeHtml(locale === 'tr' ? 'Öne çıkan sektörler' : 'Featured sectors')}">
@@ -117,8 +123,8 @@ function renderCompactAtlas({ language, locale, sectors }) {
   const href = locale === 'tr' ? '/tr/cozumler/' : '/en/solutions/';
   return `<section id="sector-atlas" class="home-section home-atlas sector-atlas sector-atlas--compact" aria-labelledby="sector-title" data-sector-atlas data-motion-scene="sector-atlas">
     <div class="container home-section__grid">
-      <div class="home-section__intro"><p class="home-section__index" aria-hidden="true">02</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Bağlamı koruyan' : 'Context-aware')}</p><h2 id="sector-title">${escapeHtml(language.home.sectors.title)}</h2></div>
-      <div class="home-atlas__body"><p class="home-atlas__lead">${escapeHtml(intro)}</p><div class="sector-atlas__compact-list">${COMPACT_IDS.map((id) => renderFeaturedCard({ id, sector: sectors[id] })).join('')}</div><a class="text-link" href="${escapeHtml(href)}">${escapeHtml(explore)} <span aria-hidden="true">↗</span></a></div>
+      <div class="home-section__intro" data-reveal><p class="home-section__index" aria-hidden="true">02</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Bağlamı koruyan' : 'Context-aware')}</p><h2 id="sector-title">${escapeHtml(language.home.sectors.title)}</h2></div>
+      <div class="home-atlas__body" data-reveal><p class="home-atlas__lead">${escapeHtml(intro)}</p><div class="sector-atlas__compact-list">${COMPACT_IDS.map((id) => renderFeaturedCard({ id, sector: sectors[id] })).join('')}</div><a class="text-link" href="${escapeHtml(href)}">${escapeHtml(explore)} <span aria-hidden="true">↗</span></a></div>
     </div>
   </section>`;
 }

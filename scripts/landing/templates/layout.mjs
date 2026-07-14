@@ -79,14 +79,15 @@ function renderNavigation({ language, locale, routeId, routes, drawer = false })
   return `<ul class="${listClass}">${list}<li class="nav-list__login">${login}</li><li>${demo}</li><li>${languageLink}</li></ul>`;
 }
 
-function renderStaticHeader({ language, locale, routeId, routes }) {
+function renderStaticHeader({ language, locale, routeId, routes, assetMap }) {
   const homeHref = routeHref(getRoute('home', routes), locale);
+  const mark = assetMap?.['img/neryth-mark.svg'];
   return `<header class="site-header">
   <div class="site-header__inner container">
-    <a class="brand" href="${escapeHtml(homeHref)}" aria-label="Neryth — ${escapeHtml(language.languageName)}">
-      <span class="brand__mark" aria-hidden="true">N</span><span class="brand__word">Neryth</span>
+    <a class="brand" href="${escapeHtml(homeHref)}" aria-label="Neryth — ${escapeHtml(language.languageName)}" data-nav-background>
+      ${mark ? `<img class="brand__mark" src="/${escapeHtml(mark)}" width="32" height="32" alt="">` : '<span class="brand__mark brand__mark--fallback" aria-hidden="true">N</span>'}<span class="brand__word">Neryth</span>
     </a>
-    <nav class="site-nav" aria-label="${escapeHtml(language.nav.navigationLabel)}" data-nav-static>
+    <nav class="site-nav" aria-label="${escapeHtml(language.nav.navigationLabel)}" data-nav-static data-nav-background>
       ${renderNavigation({ language, locale, routeId, routes })}
     </nav>
     <div class="site-header__actions">
@@ -115,11 +116,19 @@ function renderFooter({ language, locale, routeId, routes, legalDocuments }) {
       return `<li class="site-footer__legal-link">${renderNavLink({ href: routeHref(target, locale), label: document.navLabel || document.title, current: document.id === route.id })}</li>`;
     }).join('');
   const alternateRoute = routeHref(route, locale === 'tr' ? 'en' : 'tr');
+  const navigationTitle = locale === 'tr' ? 'Sayfalar' : 'Pages';
+  const accessTitle = locale === 'tr' ? 'Erişim' : 'Access';
   return `<footer class="site-footer" data-nav-background>
   <div class="container site-footer__grid">
     <div class="site-footer__statement"><p class="eyebrow">Neryth / ${escapeHtml(language.languageName)}</p><p class="site-footer__claim">${escapeHtml(language.footer.statement)}</p><a class="text-link" href="${mailto}">${escapeHtml(language.footer.emailLabel)} <span aria-hidden="true">↗</span></a></div>
-    <nav class="site-footer__nav" aria-label="${escapeHtml(language.nav.navigationLabel)}"><ul>${footerLinks}${legalLinks}</ul></nav>
-    <div class="site-footer__aside"><a class="text-link" href="${escapeHtml(`${APP_ORIGIN}/login`)}">${escapeHtml(language.actions.appLogin)}</a><a class="text-link" href="${escapeHtml(alternateRoute)}">${escapeHtml(language.alternateLanguageName)}</a><p class="site-footer__note">${escapeHtml(language.footer.note)}</p></div>
+    <details class="footer-disclosure" data-footer-disclosure open>
+      <summary>${escapeHtml(navigationTitle)}</summary>
+      <nav class="site-footer__nav" aria-label="${escapeHtml(language.nav.navigationLabel)}"><ul>${footerLinks}${legalLinks}</ul></nav>
+    </details>
+    <details class="footer-disclosure" data-footer-disclosure open>
+      <summary>${escapeHtml(accessTitle)}</summary>
+      <div class="site-footer__aside"><a class="text-link" href="${escapeHtml(`${APP_ORIGIN}/login`)}">${escapeHtml(language.actions.appLogin)}</a><a class="text-link" href="${escapeHtml(alternateRoute)}">${escapeHtml(language.alternateLanguageName)}</a><p class="site-footer__note">${escapeHtml(language.footer.note)}</p></div>
+    </details>
   </div>
   <div class="container site-footer__bottom"><small>${escapeHtml(language.footer.copyright)}</small><small>${escapeHtml(language.footer.email)}</small></div>
 </footer>`;
@@ -138,7 +147,7 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
   const canonical = absoluteRouteHref(route, locale);
   const alternateLocale = locale === 'tr' ? 'en' : 'tr';
   const alternate = absoluteRouteHref(route, alternateLocale);
-  const nav = renderStaticHeader({ language, locale, routeId, routes });
+  const nav = renderStaticHeader({ language, locale, routeId, routes, assetMap });
   const footer = renderFooter({ language, locale, routeId, routes, legalDocuments: publishedLegalDocuments });
   const stylesheets = [
     renderAssetLink(assetMap, 'css/tokens.css', 'rel="stylesheet"'),
@@ -146,9 +155,14 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
     renderAssetLink(assetMap, 'css/pages.css', 'rel="stylesheet"'),
     routeId === 'home' ? renderAssetLink(assetMap, 'css/home.css', 'rel="stylesheet"') : '',
   ].filter(Boolean).join('\n    ');
+  const fontPreloads = [
+    renderAssetLink(assetMap, 'fonts/neryth-display-latin-ext.woff2', 'rel="preload" as="font" type="font/woff2" crossorigin'),
+    renderAssetLink(assetMap, 'fonts/neryth-sans-latin-ext.woff2', 'rel="preload" as="font" type="font/woff2" crossorigin'),
+  ].filter(Boolean).join('\n    ');
   const scripts = [
     renderAssetScript(assetMap, 'js/bootstrap.js'),
     renderAssetScript(assetMap, 'js/navigation.js'),
+    renderAssetScript(assetMap, 'js/experience.js'),
     routeId === 'solutions' ? renderAssetScript(assetMap, 'js/sector-atlas.js') : '',
     routeId === 'product' ? renderAssetScript(assetMap, 'js/product-tabs.js') : '',
     routeId === 'home' ? renderAssetScript(assetMap, 'js/motion.js') : '',
@@ -170,6 +184,7 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
     <link rel="alternate" hreflang="x-default" href="${escapeHtml(`${SITE_ORIGIN}/`)}">
     <link rel="icon" href="/favicon.ico" sizes="32x32">
     <link rel="manifest" href="/site.webmanifest">
+    ${fontPreloads}
     ${stylesheets}
     <title>${escapeHtml(pageTitle)}</title>
     <meta property="og:type" content="website">

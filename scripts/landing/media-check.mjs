@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const defaultSourceDir = path.join(projectRoot, 'scripts/landing/public-src/img');
 const defaultManifestPath = path.join(defaultSourceDir, 'media-provenance.json');
+const NON_PHOTO_ASSETS = new Set(['neryth-mark.svg']);
 
 export const MEDIA_BUDGETS = Object.freeze({
   'hero-field-1500.avif': { width: 1500, height: 938, maxBytes: 120 * 1024 },
@@ -98,7 +99,10 @@ export async function checkMedia({ sourceDir = defaultSourceDir, manifestPath = 
     .map((entry) => entry.name)
     .sort();
   const expectedFiles = Object.keys(MEDIA_BUDGETS).sort();
-  if (sourceFiles.join('\n') !== [...expectedFiles, 'media-provenance.json'].sort().join('\n')) {
+  const allowedFiles = new Set([...expectedFiles, 'media-provenance.json', ...NON_PHOTO_ASSETS]);
+  const unexpectedFiles = sourceFiles.filter((file) => !allowedFiles.has(file));
+  const missingFiles = [...expectedFiles, 'media-provenance.json'].filter((file) => !sourceFiles.includes(file));
+  if (unexpectedFiles.length || missingFiles.length) {
     throw new Error(`unexpected landing media files: ${sourceFiles.join(', ')}`);
   }
   for (const [file, budget] of Object.entries(MEDIA_BUDGETS)) {

@@ -73,8 +73,16 @@
     }
   });
 
-  const desktop = globalThis.matchMedia?.('(min-width: 57rem)');
+  const desktop = globalThis.matchMedia?.('(min-width: 70.01rem)');
   desktop?.addEventListener?.('change', (event) => {
     if (event.matches && isOpen()) setOpen(false);
   });
+
+  const footerGroups = [...document.querySelectorAll('[data-footer-disclosure]')];
+  const compactFooter = globalThis.matchMedia?.('(max-width: 35rem)');
+  const syncFooterGroups = (matches = compactFooter?.matches === true) => {
+    for (const group of footerGroups) group.open = !matches;
+  };
+  syncFooterGroups();
+  compactFooter?.addEventListener?.('change', (event) => syncFooterGroups(event.matches));
 })();

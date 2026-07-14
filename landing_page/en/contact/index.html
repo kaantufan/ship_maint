@@ -10,9 +10,11 @@
     <link rel="alternate" hreflang="x-default" href="https://neryth.com/">
     <link rel="icon" href="/favicon.ico" sizes="32x32">
     <link rel="manifest" href="/site.webmanifest">
-    <link rel="stylesheet" href="/assets/tokens.d074272568.css">
-    <link rel="stylesheet" href="/assets/base.4506e576f5.css">
-    <link rel="stylesheet" href="/assets/pages.48523de703.css">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-display-latin-ext.571b840666.woff2">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-sans-latin-ext.80ea976644.woff2">
+    <link rel="stylesheet" href="/assets/tokens.7b002a6c71.css">
+    <link rel="stylesheet" href="/assets/base.c00d0382e4.css">
+    <link rel="stylesheet" href="/assets/pages.e8e3e4ba13.css">
     <title>Contact — Neryth private beta</title>
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Neryth">
@@ -32,10 +34,10 @@
     <a class="skip-link" href="#main-content">Skip to content</a>
     <header class="site-header">
   <div class="site-header__inner container">
-    <a class="brand" href="/en/" aria-label="Neryth — English">
-      <span class="brand__mark" aria-hidden="true">N</span><span class="brand__word">Neryth</span>
+    <a class="brand" href="/en/" aria-label="Neryth — English" data-nav-background>
+      <img class="brand__mark" src="/assets/neryth-mark.e35e7ec177.svg" width="32" height="32" alt=""><span class="brand__word">Neryth</span>
     </a>
-    <nav class="site-nav" aria-label="Main navigation" data-nav-static>
+    <nav class="site-nav" aria-label="Main navigation" data-nav-static data-nav-background>
       <ul class="nav-list"><li><a href="/en/product/">Product</a></li><li><a href="/en/solutions/">Solutions</a></li><li><a href="/en/#trust-boundary">Permission boundary</a></li><li><a href="/en/pricing/">Pricing</a></li><li><a href="/en/resources/">Resources</a></li><li><a href="/en/about/">About</a></li><li class="nav-list__login"><a class="button button--quiet" href="https://app.neryth.com/login">Log in</a></li><li><a class="button button--amber" href="mailto:sales@neryth.com">Request demo</a></li><li><a class="language-link" href="/tr/iletisim/">Türkçe</a></li></ul>
     </nav>
     <div class="site-header__actions">
@@ -50,17 +52,17 @@
   </div>
 </header>
     <main id="main-content" tabindex="-1" data-nav-background><div class="page-shell page-shell--contact">
-    <section class="page-intro page-intro--contact container" aria-labelledby="page-title">
+    <section class="page-intro page-intro--contact container" aria-labelledby="page-title" data-reveal>
       <p class="eyebrow">Contact</p>
       <h1 id="page-title">Evaluate Neryth with a scenario from your facility.</h1>
       <p class="page-intro__lead">Share your sector, facility count, and the maintenance scenario you want to examine through an email draft.</p>
       <div class="page-intro__actions"><a class="button button--amber" href="mailto:sales@neryth.com?subject=Neryth%20Demo%20Request&amp;body=Sector%3A%0ANumber%20of%20facilities%3A%0AMost%20urgent%20maintenance%20scenario%3A">Compose email</a><a class="button button--quiet" href="/en/product/">Explore the product</a></div>
     </section>
     <section class="contact-agenda container" aria-labelledby="email-copy-title">
-      <div class="contact-agenda__intro"><p class="eyebrow">Email draft</p><h2 id="email-copy-title">Three short details are enough.</h2><p>The link opens a draft you can edit in your own email application.</p></div>
+      <div class="contact-agenda__intro" data-reveal><p class="eyebrow">Email draft</p><h2 id="email-copy-title">Three short details are enough.</h2><p>The link opens a draft you can edit in your own email application.</p></div>
       <ol class="contact-agenda__list"><li><span class="contact-agenda__number" aria-hidden="true">01</span><p>Sector</p></li><li><span class="contact-agenda__number" aria-hidden="true">02</span><p>Number of facilities</p></li><li><span class="contact-agenda__number" aria-hidden="true">03</span><p>Maintenance scenario to examine</p></li></ol>
     </section>
-    <section class="contact-channel container" aria-label="Compose email">
+    <section class="contact-channel container" aria-label="Compose email" data-reveal>
       <div><p>The product walkthrough targets approximately 20 minutes; the scope can vary with the facility scenario.</p></div>
       <a class="contact-channel__email" href="mailto:sales@neryth.com?subject=Neryth%20Demo%20Request&amp;body=Sector%3A%0ANumber%20of%20facilities%3A%0AMost%20urgent%20maintenance%20scenario%3A">Compose email</a>
     </section>
@@ -68,12 +70,19 @@
     <footer class="site-footer" data-nav-background>
   <div class="container site-footer__grid">
     <div class="site-footer__statement"><p class="eyebrow">Neryth / English</p><p class="site-footer__claim">Maintenance operations with facility-level sector presets. Private beta.</p><a class="text-link" href="mailto:sales@neryth.com">Email the team <span aria-hidden="true">↗</span></a></div>
-    <nav class="site-footer__nav" aria-label="Main navigation"><ul><li><a href="/en/product/">Product</a></li><li><a href="/en/solutions/">Solutions · 11 sectors</a></li><li><a href="/en/pricing/">Pricing</a></li><li><a href="/en/resources/">Resources</a></li><li><a href="/en/about/">About</a></li><li><a href="/en/contact/" aria-current="page">Contact</a></li></ul></nav>
-    <div class="site-footer__aside"><a class="text-link" href="https://app.neryth.com/login">Log in to Neryth</a><a class="text-link" href="/tr/iletisim/">Türkçe</a><p class="site-footer__note">Product scope is evaluated together with the facility scenario.</p></div>
+    <details class="footer-disclosure" data-footer-disclosure open>
+      <summary>Pages</summary>
+      <nav class="site-footer__nav" aria-label="Main navigation"><ul><li><a href="/en/product/">Product</a></li><li><a href="/en/solutions/">Solutions · 11 sectors</a></li><li><a href="/en/pricing/">Pricing</a></li><li><a href="/en/resources/">Resources</a></li><li><a href="/en/about/">About</a></li><li><a href="/en/contact/" aria-current="page">Contact</a></li></ul></nav>
+    </details>
+    <details class="footer-disclosure" data-footer-disclosure open>
+      <summary>Access</summary>
+      <div class="site-footer__aside"><a class="text-link" href="https://app.neryth.com/login">Log in to Neryth</a><a class="text-link" href="/tr/iletisim/">Türkçe</a><p class="site-footer__note">Product scope is evaluated together with the facility scenario.</p></div>
+    </details>
   </div>
   <div class="container site-footer__bottom"><small>Neryth · 2026</small><small>sales@neryth.com</small></div>
 </footer>
     <script type="module" src="/assets/bootstrap.898b18b1ca.js" defer></script>
-    <script type="module" src="/assets/navigation.a774a469f2.js" defer></script>
+    <script type="module" src="/assets/navigation.6b27892fe8.js" defer></script>
+    <script type="module" src="/assets/experience.83761d0d6c.js" defer></script>
   </body>
 </html>

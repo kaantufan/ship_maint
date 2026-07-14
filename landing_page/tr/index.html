@@ -10,10 +10,12 @@
     <link rel="alternate" hreflang="x-default" href="https://neryth.com/">
     <link rel="icon" href="/favicon.ico" sizes="32x32">
     <link rel="manifest" href="/site.webmanifest">
-    <link rel="stylesheet" href="/assets/tokens.d074272568.css">
-    <link rel="stylesheet" href="/assets/base.4506e576f5.css">
-    <link rel="stylesheet" href="/assets/pages.48523de703.css">
-    <link rel="stylesheet" href="/assets/home.482ca5ad7b.css">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-display-latin-ext.571b840666.woff2">
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/neryth-sans-latin-ext.80ea976644.woff2">
+    <link rel="stylesheet" href="/assets/tokens.7b002a6c71.css">
+    <link rel="stylesheet" href="/assets/base.c00d0382e4.css">
+    <link rel="stylesheet" href="/assets/pages.e8e3e4ba13.css">
+    <link rel="stylesheet" href="/assets/home.56ffe5a73d.css">
     <title>Neryth — Tesis bazlı bakım operasyonu</title>
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Neryth">
@@ -33,10 +35,10 @@
     <a class="skip-link" href="#main-content">İçeriğe geç</a>
     <header class="site-header">
   <div class="site-header__inner container">
-    <a class="brand" href="/tr/" aria-label="Neryth — Türkçe">
-      <span class="brand__mark" aria-hidden="true">N</span><span class="brand__word">Neryth</span>
+    <a class="brand" href="/tr/" aria-label="Neryth — Türkçe" data-nav-background>
+      <img class="brand__mark" src="/assets/neryth-mark.e35e7ec177.svg" width="32" height="32" alt=""><span class="brand__word">Neryth</span>
     </a>
-    <nav class="site-nav" aria-label="Ana navigasyon" data-nav-static>
+    <nav class="site-nav" aria-label="Ana navigasyon" data-nav-static data-nav-background>
       <ul class="nav-list"><li><a href="/tr/urun/">Ürün</a></li><li><a href="/tr/cozumler/">Çözümler</a></li><li><a href="/tr/#trust-boundary">Yetki sınırı</a></li><li><a href="/tr/fiyatlandirma/">Fiyatlandırma</a></li><li><a href="/tr/kaynaklar/">Kaynaklar</a></li><li><a href="/tr/hakkimizda/">Hakkımızda</a></li><li class="nav-list__login"><a class="button button--quiet" href="https://app.neryth.com/login">Giriş</a></li><li><a class="button button--amber" href="mailto:sales@neryth.com">Demo talep et</a></li><li><a class="language-link" href="/en/">English</a></li></ul>
     </nav>
     <div class="site-header__actions">
@@ -52,8 +54,9 @@
 </header>
     <main id="main-content" tabindex="-1" data-nav-background><div class="home-shell">
   <section id="hero" class="home-section home-hero" aria-labelledby="hero-title" data-motion-scene="hero">
+    <div class="home-hero__ambient" aria-hidden="true"><span></span><span></span><span></span></div>
     <div class="container home-hero__grid">
-      <div class="home-hero__copy">
+      <div class="home-hero__copy" data-reveal>
         <p class="eyebrow">11 sektör · 6 rol · Özel beta</p>
         <h1 id="hero-title">Bakım operasyonu, tesisinizin sektörüne göre şekillenir.</h1>
         <p class="home-hero__body">İş emirleri, planlı bakım, stok, kılavuzlar ve raporlar aynı çalışma alanında; görünüm ve yetkiler tesisin sektör ön ayarına göre düzenlenir.</p>
@@ -63,7 +66,7 @@
         </div>
         <p class="home-hero__note">Sentetik demo verisi · Gerçek müşteri kaydı içermez</p>
       </div>
-      <div class="home-hero__media" data-hero-media aria-label="Sentetik bakım kaydı: saha sinyali ve sonraki adım">
+      <div class="home-hero__media" data-hero-media data-parallax aria-label="Sentetik bakım kaydı: saha sinyali ve sonraki adım">
     <div class="home-signal-board" data-hero-fallback aria-hidden="true">
       <div class="home-signal-board__topline"><span>NERYTH / DEMO OPERATIONS</span><span>DEMO · SYNTHETIC RECORD</span></div>
       <div class="home-signal-board__line"></div>
@@ -89,15 +92,15 @@
 
   <section id="field-truth" class="home-section home-field" aria-labelledby="field-title" data-motion-scene="field-truth">
     <div class="container home-section__grid">
-      <div class="home-section__intro"><p class="home-section__index" aria-hidden="true">01</p><p class="eyebrow">Sahadan gelen</p><h2 id="field-title">Değer, bakım kaydının bağlamında görünür.</h2></div>
-      <div class="home-field__evidence"><ul class="home-evidence-list"><li data-motion-item="1"><span class="home-list__marker" aria-hidden="true">01</span><span>Sektöre göre kurulum</span></li><li data-motion-item="2"><span class="home-list__marker" aria-hidden="true">02</span><span>İzlenebilir kayıt</span></li><li data-motion-item="3"><span class="home-list__marker" aria-hidden="true">03</span><span>Mobil, QR ve fotoğraf desteği</span></li></ul></div>
+      <div class="home-section__intro" data-reveal><p class="home-section__index" aria-hidden="true">01</p><p class="eyebrow">Sahadan gelen</p><h2 id="field-title">Değer, bakım kaydının bağlamında görünür.</h2></div>
+      <div class="home-field__evidence" data-reveal><div class="home-field__media" data-media-slot="product-field" data-parallax aria-hidden="true"><span></span><span></span><span></span></div><ul class="home-evidence-list"><li data-motion-item="1"><span class="home-list__marker" aria-hidden="true">01</span><span>Sektöre göre kurulum</span></li><li data-motion-item="2"><span class="home-list__marker" aria-hidden="true">02</span><span>İzlenebilir kayıt</span></li><li data-motion-item="3"><span class="home-list__marker" aria-hidden="true">03</span><span>Mobil, QR ve fotoğraf desteği</span></li></ul></div>
     </div>
   </section>
 
   <section id="sector-atlas" class="home-section home-atlas sector-atlas sector-atlas--compact" aria-labelledby="sector-title" data-sector-atlas data-motion-scene="sector-atlas">
     <div class="container home-section__grid">
-      <div class="home-section__intro"><p class="home-section__index" aria-hidden="true">02</p><p class="eyebrow">Bağlamı koruyan</p><h2 id="sector-title">11 sektör, tesis bazlı ön ayarlar.</h2></div>
-      <div class="home-atlas__body"><p class="home-atlas__lead">Sektör değişir; kayıt disiplininin omurgası aynı kalır.</p><div class="sector-atlas__compact-list"><a class="sector-feature-card" href="/tr/cozumler/#sector-panel-maritime" data-sector-featured-link="maritime">
+      <div class="home-section__intro" data-reveal><p class="home-section__index" aria-hidden="true">02</p><p class="eyebrow">Bağlamı koruyan</p><h2 id="sector-title">11 sektör, tesis bazlı ön ayarlar.</h2></div>
+      <div class="home-atlas__body" data-reveal><p class="home-atlas__lead">Sektör değişir; kayıt disiplininin omurgası aynı kalır.</p><div class="sector-atlas__compact-list"><a class="sector-feature-card" href="/tr/cozumler/#sector-panel-maritime" data-sector-featured-link="maritime">
     <span class="sector-feature-card__name">Denizcilik</span>
     <span class="sector-feature-card__arrow" aria-hidden="true">↗</span>
   </a><a class="sector-feature-card" href="/tr/cozumler/#sector-panel-aviation" data-sector-featured-link="aviation">
@@ -118,7 +121,7 @@
 
   <section id="work-order-story" class="home-section home-story" aria-labelledby="work-order-title" data-motion-scene="work-order-story">
     <div class="container home-story__grid">
-      <div class="home-story__record" data-story-record>
+      <div class="home-story__record" data-story-record data-reveal>
         <p class="home-section__index" aria-hidden="true">03</p>
         <p class="eyebrow">Kayıt zinciri</p>
         <h2 id="work-order-title">Tek iş emri, aynı kayıt zinciri.</h2>
@@ -131,30 +134,30 @@
           </svg>
         </div>
       </div>
-      <div class="home-story__timeline"><p class="home-story__label">İş emrinin beş durağı</p><ol class="home-story__states"><li data-story-step="opened" data-motion-item="1"><span class="home-story__step" aria-hidden="true">01</span><span class="home-story__state">İş emri açıldı</span></li><li data-story-step="assigned" data-motion-item="2"><span class="home-story__step" aria-hidden="true">02</span><span class="home-story__state">SLA hedefi görünür</span></li><li data-story-step="field" data-motion-item="3"><span class="home-story__step" aria-hidden="true">03</span><span class="home-story__state">Kontrol listesi alanları tamamlandı</span></li><li data-story-step="synced" data-motion-item="4"><span class="home-story__step" aria-hidden="true">04</span><span class="home-story__state">Fotoğraf kayda eklendi</span></li><li data-story-step="reported" data-motion-item="5"><span class="home-story__step" aria-hidden="true">05</span><span class="home-story__state">Rapor çıktısı oluşturuldu</span></li></ol></div>
+      <div class="home-story__timeline" data-reveal><p class="home-story__label">İş emrinin beş durağı</p><ol class="home-story__states"><li data-story-step="opened" data-motion-item="1"><span class="home-story__step" aria-hidden="true">01</span><span class="home-story__state">İş emri açıldı</span></li><li data-story-step="assigned" data-motion-item="2"><span class="home-story__step" aria-hidden="true">02</span><span class="home-story__state">SLA hedefi görünür</span></li><li data-story-step="field" data-motion-item="3"><span class="home-story__step" aria-hidden="true">03</span><span class="home-story__state">Kontrol listesi alanları tamamlandı</span></li><li data-story-step="synced" data-motion-item="4"><span class="home-story__step" aria-hidden="true">04</span><span class="home-story__state">Fotoğraf kayda eklendi</span></li><li data-story-step="reported" data-motion-item="5"><span class="home-story__step" aria-hidden="true">05</span><span class="home-story__state">Rapor çıktısı oluşturuldu</span></li></ol></div>
     </div>
   </section>
 
   <section id="ai-receipts" class="home-section home-ai" aria-labelledby="ai-title" data-motion-scene="ai-receipts">
     <div class="container home-section__grid">
-      <div class="home-section__intro"><p class="home-section__index" aria-hidden="true">04</p><p class="eyebrow">Bakım bilgisinde</p><h2 id="ai-title">Kılavuz ve belge bağlamı görünür.</h2></div>
-      <div class="home-ai__receipt"><p class="home-ai__quote">Bir sonraki kararı destekleyen kaynak görünür kalır.</p><p class="home-ai__source"><span class="home-record-id">MAN-DEMO-001</span><span class="home-ai__label">Sentetik kaynak</span><cite>MAN-DEMO-001 · Sentetik kaynak bağlamı</cite></p></div>
+      <div class="home-section__intro" data-reveal><p class="home-section__index" aria-hidden="true">04</p><p class="eyebrow">Bakım bilgisinde</p><h2 id="ai-title">Kılavuz ve belge bağlamı görünür.</h2></div>
+      <div class="home-ai__receipt" data-reveal><p class="home-ai__quote">Bir sonraki kararı destekleyen kaynak görünür kalır.</p><p class="home-ai__source"><span class="home-record-id">MAN-DEMO-001</span><span class="home-ai__label">Sentetik kaynak</span><cite>MAN-DEMO-001 · Sentetik kaynak bağlamı</cite></p></div>
     </div>
   </section>
 
   <section id="trust-boundary" class="home-section home-trust" aria-labelledby="trust-title" data-motion-scene="trust-boundary">
     <div class="container home-section__grid">
-      <div class="home-section__intro"><p class="home-section__index" aria-hidden="true">05</p><p class="eyebrow">Sınırları olan</p><h2 id="trust-title">Tesis ve rol izinleri görünür.</h2></div>
+      <div class="home-section__intro" data-reveal><p class="home-section__index" aria-hidden="true">05</p><p class="eyebrow">Sınırları olan</p><h2 id="trust-title">Tesis ve rol izinleri görünür.</h2></div>
       <ol class="home-trust__layers"><li data-trust-layer="1" data-motion-item="1"><span class="home-trust__number" aria-hidden="true">01</span><span>Şirket</span></li><li data-trust-layer="2" data-motion-item="2"><span class="home-trust__number" aria-hidden="true">02</span><span>Tesis</span></li><li data-trust-layer="3" data-motion-item="3"><span class="home-trust__number" aria-hidden="true">03</span><span>Rol</span></li></ol>
     </div>
   </section>
 
   <section id="proof" class="home-section home-proof" aria-labelledby="proof-title" data-motion-scene="proof">
-    <div class="container home-proof__inner"><p class="home-section__index" aria-hidden="true">06</p><div><p class="eyebrow">Gerçekçi başlangıç</p><h2 id="proof-title">Özel beta, vaka bazında değerlendirme.</h2><p class="home-proof__body">Tesis sayısı, operasyon kapsamı ve devreye alma ihtiyaçları birlikte ele alınır.</p></div></div>
+    <div class="container home-proof__inner" data-reveal><p class="home-section__index" aria-hidden="true">06</p><div><p class="eyebrow">Gerçekçi başlangıç</p><h2 id="proof-title">Özel beta, vaka bazında değerlendirme.</h2><p class="home-proof__body">Tesis sayısı, operasyon kapsamı ve devreye alma ihtiyaçları birlikte ele alınır.</p></div></div>
   </section>
 
   <section id="closing-loop" class="home-section home-closing" aria-labelledby="closing-title" data-motion-scene="closing-loop">
-    <div class="container home-closing__inner">
+    <div class="container home-closing__inner" data-reveal>
       <div>
         <p class="eyebrow">Birlikte başlayalım</p>
         <h2 id="closing-title">Tesis senaryonuzu yaklaşık 20 dakikalık ürün turunda konuşalım.</h2>
@@ -169,14 +172,21 @@
     <footer class="site-footer" data-nav-background>
   <div class="container site-footer__grid">
     <div class="site-footer__statement"><p class="eyebrow">Neryth / Türkçe</p><p class="site-footer__claim">Tesis bazlı sektör ön ayarlarıyla bakım operasyonu. Özel beta.</p><a class="text-link" href="mailto:sales@neryth.com">Ekibe e-posta gönderin <span aria-hidden="true">↗</span></a></div>
-    <nav class="site-footer__nav" aria-label="Ana navigasyon"><ul><li><a href="/tr/urun/">Ürün</a></li><li><a href="/tr/cozumler/">Çözümler · 11 sektör</a></li><li><a href="/tr/fiyatlandirma/">Fiyatlandırma</a></li><li><a href="/tr/kaynaklar/">Kaynaklar</a></li><li><a href="/tr/hakkimizda/">Hakkımızda</a></li><li><a href="/tr/iletisim/">İletişim</a></li></ul></nav>
-    <div class="site-footer__aside"><a class="text-link" href="https://app.neryth.com/login">Neryth’e giriş yap</a><a class="text-link" href="/en/">English</a><p class="site-footer__note">Ürün kapsamı tesis senaryosuyla birlikte değerlendirilir.</p></div>
+    <details class="footer-disclosure" data-footer-disclosure open>
+      <summary>Sayfalar</summary>
+      <nav class="site-footer__nav" aria-label="Ana navigasyon"><ul><li><a href="/tr/urun/">Ürün</a></li><li><a href="/tr/cozumler/">Çözümler · 11 sektör</a></li><li><a href="/tr/fiyatlandirma/">Fiyatlandırma</a></li><li><a href="/tr/kaynaklar/">Kaynaklar</a></li><li><a href="/tr/hakkimizda/">Hakkımızda</a></li><li><a href="/tr/iletisim/">İletişim</a></li></ul></nav>
+    </details>
+    <details class="footer-disclosure" data-footer-disclosure open>
+      <summary>Erişim</summary>
+      <div class="site-footer__aside"><a class="text-link" href="https://app.neryth.com/login">Neryth’e giriş yap</a><a class="text-link" href="/en/">English</a><p class="site-footer__note">Ürün kapsamı tesis senaryosuyla birlikte değerlendirilir.</p></div>
+    </details>
   </div>
   <div class="container site-footer__bottom"><small>Neryth · 2026</small><small>sales@neryth.com</small></div>
 </footer>
     <script type="module" src="/assets/bootstrap.898b18b1ca.js" defer></script>
-    <script type="module" src="/assets/navigation.a774a469f2.js" defer></script>
+    <script type="module" src="/assets/navigation.6b27892fe8.js" defer></script>
+    <script type="module" src="/assets/experience.83761d0d6c.js" defer></script>
     <script type="module" src="/assets/motion.3940ad8e03.js" defer></script>
-    <script type="module" src="/assets/work-order-story.4445ef55f4.js" defer></script>
+    <script type="module" src="/assets/work-order-story.edea5dee07.js" defer></script>
   </body>
 </html>

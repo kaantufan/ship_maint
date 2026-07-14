@@ -2,6 +2,7 @@ function activateTab(tabList, nextTab) {
   const tabs = [...tabList.querySelectorAll('[data-product-proof-tab]')];
   const container = tabList.closest('[data-product-proof-controller]');
   if (!container || !tabs.includes(nextTab)) return;
+  container.dataset.enhanced = 'true';
 
   for (const tab of tabs) {
     const selected = tab === nextTab;
@@ -10,7 +11,12 @@ function activateTab(tabList, nextTab) {
     const controls = tab.getAttribute('aria-controls');
     const panel = [...container.querySelectorAll('[data-product-proof-panel]')]
       .find((candidate) => candidate.id === controls);
-    if (panel) panel.hidden = !selected;
+    if (panel) {
+      panel.dataset.proofActive = String(selected);
+      panel.setAttribute('aria-hidden', String(!selected));
+      panel.tabIndex = selected ? 0 : -1;
+      if ('inert' in panel) panel.inert = !selected;
+    }
   }
 }
 
