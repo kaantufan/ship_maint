@@ -250,3 +250,59 @@ test('landing contract rejects duplicate and unsafe product proof tab ids', () =
     );
   }
 });
+
+test('landing contract rejects deleted keys from every template singleton structure', () => {
+  const { primary: _primary, ...heroWithoutPrimary } = LANDING_CONTRACT.content.tr.home.hero;
+  const cases = [
+    ['nav', { ...LANDING_CONTRACT.content.tr, nav: omitKey(LANDING_CONTRACT.content.tr.nav, 'demo') }],
+    ['footer', { ...LANDING_CONTRACT.content.tr, footer: omitKey(LANDING_CONTRACT.content.tr.footer, 'statement') }],
+    ['actions', { ...LANDING_CONTRACT.content.tr, actions: omitKey(LANDING_CONTRACT.content.tr.actions, 'learnMore') }],
+    ['home.hero', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, hero: heroWithoutPrimary } }],
+    ['home.field', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, field: omitKey(LANDING_CONTRACT.content.tr.home.field, 'title') } }],
+    ['home.sectors', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, sectors: omitKey(LANDING_CONTRACT.content.tr.home.sectors, 'title') } }],
+    ['home.workOrder', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, workOrder: omitKey(LANDING_CONTRACT.content.tr.home.workOrder, 'title') } }],
+    ['home.ai', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, ai: omitKey(LANDING_CONTRACT.content.tr.home.ai, 'citation') } }],
+    ['home.trust', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, trust: omitKey(LANDING_CONTRACT.content.tr.home.trust, 'title') } }],
+    ['home.proof', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, proof: omitKey(LANDING_CONTRACT.content.tr.home.proof, 'body') } }],
+    ['home.closing', { ...LANDING_CONTRACT.content.tr, home: { ...LANDING_CONTRACT.content.tr.home, closing: omitKey(LANDING_CONTRACT.content.tr.home.closing, 'primary') } }],
+    ['product', { ...LANDING_CONTRACT.content.tr, product: omitKey(LANDING_CONTRACT.content.tr.product, 'proofTitle') }],
+    ['pricing', { ...LANDING_CONTRACT.content.tr, pricing: omitKey(LANDING_CONTRACT.content.tr.pricing, 'scopeNote') }],
+    ['resources', { ...LANDING_CONTRACT.content.tr, resources: omitKey(LANDING_CONTRACT.content.tr.resources, 'faqTitle') }],
+    ['about', { ...LANDING_CONTRACT.content.tr, about: omitKey(LANDING_CONTRACT.content.tr.about, 'quote') }],
+    ['contact', { ...LANDING_CONTRACT.content.tr, contact: omitKey(LANDING_CONTRACT.content.tr.contact, 'note') }],
+    ['pages.home', {
+      ...LANDING_CONTRACT.content.tr,
+      pages: { ...LANDING_CONTRACT.content.tr.pages, home: omitKey(LANDING_CONTRACT.content.tr.pages.home, 'heading') },
+    }],
+  ];
+
+  for (const [label, trContent] of cases) {
+    assert.throws(
+      () => validateLandingContract({ ...LANDING_CONTRACT, content: { ...LANDING_CONTRACT.content, tr: trContent } }),
+      /(?:content|page) contract/i,
+      label,
+    );
+  }
+});
+
+test('landing contract rejects extra keys in template singleton structures', () => {
+  for (const [label, trContent] of [
+    ['nav', { ...LANDING_CONTRACT.content.tr, nav: { ...LANDING_CONTRACT.content.tr.nav, unsupported: 'wrong' } }],
+    ['product', { ...LANDING_CONTRACT.content.tr, product: { ...LANDING_CONTRACT.content.tr.product, unsupported: 'wrong' } }],
+    ['home.hero', {
+      ...LANDING_CONTRACT.content.tr,
+      home: { ...LANDING_CONTRACT.content.tr.home, hero: { ...LANDING_CONTRACT.content.tr.home.hero, unsupported: 'wrong' } },
+    }],
+  ]) {
+    assert.throws(
+      () => validateLandingContract({ ...LANDING_CONTRACT, content: { ...LANDING_CONTRACT.content, tr: trContent } }),
+      /content contract/i,
+      label,
+    );
+  }
+});
+
+function omitKey(record, key) {
+  const { [key]: _omitted, ...rest } = record;
+  return rest;
+}

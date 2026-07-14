@@ -13,6 +13,7 @@ import { tr } from './content/tr.mjs';
 
 const PAGE_FIELDS = Object.freeze(['title', 'description', 'eyebrow', 'heading', 'intro']);
 const PAGE_IDS = Object.freeze(['home', 'product', 'solutions', 'pricing', 'resources', 'about', 'contact']);
+const LANGUAGE_FIELDS = Object.freeze(['locale', 'direction', 'languageName', 'alternateLanguageName', 'sectorAtlas', 'product', 'pricing', 'resources', 'about', 'contact', 'home', 'nav', 'footer', 'actions', 'pages']);
 const SECTOR_IDS = Object.freeze(['default', 'maritime', 'aviation', 'manufacturing', 'facility', 'transportation', 'energy', 'telecommunications', 'agriculture', 'construction', 'water']);
 const EXPECTED_LEGACY_REDIRECTS = Object.freeze([
   Object.freeze({ from: '/urun.html', to: '/tr/urun/', locale: 'tr', noindex: true }),
@@ -41,15 +42,26 @@ function requireString(value, label) {
   return value;
 }
 
-function requireRecordFields(value, label, fields) {
+function requireExactObject(value, label, fields) {
   if (!isRecord(value)) throw new Error(`${label} must be an object`);
   const actualFields = Object.keys(value).sort();
   const expectedFields = [...fields].sort();
   if (actualFields.length !== expectedFields.length || actualFields.some((field, index) => field !== expectedFields[index])) {
     throw new Error(`${label} must contain exactly: ${fields.join(', ')}`);
   }
-  for (const field of fields) requireString(value[field], `${label}.${field}`);
   return value;
+}
+
+function requireStringObject(value, label, fields) {
+  const record = requireExactObject(value, label, fields);
+  for (const field of fields) requireString(record[field], `${label}.${field}`);
+  return record;
+}
+
+function requireMixedObject(value, label, fields, stringFields) {
+  const record = requireExactObject(value, label, fields);
+  for (const field of stringFields) requireString(record[field], `${label}.${field}`);
+  return record;
 }
 
 function requireStringArray(value, label, exactLength) {
@@ -60,7 +72,7 @@ function requireStringArray(value, label, exactLength) {
 
 function requireRecordArray(value, label, exactLength, fields) {
   if (!Array.isArray(value) || value.length !== exactLength) throw new Error(`${label} must contain exactly ${exactLength} objects`);
-  return value.map((entry, index) => requireRecordFields(entry, `${label}[${index}]`, fields));
+  return value.map((entry, index) => requireStringObject(entry, `${label}[${index}]`, fields));
 }
 
 function validateLocales(locales, content) {
@@ -100,10 +112,9 @@ function validateRoutes(routes, localeIds) {
 function validatePages({ routes, localeIds, content }) {
   let count = 0;
   for (const locale of localeIds) {
+    const pages = requireExactObject(content[locale]?.pages, `page contract ${locale}`, PAGE_IDS);
     for (const route of routes) {
-      const page = content[locale]?.pages?.[route.id];
-      if (!isRecord(page)) throw new Error(`page contract is missing ${route.id}:${locale}`);
-      for (const field of PAGE_FIELDS) requireString(page[field], `page contract ${route.id}:${locale}.${field}`);
+      requireStringObject(pages[route.id], `page contract ${route.id}:${locale}`, PAGE_FIELDS);
       count += 1;
     }
   }
@@ -130,6 +141,40 @@ function validateContentNode(value, path) {
     return;
   }
   throw new Error(`content contract ${path} is missing or invalid`);
+}
+
+function validateLanguageSingletons(language, locale) {
+  const path = `content contract ${locale}`;
+  requireMixedObject(language, path, LANGUAGE_FIELDS, ['locale', 'direction', 'languageName', 'alternateLanguageName']);
+  requireStringObject(language.nav, `${path}.nav`, ['product', 'sectors', 'security', 'pricing', 'resources', 'about', 'login', 'demo', 'menu', 'close', 'navigationLabel', 'drawerLabel', 'languageLabel']);
+  requireStringObject(language.footer, `${path}.footer`, ['statement', 'emailLabel', 'email', 'copyright', 'note']);
+  requireStringObject(language.actions, `${path}.actions`, ['learnMore', 'contact', 'appLogin']);
+
+  const homePath = `${path}.home`;
+  requireExactObject(language.home, homePath, ['hero', 'field', 'sectors', 'workOrder', 'ai', 'trust', 'proof', 'closing']);
+  requireStringObject(language.home.hero, `${homePath}.hero`, ['eyebrow', 'title', 'body', 'primary', 'secondary']);
+  requireMixedObject(language.home.field, `${homePath}.field`, ['title', 'items'], ['title']);
+  requireMixedObject(language.home.sectors, `${homePath}.sectors`, ['title', 'featured'], ['title']);
+  requireMixedObject(language.home.workOrder, `${homePath}.workOrder`, ['title', 'states'], ['title']);
+  requireStringObject(language.home.ai, `${homePath}.ai`, ['title', 'citation']);
+  requireMixedObject(language.home.trust, `${homePath}.trust`, ['title', 'items'], ['title']);
+  requireStringObject(language.home.proof, `${homePath}.proof`, ['title', 'body']);
+  requireStringObject(language.home.closing, `${homePath}.closing`, ['title', 'primary', 'secondary']);
+
+  const productFields = ['kicker', 'lead', 'syntheticLabel', 'proofStrip', 'modules', 'proofTitle', 'proofLead', 'proofTabs', 'ctaTitle', 'ctaBody'];
+  requireMixedObject(language.product, `${path}.product`, productFields, ['kicker', 'lead', 'syntheticLabel', 'proofTitle', 'proofLead', 'ctaTitle', 'ctaBody']);
+
+  const pricingFields = ['badge', 'scopeNote', 'factorsKicker', 'factorsTitle', 'factorsLead', 'factors', 'ctaKicker', 'ctaTitle', 'ctaBody', 'ctaLabel'];
+  requireMixedObject(language.pricing, `${path}.pricing`, pricingFields, ['badge', 'scopeNote', 'factorsKicker', 'factorsTitle', 'factorsLead', 'ctaKicker', 'ctaTitle', 'ctaBody', 'ctaLabel']);
+
+  const resourceFields = ['introNote', 'routesKicker', 'routesTitle', 'routesLead', 'routeLinks', 'faqKicker', 'faqTitle', 'faqs'];
+  requireMixedObject(language.resources, `${path}.resources`, resourceFields, ['introNote', 'routesKicker', 'routesTitle', 'routesLead', 'faqKicker', 'faqTitle']);
+
+  const aboutFields = ['quoteLabel', 'quote', 'quoteCaption', 'principlesKicker', 'principlesTitle', 'principlesLead', 'principles', 'ctaKicker', 'ctaTitle', 'ctaBody', 'ctaLabel'];
+  requireMixedObject(language.about, `${path}.about`, aboutFields, ['quoteLabel', 'quote', 'quoteCaption', 'principlesKicker', 'principlesTitle', 'principlesLead', 'ctaKicker', 'ctaTitle', 'ctaBody', 'ctaLabel']);
+
+  const contactFields = ['primaryCta', 'draftKicker', 'draftTitle', 'draftBody', 'prompts', 'note'];
+  requireMixedObject(language.contact, `${path}.contact`, contactFields, ['primaryCta', 'draftKicker', 'draftTitle', 'draftBody', 'note']);
 }
 
 function validateHomeCollections(language, locale) {
@@ -205,6 +250,7 @@ function validateContent(content, localeIds) {
   for (const locale of localeIds) {
     const language = content[locale];
     if (!isRecord(language)) throw new Error(`content contract ${locale} is missing`);
+    validateLanguageSingletons(language, locale);
     validateHomeCollections(language, locale);
     validateProductCollections(language, locale);
     validatePricingCollections(language, locale);
