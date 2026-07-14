@@ -5,17 +5,13 @@ import UpdatePrompt from './UpdatePrompt';
 
 const mocks = vi.hoisted(() => ({
     dismissOfflineReady: vi.fn(),
-    dismissUpdate: vi.fn(),
-    updateServiceWorker: vi.fn(),
+    offlineReady: true,
 }));
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('../hooks/useServiceWorkerUpdate', () => ({
     useServiceWorkerUpdate: () => ({
-        needRefresh: false,
-        offlineReady: true,
-        updateServiceWorker: mocks.updateServiceWorker,
-        dismissUpdate: mocks.dismissUpdate,
+        offlineReady: mocks.offlineReady,
         dismissOfflineReady: mocks.dismissOfflineReady,
     }),
 }));
@@ -29,6 +25,7 @@ vi.mock('framer-motion', () => {
 describe('UpdatePrompt mobile safety', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mocks.offlineReady = true;
         vi.useFakeTimers();
     });
     afterEach(() => vi.useRealTimers());

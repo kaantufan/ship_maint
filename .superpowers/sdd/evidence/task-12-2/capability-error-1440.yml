@@ -1,107 +1,14 @@
-- generic [ref=f1e3] [box=0,0,1440,900]:
-  - complementary [ref=f1e4] [box=0,0,256,900]:
-    - generic [ref=f1e35] [box=60,11,107,33]:
-      - generic [ref=f1e36] [box=60,11,107,20]: Neryth
-      - generic [ref=f1e37] [box=60,29,107,15]: Bakım Yönetim Sistemi
-    - navigation [ref=f1e38] [box=0,60,255,681]:
-      - paragraph [ref=f1e39] [box=8,68,239,24]: Ana Menü
-      - link "Panel" [ref=f1e40] [cursor=pointer] [box=8,94,239,36]:
-        - /url: /
-      - link "İş Emirleri" [ref=f1e45] [cursor=pointer] [box=8,131,239,36]:
-        - /url: /work-orders
-      - link "Bakım" [ref=f1e50] [cursor=pointer] [box=8,169,239,36]:
-        - /url: /maintenance
-      - link "SLA Yapılandırmaları" [ref=f1e55] [cursor=pointer] [box=8,206,239,36]:
-        - /url: /slas
-      - link "Kontrol Listeleri" [ref=f1e60] [cursor=pointer] [box=8,244,239,36]:
-        - /url: /checklists
-      - paragraph [ref=f1e65] [box=8,281,239,36]: Varlıklar
-      - link "Tesisler" [ref=f1e66] [cursor=pointer] [box=8,319,239,36]:
-        - /url: /facilities
-      - link "Envanter" [ref=f1e71] [cursor=pointer] [box=8,356,239,36]:
-        - /url: /inventory
-      - link "Tedarikçiler" [ref=f1e76] [cursor=pointer] [box=8,394,239,36]:
-        - /url: /suppliers
-      - link "Satın Alma Emirleri" [ref=f1e81] [cursor=pointer] [box=8,431,239,36]:
-        - /url: /purchase-orders
-      - paragraph [ref=f1e86] [box=8,469,239,36]: Referans
-      - link "Kılavuzlar" [ref=f1e87] [cursor=pointer] [box=8,506,239,36]:
-        - /url: /manuals
-      - paragraph [ref=f1e92] [box=8,544,239,36]: Analizler
-      - link "Raporlar" [ref=f1e93] [cursor=pointer] [box=8,581,239,36]:
-        - /url: /reports
-      - paragraph [ref=f1e98] [box=8,619,239,36]: Yönetim
-      - link "Personel" [ref=f1e99] [cursor=pointer] [box=8,656,239,36]:
-        - /url: /personnel
-      - link "Ayarlar" [ref=f1e104] [cursor=pointer] [box=8,694,239,36]:
-        - /url: /settings
-    - button "Menüyü Daralt" [ref=f1e110] [cursor=pointer] [box=0,742,255,44]
-    - generic [ref=f1e114] [box=0,785,255,115]:
-      - link "A Admin User Sistem Yöneticisi" [ref=f1e115] [cursor=pointer] [box=8,794,239,57]:
-        - /url: /account
-        - generic [ref=f1e116] [box=20,806,32,32]: A
-        - generic [ref=f1e117] [box=64,804,171,37]:
-          - paragraph [ref=f1e118] [box=64,804,171,20]: Admin User
-          - paragraph [ref=f1e119] [box=64,824,171,17]: Sistem Yöneticisi
-      - button "Çıkış Yap" [ref=f1e120] [cursor=pointer] [box=8,853,239,40]
-  - generic [ref=f1e124] [box=256,0,1184,568]:
-    - banner [ref=f1e125] [box=256,0,1184,56]:
-      - generic [ref=f1e126] [box=256,0,1184,55]:
-        - navigation "Breadcrumb" [ref=f1e128] [box=280,18,142,20]:
-          - link "Panel" [ref=f1e132] [cursor=pointer] [box=300,18,37,20]:
-            - /url: /
-          - generic [ref=f1e133] [box=343,18,79,20]: Envanter
-        - button "Tesis Seçin" [ref=f1e139] [cursor=pointer] [box=438,12,142,32]
-        - generic [ref=f1e145] [box=1034,6,382,44]:
-          - button "Turu yeniden başlat" [ref=f1e146] [cursor=pointer] [box=1034,14,82,28]:
-            - generic [ref=f1e149] [box=1066,20,40,16]: Yardım
-          - button "Koyu temaya geç" [ref=f1e150] [cursor=pointer] [box=1124,9,38,38]
-          - button "Ctrl K" [ref=f1e154] [cursor=pointer] [box=1170,14,70,28]
-          - button "QR / Barkod Tara" [ref=f1e158] [cursor=pointer] [box=1248,6,44,44]
-          - button "Bildirimler" [ref=f1e162] [cursor=pointer] [box=1300,10,36,36]
-          - button "A" [ref=f1e166] [cursor=pointer] [box=1344,8,72,40]
-    - main [ref=f1e170] [box=256,56,1184,512]:
-      - generic [ref=f1e171] [box=288,88,1120,448]:
-        - generic [ref=f1e173] [box=288,88,149,61]:
-          - generic [ref=f1e174] [box=288,88,149,36]:
-            - heading "Envanter" [level=1] [ref=f1e175] [box=288,88,101,36]
-            - button "Bilgi" [ref=f1e177] [cursor=pointer] [box=397,97,18,18]
-          - paragraph [ref=f1e180] [box=288,128,149,21]: Stok takibi ve yönetimi
-        - alert [ref=f1e181] [box=288,173,1120,118]:
-          - paragraph [ref=f1e182] [box=309,194,1078,20]: Envanter yetkileri yüklenemedi. Değişiklik işlemleri kapalı tutuluyor.
-          - button "Tekrar dene" [ref=f1e183] [cursor=pointer] [box=309,226,114,44]
-        - generic [ref=f1e184] [box=288,315,1120,50]:
-          - textbox "Envanterde ara..." [ref=f1e186] [box=288,315,448,50]
-          - generic [ref=f1e187] [box=287,314,1,1]: Tesise göre filtrele
-          - combobox "Tesise göre filtrele" [ref=f1e188] [box=889,315,280,50]:
-            - option "Erişilebilen tüm tesisler" [selected] [box=0,0,0,0]
-            - option "Main Facility" [box=0,0,0,0]
-            - option "Remote Facility" [box=0,0,0,0]
-          - button "Düşük Stok" [ref=f1e189] [cursor=pointer] [box=1181,315,101,50]
-          - button "Sadece Eksik" [ref=f1e190] [cursor=pointer] [box=1294,315,114,50]
-        - table [ref=f1e192] [box=309,410,1078,105]:
-          - rowgroup [ref=f1e193] [box=309,410,1078,41]:
-            - row [ref=f1e194] [box=309,410,1078,41]:
-              - columnheader "Malzeme" [ref=f1e195] [box=309,410,238,41]
-              - columnheader "Tesis" [ref=f1e196] [box=547,410,194,41]
-              - columnheader "Parça No" [ref=f1e197] [box=741,410,159,41]
-              - columnheader "Stok" [ref=f1e198] [box=900,410,110,41]
-              - columnheader "Min." [ref=f1e199] [box=1010,410,189,41]
-              - columnheader "Konum" [ref=f1e200] [box=1199,410,134,41]
-              - columnheader "İşlemler" [ref=f1e201] [box=1333,410,54,41]
-          - rowgroup [ref=f1e203] [box=309,451,1078,65]:
-            - row [ref=f1e204] [box=309,451,1078,65]:
-              - cell [ref=f1e205] [box=309,451,238,65]:
-                - paragraph [ref=f1e206] [box=325,463,206,24]: Spark Plug
-                - paragraph [ref=f1e207] [box=325,487,206,16]: Ignition component
-              - cell "Main Facility" [ref=f1e208] [box=547,451,194,65]
-              - cell "SP-001" [ref=f1e209] [box=741,451,159,65]
-              - cell "10" [ref=f1e210] [box=900,451,110,65]
-              - cell "2 10 10" [ref=f1e211] [box=1010,451,189,65]:
-                - text: "2"
-                - generic [ref=f1e212] [box=1026,487,157,16]:
-                  - progressbar [ref=f1e214] [box=1026,492,89,6]
-                  - generic [ref=f1e215] [box=1167,487,16,16]: "10"
-              - cell "Shelf A" [ref=f1e216] [box=1199,451,134,65]
-              - cell [ref=f1e217] [box=1333,451,54,65]
-  - button "Asistan" [ref=f1e219] [cursor=pointer] [box=1360,820,56,56]
+capture: capability-fault-desktop
+captured_at: 2026-07-14T19:10:22+03:00
+url: http://127.0.0.1:4180/inventory
+bundle: frontend/dist/assets/Inventory-BynCfdhw.js
+viewport: { width: 1440, height: 900 }
+injected_fault: { endpoint: /api/inventory/capabilities, status: 503, attempts: 2 }
+assertions:
+  alert: "Envanter yetkileri yüklenemedi. Değişiklik işlemleri kapalı tutuluyor."
+  retry_visible: true
+  new_item_count: 0
+  mutation_action_count: 0
+  inventory_read_visible: true
+horizontal_overflow: { scroll_width: 1440, client_width: 1440, overflow: 0 }
+screenshot: output/playwright/task-12-2-r3/capability-error-1440.png

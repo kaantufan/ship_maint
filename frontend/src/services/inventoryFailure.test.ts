@@ -1,5 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeInventoryFailure } from './inventoryFailure';
+import * as inventoryFailure from './inventoryFailure';
+
+const {
+    assertInventorySuccess,
+    normalizeInventoryFailure,
+} = inventoryFailure;
+const assertInventoryCommandSuccess = (inventoryFailure as unknown as {
+    assertInventoryCommandSuccess: (
+        response: unknown,
+        expected: { kind: 'ADJUSTMENT' | 'ASSIGN_FACILITY'; itemId: string },
+    ) => unknown;
+}).assertInventoryCommandSuccess;
+
+const validAdjustment = {
+    kind: 'ADJUSTMENT',
+    commandId: 'command-1',
+    movementId: 'movement-1',
+    itemId: 'item-1',
+    facilityId: 'facility-1',
+    previousStock: 10,
+    newStock: 8,
+    version: 8,
+    replayed: false,
+};
 
 describe('normalizeInventoryFailure', () => {
     it.each([
@@ -30,5 +53,47 @@ describe('normalizeInventoryFailure', () => {
             ? { request: {}, message: 'Network Error' }
             : { response: { status, data: { error: 'raw', errorCode: 'UPSTREAM_FAILURE' } } };
         expect(normalizeInventoryFailure(error).definitive).toBe(false);
+    });
+
+    it('preserves a top-level errorCode when success=false carries a string error', () => {
+        let caught: unknown;
+        try {
+            assertInventorySuccess({ success: false, error: 'raw', errorCode: 'INVENTORY_VERSION_CONFLICT' });
+        } catch (error) {
+            caught = error;
+        }
+        expect(normalizeInventoryFailure(caught)).toStrictEqual({
+            status: 200,
+            code: 'INVENTORY_VERSION_CONFLICT',
+            definitive: true,
+        });
+    });
+
+    it('accepts only a complete matching command result envelope', () => {
+        const response = { success: true, data: validAdjustment };
+        expect(assertInventoryCommandSuccess(response, { kind: 'ADJUSTMENT', itemId: 'item-1' }))
+            .toBe(response);
+    });
+
+    it.each([
+        null,
+        {},
+        '<html>proxy fallback</html>',
+        { success: true, data: null },
+        { success: true, data: { ...validAdjustment, kind: 'ASSIGN_FACILITY' } },
+        { success: true, data: { ...validAdjustment, itemId: 'other-item' } },
+        { success: true, data: { ...validAdjustment, movementId: null } },
+        { success: true, data: { ...validAdjustment, version: 1.5 } },
+        { success: true, data: { ...validAdjustment, replayed: 'false' } },
+        { success: true, data: { kind: 'ADJUSTMENT', itemId: 'item-1' } },
+        { success: true, data: { ...validAdjustment, extra: true } },
+    ])('rejects malformed or mismatched 2xx command result %# as uncertain', (response) => {
+        let caught: unknown;
+        try {
+            assertInventoryCommandSuccess(response, { kind: 'ADJUSTMENT', itemId: 'item-1' });
+        } catch (error) {
+            caught = error;
+        }
+        expect(normalizeInventoryFailure(caught).definitive).toBe(false);
     });
 });

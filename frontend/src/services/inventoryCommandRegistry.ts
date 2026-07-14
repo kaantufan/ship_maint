@@ -29,6 +29,8 @@ interface PersistedRegistry {
 
 export const INVENTORY_COMMAND_STORAGE_KEY = 'neryth.inventory-unresolved-commands';
 const STORAGE_VERSION = 1;
+const INT_MAX = 2_147_483_647;
+const REASON_MAX = 1000;
 const registry = new Map<string, RegisteredInventoryCommand>();
 let hydratedPrincipal: string | null = null;
 
@@ -49,34 +51,42 @@ function hasOnlyKeys(value: Record<string, unknown>, allowed: string[]): boolean
     return keys.length === allowed.length && keys.every((key, index) => key === [...allowed].sort()[index]);
 }
 
-function isFiniteNonNegative(value: unknown): value is number {
-    return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+function isBoundedInteger(value: unknown, min: number): value is number {
+    return typeof value === 'number'
+        && Number.isSafeInteger(value)
+        && value >= min
+        && value <= INT_MAX;
 }
 
 function isNonEmpty(value: unknown): value is string {
     return typeof value === 'string' && value.trim().length > 0;
 }
 
+function isBoundedReason(value: unknown): value is string {
+    return isNonEmpty(value) && value.trim().length <= REASON_MAX;
+}
+
 function isAdjustmentPayload(payload: unknown): payload is AdjustmentDraft {
     if (!payload || typeof payload !== 'object') return false;
     const value = payload as Record<string, unknown>;
-    if (!isFiniteNonNegative(value.expectedVersion) || typeof value.type !== 'string') return false;
+    if (!isBoundedInteger(value.expectedVersion, 0) || typeof value.type !== 'string') return false;
     if (value.type === 'RESTOCK') {
         const allowed = value.reason === undefined
             ? ['expectedVersion', 'quantity', 'type']
             : ['expectedVersion', 'quantity', 'reason', 'type'];
-        return typeof value.quantity === 'number' && Number.isFinite(value.quantity) && value.quantity > 0
-            && (value.reason === undefined || typeof value.reason === 'string')
+        return isBoundedInteger(value.quantity, 1)
+            && (value.reason === undefined
+                || (typeof value.reason === 'string' && value.reason.trim().length <= REASON_MAX))
             && hasOnlyKeys(value, allowed);
     }
     if (value.type === 'REMOVE') {
-        return typeof value.quantity === 'number' && Number.isFinite(value.quantity) && value.quantity > 0
-            && isNonEmpty(value.reason)
+        return isBoundedInteger(value.quantity, 1)
+            && isBoundedReason(value.reason)
             && hasOnlyKeys(value, ['expectedVersion', 'quantity', 'reason', 'type']);
     }
     if (value.type === 'COUNT_CORRECTION') {
-        return isFiniteNonNegative(value.newQuantity)
-            && isNonEmpty(value.reason)
+        return isBoundedInteger(value.newQuantity, 0)
+            && isBoundedReason(value.reason)
             && hasOnlyKeys(value, ['expectedVersion', 'newQuantity', 'reason', 'type']);
     }
     return false;
@@ -86,8 +96,8 @@ function isMappingPayload(payload: unknown): payload is FacilityMappingDraft {
     if (!payload || typeof payload !== 'object') return false;
     const value = payload as Record<string, unknown>;
     return isNonEmpty(value.facilityId)
-        && isNonEmpty(value.reason)
-        && isFiniteNonNegative(value.expectedVersion)
+        && isBoundedReason(value.reason)
+        && isBoundedInteger(value.expectedVersion, 0)
         && hasOnlyKeys(value, ['expectedVersion', 'facilityId', 'reason']);
 }
 
@@ -98,12 +108,22 @@ function isCommand(value: unknown): value is RegisteredInventoryCommand {
         || !isNonEmpty(command.itemId)
         || !isNonEmpty(command.fingerprint)
         || !isNonEmpty(command.idempotencyKey)
-        || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(command.idempotencyKey)
+        || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(command.idempotencyKey)
         || !hasOnlyKeys(command, ['fingerprint', 'idempotencyKey', 'itemId', 'kind', 'payload'])) return false;
-    const validPayload = command.kind === 'adjustment'
-        ? isAdjustmentPayload(command.payload)
-        : isMappingPayload(command.payload);
-    return validPayload && command.fingerprint === JSON.stringify(command.payload);
+    try {
+        const canonical = command.kind === 'adjustment'
+            ? isAdjustmentPayload(command.payload)
+                ? canonicalPayload('adjustment', command.payload)
+                : null
+            : isMappingPayload(command.payload)
+                ? canonicalPayload('facility-mapping', command.payload)
+                : null;
+        if (!canonical) return false;
+        return command.fingerprint === JSON.stringify(canonical)
+            && JSON.stringify(command.payload) === JSON.stringify(canonical);
+    } catch {
+        return false;
+    }
 }
 
 function canonicalPayload(
@@ -116,7 +136,7 @@ function canonicalPayload(
             return {
                 type: payload.type,
                 newQuantity: payload.newQuantity,
-                reason: payload.reason,
+                reason: payload.reason.trim(),
                 expectedVersion: payload.expectedVersion,
             };
         }
@@ -124,21 +144,21 @@ function canonicalPayload(
             return {
                 type: payload.type,
                 quantity: payload.quantity,
-                reason: payload.reason,
+                reason: payload.reason.trim(),
                 expectedVersion: payload.expectedVersion,
             };
         }
         return {
             type: payload.type,
             quantity: payload.quantity,
-            ...(payload.reason === undefined ? {} : { reason: payload.reason }),
+            ...(payload.reason === undefined ? {} : { reason: payload.reason.trim() }),
             expectedVersion: payload.expectedVersion,
         };
     }
     if (!isMappingPayload(payload)) throw new Error('Invalid facility-mapping command payload');
     return {
         facilityId: payload.facilityId,
-        reason: payload.reason,
+        reason: payload.reason.trim(),
         expectedVersion: payload.expectedVersion,
     };
 }
@@ -221,7 +241,18 @@ export function getInventoryCommand(
 
 export function getUnresolvedInventoryCommands(principal: string): RegisteredInventoryCommand[] {
     hydrate(principal);
-    return Array.from(registry.values());
+    return Array.from(registry.values()).sort((left, right) => (
+        scopeKey(left.kind, left.itemId).localeCompare(scopeKey(right.kind, right.itemId))
+    ));
+}
+
+export function findInventoryCommand(
+    principal: string,
+    kind: InventoryCommandKind,
+    itemId: string,
+): RegisteredInventoryCommand | null {
+    hydrate(principal);
+    return registry.get(scopeKey(kind, itemId)) ?? null;
 }
 
 export function clearInventoryCommand(principal: string, kind: InventoryCommandKind, itemId: string): void {

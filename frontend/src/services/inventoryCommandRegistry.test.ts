@@ -58,6 +58,17 @@ describe('inventoryCommandRegistry', () => {
         expect(reloaded.getUnresolvedInventoryCommands('principal-a')).toStrictEqual([command]);
     });
 
+    it('rehydrates a command whose valid maximum-length reason makes its fingerprint longer than the reason limit', async () => {
+        const command = getInventoryCommand('principal-a', 'adjustment', 'item-1', {
+            type: 'REMOVE', quantity: 1, reason: 'x'.repeat(1000), expectedVersion: 7,
+        });
+        expect(command.fingerprint.length).toBeGreaterThan(1000);
+
+        vi.resetModules();
+        const reloaded = await import('./inventoryCommandRegistry');
+        expect(reloaded.getUnresolvedInventoryCommands('principal-a')).toStrictEqual([command]);
+    });
+
     it('persists count-correction and mapping drafts, rotates on conscious payload change, and clears definitively', () => {
         const correction = getInventoryCommand('principal-a', 'adjustment', 'item-1', {
             type: 'COUNT_CORRECTION', newQuantity: 8, reason: 'Counted', expectedVersion: 7,
@@ -117,5 +128,38 @@ describe('inventoryCommandRegistry', () => {
         clearInventoryCommandRegistry();
         expect(sessionStorage.getItem(INVENTORY_COMMAND_STORAGE_KEY)).toBeNull();
         expect(getUnresolvedInventoryCommands('principal-a')).toStrictEqual([]);
+    });
+
+    it.each([
+        { type: 'REMOVE', quantity: 1.5, reason: 'Issued', expectedVersion: 7 },
+        { type: 'REMOVE', quantity: Number.POSITIVE_INFINITY, reason: 'Issued', expectedVersion: 7 },
+        { type: 'REMOVE', quantity: 2_147_483_648, reason: 'Issued', expectedVersion: 7 },
+        { type: 'COUNT_CORRECTION', newQuantity: -1, reason: 'Counted', expectedVersion: 7 },
+        { type: 'COUNT_CORRECTION', newQuantity: 2_147_483_648, reason: 'Counted', expectedVersion: 7 },
+        { type: 'REMOVE', quantity: 1, reason: 'x'.repeat(1001), expectedVersion: 7 },
+        { type: 'REMOVE', quantity: 1, reason: 'Issued', expectedVersion: -1 },
+        { type: 'REMOVE', quantity: 1, reason: 'Issued', expectedVersion: 2_147_483_648 },
+    ])('rejects payloads outside the backend integer/reason bounds: %#', (payload) => {
+        expect(() => getInventoryCommand('principal-a', 'adjustment', 'item-1', payload as never)).toThrow();
+        expect(getUnresolvedInventoryCommands('principal-a')).toStrictEqual([]);
+    });
+
+    it('discards persisted payloads whose fingerprint uses a non-canonical reordered shape', async () => {
+        const reorderedPayload = { expectedVersion: 7, reason: 'Issued', quantity: 1, type: 'REMOVE' };
+        sessionStorage.setItem(INVENTORY_COMMAND_STORAGE_KEY, JSON.stringify({
+            version: 1,
+            principal: 'principal-a',
+            commands: [{
+                kind: 'adjustment',
+                itemId: 'item-1',
+                fingerprint: JSON.stringify(reorderedPayload),
+                idempotencyKey: '00000000-0000-4000-8000-000000000001',
+                payload: reorderedPayload,
+            }],
+        }));
+        vi.resetModules();
+        const reloaded = await import('./inventoryCommandRegistry');
+        expect(reloaded.getUnresolvedInventoryCommands('principal-a')).toStrictEqual([]);
+        expect(sessionStorage.getItem(INVENTORY_COMMAND_STORAGE_KEY)).toBeNull();
     });
 });

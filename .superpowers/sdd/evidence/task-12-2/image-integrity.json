@@ -1,0 +1,14 @@
+{
+  "captureSet": "output/playwright/task-12-2-r3",
+  "calculation": "Sharp RGBA raw pixels; nearBlack means every RGB channel <= 5",
+  "images": [
+    { "file": "offline-ready-360.png", "width": 360, "height": 800, "pixels": 288000, "opaquePixels": 288000, "exactBlack": 0, "nearBlack": 0, "nearBlackRatio": 0, "meanRGB": [211.3, 230.34, 229.09], "sha256": "52dcd4046a2311cd231f5d93b3a67d506ac871a174481a8d5dd1a8e9e0472e48" },
+    { "file": "normal-360.png", "width": 360, "height": 800, "pixels": 288000, "opaquePixels": 288000, "exactBlack": 0, "nearBlack": 0, "nearBlackRatio": 0, "meanRGB": [233.45, 239.21, 243.04], "sha256": "9e14f0c8d7c546625e9a59fd95f9c6a5baa5f7a9fef27fea3127970bf30107b1" },
+    { "file": "adjustment-360.png", "width": 360, "height": 800, "pixels": 288000, "opaquePixels": 288000, "exactBlack": 0, "nearBlack": 0, "nearBlackRatio": 0, "meanRGB": [169.57, 172.31, 176.06], "sha256": "3161761c5204e218f8a91372e3b4fbe3bdc918c20b00a83468af88a10757c4a5" },
+    { "file": "normal-390.png", "width": 390, "height": 844, "pixels": 329160, "opaquePixels": 329160, "exactBlack": 0, "nearBlack": 0, "nearBlackRatio": 0, "meanRGB": [234.97, 240.31, 243.94], "sha256": "f5c277f83a9d5842c704c86d5402d6693dbc8e311eccb0d6be345889b9974326" },
+    { "file": "normal-1440.png", "width": 1440, "height": 900, "pixels": 1296000, "opaquePixels": 1296000, "exactBlack": 0, "nearBlack": 0, "nearBlackRatio": 0, "meanRGB": [242.14, 245.58, 248.17], "sha256": "16f6b41aa8c86d81a1acd7edd150f3ff26830d9e031ec10174156a5fd1464b63" },
+    { "file": "legacy-1440.png", "width": 1440, "height": 900, "pixels": 1296000, "opaquePixels": 1296000, "exactBlack": 0, "nearBlack": 0, "nearBlackRatio": 0, "meanRGB": [243.38, 246.29, 248.38], "sha256": "3f125499c39510df96670f7b54dcc2f5a811ce7dbcc14ce30e6b00b4b6baf1da" },
+    { "file": "capability-error-1440.png", "width": 1440, "height": 900, "pixels": 1296000, "opaquePixels": 1296000, "exactBlack": 0, "nearBlack": 0, "nearBlackRatio": 0, "meanRGB": [244.2, 246.77, 248.97], "sha256": "a05ae49cd15b9462446bb59749ea7a33c284f5839e2067b178396460f8467565" },
+    { "file": "facility-error-1440.png", "width": 1440, "height": 900, "pixels": 1296000, "opaquePixels": 1296000, "exactBlack": 0, "nearBlack": 0, "nearBlackRatio": 0, "meanRGB": [243.78, 246.48, 248.75], "sha256": "8a097a9f0546f7c3b6b0050edd88f2500e95981d3154f84afdb6c879dc0e1c09" }
+  ]
+}

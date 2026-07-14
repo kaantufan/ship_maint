@@ -7,6 +7,7 @@ import Inventory from './Inventory';
 import {
     clearInventoryCommandRegistry,
     getInventoryCommand,
+    getUnresolvedInventoryCommands,
     type InventoryCommandPayload,
 } from '../services/inventoryCommandRegistry';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
@@ -144,6 +145,30 @@ const legacyItem = {
     version: 4,
 };
 
+const adjustmentResult = {
+    kind: 'ADJUSTMENT' as const,
+    commandId: 'command-adjust-1',
+    movementId: 'movement-1',
+    itemId: 'item-1',
+    facilityId: 'facility-1',
+    previousStock: 10,
+    newStock: 11,
+    version: 8,
+    replayed: false,
+};
+
+const mappingResult = {
+    kind: 'ASSIGN_FACILITY' as const,
+    commandId: 'command-map-1',
+    movementId: null,
+    itemId: 'legacy-1',
+    facilityId: 'facility-1',
+    previousStock: 10,
+    newStock: 10,
+    version: 5,
+    replayed: false,
+};
+
 const makeUser = (role: UserRole): User => ({
     id: `user-${role}`,
     email: `${role.toLowerCase()}@neryth.test`,
@@ -208,8 +233,8 @@ describe('Inventory facility-safe operations', () => {
         mocks.inventoryAPI.create.mockResolvedValue({ success: true, data: inventoryItem });
         mocks.inventoryAPI.update.mockResolvedValue({ success: true, data: inventoryItem });
         mocks.inventoryAPI.delete.mockResolvedValue({ success: true, data: { id: 'item-1', version: 8 } });
-        mocks.inventoryAPI.adjust.mockResolvedValue({ success: true, data: { kind: 'ADJUSTMENT' } });
-        mocks.inventoryAPI.assignFacility.mockResolvedValue({ success: true, data: { kind: 'ASSIGN_FACILITY' } });
+        mocks.inventoryAPI.adjust.mockResolvedValue({ success: true, data: adjustmentResult });
+        mocks.inventoryAPI.assignFacility.mockResolvedValue({ success: true, data: mappingResult });
         mocks.suppliersAPI.getAll.mockResolvedValue({ data: [] });
         mocks.facilitiesAPI.getAll.mockResolvedValue({ data: facilities });
         useFacilityStore.setState({ currentFacilityId: 'facility-1', currentFacility: null });
@@ -224,8 +249,10 @@ describe('Inventory facility-safe operations', () => {
         expect(screen.queryByRole('button', { name: 'common.newItem' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /inventory.adjustItem/ })).not.toBeInTheDocument();
 
-        resolveCapabilities({ success: true, data: { view: true, manageCatalog: false, adjust: false, assignLegacyFacility: false } });
+        resolveCapabilities({ success: true, data: { view: true, manageCatalog: false, adjust: true, assignLegacyFacility: false } });
         await waitFor(() => expect(queryClient.getQueryState(['inventory', 'capabilities'])?.status).toBe('success'));
+        expect((await screen.findAllByRole('button', { name: 'inventory.adjustItemTitle:Spark Plug' })).length)
+            .toBeGreaterThan(0);
         expect(screen.queryByRole('button', { name: 'common.newItem' })).not.toBeInTheDocument();
 
         unmount();
@@ -239,7 +266,7 @@ describe('Inventory facility-safe operations', () => {
 
     it('scopes the list by the selected facility and renders facility context in desktop and mobile views', async () => {
         renderPage();
-        expect(await screen.findAllByText('Main Facility')).toHaveLength(3);
+        await waitFor(() => expect(screen.getAllByText('Main Facility')).toHaveLength(3));
         expect(mocks.inventoryAPI.getAll).toHaveBeenCalledWith(expect.objectContaining({ facilityId: 'facility-1' }));
 
         const user = userEvent.setup();
@@ -264,9 +291,17 @@ describe('Inventory facility-safe operations', () => {
 
         await waitFor(() => expect(mocks.inventoryAPI.create).toHaveBeenCalledTimes(1));
         const payload = mocks.inventoryAPI.create.mock.calls[0][0];
-        expect(payload).toEqual(expect.objectContaining({ name: 'New Item', facilityId: 'facility-2' }));
-        expect(payload).not.toHaveProperty('currentStock');
-        expect(payload).not.toHaveProperty('version');
+        expect(payload).toStrictEqual({
+            name: 'New Item',
+            partNumber: null,
+            description: null,
+            unit: 'pcs',
+            minimumStock: 0,
+            location: null,
+            supplierId: null,
+            facilityId: 'facility-2',
+        });
+        expect(JSON.parse(JSON.stringify(payload))).toStrictEqual(payload);
     });
 
     it.each([
@@ -310,7 +345,7 @@ describe('Inventory facility-safe operations', () => {
         mocks.inventoryAPI.adjust
             .mockRejectedValueOnce({ request: {}, message: 'Network Error' })
             .mockRejectedValueOnce({ request: {}, message: 'Network Error' })
-            .mockResolvedValue({ success: true, data: {} });
+            .mockResolvedValue({ success: true, data: adjustmentResult });
         renderPage();
         const { user, dialog } = await openAdjustment();
         await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
@@ -333,7 +368,7 @@ describe('Inventory facility-safe operations', () => {
     it('rotates the command key after a definitive HTTP response', async () => {
         mocks.inventoryAPI.adjust
             .mockRejectedValueOnce({ response: { status: 400, data: { error: { code: 'INVALID_INVENTORY_COMMAND', message: 'Invalid' } } } })
-            .mockResolvedValueOnce({ success: true, data: {} });
+            .mockResolvedValueOnce({ success: true, data: adjustmentResult });
         renderPage();
         const { user, dialog } = await openAdjustment();
         await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
@@ -357,7 +392,7 @@ describe('Inventory facility-safe operations', () => {
             await Promise.resolve();
         });
         await waitFor(() => expect(mocks.inventoryAPI.adjust).toHaveBeenCalledTimes(1));
-        await act(async () => { resolve({ success: true, data: {} }); });
+        await act(async () => { resolve({ success: true, data: adjustmentResult }); });
     });
 
     it('closes and refetches on a version conflict', async () => {
@@ -422,7 +457,7 @@ describe('Inventory facility-safe operations', () => {
     it('retries an uncertain mapping with the same key', async () => {
         mocks.inventoryAPI.assignFacility
             .mockRejectedValueOnce({ request: {}, message: 'Network Error' })
-            .mockResolvedValueOnce({ success: true, data: {} });
+            .mockResolvedValueOnce({ success: true, data: mappingResult });
         renderPage();
         const user = userEvent.setup();
         await user.click(await screen.findByRole('button', { name: 'inventory.legacyReconciliation' }));
@@ -531,7 +566,7 @@ describe('Inventory facility-safe operations', () => {
     it.each([408, 425, 429, 500, 502, 503, 504])('treats HTTP %s as uncertain and retries an adjustment with the same key', async (status) => {
         mocks.inventoryAPI.adjust
             .mockRejectedValueOnce({ response: { status, data: { error: { code: 'UPSTREAM_FAILURE', message: 'raw upstream text' } } } })
-            .mockResolvedValueOnce({ success: true, data: {} });
+            .mockResolvedValueOnce({ success: true, data: adjustmentResult });
         renderPage();
         const { user, dialog } = await openAdjustment();
         await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
@@ -559,9 +594,46 @@ describe('Inventory facility-safe operations', () => {
 
         if (closeMode === 'route') renderPage();
         ({ user, dialog } = await openAdjustment());
-        await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
+        await user.click(within(dialog).getByRole('button', { name: 'inventory.retrySameCommand' }));
         await waitFor(() => expect(mocks.inventoryAPI.adjust).toHaveBeenCalledTimes(2));
         expect(mocks.inventoryAPI.adjust.mock.calls[1][1].idempotencyKey).toBe(firstKey);
+    });
+
+    it.each([
+        ['REMOVE', 'inventory.quantity', 5, 'Issued to WO-42', 'cancel'],
+        ['REMOVE', 'inventory.quantity', 5, 'Issued to WO-42', 'escape'],
+        ['REMOVE', 'inventory.quantity', 5, 'Issued to WO-42', 'backdrop'],
+        ['COUNT_CORRECTION', 'inventory.countedStock', 6, 'Cycle count', 'cancel'],
+        ['COUNT_CORRECTION', 'inventory.countedStock', 6, 'Cycle count', 'escape'],
+        ['COUNT_CORRECTION', 'inventory.countedStock', 6, 'Cycle count', 'backdrop'],
+    ] as const)('restores exact same-mount %s payload after %s close', async (type, amountLabel, amount, reason, closeMode) => {
+        mocks.inventoryAPI.adjust.mockRejectedValue({
+            response: { status: 503, data: { error: 'temporary', errorCode: 'SERVICE_UNAVAILABLE' } },
+        });
+        renderPage();
+        let { user, dialog } = await openAdjustment();
+        await user.selectOptions(within(dialog).getByLabelText('inventory.movementType'), type);
+        const amountInput = within(dialog).getByLabelText(amountLabel);
+        await user.clear(amountInput);
+        await user.type(amountInput, String(amount));
+        await user.type(within(dialog).getByLabelText('inventory.movementReason'), reason);
+        await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
+        await waitFor(() => expect(mocks.inventoryAPI.adjust).toHaveBeenCalledTimes(1));
+        const first = mocks.inventoryAPI.adjust.mock.calls[0][1];
+
+        if (closeMode === 'cancel') await user.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+        else if (closeMode === 'escape') fireEvent.keyDown(document, { key: 'Escape' });
+        else fireEvent.click(dialog);
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+        ({ user, dialog } = await openAdjustment());
+        expect(within(dialog).getByText('inventory.uncertainRetry')).toBeInTheDocument();
+        expect(within(dialog).getByLabelText('inventory.movementType')).toHaveValue(type);
+        expect(within(dialog).getByLabelText(amountLabel)).toHaveValue(amount);
+        expect(within(dialog).getByLabelText('inventory.movementReason')).toHaveValue(reason);
+        await user.click(within(dialog).getByRole('button', { name: 'inventory.retrySameCommand' }));
+        await waitFor(() => expect(mocks.inventoryAPI.adjust).toHaveBeenCalledTimes(2));
+        expect(mocks.inventoryAPI.adjust.mock.calls[1][1]).toStrictEqual(first);
     });
 
     it.each(['cancel', 'escape', 'backdrop', 'route'] as const)('retains an uncertain mapping key across %s close and reopen', async (closeMode) => {
@@ -584,11 +656,35 @@ describe('Inventory facility-safe operations', () => {
         expect(mocks.inventoryAPI.assignFacility.mock.calls[1][1].idempotencyKey).toBe(firstKey);
     });
 
+    it.each(['cancel', 'escape', 'backdrop'] as const)('restores exact same-mount mapping after %s close', async (closeMode) => {
+        mocks.inventoryAPI.assignFacility.mockRejectedValue({
+            response: { status: 503, data: { error: 'temporary', errorCode: 'SERVICE_UNAVAILABLE' } },
+        });
+        renderPage();
+        let { user, dialog } = await openMapping();
+        await fillAndSubmitMapping(dialog, user, 'facility-2', 'Verified quarantine register');
+        await waitFor(() => expect(mocks.inventoryAPI.assignFacility).toHaveBeenCalledTimes(1));
+        const first = mocks.inventoryAPI.assignFacility.mock.calls[0][1];
+
+        if (closeMode === 'cancel') await user.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+        else if (closeMode === 'escape') fireEvent.keyDown(document, { key: 'Escape' });
+        else fireEvent.click(dialog);
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+        ({ user, dialog } = await openMapping());
+        expect(within(dialog).getByText('inventory.uncertainRetry')).toBeInTheDocument();
+        expect(within(dialog).getByLabelText('inventory.facility')).toHaveValue('facility-2');
+        expect(within(dialog).getByLabelText('inventory.mappingReason')).toHaveValue('Verified quarantine register');
+        await user.click(within(dialog).getByRole('button', { name: 'inventory.retrySameCommand' }));
+        await waitFor(() => expect(mocks.inventoryAPI.assignFacility).toHaveBeenCalledTimes(2));
+        expect(mocks.inventoryAPI.assignFacility.mock.calls[1][1]).toStrictEqual(first);
+    });
+
     it('rotates mapping keys on payload change and after a definitive rejection', async () => {
         mocks.inventoryAPI.assignFacility
             .mockRejectedValueOnce({ response: { status: 503, data: { error: { code: 'SERVICE_UNAVAILABLE' } } } })
             .mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'LEGACY_INVENTORY_MAPPING_CONFLICT' } } } })
-            .mockResolvedValueOnce({ success: true, data: {} });
+            .mockResolvedValueOnce({ success: true, data: mappingResult });
         renderPage();
         const { user, dialog } = await openMapping();
         await fillAndSubmitMapping(dialog, user);
@@ -627,7 +723,7 @@ describe('Inventory facility-safe operations', () => {
         }]);
         expect(JSON.parse(JSON.stringify(mocks.inventoryAPI.assignFacility.mock.calls[0][1])))
             .toStrictEqual(mocks.inventoryAPI.assignFacility.mock.calls[0][1]);
-        await act(async () => { resolve({ success: true, data: {} }); });
+        await act(async () => { resolve({ success: true, data: mappingResult }); });
     });
 
     it('uses exact update and delete versions and localizes application rejections without raw messages', async () => {
@@ -789,14 +885,61 @@ describe('Inventory facility-safe operations', () => {
         });
     });
 
-    it('rehydrates an unresolved legacy mapping draft', async () => {
+    it('shows a deterministic unresolved queue and surfaces the next command after definitive clear', async () => {
+        const user = makeUser('VIEWER');
+        useAuthStore.setState({ user, isAuthenticated: true });
+        const principal = `${user.companyId}:${user.id}`;
+        const adjustment = getInventoryCommand(principal, 'adjustment', inventoryItem.id, {
+            type: 'REMOVE', quantity: 2, reason: 'Queue first', expectedVersion: 7,
+        });
+        const mapping = getInventoryCommand(principal, 'facility-mapping', legacyItem.id, {
+            facilityId: 'facility-2', reason: 'Queue second', expectedVersion: 4,
+        });
+
+        renderPage();
+        expect(await screen.findByText('inventory.unresolvedCommandsPending:2')).toBeInTheDocument();
+        const adjustmentDialog = await screen.findByRole('dialog', { name: 'inventory.adjustItemTitle:Spark Plug' });
+        await userEvent.setup().click(within(adjustmentDialog).getByRole('button', { name: 'inventory.retrySameCommand' }));
+        await waitFor(() => expect(mocks.inventoryAPI.adjust).toHaveBeenCalledWith('item-1', {
+            ...adjustment.payload,
+            idempotencyKey: adjustment.idempotencyKey,
+        }));
+
+        const mappingDialog = await screen.findByRole('dialog', { name: 'inventory.assignFacilityTitle:Legacy Seal' });
+        expect(within(mappingDialog).getByText('inventory.uncertainRetry')).toBeInTheDocument();
+        expect(within(mappingDialog).getByLabelText('inventory.mappingReason')).toHaveValue('Queue second');
+        expect(screen.getByText('inventory.unresolvedCommandsPending:1')).toBeInTheDocument();
+        expect(mapping.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/i);
+    });
+
+    it('shows a targeted retry when recovery fetch fails instead of silently latching', async () => {
+        const user = makeUser('VIEWER');
+        useAuthStore.setState({ user, isAuthenticated: true });
+        getInventoryCommand(`${user.companyId}:${user.id}`, 'adjustment', inventoryItem.id, {
+            type: 'REMOVE', quantity: 2, reason: 'Recover me', expectedVersion: 7,
+        });
+        mocks.inventoryAPI.getById
+            .mockRejectedValueOnce(new Error('recovery offline'))
+            .mockResolvedValueOnce({ success: true, data: inventoryItem });
+
+        renderPage();
+        expect(await screen.findByText('inventory.recoveryFailed:item-1')).toBeInTheDocument();
+        expect(screen.getByText('inventory.unresolvedCommandsPending:1')).toBeInTheDocument();
+        await userEvent.setup().click(screen.getByRole('button', { name: 'inventory.retryRecovery' }));
+        const dialog = await screen.findByRole('dialog', { name: 'inventory.adjustItemTitle:Spark Plug' });
+        expect(within(dialog).getByText('inventory.uncertainRetry')).toBeInTheDocument();
+        expect(mocks.inventoryAPI.getById).toHaveBeenCalledTimes(2);
+    });
+
+    it('rehydrates an unresolved legacy mapping only through the reconciliation list contract', async () => {
         const user = makeUser('VIEWER');
         useAuthStore.setState({ user, isAuthenticated: true });
         const principal = `${user.companyId}:${user.id}`;
         const unresolved = getInventoryCommand(principal, 'facility-mapping', legacyItem.id, {
             facilityId: 'facility-2', reason: 'Verified register', expectedVersion: 4,
         });
-        mocks.inventoryAPI.getById.mockResolvedValueOnce({ success: true, data: { ...legacyItem, version: 99 } });
+        mocks.inventoryAPI.getById.mockRejectedValue(new Error('operational getById must not read quarantined inventory'));
+        mocks.inventoryAPI.getLegacyUnassigned.mockResolvedValueOnce({ success: true, data: [legacyItem] });
 
         renderPage();
         const dialog = await screen.findByRole('dialog', { name: 'inventory.assignFacilityTitle:Legacy Seal' });
@@ -811,6 +954,8 @@ describe('Inventory facility-safe operations', () => {
             expectedVersion: 4,
             idempotencyKey: unresolved.idempotencyKey,
         });
+        expect(mocks.inventoryAPI.getById).not.toHaveBeenCalled();
+        expect(mocks.inventoryAPI.getLegacyUnassigned).toHaveBeenCalled();
     });
 
     it('invalidates only mutable inventory roots and never capabilities or legacy after adjustment', async () => {
@@ -832,7 +977,7 @@ describe('Inventory facility-safe operations', () => {
     it('keeps insufficient-stock recovery actionable without triggering a capability refresh', async () => {
         mocks.inventoryAPI.adjust
             .mockRejectedValueOnce({ response: { status: 409, data: { error: 'low', errorCode: 'INSUFFICIENT_STOCK' } } })
-            .mockResolvedValueOnce({ success: true, data: {} });
+            .mockResolvedValueOnce({ success: true, data: adjustmentResult });
         mocks.inventoryAPI.getById.mockResolvedValueOnce({ success: true, data: { ...inventoryItem, currentStock: 1, version: 9 } });
         renderPage();
         const { user, dialog } = await openAdjustment();
@@ -850,9 +995,10 @@ describe('Inventory facility-safe operations', () => {
         renderPage();
         const filter = await screen.findByRole('combobox', { name: 'inventory.facilityFilter' });
         await waitFor(() => expect(filter).toHaveValue(''));
-        await waitFor(() => expect(mocks.inventoryAPI.getAll).toHaveBeenLastCalledWith(
-            expect.not.objectContaining({ facilityId: 'revoked-facility' }),
-        ));
+        await waitFor(() => expect(mocks.inventoryAPI.getAll).toHaveBeenCalled());
+        expect(mocks.inventoryAPI.getAll.mock.calls.every(([params]) => (
+            params.facilityId !== 'revoked-facility'
+        ))).toBe(true);
     });
 
     it.each(['create', 'mapping'] as const)('closes a %s draft when its selected facility is revoked live and never submits it', async (workflow) => {
@@ -882,6 +1028,43 @@ describe('Inventory facility-safe operations', () => {
         await user.click(within(dialog).getByRole('button', { name: 'inventory.assignFacilityAction' }));
         expect(await within(dialog).findByText('inventory.reasonRequired')).toBeInTheDocument();
         expect(mocks.inventoryAPI.assignFacility).not.toHaveBeenCalled();
+    });
+
+    it.each(['1.5', 'Infinity', '2147483648'])('rejects invalid adjustment quantity %s without locking the modal', async (quantity) => {
+        renderPage();
+        const { user, dialog } = await openAdjustment();
+        const input = within(dialog).getByLabelText('inventory.quantity');
+        fireEvent.change(input, { target: { value: quantity } });
+        await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
+        expect(mocks.inventoryAPI.adjust).not.toHaveBeenCalled();
+        expect(within(dialog).getByRole('button', { name: 'common.cancel' })).toBeEnabled();
+        await user.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('rejects overlong adjustment and mapping reasons without API calls or submit deadlocks', async () => {
+        const overlong = 'x'.repeat(1001);
+        renderPage();
+        let { user, dialog } = await openAdjustment();
+        await user.selectOptions(within(dialog).getByLabelText('inventory.movementType'), 'REMOVE');
+        fireEvent.change(within(dialog).getByLabelText('inventory.movementReason'), { target: { value: overlong } });
+        await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
+        expect(mocks.inventoryAPI.adjust).not.toHaveBeenCalled();
+        expect(within(dialog).getByRole('button', { name: 'common.cancel' })).toBeEnabled();
+        await user.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+
+        ({ user, dialog } = await openMapping());
+        await user.selectOptions(within(dialog).getByLabelText('inventory.facility'), 'facility-1');
+        fireEvent.change(within(dialog).getByLabelText('inventory.mappingReason'), { target: { value: overlong } });
+        await user.click(within(dialog).getByRole('button', { name: 'inventory.assignFacilityAction' }));
+        expect(mocks.inventoryAPI.assignFacility).not.toHaveBeenCalled();
+        expect(within(dialog).getByRole('button', { name: 'common.cancel' })).toBeEnabled();
+    });
+
+    it('reserves a mobile safe lane between inventory actions and the assistant dock', async () => {
+        renderPage();
+        expect(await screen.findByTestId('inventory-mobile-actions-item-1'))
+            .toHaveClass('pr-16', 'sm:pr-0');
     });
 
     it('serializes delete confirmation and stays fail-safe against pending Escape/backdrop closes', async () => {
@@ -916,5 +1099,37 @@ describe('Inventory facility-safe operations', () => {
         await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('inventory.versionConflict'));
         expect(mocks.toast.success).not.toHaveBeenCalledWith('inventory.movementSaved');
         expect(screen.queryByRole('dialog', { name: 'inventory.adjustItemTitle:Spark Plug' })).not.toBeInTheDocument();
+    });
+
+    it.each([
+        null,
+        {},
+        '<html>proxy fallback</html>',
+        { success: true, data: null },
+        { success: true, data: { ...adjustmentResult, kind: 'ASSIGN_FACILITY' } },
+        { success: true, data: { ...adjustmentResult, itemId: 'other-item' } },
+        { success: true, data: { ...adjustmentResult, version: 1.5 } },
+        { success: true, data: { kind: 'ADJUSTMENT', itemId: 'item-1' } },
+    ])('keeps the exact adjustment key and success toast closed for malformed 2xx %#', async (response) => {
+        mocks.inventoryAPI.adjust.mockResolvedValueOnce(response as never);
+        renderPage();
+        const { user, dialog } = await openAdjustment();
+        await user.click(within(dialog).getByRole('button', { name: 'common.save' }));
+        expect(await within(dialog).findByText('inventory.uncertainRetry')).toBeInTheDocument();
+        expect(mocks.toast.success).not.toHaveBeenCalledWith('inventory.movementSaved');
+        expect(getUnresolvedInventoryCommands('company-1:user-VIEWER')).toHaveLength(1);
+    });
+
+    it('keeps a mapping unresolved when a 2xx result names the wrong item', async () => {
+        mocks.inventoryAPI.assignFacility.mockResolvedValueOnce({
+            success: true,
+            data: { ...mappingResult, itemId: 'other-item' },
+        });
+        renderPage();
+        const { user, dialog } = await openMapping();
+        await fillAndSubmitMapping(dialog, user);
+        expect(await within(dialog).findByText('inventory.uncertainRetry')).toBeInTheDocument();
+        expect(mocks.toast.success).not.toHaveBeenCalledWith('inventory.facilityAssigned');
+        expect(getUnresolvedInventoryCommands('company-1:user-VIEWER')).toHaveLength(1);
     });
 });

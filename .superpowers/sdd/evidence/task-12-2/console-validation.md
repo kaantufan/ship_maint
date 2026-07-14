@@ -1,12 +1,12 @@
 # Task 12.2 console validation
 
-Final bundle: `frontend/dist/assets/Inventory-SGRS6cx6.js`
+Final production bundle: `frontend/dist/assets/Inventory-BynCfdhw.js` (SHA-256 `cc1c36daf449b9361e844429d9997e62e858aa2352dd0e738ef7bc55ab0655a6`).
 
-| Phase | Errors | Warnings | Expected result |
+| Phase | Errors | Warnings | Result |
 |---|---:|---:|---|
-| Normal inventory | 0 | 0 | Clean |
-| Injected capability 503 | 2 | 0 | Expected failed-resource messages; mutation controls absent |
-| Injected facility 503 | 2 | 0 | Expected failed-resource messages; facility blocker and retry shown |
-| Routes restored | 0 | 0 | Clean; both fault banners absent and New Item restored |
+| Normal inventory | 0 | 0 | Inventory and mutation controls visible. |
+| Injected capability 503 | 2 expected network errors | 0 | Mutations fail closed; retry alert visible. |
+| Injected facility 503 | 2 expected network errors | 0 | Facility-bound reads/writes fail closed; stale inventory hidden. |
+| Routes restored | 0 | 0 | Alerts gone; inventory, facilities, and New Item restored. |
 
-Both injected failures were deterministic HTTP 503 responses with the structured `SERVICE_UNAVAILABLE` error contract. No unexpected page exception, React warning, unhandled rejection, or post-restore console message was observed.
+The exact browser messages and UI assertions are preserved in `console-transcript.json`. No React warning, page exception, unhandled rejection, or post-restore console message occurred.

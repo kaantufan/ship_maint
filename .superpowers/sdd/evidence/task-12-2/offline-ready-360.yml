@@ -1,124 +1,14 @@
-- generic [ref=e3] [box=0,0,360,803]:
-  - complementary [ref=e4] [box=-256,0,256,800]:
-    - generic [ref=e5] [box=-256,0,255,56]:
-      - generic [ref=e35] [box=-196,11,107,33]:
-        - generic [ref=e36] [box=-196,11,107,20]: Neryth
-        - generic [ref=e37] [box=-196,29,107,15]: Bakım Yönetim Sistemi
-      - button [ref=e38] [cursor=pointer] [box=-49,12,32,32]
-    - navigation [ref=e41] [box=-256,60,255,625]:
-      - paragraph [ref=e42] [box=-248,68,239,24]: Ana Menü
-      - link [ref=e43] [cursor=pointer] [box=-248,94,239,36]:
-        - /url: /
-        - generic [ref=e47] [box=-206,102,34,20]: Panel
-      - link [ref=e48] [cursor=pointer] [box=-248,131,239,36]:
-        - /url: /work-orders
-        - generic [ref=e52] [box=-206,139,61,20]: İş Emirleri
-      - link [ref=e53] [cursor=pointer] [box=-248,169,239,36]:
-        - /url: /maintenance
-        - generic [ref=e57] [box=-206,177,38,20]: Bakım
-      - link [ref=e58] [cursor=pointer] [box=-248,206,239,36]:
-        - /url: /slas
-        - generic [ref=e62] [box=-206,214,128,20]: SLA Yapılandırmaları
-      - link [ref=e63] [cursor=pointer] [box=-248,244,239,36]:
-        - /url: /checklists
-        - generic [ref=e67] [box=-206,252,97,20]: Kontrol Listeleri
-      - paragraph [ref=e68] [box=-248,281,239,36]: Varlıklar
-      - link [ref=e69] [cursor=pointer] [box=-248,319,239,36]:
-        - /url: /facilities
-        - generic [ref=e73] [box=-206,327,48,20]: Tesisler
-      - link [ref=e74] [cursor=pointer] [box=-248,356,239,36]:
-        - /url: /inventory
-        - generic [ref=e78] [box=-206,364,56,20]: Envanter
-      - link [ref=e79] [cursor=pointer] [box=-248,394,239,36]:
-        - /url: /suppliers
-        - generic [ref=e83] [box=-206,402,73,20]: Tedarikçiler
-      - link [ref=e84] [cursor=pointer] [box=-248,431,239,36]:
-        - /url: /purchase-orders
-        - generic [ref=e88] [box=-206,439,117,20]: Satın Alma Emirleri
-      - paragraph [ref=e89] [box=-248,469,239,36]: Referans
-      - link [ref=e90] [cursor=pointer] [box=-248,506,239,36]:
-        - /url: /manuals
-        - generic [ref=e94] [box=-206,514,61,20]: Kılavuzlar
-      - paragraph [ref=e95] [box=-248,544,239,36]: Analizler
-      - link [ref=e96] [cursor=pointer] [box=-248,581,239,36]:
-        - /url: /reports
-        - generic [ref=e100] [box=-206,589,53,20]: Raporlar
-      - paragraph [ref=e101] [box=-248,619,239,36]: Yönetim
-      - link [ref=e102] [cursor=pointer] [box=-248,656,239,36]:
-        - /url: /personnel
-        - generic [ref=e106] [box=-206,664,55,20]: Personel
-      - link [ref=e107] [cursor=pointer] [box=-248,694,239,36]:
-        - /url: /settings
-        - generic [ref=e111] [box=-206,702,44,20]: Ayarlar
-    - generic [ref=e112] [box=-256,685,255,115]:
-      - link [ref=e113] [cursor=pointer] [box=-248,694,239,57]:
-        - /url: /account
-        - generic [ref=e114] [box=-236,706,32,32]: A
-        - generic [ref=e115] [box=-192,704,171,37]:
-          - paragraph [ref=e116] [box=-192,704,171,20]: Admin User
-          - paragraph [ref=e117] [box=-192,724,171,17]: Sistem Yöneticisi
-      - button [ref=e118] [cursor=pointer] [box=-248,753,239,40]:
-        - generic [ref=e121] [box=-206,763,57,20]: Çıkış Yap
-  - generic [ref=e122] [box=0,0,360,803]:
-    - banner [ref=e123] [box=0,0,360,56]:
-      - generic [ref=e124] [box=0,0,360,55]:
-        - button "Operasyonlar" [ref=e125] [cursor=pointer] [box=12,10,36,36]
-        - generic [ref=e128] [box=166,6,178,44]:
-          - button "Turu yeniden başlat" [ref=e129] [cursor=pointer] [box=166,14,36,28]
-          - button "Koyu temaya geç" [ref=e132] [cursor=pointer] [box=210,9,38,38]
-          - button "QR / Barkod Tara" [ref=e136] [cursor=pointer] [box=256,6,44,44]
-          - button "Bildirimler" [ref=e140] [cursor=pointer] [box=308,10,36,36]
-    - main [ref=e143] [box=0,56,360,747]:
-      - generic [ref=e144] [box=16,72,328,635]:
-        - generic [ref=e145] [box=16,72,328,169]:
-          - generic [ref=e146] [box=16,72,328,57]:
-            - generic [ref=e147] [box=16,72,328,32]:
-              - heading "Envanter" [level=1] [ref=e148] [box=16,72,101,32]
-              - button "Bilgi" [ref=e150] [cursor=pointer] [box=125,79,18,18]
-            - paragraph [ref=e153] [box=16,108,328,21]: Stok takibi ve yönetimi
-          - generic [ref=e154] [box=16,145,328,96]:
-            - button "Eski envanter mutabakatı" [ref=e155] [cursor=pointer] [box=16,145,202,44]
-            - button "Yeni Öğe" [ref=e156] [cursor=pointer] [box=16,197,130,44]
-        - generic [ref=e159] [box=16,265,328,224]:
-          - textbox "Envanterde ara..." [ref=e161] [box=16,265,328,50]
-          - generic [ref=e162] [box=15,264,1,1]: Tesise göre filtrele
-          - combobox "Tesise göre filtrele" [ref=e163] [box=16,327,328,50]:
-            - option "Erişilebilen tüm tesisler" [selected] [box=0,0,0,0]
-            - option "Main Facility" [box=0,0,0,0]
-            - option "Remote Facility" [box=0,0,0,0]
-          - button "Düşük Stok" [ref=e164] [cursor=pointer] [box=16,389,328,44]
-          - button "Sadece Eksik" [ref=e165] [cursor=pointer] [box=16,445,328,44]
-        - article [ref=e167] [box=16,513,328,194]:
-          - generic [ref=e168] [box=37,534,286,48]:
-            - generic [ref=e169] [box=37,534,101,48]:
-              - heading "Spark Plug" [level=2] [ref=e170] [box=37,534,101,28]
-              - paragraph [ref=e171] [box=37,562,101,20]: Main Facility
-            - generic [ref=e172] [box=243,534,80,32]: 10 adet
-          - generic [ref=e173] [box=37,594,286,40]:
-            - generic [ref=e174] [box=37,594,139,40]:
-              - term [ref=e175] [box=37,594,139,20]: Parça No
-              - definition [ref=e176] [box=37,614,139,20]: SP-001
-            - generic [ref=e177] [box=184,594,139,40]:
-              - term [ref=e178] [box=184,594,139,20]: Konum
-              - definition [ref=e179] [box=184,614,139,20]: Shelf A
-          - generic [ref=e181] [box=37,642,286,44]:
-            - button "Spark Plug için stok düzelt" [ref=e182] [cursor=pointer] [box=183,642,44,44]
-            - button "Spark Plug kaydını düzenle" [ref=e185] [cursor=pointer] [box=231,642,44,44]
-            - button "Spark Plug kaydını sil" [ref=e188] [cursor=pointer] [box=279,642,44,44]
-  - navigation "Mobil alt gezinme" [ref=e191] [box=0,735,360,65]:
-    - generic [ref=e192] [box=0,736,360,64]:
-      - link "Panel" [ref=e193] [cursor=pointer] [box=6,747,66,43]:
-        - /url: /
-      - link "İş Emirleri" [ref=e198] [cursor=pointer] [box=76,747,66,43]:
-        - /url: /work-orders
-      - link "Tesisler" [ref=e203] [cursor=pointer] [box=147,747,66,43]:
-        - /url: /my-facilities
-      - link "Bakım" [ref=e208] [cursor=pointer] [box=217,747,66,43]:
-        - /url: /maintenance
-      - button "Daha Fazla" [ref=e213] [cursor=pointer] [box=288,747,66,43]
-  - generic [ref=e217] [box=16,522,328,86]:
-    - generic [ref=e220] [box=68,538,204,54]:
-      - paragraph [ref=e221] [box=68,538,204,20]: Çevrimdışı Hazır
-      - paragraph [ref=e222] [box=68,560,204,32]: Uygulama internet olmadan da çalışabilir.
-    - button "Kapat" [ref=e223] [cursor=pointer] [box=284,543,44,44]
-  - button "Asistan" [ref=e227] [cursor=pointer] [box=296,672,48,48]
+capture: offline-ready-mobile
+captured_at: 2026-07-14T19:06:49+03:00
+url: http://127.0.0.1:4180/
+bundle: frontend/dist/assets/index-DRDVRfMJ.js
+viewport: { width: 360, height: 800 }
+registration_contract: { register_type: autoUpdate, on_need_refresh: absent }
+toast:
+  title: "Çevrimdışı Hazır"
+  box: { x: 16, y: 522, width: 324, height: 86 }
+  close: { x: 280, y: 543, width: 44, height: 44 }
+assistant: { x: 292, y: 672, width: 48, height: 48 }
+toast_to_assistant_gap_px: 64
+horizontal_overflow: { scroll_width: 360, client_width: 360, overflow: 0 }
+screenshot: output/playwright/task-12-2-r3/offline-ready-360.png
