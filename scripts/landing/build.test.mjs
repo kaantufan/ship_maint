@@ -113,6 +113,17 @@ test('navigation asset contains the progressive-enhancement focus contract', asy
   assert.match(navigation, /\.inert = open/);
 });
 
+test('home loads one hashed motion controller after static chrome', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  const result = await buildLanding({ outDir, publish: false });
+  const html = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  assert.match(result.assetMap['js/motion.js'], /^assets\/motion\.[0-9a-f]{10}\.js$/);
+  assert.match(html, new RegExp(`<script type="module" src="/${result.assetMap['js/motion.js'].replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}" defer></script>`));
+  assert.equal((html.match(/assets\/motion\.[0-9a-f]{10}\.js/g) ?? []).length, 1);
+  const product = await readFile(path.join(outDir, 'urun.html'), 'utf8');
+  assert.doesNotMatch(product, /assets\/motion\.[0-9a-f]{10}\.js/);
+});
+
 test('bootstrap preserves the server-rendered locale', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   const result = await buildLanding({ outDir, publish: false });

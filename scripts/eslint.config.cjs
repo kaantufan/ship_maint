@@ -58,4 +58,10 @@ module.exports = [
             sourceType: 'module',
         },
     },
+    {
+        files: ['scripts/landing/public-src/js/**/*.js'],
+        languageOptions: {
+            sourceType: 'module',
+        },
+    },
 ];

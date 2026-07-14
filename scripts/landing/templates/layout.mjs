@@ -124,6 +124,11 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
     renderAssetLink(assetMap, 'css/base.css', 'rel="stylesheet"'),
     routeId === 'home' ? renderAssetLink(assetMap, 'css/home.css', 'rel="stylesheet"') : '',
   ].filter(Boolean).join('\n    ');
+  const scripts = [
+    renderAssetScript(assetMap, 'js/bootstrap.js'),
+    renderAssetScript(assetMap, 'js/navigation.js'),
+    routeId === 'home' ? renderAssetScript(assetMap, 'js/motion.js') : '',
+  ].filter(Boolean).join('\n    ');
   return `<!doctype html>
 <html lang="${escapeHtml(language.locale)}">
   <head>
@@ -151,8 +156,7 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
     ${nav}
     <main id="main-content" tabindex="-1" data-nav-background>${body}</main>
     ${footer}
-    ${renderAssetScript(assetMap, 'js/bootstrap.js')}
-    ${renderAssetScript(assetMap, 'js/navigation.js')}
+    ${scripts}
   </body>
 </html>`;
 }

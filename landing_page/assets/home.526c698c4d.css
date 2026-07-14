@@ -602,6 +602,51 @@
   }
 }
 
+/* The document is already complete without this enhancement. The timeline
+   only adds a gentle reveal after motion.js has established the full mode. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    html[data-motion="full"] .home-section__index {
+      animation: home-index-enter linear both;
+      animation-range: entry 0% cover 35%;
+      animation-timeline: view(block);
+    }
+
+    html[data-motion="full"] .home-story__states::after {
+      position: absolute;
+      inset: 1.7rem auto 1.7rem 1.2rem;
+      inline-size: 2px;
+      background: var(--amber);
+      content: '';
+      transform: scaleY(0.2);
+      transform-origin: top;
+      animation: home-story-line linear both;
+      animation-range: entry 0% cover 72%;
+      animation-timeline: view(block);
+    }
+
+    @keyframes home-index-enter {
+      from { opacity: 0.74; transform: translateY(0.65rem); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes home-story-line {
+      from { transform: scaleY(0.2); }
+      to { transform: scaleY(1); }
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-motion="reduce"] {
+    scroll-behavior: auto;
+  }
+
+  html[data-motion="reduce"] .home-story__states::after {
+    display: none;
+  }
+}
+
 @media (max-width: 47.99rem) {
   .home-hero__media {
     aspect-ratio: 4 / 5;
