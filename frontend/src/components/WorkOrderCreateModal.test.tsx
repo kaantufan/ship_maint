@@ -226,12 +226,14 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         renderModal();
 
         await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.type(screen.getByPlaceholderText('workOrders.workOrderTitle'), 'Revoked component access');
         const system = await screen.findByRole('combobox', { name: 'System' });
         await user.selectOptions(system, 'system-1');
 
         expect(await screen.findByText('components.accessChanged')).toBeInTheDocument();
         expect(screen.getByRole('combobox', { name: 'Part' })).toHaveValue('');
         expect(system).toHaveValue('');
+        expect(screen.getByRole('button', { name: 'common.create' })).toBeDisabled();
         const retry = screen.getByRole('button', { name: 'components.retry' });
         const systemsCallsBeforeRetry = mocks.clientGet.mock.calls.filter(([url]) => url === '/systems').length;
         await user.click(retry);
@@ -313,10 +315,8 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         expect(reopenedPart).toHaveValue('');
         expect(screen.queryByRole('option', { name: 'Revoked Engine' })).not.toBeInTheDocument();
         await user.type(screen.getByPlaceholderText('workOrders.workOrderTitle'), 'Authorized scope check');
-        await user.click(screen.getByRole('button', { name: 'common.create' }));
-        await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
-        expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('systemId');
-        expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('partId');
+        expect(screen.getByRole('button', { name: 'common.create' })).toBeDisabled();
+        expect(mocks.create).not.toHaveBeenCalled();
         secondRequest.reject(apiError(403));
         await screen.findByText('components.accessChanged');
     });
@@ -367,6 +367,97 @@ describe('WorkOrderCreateModal deterministic component cascade', () => {
         fireEvent.change(facility, { target: { value: 'facility-2' } });
         expect(system).toHaveValue('');
         expect(part).toHaveValue('');
+    });
+
+    it('blocks preselected cascade submission during a deferred refetch and after a 500 error', async () => {
+        const user = userEvent.setup();
+        mocks.create.mockResolvedValue({});
+        mocks.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
+            ? [{ id: 'system-1', name: 'Engine' }]
+            : [{ id: 'part-1', name: 'Spark Plug' }] } }));
+        const view = renderModal();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(await screen.findByRole('combobox', { name: 'System' }), 'system-1');
+        await user.selectOptions(await screen.findByRole('combobox', { name: 'Part' }), 'part-1');
+        await user.type(screen.getByPlaceholderText('workOrders.workOrderTitle'), 'Replace spark plug');
+
+        const refetch = deferred<{ data: { data: never[] } }>();
+        mocks.clientGet.mockImplementation((url: string) => url === '/systems'
+            ? refetch.promise
+            : Promise.resolve({ data: { data: [{ id: 'part-1', name: 'Spark Plug' }] } }));
+        const refetchPromise = view.client.refetchQueries({ queryKey: ['systems', 'facility-1'], exact: true });
+        await screen.findByText('components.systemsLoading');
+
+        const create = screen.getByRole('button', { name: 'common.create' }) as HTMLButtonElement;
+        expect(create).toBeDisabled();
+        create.disabled = false;
+        fireEvent.click(create);
+        expect(mocks.create).not.toHaveBeenCalled();
+        create.disabled = true;
+
+        refetch.reject(new Error('systems unavailable'));
+        await refetchPromise;
+        await screen.findByText('components.systemsLoadError');
+        expect(create).toBeDisabled();
+        create.disabled = false;
+        fireEvent.click(create);
+        expect(mocks.create).not.toHaveBeenCalled();
+        create.disabled = true;
+    });
+
+    it('reconciles a selected system omitted by an authoritative 200 before creating', async () => {
+        const user = userEvent.setup();
+        mocks.create.mockResolvedValue({});
+        mocks.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
+            ? [{ id: 'system-1', name: 'Engine' }]
+            : [{ id: 'part-1', name: 'Spark Plug' }] } }));
+        const view = renderModal();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        const system = await screen.findByRole('combobox', { name: 'System' });
+        const part = screen.getByRole('combobox', { name: 'Part' });
+        await user.selectOptions(system, 'system-1');
+        await user.selectOptions(await screen.findByRole('combobox', { name: 'Part' }), 'part-1');
+        await user.type(screen.getByPlaceholderText('workOrders.workOrderTitle'), 'Reconciled work order');
+
+        mocks.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
+            ? [{ id: 'system-2', name: 'Auxiliary' }]
+            : [{ id: 'part-1', name: 'Spark Plug' }] } }));
+        await view.client.refetchQueries({ queryKey: ['systems', 'facility-1'], exact: true });
+
+        await waitFor(() => expect(system).toHaveValue(''));
+        expect(part).toHaveValue('');
+        await user.click(screen.getByRole('button', { name: 'common.create' }));
+        await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+        expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('systemId');
+        expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('partId');
+    });
+
+    it('reconciles a selected component omitted by an authoritative 200 before creating', async () => {
+        const user = userEvent.setup();
+        mocks.create.mockResolvedValue({});
+        mocks.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
+            ? [{ id: 'system-1', name: 'Engine' }]
+            : [{ id: 'part-1', name: 'Spark Plug' }] } }));
+        const view = renderModal();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(await screen.findByRole('combobox', { name: 'System' }), 'system-1');
+        const part = await screen.findByRole('combobox', { name: 'Part' });
+        await user.selectOptions(part, 'part-1');
+        await user.type(screen.getByPlaceholderText('workOrders.workOrderTitle'), 'Reconciled component');
+
+        mocks.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
+            ? [{ id: 'system-1', name: 'Engine' }]
+            : [{ id: 'part-2', name: 'Oil Filter' }] } }));
+        await view.client.refetchQueries({ queryKey: ['parts', 'system-1'], exact: true });
+
+        await waitFor(() => expect(part).toHaveValue(''));
+        await user.click(screen.getByRole('button', { name: 'common.create' }));
+        await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+        expect(mocks.create.mock.calls[0][0]).toMatchObject({ systemId: 'system-1' });
+        expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('partId');
     });
 
     it('clears cascade selections across close and reopen', async () => {

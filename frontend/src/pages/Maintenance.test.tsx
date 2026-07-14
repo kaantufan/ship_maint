@@ -364,6 +364,7 @@ describe('Maintenance deterministic component cascade', () => {
         expect(await screen.findByText('components.accessChanged')).toBeInTheDocument();
         expect(system).toHaveValue('');
         expect(part).toHaveValue('');
+        expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
         const retry = screen.getByRole('button', { name: 'components.retry' });
         const callsBeforeRetry = api.systems.getAll.mock.calls.length;
         fireEvent.click(retry);
@@ -482,6 +483,86 @@ describe('Maintenance deterministic component cascade', () => {
         fireEvent.change(facility, { target: { value: 'facility-2' } });
         expect(system).toHaveValue('');
         expect(part).toHaveValue('');
+    });
+
+    it('blocks preselected cascade submission during a deferred refetch and after a 500 error', async () => {
+        api.systems.getAll.mockResolvedValue({ data: [{ id: 'system-1', name: 'Engine' }] });
+        api.parts.getAll.mockResolvedValue({ data: [{ id: 'part-1', name: 'Spark Plug' }] });
+        api.maintenance.create.mockResolvedValue({});
+        const view = renderPage(makeUser('TECHNICIAN', ['MAINTENANCE_CREATE']));
+        const { facility, system, part } = await openCreateCascade();
+
+        fireEvent.change(facility, { target: { value: 'facility-1' } });
+        await screen.findByRole('option', { name: 'Engine' });
+        fireEvent.change(system, { target: { value: 'system-1' } });
+        await screen.findByRole('option', { name: 'Spark Plug' });
+        fireEvent.change(part, { target: { value: 'part-1' } });
+        fireEvent.change(view.container.querySelector('input[name="performedDate"]')!, { target: { value: '2026-07-14' } });
+        fireEvent.change(view.container.querySelector('textarea[name="workDescription"]')!, { target: { value: 'Replace spark plug' } });
+
+        const refetch = deferred<{ data: never[] }>();
+        api.systems.getAll.mockReturnValue(refetch.promise);
+        const refetchPromise = view.client.refetchQueries({ queryKey: ['systems', 'facility-1'], exact: true });
+        await screen.findByText('components.systemsLoading');
+
+        const save = screen.getByRole('button', { name: 'Save' });
+        expect(save).toBeDisabled();
+        fireEvent.submit(save.closest('form')!);
+        expect(api.maintenance.create).not.toHaveBeenCalled();
+
+        refetch.reject(new Error('systems unavailable'));
+        await refetchPromise;
+        await screen.findByText('components.systemsLoadError');
+        expect(save).toBeDisabled();
+        fireEvent.submit(save.closest('form')!);
+        expect(api.maintenance.create).not.toHaveBeenCalled();
+    });
+
+    it('clears a selected system omitted by an authoritative 200 and never submits its stale IDs', async () => {
+        api.systems.getAll.mockResolvedValue({ data: [{ id: 'system-1', name: 'Engine' }] });
+        api.parts.getAll.mockResolvedValue({ data: [{ id: 'part-1', name: 'Spark Plug' }] });
+        api.maintenance.create.mockResolvedValue({});
+        const view = renderPage(makeUser('TECHNICIAN', ['MAINTENANCE_CREATE']));
+        const { facility, system, part } = await openCreateCascade();
+
+        fireEvent.change(facility, { target: { value: 'facility-1' } });
+        await screen.findByRole('option', { name: 'Engine' });
+        fireEvent.change(system, { target: { value: 'system-1' } });
+        await screen.findByRole('option', { name: 'Spark Plug' });
+        fireEvent.change(part, { target: { value: 'part-1' } });
+        fireEvent.change(view.container.querySelector('input[name="performedDate"]')!, { target: { value: '2026-07-14' } });
+        fireEvent.change(view.container.querySelector('textarea[name="workDescription"]')!, { target: { value: 'Reconcile system' } });
+
+        api.systems.getAll.mockResolvedValue({ data: [{ id: 'system-2', name: 'Auxiliary' }] });
+        await view.client.refetchQueries({ queryKey: ['systems', 'facility-1'], exact: true });
+
+        await waitFor(() => expect(system).toHaveValue(''));
+        expect(part).toHaveValue('');
+        fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form')!);
+        expect(api.maintenance.create).not.toHaveBeenCalled();
+    });
+
+    it('clears a selected component omitted by an authoritative 200 and never submits its stale ID', async () => {
+        api.systems.getAll.mockResolvedValue({ data: [{ id: 'system-1', name: 'Engine' }] });
+        api.parts.getAll.mockResolvedValue({ data: [{ id: 'part-1', name: 'Spark Plug' }] });
+        api.maintenance.create.mockResolvedValue({});
+        const view = renderPage(makeUser('TECHNICIAN', ['MAINTENANCE_CREATE']));
+        const { facility, system, part } = await openCreateCascade();
+
+        fireEvent.change(facility, { target: { value: 'facility-1' } });
+        await screen.findByRole('option', { name: 'Engine' });
+        fireEvent.change(system, { target: { value: 'system-1' } });
+        await screen.findByRole('option', { name: 'Spark Plug' });
+        fireEvent.change(part, { target: { value: 'part-1' } });
+        fireEvent.change(view.container.querySelector('input[name="performedDate"]')!, { target: { value: '2026-07-14' } });
+        fireEvent.change(view.container.querySelector('textarea[name="workDescription"]')!, { target: { value: 'Reconcile component' } });
+
+        api.parts.getAll.mockResolvedValue({ data: [{ id: 'part-2', name: 'Oil Filter' }] });
+        await view.client.refetchQueries({ queryKey: ['parts', 'system-1'], exact: true });
+
+        await waitFor(() => expect(part).toHaveValue(''));
+        fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form')!);
+        expect(api.maintenance.create).not.toHaveBeenCalled();
     });
 
     it('clears facility, system, and component across close and reopen', async () => {

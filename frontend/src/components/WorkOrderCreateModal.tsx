@@ -124,6 +124,21 @@ function WorkOrderCreateModal({
         refetchOnMount: 'always',
     });
     const parts: any[] = partsQuery.isFetching || partsQuery.isError ? [] : partsQuery.data || [];
+    const selectedSystemIsInvalid = Boolean(form.systemId)
+        && systemsQuery.isSuccess
+        && !systemsQuery.isFetching
+        && !systemsQuery.data?.some((system: any) => system.id === form.systemId);
+    const selectedPartIsInvalid = Boolean(form.partId)
+        && partsQuery.isSuccess
+        && !partsQuery.isFetching
+        && !partsQuery.data?.some((part: any) => part.id === form.partId);
+    const cascadeSubmissionBlocked = systemsQuery.isFetching
+        || systemsQuery.isError
+        || partsQuery.isFetching
+        || partsQuery.isError
+        || selectedSystemIsInvalid
+        || selectedPartIsInvalid
+        || accessChangedLevel !== null;
 
     const { data: personnelData, isLoading: personnelLoading } = useQuery({
         queryKey: queryKeys.workOrders.assignablePersonnel(form.facilityId || undefined),
@@ -157,6 +172,26 @@ function WorkOrderCreateModal({
             setAccessChangedLevel('parts');
         }
     }, [partsQuery.error, partsQuery.isError]);
+
+    useEffect(() => {
+        if (!systemsQuery.isSuccess || systemsQuery.isFetching) return;
+        setForm((current) => {
+            if (!current.systemId || systemsQuery.data?.some((system: any) => system.id === current.systemId)) {
+                return current;
+            }
+            return { ...current, systemId: '', partId: '' };
+        });
+    }, [systemsQuery.data, systemsQuery.isFetching, systemsQuery.isSuccess]);
+
+    useEffect(() => {
+        if (!partsQuery.isSuccess || partsQuery.isFetching) return;
+        setForm((current) => {
+            if (!current.partId || partsQuery.data?.some((part: any) => part.id === current.partId)) {
+                return current;
+            }
+            return { ...current, partId: '' };
+        });
+    }, [partsQuery.data, partsQuery.isFetching, partsQuery.isSuccess]);
 
     // Repeat issue check (debounced)
     useEffect(() => {
@@ -199,6 +234,7 @@ function WorkOrderCreateModal({
 
     const handleCreate = async () => {
         if (!form.title.trim()) return;
+        if (cascadeSubmissionBlocked) return;
         // B3: facility is mandatory — otherwise the WO is invisible in facility-filtered lists
         if (!form.facilityId) {
             toast.error(i18t('workOrders.facilityRequired'));
@@ -528,7 +564,7 @@ function WorkOrderCreateModal({
                 <button onClick={onClose} className="btn-secondary">{i18t('common.cancel')}</button>
                 <button
                     onClick={handleCreate}
-                    disabled={submitting || !form.title.trim() || !form.facilityId}
+                    disabled={submitting || cascadeSubmissionBlocked || !form.title.trim() || !form.facilityId}
                     className="btn-primary"
                 >
                     {submitting ? i18t('workOrders.creating') : i18t('common.create')}

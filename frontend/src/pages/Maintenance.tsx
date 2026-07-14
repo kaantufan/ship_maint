@@ -156,6 +156,21 @@ export default function Maintenance() {
         staleTime: 0,
         refetchOnMount: 'always',
     });
+    const selectedSystemIsInvalid = Boolean(selectedSystemId)
+        && systemsQuery.isSuccess
+        && !systemsQuery.isFetching
+        && !systemsQuery.data?.some((system: any) => system.id === selectedSystemId);
+    const selectedPartIsInvalid = Boolean(watchedPartId)
+        && partsQuery.isSuccess
+        && !partsQuery.isFetching
+        && !partsQuery.data?.some((part: any) => part.id === watchedPartId);
+    const cascadeSubmissionBlocked = systemsQuery.isFetching
+        || systemsQuery.isError
+        || partsQuery.isFetching
+        || partsQuery.isError
+        || selectedSystemIsInvalid
+        || selectedPartIsInvalid
+        || accessChangedLevel !== null;
 
     useEffect(() => {
         if (systemsQuery.isError && (systemsQuery.error as any)?.response?.status === 403) {
@@ -172,6 +187,21 @@ export default function Maintenance() {
             setAccessChangedLevel('parts');
         }
     }, [partsQuery.error, partsQuery.isError, setValue]);
+
+    useEffect(() => {
+        if (!systemsQuery.isSuccess || systemsQuery.isFetching || !selectedSystemId) return;
+        if (!systemsQuery.data?.some((system: any) => system.id === selectedSystemId)) {
+            setSelectedSystemId('');
+            setValue('partId', '');
+        }
+    }, [selectedSystemId, setValue, systemsQuery.data, systemsQuery.isFetching, systemsQuery.isSuccess]);
+
+    useEffect(() => {
+        if (!partsQuery.isSuccess || partsQuery.isFetching || !watchedPartId) return;
+        if (!partsQuery.data?.some((part: any) => part.id === watchedPartId)) {
+            setValue('partId', '');
+        }
+    }, [partsQuery.data, partsQuery.isFetching, partsQuery.isSuccess, setValue, watchedPartId]);
 
     const createMutation = useMutation({
         mutationFn: (d: any) => maintenanceAPI.create(d),
@@ -253,6 +283,7 @@ export default function Maintenance() {
     };
 
     const onSubmit = (d: MaintenanceForm) => {
+        if (cascadeSubmissionBlocked) return;
         const payload: any = {
             partId: d.partId,
             performedDate: d.performedDate,
@@ -648,7 +679,7 @@ export default function Maintenance() {
 
                     <div className="flex justify-end gap-3 pt-3 border-t border-n-border">
                         <button type="button" onClick={closeCreate} className="btn-secondary">{i18t('common.cancel', 'Cancel')}</button>
-                        <button type="submit" disabled={createMutation.isPending} className="btn-primary">
+                        <button type="submit" disabled={createMutation.isPending || cascadeSubmissionBlocked} className="btn-primary">
                             {createMutation.isPending ? <Loader2 size={16} className="animate-spin mr-2" /> : null}
                             {i18t('common.save', 'Save')}
                         </button>
