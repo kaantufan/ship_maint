@@ -221,9 +221,9 @@ sub-checkpoint starts until the previous commit has an independent
 
 #### Task 12.1: Typed frontend boundary and BOM selector
 
-- [ ] **Step 1:** Align `shared/types/index.ts`, `frontend/src/services/api/inventory.ts`, and API exports with the exact create/update/delete/adjust/map contracts. Create requires a non-null facility; clearable update fields use `null`; delete always requires `expectedVersion`.
-- [ ] **Step 2:** Add `queryKeys.inventory.forBom(facilityId)` and make `frontend/src/pages/FacilityDetail.tsx` request only inventory from the maintained component's facility.
-- [ ] **Step 3:** Extend `frontend/src/services/queryKeys.test.ts` and `frontend/src/pages/FacilityDetail.test.tsx`; run frontend type/build/lint gates; independent review; commit `refactor(inventory): type facility stock client`.
+- [x] **Step 1:** Align `shared/types/index.ts`, `frontend/src/services/api/inventory.ts`, and API exports with the exact create/update/delete/adjust/map contracts. Create requires a non-null facility; clearable update fields use `null`; delete always requires `expectedVersion`.
+- [x] **Step 2:** Add `queryKeys.inventory.forBom(facilityId)` and make `frontend/src/pages/FacilityDetail.tsx` request only inventory from the maintained component's facility.
+- [x] **Step 3:** Extend `frontend/src/services/queryKeys.test.ts` and `frontend/src/pages/FacilityDetail.test.tsx`; run frontend type/build/lint gates; independent review; commit `refactor(inventory): type facility stock client`.
 
 #### Task 12.2: Inventory UI and i18n
 
