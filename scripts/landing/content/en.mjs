@@ -95,6 +95,79 @@ const enProduct = Object.freeze({
   ]),
 });
 
+const enPricing = Object.freeze({
+  badge: 'Private beta',
+  scopeNote: 'Scope and pricing are shared in writing after the demo, based on facility count and rollout needs.',
+  scopeKicker: 'An open frame',
+  scopeTitle: 'The right start comes before a single number.',
+  scopeLead: 'We do not split Neryth into ready-made packages before understanding your maintenance rhythm. First, we describe the flow that should create value.',
+  scope: Object.freeze([
+    Object.freeze({ title: 'Facility context', body: 'Facility count, sector language, and team boundaries shape the starting scope.' }),
+    Object.freeze({ title: 'Operating flow', body: 'We assess the work order, field evidence, and reporting need through one shared scenario.' }),
+    Object.freeze({ title: 'Written proposal', body: 'After the conversation, we send the scope, data needs, and practical starting path in writing.' }),
+  ]),
+  processKicker: 'After the demo',
+  processTitle: 'Three clear outputs for a decision.',
+  steps: Object.freeze([
+    'Facility count, role distribution, and current maintenance rhythm become clear.',
+    'The data and integration boundary for the most important scenario is written down.',
+    'Starting scope and pricing are shared with you in writing after the conversation.',
+  ]),
+  ctaKicker: 'Private beta',
+  ctaTitle: 'Measure the scope together.',
+  ctaBody: 'The 20-minute conversation exists to ask the right questions before we quote a price.',
+  ctaLabel: 'Plan a demo',
+});
+
+const enResources = Object.freeze({
+  introNote: 'Instead of an open library, we start the evaluation with a real maintenance scenario. The route below helps you inspect the product in your own context.',
+  pathKicker: 'Evaluator path',
+  pathTitle: 'Read the product in three short stops.',
+  pathLead: 'See the record chain first, then the language of sectors, then the private-beta starting scope. Each stop opens a real local page.',
+  pathSteps: Object.freeze([
+    Object.freeze({ route: 'product', label: 'Explore the product flow' }),
+    Object.freeze({ route: 'sectors', label: 'Open the sector atlas' }),
+    Object.freeze({ route: 'pricing', label: 'Read the private-beta scope' }),
+  ]),
+  noteKicker: 'Evaluate together',
+  noteTitle: 'The answer lives in your operating context.',
+  noteBody: 'Rather than sending a ready-made PDF or an empty content card, we discuss your most urgent maintenance scenario and define the necessary evidence together.',
+  noteCta: 'Talk with the team',
+});
+
+const enAbout = Object.freeze({
+  quoteLabel: 'Neryth working approach',
+  quote: 'A good maintenance record carries the work from the field to the manager’s decision without losing its context.',
+  quoteCaption: 'The measure behind the Neryth product idea',
+  principlesKicker: 'How we work',
+  principlesTitle: 'Keep the boundaries while making the work clearer.',
+  principlesLead: 'Before being a claim on a homepage, Neryth is a working approach that takes the context carried by maintenance teams seriously.',
+  principles: Object.freeze([
+    Object.freeze({ title: 'Start in the field', body: 'Our first question is what signal the team actually records and where the record breaks.' }),
+    Object.freeze({ title: 'Protect the record chain', body: 'When the work order, evidence, and closing stay connected, the decision becomes easier to understand.' }),
+    Object.freeze({ title: 'Speak in measures', body: 'Every start makes the scope, data needs, and success measure explicit in writing.' }),
+  ]),
+  ctaKicker: 'See the approach in your field',
+  ctaTitle: 'Start with your maintenance scenario.',
+  ctaBody: 'One realistic flow can show whether Neryth has a meaningful place in your operation.',
+  ctaLabel: 'Talk with the team',
+});
+
+const enContact = Object.freeze({
+  primaryCta: 'Plan a demo by email',
+  agendaKicker: '20 minutes',
+  agendaTitle: 'What do we clarify together?',
+  agendaLead: 'This is not a sales form or an automated signup flow. Share your context in a short email; we will prepare the conversation around these three steps.',
+  agenda: Object.freeze([
+    Object.freeze({ title: 'Listen to context', body: 'We learn your sector, facility count, and the maintenance step that costs the team the most time today.' }),
+    Object.freeze({ title: 'Choose one scenario', body: 'Together, we follow one work order from opening through evidence to closing.' }),
+    Object.freeze({ title: 'Write the next step', body: 'Scope, data needs, and a practical starting path become a clear note at the end of the conversation.' }),
+  ]),
+  channelKicker: 'Direct channel',
+  channelTitle: 'Start with an email.',
+  channelBody: 'The link below opens a prepared draft where you can add your sector, facility count, and most urgent maintenance scenario.',
+});
+
 export const en = Object.freeze({
   locale: 'en',
   direction: 'ltr',
@@ -102,6 +175,10 @@ export const en = Object.freeze({
   alternateLanguageName: 'Türkçe',
   sectorAtlas: enSectorAtlas,
   product: enProduct,
+  pricing: enPricing,
+  resources: enResources,
+  about: enAbout,
+  contact: enContact,
   home: Object.freeze({
     hero: Object.freeze({
       eyebrow: '11 sectors · One record chain',

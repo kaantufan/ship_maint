@@ -15,7 +15,11 @@ function setHash(id) {
   globalThis.history.replaceState(null, '', url);
 }
 
-export function activateSector(id, { updateHash = false, focus = false } = {}) {
+function scrollToPanel(id) {
+  globalThis.document?.getElementById(`sector-panel-${id}`)?.scrollIntoView({ block: 'start', behavior: 'auto' });
+}
+
+export function activateSector(id, { updateHash = false, focus = false, scroll = false } = {}) {
   if (!root || !tabs.length || !panels.length) return;
   const activeId = normalizeId(id);
   if (!activeId) return;
@@ -30,6 +34,7 @@ export function activateSector(id, { updateHash = false, focus = false } = {}) {
   for (const panel of panels) panel.hidden = panel.dataset.sectorPanel !== activeId;
   if (select) select.value = activeId;
   if (updateHash) setHash(activeId);
+  if (scroll) scrollToPanel(activeId);
 }
 
 function moveTab(currentId, direction) {
@@ -40,11 +45,12 @@ function moveTab(currentId, direction) {
 }
 
 if (root) {
-  const initialId = normalizeId(globalThis.location?.hash);
-  activateSector(initialId, { updateHash: false });
+  const initialHash = globalThis.location?.hash ?? '';
+  const initialId = normalizeId(initialHash);
+  activateSector(initialId, { updateHash: false, scroll: Boolean(initialHash) });
 
   for (const tab of tabs) {
-    tab.addEventListener('click', () => activateSector(tab.dataset.sectorTab, { updateHash: true, focus: false }));
+    tab.addEventListener('click', () => activateSector(tab.dataset.sectorTab, { updateHash: true, focus: false, scroll: true }));
     tab.addEventListener('keydown', (event) => {
       if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
         event.preventDefault();
@@ -67,5 +73,5 @@ if (root) {
     globalThis.document?.getElementById(`sector-panel-${normalizeId(select.value)}`)?.scrollIntoView({ block: 'start' });
   });
 
-  globalThis.addEventListener('hashchange', () => activateSector(globalThis.location.hash, { updateHash: false }));
+  globalThis.addEventListener('hashchange', () => activateSector(globalThis.location.hash, { updateHash: false, scroll: true }));
 }

@@ -364,6 +364,418 @@
   font-weight: 800;
 }
 
+/* Honest evaluator routes use the same editorial grid as the product proof,
+   but keep their claims deliberately specific: no tier cards, fake people, or
+   empty resource shelves. */
+.page-intro--pricing,
+.page-intro--resources,
+.page-intro--about,
+.page-intro--contact {
+  position: relative;
+}
+
+.page-intro--pricing h1,
+.page-intro--resources h1,
+.page-intro--about h1,
+.page-intro--contact h1 {
+  max-inline-size: 11ch;
+}
+
+.beta-badge {
+  display: inline-flex;
+  inline-size: fit-content;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--amber);
+  margin: 0;
+  color: var(--petroleum);
+  font-size: 0.76rem;
+  font-weight: 850;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.beta-badge__dot {
+  inline-size: 0.55rem;
+  block-size: 0.55rem;
+  border-radius: 50%;
+  background: var(--amber);
+}
+
+.honest-scope,
+.honest-process,
+.resource-path,
+.about-principles,
+.contact-agenda {
+  border-block-start: 1px solid var(--line);
+}
+
+.honest-scope {
+  display: grid;
+  grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr);
+  gap: clamp(2rem, 8vw, 8rem);
+  padding-block: clamp(3.5rem, 9vw, 8rem);
+}
+
+.honest-scope__intro,
+.honest-process > div,
+.resource-path__header,
+.about-principles__intro,
+.contact-agenda__intro {
+  align-self: start;
+}
+
+.honest-scope h2,
+.honest-process h2,
+.resource-path h2,
+.about-principles h2,
+.contact-agenda h2,
+.resource-note h2,
+.contact-channel h2 {
+  max-inline-size: 17ch;
+  margin: 0.6rem 0 0;
+  color: var(--petroleum);
+  font-size: clamp(2rem, 4.5vw, 4.6rem);
+  font-weight: 850;
+  letter-spacing: -0.075em;
+  line-height: 0.94;
+  text-wrap: balance;
+}
+
+.honest-scope__intro > p:last-child,
+.resource-path__header > p:last-child,
+.about-principles__intro > p:last-child,
+.contact-agenda__intro > p:last-child,
+.resource-note p,
+.contact-channel p {
+  max-inline-size: 38rem;
+  margin-block-start: 1rem;
+  color: var(--ink-muted);
+  font-size: 1.02rem;
+  line-height: 1.5;
+}
+
+.honest-scope__list,
+.about-principles__list,
+.contact-agenda__list {
+  display: grid;
+  gap: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.honest-scope__item,
+.about-principles__list > li,
+.contact-agenda__list > li {
+  display: grid;
+  grid-template-columns: 3.4rem minmax(0, 1fr);
+  gap: 1rem;
+  padding-block: 1.35rem;
+  border-block-end: 1px solid var(--line);
+}
+
+.honest-scope__item:first-child,
+.about-principles__list > li:first-child,
+.contact-agenda__list > li:first-child {
+  padding-block-start: 0;
+}
+
+.honest-scope__item:last-child,
+.about-principles__list > li:last-child,
+.contact-agenda__list > li:last-child {
+  border-block-end: 0;
+  padding-block-end: 0;
+}
+
+.honest-scope__number,
+.about-principles__number,
+.contact-agenda__number {
+  color: var(--amber);
+  font-size: clamp(1.6rem, 3vw, 2.7rem);
+  font-weight: 900;
+  letter-spacing: -0.08em;
+  line-height: 1;
+}
+
+.honest-scope h3,
+.about-principles h3,
+.contact-agenda h3 {
+  margin: 0;
+  color: var(--petroleum);
+  font-size: clamp(1.15rem, 2vw, 1.55rem);
+  font-weight: 850;
+  letter-spacing: -0.045em;
+}
+
+.honest-scope__item p,
+.about-principles__list p,
+.contact-agenda__list p {
+  max-inline-size: 34rem;
+  margin: 0.45rem 0 0;
+  color: var(--ink-muted);
+  line-height: 1.5;
+}
+
+.honest-process {
+  display: grid;
+  grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.25fr);
+  gap: clamp(2rem, 8vw, 8rem);
+  padding-block: clamp(3.5rem, 9vw, 8rem);
+  background: color-mix(in srgb, var(--amber) 7%, var(--paper));
+}
+
+.honest-process > ol {
+  display: grid;
+  gap: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.honest-process > ol li {
+  display: grid;
+  grid-template-columns: 2.6rem minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+  padding-block: 0.9rem;
+  border-block-end: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+}
+
+.honest-process > ol li:first-child {
+  padding-block-start: 0;
+}
+
+.honest-process > ol li:last-child {
+  border-block-end: 0;
+  padding-block-end: 0;
+}
+
+.honest-process > ol li > span {
+  color: var(--teal-link);
+  font-size: 0.8rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+}
+
+.honest-process > ol p {
+  max-inline-size: 34rem;
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.05rem;
+  line-height: 1.42;
+}
+
+.page-cta {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 2rem;
+  padding-block: clamp(3.5rem, 9vw, 8rem);
+}
+
+.page-cta h2 {
+  max-inline-size: 15ch;
+  margin: 0.6rem 0 0;
+  color: var(--petroleum);
+  font-size: clamp(2.25rem, 5vw, 5.1rem);
+  font-weight: 850;
+  letter-spacing: -0.08em;
+  line-height: 0.92;
+}
+
+.page-cta p:not(.eyebrow) {
+  max-inline-size: 36rem;
+  margin: 1rem 0 0;
+  color: var(--ink-muted);
+  line-height: 1.5;
+}
+
+.page-cta__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+
+.resource-path {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: clamp(2rem, 8vw, 8rem);
+  padding-block: clamp(3.5rem, 9vw, 8rem);
+}
+
+.resource-path__list {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.resource-path__list li {
+  border-block-end: 1px solid var(--line);
+}
+
+.resource-path__list a {
+  display: grid;
+  grid-template-columns: 2.7rem minmax(0, 1fr) auto;
+  gap: 1rem;
+  align-items: center;
+  min-block-size: 4.8rem;
+  color: var(--petroleum);
+  font-size: clamp(1.1rem, 2vw, 1.45rem);
+  font-weight: 850;
+  letter-spacing: -0.04em;
+  text-decoration: none;
+}
+
+.resource-path__list a:hover {
+  color: var(--teal-link);
+}
+
+.resource-path__number {
+  color: var(--amber);
+  font-size: 0.8rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+}
+
+.resource-note,
+.contact-channel,
+.about-quote {
+  display: grid;
+  grid-template-columns: minmax(3rem, 0.16fr) minmax(0, 1fr);
+  gap: 1.5rem;
+  padding-block: clamp(3.5rem, 9vw, 8rem);
+  border-block-start: 1px solid var(--line);
+}
+
+.resource-note__mark {
+  color: var(--amber);
+  font-size: clamp(2.2rem, 5vw, 4.5rem);
+  font-weight: 900;
+  letter-spacing: -0.1em;
+  line-height: 0.9;
+}
+
+.resource-note h2,
+.contact-channel h2 {
+  max-inline-size: 15ch;
+}
+
+.resource-note .button {
+  margin-block-start: 1.2rem;
+}
+
+.about-quote {
+  grid-template-columns: minmax(3rem, 0.18fr) minmax(0, 1fr) minmax(8rem, 0.42fr);
+  align-items: end;
+  background: var(--petroleum);
+  color: var(--paper);
+}
+
+.about-quote__mark {
+  margin: 0;
+  color: #f4c96c;
+  font-family: Georgia, serif;
+  font-size: clamp(5rem, 13vw, 12rem);
+  line-height: 0.6;
+}
+
+.about-quote blockquote {
+  max-inline-size: 22ch;
+  margin: 0;
+  color: var(--paper);
+  font-size: clamp(2rem, 5vw, 5.4rem);
+  font-weight: 800;
+  letter-spacing: -0.08em;
+  line-height: 0.94;
+  text-wrap: balance;
+}
+
+.about-quote__caption {
+  max-inline-size: 18ch;
+  margin: 0;
+  color: color-mix(in srgb, var(--paper) 70%, transparent);
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+
+.about-principles {
+  display: grid;
+  grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr);
+  gap: clamp(2rem, 8vw, 8rem);
+  padding-block: clamp(3.5rem, 9vw, 8rem);
+}
+
+.contact-agenda {
+  display: grid;
+  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
+  gap: clamp(2rem, 8vw, 8rem);
+  padding-block: clamp(3.5rem, 9vw, 8rem);
+}
+
+.contact-channel {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  padding-block-end: clamp(4rem, 10vw, 9rem);
+}
+
+.contact-channel__email {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-block-size: 44px;
+  color: var(--teal-link);
+  font-size: clamp(1.1rem, 2.4vw, 1.8rem);
+  font-weight: 850;
+  text-underline-offset: 0.2em;
+}
+
+@media (max-width: 47.99rem) {
+  .honest-scope,
+  .honest-process,
+  .resource-path,
+  .about-principles,
+  .contact-agenda {
+    grid-template-columns: 1fr;
+    gap: 2.6rem;
+  }
+
+  .honest-process > div,
+  .honest-process > ol {
+    inline-size: auto;
+    margin-inline: 0;
+  }
+
+  .page-cta,
+  .contact-channel {
+    align-items: start;
+    flex-direction: column;
+    grid-template-columns: 1fr;
+  }
+
+  .about-quote {
+    grid-template-columns: 3rem minmax(0, 1fr);
+    gap: 0.9rem;
+  }
+
+  .about-quote__caption {
+    grid-column: 2;
+  }
+}
+
+@media (max-width: 35rem) {
+  .honest-scope__item,
+  .about-principles__list > li,
+  .contact-agenda__list > li {
+    grid-template-columns: 2.55rem minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+}
+
 @media (min-width: 48rem) {
   .sector-atlas__header {
     grid-template-columns: minmax(0, 1.1fr) minmax(16rem, 0.9fr);
@@ -408,4 +820,3 @@
     transition: none;
   }
 }
-

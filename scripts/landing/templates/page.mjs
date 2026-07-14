@@ -1,4 +1,6 @@
+import { SALES_EMAIL } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
+import { routeHref } from './route-links.mjs';
 
 export function renderSimplePage({ page, language, locale, routeId }) {
   const isHome = routeId === 'home';
@@ -8,7 +10,7 @@ export function renderSimplePage({ page, language, locale, routeId }) {
     <p class="eyebrow">${escapeHtml(page.eyebrow)}</p>
     <h1 id="page-title">${escapeHtml(page.heading)}</h1>
     <p class="page-intro__lead">${escapeHtml(page.intro)}</p>
-    <div class="page-intro__actions"><a class="button button--amber" href="mailto:sales@neryth.com">${escapeHtml(language.actions.contact)}</a><a class="button button--quiet" href="${locale === 'tr' ? '/urun.html' : '/en/product.html'}">${escapeHtml(actionLabel)}</a></div>
+    <div class="page-intro__actions"><a class="button button--amber" href="mailto:${escapeHtml(SALES_EMAIL)}">${escapeHtml(language.actions.contact)}</a><a class="button button--quiet" href="${escapeHtml(routeHref(locale, 'product'))}">${escapeHtml(actionLabel)}</a></div>
   </section>
   <section class="page-signal container" aria-labelledby="signal-title">
     <div class="page-signal__index" aria-hidden="true">0${isHome ? '1' : '2'}</div>
@@ -16,4 +18,3 @@ export function renderSimplePage({ page, language, locale, routeId }) {
   </section>
 </div>`;
 }
-

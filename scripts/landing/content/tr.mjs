@@ -95,6 +95,79 @@ const trProduct = Object.freeze({
   ]),
 });
 
+const trPricing = Object.freeze({
+  badge: 'Özel beta',
+  scopeNote: 'Kapsam ve fiyat, tesis sayısı ile rollout ihtiyacına göre demo sonrası yazılı paylaşılır.',
+  scopeKicker: 'Açık çerçeve',
+  scopeTitle: 'Tek bir rakamdan önce doğru başlangıç.',
+  scopeLead: 'Neryth’i, gerçek bakım ritminizi görmeden hazır paketlere bölmüyoruz. Önce hangi akışın değer üreteceğini birlikte tarif ediyoruz.',
+  scope: Object.freeze([
+    Object.freeze({ title: 'Tesis bağlamı', body: 'Tesis sayısı, sektör dili ve ekiplerin sorumluluk sınırı başlangıç kapsamının temelini oluşturur.' }),
+    Object.freeze({ title: 'Operasyon akışı', body: 'İş emri, saha kanıtı ve raporlama ihtiyacını aynı senaryo üzerinden değerlendiririz.' }),
+    Object.freeze({ title: 'Yazılı teklif', body: 'Görüşme sonunda kapsam, veri ihtiyacı ve uygun başlangıç yolu size yazılı olarak iletilir.' }),
+  ]),
+  processKicker: 'Demo sonrası',
+  processTitle: 'Karar için üç net çıktı.',
+  steps: Object.freeze([
+    'Tesis sayısı, rol dağılımı ve mevcut bakım ritmi netleşir.',
+    'En kritik senaryo için veri ve entegrasyon sınırı yazılı hâle gelir.',
+    'Başlangıç kapsamı ve fiyat, görüşme sonrası size yazılı iletilir.',
+  ]),
+  ctaKicker: 'Özel beta',
+  ctaTitle: 'Kapsamı birlikte ölçelim.',
+  ctaBody: '20 dakikalık görüşme, fiyat vermeden önce doğru soruları sormak için var.',
+  ctaLabel: 'Demo planla',
+});
+
+const trResources = Object.freeze({
+  introNote: 'Açık bir kütüphane yerine, değerlendirmeyi gerçek bir bakım senaryosu üzerinden ilerletiyoruz. Aşağıdaki rota, ürünü kendi bağlamınızla incelemek için hazırlandı.',
+  pathKicker: 'Değerlendirme rotası',
+  pathTitle: 'Ürünü üç kısa durakta okuyun.',
+  pathLead: 'Önce kayıt zincirini, sonra sektör dilini, ardından başlangıç kapsamını görün. Her durak gerçek bir yerel sayfaya açılır.',
+  pathSteps: Object.freeze([
+    Object.freeze({ route: 'product', label: 'Ürün akışını incele' }),
+    Object.freeze({ route: 'sectors', label: 'Sektör atlasına bak' }),
+    Object.freeze({ route: 'pricing', label: 'Özel beta kapsamını gör' }),
+  ]),
+  noteKicker: 'Birlikte değerlendirelim',
+  noteTitle: 'Sorunuzun cevabı, operasyonunuzun bağlamında.',
+  noteBody: 'Hazır bir PDF veya boş bir içerik kartı göndermek yerine, en acil bakım senaryonuzu konuşup hangi verinin gerekli olduğunu birlikte netleştiriyoruz.',
+  noteCta: 'Ekiple konuşun',
+});
+
+const trAbout = Object.freeze({
+  quoteLabel: 'Neryth çalışma yaklaşımı',
+  quote: 'İyi bir bakım kaydı, sahadaki emeği yöneticinin kararına kadar bozmadan taşır.',
+  quoteCaption: 'Neryth’in ürün fikrini yönlendiren ölçü',
+  principlesKicker: 'Nasıl çalışıyoruz',
+  principlesTitle: 'Sadeleştirirken sınırları koruruz.',
+  principlesLead: 'Neryth bir vitrin iddiasından önce, bakım ekiplerinin her gün taşıdığı bağlamı ciddiye alan bir çalışma yaklaşımıdır.',
+  principles: Object.freeze([
+    Object.freeze({ title: 'Sahadan başlarız', body: 'İlk sorumuz, ekiplerin gerçekten hangi sinyali kaydettiği ve kaydın nerede koptuğudur.' }),
+    Object.freeze({ title: 'Kayıt zincirini koruruz', body: 'İş emri, kanıt ve kapanış birbirinden ayrılmadığında karar daha anlaşılır olur.' }),
+    Object.freeze({ title: 'Ölçülebilir konuşuruz', body: 'Her başlangıçta kapsamı, veri ihtiyacını ve başarı ölçüsünü yazılı hâle getiririz.' }),
+  ]),
+  ctaKicker: 'Yaklaşımı sahada görün',
+  ctaTitle: 'Kendi bakım senaryonuzla başlayın.',
+  ctaBody: 'Neryth’in sizin operasyonunuz için anlamlı olup olmadığını, birlikte baktığımız tek bir gerçekçi akış gösterebilir.',
+  ctaLabel: 'Ekiple konuşun',
+});
+
+const trContact = Object.freeze({
+  primaryCta: 'E-posta ile demo planla',
+  agendaKicker: '20 dakika',
+  agendaTitle: 'Görüşmede neyi netleştiriyoruz?',
+  agendaLead: 'Bu bir satış formu veya otomatik kayıt akışı değil. Kısa bir e-posta ile bağlamınızı paylaşın; görüşmeyi aşağıdaki üç adımla hazırlayalım.',
+  agenda: Object.freeze([
+    Object.freeze({ title: 'Bağlamı dinle', body: 'Sektörünüzü, tesis sayınızı ve bugün en çok zaman alan bakım adımını öğreniriz.' }),
+    Object.freeze({ title: 'Tek senaryo seç', body: 'Bir iş emrinin açılıştan kanıta ve kapanışa nasıl taşınacağını birlikte izleriz.' }),
+    Object.freeze({ title: 'Sonraki adımı yaz', body: 'Kapsam, veri ihtiyacı ve uygun başlangıç yolu görüşme sonunda net bir not hâline gelir.' }),
+  ]),
+  channelKicker: 'Doğrudan kanal',
+  channelTitle: 'E-posta ile başlayalım.',
+  channelBody: 'Aşağıdaki bağlantı, sektörünüzü, tesis sayınızı ve en acil bakım senaryonuzu yazabileceğiniz hazır bir taslak açar.',
+});
+
 export const tr = Object.freeze({
   locale: 'tr',
   direction: 'ltr',
@@ -102,6 +175,10 @@ export const tr = Object.freeze({
   alternateLanguageName: 'English',
   sectorAtlas: trSectorAtlas,
   product: trProduct,
+  pricing: trPricing,
+  resources: trResources,
+  about: trAbout,
+  contact: trContact,
   home: Object.freeze({
     hero: Object.freeze({
       eyebrow: '11 sektör · Tek kayıt zinciri',
