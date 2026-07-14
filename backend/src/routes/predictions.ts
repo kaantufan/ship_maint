@@ -13,7 +13,11 @@ import { matchTechnicians } from '../services/ai/technicianMatching';
 import { cache } from '../config/cache';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import logger from '../config/logger';
-import { FacilityScopeError } from '../services/facilityScopeService';
+import {
+  FacilityScopeError,
+  parseOptionalFacilitySelector,
+  resolveInventoryReaderScope,
+} from '../services/facilityScopeService';
 
 const router = Router();
 
@@ -38,7 +42,32 @@ export function requirePredictionFacility(
   next();
 }
 
-router.use(authenticate, facilityResolver, requirePredictionFacility);
+export function validatePredictionFacilitySelector(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
+  try {
+    const facilityId = parseOptionalFacilitySelector(req.query.facilityId);
+    if (facilityId !== undefined) req.query.facilityId = facilityId;
+    next();
+  } catch (error) {
+    if (error instanceof FacilityScopeError) {
+      res.status(error.status).json({
+        error: { code: error.code, message: error.message },
+      });
+      return;
+    }
+    throw error;
+  }
+}
+
+router.use(
+  authenticate,
+  validatePredictionFacilitySelector,
+  facilityResolver,
+  requirePredictionFacility,
+);
 
 function sendScopedNotFound(res: Response, resource: 'part' | 'work order') {
   const label = resource === 'part' ? 'Part' : 'Work order';
@@ -120,6 +149,7 @@ router.get('/parts-demand/:inventoryItemId', requireRole('VIEWER'), async (req: 
     const companyId = req.user!.companyId;
     const facilityId = req.facility!.id;
     const db = getTenantPrisma(companyId);
+    await resolveInventoryReaderScope(db, req.user!, facilityId);
     const inventoryItem = await db.inventoryItem.findFirst({
       where: {
         id: inventoryItemId,

@@ -1,3 +1,4 @@
+import { UserRole } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -8,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   facilityFindFirst: vi.fn(),
   generatePDF: vi.fn(),
   buildReportHtml: vi.fn(),
+  getStorageService: vi.fn(),
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
@@ -29,7 +31,7 @@ vi.mock('../config/tenantPrisma', () => ({
     $queryRaw: mocks.queryRaw,
   })),
 }));
-vi.mock('../services/storageService', () => ({ getStorageService: vi.fn() }));
+vi.mock('../services/storageService', () => ({ getStorageService: mocks.getStorageService }));
 vi.mock('../config/logger', () => ({ default: mocks.logger }));
 vi.mock('./workerConfig', () => ({ getWorkerConcurrency: vi.fn(() => 2) }));
 
@@ -157,6 +159,77 @@ describe('PDF inventory report low-stock filter', () => {
     expect(mocks.queryRaw).not.toHaveBeenCalled();
     expect(mocks.inventoryFindMany).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [UserRole.SUPER_ADMIN, true, false],
+    [UserRole.ADMIN, true, false],
+    [UserRole.MANAGER, true, true],
+    [UserRole.TECHNICIAN, true, true],
+    [UserRole.VIEWER, true, true],
+    [UserRole.REQUESTER, false, false],
+  ])('re-authorizes current inventory PDF role and facility semantics for %s', async (
+    role,
+    allowed,
+    expectsAssignmentLookup,
+  ) => {
+    mocks.userFindFirst.mockResolvedValue({ id: 'user-a', companyId: 'company-a', role });
+    const job = {
+      id: `job-${role}`,
+      data: {
+        reportType: 'inventory',
+        companyId: 'company-a',
+        facilityId: 'facility-a',
+        generatedBy: 'user-a',
+        storageConfig: { saveToStorage: false },
+      },
+      updateProgress: vi.fn(),
+    } as any;
+
+    if (allowed) {
+      await expect(processPDFJob(job)).resolves.toMatchObject({ success: true });
+      expect(mocks.generatePDF).toHaveBeenCalledOnce();
+      expect(mocks.inventoryFindMany).toHaveBeenCalledOnce();
+      expect(mocks.assignmentFindMany).toHaveBeenCalledTimes(expectsAssignmentLookup ? 1 : 0);
+      expect(mocks.facilityFindFirst).toHaveBeenCalledTimes(expectsAssignmentLookup ? 0 : 1);
+    } else {
+      await expect(processPDFJob(job)).rejects.toMatchObject({ code: 'INSUFFICIENT_ROLE' });
+      expect(mocks.assignmentFindMany).not.toHaveBeenCalled();
+      expect(mocks.facilityFindFirst).not.toHaveBeenCalled();
+      expect(mocks.queryRaw).not.toHaveBeenCalled();
+      expect(mocks.inventoryFindMany).not.toHaveBeenCalled();
+      expect(mocks.generatePDF).not.toHaveBeenCalled();
+      expect(mocks.getStorageService).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([UserRole.SUPER_ADMIN, UserRole.ADMIN])(
+    'keeps %s no-selector PDF scope tenant-wide but active-mapped only',
+    async (role) => {
+      mocks.userFindFirst.mockResolvedValue({ id: 'user-a', companyId: 'company-a', role });
+      const job = {
+        id: `job-${role}`,
+        data: {
+          reportType: 'inventory',
+          companyId: 'company-a',
+          generatedBy: 'user-a',
+          storageConfig: { saveToStorage: false },
+        },
+        updateProgress: vi.fn(),
+      } as any;
+
+      await expect(processPDFJob(job)).resolves.toMatchObject({ success: true });
+
+      expect(mocks.assignmentFindMany).not.toHaveBeenCalled();
+      expect(mocks.facilityFindFirst).not.toHaveBeenCalled();
+      expect(mocks.inventoryFindMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: {
+          companyId: 'company-a',
+          deletedAt: null,
+          facility: { deletedAt: null, isActive: true },
+        },
+      }));
+    },
+  );
 
   it('does not issue raw or Prisma inventory reads for a no-assignment runtime scope', async () => {
     const db = {

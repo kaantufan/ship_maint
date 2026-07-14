@@ -143,6 +143,88 @@ beforeEach(() => {
 
 describe('reports route access control', () => {
   it.each([
+    [UserRole.SUPER_ADMIN, true],
+    [UserRole.ADMIN, true],
+    [UserRole.MANAGER, true],
+    [UserRole.TECHNICIAN, false],
+    [UserRole.VIEWER, false],
+    [UserRole.REQUESTER, false],
+  ])('locks report generation minimum role for %s', (role, allowed) => {
+    const roleMiddleware = getRouteStack('post', '/generate')[1];
+    const req = createMockReq({ user: createMockUser({ role }) });
+    const res = createResponse();
+    const next = vi.fn();
+
+    roleMiddleware(req, res, next);
+
+    if (allowed) {
+      expect(next).toHaveBeenCalledOnce();
+    } else {
+      expect(next).not.toHaveBeenCalled();
+      expect(res.statusCode).toBe(403);
+      expect(res.body.error).toEqual({
+        code: 'INSUFFICIENT_ROLE',
+        message: 'This action requires at least MANAGER role',
+      });
+    }
+  });
+
+  it.each([
+    [UserRole.SUPER_ADMIN, true],
+    [UserRole.ADMIN, true],
+    [UserRole.MANAGER, true],
+    [UserRole.TECHNICIAN, true],
+    [UserRole.VIEWER, true],
+    [UserRole.REQUESTER, false],
+  ])('locks saved report regeneration/export minimum role for %s', (role, allowed) => {
+    for (const [method, path] of [
+      ['get', '/:id'],
+      ['get', '/:id/export/:format'],
+    ] as const) {
+      const roleMiddleware = getRouteStack(method, path)[1];
+      const req = createMockReq({ user: createMockUser({ role }) });
+      const res = createResponse();
+      const next = vi.fn();
+
+      roleMiddleware(req, res, next);
+
+      if (allowed) {
+        expect(next).toHaveBeenCalledOnce();
+      } else {
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('INSUFFICIENT_ROLE');
+      }
+    }
+  });
+
+  it.each([
+    [UserRole.SUPER_ADMIN, null],
+    [UserRole.ADMIN, null],
+    [UserRole.MANAGER, ['facility-a']],
+  ])('derives non-persisted generation scope for %s', async (role, facilityIds) => {
+    mockResolveInventoryReaderScope.mockResolvedValueOnce({ companyId: 'company-1', facilityIds });
+    const handler = getHandler('post', '/generate');
+    const req = createMockReq({
+      user: createMockUser({ role }),
+      body: { reportType: 'INVENTORY_STATUS', filters: {} },
+    });
+    const res = createResponse();
+
+    await handler(req, res);
+
+    expect(mockResolveInventoryReaderScope).toHaveBeenCalledWith(db, req.user, undefined);
+    expect(mockGenerateReport).toHaveBeenCalledWith(
+      'INVENTORY_STATUS',
+      expect.objectContaining({ companyId: 'company-1', facilityId: undefined }),
+      { inventoryScope: { companyId: 'company-1', facilityIds } },
+    );
+    expect(db.report.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ filters: {} }),
+    }));
+  });
+
+  it.each([
     ['get', '/'],
     ['get', '/:id'],
     ['get', '/:id/export/:format'],
@@ -426,6 +508,95 @@ describe('reports route access control', () => {
 });
 
 describe('saved report isolation', () => {
+  it.each([
+    [UserRole.SUPER_ADMIN, null],
+    [UserRole.ADMIN, null],
+    [UserRole.MANAGER, ['facility-a']],
+    [UserRole.TECHNICIAN, ['facility-a']],
+    [UserRole.VIEWER, ['facility-a']],
+  ])('re-derives current inventory scope for saved report reads as %s', async (role, facilityIds) => {
+    db.report.findFirst.mockResolvedValue(savedReport({
+      reportType: 'INVENTORY_STATUS',
+      filters: {},
+    }));
+    mockResolveInventoryReaderScope.mockResolvedValueOnce({ companyId: 'company-1', facilityIds });
+    const handler = getHandler('get', '/:id');
+    const req = createMockReq({
+      user: createMockUser({ role }),
+      params: { id: 'report-1' },
+    });
+    const res = createResponse();
+
+    await handler(req, res);
+
+    expect(mockGenerateReport).toHaveBeenCalledWith(
+      'INVENTORY_STATUS',
+      expect.objectContaining({ companyId: 'company-1' }),
+      { inventoryScope: { companyId: 'company-1', facilityIds } },
+    );
+    expect(res.statusCode).toBe(200);
+  });
+
+  it.each([
+    [UserRole.SUPER_ADMIN, null],
+    [UserRole.ADMIN, null],
+    [UserRole.MANAGER, ['facility-a']],
+    [UserRole.TECHNICIAN, ['facility-a']],
+    [UserRole.VIEWER, ['facility-a']],
+  ])('re-derives current inventory scope for saved report exports as %s', async (role, facilityIds) => {
+    db.report.findFirst.mockResolvedValue(savedReport({
+      reportType: 'INVENTORY_STATUS',
+      filters: {},
+    }));
+    mockResolveInventoryReaderScope.mockResolvedValueOnce({ companyId: 'company-1', facilityIds });
+    const handler = getHandler('get', '/:id/export/:format');
+    const req = createMockReq({
+      user: createMockUser({ role }),
+      params: { id: 'report-1', format: 'json' },
+    });
+    const res = createResponse();
+
+    await handler(req, res);
+
+    expect(mockGenerateReport).toHaveBeenCalledWith(
+      'INVENTORY_STATUS',
+      expect.objectContaining({ companyId: 'company-1' }),
+      { inventoryScope: { companyId: 'company-1', facilityIds } },
+    );
+    expect(mockExportToJSON).toHaveBeenCalledOnce();
+    expect(res.statusCode).toBe(200);
+  });
+
+  it.each([
+    UserRole.MANAGER,
+    UserRole.TECHNICIAN,
+    UserRole.VIEWER,
+  ])('passes an empty current assignment scope to saved inventory reads for %s', async (role) => {
+    db.report.findFirst.mockResolvedValue(savedReport({
+      reportType: 'INVENTORY_STATUS',
+      filters: {},
+    }));
+    mockResolveInventoryReaderScope.mockResolvedValueOnce({
+      companyId: 'company-1',
+      facilityIds: [],
+    });
+    const handler = getHandler('get', '/:id');
+    const req = createMockReq({
+      user: createMockUser({ role }),
+      params: { id: 'report-1' },
+    });
+    const res = createResponse();
+
+    await handler(req, res);
+
+    expect(mockGenerateReport).toHaveBeenCalledWith(
+      'INVENTORY_STATUS',
+      expect.objectContaining({ companyId: 'company-1' }),
+      { inventoryScope: { companyId: 'company-1', facilityIds: [] } },
+    );
+    expect(res.statusCode).toBe(200);
+  });
+
   it('lists only canonical assigned-facility reports for non-admin users', async () => {
     const generatedAt = new Date('2026-07-11T10:00:00.000Z');
     mockGetAssignedFacilityIds.mockResolvedValue(['facility-a', 'facility-b']);

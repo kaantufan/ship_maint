@@ -1,5 +1,5 @@
 import { Worker, Job } from 'bullmq';
-import { Prisma } from '@prisma/client';
+import { Prisma, UserRole } from '@prisma/client';
 import { queueConnection, PDFJobData, QUEUE_NAMES } from '../queues';
 import { generatePDF, buildReportHtml, PDFOptions } from '../services/reporting/pdfGenerator';
 import { getTenantPrisma } from '../config/tenantPrisma';
@@ -7,9 +7,11 @@ import { getStorageService } from '../services/storageService';
 import logger from '../config/logger';
 import { getWorkerConcurrency } from './workerConfig';
 import {
+    FacilityScopeError,
     resolveInventoryReaderScope,
     type InventoryReaderScope,
 } from '../services/facilityScopeService';
+import { isRoleAtLeast } from '../config/rbac';
 
 // Worker configuration
 const WORKER_CONFIG = {
@@ -442,9 +444,17 @@ async function processPDFJob(job: Job<PDFJobData>): Promise<PDFGenerationResult>
             throw new Error('PDF report actor is not active and approved');
         }
 
-        const inventoryScope = reportType === 'inventory'
-            ? await resolveInventoryReaderScope(db, actor, facilityId)
-            : undefined;
+        let inventoryScope: InventoryReaderScope | undefined;
+        if (reportType === 'inventory') {
+            if (!isRoleAtLeast(actor.role, UserRole.VIEWER)) {
+                throw new FacilityScopeError(
+                    403,
+                    'INSUFFICIENT_ROLE',
+                    'Inventory PDF generation requires at least VIEWER role',
+                );
+            }
+            inventoryScope = await resolveInventoryReaderScope(db, actor, facilityId);
+        }
 
         await job.updateProgress(10);
 
