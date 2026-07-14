@@ -519,6 +519,14 @@
   color: var(--petroleum);
 }
 
+.home-ai__label {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
 .home-ai__source cite {
   color: var(--teal-link);
   font-size: 0.83rem;

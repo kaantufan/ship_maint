@@ -118,6 +118,24 @@ test('all sector panels remain crawlable without JavaScript', async ({ browser }
   await context.close();
 });
 
+test('featured sector links land on the matching panel without JavaScript', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const source = await context.newPage();
+  await source.goto('/landing.html');
+  const hrefs = await source.locator('.sector-atlas--compact .sector-feature-card').evaluateAll((cards) => cards.map((card) => card.getAttribute('href')));
+  expect(hrefs).toHaveLength(5);
+  for (const href of hrefs) {
+    expect(href).toMatch(/^\/cozumler\.html#sector-panel-[a-z-]+$/);
+    const target = await context.newPage();
+    await target.goto(href!);
+    const panel = target.locator(`[id="${new URL(href!, 'http://127.0.0.1:4176').hash.slice(1)}"]`);
+    await expect(panel).toBeVisible();
+    await expect.poll(() => target.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await target.close();
+  }
+  await context.close();
+});
+
 test('sector deep links activate and scroll the selected panel into view', async ({ page }) => {
   await page.goto('/cozumler.html#sector-water');
   const panel = page.locator('[data-sector-panel="water"]');
@@ -184,6 +202,12 @@ test('home sector teaser links to the full atlas', async ({ page }) => {
   await page.goto('/landing.html');
   await expect(page.locator('.sector-atlas--compact .sector-feature-card')).toHaveCount(5);
   await expect(page.locator('.sector-atlas--compact a[href="/cozumler.html"]')).toHaveCount(1);
+});
+
+test('desktop chrome exposes one visible language switch', async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 912, 'mobile and tablet language switch lives in the drawer');
+  await page.goto('/landing.html');
+  await expect(page.locator('.site-header .language-link:visible')).toHaveCount(1);
 });
 
 test('contact route uses a truthful email channel without fake form or phone', async ({ page }) => {

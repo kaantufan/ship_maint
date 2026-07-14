@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMotionController } from './public-src/js/motion.js';
 
-function createEnvironment({ reduced = false } = {}) {
+function createEnvironment({ reduced = false, saveData = false } = {}) {
   const mediaListeners = new Set();
   const windowListeners = new Map();
   const documentListeners = new Map();
@@ -31,6 +31,7 @@ function createEnvironment({ reduced = false } = {}) {
   const windowObject = {
     innerHeight: 800,
     scrollY: 0,
+    navigator: { connection: { saveData } },
     matchMedia() {
       return media;
     },
@@ -140,6 +141,20 @@ test('reduced motion never initializes scenes and pauses active scenes on visibi
   assert.deepEqual(calls, ['init', 'pause', 'resume', 'update', 'destroy']);
   controller.destroy();
   assert.deepEqual(calls, ['init', 'pause', 'resume', 'update', 'destroy']);
+});
+
+test('Save-Data keeps decorative scenes dormant even when motion is allowed', () => {
+  const environment = createEnvironment({ saveData: true });
+  const calls = [];
+  const controller = createMotionController(environment);
+  controller.register({ init() { calls.push('init'); }, update() { calls.push('update'); } });
+  environment.flushFrames();
+  assert.equal(controller.reduced, true);
+  assert.equal(environment.documentObject.documentElement.dataset.motion, 'reduce');
+  assert.deepEqual(calls, []);
+  environment.emitMedia(false);
+  assert.deepEqual(calls, []);
+  controller.destroy();
 });
 
 test('scene and subscriber errors do not stop sibling updates or teardown', () => {

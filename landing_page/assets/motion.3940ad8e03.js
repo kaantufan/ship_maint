@@ -73,7 +73,11 @@ export function createMotionController({
   const scenes = new Set();
   const activeScenes = new Set();
   const media = mediaQuery ?? { matches: false };
-  let reduced = Boolean(media.matches);
+  // Save-Data is a stronger signal than a decorative scroll effect. Treat it
+  // like reduced motion for the coordinator so we do not spend CPU on scenes
+  // when the user has explicitly asked the browser to conserve resources.
+  const saveData = windowObject?.navigator?.connection?.saveData === true;
+  let reduced = Boolean(media.matches || saveData);
   let destroyed = false;
   let rafId = null;
   let frameKind = null;
@@ -149,7 +153,7 @@ export function createMotionController({
   };
 
   const handlePreferenceChange = (event) => {
-    const nextReduced = Boolean(event.matches);
+    const nextReduced = Boolean(event.matches || saveData);
     if (nextReduced === reduced) {
       setMotionAttribute();
       return;

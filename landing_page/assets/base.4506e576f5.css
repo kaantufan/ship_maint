@@ -512,10 +512,6 @@ body.nav-open {
     min-block-size: 4.5rem;
   }
 
-  .language-link--header {
-    display: none;
-  }
-
   .site-footer__grid {
     grid-template-columns: 1fr;
     gap: 2rem;

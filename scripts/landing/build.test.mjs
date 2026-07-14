@@ -18,6 +18,16 @@ test('build writes only declared public files and a generated marker', async () 
   for (const file of result.files) assert.equal((await stat(path.join(outDir, file))).mode & 0o777, 0o644);
 });
 
+test('build keeps media governance metadata out of the public tree', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  const result = await buildLanding({ outDir, publish: false });
+  assert.equal(result.files.some((file) => file.includes('media-provenance')), false);
+  const publicFiles = await readdir(path.join(outDir, 'assets'));
+  assert.equal(publicFiles.some((file) => file.includes('media-provenance')), false);
+  const html = await readFile(path.join(outDir, 'landing.html'), 'utf8');
+  assert.doesNotMatch(html, /openai-imagegen|Codex design QA|media-provenance/i);
+});
+
 test('build emits a readable Turkish root document', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   await buildLanding({ outDir, publish: false });
@@ -92,6 +102,7 @@ test('home contains the whole maintenance proof chain before JavaScript runs', a
   }
   assert.match(html, /WO-DEMO-2041/);
   assert.match(html, /MAN-DEMO-001/);
+  assert.match(html, /Sentetik kaynak/);
   assert.doesNotMatch(html, /Trusted by|SOC 2|müşterimiz/i);
   assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
   assert.equal((html.match(/<h2\b/g) ?? []).length, 7);

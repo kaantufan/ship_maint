@@ -42,7 +42,11 @@ function renderTerms(terms) {
 }
 
 function renderFeaturedCard({ id, sector }) {
-  return `<a class="sector-feature-card" href="${escapeHtml(sector.href)}" data-sector-featured-link="${escapeHtml(id)}">
+  // Point no-JS navigation at the actual panel id. The enhanced atlas accepts
+  // both `sector-*` and `sector-panel-*` hashes, so this remains compatible
+  // with the shorter hash written by the interaction controller.
+  const href = sector.href.replace(/#sector-([a-z-]+)$/, '#sector-panel-$1');
+  return `<a class="sector-feature-card" href="${escapeHtml(href)}" data-sector-featured-link="${escapeHtml(id)}">
     <span class="sector-feature-card__name">${escapeHtml(sector.name)}</span>
     <span class="sector-feature-card__arrow" aria-hidden="true">↗</span>
   </a>`;

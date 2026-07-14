@@ -135,7 +135,7 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
   <section id="ai-receipts" class="home-section home-ai" aria-labelledby="ai-title" data-motion-scene="ai-receipts">
     <div class="container home-section__grid">
       <div class="home-section__intro"><p class="home-section__index" aria-hidden="true">04</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Bakım bilgisinde' : 'In maintenance knowledge')}</p><h2 id="ai-title">${escapeHtml(copy.ai.title)}</h2></div>
-      <div class="home-ai__receipt"><p class="home-ai__quote">${escapeHtml(locale === 'tr' ? 'Bir sonraki kararı destekleyen kaynak görünür kalır.' : 'The source behind the next decision stays visible.')}</p><p class="home-ai__source"><span class="home-record-id">MAN-DEMO-001</span><cite>${escapeHtml(copy.ai.citation)}</cite></p></div>
+      <div class="home-ai__receipt"><p class="home-ai__quote">${escapeHtml(locale === 'tr' ? 'Bir sonraki kararı destekleyen kaynak görünür kalır.' : 'The source behind the next decision stays visible.')}</p><p class="home-ai__source"><span class="home-record-id">MAN-DEMO-001</span><span class="home-ai__label">${escapeHtml(locale === 'tr' ? 'Sentetik kaynak' : 'Synthetic reference')}</span><cite>${escapeHtml(copy.ai.citation)}</cite></p></div>
     </div>
   </section>
 

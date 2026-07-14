@@ -90,7 +90,6 @@ function renderStaticHeader({ language, locale, routeId, routes }) {
       ${renderNavigation({ language, locale, routeId, routes })}
     </nav>
     <div class="site-header__actions">
-      <a class="language-link language-link--header" href="${escapeHtml(routeHref(getRoute(routeId, routes), locale === 'tr' ? 'en' : 'tr'))}" aria-label="${escapeHtml(language.nav.languageLabel)}">${escapeHtml(language.alternateLanguageName)}</a>
       <button class="menu-button" type="button" data-nav-trigger aria-controls="site-nav-drawer" aria-expanded="false">
         <span class="menu-button__icon" aria-hidden="true"><span></span><span></span></span><span class="menu-button__label">${escapeHtml(language.nav.menu)}</span>
       </button>

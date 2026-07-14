@@ -31,6 +31,10 @@ const PUBLIC_DIR_MODE = 0o755;
 const PUBLIC_FILE_MODE = 0o644;
 const publicSourceDir = path.join(repoRoot, 'scripts/landing/public-src');
 const forbiddenSourceBasename = /(?:^\.DS_Store$|~$|\.(?:map|zip|backup|bak|old|orig|tmp|swp|log|pem|key)(?:$|\.)|\.tar)/i;
+// Governance manifests are required for source-side review, but must never be
+// copied into the public tree where internal tooling and review metadata could
+// become discoverable by crawlers.
+const privateSourceFiles = new Set(['img/media-provenance.json']);
 
 let crcTable;
 
@@ -173,7 +177,9 @@ async function collectSourceFiles(dir, prefix = '') {
     const absolute = path.join(dir, entry.name);
     if (forbiddenSourceBasename.test(entry.name)) throw new Error(`Forbidden landing source file: ${relative}`);
     if (entry.isDirectory()) files.push(...await collectSourceFiles(absolute, relative));
-    else if (entry.isFile()) files.push({ absolute, relative });
+    else if (entry.isFile()) {
+      if (!privateSourceFiles.has(relative)) files.push({ absolute, relative });
+    }
     else throw new Error(`Unsupported landing source entry: ${relative}`);
   }
   return files;
