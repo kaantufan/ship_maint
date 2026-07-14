@@ -2,11 +2,21 @@ import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {authenticate, requireRole, validateFacilityCreate, validateFacilityUpdate, checkFacilityLimit} from '../middleware';
-import { Sector } from '@prisma/client';
+import { Prisma, Sector, UserRole } from '@prisma/client';
 import { isAdminRole } from '../config/rbac';
 import { getSectorFeatures, sectorPresets, UNIVERSAL_FEATURES } from '../config/sectorPresets';
 import { seedFacilityDefaults } from '../services/facilityService';
 import logger from '../config/logger';
+import {
+    COMPANY_AUTHENTICATION_STATE_SELECT,
+    isCompanyAuthenticationEligible,
+    isUserAuthenticationEligible,
+    nextAuthorizationUpdatedAt,
+    USER_AUTHORIZATION_STATE_SELECT,
+} from '../utils/userAuthorizationVersion';
+import { invalidateUserCache } from '../middleware/auth';
+import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { lockAndCheckTenantQuota } from '../services/tenantQuotaService';
 
 const router = Router();
 
@@ -192,25 +202,91 @@ router.post('/',
                 ? sector as Sector
                 : Sector.DEFAULT;
 
-            const facility = await db.facility.create({
-                data: {
-                    name,
-                    identifier: identifier?.trim() || null,
-                    flag: flag?.trim() || null,
-                    facilityTypeId: facilityTypeId || null,
-                    sector: sectorValue,
-                    companyId: req.user!.companyId},
-                include: {
-                    facilityType: true
+            const facility = await db.$transaction(async (tx: any) => {
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "users"
+                    WHERE "companyId" = ${req.user!.companyId}
+                      AND "id" = ${req.user!.id}
+                    FOR UPDATE
+                `);
+                const quota = await lockAndCheckTenantQuota(
+                    tx,
+                    req.user!.companyId,
+                    'facility',
+                );
+                if (!quota.allowed) {
+                    throw Object.assign(new Error('Facility limit reached'), {
+                        statusCode: 403,
+                        code: 'FACILITY_LIMIT_REACHED',
+                        max: quota.max,
+                    });
                 }
-            });
+                const creator = await tx.user.findFirst({
+                    where: { id: req.user!.id, _includeDeleted: true },
+                    select: {
+                        ...USER_AUTHORIZATION_STATE_SELECT,
+                        company: { select: COMPANY_AUTHENTICATION_STATE_SELECT },
+                    },
+                });
+                if (
+                    !creator
+                    || creator.companyId !== req.user!.companyId
+                    || creator.deletedAt !== null
+                    || !creator.isActive
+                    || (creator.role !== UserRole.ADMIN && creator.role !== UserRole.SUPER_ADMIN)
+                    || !isUserAuthenticationEligible(creator)
+                    || !creator.company
+                    || !isCompanyAuthenticationEligible(creator.company)
+                ) {
+                    throw Object.assign(
+                        new Error('Facility creator authorization changed'),
+                        { statusCode: 403 },
+                    );
+                }
 
-            // Auto-assign the creator to this facility
-            await db.facilityAssignment.create({
-                data: {
-                    userId: req.user!.id,
-                    facilityId: facility.id,
-                    companyId: req.user!.companyId}});
+                const created = await tx.facility.create({
+                    data: {
+                        name,
+                        identifier: identifier?.trim() || null,
+                        flag: flag?.trim() || null,
+                        facilityTypeId: facilityTypeId || null,
+                        sector: sectorValue,
+                        companyId: req.user!.companyId,
+                    },
+                    include: { facilityType: true },
+                });
+
+                await tx.facilityAssignment.create({
+                    data: {
+                        userId: req.user!.id,
+                        facilityId: created.id,
+                        companyId: req.user!.companyId,
+                    },
+                });
+                const touched = await tx.user.updateMany({
+                    where: {
+                        id: req.user!.id,
+                        updatedAt: creator.updatedAt,
+                        isActive: true,
+                        deletedAt: null,
+                    },
+                    data: {
+                        updatedAt: nextAuthorizationUpdatedAt(creator.updatedAt),
+                    },
+                });
+                if (touched.count !== 1) {
+                    throw new Error('Facility creator authorization changed');
+                }
+
+                return created;
+            });
+            invalidateUserCache(req.user!.id);
+            disconnectPersonnelSockets(
+                req.user!.companyId,
+                [req.user!.id],
+                'facility-assignment-changed',
+            );
 
             // Seed sector defaults (non-blocking)
             try {
@@ -233,6 +309,24 @@ router.post('/',
                         maintenanceTypes: preset.defaultMaintenanceTypes,
                         terminology: preset.terminology}}});
         } catch (error: any) {
+            if (error.code === 'FACILITY_LIMIT_REACHED') {
+                res.status(403).json({
+                    error: {
+                        code: error.code,
+                        message: `Facility limit reached (${error.max}). Please upgrade your plan.`,
+                    },
+                });
+                return;
+            }
+            if (error.statusCode === 403) {
+                res.status(403).json({
+                    error: {
+                        code: 'FACILITY_ACTOR_STATE_CHANGED',
+                        message: 'Facility creator authorization changed',
+                    },
+                });
+                return;
+            }
             if (error.code === 'P2002') {
                 res.status(400).json({ success: false, error: 'Identifier already exists' });
                 return;

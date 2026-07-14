@@ -304,7 +304,10 @@ export const validateRankCreate = [
     body('canApprove')
         .optional({ values: 'falsy' })
         .isBoolean()
-        .withMessage('canApprove must be a boolean')
+        .withMessage('canApprove must be a boolean'),
+    body('permissions').optional().isArray({ max: 200 })
+        .withMessage('permissions must be an array with at most 200 entries'),
+    body('permissions.*').optional().isString().isLength({ min: 1, max: 100 }),
 ];
 
 // MaintenanceType validations
@@ -444,8 +447,9 @@ export const validateRankUpdate = [
         .withMessage('canApprove must be a boolean'),
     body('permissions')
         .optional({ values: 'falsy' })
-        .isArray()
-        .withMessage('permissions must be an array'),
+        .isArray({ max: 200 })
+        .withMessage('permissions must be an array with at most 200 entries'),
+    body('permissions.*').optional().isString().isLength({ min: 1, max: 100 }),
     validateOptionalString('department', 100)
 ];
 

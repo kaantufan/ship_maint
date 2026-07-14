@@ -14,8 +14,8 @@ export interface VectorSearchOptions {
   queryEmbedding: number[];
   /** Company ID for tenant isolation */
   companyId: string;
-  /** Optional facility ID for facility-level filtering */
-  facilityId?: string;
+  /** Required facility ID for deny-by-default facility isolation */
+  facilityId: string;
   /** Maximum number of results to return (default: 10) */
   limit?: number;
   /** Minimum similarity threshold 0-1 (default: 0.7) */
@@ -102,6 +102,9 @@ export async function searchSimilarDocuments(
   if (!companyId) {
     throw new Error('companyId is required for tenant isolation');
   }
+  if (!facilityId) {
+    throw new Error('facilityId is required for facility isolation');
+  }
 
   const vectorString = toPgVector(queryEmbedding);
   
@@ -119,12 +122,9 @@ export async function searchSimilarDocuments(
   const params: (string | number | string[])[] = [companyId, vectorString, distanceThreshold];
   let paramIndex = 4;
   
-  // Add facility filter if provided
-  if (facilityId) {
-    whereClause += ` AND ("facilityId" = $${paramIndex} OR "facilityId" IS NULL)`;
-    params.push(facilityId);
-    paramIndex++;
-  }
+  whereClause += ` AND "facilityId" = $${paramIndex}`;
+  params.push(facilityId);
+  paramIndex++;
   
   // Add document type filter if provided
   if (documentTypes && documentTypes.length > 0) {
@@ -191,6 +191,13 @@ export async function hybridSearch(
 
   validateVectorDimensions(queryEmbedding);
 
+  if (!companyId) {
+    throw new Error('companyId is required for tenant isolation');
+  }
+  if (!facilityId) {
+    throw new Error('facilityId is required for facility isolation');
+  }
+
   if (!textQuery) {
     return searchSimilarDocuments(prisma, options);
   }
@@ -207,11 +214,9 @@ export async function hybridSearch(
   const params: (string | number | string)[] = [companyId, vectorString, distanceThreshold];
   let paramIndex = 4;
   
-  if (facilityId) {
-    whereClause += ` AND ("facilityId" = $${paramIndex} OR "facilityId" IS NULL)`;
-    params.push(facilityId);
-    paramIndex++;
-  }
+  whereClause += ` AND "facilityId" = $${paramIndex}`;
+  params.push(facilityId);
+  paramIndex++;
 
   const query = `
     SELECT 
@@ -297,6 +302,10 @@ export async function getNearestNeighbors(
 
   const { embedding, companyId, facilityId } = reference[0];
 
+  if (!facilityId) {
+    throw new Error(`Document embedding has no facility scope: ${documentEmbeddingId}`);
+  }
+
   // Find similar documents excluding the reference itself
   const query = `
     SELECT 
@@ -311,13 +320,13 @@ export async function getNearestNeighbors(
       "companyId" = $2
       AND id != $3
       AND embedding IS NOT NULL
-      ${facilityId ? `AND ("facilityId" = $4 OR "facilityId" IS NULL)` : ''}
+      AND "facilityId" = $4
     ORDER BY embedding <=> $1::vector ASC
-    LIMIT $${facilityId ? 5 : 4}
+    LIMIT $5
   `;
 
   const params: (string | number)[] = [embedding, companyId, documentEmbeddingId];
-  if (facilityId) params.push(facilityId);
+  params.push(facilityId);
   params.push(limit);
 
   const results = await prisma.$queryRawUnsafe<

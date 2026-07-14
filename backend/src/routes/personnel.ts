@@ -1,38 +1,145 @@
 import { Router, Request, Response } from 'express';
-import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { validationResult, body } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { prisma as rawPrisma } from '../config/database';
 import { authenticate, canManagePersonnelMiddleware, checkUserLimit } from '../middleware';
-import { UserRole, UserStatus } from '@prisma/client';
-import { generateSecurePassword } from '../utils/password';
+import { LogAction, UserRole, UserStatus } from '@prisma/client';
 import { generateUsername } from '../utils/usernameGenerator';
 import { validateEmailComplete } from '../utils/emailValidation';
-import { sendVerificationEmail, sendPasswordEmail } from '../services/emailService';
+import { sendPasswordResetEmail, sendVerificationEmail } from '../services/emailService';
 import { canManageTargetUser } from '../utils/permissionCascade';
 import { invalidateUserCache } from '../middleware/auth';
 import logger from '../config/logger';
+import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { BadRequestError, buildErrorResponse, ConflictError, ForbiddenError, HttpError } from '../utils/errors';
+import {
+    authorizePersonnelMutation,
+    buildPersonnelVisibilityWhere,
+    isEmptyPersonnelVisibilityWhere,
+    ensureActiveAdminRemains,
+    lockAndReloadPersonnelMutationContext,
+    PersonnelActor,
+    PersonnelMutationField,
+    PersonnelRankContext,
+    PersonnelTarget,
+    revokePersonnelSessions,
+    resolveTenantRole,
+    validatePersonnelAssignments,
+    writePersonnelAudit,
+} from '../services/personnelAuthorizationService';
+import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
+import { getAccessibleFacilityIds } from '../services/facilityScopeService';
+import { lockAndCheckTenantQuota } from '../services/tenantQuotaService';
 
+const PERSONNEL_RANK_SELECT = {
+    id: true,
+    level: true,
+    maxManageableLevel: true,
+    canManagePersonnel: true,
+    permissions: true,
+    canApprove: true,
+    canAssignPermissions: true,
+    canCreateRanks: true,
+} as const;
 
-// SPRINT-A5: RBAC role accept on personnel create with self-elevation guard
-const ROLE_RANK: Record<string, number> = {
-    SUPER_ADMIN: 100,
-    ADMIN: 90,
-    MANAGER: 70,
-    TECHNICIAN: 50,
-    VIEWER: 30,
-    REQUESTER: 10};
-function resolveCreateRole(currentUserRole: string, requested?: string): UserRole {
-    const allowed: UserRole[] = [UserRole.ADMIN, UserRole.MANAGER, UserRole.TECHNICIAN, UserRole.VIEWER, UserRole.REQUESTER];
-    const fallback: UserRole = UserRole.TECHNICIAN;
-    if (!requested) return fallback;
-    const requestedUpper = String(requested).toUpperCase();
-    if (!allowed.map(String).includes(requestedUpper)) return fallback;
-    const currentRank = ROLE_RANK[currentUserRole] ?? 0;
-    const requestedRank = ROLE_RANK[requestedUpper] ?? 999;
-    if (requestedRank > currentRank) return fallback; // self-elevation block
-    return (UserRole as any)[requestedUpper] as UserRole ?? fallback;
+async function findPersonnelRank(
+    db: any,
+    rankId: string | null | undefined,
+): Promise<PersonnelRankContext | null | undefined> {
+    if (rankId === undefined) return undefined;
+    if (rankId === null) return null;
+    return db.rank.findFirst({
+        where: { id: rankId },
+        select: PERSONNEL_RANK_SELECT,
+    });
+}
+
+function toPersonnelActor(req: Request): PersonnelActor {
+    const user = req.user!;
+    return {
+        id: user.id,
+        companyId: user.companyId,
+        name: user.name,
+        role: user.role,
+        rank: user.rank
+            ? {
+                id: user.rank.id,
+                level: user.rank.level,
+                maxManageableLevel: user.rank.maxManageableLevel,
+                canManagePersonnel: user.rank.canManagePersonnel,
+                permissions: user.rank.permissions,
+                canApprove: user.rank.canApprove,
+                canAssignPermissions: user.rank.canAssignPermissions,
+                canCreateRanks: user.rank.canCreateRanks,
+            }
+            : null,
+    };
+}
+
+function toPersonnelTarget(user: any): PersonnelTarget {
+    return {
+        id: user.id,
+        companyId: user.companyId,
+        role: user.role,
+        status: user.status,
+        isActive: user.isActive,
+        deletedAt: user.deletedAt ?? null,
+        rank: user.rank ? { level: user.rank.level } : null,
+        facilityIds: user.facilityAssignments
+            ? user.facilityAssignments.map((assignment: { facilityId: string }) => assignment.facilityId)
+            : undefined,
+    };
+}
+
+function fieldsPresent(
+    payload: Record<string, unknown>,
+    fields: PersonnelMutationField[],
+): PersonnelMutationField[] {
+    return fields.filter((field) => Object.prototype.hasOwnProperty.call(payload, field));
+}
+
+function personnelError(
+    res: Response,
+    error: unknown,
+    fallbackCode: string,
+    fallbackMessage: string,
+): Response {
+    if (error instanceof HttpError) {
+        return res.status(error.statusCode).json(
+            buildErrorResponse(error.code, error.message, error.details),
+        );
+    }
+
+    logger.error(fallbackMessage, { error });
+    return res.status(500).json(buildErrorResponse(fallbackCode, fallbackMessage));
+}
+
+async function updateActivePersonnelRow(
+    tx: any,
+    id: string,
+    data: Record<string, unknown>,
+    expectedUpdatedAt: Date,
+    additionalWhere: Record<string, unknown> = {},
+    options: { preserveAuthorizationRevision?: boolean } = {},
+): Promise<void> {
+    const monotonicData = Object.prototype.hasOwnProperty.call(data, 'updatedAt')
+        ? data
+        : {
+            ...data,
+            updatedAt: options.preserveAuthorizationRevision
+                ? expectedUpdatedAt
+                : nextAuthorizationUpdatedAt(expectedUpdatedAt),
+        };
+    const result = await tx.user.updateMany({
+        where: { id, deletedAt: null, updatedAt: expectedUpdatedAt, ...additionalWhere },
+        data: monotonicData,
+    });
+    if (result.count !== 1) {
+        throw new ConflictError(
+            'Personnel state changed; reload and retry',
+            'PERSONNEL_STATE_CHANGED',
+        );
+    }
 }
 
 const router = Router();
@@ -43,18 +150,17 @@ router.get('/', authenticate, canManagePersonnelMiddleware, async (req: Request,
     try {
         const db = getTenantPrisma(req.user!.companyId);
 
-        // Build rank-level filter for non-admin managers
-        const whereClause: any = { role: UserRole.TECHNICIAN };
-        if (req.user!.role !== UserRole.ADMIN && req.user!.rank) {
-            // Show only personnel within manageable rank levels
-            whereClause.rank = {
-                level: {
-                    gt: req.user!.rank.level,
-                    ...(req.user!.rank.maxManageableLevel !== null
-                        ? { lte: req.user!.rank.maxManageableLevel }
-                        : {})
-                }
-            };
+        const whereClause = await buildPersonnelVisibilityWhere(db, toPersonnelActor(req));
+        if (!whereClause) {
+            res.status(403).json(buildErrorResponse(
+                'PERSONNEL_RANK_FORBIDDEN',
+                'Cannot view personnel accounts',
+            ));
+            return;
+        }
+        if (isEmptyPersonnelVisibilityWhere(whereClause)) {
+            res.json({ success: true, data: [] });
+            return;
         }
 
         const users = await db.user.findMany({
@@ -65,6 +171,7 @@ router.get('/', authenticate, canManagePersonnelMiddleware, async (req: Request,
                 username: true,
                 name: true,
                 role: true,
+                status: true,
                 rankId: true,
                 rank: { select: { id: true, name: true, level: true, canApprove: true } },
                 isActive: true,
@@ -87,7 +194,10 @@ router.get('/', authenticate, canManagePersonnelMiddleware, async (req: Request,
         res.json({ success: true, data: users });
     } catch (error) {
         logger.error('Error fetching personnel', { error });
-        res.status(500).json({ success: false, error: 'Failed to fetch personnel' });
+        res.status(500).json(buildErrorResponse(
+            'PERSONNEL_FETCH_FAILED',
+            'Failed to fetch personnel',
+        ));
     }
 });
 
@@ -95,10 +205,13 @@ router.get('/', authenticate, canManagePersonnelMiddleware, async (req: Request,
 router.get('/:id', authenticate, canManagePersonnelMiddleware, async (req: Request, res: Response) => {
     try {
         const db = getTenantPrisma(req.user!.companyId);
+        const actorIsTenantAdmin = req.user!.role === UserRole.ADMIN
+            || req.user!.role === UserRole.SUPER_ADMIN;
+        const actorFacilityIds = await getAccessibleFacilityIds(db, req.user!);
         const user = await db.user.findFirst({
             where: {
                 id: req.params.id,
-                role: UserRole.TECHNICIAN
+                role: { not: UserRole.SUPER_ADMIN },
             },
             select: {
                 id: true,
@@ -125,6 +238,17 @@ router.get('/:id', authenticate, canManagePersonnelMiddleware, async (req: Reque
                 maintenanceRecords: {
                     take: 10,
                     orderBy: { createdAt: 'desc' },
+                    ...(actorFacilityIds !== null
+                        ? {
+                            where: {
+                                part: {
+                                    system: {
+                                        facilityId: { in: actorFacilityIds },
+                                    },
+                                },
+                            },
+                        }
+                        : {}),
                     include: {
                         part: { select: { id: true, name: true } }
                     }
@@ -137,10 +261,28 @@ router.get('/:id', authenticate, canManagePersonnelMiddleware, async (req: Reque
             return;
         }
 
-        // Hierarchical check: non-admin managers can only view manageable ranks
-        if (req.user!.role !== UserRole.ADMIN && user.rank) {
-            if (!canManageTargetUser(req.user!, user.rank.level)) {
-                res.status(403).json({ error: { code: 'PERSONNEL_RANK_FORBIDDEN', message: 'Cannot manage this personnel rank' } });
+        if (!actorIsTenantAdmin) {
+            if (user.role === UserRole.ADMIN || !user.rank || !canManageTargetUser(req.user!, user.rank.level)) {
+                res.status(403).json({
+                    error: {
+                        code: 'PERSONNEL_RANK_FORBIDDEN',
+                        message: 'Cannot view this personnel account',
+                    },
+                });
+                return;
+            }
+            const actorFacilityIdSet = new Set(actorFacilityIds ?? []);
+            const targetFacilityIds = user.facilityAssignments.map((assignment) => (
+                assignment.facilityId ?? assignment.facility.id
+            ));
+            if (
+                targetFacilityIds.length === 0
+                || targetFacilityIds.some((facilityId) => !actorFacilityIdSet.has(facilityId))
+            ) {
+                res.status(403).json(buildErrorResponse(
+                    'PERSONNEL_FACILITY_SCOPE_FORBIDDEN',
+                    'Cannot view personnel outside your facility scope',
+                ));
                 return;
             }
         }
@@ -151,174 +293,235 @@ router.get('/:id', authenticate, canManagePersonnelMiddleware, async (req: Reque
     }
 });
 
-// Create new personnel
+// Create or securely restore personnel. Account creation is canonical tenant
+// security, so rank managers cannot use this endpoint even when middleware
+// grants them operational personnel-management permissions.
 router.post('/',
     authenticate,
     canManagePersonnelMiddleware,
     checkUserLimit,
     body('name').trim().isLength({ min: 2, max: 100 }),
     body('email').isEmail().normalizeEmail(),
+    body('role').optional().isString(),
     body('rankId').optional().isUUID(),
-    body('facilityIds').optional().isArray(),
-    body('partIds').optional().isArray(),
+    body('facilityIds').optional().isArray({ max: 100 })
+        .custom((ids: string[]) => new Set(ids).size === ids.length),
+    body('facilityIds.*').optional().isUUID(),
+    body('partIds').optional().isArray({ max: 500 })
+        .custom((ids: string[]) => new Set(ids).size === ids.length),
+    body('partIds.*').optional().isUUID(),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Validation failed', errors.array()));
                 return;
             }
 
             const db = getTenantPrisma(req.user!.companyId);
+            const actor = toPersonnelActor(req);
             const { name, email, rankId, facilityIds = [], partIds = [] } = req.body;
+            const requestedRole = resolveTenantRole(req.body.role);
 
-            // Validate email (syntax, disposable, MX)
+            authorizePersonnelMutation(actor, null, {
+                operation: 'CREATE',
+                fields: ['name', 'email', 'role', 'rankId', 'facilityIds', 'partIds'],
+                requestedRole,
+            });
+
             const emailValidation = await validateEmailComplete(email);
             if (!emailValidation.valid) {
-                // Generic error so an attacker can't tell "syntax invalid",
-                // "disposable domain", "MX missing", or "already in use" apart.
                 logger.info('Personnel create — email validation failed', {
-                    companyId: req.user!.companyId,
-                    reason: emailValidation.reason});
-                res.status(400).json({ success: false, error: 'Validation failed' });
+                    companyId: actor.companyId,
+                    reason: emailValidation.reason,
+                });
+                res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Validation failed'));
                 return;
             }
 
-            // Check email uniqueness within company (include soft-deleted to detect reusable records)
             const existing = await db.user.findFirst({
-                where: { email, companyId: req.user!.companyId, _includeDeleted: true } as any
+                where: { email, _includeDeleted: true } as any,
+                include: { rank: { select: { level: true } } },
             });
-            // If user exists and is NOT soft-deleted → truly active, block creation.
-            // Use the same generic 400 we use for syntactic-invalid email so an
-            // ADMIN/MANAGER cannot enumerate which emails already belong to the
-            // tenant by trying to add them.
             if (existing && !existing.deletedAt && existing.isActive !== false) {
-                logger.info('Personnel create — duplicate email blocked', {
-                    companyId: req.user!.companyId});
-                res.status(400).json({ success: false, error: 'Validation failed' });
+                logger.info('Personnel create — duplicate email blocked', { companyId: actor.companyId });
+                res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Validation failed'));
                 return;
             }
-            // If a deactivated/soft-deleted user exists with same email, we'll restore & overwrite
-            const softDeletedUser = existing ? existing : null;
+            const restorableUser = existing ?? null;
 
-            // Verify rank belongs to company (extension scopes)
+            let requestedRank: PersonnelRankContext | null = null;
             if (rankId) {
-                const rank = await db.rank.findFirst({
-                    where: { id: rankId }
-                });
-                if (!rank) {
-                    res.status(400).json({ success: false, error: 'Invalid rank' });
-                    return;
-                }
-
-                // Non-admin managers can only assign ranks within their manageable level
-                if (req.user!.role !== UserRole.ADMIN) {
-                    if (!canManageTargetUser(req.user!, rank.level)) {
-                        res.status(403).json({ success: false, error: 'Cannot assign a rank at or above your management level' });
-                        return;
-                    }
-                }
-            }
-
-            // Verify facilities belong to company (extension scopes)
-            if (facilityIds.length > 0) {
-                const facilityCount = await db.facility.count({
-                    where: { id: { in: facilityIds }, deletedAt: null }
-                });
-                if (facilityCount !== facilityIds.length) {
-                    res.status(400).json({ success: false, error: 'Invalid facility assignments' });
+                requestedRank = await findPersonnelRank(db, rankId) ?? null;
+                if (!requestedRank) {
+                    res.status(400).json(buildErrorResponse('INVALID_RANK', 'Invalid personnel rank'));
                     return;
                 }
             }
 
-            // Verify parts belong to company (extension scopes)
-            if (partIds.length > 0) {
-                const partCount = await db.part.count({
-                    where: { id: { in: partIds }, deletedAt: null }
+            if (restorableUser) {
+                authorizePersonnelMutation(actor, toPersonnelTarget(restorableUser), {
+                    operation: 'CREATE',
+                    fields: ['name', 'email', 'role', 'rankId', 'facilityIds', 'partIds'],
+                    requestedRole,
+                    requestedRank,
                 });
-                if (partCount !== partIds.length) {
-                    res.status(400).json({ success: false, error: 'Invalid part assignments' });
-                    return;
-                }
             }
 
-            // Generate unique username
-            const username = await generateUsername(name, req.user!.companyId, db);
-
-            // Generate email verification token
+            const username = await generateUsername(name, actor.companyId, db);
             const verificationToken = crypto.randomBytes(32).toString('hex');
-            const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
+            const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
             const user = await db.$transaction(async (tx: any) => {
-                let newUser;
+                const {
+                    actor: currentActor,
+                    targets: [currentRestorableUser],
+                } = await lockAndReloadPersonnelMutationContext(
+                    tx,
+                    actor,
+                    restorableUser ? [restorableUser.id] : [],
+                    rankId ? [rankId] : [],
+                );
+                const quota = await lockAndCheckTenantQuota(
+                    tx,
+                    currentActor.companyId,
+                    'user',
+                );
+                if (!quota.allowed) {
+                    throw new ForbiddenError(
+                        `User limit reached (${quota.max}). Please upgrade your plan.`,
+                        'USER_LIMIT_REACHED',
+                    );
+                }
+                const currentRequestedRank = await findPersonnelRank(tx, rankId);
+                if (rankId && !currentRequestedRank) {
+                    throw new BadRequestError('Invalid personnel rank', 'INVALID_RANK');
+                }
 
-                if (softDeletedUser) {
-                    // Restore soft-deleted user with fresh data
-                    // Use raw prisma to bypass tenant extension's deletedAt guard on update
-                    await rawPrisma.facilityAssignment.deleteMany({ where: { userId: softDeletedUser.id } });
-                    await rawPrisma.partAssignment.deleteMany({ where: { userId: softDeletedUser.id } });
+                authorizePersonnelMutation(
+                    currentActor,
+                    currentRestorableUser ? toPersonnelTarget(currentRestorableUser) : null,
+                    {
+                        operation: 'CREATE',
+                        fields: ['name', 'email', 'role', 'rankId', 'facilityIds', 'partIds'],
+                        requestedRole,
+                        requestedRank: currentRequestedRank ?? null,
+                    },
+                );
 
-                    newUser = await rawPrisma.user.update({
-                        where: { id: softDeletedUser.id },
-                        data: {
-                            name,
-                            username,
-                            passwordHash: '', // Empty until verification
-                            role: resolveCreateRole(req.user!.role, (req.body as any)?.role),
-                            status: UserStatus.PENDING,
-                            rankId: rankId || null,
-                            invitedById: req.user!.id,
-                            emailVerified: false,
-                            emailVerificationToken: verificationToken,
-                            emailVerificationExpires: verificationExpires,
-                            isActive: true,
-                            deletedAt: null}
-                    });
-                } else {
-                    newUser = await tx.user.create({
+                await validatePersonnelAssignments(tx, currentActor, {
+                    facilityIds,
+                    partIds,
+                    effectiveFacilityIds: facilityIds,
+                });
+
+                let persistedUser;
+
+                if (currentRestorableUser) {
+                    await tx.facilityAssignment.deleteMany({ where: { userId: currentRestorableUser.id } });
+                    await tx.partAssignment.deleteMany({ where: { userId: currentRestorableUser.id } });
+                    await revokePersonnelSessions(tx, [currentRestorableUser.id]);
+
+                    const restored = await tx.user.updateMany({
+                        where: {
+                            id: currentRestorableUser.id,
+                            updatedAt: currentRestorableUser.updatedAt,
+                            deletedAt: currentRestorableUser.deletedAt,
+                        },
                         data: {
                             name,
                             email,
                             username,
-                            passwordHash: '', // Empty until verification
-                            role: resolveCreateRole(req.user!.role, (req.body as any)?.role),
+                            passwordHash: '',
+                            role: requestedRole,
                             status: UserStatus.PENDING,
                             rankId: rankId || null,
-                            companyId: req.user!.companyId,
-                            invitedById: req.user!.id, // Track who invited this user
+                            invitedById: currentActor.id,
                             emailVerified: false,
                             emailVerificationToken: verificationToken,
-                            emailVerificationExpires: verificationExpires
-                        }
+                            emailVerificationExpires: verificationExpires,
+                            passwordResetToken: null,
+                            passwordResetExpires: null,
+                            isActive: true,
+                            deletedAt: null,
+                            updatedAt: nextAuthorizationUpdatedAt(currentRestorableUser.updatedAt),
+                        },
+                    });
+                    if (restored.count !== 1) {
+                        throw new ConflictError(
+                            'Personnel state changed; reload and retry',
+                            'PERSONNEL_STATE_CHANGED',
+                        );
+                    }
+
+                    persistedUser = await tx.user.findFirst({ where: { id: currentRestorableUser.id } });
+                    if (!persistedUser) throw new Error('Restored personnel could not be read');
+                } else {
+                    persistedUser = await tx.user.create({
+                        data: {
+                            name,
+                            email,
+                            username,
+                            passwordHash: '',
+                            role: requestedRole,
+                            status: UserStatus.PENDING,
+                            rankId: rankId || null,
+                            companyId: currentActor.companyId,
+                            invitedById: currentActor.id,
+                            emailVerified: false,
+                            emailVerificationToken: verificationToken,
+                            emailVerificationExpires: verificationExpires,
+                        },
                     });
                 }
 
                 if (facilityIds.length > 0) {
                     await tx.facilityAssignment.createMany({
                         data: facilityIds.map((facilityId: string) => ({
-                            userId: newUser.id,
+                            userId: persistedUser.id,
                             facilityId,
-                            companyId: req.user!.companyId
-                        }))
+                            companyId: currentActor.companyId,
+                        })),
                     });
                 }
-
                 if (partIds.length > 0) {
                     await tx.partAssignment.createMany({
                         data: partIds.map((partId: string) => ({
-                            userId: newUser.id,
+                            userId: persistedUser.id,
                             partId,
-                            companyId: req.user!.companyId
-                        }))
+                            companyId: currentActor.companyId,
+                        })),
                     });
                 }
 
-                return newUser;
+                await writePersonnelAudit(
+                    tx,
+                    currentActor,
+                    currentRestorableUser ? LogAction.UPDATE : LogAction.CREATE,
+                    persistedUser.id,
+                    currentRestorableUser ? 'Personnel account restored and reinvited' : 'Personnel account created',
+                    {
+                        operation: currentRestorableUser ? 'restore-and-reinvite' : 'create',
+                        role: requestedRole,
+                        rankId: rankId ?? null,
+                        facilityIds,
+                        partIds,
+                    },
+                );
+                return persistedUser;
             });
 
-            // Send verification email (non-blocking)
-            sendVerificationEmail(email, verificationToken, name).catch((err) => {
-                logger.error('Failed to send verification email', { email, error: err });
+            if (restorableUser) {
+                invalidateUserCache(restorableUser.id);
+                disconnectPersonnelSockets(
+                    actor.companyId,
+                    [restorableUser.id],
+                    'account-restored',
+                );
+            }
+
+            sendVerificationEmail(email, verificationToken, name).catch((error) => {
+                logger.error('Failed to send verification email', { email, error });
             });
 
             res.status(201).json({
@@ -328,17 +531,17 @@ router.post('/',
                     name: user.name,
                     email: user.email,
                     username,
+                    role: user.role,
                     rankId: user.rankId,
                     status: UserStatus.PENDING,
                     emailVerified: false,
-                    message: 'Verification email sent. Credentials will be provided after email verification.'
-                }
+                    message: 'Verification email sent. The user must choose their own password.',
+                },
             });
         } catch (error) {
-            logger.error('Error creating personnel', { error });
-            res.status(500).json({ success: false, error: 'Failed to create personnel' });
+            personnelError(res, error, 'PERSONNEL_CREATE_FAILED', 'Failed to create personnel');
         }
-    }
+    },
 );
 
 // Update personnel
@@ -346,62 +549,138 @@ router.put('/:id',
     authenticate,
     canManagePersonnelMiddleware,
     body('name').optional().trim().isLength({ min: 2, max: 100 }),
-    body('rankId').optional().isUUID(),
-    body('facilityIds').optional().isArray(),
-    body('partIds').optional().isArray(),
+    body('role').optional().isString(),
+    body('rankId').optional({ nullable: true }).isUUID(),
+    body('facilityIds').optional().isArray({ max: 100 })
+        .custom((ids: string[]) => new Set(ids).size === ids.length),
+    body('facilityIds.*').optional().isUUID(),
+    body('partIds').optional().isArray({ max: 500 })
+        .custom((ids: string[]) => new Set(ids).size === ids.length),
+    body('partIds.*').optional().isUUID(),
     body('isActive').optional().isBoolean(),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Validation failed', errors.array()));
                 return;
             }
 
             const db = getTenantPrisma(req.user!.companyId);
+            const actor = toPersonnelActor(req);
 
             const existingUser = await db.user.findFirst({
-                where: {
-                    id: req.params.id,
-                    deletedAt: null
+                where: { id: req.params.id },
+                include: {
+                    rank: { select: { level: true } },
+                    facilityAssignments: { select: { facilityId: true } },
+                    partAssignments: { select: { partId: true } },
                 },
-                include: { rank: { select: { level: true } } }
             });
 
             if (!existingUser) {
-                res.status(404).json({ success: false, error: 'Personnel not found' });
+                res.status(404).json(buildErrorResponse('PERSONNEL_NOT_FOUND', 'Personnel not found'));
                 return;
             }
 
-            // Hierarchical check: non-admin managers can only update manageable ranks
-            if (req.user!.role !== UserRole.ADMIN && existingUser.rank) {
-                if (!canManageTargetUser(req.user!, existingUser.rank.level)) {
-                    res.status(403).json({ success: false, error: 'Cannot manage this personnel rank' });
-                    return;
-                }
+            const { name, role, rankId, facilityIds, partIds, isActive } = req.body;
+            const mutationFields = fieldsPresent(req.body, [
+                'name', 'role', 'rankId', 'facilityIds', 'partIds', 'isActive',
+            ]);
+            if (mutationFields.length === 0) {
+                res.status(400).json(buildErrorResponse('NO_PERSONNEL_CHANGES', 'No personnel changes supplied'));
+                return;
             }
 
-            const { name, rankId, facilityIds, partIds, isActive } = req.body;
+            const requestedRole = role === undefined ? undefined : resolveTenantRole(role);
+            authorizePersonnelMutation(actor, toPersonnelTarget(existingUser), {
+                operation: 'UPDATE',
+                fields: mutationFields,
+                requestedRole,
+            });
 
-            // If changing rank, validate the new rank is within manageable level
-            if (rankId !== undefined && req.user!.role !== UserRole.ADMIN) {
-                const newRank = await db.rank.findFirst({ where: { id: rankId } });
-                if (newRank && !canManageTargetUser(req.user!, newRank.level)) {
-                    res.status(403).json({ success: false, error: 'Cannot assign a rank at or above your management level' });
-                    return;
-                }
+            const requestedRank = await findPersonnelRank(db, rankId);
+            if (rankId && !requestedRank) {
+                res.status(400).json(buildErrorResponse('INVALID_RANK', 'Invalid personnel rank'));
+                return;
             }
 
-            await db.$transaction(async (tx) => {
+            await db.$transaction(async (tx: any) => {
+                const {
+                    actor: currentActor,
+                    targets: [currentUser],
+                } = await lockAndReloadPersonnelMutationContext(
+                    tx,
+                    actor,
+                    [req.params.id],
+                    typeof rankId === 'string' ? [rankId] : [],
+                );
+                const currentRequestedRank = await findPersonnelRank(tx, rankId);
+                if (rankId && !currentRequestedRank) {
+                    throw new BadRequestError('Invalid personnel rank', 'INVALID_RANK');
+                }
+
+                authorizePersonnelMutation(currentActor, toPersonnelTarget(currentUser), {
+                    operation: 'UPDATE',
+                    fields: mutationFields,
+                    requestedRole,
+                    requestedRank: currentRequestedRank,
+                });
+
+                if (facilityIds !== undefined || partIds !== undefined) {
+                    const effectiveFacilityIds = facilityIds
+                        ?? (currentUser.facilityAssignments ?? [])
+                            .map((assignment) => assignment.facilityId);
+                    const effectivePartIds = partIds
+                        ?? (currentUser.partAssignments ?? [])
+                            .map((assignment) => assignment.partId);
+
+                    await validatePersonnelAssignments(tx, currentActor, {
+                        facilityIds: effectiveFacilityIds,
+                        partIds: effectivePartIds,
+                        effectiveFacilityIds,
+                    });
+                }
+
+                await ensureActiveAdminRemains(tx, currentActor.companyId, [currentUser.id], {
+                    ...(requestedRole !== undefined ? { role: requestedRole } : {}),
+                    ...(isActive !== undefined ? { isActive } : {}),
+                });
+
                 const updateData: any = {};
                 if (name !== undefined) updateData.name = name;
+                if (requestedRole !== undefined) updateData.role = requestedRole;
                 if (rankId !== undefined) updateData.rankId = rankId;
-                if (isActive !== undefined) updateData.isActive = isActive;
+                if (isActive !== undefined) {
+                    updateData.isActive = isActive;
+                    updateData.passwordResetToken = null;
+                    updateData.passwordResetExpires = null;
+                    updateData.emailVerificationToken = null;
+                    updateData.emailVerificationExpires = null;
+                }
+                if (facilityIds !== undefined || partIds !== undefined) {
+                    updateData.updatedAt = nextAuthorizationUpdatedAt(currentUser.updatedAt);
+                }
 
-                await tx.user.update({
-                    where: { id: req.params.id },
-                    data: updateData
-                });
+                if (Object.keys(updateData).length > 0) {
+                    const authorizationChanged = mutationFields.some((field) => field !== 'name');
+                    await updateActivePersonnelRow(
+                        tx,
+                        req.params.id,
+                        updateData,
+                        currentUser.updatedAt,
+                        {},
+                        { preserveAuthorizationRevision: !authorizationChanged },
+                    );
+                }
+
+                if (
+                    requestedRole !== undefined
+                    || rankId !== undefined
+                    || isActive !== undefined
+                ) {
+                    await revokePersonnelSessions(tx, [req.params.id]);
+                }
 
                 if (facilityIds !== undefined) {
                     await tx.facilityAssignment.deleteMany({ where: { userId: req.params.id } });
@@ -410,7 +689,7 @@ router.put('/:id',
                             data: facilityIds.map((facilityId: string) => ({
                                 userId: req.params.id,
                                 facilityId,
-                                companyId: req.user!.companyId
+                                companyId: currentActor.companyId,
                             }))
                         });
                     }
@@ -423,17 +702,51 @@ router.put('/:id',
                             data: partIds.map((partId: string) => ({
                                 userId: req.params.id,
                                 partId,
-                                companyId: req.user!.companyId
+                                companyId: currentActor.companyId,
                             }))
                         });
                     }
                 }
+
+                await writePersonnelAudit(
+                    tx,
+                    currentActor,
+                    LogAction.UPDATE,
+                    req.params.id,
+                    'Personnel account updated',
+                    {
+                        changedFields: mutationFields,
+                        before: {
+                            role: currentUser.role,
+                            rankId: currentUser.rankId,
+                            isActive: currentUser.isActive,
+                        },
+                        after: {
+                            ...(requestedRole !== undefined ? { role: requestedRole } : {}),
+                            ...(rankId !== undefined ? { rankId } : {}),
+                            ...(isActive !== undefined ? { isActive } : {}),
+                        },
+                    },
+                );
             });
 
             // Invalidate the user's cache entry immediately so the role/rank/status
             // change is visible on the next request without waiting for TTL expiry.
             // Also publishes to Redis so other backend instances clear their copy (R3).
             invalidateUserCache(req.params.id);
+            if (mutationFields.some((field) => (
+                field === 'role'
+                || field === 'rankId'
+                || field === 'facilityIds'
+                || field === 'partIds'
+                || field === 'isActive'
+            ))) {
+                disconnectPersonnelSockets(
+                    actor.companyId,
+                    [req.params.id],
+                    'authorization-changed',
+                );
+            }
 
             const updatedUser = await db.user.findFirst({
                 where: { id: req.params.id },
@@ -442,6 +755,7 @@ router.put('/:id',
                     name: true,
                     email: true,
                     username: true,
+                    role: true,
                     rankId: true,
                     rank: { select: { id: true, name: true, level: true, canApprove: true } },
                     isActive: true,
@@ -458,153 +772,222 @@ router.put('/:id',
 
             res.json({ success: true, data: updatedUser });
         } catch (error) {
-            logger.error('Error updating personnel', { error });
-            res.status(500).json({ success: false, error: 'Failed to update personnel' });
+            personnelError(res, error, 'PERSONNEL_UPDATE_FAILED', 'Failed to update personnel');
         }
     }
 );
 
-// Approve/activate pending personnel (admin or manager with canManagePersonnel)
+// Approval initiates the existing verified-email + user-chosen-password flow.
+// The endpoint never generates, stores or returns a plaintext password.
 router.patch('/:id/approve', authenticate, canManagePersonnelMiddleware, async (req: Request, res: Response) => {
     try {
         const db = getTenantPrisma(req.user!.companyId);
+        const actor = toPersonnelActor(req);
         const existingUser = await db.user.findFirst({
-            where: {
-                id: req.params.id,
-                role: UserRole.TECHNICIAN,
-                companyId: req.user!.companyId
-            },
-            include: { rank: { select: { level: true } } }
+            where: { id: req.params.id },
+            include: { rank: { select: { level: true } } },
         });
 
         if (!existingUser) {
-            res.status(404).json({ success: false, error: 'Personnel not found' });
+            res.status(404).json(buildErrorResponse('PERSONNEL_NOT_FOUND', 'Personnel not found'));
             return;
         }
 
-        // Only allow approval of PENDING users
         if (existingUser.status !== UserStatus.PENDING) {
-            res.status(400).json({ success: false, error: 'Can only approve personnel with PENDING status' });
+            res.status(409).json(buildErrorResponse(
+                'INVALID_PERSONNEL_STATUS',
+                'Only pending personnel can start activation',
+            ));
             return;
         }
 
-        // Hierarchical check
-        if (req.user!.role !== UserRole.ADMIN && existingUser.rank) {
-            if (!canManageTargetUser(req.user!, existingUser.rank.level)) {
-                res.status(403).json({ success: false, error: 'Cannot manage this personnel rank' });
-                return;
-            }
-        }
-
-        // Generate a password for the approved user
-        const generatedPassword = generateSecurePassword(12);
-        const passwordHash = await bcrypt.hash(generatedPassword, 12);
-
-        await db.user.update({
-            where: { id: req.params.id },
-            data: {
-                status: UserStatus.APPROVED,
-                emailVerified: true,
-                passwordHash,
-                isActive: true
-            }
+        authorizePersonnelMutation(actor, toPersonnelTarget(existingUser), {
+            operation: 'APPROVE',
+            fields: ['status', 'isActive', 'emailVerification'],
         });
 
-        // Send password via email (non-blocking)
-        sendPasswordEmail(
-            existingUser.email,
-            existingUser.username || existingUser.email,
-            generatedPassword,
-            existingUser.name
-        ).catch((err) => {
-            logger.error('Failed to send approved password email', { error: err });
+        const verificationToken = crypto.randomBytes(32).toString('hex');
+        const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+        const activationTarget = await db.$transaction(async (tx: any) => {
+            const {
+                actor: currentActor,
+                targets: [currentUser],
+            } = await lockAndReloadPersonnelMutationContext(
+                tx,
+                actor,
+                [existingUser.id],
+            );
+            if (currentUser.status !== UserStatus.PENDING || currentUser.deletedAt !== null) {
+                throw new ConflictError(
+                    'Personnel state changed; reload and retry',
+                    'PERSONNEL_STATE_CHANGED',
+                );
+            }
+            authorizePersonnelMutation(currentActor, toPersonnelTarget(currentUser), {
+                operation: 'APPROVE',
+                fields: ['status', 'isActive', 'emailVerification'],
+            });
+            await updateActivePersonnelRow(tx, currentUser.id, {
+                status: UserStatus.PENDING,
+                emailVerified: false,
+                emailVerificationToken: verificationToken,
+                emailVerificationExpires: verificationExpires,
+                passwordResetToken: null,
+                passwordResetExpires: null,
+                isActive: true,
+            }, currentUser.updatedAt, { status: UserStatus.PENDING });
+            await revokePersonnelSessions(tx, [currentUser.id]);
+            await writePersonnelAudit(
+                tx,
+                currentActor,
+                LogAction.APPROVE,
+                currentUser.id,
+                'Personnel activation initiated',
+                { flow: 'email-verification-and-user-chosen-password' },
+            );
+            return currentUser;
         });
 
-        logger.info('Personnel approved', { userId: req.params.id, approvedBy: req.user!.id });
+        invalidateUserCache(activationTarget.id);
+        disconnectPersonnelSockets(actor.companyId, [activationTarget.id], 'activation-restarted');
+        sendVerificationEmail(activationTarget.email, verificationToken, activationTarget.name).catch((error) => {
+            logger.error('Failed to send personnel activation email', { userId: activationTarget.id, error });
+        });
 
         res.json({
             success: true,
-            data: {
-                password: generatedPassword
-            },
-            message: 'Personnel approved and password generated. Credentials sent to email.'
+            message: 'Activation email sent. The user must verify their email and choose a password.',
         });
     } catch (error) {
-        logger.error('Error approving personnel', { error });
-        res.status(500).json({ success: false, error: 'Failed to approve personnel' });
+        personnelError(res, error, 'PERSONNEL_APPROVAL_FAILED', 'Failed to initiate personnel activation');
     }
 });
 
 // Bulk approve pending personnel
 router.post('/bulk-approve', authenticate, canManagePersonnelMiddleware,
-    body('ids').isArray({ min: 1 }),
-    body('ids.*').isString(),
+    body('ids').isArray({ min: 1, max: 100 })
+        .custom((ids: string[]) => new Set(ids).size === ids.length),
+    body('ids.*').isUUID(),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Validation failed', errors.array()));
                 return;
             }
 
             const db = getTenantPrisma(req.user!.companyId);
-            const { ids } = req.body;
-
-            // Fetch all pending users
-            const pendingUsers = await db.user.findMany({
-                where: {
-                    id: { in: ids },
-                    companyId: req.user!.companyId,
-                    status: UserStatus.PENDING,
-                    role: UserRole.TECHNICIAN
-                },
-                select: { id: true, email: true, name: true, username: true }
-            });
-
-            if (pendingUsers.length === 0) {
-                res.status(400).json({ success: false, error: 'No pending personnel found' });
+            const actor = toPersonnelActor(req);
+            const ids = req.body.ids as string[];
+            if (new Set(ids).size !== ids.length) {
+                res.status(400).json(buildErrorResponse('DUPLICATE_PERSONNEL_ID', 'Duplicate personnel IDs are not allowed'));
                 return;
             }
 
-            const results: Array<{ id: string; name: string; password: string }> = [];
+            const pendingUsers = await db.user.findMany({
+                where: {
+                    id: { in: ids },
+                    status: UserStatus.PENDING,
+                },
+                include: { rank: { select: { level: true } } },
+            });
 
-            for (const user of pendingUsers) {
-                const generatedPassword = generateSecurePassword(12);
-                const passwordHash = await bcrypt.hash(generatedPassword, 12);
-
-                await db.user.update({
-                    where: { id: user.id },
-                    data: {
-                        status: UserStatus.APPROVED,
-                        emailVerified: true,
-                        passwordHash,
-                        isActive: true
-                    }
-                });
-
-                // Send password via email (non-blocking)
-                sendPasswordEmail(
-                    user.email,
-                    user.username || user.email,
-                    generatedPassword,
-                    user.name
-                ).catch((err) => {
-                    logger.error('Failed to send approved password email', { email: user.email, error: err });
-                });
-
-                results.push({ id: user.id, name: user.name, password: generatedPassword });
+            if (pendingUsers.length !== ids.length) {
+                res.status(400).json(buildErrorResponse(
+                    'PERSONNEL_NOT_FOUND_OR_NOT_PENDING',
+                    'Every selected personnel account must exist and be pending',
+                ));
+                return;
             }
 
-            logger.info('Bulk personnel approved', { count: results.length, approvedBy: req.user!.id });
+            for (const user of pendingUsers) {
+                authorizePersonnelMutation(actor, toPersonnelTarget(user), {
+                    operation: 'APPROVE',
+                    fields: ['status', 'isActive', 'emailVerification'],
+                });
+            }
+
+            const invitations = await db.$transaction(async (tx: any) => {
+                const {
+                    actor: currentActor,
+                    targets: currentUsers,
+                } = await lockAndReloadPersonnelMutationContext(
+                    tx,
+                    actor,
+                    ids,
+                );
+                if (currentUsers.some((user) => (
+                    user.status !== UserStatus.PENDING || user.deletedAt !== null
+                ))) {
+                    throw new ConflictError(
+                        'Personnel state changed; reload and retry',
+                        'PERSONNEL_STATE_CHANGED',
+                    );
+                }
+                for (const user of currentUsers) {
+                    authorizePersonnelMutation(currentActor, toPersonnelTarget(user), {
+                        operation: 'APPROVE',
+                        fields: ['status', 'isActive', 'emailVerification'],
+                    });
+                }
+
+                const currentInvitations = currentUsers.map((user) => ({
+                    user,
+                    token: crypto.randomBytes(32).toString('hex'),
+                    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+                }));
+                for (const invitation of currentInvitations) {
+                    await updateActivePersonnelRow(tx, invitation.user.id, {
+                        status: UserStatus.PENDING,
+                        emailVerified: false,
+                        emailVerificationToken: invitation.token,
+                        emailVerificationExpires: invitation.expiresAt,
+                        passwordResetToken: null,
+                        passwordResetExpires: null,
+                        isActive: true,
+                    }, invitation.user.updatedAt, { status: UserStatus.PENDING });
+                    await revokePersonnelSessions(tx, [invitation.user.id]);
+                    await writePersonnelAudit(
+                        tx,
+                        currentActor,
+                        LogAction.APPROVE,
+                        invitation.user.id,
+                        'Personnel activation initiated in bulk',
+                        { flow: 'email-verification-and-user-chosen-password' },
+                    );
+                }
+                return currentInvitations;
+            });
+
+            for (const invitation of invitations) {
+                invalidateUserCache(invitation.user.id);
+            }
+            disconnectPersonnelSockets(
+                actor.companyId,
+                invitations.map((invitation) => invitation.user.id),
+                'activation-restarted',
+            );
+            for (const invitation of invitations) {
+                sendVerificationEmail(
+                    invitation.user.email,
+                    invitation.token,
+                    invitation.user.name,
+                ).catch((error) => {
+                    logger.error('Failed to send bulk personnel activation email', {
+                        userId: invitation.user.id,
+                        error,
+                    });
+                });
+            }
 
             res.json({
                 success: true,
-                message: `${results.length} personnel approved`,
-                data: results
+                message: `${invitations.length} activation emails sent`,
+                data: invitations.map(({ user }) => ({ id: user.id, name: user.name })),
             });
         } catch (error) {
-            logger.error('Bulk approve error', { error });
-            res.status(500).json({ success: false, error: 'Failed to approve personnel' });
+            personnelError(res, error, 'PERSONNEL_BULK_APPROVAL_FAILED', 'Failed to initiate personnel activation');
         }
     }
 );
@@ -613,107 +996,158 @@ router.post('/bulk-approve', authenticate, canManagePersonnelMiddleware,
 router.delete('/:id', authenticate, canManagePersonnelMiddleware, async (req: Request, res: Response) => {
     try {
         const db = getTenantPrisma(req.user!.companyId);
+        const actor = toPersonnelActor(req);
         const existingUser = await db.user.findFirst({
-            where: {
-                id: req.params.id,
-                deletedAt: null
-            },
-            include: { rank: { select: { level: true } } }
+            where: { id: req.params.id, deletedAt: null },
+            include: { rank: { select: { level: true } } },
         });
 
         if (!existingUser) {
-            res.status(404).json({ success: false, error: 'Personnel not found' });
+            res.status(404).json(buildErrorResponse('PERSONNEL_NOT_FOUND', 'Personnel not found'));
             return;
         }
 
-        // Cannot delete yourself
-        if (existingUser.id === req.user!.id) {
-            res.status(400).json({ success: false, error: 'Cannot deactivate your own account' });
-            return;
-        }
-
-        // DELETE restricted to ADMIN or Chief rank only
-        const isSystemAdmin = req.user!.role === UserRole.ADMIN;
-        const isChief = req.user!.rank?.name?.toLowerCase() === 'chief';
-        if (!isSystemAdmin && !isChief) {
-            res.status(403).json({ success: false, error: 'Only System Admin or Chief can delete personnel' });
-            return;
-        }
-
-        // Hierarchical check — non-admins need rank permission
-        if (!isSystemAdmin && existingUser.rank) {
-            if (!canManageTargetUser(req.user!, existingUser.rank.level)) {
-                res.status(403).json({ success: false, error: 'Cannot manage this personnel rank' });
-                return;
-            }
-        }
-
-        await db.user.update({
-            where: { id: req.params.id },
-            data: { isActive: false, deletedAt: new Date() }
+        authorizePersonnelMutation(actor, toPersonnelTarget(existingUser), {
+            operation: 'DEACTIVATE',
+            fields: ['isActive', 'deletedAt'],
         });
 
-        // Invalidate the deactivated user's cache so the change is visible
-        // immediately on all backend instances (R3 hardening, V7.2).
-        invalidateUserCache(req.params.id);
+        const deletedAt = new Date();
+        await db.$transaction(async (tx: any) => {
+            const {
+                actor: currentActor,
+                targets: [currentUser],
+            } = await lockAndReloadPersonnelMutationContext(
+                tx,
+                actor,
+                [existingUser.id],
+            );
+            if (currentUser.deletedAt !== null) {
+                throw new ConflictError(
+                    'Personnel state changed; reload and retry',
+                    'PERSONNEL_STATE_CHANGED',
+                );
+            }
+            authorizePersonnelMutation(currentActor, toPersonnelTarget(currentUser), {
+                operation: 'DEACTIVATE',
+                fields: ['isActive', 'deletedAt'],
+            });
+            await ensureActiveAdminRemains(tx, currentActor.companyId, [currentUser.id], {
+                isActive: false,
+                deletedAt,
+            });
+            await updateActivePersonnelRow(
+                tx,
+                currentUser.id,
+                {
+                    isActive: false,
+                    deletedAt,
+                    passwordResetToken: null,
+                    passwordResetExpires: null,
+                    emailVerificationToken: null,
+                    emailVerificationExpires: null,
+                },
+                currentUser.updatedAt,
+            );
+            await revokePersonnelSessions(tx, [currentUser.id], deletedAt);
+            await writePersonnelAudit(
+                tx,
+                currentActor,
+                LogAction.DELETE,
+                currentUser.id,
+                'Personnel account deactivated',
+                { previousRole: currentUser.role },
+            );
+        });
+
+        invalidateUserCache(existingUser.id);
+        disconnectPersonnelSockets(actor.companyId, [existingUser.id], 'account-deactivated');
 
         res.json({ success: true, message: 'Personnel deactivated' });
-    } catch {
-        res.status(500).json({ success: false, error: 'Failed to deactivate personnel' });
+    } catch (error) {
+        personnelError(res, error, 'PERSONNEL_DEACTIVATE_FAILED', 'Failed to deactivate personnel');
     }
 });
 
-// Reset password
+// Initiate the same one-time reset flow used by forgot-password. No temporary
+// password is generated, returned, logged or emailed.
 router.post('/:id/reset-password', authenticate, canManagePersonnelMiddleware, async (req: Request, res: Response) => {
     try {
         const db = getTenantPrisma(req.user!.companyId);
+        const actor = toPersonnelActor(req);
         const existingUser = await db.user.findFirst({
-            where: {
-                id: req.params.id
-            },
-            include: { rank: { select: { level: true } } }
+            where: { id: req.params.id },
+            include: { rank: { select: { level: true } } },
         });
 
         if (!existingUser) {
-            res.status(404).json({ success: false, error: 'User not found' });
+            res.status(404).json(buildErrorResponse('PERSONNEL_NOT_FOUND', 'Personnel not found'));
             return;
         }
 
-        // Hierarchical check
-        if (req.user!.role !== UserRole.ADMIN && existingUser.rank) {
-            if (!canManageTargetUser(req.user!, existingUser.rank.level)) {
-                res.status(403).json({ success: false, error: 'Cannot manage this personnel rank' });
-                return;
-            }
+        if (!existingUser.isActive) {
+            res.status(409).json(buildErrorResponse('PERSONNEL_INACTIVE', 'Cannot reset an inactive personnel account'));
+            return;
         }
 
-        const generatedPassword = generateSecurePassword(12);
-        const passwordHash = await bcrypt.hash(generatedPassword, 12);
-
-        await db.user.update({
-            where: { id: req.params.id },
-            data: { passwordHash }
+        authorizePersonnelMutation(actor, toPersonnelTarget(existingUser), {
+            operation: 'RESET_PASSWORD',
+            fields: ['passwordReset'],
         });
 
-        // Send new password via email (non-blocking)
-        sendPasswordEmail(
-            existingUser.email,
-            existingUser.username || existingUser.email,
-            generatedPassword,
-            existingUser.name
-        ).catch((err) => {
-            logger.error('Failed to send reset password email', { error: err });
+        const resetToken = crypto.randomBytes(32).toString('hex');
+        const resetExpires = new Date(Date.now() + 60 * 60 * 1000);
+
+        const resetTarget = await db.$transaction(async (tx: any) => {
+            const {
+                actor: currentActor,
+                targets: [currentUser],
+            } = await lockAndReloadPersonnelMutationContext(
+                tx,
+                actor,
+                [existingUser.id],
+            );
+            if (!currentUser.isActive || currentUser.deletedAt !== null) {
+                throw new ConflictError(
+                    'Personnel state changed; reload and retry',
+                    'PERSONNEL_STATE_CHANGED',
+                );
+            }
+            authorizePersonnelMutation(currentActor, toPersonnelTarget(currentUser), {
+                operation: 'RESET_PASSWORD',
+                fields: ['passwordReset'],
+            });
+            await updateActivePersonnelRow(tx, currentUser.id, {
+                passwordResetToken: resetToken,
+                passwordResetExpires: resetExpires,
+            }, currentUser.updatedAt);
+            await revokePersonnelSessions(tx, [currentUser.id]);
+            await writePersonnelAudit(
+                tx,
+                currentActor,
+                LogAction.UPDATE,
+                currentUser.id,
+                'Personnel password reset initiated',
+                { flow: 'one-time-reset-link', expiresAt: resetExpires },
+            );
+            return currentUser;
+        });
+
+        invalidateUserCache(resetTarget.id);
+        disconnectPersonnelSockets(actor.companyId, [resetTarget.id], 'password-reset-required');
+        sendPasswordResetEmail(resetTarget.email, resetToken, resetTarget.name).catch((error) => {
+            logger.error('Failed to send personnel password reset email', {
+                userId: resetTarget.id,
+                error,
+            });
         });
 
         res.json({
             success: true,
-            data: {
-                password: generatedPassword
-            },
-            message: 'Password has been reset and sent to the user\'s email.'
+            message: 'A one-time password reset link has been sent.',
         });
-    } catch {
-        res.status(500).json({ success: false, error: 'Failed to reset password' });
+    } catch (error) {
+        personnelError(res, error, 'PERSONNEL_PASSWORD_RESET_FAILED', 'Failed to initiate password reset');
     }
 });
 
@@ -721,49 +1155,75 @@ router.post('/:id/reset-password', authenticate, canManagePersonnelMiddleware, a
 router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddleware, async (req: Request, res: Response) => {
     try {
         const db = getTenantPrisma(req.user!.companyId);
+        const actor = toPersonnelActor(req);
         const user = await db.user.findFirst({
-            where: {
-                id: req.params.id,
-                role: UserRole.TECHNICIAN,
-                companyId: req.user!.companyId
-            },
-            include: { rank: { select: { level: true } } }
+            where: { id: req.params.id },
+            include: { rank: { select: { level: true } } },
         });
 
         if (!user) {
-            res.status(404).json({ success: false, error: 'Personnel not found' });
+            res.status(404).json(buildErrorResponse('PERSONNEL_NOT_FOUND', 'Personnel not found'));
             return;
         }
 
-        // Hierarchical check
-        if (req.user!.role !== UserRole.ADMIN && user.rank) {
-            if (!canManageTargetUser(req.user!, user.rank.level)) {
-                res.status(403).json({ success: false, error: 'Cannot manage this personnel rank' });
-                return;
-            }
-        }
-
-        // Only allow resend for PENDING users
         if (user.status !== UserStatus.PENDING) {
-            res.status(400).json({ success: false, error: 'Can only resend confirmation for pending users' });
+            res.status(409).json(buildErrorResponse(
+                'INVALID_PERSONNEL_STATUS',
+                'Confirmation can only be resent for pending personnel',
+            ));
             return;
         }
 
-        // Generate new verification token
-        const verificationToken = crypto.randomBytes(32).toString('hex');
-        const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
-
-        await db.user.update({
-            where: { id: user.id },
-            data: {
-                emailVerificationToken: verificationToken,
-                emailVerificationExpires: verificationExpires
-            }
+        authorizePersonnelMutation(actor, toPersonnelTarget(user), {
+            operation: 'RESEND_CONFIRMATION',
+            fields: ['emailVerification'],
         });
 
-        // Send verification email (non-blocking)
-        sendVerificationEmail(user.email, verificationToken, user.name).catch((err) => {
-            logger.error('Failed to send verification email', { email: user.email, error: err });
+        const verificationToken = crypto.randomBytes(32).toString('hex');
+        const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+        const confirmationTarget = await db.$transaction(async (tx: any) => {
+            const {
+                actor: currentActor,
+                targets: [currentUser],
+            } = await lockAndReloadPersonnelMutationContext(
+                tx,
+                actor,
+                [user.id],
+            );
+            if (currentUser.status !== UserStatus.PENDING || currentUser.deletedAt !== null) {
+                throw new ConflictError(
+                    'Personnel state changed; reload and retry',
+                    'PERSONNEL_STATE_CHANGED',
+                );
+            }
+            authorizePersonnelMutation(currentActor, toPersonnelTarget(currentUser), {
+                operation: 'RESEND_CONFIRMATION',
+                fields: ['emailVerification'],
+            });
+            await updateActivePersonnelRow(tx, currentUser.id, {
+                emailVerificationToken: verificationToken,
+                emailVerificationExpires: verificationExpires,
+            }, currentUser.updatedAt, { status: UserStatus.PENDING });
+            await writePersonnelAudit(
+                tx,
+                currentActor,
+                LogAction.UPDATE,
+                currentUser.id,
+                'Personnel confirmation email resent',
+                { expiresAt: verificationExpires },
+            );
+            return currentUser;
+        });
+
+        invalidateUserCache(confirmationTarget.id);
+        disconnectPersonnelSockets(
+            actor.companyId,
+            [confirmationTarget.id],
+            'verification-restarted',
+        );
+        sendVerificationEmail(confirmationTarget.email, verificationToken, confirmationTarget.name).catch((error) => {
+            logger.error('Failed to send verification email', { userId: confirmationTarget.id, error });
         });
 
         res.json({
@@ -771,8 +1231,7 @@ router.post('/:id/resend-confirmation', authenticate, canManagePersonnelMiddlewa
             message: 'Verification email resent successfully'
         });
     } catch (error) {
-        logger.error('Error resending confirmation', { error });
-        res.status(500).json({ success: false, error: 'Failed to resend confirmation email' });
+        personnelError(res, error, 'PERSONNEL_CONFIRMATION_FAILED', 'Failed to resend confirmation email');
     }
 });
 
@@ -784,105 +1243,220 @@ router.patch('/:id/inline', authenticate, canManagePersonnelMiddleware,
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Validation failed', errors.array()));
                 return;
             }
 
             const db = getTenantPrisma(req.user!.companyId);
+            const actor = toPersonnelActor(req);
             const { id } = req.params;
-            const { field, value } = req.body;
+            const { field, value } = req.body as { field: 'name' | 'email'; value: string };
 
             const user = await db.user.findFirst({
-                where: { id, role: UserRole.TECHNICIAN, companyId: req.user!.companyId }
+                where: { id },
+                include: { rank: { select: { level: true } } },
             });
 
             if (!user) {
-                res.status(404).json({ success: false, error: 'Personnel not found' });
+                res.status(404).json(buildErrorResponse('PERSONNEL_NOT_FOUND', 'Personnel not found'));
                 return;
             }
 
-            // Check email uniqueness if editing email
+            authorizePersonnelMutation(actor, toPersonnelTarget(user), {
+                operation: 'INLINE_UPDATE',
+                fields: [field],
+            });
+
             if (field === 'email') {
+                const emailValidation = await validateEmailComplete(value);
+                if (!emailValidation.valid) {
+                    res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Invalid email'));
+                    return;
+                }
                 const existing = await db.user.findFirst({
-                    where: { email: value, companyId: req.user!.companyId, id: { not: id } }
+                    where: { email: value, id: { not: id } },
                 });
                 if (existing) {
-                    res.status(409).json({ success: false, error: 'Email already in use' });
+                    res.status(409).json(buildErrorResponse('EMAIL_ALREADY_IN_USE', 'Email already in use'));
                     return;
                 }
             }
 
-            const updated = await db.user.update({
-                where: { id },
-                data: { [field]: value },
-                select: { id: true, name: true, email: true, updatedAt: true }
+            const emailVerificationToken = field === 'email'
+                ? crypto.randomBytes(32).toString('hex')
+                : null;
+            const emailVerificationExpires = field === 'email'
+                ? new Date(Date.now() + 24 * 60 * 60 * 1000)
+                : null;
+
+            const mutationResult = await db.$transaction(async (tx: any) => {
+                const {
+                    actor: currentActor,
+                    targets: [currentUser],
+                } = await lockAndReloadPersonnelMutationContext(
+                    tx,
+                    actor,
+                    [id],
+                );
+                authorizePersonnelMutation(currentActor, toPersonnelTarget(currentUser), {
+                    operation: 'INLINE_UPDATE',
+                    fields: [field],
+                });
+                if (field === 'email') {
+                    const duplicate = await tx.user.findFirst({
+                        where: { email: value, id: { not: id } },
+                    });
+                    if (duplicate) {
+                        throw new ConflictError('Email already in use', 'EMAIL_ALREADY_IN_USE');
+                    }
+                }
+
+                const updateData = field === 'email'
+                    ? {
+                        email: value,
+                        emailVerified: false,
+                        emailVerificationToken,
+                        emailVerificationExpires,
+                        passwordResetToken: null,
+                        passwordResetExpires: null,
+                    }
+                    : { name: value };
+                await updateActivePersonnelRow(tx, id, updateData, currentUser.updatedAt);
+                const persisted = await tx.user.findFirst({
+                    where: { id },
+                    select: { id: true, name: true, email: true, updatedAt: true },
+                });
+                if (!persisted) {
+                    throw new ConflictError(
+                        'Personnel state changed; reload and retry',
+                        'PERSONNEL_STATE_CHANGED',
+                    );
+                }
+                if (field === 'email') await revokePersonnelSessions(tx, [id]);
+                await writePersonnelAudit(
+                    tx,
+                    currentActor,
+                    LogAction.UPDATE,
+                    id,
+                    'Personnel inline field updated',
+                    { changedFields: [field] },
+                );
+                return { persisted, currentUser };
             });
 
-            logger.info('Personnel inline updated', { userId: id, field, updater: req.user!.id });
-            res.json({ success: true, data: updated });
+            invalidateUserCache(id);
+            if (field === 'email' && emailVerificationToken) {
+                disconnectPersonnelSockets(actor.companyId, [id], 'email-verification-required');
+                sendVerificationEmail(
+                    value,
+                    emailVerificationToken,
+                    mutationResult.currentUser.name,
+                ).catch((error) => {
+                    logger.error('Failed to send personnel email-change verification', {
+                        userId: id,
+                        error,
+                    });
+                });
+            }
+            res.json({ success: true, data: mutationResult.persisted });
         } catch (error) {
-            logger.error('Inline edit error', { error });
-            res.status(500).json({ success: false, error: 'Failed to update' });
+            personnelError(res, error, 'PERSONNEL_INLINE_UPDATE_FAILED', 'Failed to update personnel');
         }
     }
 );
 
 // Bulk delete personnel
 router.post('/bulk-delete', authenticate, canManagePersonnelMiddleware,
-    body('ids').isArray({ min: 1 }),
-    body('ids.*').isString(),
+    body('ids').isArray({ min: 1, max: 100 })
+        .custom((ids: string[]) => new Set(ids).size === ids.length),
+    body('ids.*').isUUID(),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Validation failed', errors.array()));
                 return;
             }
 
             const db = getTenantPrisma(req.user!.companyId);
-            const { ids } = req.body;
-
-            // Bulk delete restricted to ADMIN or Chief rank only
-            const isSysAdmin = req.user!.role === UserRole.ADMIN;
-            const isChiefRank = req.user!.rank?.name?.toLowerCase() === 'chief';
-            if (!isSysAdmin && !isChiefRank) {
-                res.status(403).json({ success: false, error: 'Only System Admin or Chief can delete personnel' });
+            const actor = toPersonnelActor(req);
+            const ids = req.body.ids as string[];
+            if (new Set(ids).size !== ids.length) {
+                res.status(400).json(buildErrorResponse('DUPLICATE_PERSONNEL_ID', 'Duplicate personnel IDs are not allowed'));
                 return;
             }
 
-            // Verify all users exist and belong to this company
             const users = await db.user.findMany({
-                where: {
-                    id: { in: ids },
-                    companyId: req.user!.companyId,
-                    deletedAt: null
-                },
-                select: { id: true, name: true }
+                where: { id: { in: ids }, deletedAt: null },
+                include: { rank: { select: { level: true } } },
             });
-
-            // Filter out self — cannot delete yourself
-            const selfIndex = users.findIndex(u => u.id === req.user!.id);
-            if (selfIndex !== -1) {
-                res.status(400).json({ success: false, error: 'Cannot delete your own account' });
-                return;
-            }
 
             if (users.length !== ids.length) {
-                res.status(400).json({ success: false, error: 'Some personnel not found' });
+                res.status(400).json(buildErrorResponse('PERSONNEL_NOT_FOUND', 'Some personnel were not found'));
                 return;
             }
 
-            // Soft delete all (deactivate)
-            const result = await db.user.updateMany({
-                where: { id: { in: ids } },
-                data: { isActive: false, deletedAt: new Date() }
+            for (const user of users) {
+                authorizePersonnelMutation(actor, toPersonnelTarget(user), {
+                    operation: 'DEACTIVATE',
+                    fields: ['isActive', 'deletedAt'],
+                });
+            }
+
+            const deletedAt = new Date();
+            const result = await db.$transaction(async (tx: any) => {
+                const {
+                    actor: currentActor,
+                    targets: currentUsers,
+                } = await lockAndReloadPersonnelMutationContext(
+                    tx,
+                    actor,
+                    ids,
+                );
+                if (currentUsers.some((user) => user.deletedAt !== null)) {
+                    throw new ConflictError(
+                        'Personnel state changed; reload and retry',
+                        'PERSONNEL_STATE_CHANGED',
+                    );
+                }
+                for (const user of currentUsers) {
+                    authorizePersonnelMutation(currentActor, toPersonnelTarget(user), {
+                        operation: 'DEACTIVATE',
+                        fields: ['isActive', 'deletedAt'],
+                    });
+                }
+                await ensureActiveAdminRemains(
+                    tx,
+                    currentActor.companyId,
+                    ids,
+                    { isActive: false, deletedAt },
+                );
+                for (const user of currentUsers) {
+                    await updateActivePersonnelRow(tx, user.id, {
+                        isActive: false,
+                        deletedAt,
+                        passwordResetToken: null,
+                        passwordResetExpires: null,
+                        emailVerificationToken: null,
+                        emailVerificationExpires: null,
+                    }, user.updatedAt);
+                }
+                await revokePersonnelSessions(tx, ids, deletedAt);
+                for (const user of currentUsers) {
+                    await writePersonnelAudit(
+                        tx,
+                        currentActor,
+                        LogAction.DELETE,
+                        user.id,
+                        'Personnel account deactivated in bulk',
+                        { previousRole: user.role },
+                    );
+                }
+                return { count: currentUsers.length };
             });
 
-            logger.info('Bulk delete personnel', {
-                count: result.count,
-                ids,
-                deletedBy: req.user!.id
-            });
+            ids.forEach(invalidateUserCache);
+            disconnectPersonnelSockets(actor.companyId, ids, 'account-deactivated');
 
             res.json({
                 success: true,
@@ -890,41 +1464,118 @@ router.post('/bulk-delete', authenticate, canManagePersonnelMiddleware,
                 count: result.count
             });
         } catch (error) {
-            logger.error('Bulk delete error', { error });
-            res.status(500).json({ success: false, error: 'Failed to delete' });
+            personnelError(res, error, 'PERSONNEL_BULK_DEACTIVATE_FAILED', 'Failed to deactivate personnel');
         }
     }
 );
 
 // Restore soft-deleted personnel
 router.post('/restore', authenticate, canManagePersonnelMiddleware,
-    body('ids').isArray({ min: 1 }),
-    body('ids.*').isString(),
+    body('ids').isArray({ min: 1, max: 100 })
+        .custom((ids: string[]) => new Set(ids).size === ids.length),
+    body('ids.*').isUUID(),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed' });
+                res.status(400).json(buildErrorResponse('VALIDATION_ERROR', 'Validation failed', errors.array()));
                 return;
             }
 
             const db = getTenantPrisma(req.user!.companyId);
-            const { ids } = req.body;
+            const actor = toPersonnelActor(req);
+            const ids = req.body.ids as string[];
+            if (new Set(ids).size !== ids.length) {
+                res.status(400).json(buildErrorResponse('DUPLICATE_PERSONNEL_ID', 'Duplicate personnel IDs are not allowed'));
+                return;
+            }
 
-            const result = await db.user.updateMany({
+            const users = await db.user.findMany({
                 where: {
                     id: { in: ids },
-                    companyId: req.user!.companyId,
-                    role: UserRole.TECHNICIAN
-                },
-                data: { isActive: true, deletedAt: null }
+                    deletedAt: { not: null },
+                    _includeDeleted: true,
+                } as any,
+                include: { rank: { select: { level: true } } },
             });
 
-            logger.info('Personnel restored', { count: result.count, ids });
+            if (users.length !== ids.length) {
+                res.status(400).json(buildErrorResponse(
+                    'PERSONNEL_NOT_FOUND_OR_ACTIVE',
+                    'Every selected personnel account must exist and be deactivated',
+                ));
+                return;
+            }
+
+            for (const user of users) {
+                authorizePersonnelMutation(actor, toPersonnelTarget(user), {
+                    operation: 'RESTORE',
+                    fields: ['isActive', 'deletedAt'],
+                });
+            }
+
+            const result = await db.$transaction(async (tx: any) => {
+                const {
+                    actor: currentActor,
+                    targets: currentUsers,
+                } = await lockAndReloadPersonnelMutationContext(
+                    tx,
+                    actor,
+                    ids,
+                );
+                if (currentUsers.some((user) => user.deletedAt === null)) {
+                    throw new ConflictError(
+                        'Personnel state changed; reload and retry',
+                        'PERSONNEL_STATE_CHANGED',
+                    );
+                }
+                for (const user of currentUsers) {
+                    authorizePersonnelMutation(currentActor, toPersonnelTarget(user), {
+                        operation: 'RESTORE',
+                        fields: ['isActive', 'deletedAt'],
+                    });
+                    const restored = await tx.user.updateMany({
+                        where: {
+                            id: user.id,
+                            updatedAt: user.updatedAt,
+                            deletedAt: user.deletedAt,
+                        },
+                        data: {
+                            isActive: true,
+                            deletedAt: null,
+                            updatedAt: nextAuthorizationUpdatedAt(user.updatedAt),
+                            passwordResetToken: null,
+                            passwordResetExpires: null,
+                            emailVerificationToken: null,
+                            emailVerificationExpires: null,
+                        },
+                    });
+                    if (restored.count !== 1) {
+                        throw new ConflictError(
+                            'Personnel state changed; reload and retry',
+                            'PERSONNEL_STATE_CHANGED',
+                        );
+                    }
+                }
+                await revokePersonnelSessions(tx, ids);
+                for (const user of currentUsers) {
+                    await writePersonnelAudit(
+                        tx,
+                        currentActor,
+                        LogAction.UPDATE,
+                        user.id,
+                        'Personnel account restored',
+                        { previousRole: user.role },
+                    );
+                }
+                return { count: currentUsers.length };
+            });
+
+            ids.forEach(invalidateUserCache);
+            disconnectPersonnelSockets(actor.companyId, ids, 'account-restored');
             res.json({ success: true, message: `${result.count} personnel restored` });
         } catch (error) {
-            logger.error('Restore error', { error });
-            res.status(500).json({ success: false, error: 'Failed to restore' });
+            personnelError(res, error, 'PERSONNEL_RESTORE_FAILED', 'Failed to restore personnel');
         }
     }
 );

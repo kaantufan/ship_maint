@@ -44,12 +44,12 @@ vi.mock('../components/Modal', () => ({
     ) : null,
 }));
 
-const makeUser = (role: UserRole, permissions: string[] = []): User => ({
+const makeUser = (role: UserRole, permissions: string[] = [], canApprove = false): User => ({
     id: `user-${role}`,
     email: `${role.toLowerCase()}@neryth.test`,
     name: role,
     role,
-    rank: { id: `rank-${role}`, name: role, level: 1, canApprove: false, permissions },
+    rank: { id: `rank-${role}`, name: role, level: 1, canApprove, permissions },
     companyId: 'company-1',
     companyName: 'Neryth',
 });
@@ -118,5 +118,43 @@ describe('Maintenance create deep-link, RBAC, and mobile controls', () => {
         expect(createButton).toHaveClass('min-h-11');
         expect(screen.getByRole('combobox', { name: 'maintenance.allStatuses' })).toHaveClass('min-h-11', 'w-full');
         expect(screen.getByRole('combobox', { name: 'common.all Facilities' })).toHaveClass('min-h-11', 'w-full');
+    });
+
+    it.each([
+        ['MANAGER', true],
+        ['TECHNICIAN', true],
+        ['VIEWER', false],
+        ['REQUESTER', false],
+    ] as const)('applies the approval role floor to %s review controls', async (role, shouldApprove) => {
+        api.maintenance.getAll.mockResolvedValue({
+            data: [{
+                id: 'maintenance-pending',
+                status: 'PENDING',
+                performedDate: '2026-07-14T00:00:00.000Z',
+                workDescription: 'Pending maintenance',
+                performedBy: { id: 'technician-1', name: 'Technician' },
+                part: {
+                    id: 'part-1',
+                    name: 'Spark Plug',
+                    system: {
+                        id: 'system-1',
+                        name: 'Engine',
+                        facility: { id: 'facility-1', name: 'North Plant' },
+                    },
+                },
+            }],
+            pagination: { page: 1, pages: 1, total: 1 },
+        });
+        renderPage(makeUser(role, [], true));
+
+        fireEvent.click(await screen.findByTitle('common.details'));
+
+        if (shouldApprove) {
+            expect(await screen.findByRole('button', { name: 'maintenance.approve' })).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'maintenance.reject' })).toBeInTheDocument();
+        } else {
+            expect(screen.queryByRole('button', { name: 'maintenance.approve' })).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: 'maintenance.reject' })).not.toBeInTheDocument();
+        }
     });
 });

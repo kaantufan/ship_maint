@@ -39,6 +39,34 @@ interface MovementForm {
     reason?: string;
 }
 
+type MovementPayload = MovementForm & { expectedVersion: number };
+
+interface ApiErrorResponse {
+    response?: {
+        status?: number;
+        data?: {
+            error?: string | { message?: unknown };
+        };
+    };
+}
+
+function getApiErrorMessage(error: unknown, fallback: string): string {
+    const payload = (error as ApiErrorResponse)?.response?.data?.error;
+
+    if (typeof payload === 'object' && payload !== null) {
+        const message = payload.message;
+        if (typeof message === 'string' && message.trim()) {
+            return message;
+        }
+    }
+
+    if (typeof payload === 'string' && payload.trim()) {
+        return payload;
+    }
+
+    return fallback;
+}
+
 export default function Inventory() {
     const user = useAuthStore((state) => state.user);
     const { t } = useTranslation();
@@ -49,7 +77,12 @@ export default function Inventory() {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingItem, setEditingItem] = useState<any>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
-    const [movementModal, setMovementModal] = useState<{ isOpen: boolean; itemId?: string; itemName?: string }>({ isOpen: false });
+    const [movementModal, setMovementModal] = useState<{
+        isOpen: boolean;
+        itemId?: string;
+        itemName?: string;
+        itemVersion?: number;
+    }>({ isOpen: false });
     const [searchQuery, setSearchQuery] = useState('');
     const [showLowStock, setShowLowStock] = useState(false);
     const [showShortageOnly, setShowShortageOnly] = useState(false);
@@ -80,7 +113,7 @@ export default function Inventory() {
             toast.success(t('inventory.itemAdded'));
             closeModal();
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || t('common.couldNotAdd'))
+        onError: (error: unknown) => toast.error(getApiErrorMessage(error, t('common.couldNotAdd')))
     });
 
     const updateMutation = useMutation({
@@ -90,14 +123,14 @@ export default function Inventory() {
             toast.success(t('common.updated'));
             closeModal();
         },
-        onError: (error: any) => {
-            if (error.response?.status === 409) {
+        onError: (error: unknown) => {
+            if ((error as ApiErrorResponse)?.response?.status === 409) {
                 toast.error(t('common.recordModified'));
                 queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
                 closeModal();
                 return;
             }
-            toast.error(error.response?.data?.error || t('common.couldNotUpdate'));
+            toast.error(getApiErrorMessage(error, t('common.couldNotUpdate')));
         }
     });
 
@@ -108,25 +141,25 @@ export default function Inventory() {
             toast.success(t('common.deleted'));
             setDeleteId(null);
         },
-        onError: (error: any) => toast.error(error.response?.data?.error || t('common.couldNotDelete'))
+        onError: (error: unknown) => toast.error(getApiErrorMessage(error, t('common.couldNotDelete')))
     });
 
     const movementMutation = useMutation({
-        mutationFn: ({ id, data }: { id: string; data: MovementForm }) => inventoryAPI.addMovement(id, data),
+        mutationFn: ({ id, data }: { id: string; data: MovementPayload }) => inventoryAPI.addMovement(id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
             toast.success(t('inventory.movementSaved'));
             setMovementModal({ isOpen: false });
             movementForm.reset({ type: 'IN', quantity: 1 });
         },
-        onError: (error: any) => {
-            if (error.response?.status === 409) {
+        onError: (error: unknown) => {
+            if ((error as ApiErrorResponse)?.response?.status === 409) {
                 toast.error(t('inventory.stockDataChanged'));
                 queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
                 setMovementModal({ isOpen: false });
                 return;
             }
-            toast.error(error.response?.data?.error || t('common.operationFailed'));
+            toast.error(getApiErrorMessage(error, t('common.operationFailed')));
         }
     });
 
@@ -182,9 +215,22 @@ export default function Inventory() {
     };
 
     const onMovementSubmit = (data: MovementForm) => {
-        if (movementModal.itemId) {
-            movementMutation.mutate({ id: movementModal.itemId, data: { ...data, quantity: Number(data.quantity) } });
+        const { itemId, itemVersion } = movementModal;
+        if (!itemId || typeof itemVersion !== 'number' || !Number.isInteger(itemVersion)) {
+            toast.error(t('inventory.stockDataChanged'));
+            queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all() });
+            closeMovementModal();
+            return;
         }
+
+        movementMutation.mutate({
+            id: itemId,
+            data: {
+                ...data,
+                quantity: Number(data.quantity),
+                expectedVersion: itemVersion,
+            }
+        });
     };
 
     const items = [...(data?.data || [])].sort((a: any, b: any) => {
@@ -277,6 +323,7 @@ export default function Inventory() {
                                 {items.map((item: any) => {
                                     const isLow = item.currentStock <= item.minimumStock;
                                     const isShortage = item.currentStock < 0;
+                                    const movementLabel = `${t('inventory.movements')}: ${item.name}`;
                                     return (
                                         <tr key={item.id} className={`group hover:bg-n-accent/[0.09] transition-colors duration-180 ${isShortage ? 'bg-n-warn/[0.05]' : isLow ? 'bg-n-warn/[0.03]' : ''}`}>
                                             <td className="px-5 py-3.5">
@@ -320,16 +367,24 @@ export default function Inventory() {
                                             </td>
                                             <td className="px-4 py-3">
                                                 <div className="flex justify-end gap-1">
-                                                    <button
-                                                        onClick={() => {
-                                                            setMovementModal({ isOpen: true, itemId: item.id, itemName: item.name });
-                                                            movementForm.reset({ type: 'IN', quantity: 1 });
-                                                        }}
-                                                        className="p-2 text-n-muted hover:text-n-ok transition-colors duration-200 ease-maritime"
-                                                        title={t('inventory.movements')}
-                                                    >
-                                                        <RefreshCw className="w-4 h-4" />
-                                                    </button>
+                                                    {canManage && (
+                                                        <button
+                                                            onClick={() => {
+                                                                setMovementModal({
+                                                                    isOpen: true,
+                                                                    itemId: item.id,
+                                                                    itemName: item.name,
+                                                                    itemVersion: item.version,
+                                                                });
+                                                                movementForm.reset({ type: 'IN', quantity: 1 });
+                                                            }}
+                                                            className="min-h-11 min-w-11 p-2 text-n-muted hover:text-n-ok transition-colors duration-200 ease-maritime"
+                                                            aria-label={movementLabel}
+                                                            title={movementLabel}
+                                                        >
+                                                            <RefreshCw className="w-4 h-4" />
+                                                        </button>
+                                                    )}
                                                     {canManage && (
                                                         <>
                                                             <button onClick={() => openModal(item)} className="p-2 text-n-muted hover:text-n-text-sub transition-colors duration-200 ease-maritime" title={t('common.edit')}>

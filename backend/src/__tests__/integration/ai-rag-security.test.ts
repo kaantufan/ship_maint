@@ -181,12 +181,12 @@ describe('AI/RAG — Indirect Prompt Injection (Document Poisoning)', () => {
 describe('AI/RAG — Vector Search Tenant + Facility Isolation', () => {
     /**
      * The actual `searchVectors` function in ragPipeline.ts uses a raw SQL query
-     * with WHERE "companyId" = $1 AND ("facilityId" = $2 OR "facilityId" IS NULL).
+     * with WHERE "companyId" = $1 AND "facilityId" = $2.
      *
      * These tests assert (via mock prisma + intercepted SQL) that:
      *   1. companyId filter is ALWAYS applied
      *   2. facilityId filter is applied when present
-     *   3. NULL facility documents are visible across facilities (shared docs)
+     *   3. Legacy NULL facility embeddings are excluded from every search
      *   4. No cross-tenant document is ever returned
      *
      * Because the raw SQL interceptor is heavy, this test asserts the contract

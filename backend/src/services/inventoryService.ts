@@ -145,9 +145,31 @@ export async function recordStockMovement(
                 break;
         }
 
+        // Compare-and-swap the exact snapshot used above. A transaction alone
+        // does not serialize two READ COMMITTED callers that read the same
+        // version, so the version must be part of the write predicate.
+        const stockUpdate = await tx.inventoryItem.updateMany({
+            where: {
+                id: item.id,
+                deletedAt: null,
+                version: input.expectedVersion,
+            },
+            data: {
+                currentStock: newStock,
+                version: { increment: 1 }
+            }
+        });
+
+        if (stockUpdate.count !== 1) {
+            throw new OptimisticLockError(
+                'Stock was modified by another user. Please refresh and try again.'
+            );
+        }
+
         const performer = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
 
-        // Create movement
+        // Create the immutable ledger row only after winning the CAS. If this
+        // insert fails, the enclosing transaction rolls the stock update back.
         const movement = await tx.stockMovement.create({
             data: {
                 type: input.type,
@@ -164,15 +186,6 @@ export async function recordStockMovement(
             },
             include: {
                 performedBy: { select: { id: true, name: true } }
-            }
-        });
-
-        // Update item stock + increment version (atomic, no race possible inside tx)
-        await tx.inventoryItem.update({
-            where: { id: item.id },
-            data: {
-                currentStock: newStock,
-                version: { increment: 1 }
             }
         });
 

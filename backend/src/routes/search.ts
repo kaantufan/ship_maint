@@ -3,6 +3,11 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate } from '../middleware';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
+import { getAccessibleFacilityIds } from '../services/facilityScopeService';
+import {
+    buildPersonnelVisibilityWhere,
+    isEmptyPersonnelVisibilityWhere,
+} from '../services/personnelAuthorizationService';
 
 const router = Router();
 
@@ -11,8 +16,8 @@ const router = Router();
  * GET /api/v1/search?q=pump
  *
  * Tenant isolation: every query runs through the tenant-scoped Prisma client.
- * Facility isolation: TECHNICIAN results are limited to assigned facilities /
- * assigned work, mirroring the workOrders & dashboard route filters.
+ * Facility isolation: every non-admin result is limited to assigned facilities;
+ * technicians retain the narrower responsibility filter for components/work.
  * Personnel results are only returned to MANAGER and above.
  */
 router.get('/', authenticate, async (req: Request, res: Response) => {
@@ -28,7 +33,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         const query = q.slice(0, 100);
         const db = getTenantPrisma(user.companyId);
         const isTechnician = user.role === UserRole.TECHNICIAN;
-        const canSeePersonnel = ([UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.MANAGER] as UserRole[]).includes(user.role);
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
         const contains = { contains: query, mode: 'insensitive' as const };
 
@@ -36,6 +41,9 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             deletedAt: null,
             OR: [{ title: contains }, { description: contains }],
         };
+        if (accessibleFacilityIds !== null) {
+            workOrderWhere.facilityId = { in: accessibleFacilityIds };
+        }
         if (isTechnician) {
             workOrderWhere.AND = [{
                 OR: [
@@ -46,14 +54,34 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
         }
 
         const facilityWhere: any = { deletedAt: null, name: contains };
-        if (isTechnician) {
-            facilityWhere.assignments = { some: { userId: user.id } };
+        if (accessibleFacilityIds !== null) {
+            facilityWhere.id = { in: accessibleFacilityIds };
         }
 
         const partWhere: any = { deletedAt: null, name: contains };
+        if (accessibleFacilityIds !== null) {
+            partWhere.system = { facilityId: { in: accessibleFacilityIds } };
+        }
         if (isTechnician) {
             partWhere.assignments = { some: { userId: user.id } };
         }
+
+        const personnelVisibility = await buildPersonnelVisibilityWhere(db, {
+            id: user.id,
+            companyId: user.companyId,
+            name: user.name,
+            role: user.role,
+            rank: user.rank,
+            facilityIds: accessibleFacilityIds ?? undefined,
+        });
+        const personnelWhere = personnelVisibility
+            && !isEmptyPersonnelVisibilityWhere(personnelVisibility) ? {
+            AND: [
+                personnelVisibility,
+                { deletedAt: null },
+                { OR: [{ name: contains }, { email: contains }] },
+            ],
+        } : null;
 
         const [workOrders, facilities, parts, personnel] = await Promise.all([
             db.workOrder.findMany({
@@ -72,9 +100,9 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                 select: { id: true, name: true, system: { select: { name: true, facility: { select: { id: true, name: true } } } } },
                 take: 5,
             }),
-            canSeePersonnel
+            personnelWhere
                 ? db.user.findMany({
-                    where: { deletedAt: null, OR: [{ name: contains }, { email: contains }] },
+                    where: personnelWhere,
                     select: { id: true, name: true, email: true, role: true },
                     take: 5,
                 })

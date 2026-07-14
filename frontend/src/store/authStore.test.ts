@@ -21,6 +21,8 @@ import {
     isRoleAtLeast,
     canWriteWithPermission,
 } from './authStore';
+import { appQueryClient } from '../services/queryClient';
+import { queryKeys } from '../services/queryKeys';
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -37,11 +39,13 @@ const makeUser = (role: string, extra: Record<string, unknown> = {}) => ({
 // ─── Reset store between tests ────────────────────────────────────────────────
 
 beforeEach(() => {
+    appQueryClient.clear();
     useAuthStore.setState({
         token: null,
         refreshToken: null,
         user: null,
         isAuthenticated: false,
+        sessionEpoch: 0,
     });
 });
 
@@ -136,6 +140,32 @@ describe('authStore.updateUser()', () => {
             useAuthStore.getState().updateUser({ name: 'Ghost' });
         }).not.toThrow();
         expect(useAuthStore.getState().user).toBeNull();
+    });
+
+    it('clears session queries when authorization rank or scope changes', () => {
+        useAuthStore.getState().login('tok', 'ref', makeUser('ADMIN', {
+            facilityAssignments: [{ facilityId: 'facility-a' }],
+        }));
+        appQueryClient.setQueryData(queryKeys.personnel.all(), {
+            data: [{ email: 'admin-only@example.com' }],
+        });
+
+        useAuthStore.getState().updateUser({
+            role: 'MANAGER',
+            facilityAssignments: [{ facilityId: 'facility-b' }],
+        });
+
+        expect(appQueryClient.getQueryData(queryKeys.personnel.all())).toBeUndefined();
+    });
+
+    it('preserves session queries for display-only profile changes', () => {
+        useAuthStore.getState().login('tok', 'ref', makeUser('TECHNICIAN'));
+        const cachedData = { data: [{ id: 'maintenance-1' }] };
+        appQueryClient.setQueryData(queryKeys.maintenance.all(), cachedData);
+
+        useAuthStore.getState().updateUser({ name: 'New Name' });
+
+        expect(appQueryClient.getQueryData(queryKeys.maintenance.all())).toEqual(cachedData);
     });
 });
 
@@ -248,12 +278,29 @@ describe('canApprove()', () => {
         expect(canApprove(user)).toBe(true);
     });
 
+    it('returns true for TECHNICIAN with rank.canApprove=true', () => {
+        const user = makeUser('TECHNICIAN', {
+            rank: { id: 'r1', name: 'Senior Technician', level: 2, canApprove: true },
+        });
+        expect(canApprove(user)).toBe(true);
+    });
+
     it('returns false for MANAGER with rank.canApprove=false', () => {
         const user = makeUser('MANAGER', {
             rank: { id: 'r1', name: 'Jr', level: 1, canApprove: false },
         });
         expect(canApprove(user)).toBe(false);
     });
+
+    it.each(['VIEWER', 'REQUESTER'] as const)(
+        'does not let %s bypass the approval role floor through a forged rank',
+        (role) => {
+            const user = makeUser(role, {
+                rank: { id: 'r1', name: 'Invalid Approver', level: 1, canApprove: true },
+            });
+            expect(canApprove(user)).toBe(false);
+        },
+    );
 
     it('returns false for null user', () => {
         expect(canApprove(null)).toBe(false);

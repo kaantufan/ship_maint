@@ -15,6 +15,7 @@ const { mockPrisma } = vi.hoisted(() => {
     // Actually, the simplest approach: return a marker and populate later.
     return { mockPrisma: {} as any };
 });
+const mockBcryptCompare = vi.hoisted(() => vi.fn());
 
 // Populate mockPrisma with mock models BEFORE vi.mock references it.
 // Because vi.hoisted runs first and vi.mock factory captures the reference,
@@ -44,7 +45,7 @@ const { mockPrisma } = vi.hoisted(() => {
         'refreshToken', 'adminUser', 'rank', 'supplier',
         'facilityAssignment', 'partAssignment', 'tenantDomain',
         'auditLog', 'document', 'facilityType', 'maintenanceType',
-        'loginAttempt',
+        'loginAttempt', 'deviceSession',
     ];
 
     for (const m of models) {
@@ -66,6 +67,10 @@ vi.mock('../config/database', () => ({
     prisma: mockPrisma,
 }));
 
+vi.mock('../config/tenantPrisma', () => ({
+    getTenantPrisma: vi.fn(() => mockPrisma),
+}));
+
 vi.mock('jsonwebtoken', () => ({
     default: {
         sign: vi.fn().mockReturnValue('mock-jwt-access-token'),
@@ -81,8 +86,18 @@ vi.mock('../config', () => ({
     },
 }));
 
+vi.mock('bcryptjs', () => ({
+    default: { compare: mockBcryptCompare },
+}));
+
 // Import AFTER mocks are set up
-import { AuthService, authService } from './authService';
+import {
+    AuthService,
+    authService,
+    DeviceLimitReachedError,
+    RefreshAlreadyRotatedError,
+    REFRESH_ROTATION_RETRY_GRACE_MS,
+} from './authService';
 import jwt from 'jsonwebtoken';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -103,6 +118,37 @@ function resetLoginAttemptMocks() {
     }
 }
 
+function buildAuthorizationState(overrides: Record<string, unknown> = {}) {
+    return {
+        id: 'user-1',
+        companyId: 'company-1',
+        email: 'test@test.com',
+        username: 'test-user',
+        name: 'Test User',
+        passwordHash: 'hashed-password',
+        role: 'ADMIN',
+        invitedById: null,
+        rankId: null,
+        rank: null,
+        status: 'APPROVED',
+        isActive: true,
+        emailVerified: true,
+        deletedAt: null,
+        createdAt: new Date('2026-07-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-07-14T00:00:00.123Z'),
+        company: {
+            id: 'company-1',
+            name: 'Test Company',
+            terminology: {},
+            isActive: true,
+            status: 'active',
+            subscriptionEndDate: null,
+            trialEndsAt: null,
+        },
+        ...overrides,
+    };
+}
+
 // ─── Tests ──────────────────────────────────────────────────────────────────
 
 describe('AuthService', () => {
@@ -119,8 +165,125 @@ describe('AuthService', () => {
         mockPrisma.refreshToken.update.mockResolvedValue({});
         mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 0 });
         mockPrisma.refreshToken.deleteMany.mockResolvedValue({ count: 0 });
+        mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 0 });
+        mockPrisma.deviceSession.findFirst.mockResolvedValue(null);
+        mockPrisma.deviceSession.findMany.mockResolvedValue([]);
+        mockPrisma.deviceSession.create.mockResolvedValue({});
+        mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState());
+        mockBcryptCompare.mockResolvedValue(true);
 
         service = new AuthService();
+    });
+
+    describe('generateLoginSession', () => {
+        const request = {
+            ip: '10.0.0.5',
+            headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0) Chrome/120.0' },
+        };
+
+        it('creates the refresh token and linked device in one transaction', async () => {
+            mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
+            mockPrisma.deviceSession.findMany.mockResolvedValue([]);
+
+            const result = await service.generateLoginSession(
+                'user-1', 'company-1', 'password123', request,
+            );
+
+            expect(result).toEqual(expect.objectContaining({
+                accessToken: 'mock-jwt-access-token',
+                refreshToken: expect.stringMatching(/^[0-9a-f]{128}$/),
+                isNewDevice: true,
+                user: expect.objectContaining({
+                    id: 'user-1',
+                    email: 'test@test.com',
+                    role: 'ADMIN',
+                    companyId: 'company-1',
+                }),
+            }));
+            expect(mockBcryptCompare).toHaveBeenCalledWith('password123', 'hashed-password');
+            expect(mockPrisma.deviceSession.create).toHaveBeenCalledWith({
+                data: expect.objectContaining({
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                    refreshTokenId: 'refresh-new',
+                    ipAddress: '10.0.0.5',
+                }),
+            });
+        });
+
+        it('revokes the previous same-device token before relinking the device', async () => {
+            mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
+            mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.deviceSession.findMany.mockResolvedValue([{
+                id: 'device-1',
+                userAgent: request.headers['user-agent'],
+                refreshTokenId: 'refresh-old',
+                lastActiveAt: new Date(),
+            }]);
+
+            const result = await service.generateLoginSession(
+                'user-1', 'company-1', 'password123', request,
+            );
+
+            expect(result?.isNewDevice).toBe(false);
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+                where: {
+                    id: 'refresh-old',
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                    revokedAt: null,
+                },
+                data: { revokedAt: expect.any(Date) },
+            });
+            expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalledWith({
+                where: {
+                    id: 'device-1',
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                    isActive: true,
+                },
+                data: expect.objectContaining({ refreshTokenId: 'refresh-new' }),
+            });
+        });
+
+        it('rejects a new device at the limit without silently evicting an active session', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({
+                role: 'TECHNICIAN',
+            }));
+            mockPrisma.refreshToken.create.mockResolvedValue({ id: 'refresh-new' });
+            mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.deviceSession.findMany.mockResolvedValue([
+                { id: 'device-1', userAgent: 'Firefox/120 (Linux)', refreshTokenId: 'rt-1', lastActiveAt: new Date('2026-07-03') },
+                { id: 'device-2', userAgent: 'Safari/17 (Macintosh)', refreshTokenId: 'rt-2', lastActiveAt: new Date('2026-07-02') },
+                { id: 'device-old', userAgent: 'Edg/120 (Linux)', refreshTokenId: 'rt-old', lastActiveAt: new Date('2026-07-01') },
+            ]);
+
+            await expect(service.generateLoginSession(
+                'user-1', 'company-1', 'password123', request,
+            )).rejects.toEqual(expect.objectContaining({
+                name: 'DeviceLimitReachedError',
+                code: 'DEVICE_LIMIT_REACHED',
+                maxDevices: 3,
+            } satisfies Partial<DeviceLimitReachedError>));
+
+            expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.deviceSession.updateMany).not.toHaveBeenCalled();
+            expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();
+            expect(mockPrisma.deviceSession.create).not.toHaveBeenCalled();
+        });
+
+        it('returns null before writes when the password changed while login waited', async () => {
+            mockBcryptCompare.mockResolvedValue(false);
+
+            const result = await service.generateLoginSession(
+                'user-1', 'company-1', 'stale-password', request,
+            );
+
+            expect(result).toBeNull();
+            expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();
+            expect(mockPrisma.deviceSession.create).not.toHaveBeenCalled();
+            expect(mockPrisma.deviceSession.updateMany).not.toHaveBeenCalled();
+        });
     });
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -148,10 +311,11 @@ describe('AuthService', () => {
             expect(jwt.sign).toHaveBeenCalledWith(
                 {
                     userId: 'user-1',
-                    email: 'admin@ship.com',
+                    email: 'test@test.com',
                     role: 'ADMIN',
                     companyId: 'company-1',
                     type: 'user',
+                    authzVersion: expect.stringMatching(/^[0-9a-f]{64}$/),
                 },
                 'test-secret-minimum-16-chars!!',
                 { expiresIn: '15m' }
@@ -236,7 +400,56 @@ describe('AuthService', () => {
             expect(result).toBeNull();
             // Should revoke all tokens for this user (replay attack detection)
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
-                where: { userId: 'user-1', revokedAt: null },
+                where: { userId: 'user-1', companyId: storedToken.companyId, revokedAt: null },
+                data: { revokedAt: expect.any(Date) },
+            });
+        });
+
+        it('signals a safe retry when a concurrent rotation already created an active replacement', async () => {
+            const storedToken = buildRefreshToken({
+                id: 'rotated-token',
+                revokedAt: new Date(),
+                replacedBy: 'replacement-hash',
+                user: buildUser({ id: 'user-1' }),
+            });
+            mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
+            mockPrisma.refreshToken.findFirst.mockResolvedValue({ id: 'replacement-id' });
+
+            await expect(service.refreshTokens('concurrent-old-token'))
+                .rejects.toBeInstanceOf(RefreshAlreadyRotatedError);
+
+            expect(mockPrisma.refreshToken.findFirst).toHaveBeenCalledWith({
+                where: expect.objectContaining({
+                    token: 'replacement-hash',
+                    userId: storedToken.userId,
+                    companyId: storedToken.companyId,
+                    revokedAt: null,
+                    deviceSession: { is: { isActive: true } },
+                }),
+                select: { id: true },
+            });
+            expect(mockPrisma.refreshToken.updateMany).not.toHaveBeenCalled();
+        });
+
+        it('revokes the token family when a rotated token is replayed after the retry grace', async () => {
+            const storedToken = buildRefreshToken({
+                id: 'old-rotated-token',
+                revokedAt: new Date(Date.now() - REFRESH_ROTATION_RETRY_GRACE_MS - 1),
+                replacedBy: 'replacement-hash',
+                user: buildUser({ id: 'user-1' }),
+            });
+            mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
+
+            const result = await service.refreshTokens('replayed-old-token');
+
+            expect(result).toBeNull();
+            expect(mockPrisma.refreshToken.findFirst).not.toHaveBeenCalled();
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+                where: {
+                    userId: storedToken.userId,
+                    companyId: storedToken.companyId,
+                    revokedAt: null,
+                },
                 data: { revokedAt: expect.any(Date) },
             });
         });
@@ -253,8 +466,8 @@ describe('AuthService', () => {
             const result = await service.refreshTokens('expired-token');
 
             expect(result).toBeNull();
-            expect(mockPrisma.refreshToken.update).toHaveBeenCalledWith({
-                where: { id: 'token-1' },
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+                where: { id: 'token-1', companyId: storedToken.companyId, revokedAt: null },
                 data: { revokedAt: expect.any(Date) },
             });
         });
@@ -266,12 +479,17 @@ describe('AuthService', () => {
                 user: buildUser({ id: 'user-1', isActive: false, deletedAt: null }),
             });
             mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({
+                id: 'user-1',
+                companyId: storedToken.companyId,
+                isActive: false,
+            }));
 
             const result = await service.refreshTokens('some-token');
 
             expect(result).toBeNull();
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
-                where: { userId: 'user-1', revokedAt: null },
+                where: { userId: 'user-1', companyId: storedToken.companyId, revokedAt: null },
                 data: { revokedAt: expect.any(Date) },
             });
         });
@@ -283,12 +501,17 @@ describe('AuthService', () => {
                 user: buildUser({ id: 'user-1', isActive: true, deletedAt: new Date() }),
             });
             mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({
+                id: 'user-1',
+                companyId: storedToken.companyId,
+                deletedAt: new Date(),
+            }));
 
             const result = await service.refreshTokens('some-token');
 
             expect(result).toBeNull();
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
-                where: { userId: 'user-1', revokedAt: null },
+                where: { userId: 'user-1', companyId: storedToken.companyId, revokedAt: null },
                 data: { revokedAt: expect.any(Date) },
             });
         });
@@ -304,12 +527,20 @@ describe('AuthService', () => {
             });
             const storedToken = buildRefreshToken({
                 id: 'old-token-id',
+                userId: 'user-42',
+                companyId: 'company-7',
                 revokedAt: null,
                 expiresAt: new Date(Date.now() + 86400000),
                 user,
             });
             mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
-            mockPrisma.refreshToken.create.mockResolvedValue({});
+            mockPrisma.refreshToken.create.mockResolvedValue({ id: 'new-token-id' });
+            mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({
+                id: 'user-42', companyId: 'company-7', email: 'captain@ship.com',
+            }));
+            mockPrisma.deviceSession.findFirst.mockResolvedValue({ id: 'device-1' });
+            mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
 
             const result = await service.refreshTokens('valid-refresh-token');
 
@@ -318,12 +549,21 @@ describe('AuthService', () => {
             expect(result!.refreshToken).toMatch(/^[0-9a-f]{128}$/);
 
             // The old token should be revoked and linked to replacement
-            expect(mockPrisma.refreshToken.update).toHaveBeenCalledWith({
-                where: { id: 'old-token-id' },
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+                where: {
+                    id: 'old-token-id',
+                    userId: 'user-42',
+                    companyId: 'company-7',
+                    revokedAt: null,
+                },
                 data: {
                     revokedAt: expect.any(Date),
                     replacedBy: hashToken(result!.refreshToken),
                 },
+            });
+            expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalledWith({
+                where: { companyId: 'company-7', refreshTokenId: 'old-token-id' },
+                data: { refreshTokenId: 'new-token-id', lastActiveAt: expect.any(Date) },
             });
         });
 
@@ -333,16 +573,55 @@ describe('AuthService', () => {
             });
             const storedToken = buildRefreshToken({
                 id: 'old-token-id',
+                userId: 'user-42',
+                companyId: 'c-1',
                 revokedAt: null,
                 expiresAt: new Date(Date.now() + 86400000),
                 user,
             });
             mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
+            mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.refreshToken.create.mockResolvedValue({ id: 'replacement-id' });
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({
+                id: 'user-42', companyId: 'c-1', email: user.email, role: user.role,
+            }));
+            mockPrisma.deviceSession.findFirst.mockResolvedValue({ id: 'device-1' });
+            mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
 
             await service.refreshTokens('valid-refresh-token');
 
             // generateTokenPair is called internally, which calls create
             expect(mockPrisma.refreshToken.create).toHaveBeenCalledTimes(1);
+        });
+
+        it('fails closed and revokes a refresh token that has no linked active device session', async () => {
+            const storedToken = buildRefreshToken({
+                id: 'orphan-token',
+                userId: 'user-42',
+                companyId: 'company-7',
+                revokedAt: null,
+                expiresAt: new Date(Date.now() + 86_400_000),
+            });
+            mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
+            mockPrisma.user.findFirst.mockResolvedValue(buildAuthorizationState({
+                id: 'user-42', companyId: 'company-7',
+            }));
+            mockPrisma.deviceSession.findFirst.mockResolvedValue(null);
+            mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+
+            const result = await service.refreshTokens('orphan-refresh-token');
+
+            expect(result).toBeNull();
+            expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
+                where: {
+                    id: 'orphan-token',
+                    userId: 'user-42',
+                    companyId: 'company-7',
+                    revokedAt: null,
+                },
+                data: { revokedAt: expect.any(Date) },
+            });
+            expect(mockPrisma.refreshToken.create).not.toHaveBeenCalled();
         });
     });
 
@@ -352,14 +631,36 @@ describe('AuthService', () => {
 
     describe('revokeToken', () => {
         it('should return true when a token is successfully revoked', async () => {
+            const storedToken = {
+                id: 'token-id',
+                token: hashToken('some-refresh-token'),
+                userId: 'user-1',
+                companyId: 'company-1',
+                revokedAt: null,
+                replacedBy: null,
+            };
+            mockPrisma.refreshToken.findUnique.mockResolvedValue(storedToken);
             mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
 
             const result = await service.revokeToken('some-refresh-token');
             expect(result).toBe(true);
 
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
-                where: { token: hashToken('some-refresh-token'), revokedAt: null },
+                where: {
+                    id: { in: ['token-id'] },
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                    revokedAt: null,
+                },
                 data: { revokedAt: expect.any(Date) },
+            });
+            expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalledWith({
+                where: {
+                    companyId: 'company-1',
+                    refreshTokenId: { in: ['token-id'] },
+                    isActive: true,
+                },
+                data: { isActive: false },
             });
         });
 
@@ -371,26 +672,92 @@ describe('AuthService', () => {
         });
     });
 
-    // ═══════════════════════════════════════════════════════════════════════
-    // revokeAllUserTokens
-    // ═══════════════════════════════════════════════════════════════════════
+    describe('device session removal', () => {
+        it('locks the owner and revokes the current linked token before force removal', async () => {
+            mockPrisma.deviceSession.findFirst.mockResolvedValue({
+                id: 'device-1',
+                refreshTokenId: 'refresh-current',
+            });
+            mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
+            const ownerUpdatedAt = new Date('2026-07-14T00:00:00.123Z');
+            mockPrisma.user.findFirst.mockResolvedValue({ updatedAt: ownerUpdatedAt });
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
 
-    describe('revokeAllUserTokens', () => {
-        it('should revoke all active tokens for a user', async () => {
-            mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 5 });
+            const result = await service.removeDeviceSession(
+                'company-1', 'user-1', 'device-1',
+            );
 
-            await service.revokeAllUserTokens('user-1');
-
+            expect(result).toBe(true);
+            expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
             expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalledWith({
-                where: { userId: 'user-1', revokedAt: null },
+                where: {
+                    id: 'refresh-current',
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                    revokedAt: null,
+                },
                 data: { revokedAt: expect.any(Date) },
             });
+            expect(mockPrisma.deviceSession.updateMany).toHaveBeenCalledWith({
+                where: {
+                    id: 'device-1',
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                    isActive: true,
+                },
+                data: {
+                    isActive: false,
+                    deleteConfirmToken: null,
+                    deleteConfirmExpires: null,
+                },
+            });
+            expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+                mockPrisma.deviceSession.findFirst.mock.invocationCallOrder[0],
+            );
+            expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
+                where: { id: 'user-1', updatedAt: ownerUpdatedAt },
+                data: { updatedAt: expect.any(Date) },
+            });
+            expect(
+                mockPrisma.user.updateMany.mock.calls[0][0].data.updatedAt.getTime(),
+            ).toBeGreaterThan(ownerUpdatedAt.getTime());
         });
 
-        it('should not throw when user has no active tokens', async () => {
-            mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 0 });
+        it('re-reads and consumes a confirmation token under the owner lock', async () => {
+            mockPrisma.deviceSession.findFirst
+                .mockResolvedValueOnce({
+                    id: 'device-1',
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                })
+                .mockResolvedValueOnce({
+                    id: 'device-1',
+                    refreshTokenId: 'refresh-current',
+                });
+            mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
+            mockPrisma.user.findFirst.mockResolvedValue({
+                updatedAt: new Date('2026-07-14T00:00:00.123Z'),
+            });
+            mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
 
-            await expect(service.revokeAllUserTokens('user-no-tokens')).resolves.not.toThrow();
+            const result = await service.confirmDeviceSessionRemoval('confirm-token');
+
+            expect(result).toEqual({
+                sessionId: 'device-1',
+                userId: 'user-1',
+                companyId: 'company-1',
+            });
+            expect(mockPrisma.deviceSession.findFirst).toHaveBeenNthCalledWith(2, {
+                where: {
+                    id: 'device-1',
+                    userId: 'user-1',
+                    companyId: 'company-1',
+                    deleteConfirmToken: 'confirm-token',
+                    deleteConfirmExpires: { gt: expect.any(Date) },
+                    isActive: true,
+                },
+                select: { id: true, refreshTokenId: true },
+            });
         });
     });
 

@@ -1,5 +1,12 @@
 import api from '../client';
 
+export interface InventoryStockMovementInput {
+    type: 'IN' | 'OUT' | 'TRANSFER' | 'ADJUSTMENT';
+    quantity: number;
+    reason?: string;
+    expectedVersion: number;
+}
+
 export const inventoryAPI = {
     getAll: async (params?: Record<string, any>) => {
         const { data } = await api.get('/inventory', { params });
@@ -21,7 +28,7 @@ export const inventoryAPI = {
         const { data } = await api.delete(`/inventory/${id}`);
         return data;
     },
-    addMovement: async (id: string, movementData: any) => {
+    addMovement: async (id: string, movementData: InventoryStockMovementInput) => {
         const { data } = await api.post(`/inventory/${id}/movements`, movementData);
         return data;
     },

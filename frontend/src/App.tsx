@@ -105,6 +105,17 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
 }
 
+/**
+ * Local page state (draft comments, open dialogs, chat streams) is scoped to a
+ * single authorization snapshot. A principal/scope change therefore remounts
+ * the complete authenticated shell instead of letting privileged state survive
+ * behind freshly hidden controls.
+ */
+function SessionBoundLayout() {
+    const sessionEpoch = useAuthStore((state) => state.sessionEpoch);
+    return <Layout key={sessionEpoch} />;
+}
+
 // Admin-only Route component
 function AdminRoute({ children }: { children: React.ReactNode }) {
     const user = useAuthStore((state) => state.user);
@@ -158,7 +169,7 @@ function TenantRoutes() {
                 path="/"
                 element={
                     <ProtectedRoute>
-                        <Layout />
+                        <SessionBoundLayout />
                     </ProtectedRoute>
                 }
             >
@@ -249,7 +260,7 @@ function FullRoutes() {
                 path="/"
                 element={
                     <ProtectedRoute>
-                        <Layout />
+                        <SessionBoundLayout />
                     </ProtectedRoute>
                 }
             >
@@ -323,7 +334,7 @@ function App() {
 
     return (
         <ErrorBoundary>
-            <BrowserRouter>
+            <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
                 <AnimatedRoutes />
             </BrowserRouter>
         </ErrorBoundary>

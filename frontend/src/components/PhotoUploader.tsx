@@ -27,7 +27,6 @@ interface PhotoUploaderProps {
 interface PhotoRecord {
     id: string;
     fileName: string;
-    filePath: string;
     caption?: string;
     url: string;
     createdAt: string;

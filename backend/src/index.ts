@@ -25,6 +25,7 @@ import { initializeWorkers, gracefulShutdown as shutdownWorkers } from './worker
 import { mountBullBoardRoutes } from './utils/bullboard';
 import { checkRedisAvailability, closeQueues, initializeRedisConnection, initializeQueues } from './queues';
 import { initCacheInvalidator, closeCacheInvalidator } from './services/cacheInvalidator';
+import { denyLegacyUploadAccess, protectedSignedFileHeaders } from './middleware/protectedUploads';
 
 // Validate configuration
 validateConfig();
@@ -349,7 +350,7 @@ app.get('/api/csrf-token', (_req: Request, res: Response) => {
 
 // Signed URL file download for local storage (dev mode)
 // In production with S3, files are served via pre-signed S3 URLs
-app.get('/api/files/download', (req, res) => {
+app.get('/api/files/download', protectedSignedFileHeaders, (req, res) => {
     const { key, expires, sig } = req.query;
     if (!key || !expires || !sig) {
         res.status(400).json({ success: false, error: 'Missing parameters' });
@@ -375,8 +376,10 @@ app.get('/api/files/download', (req, res) => {
     }
 });
 
-// Serve uploaded photos statically
-app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
+// Protected photos/manuals must never bypass tenant + facility authorization.
+// Keep an explicit deny route so the production SPA fallback cannot turn a
+// legacy /uploads/* request into a misleading/cacheable 200 response.
+app.use('/uploads', denyLegacyUploadAccess);
 
 // API routes
 app.use('/api', routes);

@@ -58,7 +58,7 @@ const settingsNavigation = [
 ];
 
 export default function Layout() {
-    const { user, logout } = useAuthStore();
+    const { user, logout, updateUser } = useAuthStore();
     const t = useTerminology();
     const { t: i18t } = useTranslation();
     const { impersonation, stopImpersonation } = useAdminStore();
@@ -107,6 +107,15 @@ export default function Layout() {
         queryFn: authAPI.me,
         staleTime: 5 * 60 * 1000,
     });
+    useEffect(() => {
+        const current = meData?.data;
+        if (!current) return;
+        updateUser({
+            ...current,
+            companyName: current.company?.name,
+            terminology: current.company?.terminology,
+        });
+    }, [meData, updateUser]);
     const companyInfo = meData?.data?.company;
 
     useEffect(() => {

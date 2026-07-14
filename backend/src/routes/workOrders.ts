@@ -333,7 +333,18 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                         completedBy: { select: { id: true, name: true } }
                     }
                 },
-                documents: true,
+                documents: {
+                    select: {
+                        id: true,
+                        title: true,
+                        description: true,
+                        fileName: true,
+                        fileType: true,
+                        fileSize: true,
+                        category: true,
+                        createdAt: true,
+                    },
+                },
                 stockMovements: {
                     include: {
                         inventoryItem: { select: { id: true, name: true, unit: true } },
@@ -362,7 +373,17 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             }
         }
 
-        res.json({ success: true, data: workOrder });
+        // Defense in depth for mocked/legacy Prisma projections: storage keys are
+        // internal identifiers and must never ride along in the work-order payload.
+        const safeDocuments = workOrder.documents.map((document: any) => {
+            const safeDocument = { ...document };
+            delete safeDocument.filePath;
+            return safeDocument;
+        });
+        res.json({
+            success: true,
+            data: { ...workOrder, documents: safeDocuments },
+        });
     } catch {
         res.status(500).json({ error: { code: 'WORK_ORDER_FETCH_FAILED', message: 'Failed to fetch work order' } });
     }

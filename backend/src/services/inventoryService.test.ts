@@ -17,6 +17,7 @@ function createMockDb() {
             create: vi.fn().mockResolvedValue({}),
             findFirst: vi.fn().mockResolvedValue(null),
             update: vi.fn().mockResolvedValue({}),
+            updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
         stockMovement: {
             create: vi.fn().mockResolvedValue({}),
@@ -100,8 +101,9 @@ describe('recordStockMovement', () => {
         );
 
         expect(result).toEqual(createdMovement);
-        expect(db.inventoryItem.update).toHaveBeenCalledWith(
+        expect(db.inventoryItem.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
+                where: { id: 'inv-1', deletedAt: null, version: 3 },
                 data: expect.objectContaining({
                     currentStock: 120,
                     version: { increment: 1 },
@@ -121,8 +123,9 @@ describe('recordStockMovement', () => {
             testUser
         );
 
-        expect(db.inventoryItem.update).toHaveBeenCalledWith(
+        expect(db.inventoryItem.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
+                where: { id: 'inv-1', deletedAt: null, version: 0 },
                 data: expect.objectContaining({ currentStock: 80 }),
             })
         );
@@ -165,8 +168,9 @@ describe('recordStockMovement', () => {
             testUser
         );
 
-        expect(db.inventoryItem.update).toHaveBeenCalledWith(
+        expect(db.inventoryItem.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
+                where: { id: 'inv-1', deletedAt: null, version: 1 },
                 data: expect.objectContaining({ currentStock: 50 }),
             })
         );
@@ -183,6 +187,29 @@ describe('recordStockMovement', () => {
                 testUser
             )
         ).rejects.toThrow(OptimisticLockError);
+    });
+
+    it('rolls back the movement when the atomic version compare-and-swap loses a race', async () => {
+        const item = { id: 'inv-1', name: 'Bolt', currentStock: 100, minimumStock: 10, version: 3 };
+        db.inventoryItem.findFirst.mockResolvedValue(item);
+        db.inventoryItem.updateMany.mockResolvedValue({ count: 0 });
+
+        await expect(
+            recordStockMovement(
+                db, 'inv-1',
+                { type: 'OUT' as any, quantity: 20, expectedVersion: 3 },
+                testUser
+            )
+        ).rejects.toThrow(OptimisticLockError);
+
+        expect(db.inventoryItem.updateMany).toHaveBeenCalledWith({
+            where: { id: 'inv-1', deletedAt: null, version: 3 },
+            data: {
+                currentStock: 80,
+                version: { increment: 1 },
+            },
+        });
+        expect(db.stockMovement.create).not.toHaveBeenCalled();
     });
 
     it('throws BusinessRuleError when item not found', async () => {

@@ -63,13 +63,14 @@ async function main() {
     const company2AdminPassword = await bcrypt.hash('TestAdmin!2026', 10);
     await prisma.user.upsert({
         where: { email_companyId: { email: 'admin@test.com', companyId: company2.id } },
-        update: {},
+        update: { emailVerified: true },
         create: {
             email: 'admin@test.com',
             passwordHash: company2AdminPassword,
             name: 'Test Operations Admin',
             role: UserRole.ADMIN,
             status: UserStatus.APPROVED,
+            emailVerified: true,
             companyId: company2.id
         }
     });
@@ -220,13 +221,14 @@ async function main() {
     const adminPassword = await bcrypt.hash('DemoAdmin!2026', 10);
     const admin = await prisma.user.upsert({
         where: { email_companyId: { email: 'ops.admin@demo.com', companyId: company.id } },
-        update: {},
+        update: { emailVerified: true },
         create: {
             email: 'ops.admin@demo.com',
             passwordHash: adminPassword,
             name: 'Demo Operations Admin',
             role: UserRole.ADMIN,
             status: UserStatus.APPROVED,
+            emailVerified: true,
             companyId: company.id
         }
     });
@@ -234,13 +236,14 @@ async function main() {
     const chiefPassword = await bcrypt.hash('ChiefDemo!2026', 10);
     const chief = await prisma.user.upsert({
         where: { email_companyId: { email: 'chief.eng@demo.com', companyId: company.id } },
-        update: {},
+        update: { emailVerified: true },
         create: {
             email: 'chief.eng@demo.com',
             passwordHash: chiefPassword,
             name: 'Deniz Aras',
             role: UserRole.MANAGER,
             status: UserStatus.APPROVED,
+            emailVerified: true,
             rankId: chiefRank.id,
             companyId: company.id
         }
@@ -249,13 +252,14 @@ async function main() {
     const engineerPassword = await bcrypt.hash('SecondDemo!2026', 10);
     const engineer = await prisma.user.upsert({
         where: { email_companyId: { email: 'second.eng@demo.com', companyId: company.id } },
-        update: {},
+        update: { emailVerified: true },
         create: {
             email: 'second.eng@demo.com',
             passwordHash: engineerPassword,
             name: 'Mert Kaan',
             role: UserRole.TECHNICIAN,
             status: UserStatus.APPROVED,
+            emailVerified: true,
             rankId: secondRank.id,
             companyId: company.id
         }

@@ -12,6 +12,7 @@ describe('purgeLegacyApiCache', () => {
         await expect(purgeLegacyApiCache(cacheStore, undefined)).resolves.toBe(false);
 
         expect(cacheStore.delete).toHaveBeenCalledWith('api-cache');
+        expect(cacheStore.delete).toHaveBeenCalledWith('image-cache');
     });
 
     it('removes the controlling worker and requests one clean reload when the legacy cache existed', async () => {
@@ -51,7 +52,7 @@ describe('purgeLegacyApiCache', () => {
         const workerContainer = {
             getRegistrations: vi.fn().mockResolvedValue([{
                 unregister,
-                active: { scriptURL: 'https://app.neryth.com/sw-network-only-v3.js?revision=1' },
+                active: { scriptURL: 'https://app.neryth.com/sw-network-only-v4.js?revision=1' },
             }]),
         };
 
@@ -69,7 +70,7 @@ describe('purgeLegacyApiCache', () => {
             getRegistrations: vi.fn().mockResolvedValue([{
                 unregister,
                 active: { scriptURL: 'https://app.neryth.com/sw.js' },
-                waiting: { scriptURL: 'https://app.neryth.com/sw-network-only-v3.js' },
+                waiting: { scriptURL: 'https://app.neryth.com/sw-network-only-v4.js' },
             }]),
         };
 
@@ -131,7 +132,7 @@ describe('purgeLegacyApiCache', () => {
         const workerContainer = {
             getRegistrations: vi.fn().mockResolvedValue([{
                 unregister,
-                active: { scriptURL: '/sw-network-only-v3.js' },
+                active: { scriptURL: '/sw-network-only-v4.js' },
             }]),
         };
 

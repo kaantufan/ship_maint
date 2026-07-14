@@ -1,9 +1,24 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from '../store/authStore';
+import { useAdminStore } from '../store/adminStore';
+import {
+    refreshAndHydrateSession,
+    SessionSupersededError,
+} from '../services/sessionRefresh';
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || window.location.origin;
 const SOCKET_PATH = '/ws';
+async function refreshSocketToken(): Promise<string | null> {
+    try {
+        return await refreshAndHydrateSession();
+    } catch (error) {
+        if (error instanceof SessionSupersededError) {
+            return useAuthStore.getState().token;
+        }
+        return null;
+    }
+}
 
 interface UseSocketReturn {
     socket: Socket | null;
@@ -17,7 +32,9 @@ export function useSocket(): UseSocketReturn {
     const [isConnected, setIsConnected] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const socketRef = useRef<Socket | null>(null);
+    const recoveringTokenRef = useRef(false);
     const { token, isAuthenticated } = useAuthStore();
+    const isImpersonating = useAdminStore((state) => state.impersonation.isImpersonating);
 
     const disconnect = useCallback(() => {
         if (socketRef.current) {
@@ -30,6 +47,7 @@ export function useSocket(): UseSocketReturn {
 
     const connect = useCallback(() => {
         // Don't connect if not authenticated or no token
+        if (isImpersonating) return;
         if (!isAuthenticated || !token) {
             setError('Not authenticated');
             return;
@@ -58,6 +76,7 @@ export function useSocket(): UseSocketReturn {
         });
 
         socket.on('connect', () => {
+            recoveringTokenRef.current = false;
             setIsConnected(true);
             setError(null);
         });
@@ -73,6 +92,46 @@ export function useSocket(): UseSocketReturn {
         socket.on('connect_error', (err) => {
             setIsConnected(false);
             setError(err.message || 'Connection error');
+            if (/realtime_unavailable/i.test(err.message || '')) {
+                // Socket.IO owns bounded exponential reconnect attempts. Do not
+                // rotate a healthy auth session while the Redis revocation
+                // authority is unavailable.
+                return;
+            }
+            if (
+                /authentication error:\s*invalid token/i.test(err.message || '')
+                && !recoveringTokenRef.current
+            ) {
+                recoveringTokenRef.current = true;
+                void refreshSocketToken().then((freshToken) => {
+                    if (!freshToken) {
+                        useAuthStore.getState().logout();
+                        recoveringTokenRef.current = false;
+                    }
+                });
+            }
+        });
+
+        socket.on('auth:revoked', (event?: { reason?: string }) => {
+            setIsConnected(false);
+            if (event?.reason === 'realtime-unavailable') {
+                setError('Realtime temporarily unavailable');
+                window.setTimeout(() => {
+                    if (
+                        useAuthStore.getState().isAuthenticated
+                        && !useAdminStore.getState().impersonation.isImpersonating
+                    ) socket.connect();
+                }, 10_000);
+                return;
+            }
+            if (recoveringTokenRef.current) return;
+            recoveringTokenRef.current = true;
+            void refreshSocketToken().then((freshToken) => {
+                if (!freshToken) {
+                    useAuthStore.getState().logout();
+                    recoveringTokenRef.current = false;
+                }
+            });
         });
 
         socket.on('error', (err) => {
@@ -80,18 +139,18 @@ export function useSocket(): UseSocketReturn {
         });
 
         socketRef.current = socket;
-    }, [token, isAuthenticated]);
+    }, [token, isAuthenticated, isImpersonating]);
 
     // Auto-connect when authenticated
     useEffect(() => {
-        if (isAuthenticated && token) {
+        if (isAuthenticated && token && !isImpersonating) {
             connect();
         }
 
         return () => {
             disconnect();
         };
-    }, [isAuthenticated, token, connect, disconnect]);
+    }, [isAuthenticated, token, isImpersonating, connect, disconnect]);
 
     return {
         socket: socketRef.current,

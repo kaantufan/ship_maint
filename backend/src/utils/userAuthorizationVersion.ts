@@ -1,0 +1,193 @@
+import crypto from 'crypto';
+import { Prisma } from '@prisma/client';
+
+export interface UserAuthorizationState {
+    id: string;
+    companyId: string;
+    email: string;
+    passwordHash: string;
+    role: string;
+    invitedById: string | null;
+    rankId: string | null;
+    status: string;
+    isActive: boolean;
+    emailVerified: boolean;
+    deletedAt: Date | null;
+    createdAt: Date;
+    updatedAt: Date;
+    rank: {
+        id: string;
+        level: number;
+        maxManageableLevel: number | null;
+        canManagePersonnel: boolean;
+        permissions: string[];
+        canApprove: boolean;
+        canAssignPermissions: boolean;
+        canCreateRanks: boolean;
+        updatedAt: Date;
+    } | null;
+}
+
+export interface CompanyAuthenticationState {
+    isActive: boolean;
+    status: string;
+    subscriptionEndDate: Date | null;
+    trialEndsAt: Date | null;
+}
+
+export const COMPANY_AUTHENTICATION_STATE_SELECT = {
+    isActive: true,
+    status: true,
+    subscriptionEndDate: true,
+    trialEndsAt: true,
+} as const;
+
+/** Shared Prisma projection for the exact security state carried by a JWT. */
+export const USER_AUTHORIZATION_STATE_SELECT = {
+    id: true,
+    companyId: true,
+    email: true,
+    passwordHash: true,
+    role: true,
+    invitedById: true,
+    rankId: true,
+    status: true,
+    isActive: true,
+    emailVerified: true,
+    deletedAt: true,
+    createdAt: true,
+    updatedAt: true,
+    rank: {
+        select: {
+            id: true,
+            level: true,
+            maxManageableLevel: true,
+            canManagePersonnel: true,
+            permissions: true,
+            canApprove: true,
+            canAssignPermissions: true,
+            canCreateRanks: true,
+            updatedAt: true,
+        },
+    },
+} as const;
+
+/**
+ * Produce an exact, millisecond-resolution authorization revision without
+ * materializing assignment collections. User security/credential and scoped
+ * assignment mutation paths bump User.updatedAt; rank policy updates bump the
+ * joined Rank.updatedAt. Canonical scalars make the comparison fail closed if
+ * an unsafe writer ever bypasses Prisma's @updatedAt behavior.
+ */
+export function buildUserAuthorizationVersion(state: UserAuthorizationState): string {
+    const canonical = JSON.stringify({
+        id: state.id,
+        companyId: state.companyId,
+        email: state.email,
+        passwordHash: state.passwordHash,
+        role: state.role,
+        invitedById: state.invitedById,
+        rankId: state.rankId,
+        status: state.status,
+        isActive: state.isActive,
+        emailVerified: state.emailVerified,
+        deletedAt: state.deletedAt?.toISOString() ?? null,
+        createdAt: state.createdAt.toISOString(),
+        userUpdatedAt: state.updatedAt.toISOString(),
+        rank: state.rank ? {
+            id: state.rank.id,
+            level: state.rank.level,
+            maxManageableLevel: state.rank.maxManageableLevel,
+            canManagePersonnel: state.rank.canManagePersonnel,
+            permissions: [...state.rank.permissions].sort(),
+            canApprove: state.rank.canApprove,
+            canAssignPermissions: state.rank.canAssignPermissions,
+            canCreateRanks: state.rank.canCreateRanks,
+            updatedAt: state.rank.updatedAt.toISOString(),
+        } : null,
+    });
+
+    return crypto.createHash('sha256').update(canonical).digest('hex');
+}
+
+/**
+ * Authentication lifecycle compatibility policy.
+ *
+ * Historical self-registered tenant owners were auto-signed-in while the
+ * schema default still left their status at PENDING. Keep only that narrow
+ * legacy signature alive during rollout; invited or passwordless PENDING
+ * users remain denied until they complete onboarding.
+ */
+export function isUserAuthenticationEligible(
+    state: Pick<UserAuthorizationState,
+        'status' | 'role' | 'invitedById' | 'passwordHash' | 'emailVerified' | 'createdAt'
+    >,
+): boolean {
+    const lifecycleEligible = state.status === 'APPROVED' || (
+        state.status === 'PENDING'
+        && state.role === 'ADMIN'
+        && state.invitedById === null
+        && state.passwordHash.length > 0
+    );
+    const verificationEligible = state.emailVerified
+        || state.createdAt < new Date('2026-07-14T00:00:00.000Z');
+    return lifecycleEligible && verificationEligible;
+}
+
+export function isCompanyAuthenticationEligible(
+    company: CompanyAuthenticationState,
+    now = new Date(),
+): boolean {
+    return company.isActive
+        && company.status !== 'suspended'
+        && (
+            company.subscriptionEndDate === null
+            || company.subscriptionEndDate >= now
+        )
+        && (
+            company.status !== 'trial'
+            || company.trialEndsAt === null
+            || company.trialEndsAt >= now
+        );
+}
+
+/** Monotonic millisecond timestamp for assignment-only authorization changes. */
+export function nextAuthorizationUpdatedAt(previous: Date, now = new Date()): Date {
+    return new Date(Math.max(now.getTime(), previous.getTime() + 1));
+}
+
+interface AuthorizationTimestampDb {
+    $queryRaw(query: Prisma.Sql): Promise<unknown>;
+    user: {
+        findFirst(args: unknown): Promise<{ updatedAt: Date } | null>;
+        updateMany(args: unknown): Promise<{ count: number }>;
+    };
+}
+
+/** Serialize and monotonically invalidate every access token for one user. */
+export async function bumpUserAuthorizationUpdatedAt(
+    db: AuthorizationTimestampDb,
+    companyId: string,
+    userId: string,
+): Promise<Date> {
+    await db.$queryRaw(Prisma.sql`
+        SELECT "id"
+        FROM "users"
+        WHERE "companyId" = ${companyId}
+          AND "id" = ${userId}
+        FOR UPDATE
+    `);
+    const current = await db.user.findFirst({
+        where: { id: userId, _includeDeleted: true },
+        select: { updatedAt: true },
+    });
+    if (!current) throw new Error('User authorization state no longer exists');
+
+    const updatedAt = nextAuthorizationUpdatedAt(current.updatedAt);
+    const result = await db.user.updateMany({
+        where: { id: userId, updatedAt: current.updatedAt },
+        data: { updatedAt },
+    });
+    if (result.count !== 1) throw new Error('User authorization state changed');
+    return updatedAt;
+}

@@ -47,6 +47,11 @@ vi.mock('express-validator', () => ({
         withMessage: vi.fn().mockReturnThis()}))}));
 
 vi.mock('@prisma/client', () => ({
+    Prisma: {
+        sql: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })),
+        join: vi.fn((values: unknown[]) => values),
+    },
+    LogAction: { UPDATE: 'UPDATE' },
     UserRole: {
         SUPER_ADMIN: 'SUPER_ADMIN',
         ADMIN: 'ADMIN',
@@ -160,6 +165,7 @@ describe('Parts Routes', () => {
 
         it('filters by facilityId query parameter', async () => {
             mockPrisma.part.findMany.mockResolvedValue([]);
+            mockPrisma.facility.findFirst.mockResolvedValue(buildFacility({ id: 'fac-1' }));
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -178,6 +184,9 @@ describe('Parts Routes', () => {
 
         it('scopes parts to assignments for TECHNICIAN role', async () => {
             const personnel = createMockPersonnel();
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([
+                { facilityId: 'fac-1' } as any,
+            ]);
             mockPrisma.part.findMany.mockResolvedValue([]);
 
             const req = createMockReq({ user: personnel, params: {}, query: {} });
@@ -189,7 +198,9 @@ describe('Parts Routes', () => {
             expect(mockPrisma.part.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        assignments: { some: { userId: personnel.id } }})})
+                        assignments: { some: { userId: personnel.id } },
+                        system: { facilityId: { in: ['fac-1'] } },
+                    })})
             );
         });
 
@@ -241,8 +252,10 @@ describe('Parts Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.success).toBe(false);
-            expect(res.body.error).toBe('Failed to fetch parts');
+            expect(res.body.error).toEqual({
+                code: 'PART_LIST_FAILED',
+                message: 'Failed to fetch parts',
+            });
         });
     });
 
@@ -272,6 +285,43 @@ describe('Parts Routes', () => {
                 expect.objectContaining({
                     where: { id: 'part-1', deletedAt: null }})
             );
+        });
+
+        it('does not expose nested maintenance media storage paths', async () => {
+            const part = buildPart({
+                id: 'part-1',
+                system: { facility: buildFacility() },
+                maintenanceRecords: [{
+                    id: 'maintenance-1',
+                    photos: [{
+                        id: 'photo-1',
+                        fileName: 'photo-1.jpg',
+                        filePath: '/uploads/photos/photo-1.jpg',
+                    }],
+                    documents: [{
+                        id: 'document-1',
+                        fileName: 'manual.pdf',
+                        filePath: 'uploads/manuals/private-manual.pdf',
+                    }],
+                }],
+                assignments: [],
+            } as any);
+            mockPrisma.part.findFirst.mockResolvedValue(part);
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser(),
+                params: { id: 'part-1' },
+                query: {},
+            }), res);
+
+            const record = res.body.data.maintenanceRecords[0];
+            expect(record.photos[0]).not.toHaveProperty('filePath');
+            expect(record.photos[0].url).toBe(
+                '/api/maintenance/maintenance-1/photos/photo-1/download',
+            );
+            expect(record.documents[0]).not.toHaveProperty('filePath');
+            expect(JSON.stringify(record)).not.toContain('/uploads/');
         });
 
         it('returns 404 when part not found', async () => {
@@ -591,6 +641,7 @@ describe('Systems Routes', () => {
 
         it('filters by facilityId query parameter', async () => {
             mockPrisma.system.findMany.mockResolvedValue([]);
+            mockPrisma.facility.findFirst.mockResolvedValue(buildFacility({ id: 'fac-1' }));
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -608,6 +659,9 @@ describe('Systems Routes', () => {
 
         it('scopes systems to assigned facilities for TECHNICIAN role', async () => {
             const personnel = createMockPersonnel();
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([
+                { facilityId: 'fac-1' } as any,
+            ]);
             mockPrisma.system.findMany.mockResolvedValue([]);
 
             const req = createMockReq({ user: personnel, params: {}, query: {} });
@@ -618,8 +672,8 @@ describe('Systems Routes', () => {
             expect(mockPrisma.system.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        facility: {
-                            assignments: { some: { userId: personnel.id } }}})})
+                        facilityId: { in: ['fac-1'] },
+                    })})
             );
         });
 
@@ -632,8 +686,10 @@ describe('Systems Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.success).toBe(false);
-            expect(res.body.error).toBe('Failed to fetch systems');
+            expect(res.body.error).toEqual({
+                code: 'SYSTEM_LIST_FAILED',
+                message: 'Failed to fetch systems',
+            });
         });
     });
 
@@ -676,7 +732,10 @@ describe('Systems Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('System not found');
+            expect(res.body.error).toEqual({
+                code: 'SYSTEM_NOT_FOUND',
+                message: 'System not found',
+            });
         });
 
         it('returns 500 on internal error', async () => {
@@ -691,7 +750,10 @@ describe('Systems Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch system');
+            expect(res.body.error).toEqual({
+                code: 'SYSTEM_FETCH_FAILED',
+                message: 'Failed to fetch system',
+            });
         });
     });
 
@@ -941,6 +1003,29 @@ describe('Systems Routes', () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe('Ranks Routes', () => {
+    beforeEach(() => {
+        mockPrisma.user.findFirst.mockResolvedValue({
+            ...createMockUser(),
+            email: 'admin@example.com',
+            passwordHash: 'hashed-password',
+            invitedById: null,
+            rankId: null,
+            rank: null,
+            status: 'APPROVED',
+            isActive: true,
+            emailVerified: true,
+            deletedAt: null,
+            createdAt: new Date('2026-07-01T00:00:00.000Z'),
+            updatedAt: new Date('2026-07-14T00:00:00.123Z'),
+            company: {
+                isActive: true,
+                status: 'active',
+                subscriptionEndDate: null,
+                trialEndsAt: null,
+            },
+        });
+    });
+
     // ── GET / ───────────────────────────────────────────────────────────
     describe('GET /', () => {
         const handler = getRouteHandler(ranksRouter, 'get', '/');

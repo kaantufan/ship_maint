@@ -1,46 +1,66 @@
 import { Router, Request, Response } from 'express';
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { authenticate, checkFacilityAccess } from '../middleware';
+import { authenticate } from '../middleware';
 import { UserRole, Sector } from '@prisma/client';
 import logger from '../config/logger';
 import cache, { cacheKey } from '../config/cache';
+import {
+    FacilityScopeError,
+    assertEntityFacilityAccess,
+    facilityScopeFingerprint,
+    getAccessibleFacilityIds,
+} from '../services/facilityScopeService';
 
 const router = Router();
 
 const isAdminRole = (role: UserRole): boolean =>
     role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN;
 
-const assignedFacilityFilter = (userId: string) => ({
-    assignments: { some: { userId } }
-});
+const sendDashboardScopeError = (res: Response, error: unknown): boolean => {
+    if (!(error instanceof FacilityScopeError)) return false;
+    res.status(error.status).json({ error: { code: error.code, message: error.message } });
+    return true;
+};
 
 // Dashboard summary stats (company-scoped via extension, optional facility filter)
-router.get('/stats', authenticate, checkFacilityAccess, async (req: Request, res: Response) => {
+router.get('/stats', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const isPersonnel = user.role === UserRole.TECHNICIAN;
         const isAdmin = isAdminRole(user.role);
         const facilityId = req.query.facilityId as string | undefined;
+        const db = getTenantPrisma(user.companyId);
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
+        const scopeFingerprint = facilityScopeFingerprint(accessibleFacilityIds);
+        if (facilityId) {
+            await assertEntityFacilityAccess(db, user, facilityId, accessibleFacilityIds);
+        }
 
         // Cache key includes role and facilityId
-        const ck = cacheKey(user.companyId, 'dashboard', 'stats', isAdmin ? 'admin' : user.id, facilityId || 'all');
+        const ck = cacheKey(
+            user.companyId,
+            'dashboard',
+            'stats',
+            isAdmin ? 'admin' : user.id,
+            scopeFingerprint,
+            facilityId || 'all'
+        );
         const cached = cache.get<any>(ck);
         if (cached) {
             res.json({ success: true, data: cached });
             return;
         }
 
-        const db = getTenantPrisma(user.companyId);
         const now = new Date();
 
         const facilityWhere: any = { deletedAt: null };
         const partWhere: any = { deletedAt: null };
         const recordWhere: any = {};
 
-        if (!isAdmin) {
-            facilityWhere.assignments = { some: { userId: user.id } };
-            partWhere.system = { facility: assignedFacilityFilter(user.id) };
-            recordWhere.part = { system: { facility: assignedFacilityFilter(user.id) } };
+        if (accessibleFacilityIds !== null) {
+            facilityWhere.id = { in: accessibleFacilityIds };
+            partWhere.system = { facilityId: { in: accessibleFacilityIds } };
+            recordWhere.part = { system: { facilityId: { in: accessibleFacilityIds } } };
         }
 
         if (isPersonnel) {
@@ -99,7 +119,9 @@ router.get('/stats', authenticate, checkFacilityAccess, async (req: Request, res
                     deletedAt: null,
                     ...(facilityId
                         ? { facilityId }
-                        : (!isAdmin ? { facility: assignedFacilityFilter(user.id) } : {}))
+                        : (accessibleFacilityIds !== null
+                            ? { facilityId: { in: accessibleFacilityIds } }
+                            : {}))
                 }
             }),
             // V7.1 — Sertifika expiry (sektörel KPI: MARITIME/AVIATION/ENERGY/WATER)
@@ -108,7 +130,9 @@ router.get('/stats', authenticate, checkFacilityAccess, async (req: Request, res
                     expiryDate: { gte: now, lte: certExpiryWindow },
                     ...(facilityId
                         ? { facilityId }
-                        : (!isAdmin ? { facility: assignedFacilityFilter(user.id) } : {}))
+                        : (accessibleFacilityIds !== null
+                            ? { facilityId: { in: accessibleFacilityIds } }
+                            : {}))
                 }
             }).catch((err: any) => { logger.warn('certificate count failed', { err: String(err) }); return 0; }),
             // v7.4 A10 — SetupChecklist real counts (company-wide; tenant extension scopes companyId).
@@ -173,17 +197,24 @@ router.get('/stats', authenticate, checkFacilityAccess, async (req: Request, res
 
         res.json({ success: true, data });
     } catch (error) {
+        if (sendDashboardScopeError(res, error)) return;
         logger.error('Error fetching dashboard stats', { error });
-        res.status(500).json({ success: false, error: 'Failed to fetch dashboard stats' });
+        res.status(500).json({
+            error: { code: 'DASHBOARD_STATS_FAILED', message: 'Failed to fetch dashboard stats' },
+        });
     }
 });
 
 // Upcoming maintenance (for calendar, optional facility filter)
-router.get('/upcoming', authenticate, checkFacilityAccess, async (req: Request, res: Response) => {
+router.get('/upcoming', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
         const { days = 30, facilityId } = req.query;
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
+        if (facilityId) {
+            await assertEntityFacilityAccess(db, user, facilityId as string, accessibleFacilityIds);
+        }
         const now = new Date();
         const futureDate = new Date();
         futureDate.setDate(futureDate.getDate() + Number(days));
@@ -193,8 +224,8 @@ router.get('/upcoming', authenticate, checkFacilityAccess, async (req: Request, 
             nextMaintenanceDate: { gte: now, lte: futureDate }
         };
 
-        if (!isAdminRole(user.role)) {
-            partWhere.system = { facility: assignedFacilityFilter(user.id) };
+        if (accessibleFacilityIds !== null) {
+            partWhere.system = { facilityId: { in: accessibleFacilityIds } };
         }
 
         if (user.role === UserRole.TECHNICIAN) {
@@ -238,17 +269,24 @@ router.get('/upcoming', authenticate, checkFacilityAccess, async (req: Request, 
 
         res.json({ success: true, data: calendarEvents });
     } catch (error) {
+        if (sendDashboardScopeError(res, error)) return;
         logger.error('Error fetching upcoming maintenance', { error });
-        res.status(500).json({ success: false, error: 'Failed to fetch upcoming maintenance' });
+        res.status(500).json({
+            error: { code: 'DASHBOARD_UPCOMING_FAILED', message: 'Failed to fetch upcoming maintenance' },
+        });
     }
 });
 
 // Overdue maintenance (optional facility filter)
-router.get('/overdue', authenticate, checkFacilityAccess, async (req: Request, res: Response) => {
+router.get('/overdue', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
         const { facilityId } = req.query;
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
+        if (facilityId) {
+            await assertEntityFacilityAccess(db, user, facilityId as string, accessibleFacilityIds);
+        }
         const now = new Date();
 
         const partWhere: any = {
@@ -256,8 +294,8 @@ router.get('/overdue', authenticate, checkFacilityAccess, async (req: Request, r
             nextMaintenanceDate: { lt: now }
         };
 
-        if (!isAdminRole(user.role)) {
-            partWhere.system = { facility: assignedFacilityFilter(user.id) };
+        if (accessibleFacilityIds !== null) {
+            partWhere.system = { facilityId: { in: accessibleFacilityIds } };
         }
 
         if (user.role === UserRole.TECHNICIAN) {
@@ -301,23 +339,30 @@ router.get('/overdue', authenticate, checkFacilityAccess, async (req: Request, r
 
         res.json({ success: true, data: overdueItems });
     } catch (error) {
+        if (sendDashboardScopeError(res, error)) return;
         logger.error('Error fetching overdue maintenance', { error });
-        res.status(500).json({ success: false, error: 'Failed to fetch overdue maintenance' });
+        res.status(500).json({
+            error: { code: 'DASHBOARD_OVERDUE_FAILED', message: 'Failed to fetch overdue maintenance' },
+        });
     }
 });
 
 // Recent activities (optional facility filter)
-router.get('/activity', authenticate, checkFacilityAccess, async (req: Request, res: Response) => {
+router.get('/activity', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
         const { limit = 10, facilityId } = req.query;
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
+        if (facilityId) {
+            await assertEntityFacilityAccess(db, user, facilityId as string, accessibleFacilityIds);
+        }
 
         const recordWhere: any = {};
 
-        if (!isAdminRole(user.role)) {
+        if (accessibleFacilityIds !== null) {
             recordWhere.part = {
-                system: { facility: assignedFacilityFilter(user.id) }
+                system: { facilityId: { in: accessibleFacilityIds } }
             };
         }
 
@@ -365,21 +410,36 @@ router.get('/activity', authenticate, checkFacilityAccess, async (req: Request, 
 
         res.json({ success: true, data: activities });
     } catch (error) {
+        if (sendDashboardScopeError(res, error)) return;
         logger.error('Error fetching activity', { error });
-        res.status(500).json({ success: false, error: 'Failed to fetch activity' });
+        res.status(500).json({
+            error: { code: 'DASHBOARD_ACTIVITY_FAILED', message: 'Failed to fetch activity' },
+        });
     }
 });
 
 // Recent actions — maintenance records + work orders (optional facility filter)
-router.get('/recent-actions', authenticate, checkFacilityAccess, async (req: Request, res: Response) => {
+router.get('/recent-actions', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
         const isPersonnel = user.role === UserRole.TECHNICIAN;
         const isAdmin = isAdminRole(user.role);
         const facilityId = req.query.facilityId as string | undefined;
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
+        const scopeFingerprint = facilityScopeFingerprint(accessibleFacilityIds);
+        if (facilityId) {
+            await assertEntityFacilityAccess(db, user, facilityId, accessibleFacilityIds);
+        }
 
-        const ck = cacheKey(user.companyId, 'dashboard', 'recent-actions', isAdmin ? 'admin' : user.id, facilityId || 'all');
+        const ck = cacheKey(
+            user.companyId,
+            'dashboard',
+            'recent-actions',
+            isAdmin ? 'admin' : user.id,
+            scopeFingerprint,
+            facilityId || 'all'
+        );
         const cached = cache.get<any>(ck);
         if (cached) {
             res.json({ success: true, data: cached });
@@ -390,17 +450,11 @@ router.get('/recent-actions', authenticate, checkFacilityAccess, async (req: Req
         const maintenanceWhere: any = {};
         const workOrderWhere: any = { deletedAt: null };
 
-        if (!isAdmin) {
+        if (accessibleFacilityIds !== null) {
             maintenanceWhere.part = {
-                system: {
-                    facility: {
-                        assignments: { some: { userId: user.id } }
-                    }
-                }
+                system: { facilityId: { in: accessibleFacilityIds } }
             };
-            workOrderWhere.facility = {
-                assignments: { some: { userId: user.id } }
-            };
+            workOrderWhere.facilityId = { in: accessibleFacilityIds };
         }
 
         if (isPersonnel) {
@@ -473,8 +527,11 @@ router.get('/recent-actions', authenticate, checkFacilityAccess, async (req: Req
 
         res.json({ success: true, data: actions });
     } catch (error) {
+        if (sendDashboardScopeError(res, error)) return;
         logger.error('Error fetching recent actions', { error });
-        res.status(500).json({ success: false, error: 'Failed to fetch recent actions' });
+        res.status(500).json({
+            error: { code: 'DASHBOARD_RECENT_ACTIONS_FAILED', message: 'Failed to fetch recent actions' },
+        });
     }
 });
 

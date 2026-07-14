@@ -1,5 +1,11 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { resetSessionScopedClientState } from '../services/sessionBoundary';
+import {
+    publishSessionCleared,
+    publishSessionReplaced,
+    subscribeToSessionEvents,
+} from '../services/sessionCoordination';
 
 export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'VIEWER' | 'REQUESTER';
 
@@ -14,6 +20,16 @@ interface RankInfo {
     maxManageableLevel?: number | null;
     canAssignPermissions?: boolean;
     canCreateRanks?: boolean;
+}
+
+interface UserFacilityAssignment {
+    facilityId?: string | null;
+    facility?: { id?: string | null } | null;
+}
+
+interface UserPartAssignment {
+    partId?: string | null;
+    part?: { id?: string | null } | null;
 }
 
 export interface Terminology {
@@ -88,6 +104,8 @@ export interface User {
     companyName: string;
     terminology?: Partial<Terminology>;
     emailVerified?: boolean;
+    facilityAssignments?: UserFacilityAssignment[];
+    partAssignments?: UserPartAssignment[];
 }
 
 interface AuthState {
@@ -95,36 +113,169 @@ interface AuthState {
     refreshToken: string | null;
     user: User | null;
     isAuthenticated: boolean;
+    sessionEpoch: number;
     login: (accessToken: string, refreshToken: string, user: User) => void;
     setTokens: (accessToken: string, refreshToken: string) => void;
+    applyHydratedSession: (
+        accessToken: string,
+        refreshToken: string,
+        user: User,
+        expectedEpoch: number,
+    ) => boolean;
     logout: () => void;
     updateUser: (user: Partial<User>) => void;
 }
 
+const AUTH_STORAGE_KEY = 'auth-storage';
+
+function sortedUnique(values: Array<string | null | undefined>): string[] {
+    return [...new Set(values.filter((value): value is string => Boolean(value)))].sort();
+}
+
+/**
+ * Canonical snapshot of every user field that can change frontend visibility,
+ * write affordances, approvals, or facility/part scope. Display-only profile
+ * edits intentionally do not invalidate the whole application cache.
+ */
+function authorizationPrincipalSignature(user: User): string {
+    return JSON.stringify({
+        id: user.id,
+        companyId: user.companyId,
+        role: user.role,
+        rankId: user.rankId ?? null,
+        rank: user.rank
+            ? {
+                  id: user.rank.id,
+                  level: user.rank.level,
+                  canApprove: user.rank.canApprove,
+                  permissions: sortedUnique(user.rank.permissions ?? []),
+                  canManagePersonnel: user.rank.canManagePersonnel ?? false,
+                  maxManageableLevel: user.rank.maxManageableLevel ?? null,
+                  canAssignPermissions: user.rank.canAssignPermissions ?? false,
+                  canCreateRanks: user.rank.canCreateRanks ?? false,
+              }
+            : null,
+        facilityIds: sortedUnique(
+            (user.facilityAssignments ?? []).map(
+                (assignment) => assignment.facilityId ?? assignment.facility?.id,
+            ),
+        ),
+        partIds: sortedUnique(
+            (user.partAssignments ?? []).map(
+                (assignment) => assignment.partId ?? assignment.part?.id,
+            ),
+        ),
+    });
+}
+
+function readPersistedAuthState(): string | null {
+    try {
+        return localStorage.getItem(AUTH_STORAGE_KEY);
+    } catch {
+        return null;
+    }
+}
+
+function publishCurrentPrincipal(user: User): void {
+    publishSessionReplaced(
+        authorizationPrincipalSignature(user),
+        readPersistedAuthState(),
+    );
+}
+
 export const useAuthStore = create<AuthState>()(
     persist(
-        (set) => ({
+        (set, get) => ({
             token: null,
             refreshToken: null,
             user: null,
             isAuthenticated: false,
+            sessionEpoch: 0,
 
             login: (accessToken, refreshToken, user) => {
-                set({ token: accessToken, refreshToken, user, isAuthenticated: true });
+                // Login can replace an existing principal without a full page
+                // reload. Purge the previous tenant before exposing the next one.
+                resetSessionScopedClientState();
+                set((state) => ({
+                    token: accessToken,
+                    refreshToken,
+                    user,
+                    isAuthenticated: true,
+                    sessionEpoch: state.sessionEpoch + 1,
+                }));
+                publishCurrentPrincipal(user);
             },
 
             setTokens: (accessToken, refreshToken) => {
                 set({ token: accessToken, refreshToken });
             },
 
+            applyHydratedSession: (accessToken, refreshToken, user, expectedEpoch) => {
+                const current = get();
+                if (
+                    current.sessionEpoch !== expectedEpoch
+                    || !current.isAuthenticated
+                    || !current.user
+                ) {
+                    return false;
+                }
+
+                const authorizationChanged =
+                    authorizationPrincipalSignature(current.user)
+                    !== authorizationPrincipalSignature(user);
+
+                if (authorizationChanged) resetSessionScopedClientState();
+                set((state) => ({
+                    token: accessToken,
+                    refreshToken,
+                    user,
+                    isAuthenticated: true,
+                    sessionEpoch: authorizationChanged
+                        ? state.sessionEpoch + 1
+                        : state.sessionEpoch,
+                }));
+                if (authorizationChanged) publishCurrentPrincipal(user);
+                return true;
+            },
+
             logout: () => {
-                set({ token: null, refreshToken: null, user: null, isAuthenticated: false });
+                const current = get();
+                const hadSession = Boolean(
+                    current.token
+                    || current.refreshToken
+                    || current.user
+                    || current.isAuthenticated,
+                );
+                set((state) => ({
+                    token: null,
+                    refreshToken: null,
+                    user: null,
+                    isAuthenticated: false,
+                    sessionEpoch: state.sessionEpoch + 1,
+                }));
+                resetSessionScopedClientState();
+                if (hadSession) publishSessionCleared();
             },
 
             updateUser: (userData) => {
+                const currentUser = get().user;
+                if (!currentUser) return;
+
+                const nextUser = { ...currentUser, ...userData };
+                const authorizationChanged =
+                    authorizationPrincipalSignature(currentUser)
+                    !== authorizationPrincipalSignature(nextUser);
+
+                if (authorizationChanged) {
+                    resetSessionScopedClientState();
+                }
                 set((state) => ({
-                    user: state.user ? { ...state.user, ...userData } : null
+                    user: nextUser,
+                    sessionEpoch: authorizationChanged
+                        ? state.sessionEpoch + 1
+                        : state.sessionEpoch,
                 }));
+                if (authorizationChanged) publishCurrentPrincipal(nextUser);
             }
         }),
         {
@@ -160,6 +311,36 @@ export const useAuthStore = create<AuthState>()(
     )
 );
 
+subscribeToSessionEvents((event) => {
+    const current = useAuthStore.getState();
+    if (event.type === 'SESSION_REPLACED') {
+        if (!current.isAuthenticated || !current.user) return;
+        if (authorizationPrincipalSignature(current.user) === event.authorizationSignature) return;
+    }
+
+    resetSessionScopedClientState();
+    useAuthStore.setState((state) => ({
+        token: null,
+        refreshToken: null,
+        user: null,
+        isAuthenticated: false,
+        sessionEpoch: state.sessionEpoch + 1,
+    }));
+
+    try {
+        if (event.type === 'SESSION_REPLACED' && event.persistedAuthState) {
+            // Clearing this tab runs through Zustand persistence. Restore the
+            // replacing tab's already-sanitized snapshot instead of overwriting
+            // its shared localStorage state with this tab's signed-out state.
+            localStorage.setItem(AUTH_STORAGE_KEY, event.persistedAuthState);
+        } else {
+            localStorage.removeItem(AUTH_STORAGE_KEY);
+        }
+    } catch {
+        // Memory state is already fail-closed when storage is unavailable.
+    }
+});
+
 // Helper functions
 const ROLE_HIERARCHY: UserRole[] = [
     'REQUESTER',
@@ -191,9 +372,8 @@ export const isManager = (user: User | null): boolean => {
 export const canApprove = (user: User | null): boolean => {
     if (!user) return false;
     if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') return true;
-    if (user.role === 'MANAGER' && user.rank?.canApprove) return true;
-    if (user.rank?.canApprove) return true;
-    return false;
+    if (!isRoleAtLeast(user, 'TECHNICIAN')) return false;
+    return user.rank?.canApprove === true;
 };
 
 export const getRankDisplayName = (rank: RankInfo | string | null | undefined): string => {

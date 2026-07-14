@@ -188,6 +188,7 @@ describe('Maintenance Routes', () => {
         it('filters by facilityId via nested part.system', async () => {
             mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
             mockPrisma.maintenanceRecord.count.mockResolvedValue(0);
+            mockPrisma.facility.findFirst.mockResolvedValue(buildFacility({ id: 'fac-1' }));
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -305,7 +306,7 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Invalid fromDate');
+            expect(res.body.error).toEqual({ code: 'INVALID_DATE', message: 'Invalid fromDate' });
         });
 
         it('returns 400 for invalid toDate', async () => {
@@ -317,7 +318,7 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Invalid toDate');
+            expect(res.body.error).toEqual({ code: 'INVALID_DATE', message: 'Invalid toDate' });
         });
 
         it('filters by search query q', async () => {
@@ -371,6 +372,73 @@ describe('Maintenance Routes', () => {
                 some: { userId: personnelUser.id }});
         });
 
+        it('does not fetch or serialize technician and approver identities for REQUESTER', async () => {
+            mockPrisma.maintenanceRecord.findMany.mockResolvedValue([{
+                ...buildMaintenanceRecord({ id: 'mr-requester' }),
+                performedById: 'tech-1',
+                performedByNameSnapshot: 'Technician Secret',
+                approvedById: 'admin-1',
+                approvedByNameSnapshot: 'Approver Secret',
+                performedBy: { id: 'tech-1', name: 'Technician Secret', email: 'tech@example.com', rank: { name: 'Chief' } },
+                approvedBy: { id: 'admin-1', name: 'Approver Secret', email: 'admin@example.com' },
+                documents: [{
+                    id: 'doc-1',
+                    fileName: 'proof.pdf',
+                    uploadedById: 'tech-1',
+                    uploadedBy: { id: 'tech-1', email: 'tech@example.com' },
+                }],
+            }]);
+            mockPrisma.maintenanceRecord.count.mockResolvedValue(1);
+
+            const req = createMockReq({
+                user: createMockUser({ role: 'REQUESTER' as any }),
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            const query = mockPrisma.maintenanceRecord.findMany.mock.calls[0][0];
+            expect(query.include).not.toHaveProperty('performedBy');
+            expect(query.include).not.toHaveProperty('approvedBy');
+            expect(query.include.documents.select).not.toHaveProperty('uploadedById');
+            expect(query.include.documents.select).not.toHaveProperty('uploadedBy');
+            expect(res.body.data[0]).not.toHaveProperty('performedBy');
+            expect(res.body.data[0]).not.toHaveProperty('approvedBy');
+            expect(res.body.data[0]).not.toHaveProperty('performedById');
+            expect(res.body.data[0]).not.toHaveProperty('approvedById');
+            expect(res.body.data[0]).not.toHaveProperty('performedByNameSnapshot');
+            expect(res.body.data[0]).not.toHaveProperty('approvedByNameSnapshot');
+            expect(res.body.data[0].documents[0]).not.toHaveProperty('uploadedById');
+            expect(res.body.data[0].documents[0]).not.toHaveProperty('uploadedBy');
+        });
+
+        it('does not let REQUESTER infer personnel identities through search or filters', async () => {
+            mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
+            mockPrisma.maintenanceRecord.count.mockResolvedValue(0);
+            const requester = createMockUser({ role: 'REQUESTER' as any });
+            const searchRes = createMockRes();
+
+            await handler(createMockReq({
+                user: requester,
+                query: { q: 'technician secret' },
+            }), searchRes);
+
+            const searchWhere = mockPrisma.maintenanceRecord.findMany.mock.calls[0][0].where;
+            expect(JSON.stringify(searchWhere.OR)).not.toContain('performedBy');
+
+            mockPrisma.maintenanceRecord.findMany.mockClear();
+            const filterRes = createMockRes();
+            await handler(createMockReq({
+                user: requester,
+                query: { performedById: 'tech-1' },
+            }), filterRes);
+
+            expect(filterRes.statusCode).toBe(403);
+            expect(filterRes.body.error.code).toBe('MAINTENANCE_PERSONNEL_FILTER_FORBIDDEN');
+            expect(mockPrisma.maintenanceRecord.findMany).not.toHaveBeenCalled();
+        });
+
         it('returns 500 on database error', async () => {
             mockPrisma.maintenanceRecord.findMany.mockRejectedValue(new Error('DB error'));
 
@@ -382,7 +450,10 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch maintenance records');
+            expect(res.body.error).toEqual({
+                code: 'MAINTENANCE_LIST_FAILED',
+                message: 'Failed to fetch maintenance records',
+            });
         });
     });
 
@@ -406,6 +477,46 @@ describe('Maintenance Routes', () => {
             expect(res.body.data).toEqual(record);
         });
 
+        it('does not fetch or serialize technician and approver identities for REQUESTER detail', async () => {
+            mockPrisma.maintenanceRecord.findFirst.mockResolvedValue({
+                ...buildMaintenanceRecord({ id: 'mr-requester-detail' }),
+                performedById: 'tech-1',
+                performedByNameSnapshot: 'Technician Secret',
+                approvedById: 'admin-1',
+                approvedByNameSnapshot: 'Approver Secret',
+                performedBy: { id: 'tech-1', name: 'Technician Secret', email: 'tech@example.com', rank: { name: 'Chief' } },
+                approvedBy: { id: 'admin-1', name: 'Approver Secret', email: 'admin@example.com' },
+                documents: [{
+                    id: 'doc-1',
+                    fileName: 'proof.pdf',
+                    uploadedById: 'tech-1',
+                    uploadedBy: { id: 'tech-1', email: 'tech@example.com' },
+                }],
+            });
+
+            const req = createMockReq({
+                user: createMockUser({ role: 'REQUESTER' as any }),
+                params: { id: 'mr-requester-detail' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            const query = mockPrisma.maintenanceRecord.findFirst.mock.calls[0][0];
+            expect(query.include).not.toHaveProperty('performedBy');
+            expect(query.include).not.toHaveProperty('approvedBy');
+            expect(query.include.documents.select).not.toHaveProperty('uploadedById');
+            expect(query.include.documents.select).not.toHaveProperty('uploadedBy');
+            expect(res.body.data).not.toHaveProperty('performedBy');
+            expect(res.body.data).not.toHaveProperty('approvedBy');
+            expect(res.body.data).not.toHaveProperty('performedById');
+            expect(res.body.data).not.toHaveProperty('approvedById');
+            expect(res.body.data).not.toHaveProperty('performedByNameSnapshot');
+            expect(res.body.data).not.toHaveProperty('approvedByNameSnapshot');
+            expect(res.body.data.documents[0]).not.toHaveProperty('uploadedById');
+            expect(res.body.data.documents[0]).not.toHaveProperty('uploadedBy');
+        });
+
         it('returns 404 when record not found', async () => {
             mockPrisma.maintenanceRecord.findFirst.mockResolvedValue(null);
 
@@ -417,7 +528,10 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Maintenance record not found');
+            expect(res.body.error).toEqual({
+                code: 'MAINTENANCE_NOT_FOUND',
+                message: 'Maintenance record not found',
+            });
         });
 
         it('returns 500 on database error', async () => {
@@ -431,7 +545,10 @@ describe('Maintenance Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch maintenance record');
+            expect(res.body.error).toEqual({
+                code: 'MAINTENANCE_FETCH_FAILED',
+                message: 'Failed to fetch maintenance record',
+            });
         });
     });
 
@@ -1390,7 +1507,11 @@ describe('Inventory Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Validation failed');
+            expect(res.body.error).toEqual(expect.objectContaining({
+                code: 'INVALID_STOCK_MOVEMENT',
+                message: 'Validation failed',
+            }));
+            expect(res.body.error.details).toHaveLength(1);
             expect(mockRecordStockMovement).not.toHaveBeenCalled();
         });
 
@@ -1408,7 +1529,10 @@ describe('Inventory Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Insufficient stock');
+            expect(res.body.error).toEqual({
+                code: 'STOCK_MOVEMENT_REJECTED',
+                message: 'Insufficient stock',
+            });
         });
 
         it('returns 404 when inventory item not found', async () => {
@@ -1425,7 +1549,10 @@ describe('Inventory Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Inventory item not found');
+            expect(res.body.error).toEqual({
+                code: 'INVENTORY_ITEM_NOT_FOUND',
+                message: 'Inventory item not found',
+            });
         });
 
         it('returns 409 on OptimisticLockError', async () => {
@@ -1442,7 +1569,10 @@ describe('Inventory Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(409);
-            expect(res.body.error).toContain('modified by another user');
+            expect(res.body.error).toEqual({
+                code: 'INVENTORY_VERSION_CONFLICT',
+                message: expect.stringContaining('modified by another user'),
+            });
         });
 
         it('returns 400 on insufficient stock for transfer', async () => {
@@ -1459,7 +1589,10 @@ describe('Inventory Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Insufficient stock for transfer');
+            expect(res.body.error).toEqual({
+                code: 'STOCK_MOVEMENT_REJECTED',
+                message: 'Insufficient stock for transfer',
+            });
         });
 
         it('returns 500 on unexpected error', async () => {
@@ -1474,7 +1607,10 @@ describe('Inventory Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to record stock movement');
+            expect(res.body.error).toEqual({
+                code: 'STOCK_MOVEMENT_FAILED',
+                message: 'Failed to record stock movement',
+            });
         });
     });
 

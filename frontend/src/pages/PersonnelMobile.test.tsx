@@ -50,6 +50,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 import Personnel from './Personnel';
+import { useAuthStore } from '../store/authStore';
 
 function renderPage() {
     const client = new QueryClient({
@@ -65,6 +66,20 @@ function renderPage() {
 describe('Personnel mobile edit affordance', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        useAuthStore.setState({
+            token: 'token',
+            refreshToken: 'refresh',
+            isAuthenticated: true,
+            user: {
+                id: 'admin-1',
+                email: 'admin@neryth.test',
+                name: 'Admin',
+                role: 'ADMIN',
+                companyId: 'company-1',
+                companyName: 'Neryth',
+                rank: null,
+            },
+        });
         mockApi.personnel.getAll.mockResolvedValue({
             data: [{
                 id: 'person-1',

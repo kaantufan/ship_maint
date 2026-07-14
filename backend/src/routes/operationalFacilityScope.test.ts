@@ -1,0 +1,538 @@
+import { UserRole } from '@prisma/client';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { mockGetTenantPrisma, mockValidationResult } = vi.hoisted(() => ({
+    mockGetTenantPrisma: vi.fn(),
+    mockValidationResult: vi.fn(),
+}));
+
+vi.mock('../config/tenantPrisma', () => ({
+    getTenantPrisma: mockGetTenantPrisma,
+}));
+
+vi.mock('../config/logger', () => ({
+    default: {
+        debug: vi.fn(),
+        error: vi.fn(),
+        info: vi.fn(),
+        warn: vi.fn(),
+    },
+}));
+
+function passThrough(_req: any, _res: any, next: any) {
+    next?.();
+}
+
+function enforceRole(minimumRole: string) {
+    return (req: any, res: any, next: any) => {
+        if (
+            minimumRole === 'ADMIN'
+            && !['ADMIN', 'SUPER_ADMIN'].includes(req.user?.role)
+        ) {
+            res.status(403).json({
+                error: {
+                    code: 'INSUFFICIENT_ROLE',
+                    message: 'This action requires at least ADMIN role',
+                },
+            });
+            return;
+        }
+        next?.();
+    };
+}
+
+vi.mock('../middleware', () => ({
+    authenticate: passThrough,
+    checkFacilityAccess: passThrough,
+    requireRole: enforceRole,
+    validateBomCreate: passThrough,
+    validateBomUpdate: passThrough,
+    validateMaintenanceCreate: passThrough,
+    validateMaintenanceReview: passThrough,
+    validateMaintenanceUpdate: passThrough,
+    validatePartCreate: passThrough,
+    validatePartUpdate: passThrough,
+    validateSystemCreate: passThrough,
+    validateSystemUpdate: passThrough,
+}));
+
+vi.mock('express-validator', () => ({
+    validationResult: mockValidationResult,
+    body: () => {
+        const chain: any = (_req: any, _res: any, next: any) => next?.();
+        chain.isString = () => chain;
+        chain.trim = () => chain;
+        chain.isLength = () => chain;
+        return chain;
+    },
+}));
+
+import bomRouter from './bom';
+import cache from '../config/cache';
+import dashboardRouter from './dashboard';
+import maintenanceRouter from './maintenance';
+import partsRouter from './parts';
+import searchRouter from './search';
+import systemsRouter from './systems';
+
+function getRouteHandler(router: any, method: string, path: string) {
+    for (const layer of router.stack) {
+        if (layer.route?.path === path && layer.route.methods[method]) {
+            return layer.route.stack[layer.route.stack.length - 1].handle;
+        }
+    }
+    throw new Error(`Route ${method} ${path} not found`);
+}
+
+function getRouteStack(router: any, method: string, path: string) {
+    for (const layer of router.stack) {
+        if (layer.route?.path === path && layer.route.methods[method]) {
+            return layer.route.stack;
+        }
+    }
+    throw new Error(`Route ${method} ${path} not found`);
+}
+
+function makeResponse() {
+    const res: any = { statusCode: 200, body: undefined };
+    res.status = vi.fn((status: number) => {
+        res.statusCode = status;
+        return res;
+    });
+    res.json = vi.fn((body: unknown) => {
+        res.body = body;
+        return res;
+    });
+    return res;
+}
+
+const manager = {
+    id: 'manager-1',
+    companyId: 'company-1',
+    role: UserRole.MANAGER,
+    name: 'Manager',
+    email: 'manager@example.com',
+    rank: {
+        id: 'rank-manager',
+        name: 'Manager',
+        level: 2,
+        canApprove: false,
+        department: 'Operations',
+        permissions: [],
+        canManagePersonnel: true,
+        maxManageableLevel: 8,
+        canAssignPermissions: false,
+        canCreateRanks: false,
+    },
+};
+
+const nonAdminRoles = [
+    UserRole.MANAGER,
+    UserRole.TECHNICIAN,
+    UserRole.VIEWER,
+    UserRole.REQUESTER,
+];
+
+function userWithRole(role: UserRole) {
+    return { ...manager, id: `${role.toLowerCase()}-1`, role };
+}
+
+function makeDb() {
+    return {
+        facilityAssignment: {
+            findMany: vi.fn().mockResolvedValue([{ facilityId: 'facility-1' }]),
+        },
+        workOrder: {
+            findMany: vi.fn().mockResolvedValue([]),
+            count: vi.fn().mockResolvedValue(0),
+        },
+        facility: {
+            findMany: vi.fn().mockResolvedValue([]),
+            count: vi.fn().mockResolvedValue(0),
+            findUnique: vi.fn().mockResolvedValue(null),
+        },
+        part: {
+            findMany: vi.fn().mockResolvedValue([]),
+            findFirst: vi.fn().mockResolvedValue({ id: 'part-1' }),
+            count: vi.fn().mockResolvedValue(0),
+        },
+        system: {
+            findMany: vi.fn().mockResolvedValue([]),
+            findFirst: vi.fn().mockResolvedValue(null),
+        },
+        user: {
+            findMany: vi.fn().mockResolvedValue([]),
+            count: vi.fn().mockResolvedValue(0),
+        },
+        maintenanceRecord: {
+            findMany: vi.fn().mockResolvedValue([]),
+            findFirst: vi.fn().mockResolvedValue(null),
+            count: vi.fn().mockResolvedValue(0),
+        },
+        billOfMaterial: {
+            findMany: vi.fn().mockResolvedValue([]),
+        },
+        certificate: { count: vi.fn().mockResolvedValue(0) },
+        sLAConfig: { count: vi.fn().mockResolvedValue(0) },
+        $queryRaw: vi.fn().mockResolvedValue([{ count: 0n }]),
+    } as any;
+}
+
+let db: ReturnType<typeof makeDb>;
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    db = makeDb();
+    mockGetTenantPrisma.mockReturnValue(db);
+    mockValidationResult.mockReturnValue({ isEmpty: () => true, array: () => [] });
+    cache.clear();
+});
+
+describe('operational facility scope', () => {
+    it('scopes every global-search collection for a non-admin manager', async () => {
+        const handler = getRouteHandler(searchRouter, 'get', '/');
+        const res = makeResponse();
+
+        await handler({ user: manager, query: { q: 'pump' } } as any, res);
+
+        expect(db.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ facilityId: { in: ['facility-1'] } }),
+        }));
+        expect(db.facility.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ id: { in: ['facility-1'] } }),
+        }));
+        expect(db.part.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                system: { facilityId: { in: ['facility-1'] } },
+            }),
+        }));
+        expect(db.user.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: {
+                AND: expect.arrayContaining([
+                    expect.objectContaining({
+                        role: { in: ['MANAGER', 'TECHNICIAN', 'VIEWER', 'REQUESTER'] },
+                        rank: { level: { gt: 2, lte: 8 } },
+                        facilityAssignments: {
+                            some: { facilityId: { in: ['facility-1'] } },
+                            none: { facilityId: { notIn: ['facility-1'] } },
+                        },
+                    }),
+                ]),
+            },
+        }));
+    });
+
+    it.each([
+        UserRole.MANAGER,
+        UserRole.TECHNICIAN,
+        UserRole.VIEWER,
+        UserRole.REQUESTER,
+    ])('does not expose personnel in global search without canonical capability for %s', async (role) => {
+        const handler = getRouteHandler(searchRouter, 'get', '/');
+        const user = {
+            ...manager,
+            role,
+            rank: role === UserRole.MANAGER || role === UserRole.TECHNICIAN
+                ? { ...manager.rank, canManagePersonnel: false }
+                : manager.rank,
+        };
+
+        await handler({ user, query: { q: 'pump' } } as any, makeResponse());
+
+        expect(db.user.findMany).not.toHaveBeenCalled();
+    });
+
+    it.each(nonAdminRoles)(
+        'scopes parts, systems, and maintenance lists for %s with the same facility IDs',
+        async (role) => {
+        const user = userWithRole(role);
+        await getRouteHandler(partsRouter, 'get', '/')(
+            { user, query: {} } as any,
+            makeResponse()
+        );
+        await getRouteHandler(systemsRouter, 'get', '/')(
+            { user, query: {} } as any,
+            makeResponse()
+        );
+        await getRouteHandler(maintenanceRouter, 'get', '/')(
+            { user, query: {} } as any,
+            makeResponse()
+        );
+
+        expect(db.part.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                system: { facilityId: { in: ['facility-1'] } },
+            }),
+        }));
+        expect(db.system.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ facilityId: { in: ['facility-1'] } }),
+        }));
+        expect(db.maintenanceRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                part: expect.objectContaining({
+                    system: { facilityId: { in: ['facility-1'] } },
+                }),
+            }),
+        }));
+        }
+    );
+
+    it.each(nonAdminRoles)(
+        'rejects explicit unassigned facilities across operational lists for %s',
+        async (role) => {
+            const user = userWithRole(role);
+            const routes = [
+                { router: partsRouter, model: db.part },
+                { router: systemsRouter, model: db.system },
+                { router: maintenanceRouter, model: db.maintenanceRecord },
+            ];
+
+            for (const route of routes) {
+                const res = makeResponse();
+                await getRouteHandler(route.router, 'get', '/')(
+                    { user, query: { facilityId: 'facility-2' } } as any,
+                    res
+                );
+                expect(res.statusCode).toBe(403);
+                expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
+                expect(route.model.findMany).not.toHaveBeenCalled();
+            }
+        }
+    );
+
+    it('rejects an explicit unassigned facility before querying parts', async () => {
+        const res = makeResponse();
+
+        await getRouteHandler(partsRouter, 'get', '/')(
+            { user: manager, query: { facilityId: 'facility-2' } } as any,
+            res
+        );
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body).toEqual({
+            error: {
+                code: 'FACILITY_ACCESS_DENIED',
+                message: 'You do not have access to this facility',
+            },
+        });
+        expect(db.part.findMany).not.toHaveBeenCalled();
+    });
+
+    it('includes facility scope in component, system, and maintenance detail predicates', async () => {
+        db.part.findFirst.mockResolvedValueOnce(null);
+        await getRouteHandler(partsRouter, 'get', '/:id')(
+            { user: manager, params: { id: 'part-2' } } as any,
+            makeResponse()
+        );
+        expect(db.part.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: {
+                id: 'part-2',
+                deletedAt: null,
+                system: { facilityId: { in: ['facility-1'] } },
+            },
+        }));
+
+        await getRouteHandler(systemsRouter, 'get', '/:id')(
+            { user: manager, params: { id: 'system-2' } } as any,
+            makeResponse()
+        );
+        expect(db.system.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: {
+                id: 'system-2',
+                deletedAt: null,
+                facilityId: { in: ['facility-1'] },
+            },
+        }));
+
+        await getRouteHandler(maintenanceRouter, 'get', '/:id')(
+            { user: manager, params: { id: 'maintenance-2' } } as any,
+            makeResponse()
+        );
+        expect(db.maintenanceRecord.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: {
+                id: 'maintenance-2',
+                part: { system: { facilityId: { in: ['facility-1'] } } },
+            },
+        }));
+    });
+
+    it.each(nonAdminRoles)(
+        'fails BOM reads closed for %s until inventory has facility ownership',
+        async (role) => {
+        const res = makeResponse();
+
+        await getRouteHandler(bomRouter, 'get', '/:partId/bom')(
+            { user: userWithRole(role), params: { partId: 'part-1' } } as any,
+            res
+        );
+
+        expect(db.part.findFirst).toHaveBeenCalledWith({
+            where: {
+                id: 'part-1',
+                deletedAt: null,
+                system: { facilityId: { in: ['facility-1'] } },
+            },
+            select: { id: true },
+        });
+        expect(res.statusCode).toBe(403);
+        expect(res.body).toEqual({
+            error: {
+                code: 'BOM_INVENTORY_SCOPE_UNAVAILABLE',
+                message: 'BOM inventory details require facility-scoped inventory',
+            },
+        });
+        expect(db.billOfMaterial.findMany).not.toHaveBeenCalled();
+        }
+    );
+
+    it.each([
+        ['post', '/:partId/bom'],
+        ['put', '/:partId/bom/:bomId'],
+        ['delete', '/:partId/bom/:bomId'],
+    ] as const)(
+        'denies non-admin BOM %s before validation or database access',
+        async (method, path) => {
+            const stack = getRouteStack(bomRouter, method, path);
+            const res = makeResponse();
+            const next = vi.fn();
+
+            await stack[1].handle(
+                { user: manager, params: { partId: 'part-1', bomId: 'bom-1' } },
+                res,
+                next
+            );
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error.code).toBe('INSUFFICIENT_ROLE');
+            expect(next).not.toHaveBeenCalled();
+            expect(db.part.findFirst).not.toHaveBeenCalled();
+            expect(db.billOfMaterial.findMany).not.toHaveBeenCalled();
+        }
+    );
+
+    it('keeps tenant-admin operational reads tenant-wide', async () => {
+        const admin = userWithRole(UserRole.ADMIN);
+
+        await getRouteHandler(partsRouter, 'get', '/')(
+            { user: admin, query: {} } as any,
+            makeResponse()
+        );
+        await getRouteHandler(systemsRouter, 'get', '/')(
+            { user: admin, query: {} } as any,
+            makeResponse()
+        );
+        await getRouteHandler(maintenanceRouter, 'get', '/')(
+            { user: admin, query: {} } as any,
+            makeResponse()
+        );
+
+        expect(db.facilityAssignment.findMany).not.toHaveBeenCalled();
+        expect(db.part.findMany.mock.calls[0][0].where.system).toBeUndefined();
+        expect(db.system.findMany.mock.calls[0][0].where.facilityId).toBeUndefined();
+        expect(db.maintenanceRecord.findMany.mock.calls[0][0].where.part).toBeUndefined();
+    });
+
+    it('does not request assignment projections for REQUESTER component detail', async () => {
+        db.part.findFirst.mockResolvedValueOnce({ id: 'part-1', system: { facilityId: 'facility-1' } });
+
+        await getRouteHandler(partsRouter, 'get', '/:id')(
+            {
+                user: { ...manager, role: UserRole.REQUESTER },
+                params: { id: 'part-1' },
+            } as any,
+            makeResponse()
+        );
+
+        const query = db.part.findFirst.mock.calls[0][0];
+        expect(query.include).toBeUndefined();
+        expect(query.select).toBeDefined();
+        const projection = JSON.stringify(query.select);
+        expect(projection).not.toMatch(
+            /assignments|performedBy|approvedBy|uploadedBy/
+        );
+    });
+
+    it('scopes dashboard maintenance queries without global Prisma middleware', async () => {
+        await getRouteHandler(dashboardRouter, 'get', '/upcoming')(
+            { user: manager, query: { days: '30' } } as any,
+            makeResponse()
+        );
+
+        expect(db.part.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                system: { facilityId: { in: ['facility-1'] } },
+            }),
+        }));
+    });
+
+    it('uses the shared scope for every dashboard feed and summary', async () => {
+        await getRouteHandler(dashboardRouter, 'get', '/overdue')(
+            { user: manager, query: {} } as any,
+            makeResponse()
+        );
+        expect(db.part.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            where: expect.objectContaining({
+                system: { facilityId: { in: ['facility-1'] } },
+            }),
+        }));
+
+        await getRouteHandler(dashboardRouter, 'get', '/activity')(
+            { user: manager, query: {} } as any,
+            makeResponse()
+        );
+        expect(db.maintenanceRecord.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            where: {
+                part: { system: { facilityId: { in: ['facility-1'] } } },
+            },
+        }));
+
+        await getRouteHandler(dashboardRouter, 'get', '/recent-actions')(
+            { user: manager, query: {} } as any,
+            makeResponse()
+        );
+        expect(db.maintenanceRecord.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            where: {
+                part: { system: { facilityId: { in: ['facility-1'] } } },
+            },
+        }));
+        expect(db.workOrder.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            where: { deletedAt: null, facilityId: { in: ['facility-1'] } },
+        }));
+
+        await getRouteHandler(dashboardRouter, 'get', '/stats')(
+            { user: manager, query: {} } as any,
+            makeResponse()
+        );
+        expect(db.facility.count).toHaveBeenCalledWith({
+            where: { deletedAt: null, id: { in: ['facility-1'] } },
+        });
+        expect(db.workOrder.count).toHaveBeenCalledWith({
+            where: {
+                status: { in: ['OPEN', 'IN_PROGRESS'] },
+                deletedAt: null,
+                facilityId: { in: ['facility-1'] },
+            },
+        });
+        expect(db.certificate.count).toHaveBeenCalledWith({
+            where: expect.objectContaining({ facilityId: { in: ['facility-1'] } }),
+        });
+    });
+
+    it('does not serve cached dashboard data after a facility assignment is revoked', async () => {
+        db.facilityAssignment.findMany
+            .mockResolvedValueOnce([{ facilityId: 'facility-1' }])
+            .mockResolvedValueOnce([]);
+        db.facility.count.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+        const handler = getRouteHandler(dashboardRouter, 'get', '/stats');
+
+        const first = makeResponse();
+        await handler({ user: manager, query: {} } as any, first);
+        expect(first.body.data.facilities).toBe(1);
+
+        const afterRevocation = makeResponse();
+        await handler({ user: manager, query: {} } as any, afterRevocation);
+
+        expect(afterRevocation.body.data.facilities).toBe(0);
+        expect(db.facility.count).toHaveBeenCalledTimes(2);
+    });
+});

@@ -74,7 +74,7 @@ export class RAGPipelineError extends Error {
 export interface IngestionOptions {
     chunking?: ChunkingOptions;
     onProgress?: ProgressCallback;
-    facilityId?: string;
+    facilityId: string;
     metadata?: Record<string, unknown>;
 }
 
@@ -89,13 +89,13 @@ const MAX_CONTEXT_LENGTH = 4000;
  * @param chunks - Embedded chunks to store
  * @param companyId - Tenant company ID
  * @param documentId - Parent document ID
- * @param facilityId - Optional facility scope
+ * @param facilityId - Required facility scope
  */
 async function storeEmbeddings(
     chunks: EmbeddedChunk[],
     companyId: string,
     documentId: string,
-    facilityId?: string
+    facilityId: string
 ): Promise<number> {
     if (chunks.length === 0) {
         return 0;
@@ -124,7 +124,7 @@ async function storeEmbeddings(
                         })},
                         ${documentId},
                         ${companyId},
-                        ${facilityId || null},
+                        ${facilityId},
                         NOW()
                     )
                 `;
@@ -207,9 +207,16 @@ export async function ingestDocument(
     filePath: string,
     documentId: string,
     companyId: string,
-    options: IngestionOptions = {}
+    options: IngestionOptions
 ): Promise<ProcessedDocument> {
     const startTime = Date.now();
+
+    if (!options?.facilityId) {
+        throw new RAGPipelineError(
+            'facilityId is required for document ingestion',
+            ErrorCode.VALIDATION_ERROR
+        );
+    }
 
     try {
         // Step 1: Load document
@@ -295,9 +302,15 @@ export async function ingestTextContent(
     content: string,
     documentId: string,
     companyId: string,
-    options: IngestionOptions & { sourceName?: string } = {}
+    options: IngestionOptions & { sourceName?: string }
 ): Promise<ProcessedDocument> {
     const startTime = Date.now();
+    if (!options?.facilityId) {
+        throw new RAGPipelineError(
+            'facilityId is required for text ingestion',
+            ErrorCode.VALIDATION_ERROR
+        );
+    }
     const sourceName = options.sourceName || 'text-content';
 
     try {
@@ -397,11 +410,10 @@ export async function searchVectors(
             topK,          // $3 -- LIMIT references this
         ];
 
-        // Facility isolation is mandatory for every vector query. Tenant-wide
-        // documents (`facilityId IS NULL`) remain visible, but another
-        // facility's documents can never enter the candidate set.
+        // Facility isolation is mandatory for every vector query. NULL legacy
+        // rows are quarantined by reconciliation and never enter a result set.
         params.push(facilityId);
-        filterClause += ` AND ("facilityId" = $${params.length} OR "facilityId" IS NULL)`;
+        filterClause += ` AND "facilityId" = $${params.length}`;
 
         // Document filter (push first, then reference post-push index)
         if (documentIds && documentIds.length > 0) {
@@ -547,16 +559,16 @@ export async function retrieveContext(
  */
 export async function getDocumentEmbeddingStats(
     companyId: string,
-    facilityId?: string
+    facilityId: string
 ): Promise<Array<{ documentId: string; chunkCount: number; lastUpdated: Date }>> {
     try {
-        const params: (string | null)[] = [companyId];
-        let facilityClause = '';
-
-        if (facilityId) {
-            facilityClause = 'AND ("facilityId" = $2 OR "facilityId" IS NULL)';
-            params.push(facilityId);
+        if (!facilityId) {
+            throw new RAGPipelineError(
+                'facilityId is required for embedding stats',
+                ErrorCode.VALIDATION_ERROR
+            );
         }
+        const params = [companyId, facilityId];
 
         const results = await prisma.$queryRawUnsafe<
             Array<{ document_id: string; chunk_count: number; last_updated: Date }>
@@ -567,7 +579,7 @@ export async function getDocumentEmbeddingStats(
                 MAX("createdAt") as last_updated
             FROM document_embeddings
             WHERE "companyId" = $1
-            ${facilityClause}
+            AND "facilityId" = $2
             GROUP BY "documentId"
             ORDER BY last_updated DESC`,
             ...params

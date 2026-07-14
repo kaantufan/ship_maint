@@ -27,7 +27,7 @@ const MOCK_EMBEDDING_ARR = Array(1536).fill(0.1);
 const MOCK_REFERENCE_ROW = {
     embedding: MOCK_EMBEDDING_STR,
     companyId: COMPANY_A,
-    facilityId: null,
+    facilityId: 'facility-a',
 };
 
 const MOCK_RESULT_ROW = {
@@ -112,6 +112,7 @@ describe('vectorSearch — tenant isolation (R5)', () => {
             await searchSimilarDocuments(mockPrisma, {
                 queryEmbedding: MOCK_EMBEDDING_ARR,
                 companyId: COMPANY_A,
+                facilityId: 'facility-a',
                 limit: 5,
                 threshold: 0.7,
             });
@@ -131,6 +132,7 @@ describe('vectorSearch — tenant isolation (R5)', () => {
                 searchSimilarDocuments(mockPrisma, {
                     queryEmbedding: MOCK_EMBEDDING_ARR,
                     companyId: '',
+                    facilityId: 'facility-a',
                 })
             ).rejects.toThrow('companyId is required');
         });
@@ -143,10 +145,12 @@ describe('vectorSearch — tenant isolation (R5)', () => {
             const resultsA = await searchSimilarDocuments(mockA, {
                 queryEmbedding: MOCK_EMBEDDING_ARR,
                 companyId: COMPANY_A,
+                facilityId: 'facility-a',
             });
             const resultsB = await searchSimilarDocuments(mockB, {
                 queryEmbedding: MOCK_EMBEDDING_ARR,
                 companyId: COMPANY_B,
+                facilityId: 'facility-b',
             });
 
             expect(resultsA[0].id).toBe('a-chunk');
@@ -156,6 +160,17 @@ describe('vectorSearch — tenant isolation (R5)', () => {
             const companyIdParamB = mockB.$queryRawUnsafe.mock.calls[0][1];
             expect(companyIdParamA).toBe(COMPANY_A);
             expect(companyIdParamB).toBe(COMPANY_B);
+        });
+
+        it('rejects a missing facility instead of running a tenant-wide query', async () => {
+            const mockPrisma = buildMockPrisma([]);
+
+            await expect(searchSimilarDocuments(mockPrisma, {
+                queryEmbedding: MOCK_EMBEDDING_ARR,
+                companyId: COMPANY_A,
+            } as any)).rejects.toThrow('facilityId is required');
+
+            expect(mockPrisma.$queryRawUnsafe).not.toHaveBeenCalled();
         });
     });
 
@@ -168,6 +183,7 @@ describe('vectorSearch — tenant isolation (R5)', () => {
             await hybridSearch(mockPrisma, {
                 queryEmbedding: MOCK_EMBEDDING_ARR,
                 companyId: COMPANY_A,
+                facilityId: 'facility-a',
                 textQuery: 'maintenance procedure',
                 limit: 5,
                 threshold: 0.7,
@@ -179,6 +195,8 @@ describe('vectorSearch — tenant isolation (R5)', () => {
             // hybridSearch params order: [companyId($1), vectorString($2), distanceThreshold($3), ...]
             const companyIdParam = callArgs[1]; // $1 = companyId
             expect(sql).toContain('"companyId" = $1');
+            expect(sql).toContain('"facilityId" = $4');
+            expect(sql).not.toContain('IS NULL');
             expect(companyIdParam).toBe(COMPANY_A);
         });
     });

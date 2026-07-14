@@ -8,6 +8,8 @@ import { BusinessRuleError, OptimisticLockError } from '../services/workOrderSer
 
 const router = Router();
 
+const STOCK_MOVEMENT_FIELDS = new Set(['type', 'quantity', 'reason', 'expectedVersion']);
+
 // List inventory items (company-scoped via extension)
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
@@ -174,29 +176,66 @@ router.delete('/:id', authenticate, requireRole('ADMIN'),
 // ==================== STOCK MOVEMENTS ====================
 
 // Record stock movement (IN, OUT, TRANSFER, ADJUSTMENT)
-router.post('/:id/movements', authenticate, validateStockMovement,
+router.post('/:id/movements', authenticate, requireRole('ADMIN'), validateStockMovement,
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                res.status(400).json({
+                    error: {
+                        code: 'INVALID_STOCK_MOVEMENT',
+                        message: 'Validation failed',
+                        details: errors.array(),
+                    },
+                });
+                return;
+            }
+
+            const unsupportedFields = Object.keys(req.body ?? {})
+                .filter(field => !STOCK_MOVEMENT_FIELDS.has(field));
+            if (unsupportedFields.length > 0) {
+                res.status(400).json({
+                    error: {
+                        code: 'UNSUPPORTED_STOCK_MOVEMENT_FIELDS',
+                        message: `Unsupported stock movement fields: ${unsupportedFields.join(', ')}`
+                    }
+                });
                 return;
             }
 
             const db = getTenantPrisma(req.user!.companyId);
-            const movement = await recordStockMovement(db, req.params.id, req.body, req.user!);
+            const { type, quantity, reason, expectedVersion } = req.body;
+            const movement = await recordStockMovement(
+                db,
+                req.params.id,
+                { type, quantity, reason, expectedVersion },
+                req.user!
+            );
             res.status(201).json({ success: true, data: movement });
         } catch (error) {
             if (error instanceof BusinessRuleError) {
-                res.status(error.message.includes('not found') ? 404 : 400).json({ success: false, error: error.message });
+                const notFound = error.message.includes('not found');
+                res.status(notFound ? 404 : 400).json({
+                    error: {
+                        code: notFound ? 'INVENTORY_ITEM_NOT_FOUND' : 'STOCK_MOVEMENT_REJECTED',
+                        message: error.message,
+                    },
+                });
                 return;
             }
             if (error instanceof OptimisticLockError) {
-                res.status(409).json({ success: false, error: error.message });
+                res.status(409).json({
+                    error: { code: 'INVENTORY_VERSION_CONFLICT', message: error.message },
+                });
                 return;
             }
             logger.error('Stock movement error', { error });
-            res.status(500).json({ success: false, error: 'Failed to record stock movement' });
+            res.status(500).json({
+                error: {
+                    code: 'STOCK_MOVEMENT_FAILED',
+                    message: 'Failed to record stock movement',
+                },
+            });
         }
     }
 );

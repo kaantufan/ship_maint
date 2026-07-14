@@ -101,7 +101,10 @@ function renderSettings(initialEntry = '/settings') {
 
     return render(
         <QueryClientProvider client={queryClient}>
-            <MemoryRouter initialEntries={[initialEntry]}>
+            <MemoryRouter
+                initialEntries={[initialEntry]}
+                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+            >
                 <LocationControls />
                 <Routes>
                     <Route path="/settings" element={<SettingsPage />} />

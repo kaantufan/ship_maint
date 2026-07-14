@@ -13,7 +13,7 @@ const { mockPrisma, mockPublish, mockOnRemote, capturedCallback } = vi.hoisted((
     });
     return {
         mockPrisma: {
-            user: { findUnique: vi.fn() },
+            user: { findUnique: vi.fn(), findFirst: vi.fn() },
             adminUser: { findUnique: vi.fn() },
             facility: { findFirst: vi.fn() },
             facilityAssignment: { findUnique: vi.fn() },
@@ -36,6 +36,10 @@ vi.mock('../config/database', () => ({
     prisma: mockPrisma,
 }));
 
+vi.mock('../config/tenantPrisma', () => ({
+    getTenantPrisma: vi.fn(() => mockPrisma),
+}));
+
 // Mock cacheInvalidator so auth.ts can be imported without a real Redis connection
 vi.mock('../services/cacheInvalidator', () => ({
     publishUserCacheInvalidation: mockPublish,
@@ -56,11 +60,54 @@ import {
     _clearUserCacheForTesting,
     invalidateUserCache,
 } from './auth';
+import { buildUserAuthorizationVersion } from '../utils/userAuthorizationVersion';
+
+function buildAuthDbUser(overrides: Record<string, unknown> = {}) {
+    return {
+        id: 'u1',
+        email: 'test@test.com',
+        passwordHash: 'hashed-password',
+        name: 'Test',
+        role: 'ADMIN',
+        rankId: null,
+        rank: null,
+        companyId: 'c1',
+        status: 'APPROVED',
+        isActive: true,
+        emailVerified: true,
+        deletedAt: null,
+        createdAt: new Date('2026-07-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-07-14T00:00:00.123Z'),
+        company: {
+            isActive: true,
+            status: 'active',
+            subscriptionEndDate: null,
+            trialEndsAt: null,
+        },
+        ...overrides,
+    };
+}
+
+function signUserToken(user = buildAuthDbUser(), overrides: Record<string, unknown> = {}) {
+    return jwt.sign(
+        {
+            userId: user.id,
+            email: user.email,
+            role: user.role,
+            companyId: user.companyId,
+            type: 'user',
+            authzVersion: buildUserAuthorizationVersion(user as any),
+            ...overrides,
+        },
+        'test-secret-key-at-least-16-chars',
+    );
+}
 
 describe('authenticate middleware', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         _clearUserCacheForTesting();
+        mockPrisma.user.findFirst.mockResolvedValue(null);
     });
 
     it('returns 401 when no token provided', async () => {
@@ -75,10 +122,8 @@ describe('authenticate middleware', () => {
     });
 
     it('accepts token from Authorization header', async () => {
-        const token = jwt.sign(
-            { userId: 'u1', email: 'test@test.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
-            'test-secret-key-at-least-16-chars'
-        );
+        const current = buildAuthDbUser();
+        const token = signUserToken(current);
         const req = createMockReq({
             headers: { authorization: `Bearer ${token}` },
             cookies: {},
@@ -86,10 +131,7 @@ describe('authenticate middleware', () => {
         const res = createMockRes();
         const { next } = createMockNext();
 
-        mockPrisma.user.findUnique.mockResolvedValue({
-            id: 'u1', email: 'test@test.com', name: 'Test', role: 'ADMIN',
-            rankId: null, rank: null, companyId: 'c1', isActive: true,
-        });
+        mockPrisma.user.findFirst.mockResolvedValue(current);
 
         await authenticate(req, res as any, next);
 
@@ -98,10 +140,8 @@ describe('authenticate middleware', () => {
     });
 
     it('accepts token from cookies', async () => {
-        const token = jwt.sign(
-            { userId: 'u1', email: 'test@test.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
-            'test-secret-key-at-least-16-chars'
-        );
+        const current = buildAuthDbUser();
+        const token = signUserToken(current);
         const req = createMockReq({
             headers: {},
             cookies: { access_token: token },
@@ -109,10 +149,7 @@ describe('authenticate middleware', () => {
         const res = createMockRes();
         const { next } = createMockNext();
 
-        mockPrisma.user.findUnique.mockResolvedValue({
-            id: 'u1', email: 'test@test.com', name: 'Test', role: 'ADMIN',
-            rankId: null, rank: null, companyId: 'c1', isActive: true,
-        });
+        mockPrisma.user.findFirst.mockResolvedValue(current);
 
         await authenticate(req, res as any, next);
 
@@ -134,14 +171,26 @@ describe('authenticate middleware', () => {
         await authenticate(req, res as any, next);
 
         expect(res.statusCode).toBe(401);
-        expect(res.body.error).toContain('Invalid token type');
+        expect(res.body.error.code).toBe('INVALID_TOKEN_TYPE');
     });
 
-    it('returns 401 for inactive user', async () => {
-        const token = jwt.sign(
-            { userId: 'u1', email: 'test@test.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
-            'test-secret-key-at-least-16-chars'
-        );
+    it('fails closed when impersonation authority changes later in the JWT issue second', async () => {
+        const issuedAt = 1_752_448_000;
+        const token = jwt.sign({
+            userId: 'u1',
+            email: 'test@test.com',
+            role: 'ADMIN',
+            companyId: 'c1',
+            type: 'impersonation',
+            isGodSession: true,
+            godAdminId: 'god-1',
+            iat: issuedAt,
+        }, 'test-secret-key-at-least-16-chars');
+        mockPrisma.adminUser.findUnique.mockResolvedValue({
+            isActive: true,
+            role: 'PLATFORM_ADMIN',
+            updatedAt: new Date(issuedAt * 1_000 + 500),
+        });
         const req = createMockReq({
             headers: { authorization: `Bearer ${token}` },
             cookies: {},
@@ -149,22 +198,35 @@ describe('authenticate middleware', () => {
         const res = createMockRes();
         const { next } = createMockNext();
 
-        mockPrisma.user.findUnique.mockResolvedValue({
-            id: 'u1', email: 'test@test.com', name: 'Test', role: 'ADMIN',
-            rankId: null, rank: null, companyId: 'c1', isActive: false,
+        await authenticate(req, res as any, next);
+
+        expect(res.statusCode).toBe(401);
+        expect(res.body.error.code).toBe('IMPERSONATION_REVOKED');
+        expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
+        expect(next).not.toHaveBeenCalled();
+    });
+
+    it('returns 401 for inactive user', async () => {
+        const current = buildAuthDbUser({ isActive: false });
+        const token = signUserToken(current);
+        const req = createMockReq({
+            headers: { authorization: `Bearer ${token}` },
+            cookies: {},
         });
+        const res = createMockRes();
+        const { next } = createMockNext();
+
+        mockPrisma.user.findFirst.mockResolvedValue(current);
 
         await authenticate(req, res as any, next);
 
         expect(res.statusCode).toBe(401);
-        expect(res.body.error).toContain('not found or inactive');
+        expect(res.body.error.code).toBe('ACCOUNT_NOT_ELIGIBLE');
     });
 
     it('returns 403 when tenant-token cross-validation fails', async () => {
-        const token = jwt.sign(
-            { userId: 'u1', email: 'test@test.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
-            'test-secret-key-at-least-16-chars'
-        );
+        const current = buildAuthDbUser();
+        const token = signUserToken(current);
         const req = createMockReq({
             headers: { authorization: `Bearer ${token}` },
             cookies: {},
@@ -173,10 +235,7 @@ describe('authenticate middleware', () => {
         const res = createMockRes();
         const { next } = createMockNext();
 
-        mockPrisma.user.findUnique.mockResolvedValue({
-            id: 'u1', email: 'test@test.com', name: 'Test', role: 'ADMIN',
-            rankId: null, rank: null, companyId: 'c1', isActive: true,
-        });
+        mockPrisma.user.findFirst.mockResolvedValue(current);
 
         await authenticate(req, res as any, next);
 
@@ -500,18 +559,16 @@ describe('invalidateUserCache — Redis pub/sub (R3)', () => {
         const remoteCallback = capturedCallback.current as (id: string) => void;
 
         // Seed local cache via a real auth call so the entry exists
-        const token = jwt.sign(
-            { userId: 'user-789', email: 'a@b.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
-            'test-secret-key-at-least-16-chars'
-        );
+        const initialUser = buildAuthDbUser({
+            id: 'user-789',
+            email: 'a@b.com',
+        });
+        const token = signUserToken(initialUser);
         const req = createMockReq({ headers: { authorization: `Bearer ${token}` }, cookies: {} });
         const res = createMockRes();
         const { next } = createMockNext();
 
-        mockPrisma.user.findUnique.mockResolvedValue({
-            id: 'user-789', email: 'a@b.com', name: 'Test', role: 'ADMIN',
-            rankId: null, rank: null, companyId: 'c1', isActive: true,
-        });
+        mockPrisma.user.findFirst.mockResolvedValue(initialUser);
 
         // First request — seeds the cache
         await authenticate(req, res as any, next);
@@ -522,38 +579,37 @@ describe('invalidateUserCache — Redis pub/sub (R3)', () => {
         const res2 = createMockRes();
         const { next: next2 } = createMockNext();
         await authenticate(req2, res2 as any, next2);
-        // findUnique called only once (second call hit cache)
-        expect(mockPrisma.user.findUnique).toHaveBeenCalledTimes(1);
+        // findFirst called only once (second call hit cache)
+        expect(mockPrisma.user.findFirst).toHaveBeenCalledTimes(1);
 
         // Now invoke the remote invalidation callback (simulating a message from another instance)
         remoteCallback('user-789');
 
         // Third request — cache was cleared, so DB must be called again
-        mockPrisma.user.findUnique.mockResolvedValue({
-            id: 'user-789', email: 'a@b.com', name: 'Test', role: 'MANAGER',
-            rankId: null, rank: null, companyId: 'c1', isActive: true,
-        });
+        mockPrisma.user.findFirst.mockResolvedValue(buildAuthDbUser({
+            id: 'user-789',
+            email: 'a@b.com',
+            role: 'MANAGER',
+            updatedAt: new Date('2026-07-14T00:00:00.124Z'),
+        }));
         const req3 = createMockReq({ headers: { authorization: `Bearer ${token}` }, cookies: {} });
         const res3 = createMockRes();
         const { next: next3 } = createMockNext();
         await authenticate(req3, res3 as any, next3);
         // DB must have been called again (total = 2 — first load + post-invalidation reload)
-        expect(mockPrisma.user.findUnique).toHaveBeenCalledTimes(2);
-        // The updated role is now visible
-        expect(req3.user?.role).toBe('MANAGER');
+        expect(mockPrisma.user.findFirst).toHaveBeenCalledTimes(2);
+        // The old token must not inherit the new role from the refreshed cache.
+        expect(res3.statusCode).toBe(401);
+        expect(res3.body.error.code).toBe('AUTHORIZATION_CHANGED');
+        expect(next3).not.toHaveBeenCalled();
     });
 
     // ─── 5. L1 cache TTL is 10 seconds (not the old 60s) ─────────────────────
     it('caches a user entry that is still valid within the 10s window', async () => {
-        const token = jwt.sign(
-            { userId: 'user-ttl', email: 'ttl@b.com', role: 'ADMIN', companyId: 'c1', type: 'user' },
-            'test-secret-key-at-least-16-chars'
-        );
+        const current = buildAuthDbUser({ id: 'user-ttl', email: 'ttl@b.com', name: 'TTL Test' });
+        const token = signUserToken(current);
 
-        mockPrisma.user.findUnique.mockResolvedValue({
-            id: 'user-ttl', email: 'ttl@b.com', name: 'TTL Test', role: 'ADMIN',
-            rankId: null, rank: null, companyId: 'c1', isActive: true,
-        });
+        mockPrisma.user.findFirst.mockResolvedValue(current);
 
         // First request — seeds cache
         const req1 = createMockReq({ headers: { authorization: `Bearer ${token}` }, cookies: {} });
@@ -564,6 +620,6 @@ describe('invalidateUserCache — Redis pub/sub (R3)', () => {
         await authenticate(req2, createMockRes() as any, createMockNext().next);
 
         // DB called only once
-        expect(mockPrisma.user.findUnique).toHaveBeenCalledTimes(1);
+        expect(mockPrisma.user.findFirst).toHaveBeenCalledTimes(1);
     });
 });

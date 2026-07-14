@@ -1,6 +1,8 @@
 import { prisma } from '../config/database';
-import { CriticalLevel, Sector, NotificationType } from '@prisma/client';
+import { CriticalLevel, Sector, NotificationType, Prisma } from '@prisma/client';
 import logger from '../config/logger';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import { nextAuthorizationUpdatedAt } from '../utils/userAuthorizationVersion';
 
 export type DemoSector = 'MARITIME' | 'MANUFACTURING';
 
@@ -584,32 +586,65 @@ export async function seedDemoData(companyId: string, userId: string, sector: De
 /**
  * Clears all demo/generated data for a company, keeping the company, admin user, and defaults.
  */
-export async function clearDemoData(companyId: string) {
-    // Delete in dependency order (most dependent first)
-    await prisma.stockMovement.deleteMany({ where: { companyId } });
-    await prisma.notification.deleteMany({ where: { companyId } });
-    await prisma.activityLog.deleteMany({ where: { companyId } });
-    await prisma.workOrderChecklist.deleteMany({ where: { companyId } });
-    await prisma.workOrder.deleteMany({ where: { companyId } });
-    await prisma.maintenanceRecord.deleteMany({ where: { companyId } });
-    await prisma.runningHoursLog.deleteMany({ where: { companyId } });
-    await prisma.billOfMaterial.deleteMany({ where: { companyId } });
-    await prisma.partAssignment.deleteMany({ where: { companyId } });
-    await prisma.facilityAssignment.deleteMany({ where: { companyId } });
+export async function clearDemoData(companyId: string): Promise<{ affectedUserIds: string[] }> {
+    const db = getTenantPrisma(companyId);
+    const affectedUserIds = await db.$transaction(async (tx: any) => {
+        const affectedUsers = await tx.user.findMany({
+            where: {
+                OR: [
+                    { facilityAssignments: { some: {} } },
+                    { partAssignments: { some: {} } },
+                ],
+            },
+            select: { id: true, updatedAt: true },
+            orderBy: { id: 'asc' },
+        });
+        if (affectedUsers.length > 0) {
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id"
+                FROM "users"
+                WHERE "companyId" = ${companyId}
+                  AND "id" IN (${Prisma.join(affectedUsers.map(({ id }: { id: string }) => id))})
+                ORDER BY "id"
+                FOR UPDATE
+            `);
+        }
 
-    // Try certificate/survey (may not exist)
-    try {
-        await prisma.certificate.deleteMany({ where: { companyId } });
-        await prisma.survey.deleteMany({ where: { companyId } });
-    } catch { /* models may not exist */ }
+        // Delete in dependency order (most dependent first). Assignment
+        // deletion and authorization-revision bumps share this transaction,
+        // so a demo clear cannot leave an active stale scope token behind.
+        await tx.stockMovement.deleteMany({ where: { companyId } });
+        await tx.notification.deleteMany({ where: { companyId } });
+        await tx.activityLog.deleteMany({ where: { companyId } });
+        await tx.workOrderChecklist.deleteMany({ where: { companyId } });
+        await tx.workOrder.deleteMany({ where: { companyId } });
+        await tx.maintenanceRecord.deleteMany({ where: { companyId } });
+        await tx.runningHoursLog.deleteMany({ where: { companyId } });
+        await tx.billOfMaterial.deleteMany({ where: { companyId } });
+        await tx.partAssignment.deleteMany({ where: { companyId } });
+        await tx.facilityAssignment.deleteMany({ where: { companyId } });
+        await tx.certificate.deleteMany({ where: { companyId } });
+        await tx.survey.deleteMany({ where: { companyId } });
+        await tx.photo.deleteMany({ where: { companyId } });
+        await tx.document.deleteMany({ where: { companyId } });
+        await tx.inventoryItem.deleteMany({ where: { companyId } });
+        await tx.supplier.deleteMany({ where: { companyId } });
+        await tx.part.deleteMany({ where: { companyId } });
+        await tx.system.deleteMany({ where: { companyId } });
+        await tx.facility.deleteMany({ where: { companyId } });
 
-    await prisma.photo.deleteMany({ where: { companyId } });
-    await prisma.document.deleteMany({ where: { companyId } });
-    await prisma.inventoryItem.deleteMany({ where: { companyId } });
-    await prisma.supplier.deleteMany({ where: { companyId } });
-    await prisma.part.deleteMany({ where: { companyId } });
-    await prisma.system.deleteMany({ where: { companyId } });
-    await prisma.facility.deleteMany({ where: { companyId } });
+        for (const user of affectedUsers) {
+            const touched = await tx.user.updateMany({
+                where: { id: user.id, updatedAt: user.updatedAt },
+                data: { updatedAt: nextAuthorizationUpdatedAt(user.updatedAt) },
+            });
+            if (touched.count !== 1) {
+                throw new Error(`Personnel authorization changed during demo clear: ${user.id}`);
+            }
+        }
+        return affectedUsers.map(({ id }: { id: string }) => id);
+    }, { timeout: 30_000 });
 
     logger.info('Demo data cleared', { companyId });
+    return { affectedUserIds };
 }

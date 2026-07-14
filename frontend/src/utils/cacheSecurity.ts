@@ -1,5 +1,5 @@
-const LEGACY_API_CACHE = 'api-cache';
-const CURRENT_SW_PATH = '/sw-network-only-v3.js';
+const LEGACY_AUTHENTICATED_CACHES = ['api-cache', 'image-cache'] as const;
+const CURRENT_SW_PATH = '/sw-network-only-v4.js';
 
 type CacheStore = Pick<CacheStorage, 'delete'>;
 type WorkerIdentity = { scriptURL: string };
@@ -33,7 +33,9 @@ export async function purgeLegacyApiCache(
 
     if (cacheStore) {
         try {
-            await cacheStore.delete(LEGACY_API_CACHE);
+            await Promise.all(
+                LEGACY_AUTHENTICATED_CACHES.map((cacheName) => cacheStore.delete(cacheName))
+            );
         } catch (error) {
             cacheFailure = error;
         }

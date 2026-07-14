@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { useAuthStore } from '../store/authStore';
 import { useFacilityStore } from '../store/facilityStore';
+import { refreshAndHydrateSession, SessionSupersededError } from './sessionRefresh';
 
 export const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
@@ -117,20 +118,18 @@ api.interceptors.response.use(
             isRefreshing = true;
 
             try {
-                // Try to refresh the token — httpOnly cookie sends refresh_token automatically
-                const { data } = await api.post('/auth/refresh', {});
-
-                if (data.success) {
-                    const { accessToken, refreshToken: newRefreshToken } = data.data;
-                    useAuthStore.getState().setTokens(accessToken, newRefreshToken);
-
-                    processQueue(null, accessToken);
-
-                    originalRequest.headers.Authorization = `Bearer ${accessToken}`;
-                    return api(originalRequest);
-                }
+                const accessToken = await refreshAndHydrateSession();
+                processQueue(null, accessToken);
+                originalRequest.headers.Authorization = `Bearer ${accessToken}`;
+                return api(originalRequest);
             } catch (refreshError) {
                 processQueue(refreshError, null);
+                if (refreshError instanceof SessionSupersededError) {
+                    // The request belonged to an older principal. Reject it,
+                    // but never clear or redirect the newer session that won
+                    // the epoch compare-and-swap.
+                    return Promise.reject(refreshError);
+                }
                 useAuthStore.getState().logout();
                 try { localStorage.removeItem('auth-storage'); } catch { /* Storage unavailable. */ }
                 window.location.href = '/login';

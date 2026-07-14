@@ -60,7 +60,13 @@ function createWrapper() {
 // ─── Reset stores between tests ───────────────────────────────────────────────
 
 beforeEach(() => {
-    useAuthStore.setState({ token: 'test-token', user: null, isAuthenticated: true, refreshToken: null });
+    useAuthStore.setState({
+        token: 'test-token',
+        user: null,
+        isAuthenticated: true,
+        refreshToken: null,
+        sessionEpoch: 0,
+    });
     useFacilityStore.setState({ currentFacilityId: 'fac-1', currentFacility: null });
     mockAiChat.mockResolvedValue(mockChatResponse);
     vi.clearAllMocks();
@@ -70,7 +76,14 @@ beforeEach(() => {
 
 afterEach(() => {
     cleanup();
-    useAuthStore.setState({ token: null, user: null, isAuthenticated: false, refreshToken: null });
+    vi.unstubAllGlobals();
+    useAuthStore.setState({
+        token: null,
+        user: null,
+        isAuthenticated: false,
+        refreshToken: null,
+        sessionEpoch: 0,
+    });
     useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
 });
 
@@ -275,5 +288,63 @@ describe('useAIChat — clearChat()', () => {
         });
 
         expect(result.current.conversationId).toBeNull();
+    });
+});
+
+describe('useAIChat — session boundary', () => {
+    function installPendingStream() {
+        const aborted = vi.fn();
+        const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+            const signal = init?.signal;
+            const read = () => new Promise<never>((_resolve, reject) => {
+                signal?.addEventListener('abort', () => {
+                    aborted();
+                    reject(new DOMException('Aborted', 'AbortError'));
+                }, { once: true });
+            });
+            return Promise.resolve({
+                ok: true,
+                status: 200,
+                body: { getReader: () => ({ read }) },
+            });
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        return { aborted, fetchMock };
+    }
+
+    it('aborts and purges an active stream when authorization epoch changes', async () => {
+        const { aborted, fetchMock } = installPendingStream();
+        const { result } = renderHook(() => useAIChat('HELP'), {
+            wrapper: createWrapper(),
+        });
+
+        act(() => {
+            void result.current.sendMessage('Tenant A secret');
+        });
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+        act(() => {
+            useAuthStore.setState((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
+        });
+
+        await waitFor(() => expect(aborted).toHaveBeenCalledTimes(1));
+        expect(result.current.messages).toEqual([]);
+        expect(result.current.conversationId).toBeNull();
+        expect(result.current.isLoading).toBe(false);
+    });
+
+    it('aborts an active stream when the owning UI unmounts', async () => {
+        const { aborted, fetchMock } = installPendingStream();
+        const { result, unmount } = renderHook(() => useAIChat('HELP'), {
+            wrapper: createWrapper(),
+        });
+
+        act(() => {
+            void result.current.sendMessage('Pending request');
+        });
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+        unmount();
+
+        expect(aborted).toHaveBeenCalledTimes(1);
     });
 });

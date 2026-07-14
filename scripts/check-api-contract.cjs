@@ -178,7 +178,7 @@ if (!navigationNetworkFirstRule.test(viteConfig) || !htmlExcludedFromPrecache ||
   process.exit(1);
 }
 
-const currentServiceWorker = 'sw-network-only-v3.js';
+const currentServiceWorker = 'sw-network-only-v4.js';
 const cacheSecurity = read(path.join(root, 'frontend/src/utils/cacheSecurity.ts'));
 const versionedWorkerConfigured = new RegExp(
   `filename:\\s*['"]${currentServiceWorker.replace('.', '\\.')}['"]`

@@ -1616,7 +1616,7 @@ describe('BOM Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Part not found');
+            expect(res.body.error).toEqual({ code: 'PART_NOT_FOUND', message: 'Part not found' });
         });
 
         it('returns 500 on database error', async () => {
@@ -1631,12 +1631,38 @@ describe('BOM Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch BOM');
+            expect(res.body.error).toEqual({
+                code: 'BOM_LIST_FAILED',
+                message: 'Failed to fetch BOM',
+            });
         });
     });
 
     describe('POST /:partId/bom', () => {
         const handler = getRouteHandler(bomRouter, 'post', '/:partId/bom');
+
+        it('returns the standard error contract when validation fails', async () => {
+            const details = [{ type: 'field', path: 'quantity', msg: 'Invalid value' }];
+            vi.mocked(validationResult).mockReturnValueOnce({
+                isEmpty: () => false,
+                array: () => details,
+            } as any);
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { partId: 'p-1' },
+                body: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({
+                error: { code: 'VALIDATION_ERROR', message: 'Validation failed' },
+                details,
+            });
+        });
 
         it('creates a BOM entry successfully', async () => {
             mockPrisma.part.findFirst.mockResolvedValue({ id: 'p-1', name: 'Engine' });
@@ -1673,7 +1699,7 @@ describe('BOM Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Part not found');
+            expect(res.body.error).toEqual({ code: 'PART_NOT_FOUND', message: 'Part not found' });
         });
 
         it('returns 404 when inventory item not found', async () => {
@@ -1690,7 +1716,10 @@ describe('BOM Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Inventory item not found');
+            expect(res.body.error).toEqual({
+                code: 'INVENTORY_ITEM_NOT_FOUND',
+                message: 'Inventory item not found',
+            });
         });
 
         it('returns 409 when BOM entry already exists for the item', async () => {
@@ -1708,7 +1737,10 @@ describe('BOM Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(409);
-            expect(res.body.error).toContain('already in the BOM');
+            expect(res.body.error).toEqual({
+                code: 'BOM_ENTRY_EXISTS',
+                message: 'This inventory item is already in the BOM for this part',
+            });
         });
 
         it('returns 500 on database error', async () => {
@@ -1727,12 +1759,38 @@ describe('BOM Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to create BOM entry');
+            expect(res.body.error).toEqual({
+                code: 'BOM_CREATE_FAILED',
+                message: 'Failed to create BOM entry',
+            });
         });
     });
 
     describe('PUT /:partId/bom/:bomId', () => {
         const handler = getRouteHandler(bomRouter, 'put', '/:partId/bom/:bomId');
+
+        it('returns the standard error contract when validation fails', async () => {
+            const details = [{ type: 'field', path: 'quantity', msg: 'Invalid value' }];
+            vi.mocked(validationResult).mockReturnValueOnce({
+                isEmpty: () => false,
+                array: () => details,
+            } as any);
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { partId: 'p-1', bomId: 'bom-1' },
+                body: {},
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({
+                error: { code: 'VALIDATION_ERROR', message: 'Validation failed' },
+                details,
+            });
+        });
 
         it('updates a BOM entry quantity', async () => {
             mockPrisma.billOfMaterial.findFirst.mockResolvedValue({ id: 'bom-1', partId: 'p-1' });
@@ -1766,7 +1824,10 @@ describe('BOM Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('BOM entry not found');
+            expect(res.body.error).toEqual({
+                code: 'BOM_ENTRY_NOT_FOUND',
+                message: 'BOM entry not found',
+            });
         });
 
         it('returns 500 on database error', async () => {
@@ -1783,7 +1844,10 @@ describe('BOM Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to update BOM entry');
+            expect(res.body.error).toEqual({
+                code: 'BOM_UPDATE_FAILED',
+                message: 'Failed to update BOM entry',
+            });
         });
     });
 
@@ -1818,7 +1882,10 @@ describe('BOM Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('BOM entry not found');
+            expect(res.body.error).toEqual({
+                code: 'BOM_ENTRY_NOT_FOUND',
+                message: 'BOM entry not found',
+            });
         });
 
         it('returns 500 on database error', async () => {
@@ -1834,7 +1901,10 @@ describe('BOM Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to delete BOM entry');
+            expect(res.body.error).toEqual({
+                code: 'BOM_DELETE_FAILED',
+                message: 'Failed to delete BOM entry',
+            });
         });
     });
 });

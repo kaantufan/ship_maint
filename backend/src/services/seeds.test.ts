@@ -39,6 +39,10 @@ const { mockPrisma } = vi.hoisted(() => {
             billOfMaterial: { deleteMany: createDeleteMany() },
             partAssignment: { deleteMany: createDeleteMany() },
             facilityAssignment: { deleteMany: createDeleteMany() },
+            user: {
+                findMany: vi.fn().mockResolvedValue([]),
+                updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+            },
             photo: { deleteMany: createDeleteMany() },
             document: { deleteMany: createDeleteMany() },
             complianceFramework: {
@@ -53,6 +57,8 @@ const { mockPrisma } = vi.hoisted(() => {
                 create: vi.fn(),
                 count: vi.fn(),
             },
+            $queryRaw: vi.fn().mockResolvedValue([]),
+            $transaction: vi.fn(),
         },
     };
 });
@@ -62,7 +68,7 @@ vi.mock('../config/database', () => ({
 }));
 
 vi.mock('../config/tenantPrisma', () => ({
-    getTenantPrisma: vi.fn(),
+    getTenantPrisma: vi.fn(() => mockPrisma),
 }));
 
 vi.mock('../config/logger', () => ({
@@ -72,6 +78,7 @@ vi.mock('../config/logger', () => ({
 // ─── Imports ────────────────────────────────────────────────────
 import { seedDemoData, clearDemoData } from './demoSeedService';
 import { generateSecurePassword } from '../utils/password';
+import { getTenantPrisma } from '../config/tenantPrisma';
 
 // ═════════════════════════════════════════════════════════════════
 // PASSWORD UTILITIES
@@ -467,6 +474,10 @@ describe('clearDemoData', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        mockPrisma.$transaction.mockImplementation((callback: any) => callback(mockPrisma));
+        mockPrisma.user.findMany.mockResolvedValue([]);
+        mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+        (getTenantPrisma as any).mockReturnValue(mockPrisma);
     });
 
     it('deletes stock movements first', async () => {
@@ -535,5 +546,26 @@ describe('clearDemoData', () => {
         expect(mockPrisma.facility.deleteMany).toHaveBeenCalledWith({ where: { companyId } });
     });
 
-});
+    it('bumps every affected user authorization revision in the clear transaction', async () => {
+        const firstUpdatedAt = new Date('2026-07-14T00:00:00.000Z');
+        const secondUpdatedAt = new Date('2026-07-14T00:00:00.500Z');
+        mockPrisma.user.findMany.mockResolvedValue([
+            { id: 'user-a', updatedAt: firstUpdatedAt },
+            { id: 'user-b', updatedAt: secondUpdatedAt },
+        ]);
 
+        const result = await clearDemoData(companyId);
+
+        expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+        expect(mockPrisma.user.updateMany).toHaveBeenNthCalledWith(1, {
+            where: { id: 'user-a', updatedAt: firstUpdatedAt },
+            data: { updatedAt: expect.any(Date) },
+        });
+        expect(mockPrisma.user.updateMany).toHaveBeenNthCalledWith(2, {
+            where: { id: 'user-b', updatedAt: secondUpdatedAt },
+            data: { updatedAt: expect.any(Date) },
+        });
+        expect(result).toEqual({ affectedUserIds: ['user-a', 'user-b'] });
+    });
+
+});

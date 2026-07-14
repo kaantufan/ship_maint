@@ -3,6 +3,10 @@ import { validationResult } from 'express-validator';
 import {authenticate, requireRole, validateBomCreate, validateBomUpdate} from '../middleware';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import logger from '../config/logger';
+import {
+    FacilityScopeError,
+    getAccessibleFacilityIds,
+} from '../services/facilityScopeService';
 
 const router = Router();
 
@@ -15,18 +19,49 @@ router.get(
         try {
             const user = (req as any).user;
             const db = getTenantPrisma(user.companyId);
+            const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
-            // Verify part exists
+            // Resolve the component through its facility parent so a foreign or
+            // unassigned UUID never exposes BOM or stock metadata.
             const part = await db.part.findFirst({
-                where: { id: req.params.partId, deletedAt: null }
+                where: {
+                    id: req.params.partId,
+                    deletedAt: null,
+                    ...(accessibleFacilityIds !== null
+                        ? { system: { facilityId: { in: accessibleFacilityIds } } }
+                        : {}),
+                },
+                select: { id: true },
             });
 
             if (!part) {
-                return res.status(404).json({ success: false, error: 'Part not found' });
+                return res.status(404).json({
+                    error: { code: 'PART_NOT_FOUND', message: 'Part not found' },
+                });
+            }
+
+            // InventoryItem has no facility owner yet. Until that migration lands,
+            // only tenant admins may see BOM-linked stock/catalog metadata.
+            if (accessibleFacilityIds !== null) {
+                return res.status(403).json({
+                    error: {
+                        code: 'BOM_INVENTORY_SCOPE_UNAVAILABLE',
+                        message: 'BOM inventory details require facility-scoped inventory',
+                    },
+                });
             }
 
             const bomEntries = await db.billOfMaterial.findMany({
-                where: { partId: req.params.partId },
+                where: {
+                    partId: req.params.partId,
+                    ...(accessibleFacilityIds !== null
+                        ? {
+                            part: {
+                                system: { facilityId: { in: accessibleFacilityIds } },
+                            },
+                        }
+                        : {}),
+                },
                 include: {
                     inventoryItem: {
                         select: {
@@ -44,8 +79,15 @@ router.get(
 
             res.json({ success: true, data: bomEntries });
         } catch (err) {
+            if (err instanceof FacilityScopeError) {
+                return res.status(err.status).json({
+                    error: { code: err.code, message: err.message },
+                });
+            }
             logger.error('Failed to fetch BOM', { error: err });
-            res.status(500).json({ success: false, error: 'Failed to fetch BOM' });
+            res.status(500).json({
+                error: { code: 'BOM_LIST_FAILED', message: 'Failed to fetch BOM' },
+            });
         }
     }
 );
@@ -61,7 +103,10 @@ router.post(
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                res.status(400).json({
+                    error: { code: 'VALIDATION_ERROR', message: 'Validation failed' },
+                    details: errors.array(),
+                });
                 return;
             }
 
@@ -74,7 +119,9 @@ router.post(
             });
 
             if (!part) {
-                return res.status(404).json({ success: false, error: 'Part not found' });
+                return res.status(404).json({
+                    error: { code: 'PART_NOT_FOUND', message: 'Part not found' },
+                });
             }
 
             // Verify inventory item exists
@@ -83,7 +130,12 @@ router.post(
             });
 
             if (!inventoryItem) {
-                return res.status(404).json({ success: false, error: 'Inventory item not found' });
+                return res.status(404).json({
+                    error: {
+                        code: 'INVENTORY_ITEM_NOT_FOUND',
+                        message: 'Inventory item not found',
+                    },
+                });
             }
 
             // Check for duplicate
@@ -96,8 +148,10 @@ router.post(
 
             if (existing) {
                 return res.status(409).json({
-                    success: false,
-                    error: 'This inventory item is already in the BOM for this part'
+                    error: {
+                        code: 'BOM_ENTRY_EXISTS',
+                        message: 'This inventory item is already in the BOM for this part',
+                    },
                 });
             }
 
@@ -126,7 +180,9 @@ router.post(
             res.status(201).json({ success: true, data: bomEntry });
         } catch (err) {
             logger.error('Failed to create BOM entry', { error: err });
-            res.status(500).json({ success: false, error: 'Failed to create BOM entry' });
+            res.status(500).json({
+                error: { code: 'BOM_CREATE_FAILED', message: 'Failed to create BOM entry' },
+            });
         }
     }
 );
@@ -142,7 +198,10 @@ router.put(
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                res.status(400).json({
+                    error: { code: 'VALIDATION_ERROR', message: 'Validation failed' },
+                    details: errors.array(),
+                });
                 return;
             }
 
@@ -154,7 +213,9 @@ router.put(
             });
 
             if (!existing) {
-                return res.status(404).json({ success: false, error: 'BOM entry not found' });
+                return res.status(404).json({
+                    error: { code: 'BOM_ENTRY_NOT_FOUND', message: 'BOM entry not found' },
+                });
             }
 
             const updateData: any = {};
@@ -181,7 +242,9 @@ router.put(
             res.json({ success: true, data: bomEntry });
         } catch (err) {
             logger.error('Failed to update BOM entry', { error: err });
-            res.status(500).json({ success: false, error: 'Failed to update BOM entry' });
+            res.status(500).json({
+                error: { code: 'BOM_UPDATE_FAILED', message: 'Failed to update BOM entry' },
+            });
         }
     }
 );
@@ -202,7 +265,9 @@ router.delete(
             });
 
             if (!existing) {
-                return res.status(404).json({ success: false, error: 'BOM entry not found' });
+                return res.status(404).json({
+                    error: { code: 'BOM_ENTRY_NOT_FOUND', message: 'BOM entry not found' },
+                });
             }
 
             await db.billOfMaterial.delete({ where: { id: req.params.bomId } });
@@ -210,7 +275,9 @@ router.delete(
             res.json({ success: true, message: 'BOM entry deleted' });
         } catch (err) {
             logger.error('Failed to delete BOM entry', { error: err });
-            res.status(500).json({ success: false, error: 'Failed to delete BOM entry' });
+            res.status(500).json({
+                error: { code: 'BOM_DELETE_FAILED', message: 'Failed to delete BOM entry' },
+            });
         }
     }
 );

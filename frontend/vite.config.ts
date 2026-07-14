@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import path from 'path';
+import { isProtectedMediaRequest } from './src/utils/protectedMediaCache';
 
 export default defineConfig(({ mode }) => ({
     // SECURITY: drop console.* and debugger statements from production bundles.
@@ -13,7 +14,7 @@ export default defineConfig(({ mode }) => ({
         VitePWA({
             // Bump the worker URL when its cache contract changes. This also
             // escapes any stale CDN object left behind by the previous v1 URL.
-            filename: 'sw-network-only-v3.js',
+            filename: 'sw-network-only-v4.js',
             registerType: 'autoUpdate', // Auto silent update on new deploy (no user prompt)
             includeAssets: ['favicon.svg', 'icons/icon.svg'],
             workbox: {
@@ -23,6 +24,13 @@ export default defineConfig(({ mode }) => ({
                 globPatterns: ['**/*.{js,css,svg,png,woff,woff2}'],
                 // Runtime caching strategies
                 runtimeCaching: [
+                    {
+                        // Tenant/facility-scoped media must never survive logout
+                        // in URL-keyed Cache Storage. Legacy /uploads paths are
+                        // denied by the backend and NetworkOnly here as defense-in-depth.
+                        urlPattern: isProtectedMediaRequest,
+                        handler: 'NetworkOnly',
+                    },
                     {
                         // Prefer the current SPA shell whenever the network is
                         // available; use the last visited shell only offline.
@@ -90,7 +98,7 @@ export default defineConfig(({ mode }) => ({
                         urlPattern: /\.(?:png|jpg|jpeg|gif|webp|avif|ico|bmp)$/i,
                         handler: 'CacheFirst',
                         options: {
-                            cacheName: 'image-cache',
+                            cacheName: 'public-image-cache-v2',
                             expiration: {
                                 maxEntries: 100,
                                 maxAgeSeconds: 60 * 60 * 24 * 7, // 7 days

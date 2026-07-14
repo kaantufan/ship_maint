@@ -87,6 +87,7 @@ Passing legacy tests do not disprove the findings: several tests mock layer boun
 9. Material-request approval is an operational “this material is needed” decision. A converted, priced PO receives a separate commercial approval before sending; the PO creator cannot commercially approve it. The UI names both decisions explicitly so this does not look like the same approval happening twice.
 10. SLA data is preserved, but SLA is removed from default Operations navigation and onboarding. It is exposed under Advanced Settings only when explicitly enabled after its core contracts are repaired; every sector, including telecom, remains disabled by default in this release.
 11. Stock consumption and approval remain online-only in the first release. Offline WO drafts may continue, but the UI must say that stock-changing actions require a connection.
+12. RAG/vector content is never organization-wide. Every embedded document must resolve to one concrete facility, and every vector query filters by both `companyId` and `facilityId`. An unlinked company manual may be stored, but embedding returns `FACILITY_REQUIRED_FOR_EMBEDDING` until it is assigned; legacy null or stale embeddings are quarantined, deterministically backfilled when possible, and otherwise excluded from retrieval.
 
 ## Explicit Non-goals
 
@@ -163,12 +164,38 @@ PR-1 is a release blocker and closes all five P0 findings before any new feature
 **Files:**
 - Create: `backend/src/services/facilityScopeService.ts`
 - Create: `backend/src/services/__tests__/facilityScopeService.test.ts`
+- Create: `backend/src/audits/documentEmbeddingScopeReconciliation.ts`
+- Create: `backend/src/audits/documentEmbeddingScopeReconciliation.test.ts`
+- Create: `backend/src/audits/documentEmbeddingScopeCli.ts`
+- Create: `backend/src/audits/documentEmbeddingScopeCli.test.ts`
+- Create: `backend/scripts/reconcile-document-embedding-scopes.ts`
+- Create: `backend/src/middleware/protectedUploads.ts`
+- Create: `backend/src/middleware/protectedUploads.test.ts`
+- Create: `backend/src/routes/aiEmbeddingScope.test.ts`
+- Create: `backend/src/routes/manualMediaContainment.test.ts`
+- Create: `backend/src/queues/documentRequeue.test.ts`
+- Create: `backend/src/services/storageService.s3.test.ts`
+- Create: `backend/src/utils/protectedStorage.ts`
+- Create: `backend/src/workers/documentWorker.test.ts`
+- Create: `frontend/src/utils/protectedMediaCache.ts`
+- Create: `frontend/src/utils/protectedMediaCache.test.ts`
 - Modify: `backend/src/routes/search.ts`
 - Modify: `backend/src/routes/parts.ts`
 - Modify: `backend/src/routes/systems.ts`
 - Modify: `backend/src/routes/maintenance.ts`
 - Modify: `backend/src/routes/dashboard.ts`
 - Modify: `backend/src/routes/bom.ts`
+- Modify: `backend/src/routes/ai.ts`
+- Modify: `backend/src/routes/manuals.ts`
+- Modify: `backend/src/services/ai/ragPipeline.ts`
+- Modify: `backend/src/utils/vectorSearch.ts`
+- Modify: `backend/src/workers/documentWorker.ts`
+- Modify: `backend/src/services/workOrderService.ts`
+- Modify: `backend/src/queues/index.ts`
+- Modify: `backend/src/routes/documents.ts`
+- Modify: `backend/src/services/storageService.ts`
+- Modify: `backend/src/index.ts`
+- Modify: `frontend/vite.config.ts`
 - Test: `backend/src/__tests__/integration/facility-isolation.test.ts`
 
 **Interfaces:**
@@ -183,6 +210,8 @@ PR-1 is a release blocker and closes all five P0 findings before any new feature
 - [ ] **Step 5: Enforce the photo action matrix.** Assigned-facility users may read. Upload/caption/delete require record ownership or `MAINTENANCE_MANAGE`; `VIEWER`/`REQUESTER` always receive 403; `APPROVED` records are immutable for every non-admin action.
 - [ ] **Step 6: Add file compensation tests.** If photo storage succeeds but DB insert fails, remove the stored object; if storage delete fails, retain the DB row and return a retryable error.
 - [ ] **Step 7: Verify all affected routes.** Run the focused tests, `npm run check:raw-sql`, `npm run check:upsert`, backend typecheck, and lint.
+- [ ] **Step 7a: Enforce concrete facility scope across the document-to-RAG lifecycle.** Every embed entrypoint resolves the document's canonical facility from its direct or system/part/maintenance/work-order parent graph. A linked-but-unresolved, conflicting, inaccessible, or foreign parent fails with `403 FACILITY_FORBIDDEN`; only a genuinely unlinked organization-wide document returns `409 FACILITY_REQUIRED_FOR_EMBEDDING`. The worker repeats canonical resolution under parent/document locks after external extraction and embedding work, then replaces all chunks atomically. Vector utilities require `facilityId` in both TypeScript and runtime and never treat `NULL` as tenant-wide. Manual or work-order facility moves update or quarantine linked embeddings and schedule a repeatable re-embed with stable `doc-<documentId>` identity: active jobs dedupe, terminal jobs are removed and re-added, and unknown/racing state fails closed.
+- [ ] **Step 7b: Audit and reconcile legacy embedding scope without destructive defaults.** The audit classifies concrete, stale, null, detached, ambiguous, inactive-facility, and cross-tenant records. The CLI is dry-run by default; mutation requires both `--apply` and `--confirm-company-id`, remains tenant-scoped, updates deterministic stale scopes, quarantines unsafe rows from retrieval, and can requeue a document even when an older BullMQ job with the same document ID is terminal. Unit tests cover idempotent reruns and terminal-job replacement. Production execution is a separately approved operation.
 - [ ] **Step 8: Commit.** `git commit -m "fix(security): enforce facility scope on operational reads"`.
 
 ### Task 2: Harden personnel authorization before exposing role editing
@@ -532,9 +561,11 @@ PR-1 is a release blocker and closes all five P0 findings before any new feature
 
 - [ ] **Step 1: Write visibility parity tests.** For six roles and representative sector/facility capabilities, assert identical visibility across sidebar, bottom nav, palette, `App.tsx` direct route guard/`RequireFeature`, and backend permission. Facility switch must invalidate and recompute capability cache; denial renders an access state instead of a redirect loop.
 - [ ] **Step 2: Replace hardcoded mobile/palette lists.** Derive all navigation from the shared registry and the same role/permission/facility-feature resolver.
-- [ ] **Step 3: Migrate and isolate offline state.** Bump Dexie schema version; quarantine or discard legacy `CREATE_PO/UPDATE_PO_STATUS` actions so they cannot replay against new APIs. Scope queue rows by `companyId+userId`; re-authorize at sync time; quarantine now-forbidden drafts; define logout/tenant-switch cleanup. If WO drafts are not truly wired to enqueue, remove that claim and its misleading banner state.
+- [ ] **Step 3: Migrate and isolate offline state.** Bump Dexie schema version; quarantine or discard legacy `CREATE_PO/UPDATE_PO_STATUS` actions so they cannot replay against new APIs. Scope queue rows by `companyId+creatorUserId+facilityId+authzVersion`; derive that principal from authenticated state rather than caller input, re-authorize at sync time, and quarantine mismatched or now-forbidden drafts. Define explicit logout/tenant-switch sync, retain, and discard behavior instead of silently deleting another user's pending work. Reject service-worker sync messages whose caller-supplied company does not match the current principal. Before enabling the dormant Electron offline adapter, partition its database by principal or apply mandatory company and facility predicates to every query. If WO drafts are not truly wired to enqueue, remove that claim and its misleading banner state.
 - [ ] **Step 4: Make offline boundaries honest.** Stock consume/return, adjustment, approve/reject, and receipt are disabled offline with translated reason; genuinely supported drafts use persistent idempotency keys and expose queued/failed/retry states.
+- [ ] **Step 4a: Namespace local preferences.** Scope onboarding, checklist collapse/dismiss, preferred-facility, assistant greeting, and similar origin-wide keys by `companyId:userId`; remove or safely migrate legacy unscoped keys during the authenticated session boundary.
 - [ ] **Step 5: Add end-to-end happy and hostile paths.** Test maintenance component visibility; use/return two stock units; concurrent insufficient-stock conflict; technician request→manager deep-link→operational approve→commercial PO approve→partial receive; unauthorized/cross-facility/cross-tenant 403; self/last-admin denial.
+- [ ] **Step 5a: Add session and offline isolation paths.** In one SPA, cache Tenant A data, logout, log in as Tenant B, and prove no query, mutation, local component, branding, facility, chat, or pending-response state crosses the boundary. In two tabs, prove logout and principal replacement clear both tabs without an event echo loop. Queue an offline action as user A, switch to user B in the same tenant, and prove B cannot view, submit, discard, or inherit A's audit identity. Exercise the dormant service-worker and Electron entry points before enabling either and prove caller-controlled tenant IDs cannot widen scope.
 - [ ] **Step 6: Add accessibility/responsive assertions.** Test 360×800, 390×844, 768×1024, and 1440×900. Cover dialog focus trap, accessible name/description, field-error association, `aria-live`, Escape/close focus restore, reduced motion, semantic links/buttons, text+color status, 44×44 targets, NotificationBell, material modal, approval inbox, and partial receipt.
 - [ ] **Step 7: Run the canonical green gate.** Expected result is zero failures:
 
@@ -559,6 +590,7 @@ npm run test:e2e
 ```
 
 - [ ] **Step 8: Rehearse every schema PR.** Run `prisma migrate deploy` from baseline on an empty DB and a production-shaped fixture, then smoke the prior app build against the expanded schema before emitting new enum values.
+- [ ] **Step 8a: Enforce non-null embedding scope only after reconciliation.** After the dry-run report has zero unresolved, ambiguous, cross-tenant, or inactive-facility rows and the apply result has been independently verified, add a new migration above the baseline that makes `DocumentEmbedding.facilityId` non-null, adds and validates the currently missing `Facility` foreign key, verifies `DocumentEmbedding.companyId` matches the referenced facility's company, and preserves or recreates the facility index. Rehearse forward deploy and rollback-safe prior-app compatibility on both empty and production-shaped databases; never rewrite the squashed baseline or delete legacy rows as an implicit migration side effect.
 - [ ] **Step 9: Perform a self-review against every audit row.** Confirm each P0/P1 has a code change plus negative regression test; confirm no admin-console or protected-file edits; inspect migration rollback/forward behavior and notification recipient logs.
 - [ ] **Step 10: Commit.** `git commit -m "test(workflows): close maintenance and procurement release gates"`.
 
@@ -578,6 +610,10 @@ npm run test:e2e
 | Partial PO receipt retried | Received quantity and stock increase exactly once |
 | User loses facility access mid-form | Submit denied; UI refetches capability and preserves only non-sensitive draft fields |
 | Offline stock/approval attempt | No optimistic local success; translated `ONLINE_REQUIRED` state |
+| Linked document has an unresolved, conflicting, inaccessible, or foreign parent | Embed/re-embed returns `403 FACILITY_FORBIDDEN`; no parent metadata or null-scoped vector row is exposed |
+| Genuinely unlinked organization-wide document is submitted for embedding | Storage may remain, but embed/re-embed returns `409 FACILITY_REQUIRED_FOR_EMBEDDING`; no null-scoped vector row is created or retrieved |
+| Document or work order moves facility while embedding is in flight | Worker locks and re-resolves scope at final commit; all chunks land atomically in the current facility or the job retries; no stale-facility chunk remains |
+| Legacy embedding scope reconciliation is rerun | Dry-run is read-only; apply requires explicit company confirmation, is idempotent, quarantines ambiguous/null rows, repairs deterministic stale rows, and requeues terminal jobs exactly once |
 
 ## Rollout and Observability
 

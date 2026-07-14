@@ -8,14 +8,32 @@ import { config } from '../config';
 import {authenticate, requireRole} from '../middleware';
 import { invalidateUserCache } from '../middleware/auth';
 import { trackError } from '../middleware/errorTracker';
-import { MaintenanceStatus, UserRole, UserStatus } from '@prisma/client';
-import { authService } from '../services/authService';
-import { parseUserAgent, isSameDevice } from '../utils/deviceParser';
+import { MaintenanceStatus, Prisma, UserStatus } from '@prisma/client';
+import {
+    authService,
+    DeviceLimitReachedError,
+    RefreshAlreadyRotatedError,
+} from '../services/authService';
 import { sendNewDeviceAlert, sendPasswordResetEmail } from '../services/emailService';
 import { generateSecret, generateURI, verifySync } from 'otplib';
 import QRCode from 'qrcode';
 import { verifyTurnstile } from '../services/turnstileService';
 import logger from '../config/logger';
+import { disconnectPersonnelSockets } from '../socket/socketServer';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import {
+    buildUserAuthorizationVersion,
+    bumpUserAuthorizationUpdatedAt,
+    isCompanyAuthenticationEligible,
+    isUserAuthenticationEligible,
+    USER_AUTHORIZATION_STATE_SELECT,
+} from '../utils/userAuthorizationVersion';
+import { getAccessibleFacilityIds } from '../services/facilityScopeService';
+import {
+    PASSWORD_POLICY_MESSAGE,
+    PASSWORD_POLICY_PATTERN,
+    satisfiesPasswordPolicy,
+} from '../utils/passwordPolicy';
 
 const router = Router();
 const REFRESH_COOKIE_PATH = '/api';
@@ -130,7 +148,16 @@ router.post('/login',
             }
 
             // Scope login to tenant if resolved from subdomain
-            const companySelect = { id: true, name: true, isActive: true, logoUrl: true, terminology: true };
+            const companySelect = {
+                id: true,
+                name: true,
+                isActive: true,
+                logoUrl: true,
+                terminology: true,
+                status: true,
+                subscriptionEndDate: true,
+                trialEndsAt: true,
+            };
             const userInclude = {
                 company: { select: companySelect },
                 rank: {
@@ -220,25 +247,33 @@ router.post('/login',
                 return;
             }
 
-            if (!user.company.isActive) {
+            if (!isCompanyAuthenticationEligible(user.company)) {
                 await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
                 res.status(401).json({ success: false, error: 'Company account is inactive' });
                 return;
             }
 
-            // Check user status - block PENDING and REJECTED users
-            if (user.status === UserStatus.PENDING) {
-                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
-                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
-                res.status(401).json({ success: false, error: 'Account pending approval. Please verify your email first.', code: 'ACCOUNT_PENDING' });
-                return;
-            }
-
+            // Authentication eligibility must be resolved before any device
+            // session is updated or evicted. Token issuance applies the same
+            // policy as a final TOCTOU guard; keeping the route check generic
+            // prevents APPROVED-but-unverified users from reaching that guard
+            // as a 500 after mutating device state.
             if (user.status === UserStatus.REJECTED) {
                 await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
                 await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
                 res.status(401).json({ success: false, error: 'Account has been rejected. Contact your administrator.', code: 'ACCOUNT_REJECTED' });
+                return;
+            }
+
+            if (!isUserAuthenticationEligible(user)) {
+                await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+                await authService.recordLoginAttempt(identifier, ipAddress, false, user.companyId, userAgent);
+                res.status(401).json({
+                    success: false,
+                    error: 'Account pending approval. Please verify your email first.',
+                    code: 'ACCOUNT_PENDING',
+                });
                 return;
             }
 
@@ -262,88 +297,31 @@ router.post('/login',
                 return;
             }
 
-            // --- Device session management ---
-            const deviceInfo = parseUserAgent(userAgent);
-            const maxDevices = user.role === UserRole.ADMIN ? 5 : 3;
-
-            // Check for existing matching device session
-            const existingSessions = await prisma.deviceSession.findMany({
-                where: { userId: user.id, isActive: true },
-                select: {
-                    id: true,
-                    userAgent: true,
-                    lastActiveAt: true,
-                    ipAddress: true,
-                    lastIpAddress: true,
-                    isActive: true,
-                    refreshTokenId: true},
-                orderBy: { lastActiveAt: 'desc' }
-            });
-
-            let deviceSession = existingSessions.find(s => isSameDevice(s.userAgent, userAgent));
-            let isNewDevice = false;
-
-            if (deviceSession) {
-                // Update existing session
-                await prisma.deviceSession.update({
-                    where: { id: deviceSession.id },
-                    data: { lastActiveAt: new Date(), lastIpAddress: ipAddress, ipAddress }
-                });
-            } else {
-                // New device — check limit
-                if (existingSessions.length >= maxDevices) {
-                    // Evict the oldest session
-                    const oldest = existingSessions[existingSessions.length - 1];
-                    if (oldest.refreshTokenId) {
-                        await prisma.refreshToken.updateMany({
-                            where: { id: oldest.refreshTokenId, revokedAt: null },
-                            data: { revokedAt: new Date() }
-                        });
-                    }
-                    await prisma.deviceSession.update({
-                        where: { id: oldest.id },
-                        data: { isActive: false }
-                    });
-                }
-                isNewDevice = true;
-            }
-
-            // Generate token pair
-            const tokens = await authService.generateTokenPair(
-                user.id, user.email, user.role, user.companyId, req
+            // Credential re-check, refresh-token creation and device limit
+            // and device linkage are one user-row-locked transaction. This is
+            // the commit point for a login; no partial eviction or orphan token
+            // can survive a failure or a concurrent password/device operation.
+            const tokens = await authService.generateLoginSession(
+                user.id,
+                user.companyId,
+                password,
+                req,
             );
-
-            // Find the newly created refresh token to link to device session
-            const refreshTokenHash = crypto.createHash('sha256').update(tokens.refreshToken).digest('hex');
-            const newRefreshToken = await prisma.refreshToken.findUnique({
-                where: { token: refreshTokenHash }
-            });
-
-            if (isNewDevice && newRefreshToken) {
-                // Create new device session linked to refresh token
-                deviceSession = await prisma.deviceSession.create({
-                    data: {
-                        userId: user.id,
-                        companyId: user.companyId,
-                        deviceName: deviceInfo.deviceName,
-                        deviceType: deviceInfo.deviceType,
-                        browser: deviceInfo.browser,
-                        os: deviceInfo.os,
-                        ipAddress,
-                        lastIpAddress: ipAddress,
-                        userAgent,
-                        refreshTokenId: newRefreshToken.id
-                    }
-                });
-
-                // Send new device alert email (non-blocking)
-                sendNewDeviceAlert(user.email, deviceInfo, ipAddress, user.name).catch((err) => logger.warn('Failed to send device alert', { error: err }));
-            } else if (deviceSession && newRefreshToken) {
-                // Link existing session to new refresh token
-                await prisma.deviceSession.update({
-                    where: { id: deviceSession.id },
-                    data: { refreshTokenId: newRefreshToken.id }
-                });
+            if (!tokens) {
+                await authService.recordLoginAttempt(
+                    identifier,
+                    ipAddress,
+                    false,
+                    user.companyId,
+                    userAgent,
+                );
+                res.status(401).json({ success: false, error: 'Invalid credentials' });
+                return;
+            }
+            const { isNewDevice, deviceInfo, user: currentUser } = tokens;
+            if (isNewDevice) {
+                sendNewDeviceAlert(currentUser.email, deviceInfo, ipAddress, currentUser.name)
+                    .catch((err) => logger.warn('Failed to send device alert', { error: err }));
             }
 
             // Record successful login
@@ -352,7 +330,11 @@ router.post('/login',
             // Set httpOnly cookies
             setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
 
-            logger.info('User logged in', { userId: user.id, tenantId: user.companyId, isNewDevice });
+            logger.info('User logged in', {
+                userId: currentUser.id,
+                tenantId: currentUser.companyId,
+                isNewDevice,
+            });
 
             res.json({
                 success: true,
@@ -366,21 +348,30 @@ router.post('/login',
                     accessToken: tokens.accessToken,
                     refreshToken: tokens.refreshToken,
                     user: {
-                        id: user.id,
-                        email: user.email,
-                        username: user.username,
-                        name: user.name,
-                        role: user.role,
-                        rankId: user.rankId,
-                        rank: user.rank,
-                        companyId: user.companyId,
-                        companyName: user.company.name,
-                        terminology: user.company.terminology || {},
-                        emailVerified: user.emailVerified
+                        id: currentUser.id,
+                        email: currentUser.email,
+                        username: currentUser.username,
+                        name: currentUser.name,
+                        role: currentUser.role,
+                        rankId: currentUser.rankId,
+                        rank: currentUser.rank,
+                        companyId: currentUser.companyId,
+                        companyName: currentUser.company.name,
+                        terminology: currentUser.company.terminology || {},
+                        emailVerified: currentUser.emailVerified
                     }
                 }
             });
         } catch (error) {
+            if (error instanceof DeviceLimitReachedError) {
+                res.status(409).json({
+                    error: {
+                        code: error.code,
+                        message: `Active device limit reached (${error.maxDevices}). Remove a device and try again.`,
+                    },
+                });
+                return;
+            }
             logger.error('Login error', { error });
             res.status(500).json({ success: false, error: 'Login failed' });
         }
@@ -417,6 +408,15 @@ router.post('/refresh', async (req: Request, res: Response) => {
                 refreshToken: tokens.refreshToken}
         });
     } catch (error) {
+        if (error instanceof RefreshAlreadyRotatedError) {
+            res.status(409).json({
+                error: {
+                    code: error.code,
+                    message: 'Session was refreshed in another tab. Retry with the current cookie.',
+                },
+            });
+            return;
+        }
         logger.error('Token refresh error', { error });
         res.status(500).json({ success: false, error: 'Token refresh failed' });
     }
@@ -445,19 +445,33 @@ router.post('/logout', async (req: Request, res: Response) => {
         // Revoke the access token for its remaining lifetime so a leaked / cached
         // copy can no longer hit /api/auth/me or any authenticated endpoint.
         if (accessToken) {
-            authService.revokeAccessToken(accessToken);
-
-            // Also clear the in-memory user cache and publish to other instances (R3).
-            // Decode without verifying — we only need the userId for cache key, and
-            // the token is about to be revoked anyway. Errors are silently ignored
-            // (corrupt token → no cache entry to clear, which is fine).
+            // Also clear auth state and disconnect open sockets on every instance.
+            // Claims are signature-verified before selecting a tenant/user; using
+            // jwt.decode here would permit a forged logout request to kick a victim.
             try {
-                const decoded = jwt.decode(accessToken) as { userId?: string } | null;
-                if (decoded?.userId) {
-                    invalidateUserCache(decoded.userId);
+                const decoded = jwt.verify(accessToken, config.jwtSecret) as {
+                    userId?: string;
+                    companyId?: string;
+                    type?: string;
+                };
+                if (
+                    (decoded.type === 'user' || decoded.type === 'impersonation')
+                    && typeof decoded.userId === 'string'
+                    && typeof decoded.companyId === 'string'
+                ) {
+                    authService.revokeAccessToken(accessToken);
+                    if (decoded.type === 'user') {
+                        invalidateUserCache(decoded.userId);
+                        disconnectPersonnelSockets(
+                            decoded.companyId,
+                            [decoded.userId],
+                            'session-logged-out',
+                        );
+                    }
                 }
             } catch {
-                // Ignore — cache invalidation is best-effort on logout
+                // Ignore malformed/expired tokens. Never use unverified claims
+                // to select another user's sockets for disconnection.
             }
         }
 
@@ -474,9 +488,37 @@ router.post('/logout', async (req: Request, res: Response) => {
 // ============================================
 router.post('/logout-all', authenticate, async (req: Request, res: Response) => {
     try {
-        await authService.revokeAllUserTokens(req.user!.id);
+        const db = getTenantPrisma(req.user!.companyId);
+        await db.$transaction(async (tx: any) => {
+            await bumpUserAuthorizationUpdatedAt(
+                tx,
+                req.user!.companyId,
+                req.user!.id,
+            );
+            await tx.refreshToken.updateMany({
+                where: {
+                    userId: req.user!.id,
+                    companyId: req.user!.companyId,
+                    revokedAt: null,
+                },
+                data: { revokedAt: new Date() },
+            });
+            await tx.deviceSession.updateMany({
+                where: {
+                    userId: req.user!.id,
+                    companyId: req.user!.companyId,
+                    isActive: true,
+                },
+                data: { isActive: false },
+            });
+        });
         // Clear cache on all instances (R3 hardening, V7.2)
         invalidateUserCache(req.user!.id);
+        disconnectPersonnelSockets(
+            req.user!.companyId,
+            [req.user!.id],
+            'all-sessions-logged-out',
+        );
         clearAuthCookies(res);
         logger.info('User logged out from all devices', { userId: req.user!.id });
         res.json({ success: true, message: 'Logged out from all devices' });
@@ -839,12 +881,19 @@ router.get('/me', authenticate, async (req: Request, res: Response) => {
 router.get('/my-maintenance', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
         const { page = 1, limit = 20, status } = req.query;
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
         const where: any = {
             companyId: user.companyId,
             performedById: user.id
         };
+        if (accessibleFacilityIds !== null) {
+            where.part = {
+                system: { facilityId: { in: accessibleFacilityIds } },
+            };
+        }
 
         if (typeof status === 'string' && status !== 'ALL') {
             if (!(status in MaintenanceStatus)) {
@@ -859,7 +908,7 @@ router.get('/my-maintenance', authenticate, async (req: Request, res: Response) 
         const skip = (pageNum - 1) * limitNum;
 
         const [records, total] = await Promise.all([
-            prisma.maintenanceRecord.findMany({
+            db.maintenanceRecord.findMany({
                 where,
                 include: {
                     part: {
@@ -878,7 +927,7 @@ router.get('/my-maintenance', authenticate, async (req: Request, res: Response) 
                 skip,
                 take: limitNum
             }),
-            prisma.maintenanceRecord.count({ where })
+            db.maintenanceRecord.count({ where })
         ]);
 
         res.json({
@@ -903,7 +952,7 @@ router.get('/my-maintenance', authenticate, async (req: Request, res: Response) 
 router.post('/change-password',
     authenticate,
     body('currentPassword').isLength({ min: 8 }),
-    body('newPassword').isLength({ min: 8 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage('Password must contain uppercase, lowercase, and a number'),
+    body('newPassword').matches(PASSWORD_POLICY_PATTERN).withMessage(PASSWORD_POLICY_MESSAGE),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -914,7 +963,8 @@ router.post('/change-password',
 
             const { currentPassword, newPassword } = req.body;
 
-            const user = await prisma.user.findUnique({
+            const db = getTenantPrisma(req.user!.companyId);
+            const user = await db.user.findFirst({
                 where: { id: req.user!.id }
             });
 
@@ -931,16 +981,53 @@ router.post('/change-password',
 
             const newPasswordHash = await bcrypt.hash(newPassword, 12);
 
-            await prisma.user.update({
-                where: { id: user.id },
-                data: { passwordHash: newPasswordHash }
-            });
+            await db.$transaction(async (tx: any) => {
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "users"
+                    WHERE "companyId" = ${user.companyId}
+                      AND "id" = ${user.id}
+                    FOR UPDATE
+                `);
+                const current = await tx.user.findFirst({
+                    where: { id: user.id, _includeDeleted: true },
+                    select: { passwordHash: true, isActive: true, deletedAt: true },
+                });
+                if (
+                    !current
+                    || !current.isActive
+                    || current.deletedAt !== null
+                    || !(await bcrypt.compare(currentPassword, current.passwordHash))
+                ) throw Object.assign(new Error('Current password is incorrect'), {
+                    code: 'CURRENT_PASSWORD_INVALID',
+                });
 
-            // Revoke all existing refresh tokens after password change
-            await authService.revokeAllUserTokens(user.id);
+                await tx.user.update({
+                    where: { id: user.id },
+                    data: { passwordHash: newPasswordHash },
+                });
+                await tx.refreshToken.updateMany({
+                    where: { userId: user.id, companyId: user.companyId, revokedAt: null },
+                    data: { revokedAt: new Date() },
+                });
+                await tx.deviceSession.updateMany({
+                    where: { userId: user.id, companyId: user.companyId, isActive: true },
+                    data: { isActive: false },
+                });
+            });
+            invalidateUserCache(user.id);
+            disconnectPersonnelSockets(
+                user.companyId,
+                [user.id],
+                'password-changed',
+            );
 
             res.json({ success: true, message: 'Password changed successfully' });
-        } catch {
+        } catch (error: any) {
+            if (error?.code === 'CURRENT_PASSWORD_INVALID') {
+                res.status(401).json({ success: false, error: 'Current password is incorrect' });
+                return;
+            }
             res.status(500).json({ success: false, error: 'Failed to change password' });
         }
     }
@@ -962,7 +1049,7 @@ router.get('/verify-email', (req: Request, res: Response) => {
 });
 
 // ============================================
-// VERIFY EMAIL — verifies token, generates password, emails credentials, sets APPROVED status
+// VERIFY EMAIL — atomically consumes the email token and issues a bound setup challenge
 // ============================================
 router.post('/verify-email',
     body('token').isLength({ min: 10 }),
@@ -983,10 +1070,7 @@ router.post('/verify-email',
                     status: UserStatus.PENDING,
                     emailVerified: false
                 },
-                include: {
-                    company: { select: { name: true } },
-                    invitedBy: { select: { name: true } }
-                }
+                select: { id: true, companyId: true },
             });
 
             if (!user) {
@@ -994,26 +1078,76 @@ router.post('/verify-email',
                 return;
             }
 
-            // P0-3 fix: do NOT generate password and email it. Mark email verified
-            // and return a short-lived setup token; user picks own password via /set-password.
-            await prisma.user.update({
-                where: { id: user.id },
-                data: {
-                    emailVerified: true,
-                    emailVerificationToken: null,
-                    emailVerificationExpires: null
-                    // status remains PENDING until /set-password completes
-                }
-            });
+            const db = getTenantPrisma(user.companyId);
+            const verifiedState = await db.$transaction(async (tx: any) => {
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "users"
+                    WHERE "companyId" = ${user.companyId}
+                      AND "id" = ${user.id}
+                    FOR UPDATE
+                `);
+                const current = await tx.user.findFirst({
+                    where: { id: user.id, _includeDeleted: true },
+                    select: {
+                        ...USER_AUTHORIZATION_STATE_SELECT,
+                        emailVerificationToken: true,
+                        emailVerificationExpires: true,
+                    },
+                });
+                const now = new Date();
+                if (
+                    !current
+                    || current.companyId !== user.companyId
+                    || current.deletedAt !== null
+                    || !current.isActive
+                    || current.status !== UserStatus.PENDING
+                    || current.emailVerified
+                    || current.emailVerificationToken !== token
+                    || !current.emailVerificationExpires
+                    || current.emailVerificationExpires <= now
+                ) return null;
 
-            // Setup token — JWT scope=set-password, 30 min TTL
+                const consumed = await tx.user.updateMany({
+                    where: {
+                        id: current.id,
+                        emailVerificationToken: token,
+                        emailVerificationExpires: current.emailVerificationExpires,
+                        status: UserStatus.PENDING,
+                        emailVerified: false,
+                        updatedAt: current.updatedAt,
+                    },
+                    data: {
+                        emailVerified: true,
+                        emailVerificationToken: null,
+                        emailVerificationExpires: null,
+                    },
+                });
+                if (consumed.count !== 1) return null;
+
+                return tx.user.findFirst({
+                    where: { id: current.id, _includeDeleted: true },
+                    select: USER_AUTHORIZATION_STATE_SELECT,
+                });
+            });
+            if (!verifiedState) {
+                res.status(400).json({ success: false, error: 'Invalid or expired verification token' });
+                return;
+            }
+            invalidateUserCache(verifiedState.id);
+
             const setupToken = jwt.sign(
-                { userId: user.id, scope: 'set-password' },
+                {
+                    userId: verifiedState.id,
+                    companyId: verifiedState.companyId,
+                    scope: 'set-password',
+                    authzVersion: buildUserAuthorizationVersion(verifiedState as any),
+                },
                 config.jwtSecret,
                 { expiresIn: '30m' }
             );
 
-            logger.info('Email verified, setup token issued', { userId: user.id });
+            logger.info('Email verified, setup token issued', { userId: verifiedState.id });
 
             res.json({
                 success: true,
@@ -1033,15 +1167,19 @@ router.post('/verify-email',
 // ============================================
 router.post('/set-password',
     body('setupToken').isLength({ min: 20 }),
-    body('password').isLength({ min: 8 }),
+    body('password').matches(PASSWORD_POLICY_PATTERN).withMessage(PASSWORD_POLICY_MESSAGE),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'setupToken and password (min 8 chars) required' } });
+                res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: PASSWORD_POLICY_MESSAGE } });
                 return;
             }
             const { setupToken, password } = req.body;
+            if (!satisfiesPasswordPolicy(password)) {
+                res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: PASSWORD_POLICY_MESSAGE } });
+                return;
+            }
 
             let payload: any;
             try {
@@ -1050,7 +1188,13 @@ router.post('/set-password',
                 res.status(401).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Setup token is invalid or expired' } });
                 return;
             }
-            if (!payload || payload.scope !== 'set-password' || !payload.userId) {
+            if (
+                !payload
+                || payload.scope !== 'set-password'
+                || !payload.userId
+                || !payload.companyId
+                || !payload.authzVersion
+            ) {
                 res.status(401).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Setup token scope mismatch' } });
                 return;
             }
@@ -1066,10 +1210,68 @@ router.post('/set-password',
             }
 
             const passwordHash = await bcrypt.hash(password, 12);
-            await prisma.user.update({
-                where: { id: user.id },
-                data: { status: UserStatus.APPROVED, passwordHash }
+            if (user.companyId !== payload.companyId) {
+                res.status(401).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Setup token tenant mismatch' } });
+                return;
+            }
+            const db = getTenantPrisma(payload.companyId);
+            const passwordSetupResult = await db.$transaction(async (tx: any) => {
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "users"
+                    WHERE "companyId" = ${user.companyId}
+                      AND "id" = ${user.id}
+                    FOR UPDATE
+                `);
+                const current = await tx.user.findFirst({
+                    where: { id: user.id, _includeDeleted: true },
+                    select: USER_AUTHORIZATION_STATE_SELECT,
+                });
+                if (
+                    !current
+                    || current.companyId !== payload.companyId
+                    || !current.emailVerified
+                    || !current.isActive
+                    || current.deletedAt
+                ) {
+                    return 'INELIGIBLE' as const;
+                }
+                if (buildUserAuthorizationVersion(current as any) !== payload.authzVersion) {
+                    return 'STALE' as const;
+                }
+                if (current.status === UserStatus.APPROVED && current.passwordHash) {
+                    return 'ALREADY_SET' as const;
+                }
+                await tx.user.update({
+                    where: { id: user.id },
+                    data: { status: UserStatus.APPROVED, passwordHash },
+                });
+                await tx.refreshToken.updateMany({
+                    where: { userId: user.id, companyId: user.companyId, revokedAt: null },
+                    data: { revokedAt: new Date() },
+                });
+                await tx.deviceSession.updateMany({
+                    where: { userId: user.id, companyId: user.companyId, isActive: true },
+                    data: { isActive: false },
+                });
+                return 'SET' as const;
             });
+            if (passwordSetupResult === 'STALE') {
+                res.status(409).json({
+                    success: false,
+                    error: {
+                        code: 'SETUP_CHALLENGE_STALE',
+                        message: 'Account authorization changed; verify the current email again',
+                    },
+                });
+                return;
+            }
+            if (passwordSetupResult !== 'SET') {
+                res.status(409).json({ success: false, error: { code: 'ALREADY_SET', message: 'Password already set or account is no longer eligible' } });
+                return;
+            }
+            invalidateUserCache(user.id);
+            disconnectPersonnelSockets(user.companyId, [user.id], 'onboarding-completed');
 
             logger.info('Password set, user approved', { userId: user.id });
             res.json({ success: true, message: 'Password set. You can now log in.' });
@@ -1128,20 +1330,62 @@ router.post('/forgot-password',
                 return;
             }
 
-            // Generate reset token
-            const resetToken = crypto.randomBytes(32).toString('hex');
-            const resetExpires = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+            const db = getTenantPrisma(user.companyId);
+            const resetState = await db.$transaction(async (tx: any) => {
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "users"
+                    WHERE "companyId" = ${user.companyId}
+                      AND "id" = ${user.id}
+                    FOR UPDATE
+                `);
+                const current = await tx.user.findFirst({
+                    where: { id: user.id, _includeDeleted: true },
+                    select: {
+                        isActive: true,
+                        deletedAt: true,
+                        passwordResetToken: true,
+                        passwordResetExpires: true,
+                        updatedAt: true,
+                    },
+                });
+                if (!current || !current.isActive || current.deletedAt) return null;
 
-            await prisma.user.update({
-                where: { id: user.id },
-                data: {
-                    passwordResetToken: resetToken,
-                    passwordResetExpires: resetExpires
+                if (
+                    current.passwordResetToken
+                    && current.passwordResetExpires
+                    && current.passwordResetExpires > new Date()
+                ) {
+                    return {
+                        token: current.passwordResetToken,
+                        expiresAt: current.passwordResetExpires,
+                    };
                 }
+
+                const token = crypto.randomBytes(32).toString('hex');
+                const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+                const resetWrite = await tx.user.updateMany({
+                    where: {
+                        id: user.id,
+                        updatedAt: current.updatedAt,
+                        passwordResetToken: current.passwordResetToken,
+                    },
+                    data: {
+                        passwordResetToken: token,
+                        passwordResetExpires: expiresAt,
+                        // Reset-request metadata is not authorization state.
+                        updatedAt: current.updatedAt,
+                    },
+                });
+                return resetWrite.count === 1 ? { token, expiresAt } : null;
             });
+            if (!resetState) {
+                await finalize();
+                return;
+            }
 
             // Send reset email (non-blocking)
-            sendPasswordResetEmail(user.email, resetToken, user.name).catch((err) => logger.warn('Failed to send password reset email', { error: err }));
+            sendPasswordResetEmail(user.email, resetState.token, user.name).catch((err) => logger.warn('Failed to send password reset email', { error: err }));
 
             logger.info('Password reset requested', { userId: user.id });
             await finalize();
@@ -1157,7 +1401,7 @@ router.post('/forgot-password',
 // ============================================
 router.post('/reset-password',
     body('token').isLength({ min: 10 }),
-    body('newPassword').isLength({ min: 8 }).matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/).withMessage('Password must contain uppercase, lowercase, and a number'),
+    body('newPassword').matches(PASSWORD_POLICY_PATTERN).withMessage(PASSWORD_POLICY_MESSAGE),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
@@ -1169,8 +1413,8 @@ router.post('/reset-password',
             const { token, newPassword } = req.body;
 
             // Enforce strong password: min 8 chars, at least 1 uppercase, 1 lowercase, 1 digit
-            if (newPassword.length < 8 || !/[A-Z]/.test(newPassword) || !/[a-z]/.test(newPassword) || !/\d/.test(newPassword)) {
-                res.status(400).json({ success: false, error: 'Password must be at least 8 characters with uppercase, lowercase, and a number' });
+            if (!satisfiesPasswordPolicy(newPassword)) {
+                res.status(400).json({ success: false, error: PASSWORD_POLICY_MESSAGE });
                 return;
             }
 
@@ -1194,23 +1438,57 @@ router.post('/reset-password',
 
             const passwordHash = await bcrypt.hash(newPassword, 12);
 
-            await prisma.user.update({
-                where: { id: user.id },
-                data: {
-                    passwordHash,
-                    passwordResetToken: null,
-                    passwordResetExpires: null
-                }
-            });
+            const db = getTenantPrisma(user.companyId);
+            const passwordWasReset = await db.$transaction(async (tx: any) => {
+                await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "users"
+                    WHERE "companyId" = ${user.companyId}
+                      AND "id" = ${user.id}
+                    FOR UPDATE
+                `);
+                const current = await tx.user.findFirst({
+                    where: { id: user.id, _includeDeleted: true },
+                    select: {
+                        passwordResetToken: true,
+                        passwordResetExpires: true,
+                        isActive: true,
+                        deletedAt: true,
+                    },
+                });
+                if (
+                    !current
+                    || !current.isActive
+                    || current.deletedAt
+                    || current.passwordResetToken !== token
+                    || !current.passwordResetExpires
+                    || current.passwordResetExpires <= new Date()
+                ) return false;
 
-            // Revoke all existing sessions
-            await authService.revokeAllUserTokens(user.id);
-
-            // Deactivate all device sessions
-            await prisma.deviceSession.updateMany({
-                where: { userId: user.id, isActive: true },
-                data: { isActive: false }
+                await tx.user.update({
+                    where: { id: user.id },
+                    data: {
+                        passwordHash,
+                        passwordResetToken: null,
+                        passwordResetExpires: null,
+                    },
+                });
+                await tx.refreshToken.updateMany({
+                    where: { userId: user.id, companyId: user.companyId, revokedAt: null },
+                    data: { revokedAt: new Date() },
+                });
+                await tx.deviceSession.updateMany({
+                    where: { userId: user.id, companyId: user.companyId, isActive: true },
+                    data: { isActive: false },
+                });
+                return true;
             });
+            if (!passwordWasReset) {
+                res.status(400).json({ success: false, error: 'Invalid or expired reset token' });
+                return;
+            }
+            invalidateUserCache(user.id);
+            disconnectPersonnelSockets(user.companyId, [user.id], 'password-reset');
 
             logger.info('Password reset completed', { userId: user.id });
             res.json({ success: true, message: 'Password reset successfully. Please login with your new password.' });
