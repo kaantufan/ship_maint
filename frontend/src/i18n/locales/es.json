@@ -660,6 +660,10 @@
     "movementReason": "Motivo",
     "deleteItem": "Eliminar artículo"
   },
+  "domain": {
+    "maintainedComponent": "Componente mantenido",
+    "stockMaterial": "Material de almacén"
+  },
   "personnel": {
     "title": "Gestion de personal",
     "create": "Nuevo personal",
@@ -673,6 +677,14 @@
     "startAdding": "Comience agregando nuevo personal",
     "fullName": "Nombre completo",
     "facilityAssignments": "Asignaciones de instalaciones",
+    "componentResponsibilities": "Responsabilidades de componentes",
+    "responsibilityFacility": "Instalación de responsabilidad",
+    "selectFacilityForResponsibilities": "Seleccione una instalación para asignar responsabilidades de componentes.",
+    "responsibilitiesLoading": "Cargando responsabilidades de componentes...",
+    "responsibilitiesLoadFailed": "No se pudieron cargar las responsabilidades de componentes.",
+    "noComponentsInFacility": "No hay componentes mantenidos en esta instalación.",
+    "responsibilitiesInvalid": "Algunas responsabilidades seleccionadas ya no están disponibles. Revíselas antes de guardar.",
+    "removeUnavailableResponsibilities": "Quitar responsabilidades no disponibles",
     "editPersonnel": "Editar personal",
     "newPersonnel": "Nuevo personal",
     "approvalAuthorized": "Autorizado para aprobacion",
@@ -1601,7 +1613,10 @@
     "partsLoadError": "No se pudieron cargar los componentes",
     "partsEmpty": "No hay componentes disponibles para este sistema",
     "accessChanged": "Su acceso cambió. Seleccione el ámbito de nuevo",
-    "retry": "Reintentar"
+    "retry": "Reintentar",
+    "responsibilityAll": "Todos los componentes",
+    "responsibilityMine": "Mis componentes asignados",
+    "responsibilityHelp": "Las responsabilidades de componentes distribuyen el trabajo y nunca otorgan acceso a instalaciones."
   },
   "sectors": {
     "default": "General",

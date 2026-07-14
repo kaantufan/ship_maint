@@ -660,6 +660,10 @@
     "movementReason": "Причина",
     "deleteItem": "Удалить позицию"
   },
+  "domain": {
+    "maintainedComponent": "Обслуживаемый компонент",
+    "stockMaterial": "Складской материал"
+  },
   "personnel": {
     "title": "Управление персоналом",
     "create": "Новый сотрудник",
@@ -673,6 +677,14 @@
     "startAdding": "Начните с добавления нового сотрудника",
     "fullName": "Полное имя",
     "facilityAssignments": "Назначения объектов",
+    "componentResponsibilities": "Ответственность за компоненты",
+    "responsibilityFacility": "Объект ответственности",
+    "selectFacilityForResponsibilities": "Выберите объект, чтобы назначить ответственность за компоненты.",
+    "responsibilitiesLoading": "Загрузка ответственности за компоненты...",
+    "responsibilitiesLoadFailed": "Не удалось загрузить ответственность за компоненты.",
+    "noComponentsInFacility": "На этом объекте нет обслуживаемых компонентов.",
+    "responsibilitiesInvalid": "Некоторые выбранные зоны ответственности больше недоступны. Проверьте их перед сохранением.",
+    "removeUnavailableResponsibilities": "Удалить недоступные зоны ответственности",
     "editPersonnel": "Редактировать сотрудника",
     "newPersonnel": "Новый сотрудник",
     "approvalAuthorized": "Согласование разрешено",
@@ -1601,7 +1613,10 @@
     "partsLoadError": "Не удалось загрузить компоненты",
     "partsEmpty": "Для этой системы нет доступных компонентов",
     "accessChanged": "Ваш доступ изменился. Выберите область снова",
-    "retry": "Повторить"
+    "retry": "Повторить",
+    "responsibilityAll": "Все компоненты",
+    "responsibilityMine": "Назначенные мне компоненты",
+    "responsibilityHelp": "Ответственность за компоненты распределяет работу и никогда не предоставляет доступ к объекту."
   },
   "sectors": {
     "default": "Общий",

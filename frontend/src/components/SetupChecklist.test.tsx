@@ -3,9 +3,16 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import SetupChecklist from './SetupChecklist';
 import { useAuthStore, type User, type UserRole } from '../store/authStore';
+import { useFacilityStore } from '../store/facilityStore';
 
 vi.mock('react-i18next', () => ({
-    useTranslation: () => ({ t: (key: string) => key }),
+    useTranslation: () => ({
+        t: (key: string, options?: Record<string, unknown>) => (
+            key === 'domain.maintainedComponent'
+                ? 'Maintained component'
+                : key === 'onboarding.setup.firstPart' ? `Add ${String(options?.part)}` : key
+        ),
+    }),
 }));
 
 vi.mock('../hooks/useTerminology', () => ({
@@ -42,6 +49,7 @@ function renderFor(user: User, counts = emptyCounts) {
 beforeEach(() => {
     localStorage.clear();
     useAuthStore.setState({ user: null, isAuthenticated: false, token: null, refreshToken: null });
+    useFacilityStore.setState({ currentFacilityId: null, currentFacility: null });
 });
 
 describe('SetupChecklist RBAC visibility', () => {
@@ -93,5 +101,26 @@ describe('SetupChecklist RBAC visibility', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'onboarding.setup.showCompleted' }));
         expect(screen.getByText('onboarding.setup.firstFacility')).toBeInTheDocument();
+    });
+
+    it('routes the maintained-component step to the active facility detail', () => {
+        useFacilityStore.setState({
+            currentFacilityId: 'facility-active',
+            currentFacility: { id: 'facility-active', name: 'Active Facility', sector: 'DEFAULT' },
+        });
+        renderFor(makeUser('ADMIN'), { ...emptyCounts, facilityCount: 1, personnelCount: 1 });
+
+        const componentStep = screen.getByRole('link', { name: /Maintained component/ });
+        expect(componentStep).toHaveAttribute('href', '/facilities/facility-active');
+        expect(componentStep).not.toHaveAttribute('href', '/inventory');
+    });
+
+    it('routes the maintained-component step to the facilities list without an active facility', () => {
+        renderFor(makeUser('ADMIN'), { ...emptyCounts, facilityCount: 1, personnelCount: 1 });
+
+        const componentStep = screen.getByRole('link', { name: /Maintained component/ });
+        expect(componentStep).toHaveAttribute('href', '/facilities');
+        expect(document.querySelector('[href="/inventory"]')).toBeNull();
+        expect(document.querySelectorAll('a')).toHaveLength(1);
     });
 });

@@ -1,8 +1,8 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
-import { personnelAPI, ranksAPI, facilitiesAPI } from '../services/api';
+import { personnelAPI, ranksAPI, facilitiesAPI, partsAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import {
     Users,
@@ -40,6 +40,12 @@ interface PersonnelForm {
     rankId: string;
     role?: 'ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'VIEWER' | 'REQUESTER';
     facilityIds: string[];
+    partIds: string[];
+}
+
+interface ResponsibilityPart {
+    id: string;
+    name: string;
 }
 
 export default function Personnel() {
@@ -53,6 +59,8 @@ export default function Personnel() {
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [search, setSearch] = useState('');
     const [selectedFacilities, setSelectedFacilities] = useState<string[]>([]);
+    const [selectedPartIds, setSelectedPartIds] = useState<string[]>([]);
+    const [responsibilityFacilityId, setResponsibilityFacilityId] = useState<string | null>(null);
     const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
     const [createdCredentials, setCreatedCredentials] = useState<{
         name: string; username: string; password: string; email: string;
@@ -68,7 +76,9 @@ export default function Personnel() {
     const resetModalForm = useCallback(() => {
         setEditing(null);
         setSelectedFacilities([]);
-        reset({ name: '', email: '', rankId: '', role: 'TECHNICIAN', facilityIds: [] });
+        setSelectedPartIds([]);
+        setResponsibilityFacilityId(null);
+        reset({ name: '', email: '', rankId: '', role: 'TECHNICIAN', facilityIds: [], partIds: [] });
     }, [reset]);
     const {
         isOpen: isModalOpen,
@@ -115,6 +125,50 @@ export default function Personnel() {
         queryKey: queryKeys.facilities.all(),
         queryFn: () => facilitiesAPI.getAll()
     });
+
+    const responsibilityQueries = useQueries({
+        queries: selectedFacilities.map((facilityId) => ({
+            queryKey: queryKeys.parts.byFacilityResponsibility(facilityId, 'all'),
+            queryFn: () => partsAPI.getAll({ facilityId, responsibility: 'all' }),
+            enabled: isModalOpen,
+            retry: false,
+            staleTime: 0,
+            refetchOnMount: 'always' as const,
+        })),
+    });
+
+    const responsibilityQueryByFacility = new Map(
+        selectedFacilities.map((facilityId, index) => [facilityId, responsibilityQueries[index]]),
+    );
+    const partFacilityMap = new Map<string, string>();
+    responsibilityQueries.forEach((query, index) => {
+        if (!query.isSuccess || query.isFetching) return;
+        const facilityId = selectedFacilities[index];
+        const parts = (query.data?.data ?? []) as ResponsibilityPart[];
+        parts.forEach((part) => partFacilityMap.set(part.id, facilityId));
+    });
+    const responsibilityDataResolved = selectedFacilities.every(
+        (facilityId) => {
+            const query = responsibilityQueryByFacility.get(facilityId);
+            return query?.isSuccess && !query.isFetching;
+        },
+    );
+    const responsibilitySelectionValid = responsibilityDataResolved
+        && selectedPartIds.every((partId) => {
+            const facilityId = partFacilityMap.get(partId);
+            return facilityId !== undefined && selectedFacilities.includes(facilityId);
+        });
+    const activeResponsibilityFacilityId = responsibilityFacilityId
+        && selectedFacilities.includes(responsibilityFacilityId)
+        ? responsibilityFacilityId
+        : selectedFacilities[0] ?? null;
+    const activeResponsibilityQuery = activeResponsibilityFacilityId
+        ? responsibilityQueryByFacility.get(activeResponsibilityFacilityId)
+        : undefined;
+    const hasResponsibilityFetchInFlight = responsibilityQueries.some((query) => query.isFetching);
+    const failedResponsibilityQueries = responsibilityQueries.filter(
+        (query) => query.isError && !query.isFetching,
+    );
 
     const createMutation = useMutation({
         mutationFn: (d: any) => personnelAPI.create(d),
@@ -249,9 +303,15 @@ export default function Personnel() {
                 email: person.email,
                 rankId: person.rankId || '',
                 role: (person.role as any) || 'TECHNICIAN',
+                partIds: (person.partAssignments || [])
+                    .map((assignment: any) => assignment.partId || assignment.part?.id)
+                    .filter(Boolean),
             });
             const fIds = (person.facilityAssignments || []).map((fa: any) => fa.facilityId || fa.facility?.id).filter(Boolean);
+            const pIds = (person.partAssignments || []).map((assignment: any) => assignment.partId || assignment.part?.id).filter(Boolean);
             setSelectedFacilities(fIds);
+            setSelectedPartIds(pIds);
+            setResponsibilityFacilityId(fIds[0] ?? null);
         } else {
             resetModalForm();
         }
@@ -263,6 +323,8 @@ export default function Personnel() {
     const closeCredentialsModal = useCallback(() => setCreatedCredentials(null), []);
 
     const onSubmit = (d: PersonnelForm) => {
+        if (!responsibilitySelectionValid) return;
+
         if (editing) {
             const payload = canManageTenantAccounts
                 ? {
@@ -271,10 +333,12 @@ export default function Personnel() {
                     rankId: d.rankId || undefined,
                     role: d.role || 'TECHNICIAN',
                     facilityIds: selectedFacilities,
+                    partIds: selectedPartIds,
                 }
                 : {
                     name: d.name,
                     facilityIds: selectedFacilities,
+                    partIds: selectedPartIds,
                 };
             updateMutation.mutate({ id: editing.id, data: payload });
             return;
@@ -290,13 +354,32 @@ export default function Personnel() {
             rankId: d.rankId || undefined,
             role: d.role || 'TECHNICIAN',
             facilityIds: selectedFacilities,
+            partIds: selectedPartIds,
         });
     };
 
     const toggleFacility = (fId: string) => {
-        setSelectedFacilities(prev =>
-            prev.includes(fId) ? prev.filter(id => id !== fId) : [...prev, fId]
-        );
+        if (selectedFacilities.includes(fId)) {
+            const facilityQuery = responsibilityQueryByFacility.get(fId);
+            if (!facilityQuery?.isSuccess || facilityQuery.isFetching) return;
+            const removedPartIds = new Set(
+                ((facilityQuery.data?.data ?? []) as ResponsibilityPart[]).map((part) => part.id),
+            );
+            setSelectedPartIds((current) => current.filter((partId) => !removedPartIds.has(partId)));
+            setSelectedFacilities((current) => current.filter((id) => id !== fId));
+            setResponsibilityFacilityId((current) => current === fId ? null : current);
+            return;
+        }
+
+        setSelectedFacilities((current) => [...current, fId]);
+        setResponsibilityFacilityId((current) => current ?? fId);
+    };
+
+    const togglePart = (partId: string) => {
+        if (!partFacilityMap.has(partId)) return;
+        setSelectedPartIds((current) => current.includes(partId)
+            ? current.filter((id) => id !== partId)
+            : [...current, partId]);
     };
 
     const personnel = (personnelData?.data || []).filter((p: any) => {
@@ -606,6 +689,9 @@ export default function Personnel() {
                                         type="checkbox"
                                         checked={selectedFacilities.includes(f.id)}
                                         onChange={() => toggleFacility(f.id)}
+                                        disabled={selectedFacilities.includes(f.id)
+                                            && (!responsibilityQueryByFacility.get(f.id)?.isSuccess
+                                                || responsibilityQueryByFacility.get(f.id)?.isFetching)}
                                         className="rounded"
                                     />
                                     <span className="text-n-text-sub">{f.name}</span>
@@ -614,9 +700,118 @@ export default function Personnel() {
                             {facilities.length === 0 && <p className="text-xs text-n-muted col-span-2">{i18t('personnel.noFacilityAdded')}</p>}
                         </div>
                     </div>
+                    <section
+                        data-testid="component-responsibilities"
+                        className="min-w-0 overflow-hidden rounded-lg border border-n-border p-3"
+                        aria-labelledby="component-responsibilities-title"
+                    >
+                        <h3 id="component-responsibilities-title" className="text-sm font-medium text-n-text">
+                            {i18t('personnel.componentResponsibilities')}
+                        </h3>
+                        <p className="mt-1 text-xs text-n-muted">{i18t('components.responsibilityHelp')}</p>
+                        {selectedFacilities.length === 0 ? (
+                            <p className="mt-3 text-sm text-n-muted">
+                                {i18t('personnel.selectFacilityForResponsibilities')}
+                            </p>
+                        ) : (
+                            <div className="mt-3 min-w-0 space-y-3">
+                                {selectedFacilities.length > 1 && (
+                                    <div
+                                        role="group"
+                                        aria-label={i18t('personnel.responsibilityFacility')}
+                                        className="flex min-w-0 flex-wrap gap-2"
+                                    >
+                                        {selectedFacilities.map((facilityId) => {
+                                            const facility = facilities.find((item: any) => item.id === facilityId);
+                                            const selected = activeResponsibilityFacilityId === facilityId;
+                                            return (
+                                                <button
+                                                    key={facilityId}
+                                                    type="button"
+                                                    onClick={() => setResponsibilityFacilityId(facilityId)}
+                                                    aria-pressed={selected}
+                                                    className={cn(
+                                                        'min-h-11 max-w-full truncate rounded-lg border px-3 py-2 text-sm',
+                                                        selected
+                                                            ? 'border-n-accent bg-n-accent/10 text-n-accent-light'
+                                                            : 'border-n-border text-n-text-sub hover:bg-n-panel-alt',
+                                                    )}
+                                                >
+                                                    {facility?.name ?? facilityId}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                                {hasResponsibilityFetchInFlight && (
+                                    <p className="text-sm text-n-muted" role="status">
+                                        {i18t('personnel.responsibilitiesLoading')}
+                                    </p>
+                                )}
+                                {failedResponsibilityQueries.length > 0 && (
+                                    <div className="space-y-2" role="alert">
+                                        <p className="text-sm text-n-crit">{i18t('personnel.responsibilitiesLoadFailed')}</p>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                failedResponsibilityQueries.forEach((query) => {
+                                                    void query.refetch();
+                                                });
+                                            }}
+                                            className="btn-secondary min-h-11 text-sm"
+                                        >
+                                            {i18t('components.retry')}
+                                        </button>
+                                    </div>
+                                )}
+                                {activeResponsibilityQuery?.isSuccess && !activeResponsibilityQuery.isFetching && (
+                                    ((activeResponsibilityQuery.data?.data ?? []) as ResponsibilityPart[]).length === 0 ? (
+                                        <p className="text-sm text-n-muted">{i18t('personnel.noComponentsInFacility')}</p>
+                                    ) : (
+                                        <div className="grid min-w-0 grid-cols-1 gap-2">
+                                            {((activeResponsibilityQuery.data?.data ?? []) as ResponsibilityPart[]).map((part) => (
+                                                <label
+                                                    key={part.id}
+                                                    className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 rounded-md p-2 text-sm hover:bg-n-panel-alt"
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={selectedPartIds.includes(part.id)}
+                                                        onChange={() => togglePart(part.id)}
+                                                        className="rounded"
+                                                    />
+                                                    <span className="min-w-0 break-words text-n-text-sub">{part.name}</span>
+                                                </label>
+                                            ))}
+                                        </div>
+                                    )
+                                )}
+                                {responsibilityDataResolved && !responsibilitySelectionValid && (
+                                    <div className="space-y-2" role="alert">
+                                        <p className="text-sm text-n-crit">
+                                            {i18t('personnel.responsibilitiesInvalid')}
+                                        </p>
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedPartIds((current) => current.filter(
+                                                (partId) => partFacilityMap.has(partId),
+                                            ))}
+                                            className="btn-secondary min-h-11 text-sm"
+                                        >
+                                            {i18t('personnel.removeUnavailableResponsibilities')}
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </section>
                     <div className="flex justify-end gap-3 pt-2">
                         <button type="button" onClick={closeModal} className="btn-secondary">{i18t('common.cancel')}</button>
-                        <button type="submit" disabled={createMutation.isPending || updateMutation.isPending} className="btn-primary">
+                        <button
+                            type="submit"
+                            disabled={createMutation.isPending || updateMutation.isPending || !responsibilitySelectionValid}
+                            className="btn-primary"
+                        >
                             {(createMutation.isPending || updateMutation.isPending) ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
                             {editing ? i18t('common.update') : i18t('common.add')}
                         </button>

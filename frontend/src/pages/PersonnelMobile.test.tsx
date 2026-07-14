@@ -7,6 +7,7 @@ const { mockApi } = vi.hoisted(() => ({
         personnel: { getAll: vi.fn() },
         ranks: { getAll: vi.fn() },
         facilities: { getAll: vi.fn() },
+        parts: { getAll: vi.fn() },
     },
 }));
 
@@ -18,6 +19,7 @@ vi.mock('../services/api', () => ({
     },
     ranksAPI: mockApi.ranks,
     facilitiesAPI: mockApi.facilities,
+    partsAPI: mockApi.parts,
 }));
 vi.mock('../hooks/useTerminology', () => ({
     useTerminology: () => ({ facility: 'Facility', facilities: 'Facilities' }),
@@ -93,6 +95,7 @@ describe('Personnel mobile edit affordance', () => {
         });
         mockApi.ranks.getAll.mockResolvedValue({ data: [] });
         mockApi.facilities.getAll.mockResolvedValue({ data: [] });
+        mockApi.parts.getAll.mockResolvedValue({ data: [] });
     });
 
     it('replaces pointer-specific double-click guidance with a visible coarse-pointer edit action', async () => {

@@ -9,6 +9,7 @@ import {
     isAdmin,
     useAuthStore,
 } from "../store/authStore";
+import { useFacilityStore } from "../store/facilityStore";
 
 /**
  * SetupChecklist — Onboarding progress widget for new tenants (Audit S3-T27).
@@ -30,6 +31,7 @@ export default function SetupChecklist({ facilityCount, personnelCount, partsCou
     const { t } = useTranslation();
     const term = useTerminology();
     const user = useAuthStore((state) => state.user);
+    const currentFacilityId = useFacilityStore((state) => state.currentFacilityId);
     const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === "true");
     const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED_KEY) === "true");
     const [confirmingDismiss, setConfirmingDismiss] = useState(false);
@@ -41,11 +43,20 @@ export default function SetupChecklist({ facilityCount, personnelCount, partsCou
         return [
             ...(isAdmin(user) ? [{ key: "facility", done: facilityCount > 0, label: t("onboarding.setup.firstFacility", { defaultValue: "Add your first {{facility}}", facility: term.facility }), to: "/facilities", duration: t("onboarding.setup.duration1m", "1 min") }] : []),
             ...(canManagePersonnel(user) ? [{ key: "personnel", done: personnelCount > 0, label: t("onboarding.setup.firstPersonnel", "Invite your first team member"), to: "/personnel", duration: t("onboarding.setup.duration30s", "30 sec") }] : []),
-            ...(isAdmin(user) ? [{ key: "parts", done: partsCount > 0, label: t("onboarding.setup.firstPart", { defaultValue: "Add your first {{part}}", part: term.part }), to: "/inventory", duration: t("onboarding.setup.duration30s", "30 sec") }] : []),
+            ...(isAdmin(user) ? [{
+                key: "parts",
+                done: partsCount > 0,
+                label: t("onboarding.setup.firstPart", {
+                    defaultValue: "Add your first {{part}}",
+                    part: t("domain.maintainedComponent"),
+                }),
+                to: currentFacilityId ? `/facilities/${currentFacilityId}` : "/facilities",
+                duration: t("onboarding.setup.duration30s", "30 sec"),
+            }] : []),
             ...(canCreateWorkOrder ? [{ key: "wo", done: workOrderCount > 0, label: t("onboarding.setup.firstWO", "Create your first work order"), to: "/work-orders?create=true", duration: t("onboarding.setup.duration1m", "1 min") }] : []),
             ...(isAdmin(user) ? [{ key: "sla", done: slaCount > 0, label: t("onboarding.setup.firstSLA", "Configure your first SLA"), to: "/slas", duration: t("onboarding.setup.duration1m", "1 min") }] : []),
         ];
-    }, [t, term.facility, term.part, user, facilityCount, personnelCount, partsCount, workOrderCount, slaCount]);
+    }, [t, term.facility, user, currentFacilityId, facilityCount, personnelCount, partsCount, workOrderCount, slaCount]);
 
     const completedCount = steps.filter((s) => s.done).length;
     const total = steps.length;

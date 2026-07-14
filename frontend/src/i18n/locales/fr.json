@@ -660,6 +660,10 @@
     "movementReason": "Motif",
     "deleteItem": "Supprimer l'article"
   },
+  "domain": {
+    "maintainedComponent": "Composant entretenu",
+    "stockMaterial": "Article de stock"
+  },
   "personnel": {
     "title": "Gestion du personnel",
     "create": "Nouveau personnel",
@@ -673,6 +677,14 @@
     "startAdding": "Commencez par ajouter du nouveau personnel",
     "fullName": "Nom complet",
     "facilityAssignments": "Affectations aux installations",
+    "componentResponsibilities": "Responsabilités des composants",
+    "responsibilityFacility": "Installation de responsabilité",
+    "selectFacilityForResponsibilities": "Sélectionnez une installation pour attribuer des responsabilités de composants.",
+    "responsibilitiesLoading": "Chargement des responsabilités des composants...",
+    "responsibilitiesLoadFailed": "Impossible de charger les responsabilités des composants.",
+    "noComponentsInFacility": "Aucun composant entretenu dans cette installation.",
+    "responsibilitiesInvalid": "Certaines responsabilités sélectionnées ne sont plus disponibles. Vérifiez-les avant d'enregistrer.",
+    "removeUnavailableResponsibilities": "Retirer les responsabilités indisponibles",
     "editPersonnel": "Modifier le personnel",
     "newPersonnel": "Nouveau personnel",
     "approvalAuthorized": "Autorise a approuver",
@@ -1601,7 +1613,10 @@
     "partsLoadError": "Impossible de charger les composants",
     "partsEmpty": "Aucun composant n'est disponible pour ce système",
     "accessChanged": "Votre accès a changé. Sélectionnez à nouveau le périmètre",
-    "retry": "Réessayer"
+    "retry": "Réessayer",
+    "responsibilityAll": "Tous les composants",
+    "responsibilityMine": "Mes composants attribués",
+    "responsibilityHelp": "Les responsabilités des composants répartissent le travail et n'accordent jamais l'accès aux installations."
   },
   "sectors": {
     "default": "Général",

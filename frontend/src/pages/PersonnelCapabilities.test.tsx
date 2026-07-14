@@ -19,6 +19,7 @@ const { mockApi, mockSelection, mockShowUndo } = vi.hoisted(() => ({
         },
         ranks: { getAll: vi.fn() },
         facilities: { getAll: vi.fn() },
+        parts: { getAll: vi.fn() },
     },
     mockSelection: {
         isSelectionMode: false,
@@ -36,6 +37,7 @@ vi.mock('../services/api', () => ({
     personnelAPI: mockApi.personnel,
     ranksAPI: mockApi.ranks,
     facilitiesAPI: mockApi.facilities,
+    partsAPI: mockApi.parts,
 }));
 vi.mock('../hooks/useTerminology', () => ({
     useTerminology: () => ({ facility: 'Facility', facilities: 'Facilities' }),
@@ -159,6 +161,7 @@ describe('Personnel capability-aware controls', () => {
                 { id: 'facility-b', name: 'Facility B' },
             ],
         });
+        mockApi.parts.getAll.mockResolvedValue({ data: [] });
         useAuthStore.setState({
             token: 'token',
             refreshToken: 'refresh',
@@ -196,6 +199,7 @@ describe('Personnel capability-aware controls', () => {
             expect(mockApi.personnel.update).toHaveBeenCalledWith('person-1', {
                 name: 'Grace Hopper',
                 facilityIds: ['facility-a', 'facility-b'],
+                partIds: [],
             });
         });
     });
@@ -228,6 +232,7 @@ describe('Personnel capability-aware controls', () => {
                 rankId: 'rank-target',
                 role: 'TECHNICIAN',
                 facilityIds: ['facility-a'],
+                partIds: [],
             });
         });
     });

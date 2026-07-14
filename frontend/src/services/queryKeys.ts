@@ -47,6 +47,8 @@ export const queryKeys = {
     // Parts
     parts: {
         bySystem: (systemId: string | undefined) => ['parts', systemId] as const,
+        byFacilityResponsibility: (facilityId: string, responsibility: 'all' | 'mine') =>
+            ['parts', 'facility', facilityId, 'responsibility', responsibility] as const,
     },
 
     // Maintenance

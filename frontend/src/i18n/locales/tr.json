@@ -157,6 +157,10 @@
     "hide": "Gizle",
     "show": "Göster"
   },
+  "domain": {
+    "maintainedComponent": "Bakımı yapılan bileşen",
+    "stockMaterial": "Stok malzemesi"
+  },
   "components": {
     "selectFacilityFirst": "Önce bir tesis seçin",
     "systemsLoading": "Sistemler yükleniyor...",
@@ -167,7 +171,10 @@
     "partsLoadError": "Bileşenler yüklenemedi",
     "partsEmpty": "Bu sistem için kullanılabilir bileşen yok",
     "accessChanged": "Erişiminiz değişti. Kapsamı yeniden seçin",
-    "retry": "Yeniden dene"
+    "retry": "Yeniden dene",
+    "responsibilityAll": "Tüm bileşenler",
+    "responsibilityMine": "Bana atanan bileşenler",
+    "responsibilityHelp": "Bileşen sorumlulukları işi dağıtır; tesis erişimi sağlamaz."
   },
   "sectors": {
     "default": "Genel",
@@ -710,6 +717,14 @@
     "startAdding": "Yeni personel ekleyerek başlayabilirsiniz",
     "fullName": "Ad Soyad",
     "facilityAssignments": "Tesis Atamaları",
+    "componentResponsibilities": "Bileşen Sorumlulukları",
+    "responsibilityFacility": "Sorumluluk tesisi",
+    "selectFacilityForResponsibilities": "Bileşen sorumluluğu atamak için bir tesis seçin.",
+    "responsibilitiesLoading": "Bileşen sorumlulukları yükleniyor...",
+    "responsibilitiesLoadFailed": "Bileşen sorumlulukları yüklenemedi.",
+    "noComponentsInFacility": "Bu tesiste bakımı yapılan bileşen yok.",
+    "responsibilitiesInvalid": "Seçili sorumluluklardan bazıları artık kullanılamıyor. Kaydetmeden önce seçimleri gözden geçirin.",
+    "removeUnavailableResponsibilities": "Kullanılamayan sorumlulukları kaldır",
     "editPersonnel": "Personeli Düzenle",
     "newPersonnel": "Yeni Personel",
     "approvalAuthorized": "Onay Yetkili",

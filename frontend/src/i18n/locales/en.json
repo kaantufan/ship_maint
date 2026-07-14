@@ -157,6 +157,10 @@
     "hide": "Hide",
     "show": "Show"
   },
+  "domain": {
+    "maintainedComponent": "Maintained component",
+    "stockMaterial": "Stock material"
+  },
   "components": {
     "selectFacilityFirst": "Select a facility first",
     "systemsLoading": "Loading systems...",
@@ -167,7 +171,10 @@
     "partsLoadError": "Could not load components",
     "partsEmpty": "No components are available for this system",
     "accessChanged": "Your access changed. Select the scope again",
-    "retry": "Retry"
+    "retry": "Retry",
+    "responsibilityAll": "All components",
+    "responsibilityMine": "My assigned components",
+    "responsibilityHelp": "Component responsibilities distribute work and never grant facility access."
   },
   "sectors": {
     "default": "General",
@@ -710,6 +717,14 @@
     "startAdding": "Start by adding new personnel",
     "fullName": "Full Name",
     "facilityAssignments": "Facility Assignments",
+    "componentResponsibilities": "Component Responsibilities",
+    "responsibilityFacility": "Responsibility facility",
+    "selectFacilityForResponsibilities": "Select a facility to assign component responsibilities.",
+    "responsibilitiesLoading": "Loading component responsibilities...",
+    "responsibilitiesLoadFailed": "Could not load component responsibilities.",
+    "noComponentsInFacility": "No maintained components in this facility.",
+    "responsibilitiesInvalid": "Some selected responsibilities are no longer available. Review them before saving.",
+    "removeUnavailableResponsibilities": "Remove unavailable responsibilities",
     "editPersonnel": "Edit Personnel",
     "newPersonnel": "New Personnel",
     "approvalAuthorized": "Approval Authorized",

@@ -660,6 +660,10 @@
     "movementReason": "原因",
     "deleteItem": "删除物料"
   },
+  "domain": {
+    "maintainedComponent": "维护组件",
+    "stockMaterial": "库存物料"
+  },
   "personnel": {
     "title": "人员管理",
     "create": "新增人员",
@@ -673,6 +677,14 @@
     "startAdding": "开始添加新人员",
     "fullName": "全名",
     "facilityAssignments": "设施分配",
+    "componentResponsibilities": "组件职责",
+    "responsibilityFacility": "职责设施",
+    "selectFacilityForResponsibilities": "请选择一个设施来分配组件职责。",
+    "responsibilitiesLoading": "正在加载组件职责...",
+    "responsibilitiesLoadFailed": "无法加载组件职责。",
+    "noComponentsInFacility": "此设施中没有维护组件。",
+    "responsibilitiesInvalid": "部分所选职责已不可用。请在保存前检查。",
+    "removeUnavailableResponsibilities": "移除不可用职责",
     "editPersonnel": "编辑人员",
     "newPersonnel": "新增人员",
     "approvalAuthorized": "已授权审批",
@@ -1601,7 +1613,10 @@
     "partsLoadError": "无法加载组件",
     "partsEmpty": "此系统没有可用组件",
     "accessChanged": "您的访问权限已更改。请重新选择范围",
-    "retry": "重试"
+    "retry": "重试",
+    "responsibilityAll": "所有组件",
+    "responsibilityMine": "分配给我的组件",
+    "responsibilityHelp": "组件职责仅用于分配工作，绝不会授予设施访问权限。"
   },
   "sectors": {
     "default": "通用",

@@ -660,6 +660,10 @@
     "movementReason": "理由",
     "deleteItem": "品目を削除"
   },
+  "domain": {
+    "maintainedComponent": "保全対象コンポーネント",
+    "stockMaterial": "在庫資材"
+  },
   "personnel": {
     "title": "人員管理",
     "create": "新規人員",
@@ -673,6 +677,14 @@
     "startAdding": "新しい人員を追加して始めましょう",
     "fullName": "氏名",
     "facilityAssignments": "施設の割り当て",
+    "componentResponsibilities": "コンポーネント担当",
+    "responsibilityFacility": "担当施設",
+    "selectFacilityForResponsibilities": "コンポーネント担当を割り当てる施設を選択してください。",
+    "responsibilitiesLoading": "コンポーネント担当を読み込んでいます...",
+    "responsibilitiesLoadFailed": "コンポーネント担当を読み込めませんでした。",
+    "noComponentsInFacility": "この施設には保全対象コンポーネントがありません。",
+    "responsibilitiesInvalid": "選択した担当の一部は利用できなくなりました。保存する前に確認してください。",
+    "removeUnavailableResponsibilities": "利用できない担当を削除",
     "editPersonnel": "人員を編集",
     "newPersonnel": "新規人員",
     "approvalAuthorized": "承認権限あり",
@@ -1601,7 +1613,10 @@
     "partsLoadError": "コンポーネントを読み込めませんでした",
     "partsEmpty": "このシステムで利用できるコンポーネントはありません",
     "accessChanged": "アクセス権が変更されました。範囲を再選択してください",
-    "retry": "再試行"
+    "retry": "再試行",
+    "responsibilityAll": "すべてのコンポーネント",
+    "responsibilityMine": "自分の担当コンポーネント",
+    "responsibilityHelp": "コンポーネント担当は作業を分担するもので、施設へのアクセス権を付与するものではありません。"
   },
   "sectors": {
     "default": "一般",

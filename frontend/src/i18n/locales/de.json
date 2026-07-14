@@ -660,6 +660,10 @@
     "movementReason": "Grund",
     "deleteItem": "Artikel löschen"
   },
+  "domain": {
+    "maintainedComponent": "Instandgehaltene Komponente",
+    "stockMaterial": "Lagermaterial"
+  },
   "personnel": {
     "title": "Personalverwaltung",
     "create": "Neues Personal",
@@ -673,6 +677,14 @@
     "startAdding": "Beginnen Sie mit dem Hinzufugen von neuem Personal",
     "fullName": "Vollstandiger Name",
     "facilityAssignments": "Anlagenzuweisungen",
+    "componentResponsibilities": "Komponentenverantwortungen",
+    "responsibilityFacility": "Standort für Verantwortungen",
+    "selectFacilityForResponsibilities": "Wählen Sie einen Standort aus, um Komponentenverantwortungen zuzuweisen.",
+    "responsibilitiesLoading": "Komponentenverantwortungen werden geladen...",
+    "responsibilitiesLoadFailed": "Komponentenverantwortungen konnten nicht geladen werden.",
+    "noComponentsInFacility": "An diesem Standort gibt es keine instandgehaltenen Komponenten.",
+    "responsibilitiesInvalid": "Einige ausgewählte Verantwortungen sind nicht mehr verfügbar. Prüfen Sie sie vor dem Speichern.",
+    "removeUnavailableResponsibilities": "Nicht verfügbare Verantwortungen entfernen",
     "editPersonnel": "Personal bearbeiten",
     "newPersonnel": "Neues Personal",
     "approvalAuthorized": "Genehmigung autorisiert",
@@ -1579,7 +1591,10 @@
     "partsLoadError": "Komponenten konnten nicht geladen werden",
     "partsEmpty": "Für dieses System sind keine Komponenten verfügbar",
     "accessChanged": "Ihr Zugriff hat sich geändert. Wählen Sie den Bereich erneut aus",
-    "retry": "Erneut versuchen"
+    "retry": "Erneut versuchen",
+    "responsibilityAll": "Alle Komponenten",
+    "responsibilityMine": "Meine zugewiesenen Komponenten",
+    "responsibilityHelp": "Komponentenverantwortungen verteilen Arbeit und gewähren niemals Standortzugriff."
   },
   "sectors": {
     "agriculture": "Landwirtschaft",

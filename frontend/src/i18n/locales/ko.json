@@ -660,6 +660,10 @@
     "movementReason": "사유",
     "deleteItem": "항목 삭제"
   },
+  "domain": {
+    "maintainedComponent": "유지보수 대상 구성요소",
+    "stockMaterial": "재고 자재"
+  },
   "personnel": {
     "title": "인원 관리",
     "create": "새 인원",
@@ -673,6 +677,14 @@
     "startAdding": "새 인원을 추가하여 시작하세요",
     "fullName": "성명",
     "facilityAssignments": "시설 배정",
+    "componentResponsibilities": "구성요소 담당",
+    "responsibilityFacility": "담당 시설",
+    "selectFacilityForResponsibilities": "구성요소 담당을 지정할 시설을 선택하세요.",
+    "responsibilitiesLoading": "구성요소 담당을 불러오는 중...",
+    "responsibilitiesLoadFailed": "구성요소 담당을 불러오지 못했습니다.",
+    "noComponentsInFacility": "이 시설에는 유지보수 대상 구성요소가 없습니다.",
+    "responsibilitiesInvalid": "선택한 담당 중 일부를 더 이상 사용할 수 없습니다. 저장하기 전에 확인하세요.",
+    "removeUnavailableResponsibilities": "사용할 수 없는 담당 제거",
     "editPersonnel": "인원 편집",
     "newPersonnel": "새 인원",
     "approvalAuthorized": "승인 권한 있음",
@@ -1601,7 +1613,10 @@
     "partsLoadError": "구성 요소를 불러올 수 없습니다",
     "partsEmpty": "이 시스템에서 사용할 수 있는 구성 요소가 없습니다",
     "accessChanged": "접근 권한이 변경되었습니다. 범위를 다시 선택하세요",
-    "retry": "다시 시도"
+    "retry": "다시 시도",
+    "responsibilityAll": "모든 구성요소",
+    "responsibilityMine": "내 담당 구성요소",
+    "responsibilityHelp": "구성요소 담당은 작업을 배분할 뿐 시설 접근 권한을 부여하지 않습니다."
   },
   "sectors": {
     "default": "일반",

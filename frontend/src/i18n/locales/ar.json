@@ -660,6 +660,10 @@
     "movementReason": "السبب",
     "deleteItem": "حذف الصنف"
   },
+  "domain": {
+    "maintainedComponent": "مكوّن خاضع للصيانة",
+    "stockMaterial": "مادة مخزنة"
+  },
   "personnel": {
     "title": "إدارة الموظفين",
     "create": "موظف جديد",
@@ -673,6 +677,14 @@
     "startAdding": "ابدأ بإضافة موظفين جدد",
     "fullName": "الاسم الكامل",
     "facilityAssignments": "تعيينات المنشآت",
+    "componentResponsibilities": "مسؤوليات المكوّنات",
+    "responsibilityFacility": "منشأة المسؤولية",
+    "selectFacilityForResponsibilities": "اختر منشأة لتعيين مسؤوليات المكوّنات.",
+    "responsibilitiesLoading": "جارٍ تحميل مسؤوليات المكوّنات...",
+    "responsibilitiesLoadFailed": "تعذر تحميل مسؤوليات المكوّنات.",
+    "noComponentsInFacility": "لا توجد مكوّنات خاضعة للصيانة في هذه المنشأة.",
+    "responsibilitiesInvalid": "بعض المسؤوليات المحددة لم تعد متاحة. راجعها قبل الحفظ.",
+    "removeUnavailableResponsibilities": "إزالة المسؤوليات غير المتاحة",
     "editPersonnel": "تعديل الموظف",
     "newPersonnel": "موظف جديد",
     "approvalAuthorized": "مفوّض بالموافقة",
@@ -1601,7 +1613,10 @@
     "partsLoadError": "تعذر تحميل المكونات",
     "partsEmpty": "لا توجد مكونات متاحة لهذا النظام",
     "accessChanged": "تغيرت صلاحية وصولك. اختر النطاق مرة أخرى",
-    "retry": "إعادة المحاولة"
+    "retry": "إعادة المحاولة",
+    "responsibilityAll": "كل المكوّنات",
+    "responsibilityMine": "المكوّنات المسندة إليّ",
+    "responsibilityHelp": "توزّع مسؤوليات المكوّنات العمل ولا تمنح مطلقًا صلاحية الوصول إلى المنشأة."
   },
   "sectors": {
     "default": "عام",
