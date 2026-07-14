@@ -3,8 +3,9 @@ import { chmod, mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile } from 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deflateSync } from 'node:zlib';
 import { checkRelease } from './release-check.mjs';
-import { ROUTES } from './config.mjs';
+import { ROUTES, SITE_ORIGIN } from './config.mjs';
 import { en } from './content/en.mjs';
 import { tr } from './content/tr.mjs';
 import { LEGAL_DOCUMENTS, PUBLIC_CLAIMS } from './content/claims.mjs';
@@ -30,6 +31,127 @@ const PUBLIC_DIR_MODE = 0o755;
 const PUBLIC_FILE_MODE = 0o644;
 const publicSourceDir = path.join(repoRoot, 'scripts/landing/public-src');
 const forbiddenSourceBasename = /(?:^\.DS_Store$|~$|\.(?:map|zip|backup|bak|old|orig|tmp|swp|log|pem|key)(?:$|\.)|\.tar)/i;
+
+let crcTable;
+
+function getCrcTable() {
+  if (crcTable) return crcTable;
+  crcTable = Array.from({ length: 256 }, (_, value) => {
+    let crc = value;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc & 1) ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+    return crc >>> 0;
+  });
+  return crcTable;
+}
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  const table = getCrcTable();
+  for (const byte of bytes) crc = table[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, payload) {
+  const name = Buffer.from(type, 'ascii');
+  const body = Buffer.concat([name, payload]);
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(payload.length, 0);
+  const checksum = Buffer.alloc(4);
+  checksum.writeUInt32BE(crc32(body), 0);
+  return Buffer.concat([header, body, checksum]);
+}
+
+function createPng(size) {
+  const paper = [0xf3, 0xed, 0xe3, 0xff];
+  const amber = [0xf0, 0xa2, 0x3a, 0xff];
+  const petroleum = [0x0b, 0x3b, 0x45, 0xff];
+  const pixels = Buffer.alloc(size * (size * 4 + 1));
+  const inRange = (value, start, end) => value >= size * start && value <= size * end;
+  const setColor = (target, offset, color) => {
+    target[offset] = color[0];
+    target[offset + 1] = color[1];
+    target[offset + 2] = color[2];
+    target[offset + 3] = color[3];
+  };
+
+  for (let y = 0; y < size; y += 1) {
+    const row = y * (size * 4 + 1);
+    pixels[row] = 0;
+    for (let x = 0; x < size; x += 1) {
+      const offset = row + 1 + x * 4;
+      const leftBar = inRange(x, 0.2, 0.34) && inRange(y, 0.18, 0.82);
+      const rightBar = inRange(x, 0.66, 0.8) && inRange(y, 0.18, 0.82);
+      const diagonalCenter = 0.34 + ((y / size - 0.18) / 0.64) * 0.38;
+      const diagonal = inRange(y, 0.18, 0.82) && Math.abs(x / size - diagonalCenter) <= 0.07;
+      if (leftBar || rightBar || diagonal) setColor(pixels, offset, petroleum);
+      else if (inRange(x, 0.08, 0.92) && inRange(y, 0.08, 0.92)) setColor(pixels, offset, amber);
+      else setColor(pixels, offset, paper);
+    }
+  }
+
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header[8] = 8;
+  header[9] = 6;
+  const imageData = deflateSync(pixels, { level: 9 });
+  return Buffer.concat([signature, pngChunk('IHDR', header), pngChunk('IDAT', imageData), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
+function createIco() {
+  const png = createPng(32);
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(1, 4);
+  const entry = Buffer.alloc(16);
+  entry[0] = 32;
+  entry[1] = 32;
+  entry[2] = 0;
+  entry[3] = 0;
+  entry.writeUInt16LE(1, 4);
+  entry.writeUInt16LE(32, 6);
+  entry.writeUInt32LE(png.length, 8);
+  entry.writeUInt32LE(22, 12);
+  return Buffer.concat([header, entry, png]);
+}
+
+function xmlEscape(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[character]));
+}
+
+function renderSitemap(routes) {
+  const urls = routes.flatMap((route) => [route.tr, route.en]).map((href) => `    <url><loc>${xmlEscape(`${SITE_ORIGIN}${href}`)}</loc></url>`).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
+}
+
+async function writeGeneratedMetaFiles(outDir, fsOps, routes) {
+  const manifest = {
+    name: 'Neryth',
+    short_name: 'Neryth',
+    description: 'Bakım operasyonları için kayıt zinciri.',
+    start_url: '/landing.html',
+    scope: '/',
+    display: 'standalone',
+    theme_color: '#0b3b45',
+    background_color: '#f3ede3',
+    icons: [
+      { src: '/favicon-192.png', sizes: '192x192', type: 'image/png' },
+      { src: '/favicon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+    ],
+  };
+  const files = [
+    ['favicon.ico', createIco()],
+    ['favicon-192.png', createPng(192)],
+    ['favicon-512.png', createPng(512)],
+    ['site.webmanifest', `${JSON.stringify(manifest, null, 2)}\n`],
+    ['robots.txt', `User-agent: *\nAllow: /\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`],
+    ['sitemap.xml', renderSitemap(routes)],
+  ];
+  for (const [file, body] of files) await fsOps.writeFile(path.join(outDir, file), body);
+  return files.map(([file]) => file);
+}
 
 function assertSafeTarget(target) {
   const isRepoAncestor = repoRoot.startsWith(`${target}${path.sep}`);
@@ -179,6 +301,7 @@ async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
     assets.push(emitted);
   }
   await fsOps.writeFile(path.join(outDir, marker), 'generated\n');
+  const generatedMetaFiles = await writeGeneratedMetaFiles(outDir, fsOps, routes);
   const htmlFiles = [];
   for (const locale of ['tr', 'en']) {
     for (const route of routes) {
@@ -189,7 +312,7 @@ async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
       htmlFiles.push(outputPath);
     }
   }
-  return { files: [marker, ...htmlFiles, ...assets], assetMap, releaseGate };
+  return { files: [marker, ...generatedMetaFiles, ...htmlFiles, ...assets], assetMap, releaseGate };
 }
 
 export async function buildLanding({ outDir = defaultOut, publish = true, fsOps: providedFsOps, sourceDir = publicSourceDir } = {}) {

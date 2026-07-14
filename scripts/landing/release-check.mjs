@@ -14,6 +14,13 @@ const forbiddenText = [
 ];
 const forbiddenExt = /\.(?:map|zip|bak|backup|log|pem|key|tar|tar\.gz|tgz|7z|rar|old|orig|tmp|swp|DS_Store)$/i;
 const allowedHosts = new Set(['neryth.com', 'app.neryth.com', 'schema.org']);
+// XML/SVG namespace identifiers are inert metadata, not browser fetch origins.
+// They are allowed only as exact standards namespaces used by generated assets.
+const allowedNamespaceUrls = new Set([
+  'https://www.w3.org/2000/svg',
+  'http://www.w3.org/2000/svg',
+  'http://www.sitemaps.org/schemas/sitemap/0.9',
+]);
 const absoluteOrigin = /\bhttps?:\/\/[^\s"'<>`]+/gi;
 const protocolRelativeOrigin = /(?<!:)\/\/[^\s"'<>`]+/gi;
 
@@ -57,7 +64,8 @@ function assertAllowedOrigins(body, file) {
     } catch {
       throw new Error(`undeclared external origin: ${file}`);
     }
-    if (parsed.username || parsed.password || !allowedHosts.has(parsed.hostname.toLowerCase())) {
+    const namespaceUrl = `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/$/, '')}`;
+    if (parsed.username || parsed.password || (!allowedHosts.has(parsed.hostname.toLowerCase()) && !allowedNamespaceUrls.has(namespaceUrl))) {
       throw new Error(`undeclared external origin: ${file}`);
     }
   }

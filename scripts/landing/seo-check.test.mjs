@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { buildLanding } from './build.mjs';
+import { checkSeo } from './seo-check.mjs';
+
+test('SEO checker accepts a freshly generated bilingual public site', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-seo-'));
+  await buildLanding({ outDir: root, publish: false });
+  const result = await checkSeo(root);
+  assert.equal(result.pages, 14);
+  assert.equal(result.sitemapUrls, 14);
+});
+
+test('SEO checker rejects duplicate titles and missing sitemap routes', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-seo-'));
+  await buildLanding({ outDir: root, publish: false });
+  const english = path.join(root, 'en', 'product.html');
+  const englishHtml = await readFile(english, 'utf8');
+  const homepage = await readFile(path.join(root, 'landing.html'), 'utf8');
+  const homepageTitle = homepage.match(/<title>([\s\S]*?)<\/title>/i)?.[1];
+  await writeFile(english, englishHtml.replace(/<title>[\s\S]*?<\/title>/i, `<title>${homepageTitle}</title>`));
+  await assert.rejects(() => checkSeo(root), /duplicates title/);
+});

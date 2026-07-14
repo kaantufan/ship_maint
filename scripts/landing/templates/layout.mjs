@@ -154,6 +154,8 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
     routeId === 'home' ? renderAssetScript(assetMap, 'js/motion.js') : '',
     routeId === 'home' ? renderAssetScript(assetMap, 'js/work-order-story.js') : '',
   ].filter(Boolean).join('\n    ');
+  const socialCard = assetMap?.['meta/social-card.svg'] || assetMap?.['social-card.svg'];
+  const socialImage = socialCard ? `${SITE_ORIGIN}/${socialCard}` : '';
   return `<!doctype html>
 <html lang="${escapeHtml(language.locale)}">
   <head>
@@ -164,6 +166,8 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
     <link rel="alternate" hreflang="${escapeHtml(locale)}" href="${escapeHtml(canonical)}">
     <link rel="alternate" hreflang="${escapeHtml(alternateLocale)}" href="${escapeHtml(alternate)}">
     <link rel="alternate" hreflang="x-default" href="${escapeHtml(absoluteRouteHref(route, 'tr'))}">
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
+    <link rel="manifest" href="/site.webmanifest">
     ${stylesheets}
     <title>${escapeHtml(pageTitle)}</title>
     <meta property="og:type" content="website">
@@ -172,9 +176,13 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
     <meta property="og:title" content="${escapeHtml(pageTitle)}">
     <meta property="og:description" content="${escapeHtml(pageDescription)}">
     <meta property="og:url" content="${escapeHtml(canonical)}">
-    <meta name="twitter:card" content="summary">
+    ${socialImage ? `<meta property="og:image" content="${escapeHtml(socialImage)}">
+    <meta property="og:image:alt" content="Neryth — Bakım operasyonları için kayıt zinciri">` : ''}
+    <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="${escapeHtml(pageTitle)}">
     <meta name="twitter:description" content="${escapeHtml(pageDescription)}">
+    ${socialImage ? `<meta name="twitter:image" content="${escapeHtml(socialImage)}">
+    <meta name="twitter:image:alt" content="Neryth — Bakım operasyonları için kayıt zinciri">` : ''}
   </head>
   <body>
     <a class="skip-link" href="#main-content">${escapeHtml(locale === 'tr' ? 'İçeriğe geç' : 'Skip to content')}</a>
