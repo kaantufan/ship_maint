@@ -55,9 +55,18 @@ describe('CP2 staged inventory migration contract', () => {
         expect(sql).toContain("\"type\" IN ('IN', 'OUT') AND \"quantity\" > 0");
         expect(sql).not.toMatch(/UPDATE\s+"(?:inventory_items|stock_movements)"/i);
         expect(sql).not.toMatch(/SET\s+NOT\s+NULL/i);
-        expect(sql).toContain('ON DELETE SET NULL ON UPDATE CASCADE NOT VALID');
+        expect(sql).toContain('ON DELETE SET NULL ON UPDATE NO ACTION NOT VALID');
         expect(sql).not.toMatch(/inventory_commands_actorId_fkey[\s\S]{0,180}\("actorId",\s*"companyId"\)/);
         expect(sql).not.toMatch(/ON DELETE CASCADE/);
+        for (const constraint of [
+            'stock_movements_workOrderId_fkey',
+            'stock_movements_maintenanceRecordId_fkey',
+        ]) {
+            expect(sql).toMatch(new RegExp(
+                `ADD CONSTRAINT "${constraint}"[\\s\\S]{0,220}ON DELETE RESTRICT ON UPDATE NO ACTION NOT VALID`,
+            ));
+        }
+        expect(sql).toMatch(/ADD CONSTRAINT "stock_movements_performedById_fkey"[\s\S]{0,220}ON DELETE SET NULL ON UPDATE NO ACTION NOT VALID/);
     });
 
     it('makes expansion and backfill atomic while leaving the concurrent index unwrapped', () => {
@@ -109,8 +118,9 @@ describe('CP2 staged inventory migration contract', () => {
         expect(resolver).toContain('work_order."systemId"');
         expect(resolver).toContain('work_order."partId"');
         expect(resolver).toContain('maintenance."partId"');
-        expect(resolver).toMatch(/work_order_id IS NOT NULL[\s\S]*work_order_found = false[\s\S]*is_valid := false/);
-        expect(resolver).toMatch(/maintenance_record_id IS NOT NULL[\s\S]*maintenance_found = false[\s\S]*is_valid := false/);
+        expect(resolver).toMatch(/FROM "work_orders" work_order[\s\S]*?;\s*IF NOT FOUND THEN[\s\S]*is_valid := false/);
+        expect(resolver).toMatch(/FROM "maintenance_records" maintenance[\s\S]*?;\s*IF NOT FOUND THEN[\s\S]*is_valid := false/);
+        expect(resolver).not.toMatch(/(?:work_order_found|maintenance_found)\s*=\s*false/);
         expect(resolver).toContain('internal parent facility disagreement');
         expect(sql).toContain('JOIN LATERAL resolve_inventory_movement_parent_facility');
         expect((sql.match(/resolve_inventory_movement_parent_facility\(/g) ?? []).length).toBeGreaterThanOrEqual(4);

@@ -28,6 +28,9 @@ describe('CP2 inventory Prisma schema contract', () => {
         expect(item).toMatch(/facility\s+Facility\?\s+@relation\(fields: \[facilityId, companyId\], references: \[id, companyId\], onDelete: Restrict, onUpdate: NoAction\)/);
         expect(movement).toMatch(/inventoryItem\s+InventoryItem\s+@relation\(fields: \[inventoryItemId, companyId\], references: \[id, companyId\], onDelete: Restrict, onUpdate: NoAction\)/);
         expect(movement).toMatch(/facility\s+Facility\?\s+@relation\(fields: \[facilityId, companyId\], references: \[id, companyId\], onDelete: Restrict, onUpdate: NoAction\)/);
+        expect(movement).toMatch(/maintenanceRecord\s+MaintenanceRecord\?\s+@relation\(fields: \[maintenanceRecordId\], references: \[id\], onDelete: Restrict, onUpdate: NoAction\)/);
+        expect(movement).toMatch(/workOrder\s+WorkOrder\?\s+@relation\("WorkOrderMovements", fields: \[workOrderId\], references: \[id\], onDelete: Restrict, onUpdate: NoAction\)/);
+        expect(movement).toMatch(/performedBy\s+User\?\s+@relation\(fields: \[performedById\], references: \[id\], onDelete: SetNull, onUpdate: NoAction\)/);
         expect(movement).not.toMatch(/inventoryItem[^\n]*onDelete: Cascade/);
         expect(movement).not.toMatch(/facility[^\n]*onDelete: Cascade/);
         expect(movement).toMatch(/company\s+Company\s+@relation\([^\n]*onDelete: Restrict, onUpdate: NoAction\)/);
@@ -61,6 +64,7 @@ describe('CP2 inventory Prisma schema contract', () => {
     it('preserves actor history with SetNull only where a name snapshot exists', () => {
         const command = model('InventoryCommand');
         expect(command).toMatch(/actor\s+User\?\s+@relation\([^\n]*onDelete: SetNull/);
+        expect(command).toMatch(/actor\s+User\?\s+@relation\([^\n]*onDelete: SetNull, onUpdate: NoAction\)/);
         expect(command).toContain('actorNameSnapshot');
         expect(command).not.toMatch(/company[^\n]*onDelete: Cascade/);
         expect(command).not.toMatch(/movements[^\n]*@relation/);

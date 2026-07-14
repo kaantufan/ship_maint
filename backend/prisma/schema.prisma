@@ -963,7 +963,7 @@ model InventoryCommand {
 
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  actor     User?   @relation("InventoryCommandActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actor     User?   @relation("InventoryCommandActor", fields: [actorId], references: [id], onDelete: SetNull, onUpdate: NoAction)
   movements StockMovement[]
 
   @@unique([id, companyId])
@@ -991,14 +991,14 @@ model StockMovement {
   inventoryCommand   InventoryCommand? @relation(fields: [inventoryCommandId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
 
   maintenanceRecordId String?
-  maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: SetNull)
+  maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   workOrderId String?
-  workOrder   WorkOrder? @relation("WorkOrderMovements", fields: [workOrderId], references: [id], onDelete: SetNull)
+  workOrder   WorkOrder? @relation("WorkOrderMovements", fields: [workOrderId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   performedById           String?
   performedByNameSnapshot String?
-  performedBy             User?   @relation(fields: [performedById], references: [id], onDelete: SetNull)
+  performedBy             User?   @relation(fields: [performedById], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)

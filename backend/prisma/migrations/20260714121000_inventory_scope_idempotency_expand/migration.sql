@@ -61,6 +61,12 @@ ALTER TABLE "stock_movements"
     DROP CONSTRAINT IF EXISTS "stock_movements_companyId_fkey";
 ALTER TABLE "bill_of_materials"
     DROP CONSTRAINT IF EXISTS "bill_of_materials_companyId_fkey";
+ALTER TABLE "stock_movements"
+    DROP CONSTRAINT IF EXISTS "stock_movements_workOrderId_fkey";
+ALTER TABLE "stock_movements"
+    DROP CONSTRAINT IF EXISTS "stock_movements_maintenanceRecordId_fkey";
+ALTER TABLE "stock_movements"
+    DROP CONSTRAINT IF EXISTS "stock_movements_performedById_fkey";
 
 DO $$
 BEGIN
@@ -123,7 +129,28 @@ BEGIN
         ALTER TABLE "inventory_commands"
             ADD CONSTRAINT "inventory_commands_actorId_fkey"
             FOREIGN KEY ("actorId") REFERENCES "users" ("id")
-            ON DELETE SET NULL ON UPDATE CASCADE NOT VALID;
+            ON DELETE SET NULL ON UPDATE NO ACTION NOT VALID;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'stock_movements_workOrderId_fkey') THEN
+        ALTER TABLE "stock_movements"
+            ADD CONSTRAINT "stock_movements_workOrderId_fkey"
+            FOREIGN KEY ("workOrderId") REFERENCES "work_orders" ("id")
+            ON DELETE RESTRICT ON UPDATE NO ACTION NOT VALID;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'stock_movements_maintenanceRecordId_fkey') THEN
+        ALTER TABLE "stock_movements"
+            ADD CONSTRAINT "stock_movements_maintenanceRecordId_fkey"
+            FOREIGN KEY ("maintenanceRecordId") REFERENCES "maintenance_records" ("id")
+            ON DELETE RESTRICT ON UPDATE NO ACTION NOT VALID;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'stock_movements_performedById_fkey') THEN
+        ALTER TABLE "stock_movements"
+            ADD CONSTRAINT "stock_movements_performedById_fkey"
+            FOREIGN KEY ("performedById") REFERENCES "users" ("id")
+            ON DELETE SET NULL ON UPDATE NO ACTION NOT VALID;
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'stock_movements_companyId_fkey') THEN

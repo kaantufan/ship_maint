@@ -144,8 +144,6 @@ LANGUAGE plpgsql
 STABLE
 AS $$
 DECLARE
-    work_order_found BOOLEAN := false;
-    maintenance_found BOOLEAN := false;
     work_order_valid BOOLEAN := true;
     maintenance_valid BOOLEAN := true;
     work_order_facility_id TEXT;
@@ -166,18 +164,16 @@ BEGIN
         SELECT
             work_order."facilityId",
             work_order."systemId",
-            work_order."partId",
-            true
+            work_order."partId"
           INTO
             work_order_direct_facility_id,
             work_order_system_id,
-            work_order_part_id,
-            work_order_found
+            work_order_part_id
           FROM "work_orders" work_order
          WHERE work_order."id" = work_order_id
            AND work_order."companyId" = p_company_id;
 
-        IF work_order_found = false THEN
+        IF NOT FOUND THEN
             is_valid := false;
             reason := 'work-order parent is missing or foreign';
             RETURN NEXT;
@@ -192,7 +188,7 @@ BEGIN
               work_order_system_id,
               work_order_part_id
           ) evidence;
-        IF work_order_valid = false THEN
+        IF work_order_valid IS NOT TRUE THEN
             is_valid := false;
             reason := work_order_reason;
             RETURN NEXT;
@@ -201,13 +197,13 @@ BEGIN
     END IF;
 
     IF maintenance_record_id IS NOT NULL THEN
-        SELECT maintenance."partId", true
-          INTO maintenance_part_id, maintenance_found
+        SELECT maintenance."partId"
+          INTO maintenance_part_id
           FROM "maintenance_records" maintenance
          WHERE maintenance."id" = maintenance_record_id
            AND maintenance."companyId" = p_company_id;
 
-        IF maintenance_found = false THEN
+        IF NOT FOUND THEN
             is_valid := false;
             reason := 'maintenance parent is missing or foreign';
             RETURN NEXT;
@@ -217,7 +213,7 @@ BEGIN
         SELECT evidence.is_valid, evidence.facility_id, evidence.reason
           INTO maintenance_valid, maintenance_facility_id, maintenance_reason
           FROM resolve_maintenance_facility_evidence(p_company_id, maintenance_part_id) evidence;
-        IF maintenance_valid = false THEN
+        IF maintenance_valid IS NOT TRUE THEN
             is_valid := false;
             reason := maintenance_reason;
             RETURN NEXT;
@@ -439,7 +435,7 @@ consistent_movement_candidates AS (
         evidence."companyId",
         COALESCE(evidence.parent_facility_id, evidence.item_facility_id) AS candidate_facility_id
     FROM movement_parent_evidence evidence
-    WHERE evidence.parent_is_valid = true
+    WHERE evidence.parent_is_valid IS TRUE
       AND (
           evidence.parent_facility_id IS NULL
           OR evidence.item_facility_id IS NULL
@@ -498,7 +494,7 @@ BEGIN
         ) resolver ON true
         WHERE movement."facilityId" IS NOT NULL
           AND (
-              resolver.is_valid = false
+              resolver.is_valid IS NOT TRUE
               OR (resolver.facility_id IS NOT NULL AND resolver.facility_id IS DISTINCT FROM movement."facilityId")
               OR (item."facilityId" IS NOT NULL AND item."facilityId" IS DISTINCT FROM movement."facilityId")
           )
@@ -546,6 +542,12 @@ ALTER TABLE "bill_of_materials"
     VALIDATE CONSTRAINT "bill_of_materials_inventoryItemId_companyId_fkey";
 ALTER TABLE "stock_movements"
     VALIDATE CONSTRAINT "stock_movements_companyId_fkey";
+ALTER TABLE "stock_movements"
+    VALIDATE CONSTRAINT "stock_movements_workOrderId_fkey";
+ALTER TABLE "stock_movements"
+    VALIDATE CONSTRAINT "stock_movements_maintenanceRecordId_fkey";
+ALTER TABLE "stock_movements"
+    VALIDATE CONSTRAINT "stock_movements_performedById_fkey";
 ALTER TABLE "bill_of_materials"
     VALIDATE CONSTRAINT "bill_of_materials_companyId_fkey";
 ALTER TABLE "inventory_commands"
@@ -646,7 +648,7 @@ BEGIN
         WHERE movement."inventoryItemId" = NEW."id"
           AND movement."companyId" = NEW."companyId"
           AND (
-              resolver.is_valid = false
+              resolver.is_valid IS NOT TRUE
               OR (resolver.facility_id IS NOT NULL AND resolver.facility_id IS DISTINCT FROM NEW."facilityId")
               OR (movement."facilityId" IS NOT NULL AND movement."facilityId" IS DISTINCT FROM NEW."facilityId")
           )
@@ -824,7 +826,7 @@ BEGIN
           NEW."workOrderId",
           NEW."maintenanceRecordId"
       ) resolver;
-    IF parent_is_valid = false THEN
+    IF parent_is_valid IS NOT TRUE THEN
         RAISE EXCEPTION 'invalid movement parent evidence: %', parent_invalid_reason;
     END IF;
     IF parent_facility_id IS NOT NULL
@@ -979,7 +981,7 @@ BEGIN
               NEW."systemId",
               NEW."partId"
           ) evidence;
-        IF target_is_valid = false THEN
+        IF target_is_valid IS NOT TRUE THEN
             RAISE EXCEPTION 'invalid work-order parent mutation: %', target_invalid_reason;
         END IF;
 
@@ -992,7 +994,7 @@ BEGIN
                 movement."maintenanceRecordId"
             ) resolver ON true
             WHERE movement."workOrderId" = OLD."id"
-              AND resolver.is_valid = false
+              AND resolver.is_valid IS NOT TRUE
         ) THEN
             RAISE EXCEPTION 'invalid persisted movement parent blocks work-order mutation';
         END IF;
@@ -1010,7 +1012,7 @@ BEGIN
         SELECT evidence.is_valid, evidence.facility_id, evidence.reason
           INTO target_is_valid, target_facility_id, target_invalid_reason
           FROM resolve_maintenance_facility_evidence(NEW."companyId", NEW."partId") evidence;
-        IF target_is_valid = false THEN
+        IF target_is_valid IS NOT TRUE THEN
             RAISE EXCEPTION 'invalid maintenance parent mutation: %', target_invalid_reason;
         END IF;
 
@@ -1023,7 +1025,7 @@ BEGIN
                 movement."maintenanceRecordId"
             ) resolver ON true
             WHERE movement."maintenanceRecordId" = OLD."id"
-              AND resolver.is_valid = false
+              AND resolver.is_valid IS NOT TRUE
         ) THEN
             RAISE EXCEPTION 'invalid persisted movement parent blocks maintenance mutation';
         END IF;
