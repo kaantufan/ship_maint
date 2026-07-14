@@ -41,7 +41,7 @@ function moveTab(currentId, direction) {
   const index = tabs.findIndex((tab) => tab.dataset.sectorTab === currentId);
   if (index < 0) return;
   const nextIndex = (index + direction + tabs.length) % tabs.length;
-  activateSector(tabs[nextIndex].dataset.sectorTab, { updateHash: true, focus: true });
+  activateSector(tabs[nextIndex].dataset.sectorTab, { updateHash: true, focus: true, scroll: true });
 }
 
 if (root) {
@@ -60,10 +60,10 @@ if (root) {
         moveTab(tab.dataset.sectorTab, -1);
       } else if (event.key === 'Home') {
         event.preventDefault();
-        activateSector(tabs[0].dataset.sectorTab, { updateHash: true, focus: true });
+        activateSector(tabs[0].dataset.sectorTab, { updateHash: true, focus: true, scroll: true });
       } else if (event.key === 'End') {
         event.preventDefault();
-        activateSector(tabs.at(-1).dataset.sectorTab, { updateHash: true, focus: true });
+        activateSector(tabs.at(-1).dataset.sectorTab, { updateHash: true, focus: true, scroll: true });
       }
     });
   }
