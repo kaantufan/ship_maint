@@ -202,13 +202,13 @@ sub-checkpoint starts until the previous commit has an independent
 
 ### Task 11: Contain temporary pre-CP3 writers
 
-#### Task 11.1: Temporary maintenance and purchase-order writers
+#### Task 11.1: Temporary maintenance and purchase-order writers — COMPLETE (`ab31a73`, reviewer 0/0/0/0/0)
 
-- [ ] **Step 1:** Add one transaction-local linked-stock-delta helper rather than copying CAS logic. It requires mapped same-facility items, safe-integer quantities, version/stock predicates, version increment, and immutable facility snapshots.
-- [ ] **Step 2:** Until CP3 removes maintenance auto-deduction, route approval deductions through that helper. Insufficient stock, null/cross-facility BOMs, stale versions, or post-CAS failures roll back the entire approval.
-- [ ] **Step 3:** Until CP3 replaces PO receipt, require PO/part/item facility equality, overflow-safe CAS, version increment, and a facility-snapshotted IN movement in the same transaction.
-- [ ] **Step 4:** Extend `backend/src/services/maintenanceService.test.ts` and `backend/src/services/purchaseOrderService.test.ts` with rollback, race, null/cross-facility, overflow, version, and snapshot assertions.
-- [ ] **Step 5:** Independent review; commit `fix(inventory): contain legacy stock writers`.
+- [x] **Step 1:** Add one transaction-local linked-stock-delta helper rather than copying CAS logic. It requires mapped same-facility items, safe-integer quantities, version/stock predicates, version increment, and immutable facility snapshots.
+- [x] **Step 2:** Until CP3 removes maintenance auto-deduction, route approval deductions through that helper. Insufficient stock, null/cross-facility BOMs, stale versions, or post-CAS failures roll back the entire approval.
+- [x] **Step 3:** Until CP3 replaces PO receipt, require PO/part/item facility equality, overflow-safe CAS, version increment, and a facility-snapshotted IN movement in the same transaction.
+- [x] **Step 4:** Extend `backend/src/services/maintenanceService.test.ts` and `backend/src/services/purchaseOrderService.test.ts` with rollback, race, null/cross-facility, overflow, version, and snapshot assertions.
+- [x] **Step 5:** Independent review; commit `fix(inventory): contain legacy stock writers`.
 
 #### Task 11.2: Seeds and cleanup
 
