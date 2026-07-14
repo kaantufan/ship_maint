@@ -19,8 +19,21 @@ test('scroll story preserves one work-order identity across five states', async 
   await expect(story.getByText('WO-DEMO-2041', { exact: true })).toBeVisible();
 
   for (const state of ['opened', 'assigned', 'field', 'synced', 'reported']) {
-    await page.locator(`[data-story-step="${state}"]`).scrollIntoViewIfNeeded();
+    await page.evaluate((stateName) => {
+      const step = document.querySelector(`[data-story-step="${stateName}"]`);
+      if (!step) throw new Error(`Missing story state: ${stateName}`);
+      step.scrollIntoView({ block: 'end', inline: 'nearest', behavior: 'instant' as ScrollBehavior });
+    }, state);
     await expect(story).toHaveAttribute('data-active-state', state);
     await expect(story.getByText('WO-DEMO-2041', { exact: true })).toHaveCount(1);
   }
+});
+
+test('mobile story keeps every maintenance state visible without pinning', async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) >= 768, 'desktop uses the scroll sequence contract');
+  await page.goto('/landing.html');
+  const steps = page.locator('#work-order-story [data-story-step]');
+  await expect(steps).toHaveCount(5);
+  for (let index = 0; index < 5; index += 1) await expect(steps.nth(index)).toBeVisible();
+  await expect(page.locator('.home-story__record')).not.toHaveCSS('position', 'sticky');
 });
