@@ -66,7 +66,7 @@ test('publish restores the previous public tree when staging promotion fails', a
 });
 
 test('publish refuses the repository root and filesystem root as targets', async () => {
-  for (const outDir of [repoRoot, path.parse(repoRoot).root]) {
+  for (const outDir of [repoRoot, path.dirname(repoRoot), path.parse(repoRoot).root]) {
     await assert.rejects(
       () => buildLanding({ outDir }),
       new RegExp(`unsafe target: ${outDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),

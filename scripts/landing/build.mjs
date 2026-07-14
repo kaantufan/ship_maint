@@ -11,7 +11,8 @@ const PUBLIC_DIR_MODE = 0o755;
 const PUBLIC_FILE_MODE = 0o644;
 
 function assertSafeTarget(target) {
-  if (target === repoRoot || target === path.parse(target).root) {
+  const isRepoAncestor = repoRoot.startsWith(`${target}${path.sep}`);
+  if (target === repoRoot || target === path.parse(target).root || isRepoAncestor) {
     throw new Error(`Refusing to publish landing output to unsafe target: ${target}`);
   }
 }
