@@ -39,6 +39,7 @@ export function activateSector(id, { updateHash = false, focus = false, scroll =
   for (const panel of panels) {
     const selected = panel.dataset.sectorPanel === activeId;
     panel.hidden = !selected;
+    if ('inert' in panel) panel.inert = !selected;
     if (selected) panel.dataset.revealed = 'true';
   }
   if (select) select.value = activeId;

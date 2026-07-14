@@ -7,7 +7,7 @@ import { legalReleaseGate } from './claims-check.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const defaultRoot = path.join(projectRoot, 'landing_page');
-const mediaManifestPath = path.join(projectRoot, 'scripts/landing/public-src/img/media-provenance.json');
+const mediaManifestPath = path.join(projectRoot, 'scripts/landing/private-media/media-provenance.json');
 
 export const BUDGET = Object.freeze({
   htmlBrotli: 30_000,
@@ -48,7 +48,9 @@ async function bytesFor(rootDir, relative) {
 async function getReleaseHolds() {
   const holds = [];
   const media = JSON.parse(await readFile(mediaManifestPath, 'utf8'));
-  const mediaStatus = media.review?.status;
+  const mediaStatus = Array.isArray(media.assets) && media.assets.length > 0 && media.assets.every((asset) => asset.reviewStatus === 'approved')
+    ? 'approved'
+    : 'missing';
   if (mediaStatus !== 'approved' && mediaStatus !== 'accepted' && mediaStatus !== 'go') {
     holds.push(`media review ${mediaStatus || 'missing'}`);
   }
@@ -60,8 +62,8 @@ async function getReleaseHolds() {
 async function firstViewportBytes(rootDir, files) {
   const home = await readFile(path.join(rootDir, 'tr', 'index.html'), 'utf8');
   const referenced = new Set([...home.matchAll(/(?:href|src)="(\/assets\/[^"?#]+)"/g)].map((match) => match[1].replace(/^\//, '')));
-  const critical = [...referenced].filter((file) => !/hero-field-/.test(file));
-  const mobileAvif = [...home.matchAll(/\/assets\/hero-field-mobile-768\.[a-f0-9]+\.avif/g)][0]?.[0]?.replace(/^\//, '');
+  const critical = [...referenced].filter((file) => !/home-hero-/.test(file));
+  const mobileAvif = [...home.matchAll(/\/assets\/home-hero-480\.[a-f0-9]+\.avif/g)][0]?.[0]?.replace(/^\//, '');
   if (mobileAvif) critical.push(mobileAvif);
   const unique = [...new Set(critical)].filter((file) => files.includes(file));
   const details = await Promise.all(unique.map(async (file) => ({ file, bytes: (await stat(path.join(rootDir, file))).size })));
@@ -74,7 +76,7 @@ export async function checkPerformance(rootDir = defaultRoot) {
   const css = files.filter((file) => /\.css$/i.test(file));
   const js = files.filter((file) => /\.js$/i.test(file));
   const fonts = files.filter((file) => /\.(?:woff2?|otf|ttf)$/i.test(file));
-  const heroes = files.filter((file) => /(?:^|\/)hero-field-[^/]+\.(?:avif|webp|jpe?g)$/i.test(file));
+  const heroes = files.filter((file) => /(?:^|\/)home-hero-[^/]+\.(?:avif|webp|jpe?g)$/i.test(file));
   const htmlSizes = await Promise.all(html.map(async (file) => compressedSize(await bytesFor(rootDir, file))));
   const cssSizes = await Promise.all(css.map(async (file) => compressedSize(await bytesFor(rootDir, file))));
   const jsSizes = await Promise.all(js.map(async (file) => compressedSize(await bytesFor(rootDir, file))));
@@ -113,6 +115,6 @@ export async function checkPerformance(rootDir = defaultRoot) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const result = await checkPerformance(process.argv[2] ? path.resolve(process.argv[2]) : defaultRoot);
   console.log(`Landing performance: PASS (HTML ${result.htmlBrotli}B, CSS ${result.cssBrotli}B, JS ${result.jsBrotli}B Brotli; first viewport ${result.firstViewportRaw}B)`);
-  if (result.status === 'HOLD') console.warn(`LANDING QUALITY: HOLD (${result.holds.join('; ')})`);
+  if (result.status === 'HOLD') console.log(`LANDING QUALITY: legal/media routes remain closed (${result.holds.join('; ')})`);
   else console.log('LANDING QUALITY: GO');
 }

@@ -62,6 +62,10 @@ module.exports = [
         files: ['scripts/landing/public-src/js/**/*.js'],
         languageOptions: {
             sourceType: 'module',
+            globals: {
+                document: 'readonly',
+                Element: 'readonly',
+            },
         },
     },
 ];

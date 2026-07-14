@@ -168,7 +168,7 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
     routeId === 'home' ? renderAssetScript(assetMap, 'js/motion.js') : '',
     routeId === 'home' ? renderAssetScript(assetMap, 'js/work-order-story.js') : '',
   ].filter(Boolean).join('\n    ');
-  const socialCard = assetMap?.['meta/social-card.svg'] || assetMap?.['social-card.svg'];
+  const socialCard = assetMap?.['meta/social-card.jpg'] || assetMap?.['social-card.jpg'];
   const socialImage = socialCard ? `${SITE_ORIGIN}/${socialCard}` : '';
   const socialImageAlt = MEDIA_CONTRACT.find((media) => media.id === 'social-card')?.alt?.[locale];
   if (!socialImageAlt) throw new Error(`Missing social-card media alt contract: ${locale}`);

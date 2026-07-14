@@ -1,6 +1,7 @@
 import { APP_ORIGIN, SALES_EMAIL } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
 import { createMailto } from '../mailto.mjs';
+import { renderResponsiveMedia } from './media.mjs';
 import { routeHref } from './route-links.mjs';
 
 function renderModules(modules, locale) {
@@ -26,7 +27,7 @@ function renderProofTabs({ tabs, syntheticLabel, locale }) {
   return `<div class="product-proof-tabs" data-product-proof-controller><div role="tablist" aria-label="${escapeHtml(label)}">${tabList}</div><div class="product-proof-tabs__panels">${panels}</div></div>`;
 }
 
-export function renderProductPage({ page, language, locale }) {
+export function renderProductPage({ page, language, locale, assetMap }) {
   const content = language.product;
   if (!Array.isArray(content?.modules) || content.modules.length !== 8 || !Array.isArray(content.proofStrip) || content.proofStrip.length !== 4 || !Array.isArray(content.proofTabs) || content.proofTabs.length !== 4) throw new Error('Product page requires the approved capability and proof contract');
   const actionLabel = locale === 'tr' ? 'Demo talep et' : 'Request demo';
@@ -41,7 +42,7 @@ export function renderProductPage({ page, language, locale }) {
     </section>
     <section class="product-proof container" aria-labelledby="product-proof-title">
       <div class="product-proof__intro"><p class="eyebrow">${escapeHtml(content.kicker)}</p><h2 id="product-proof-title">${escapeHtml(content.lead)}</h2></div>
-      <div class="product-field-slot" data-media-slot="product-field" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
+      ${renderResponsiveMedia({ id: 'product-field', locale, assetMap, className: 'product-field-slot', loading: 'lazy', fetchPriority: 'low' })}
       ${renderModules(content.modules, locale)}
     </section>
     <section class="honest-process honest-process--product container" aria-labelledby="product-tour-title"><div data-reveal><p class="eyebrow"><span class="availability-tag" data-availability="private-beta">${escapeHtml(locale === 'tr' ? 'Özel beta' : 'Private beta')}</span></p><h2 id="product-tour-title">${escapeHtml(content.proofTitle)}</h2><p>${escapeHtml(content.proofLead)}</p></div>${renderProofTabs({ tabs: content.proofTabs, syntheticLabel: content.syntheticLabel, locale })}</section>

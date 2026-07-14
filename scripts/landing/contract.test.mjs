@@ -292,7 +292,7 @@ test('localized sector content mirrors the exact backend gated matrix and univer
 });
 
 test('landing contract rejects deleted keys from every template singleton structure', () => {
-  const { primary: _primary, ...heroWithoutPrimary } = LANDING_CONTRACT.content.tr.home.hero;
+  const heroWithoutPrimary = omitKey(LANDING_CONTRACT.content.tr.home.hero, 'primary');
   const cases = [
     ['nav', { ...LANDING_CONTRACT.content.tr, nav: omitKey(LANDING_CONTRACT.content.tr.nav, 'demo') }],
     ['footer', { ...LANDING_CONTRACT.content.tr, footer: omitKey(LANDING_CONTRACT.content.tr.footer, 'statement') }],
@@ -343,6 +343,5 @@ test('landing contract rejects extra keys in template singleton structures', () 
 });
 
 function omitKey(record, key) {
-  const { [key]: _omitted, ...rest } = record;
-  return rest;
+  return Object.fromEntries(Object.entries(record).filter(([entryKey]) => entryKey !== key));
 }

@@ -2,6 +2,7 @@ import { escapeHtml } from '../escape-html.mjs';
 import { AVAILABILITY_CONTRACT } from '../config.mjs';
 import { en } from '../content/en.mjs';
 import { tr } from '../content/tr.mjs';
+import { renderResponsiveMedia } from './media.mjs';
 
 export const SECTOR_IDS = Object.freeze([
   'default',
@@ -65,7 +66,7 @@ function renderTab({ id, sector }) {
   return `<a class="sector-tab" href="#sector-panel-${escapeHtml(id)}" data-sector-tab="${escapeHtml(id)}">${escapeHtml(sector.name)}</a>`;
 }
 
-function renderPanel({ id, sector, index, locale }) {
+function renderPanel({ id, sector, index, locale, assetMap }) {
   const panelId = `sector-panel-${id}`;
   const headingId = `sector-heading-${id}`;
   const mediaKey = sector.imageKey ?? `sector-${id}`;
@@ -94,7 +95,7 @@ function renderPanel({ id, sector, index, locale }) {
       ${renderTerms(sector.terms)}
       <a class="text-link sector-panel__anchor" href="${escapeHtml(panelHref(sector.href))}">${escapeHtml(labels.inspect)} <span aria-hidden="true">#</span></a>
     </div>
-    <div class="sector-panel__media" data-media-slot="${escapeHtml(mediaKey)}" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>
+    ${renderResponsiveMedia({ id: mediaKey, locale, assetMap, className: 'sector-panel__media', loading: 'lazy', fetchPriority: 'low' })}
   </article>`;
 }
 
@@ -107,7 +108,7 @@ function renderNativeSelect({ sectors, locale }) {
   </label>`;
 }
 
-function renderFullAtlas({ language, locale, sectors }) {
+function renderFullAtlas({ language, locale, sectors, assetMap }) {
   const label = locale === 'tr' ? 'Sektörler' : 'Sectors';
   const intro = locale === 'tr'
     ? 'Sektör dili değişir; iş emrinin kayıt disiplini görünür kalır.'
@@ -129,7 +130,7 @@ function renderFullAtlas({ language, locale, sectors }) {
         </div>
       </nav>
       <div class="sector-atlas__panels">
-        ${SECTOR_IDS.map((id, index) => renderPanel({ id, sector: sectors[id], index, locale })).join('')}
+        ${SECTOR_IDS.map((id, index) => renderPanel({ id, sector: sectors[id], index, locale, assetMap })).join('')}
       </div>
     </div>
   </section>`;
@@ -149,8 +150,8 @@ function renderCompactAtlas({ language, locale, sectors }) {
   </section>`;
 }
 
-export function renderSectorAtlas({ locale = 'tr', compact = false, content } = {}) {
+export function renderSectorAtlas({ locale = 'tr', compact = false, content, assetMap } = {}) {
   const language = getLanguage(locale, content);
   const sectors = getSectors(language);
-  return compact ? renderCompactAtlas({ language, locale, sectors }) : renderFullAtlas({ language, locale, sectors });
+  return compact ? renderCompactAtlas({ language, locale, sectors }) : renderFullAtlas({ language, locale, sectors, assetMap });
 }

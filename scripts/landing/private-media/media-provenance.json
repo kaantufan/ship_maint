@@ -1,0 +1,1713 @@
+{
+  "schemaVersion": 2,
+  "generatedBy": "scripts/landing/generate-media.mjs",
+  "derivativeWidths": [
+    480,
+    768,
+    1200,
+    1500
+  ],
+  "assets": [
+    {
+      "id": "home-hero",
+      "source": "openai-imagegen",
+      "kind": "ai-representative",
+      "originalGeneratedFile": "exec-68e25c39-b684-4e2c-b635-f6a8660aa6d1.png",
+      "generationPrompt": {
+        "shared": "Photorealistic editorial documentary industrial maintenance photograph. Natural daylight, believable material texture, restrained film grain, warm neutral amber and petroleum palette. People are shown wide or over the shoulder with correct task-appropriate PPE; faces are not the main subject. No visible brand, logo, vehicle registration, serial number, screen text, watermark, customer evidence, certificate badge, success metric, science-fiction styling or studio-advertising polish.",
+        "subject": "Wide industrial plant-room scene with a technician inspecting unbranded equipment on the right side of frame and generous negative space on the left for landing-page copy."
+      },
+      "selectedVariant": "B",
+      "selectionRationale": "Natural editorial light, technician to the right, usable left-side copy space.",
+      "selectionRubric": {
+        "believableAnatomyAndMachinery": true,
+        "taskAppropriatePpeAndSafePosture": true,
+        "visibleBrandTextSerialOrWatermark": false,
+        "paletteConsistent": true,
+        "desktopAndMobileCropSafe": true,
+        "impliesUnavailableCapability": false
+      },
+      "alt": {
+        "tr": "Endüstriyel ekipmanı gün ışığında kontrol eden teknisyen",
+        "en": "Technician inspecting industrial equipment in natural daylight"
+      },
+      "aspectRatio": "16:9",
+      "safeCrop": "Copy-safe negative space at left; keep technician and inspected equipment in the right two-thirds.",
+      "masterSha256": "b0b50e8767d1347d58279b218a94958ef049f81f047a071f295deb1e0a50bfe5",
+      "containsCustomerData": false,
+      "containsEmbeddedText": false,
+      "reviewStatus": "approved",
+      "reviewedBy": "Neryth design QA",
+      "reviewedAt": "2026-07-14",
+      "derivatives": [
+        {
+          "file": "media/home-hero-480.avif",
+          "format": "avif",
+          "width": 480,
+          "height": 270,
+          "bytes": 5342,
+          "sha256": "7307f2e4c39a7b6b8ff55bb62904d983854bfb14e7c6842f666416aa6f37fb85"
+        },
+        {
+          "file": "media/home-hero-480.webp",
+          "format": "webp",
+          "width": 480,
+          "height": 270,
+          "bytes": 9050,
+          "sha256": "468fabcbc3f5609572acfc817a9aaa1a5777adf825b59b8862642ff859ae0203"
+        },
+        {
+          "file": "media/home-hero-480.jpg",
+          "format": "jpeg",
+          "width": 480,
+          "height": 270,
+          "bytes": 14199,
+          "sha256": "c0348cefef77e5ff291d6cf91db3b99b735ae412a500cfe7051e2ef35d6fe5b2"
+        },
+        {
+          "file": "media/home-hero-768.avif",
+          "format": "avif",
+          "width": 768,
+          "height": 432,
+          "bytes": 9022,
+          "sha256": "df64170a7167a3c7dd6c98ba0301ff439958bf99a9821557460b1d04e853fd7b"
+        },
+        {
+          "file": "media/home-hero-768.webp",
+          "format": "webp",
+          "width": 768,
+          "height": 432,
+          "bytes": 16492,
+          "sha256": "502c6fcde4a125abcca869665e99a10064e62bbef00c95ee2176d536c2fd733f"
+        },
+        {
+          "file": "media/home-hero-768.jpg",
+          "format": "jpeg",
+          "width": 768,
+          "height": 432,
+          "bytes": 28764,
+          "sha256": "d5549cf4552c0ba7fa9ec5ee645ee5913f23f4eb77d657ae4e0056749502298d"
+        },
+        {
+          "file": "media/home-hero-1200.avif",
+          "format": "avif",
+          "width": 1200,
+          "height": 675,
+          "bytes": 14805,
+          "sha256": "b1cc03cdadf1fa5e8d7b901178ce75add45f9dddf589e4084aacae9fad545b5c"
+        },
+        {
+          "file": "media/home-hero-1200.webp",
+          "format": "webp",
+          "width": 1200,
+          "height": 675,
+          "bytes": 28896,
+          "sha256": "171b5505e3fa3dc2f2eb010487e66ffa830ec4903d63eb35fb018e5cee4c2f80"
+        },
+        {
+          "file": "media/home-hero-1200.jpg",
+          "format": "jpeg",
+          "width": 1200,
+          "height": 675,
+          "bytes": 55761,
+          "sha256": "1a135741d04feeb9274bafa6d385f27754b945aa3f6d5274020954ff3eca2ab9"
+        },
+        {
+          "file": "media/home-hero-1500.avif",
+          "format": "avif",
+          "width": 1500,
+          "height": 844,
+          "bytes": 18298,
+          "sha256": "704904f2b6ce399a8e09963a56a59e21cab8d231dcdbf73ca2119cf832310f62"
+        },
+        {
+          "file": "media/home-hero-1500.webp",
+          "format": "webp",
+          "width": 1500,
+          "height": 844,
+          "bytes": 37708,
+          "sha256": "072164d406dd3e546bafee502a49aa09593c8eb9443a25655bcdd708d7f77ddc"
+        },
+        {
+          "file": "media/home-hero-1500.jpg",
+          "format": "jpeg",
+          "width": 1500,
+          "height": 844,
+          "bytes": 76764,
+          "sha256": "a7d1895bbf97e0ee121ac5c4c4a2dad69eb390b6aa459e662c4b916610a502c5"
+        }
+      ]
+    },
+    {
+      "id": "product-field",
+      "source": "openai-imagegen",
+      "kind": "ai-representative",
+      "originalGeneratedFile": "exec-875ad644-53ec-4efd-9afb-1bb4e63f17cc.png",
+      "generationPrompt": {
+        "shared": "Photorealistic editorial documentary industrial maintenance photograph. Natural daylight, believable material texture, restrained film grain, warm neutral amber and petroleum palette. People are shown wide or over the shoulder with correct task-appropriate PPE; faces are not the main subject. No visible brand, logo, vehicle registration, serial number, screen text, watermark, customer evidence, certificate badge, success metric, science-fiction styling or studio-advertising polish.",
+        "subject": "A maintenance technician documenting the condition of industrial equipment with a mobile phone; the phone screen is turned away from the viewer."
+      },
+      "selectedVariant": "A",
+      "selectionRationale": "Clear phone-based documentation action with screen turned away.",
+      "selectionRubric": {
+        "believableAnatomyAndMachinery": true,
+        "taskAppropriatePpeAndSafePosture": true,
+        "visibleBrandTextSerialOrWatermark": false,
+        "paletteConsistent": true,
+        "desktopAndMobileCropSafe": true,
+        "impliesUnavailableCapability": false
+      },
+      "alt": {
+        "tr": "Ekipman durumunu telefonla belgeleyen bakım teknisyeni",
+        "en": "Maintenance technician documenting equipment condition with a phone"
+      },
+      "aspectRatio": "4:3",
+      "safeCrop": "Keep the technician, phone and inspected component inside the central seventy percent.",
+      "masterSha256": "75824ff076f2c0eeb6c8f5320c393e17b59669fa8b80f80466fd6b69e6554cf6",
+      "containsCustomerData": false,
+      "containsEmbeddedText": false,
+      "reviewStatus": "approved",
+      "reviewedBy": "Neryth design QA",
+      "reviewedAt": "2026-07-14",
+      "derivatives": [
+        {
+          "file": "media/product-field-480.avif",
+          "format": "avif",
+          "width": 480,
+          "height": 360,
+          "bytes": 7304,
+          "sha256": "8fdea55cb2d2d2cc6ca68b4509c637a0e8870cb754b9a7dddb0a51d88c421582"
+        },
+        {
+          "file": "media/product-field-480.webp",
+          "format": "webp",
+          "width": 480,
+          "height": 360,
+          "bytes": 13040,
+          "sha256": "e2d17633a5791796004971ed875dd0cb9a421755e83718b74e8ca5163848aa7b"
+        },
+        {
+          "file": "media/product-field-480.jpg",
+          "format": "jpeg",
+          "width": 480,
+          "height": 360,
+          "bytes": 19265,
+          "sha256": "65c254d1f1848f37a4bbe703b2e3d497b188626cc6207f090b6422528887c763"
+        },
+        {
+          "file": "media/product-field-768.avif",
+          "format": "avif",
+          "width": 768,
+          "height": 576,
+          "bytes": 12959,
+          "sha256": "563e266513e642d92730794e9926c63c4499e4904e79c5de551706a16276cc1e"
+        },
+        {
+          "file": "media/product-field-768.webp",
+          "format": "webp",
+          "width": 768,
+          "height": 576,
+          "bytes": 24850,
+          "sha256": "165d872c7207db14f86449ef9e8a01e9be1cc179de619d1720a4d3a51cc43290"
+        },
+        {
+          "file": "media/product-field-768.jpg",
+          "format": "jpeg",
+          "width": 768,
+          "height": 576,
+          "bytes": 39645,
+          "sha256": "741e46fa0747f7eed69bb01640d2995cc7dfc65b06e3fd30f2a3b45f759b2af1"
+        },
+        {
+          "file": "media/product-field-1200.avif",
+          "format": "avif",
+          "width": 1200,
+          "height": 900,
+          "bytes": 23166,
+          "sha256": "a4a2c44c00e7aaa0e24008d3d78c44f7dc3951469a45bf190262e1c641fc97b0"
+        },
+        {
+          "file": "media/product-field-1200.webp",
+          "format": "webp",
+          "width": 1200,
+          "height": 900,
+          "bytes": 46764,
+          "sha256": "2d6110096a8f6fa0fabf98aac947d59950ab5b2ace105826cbbaa34dd550bdc0"
+        },
+        {
+          "file": "media/product-field-1200.jpg",
+          "format": "jpeg",
+          "width": 1200,
+          "height": 900,
+          "bytes": 79825,
+          "sha256": "cae2940097ea8f589a19a41e39f0fa1c5effa72036d17018c6e7a545703ee226"
+        },
+        {
+          "file": "media/product-field-1500.avif",
+          "format": "avif",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 28906,
+          "sha256": "a6139af443d1169447480cbdc55809a6d0267b4c61ecd106425afa532ed4a36a"
+        },
+        {
+          "file": "media/product-field-1500.webp",
+          "format": "webp",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 61516,
+          "sha256": "1b421eaa6fd3d8ae7c35a7bb7520341924f04eafca6a0d99704687892675ae1e"
+        },
+        {
+          "file": "media/product-field-1500.jpg",
+          "format": "jpeg",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 110990,
+          "sha256": "4ddaa5a0dc2c176cc2261cc10fbf49e3d97c81ee69d19eadabf7ecaf88f200c0"
+        }
+      ]
+    },
+    {
+      "id": "sector-default",
+      "source": "openai-imagegen",
+      "kind": "ai-representative",
+      "originalGeneratedFile": "exec-2fe3f4fb-6a1f-411d-9657-76af603c5a92.png",
+      "generationPrompt": {
+        "shared": "Photorealistic editorial documentary industrial maintenance photograph. Natural daylight, believable material texture, restrained film grain, warm neutral amber and petroleum palette. People are shown wide or over the shoulder with correct task-appropriate PPE; faces are not the main subject. No visible brand, logo, vehicle registration, serial number, screen text, watermark, customer evidence, certificate badge, success metric, science-fiction styling or studio-advertising polish.",
+        "subject": "A neutral general-maintenance scene with a technician inspecting an unbranded industrial electric motor."
+      },
+      "selectedVariant": "A",
+      "selectionRationale": "Neutral motor inspection usable as a non-sector-specific maintenance scene.",
+      "selectionRubric": {
+        "believableAnatomyAndMachinery": true,
+        "taskAppropriatePpeAndSafePosture": true,
+        "visibleBrandTextSerialOrWatermark": false,
+        "paletteConsistent": true,
+        "desktopAndMobileCropSafe": true,
+        "impliesUnavailableCapability": false
+      },
+      "alt": {
+        "tr": "Endüstriyel motoru kontrol eden bakım teknisyeni",
+        "en": "Maintenance technician inspecting an industrial motor"
+      },
+      "aspectRatio": "4:3",
+      "safeCrop": "Keep the motor and technician hands inside the central seventy percent.",
+      "masterSha256": "4d90842433230b945a5af3b377830bc1bf579aafc92802f27a5dc0ffa1eb1642",
+      "containsCustomerData": false,
+      "containsEmbeddedText": false,
+      "reviewStatus": "approved",
+      "reviewedBy": "Neryth design QA",
+      "reviewedAt": "2026-07-14",
+      "derivatives": [
+        {
+          "file": "media/sector-default-480.avif",
+          "format": "avif",
+          "width": 480,
+          "height": 360,
+          "bytes": 9226,
+          "sha256": "09ea60026fa5b0b7cd1043375a2c60f3f8581724222f464ab9aa34a9457ef2ea"
+        },
+        {
+          "file": "media/sector-default-480.webp",
+          "format": "webp",
+          "width": 480,
+          "height": 360,
+          "bytes": 15848,
+          "sha256": "2752c46209af33b143d5d462408a7e5577f009d4a0593d793e2b301e60eaeff9"
+        },
+        {
+          "file": "media/sector-default-480.jpg",
+          "format": "jpeg",
+          "width": 480,
+          "height": 360,
+          "bytes": 22123,
+          "sha256": "7bd9c9e2e9cb5964e805cd5ca2919f7d0d8a0ad57c81c8aea8990d025cca95d7"
+        },
+        {
+          "file": "media/sector-default-768.avif",
+          "format": "avif",
+          "width": 768,
+          "height": 576,
+          "bytes": 16444,
+          "sha256": "df20826127eb7c98c2a318fb8dfab694601455f73dbd96ca97de6efc4b63c76e"
+        },
+        {
+          "file": "media/sector-default-768.webp",
+          "format": "webp",
+          "width": 768,
+          "height": 576,
+          "bytes": 30182,
+          "sha256": "2ab28e27d25d5d50b235ecbc5fc7c464fbd105918525042ca10ebe12c114de66"
+        },
+        {
+          "file": "media/sector-default-768.jpg",
+          "format": "jpeg",
+          "width": 768,
+          "height": 576,
+          "bytes": 46879,
+          "sha256": "3d12fc1c1d8a5054421817ece871fe7171c344371966e8677c2ce5985d67b707"
+        },
+        {
+          "file": "media/sector-default-1200.avif",
+          "format": "avif",
+          "width": 1200,
+          "height": 900,
+          "bytes": 28445,
+          "sha256": "841afcfa9c70b0eb0d3e4f90cdc624f8b586c9786caee4bbd035dcb1f7b042eb"
+        },
+        {
+          "file": "media/sector-default-1200.webp",
+          "format": "webp",
+          "width": 1200,
+          "height": 900,
+          "bytes": 55278,
+          "sha256": "2ca20130742553a5c20e6b2648fab8efed02948596dccdf5354572e1288cc34b"
+        },
+        {
+          "file": "media/sector-default-1200.jpg",
+          "format": "jpeg",
+          "width": 1200,
+          "height": 900,
+          "bytes": 95352,
+          "sha256": "7851b7a11711109699bf47b9d7d961707d659f958b38008199a7b1e68c85bef6"
+        },
+        {
+          "file": "media/sector-default-1500.avif",
+          "format": "avif",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 35603,
+          "sha256": "31de1005db03fa3a4e665d85d5f31473c4e938ba801f8f2b1c2ffe2c5848e0e6"
+        },
+        {
+          "file": "media/sector-default-1500.webp",
+          "format": "webp",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 71106,
+          "sha256": "271ad0d6ea1e7f7a9f4f1467b5079b488808cbad41a52bbaa7f61355afcfb9d9"
+        },
+        {
+          "file": "media/sector-default-1500.jpg",
+          "format": "jpeg",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 132220,
+          "sha256": "6bf11bc582c7d3072ba1bd5cb5ca22579e2e13d424ef6aef0364e317bc0ca62b"
+        }
+      ]
+    },
+    {
+      "id": "sector-maritime",
+      "source": "openai-imagegen",
+      "kind": "ai-representative",
+      "originalGeneratedFile": "exec-125787bd-79f0-415a-8b8a-431bfdad0754.png",
+      "generationPrompt": {
+        "shared": "Photorealistic editorial documentary industrial maintenance photograph. Natural daylight, believable material texture, restrained film grain, warm neutral amber and petroleum palette. People are shown wide or over the shoulder with correct task-appropriate PPE; faces are not the main subject. No visible brand, logo, vehicle registration, serial number, screen text, watermark, customer evidence, certificate badge, success metric, science-fiction styling or studio-advertising polish.",
+        "subject": "A marine engineer performing a conservative visual inspection in a ship engine room, with pipes and machinery providing clear maritime context."
+      },
+      "selectedVariant": "A",
+      "selectionRationale": "Strong engine-room context and safe full-body framing.",
+      "selectionRubric": {
+        "believableAnatomyAndMachinery": true,
+        "taskAppropriatePpeAndSafePosture": true,
+        "visibleBrandTextSerialOrWatermark": false,
+        "paletteConsistent": true,
+        "desktopAndMobileCropSafe": true,
+        "impliesUnavailableCapability": false
+      },
+      "alt": {
+        "tr": "Gemi makine dairesinde ekipmanı kontrol eden teknisyen",
+        "en": "Technician inspecting equipment in a ship engine room"
+      },
+      "aspectRatio": "4:3",
+      "safeCrop": "Keep the technician full body and primary engine-room equipment in frame.",
+      "masterSha256": "856a1122cb5ae09f52cec96948ad1f9bdca34487313ee36c824a6c1d997ddd6f",
+      "containsCustomerData": false,
+      "containsEmbeddedText": false,
+      "reviewStatus": "approved",
+      "reviewedBy": "Neryth design QA",
+      "reviewedAt": "2026-07-14",
+      "derivatives": [
+        {
+          "file": "media/sector-maritime-480.avif",
+          "format": "avif",
+          "width": 480,
+          "height": 360,
+          "bytes": 11789,
+          "sha256": "65e324f0892c2ae2775b0a7ffbee626a40a636803fc9cbf0c4f91ca5a49ce0dd"
+        },
+        {
+          "file": "media/sector-maritime-480.webp",
+          "format": "webp",
+          "width": 480,
+          "height": 360,
+          "bytes": 19382,
+          "sha256": "4b0cba55f511789d5fffb51a64e1f66f6a01d4988f35fd91b4944454927e00ff"
+        },
+        {
+          "file": "media/sector-maritime-480.jpg",
+          "format": "jpeg",
+          "width": 480,
+          "height": 360,
+          "bytes": 25319,
+          "sha256": "88167655a7de9876ead778e6d80fb14dda2709d8dc26cd7690d0319aeb2919db"
+        },
+        {
+          "file": "media/sector-maritime-768.avif",
+          "format": "avif",
+          "width": 768,
+          "height": 576,
+          "bytes": 21570,
+          "sha256": "38ce258b2661c69a971116ff3caa456fae4e81997db8279d95434c5f9ef5b98c"
+        },
+        {
+          "file": "media/sector-maritime-768.webp",
+          "format": "webp",
+          "width": 768,
+          "height": 576,
+          "bytes": 37808,
+          "sha256": "793d95e3bf3da802d880cb92587bf04bbd0215533f42f258fb39a4e5ce8d8478"
+        },
+        {
+          "file": "media/sector-maritime-768.jpg",
+          "format": "jpeg",
+          "width": 768,
+          "height": 576,
+          "bytes": 53790,
+          "sha256": "abf553aeb1075c7bd9f19b2b5cfd83c89e46ec515987bb4d207061a83eb0ed85"
+        },
+        {
+          "file": "media/sector-maritime-1200.avif",
+          "format": "avif",
+          "width": 1200,
+          "height": 900,
+          "bytes": 37650,
+          "sha256": "17701eaba543de1b8686d42b45e6bd741660b2d94fc0107ccbce4a348e799160"
+        },
+        {
+          "file": "media/sector-maritime-1200.webp",
+          "format": "webp",
+          "width": 1200,
+          "height": 900,
+          "bytes": 69964,
+          "sha256": "8f34854ff5fead8acae5a241c9cd04f096a0b17e14f53216d5f78483ff707d81"
+        },
+        {
+          "file": "media/sector-maritime-1200.jpg",
+          "format": "jpeg",
+          "width": 1200,
+          "height": 900,
+          "bytes": 110791,
+          "sha256": "e98581ce426f30734d77839ab34b12364b92ebb2e7c8b33396a2afea1685c6b6"
+        },
+        {
+          "file": "media/sector-maritime-1500.avif",
+          "format": "avif",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 46890,
+          "sha256": "e1e8e63c659597edca792fd62cd59608010f1972ed9471dd2980d5ab0f30a8e0"
+        },
+        {
+          "file": "media/sector-maritime-1500.webp",
+          "format": "webp",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 89196,
+          "sha256": "ed37cca0d3c0dc70a337243c25a3d88a357b5ed26e871aa79125dfb5d0caca30"
+        },
+        {
+          "file": "media/sector-maritime-1500.jpg",
+          "format": "jpeg",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 154590,
+          "sha256": "a9fa5b6de52ed10c077f18947602fbdcdcc22dfa01e087820f19b15685f9b460"
+        }
+      ]
+    },
+    {
+      "id": "sector-aviation",
+      "source": "openai-imagegen",
+      "kind": "ai-representative",
+      "originalGeneratedFile": "exec-c96572b8-5635-4b92-81db-fad9bfea2575.png",
+      "generationPrompt": {
+        "shared": "Photorealistic editorial documentary industrial maintenance photograph. Natural daylight, believable material texture, restrained film grain, warm neutral amber and petroleum palette. People are shown wide or over the shoulder with correct task-appropriate PPE; faces are not the main subject. No visible brand, logo, vehicle registration, serial number, screen text, watermark, customer evidence, certificate badge, success metric, science-fiction styling or studio-advertising polish.",
+        "subject": "An aviation maintenance technician visually inspecting unbranded aircraft landing gear inside a clean hangar."
+      },
+      "selectedVariant": "A",
+      "selectionRationale": "Clear landing-gear inspection without brand marks or questionable manipulation.",
+      "selectionRubric": {
+        "believableAnatomyAndMachinery": true,
+        "taskAppropriatePpeAndSafePosture": true,
+        "visibleBrandTextSerialOrWatermark": false,
+        "paletteConsistent": true,
+        "desktopAndMobileCropSafe": true,
+        "impliesUnavailableCapability": false
+      },
+      "alt": {
+        "tr": "Hangarda uçak iniş takımını kontrol eden teknisyen",
+        "en": "Technician inspecting aircraft landing gear in a hangar"
+      },
+      "aspectRatio": "4:3",
+      "safeCrop": "Keep the landing gear and technician posture fully visible in the central frame.",
+      "masterSha256": "18b9f144e869134dbc518d20447b3e1418fda2f26375411a449fd5102f6e7503",
+      "containsCustomerData": false,
+      "containsEmbeddedText": false,
+      "reviewStatus": "approved",
+      "reviewedBy": "Neryth design QA",
+      "reviewedAt": "2026-07-14",
+      "derivatives": [
+        {
+          "file": "media/sector-aviation-480.avif",
+          "format": "avif",
+          "width": 480,
+          "height": 360,
+          "bytes": 7605,
+          "sha256": "276c9e898fe677d0243586726387629b8d46644d4ea6460c54e6b13a715c757b"
+        },
+        {
+          "file": "media/sector-aviation-480.webp",
+          "format": "webp",
+          "width": 480,
+          "height": 360,
+          "bytes": 12638,
+          "sha256": "739145d3f3c82f32110529956f99184a7d9dc4951e4a8a7e343f6290e8b35daa"
+        },
+        {
+          "file": "media/sector-aviation-480.jpg",
+          "format": "jpeg",
+          "width": 480,
+          "height": 360,
+          "bytes": 18745,
+          "sha256": "a9876c70c5bd49d2324675056e8e63b6506537d2c86a1a843f45912e0685dfc3"
+        },
+        {
+          "file": "media/sector-aviation-768.avif",
+          "format": "avif",
+          "width": 768,
+          "height": 576,
+          "bytes": 14131,
+          "sha256": "1fe9497584834859b37190daeaeed1f76085d7a808d97a39138b6a29ae5cbeca"
+        },
+        {
+          "file": "media/sector-aviation-768.webp",
+          "format": "webp",
+          "width": 768,
+          "height": 576,
+          "bytes": 25030,
+          "sha256": "6ef715c448be74e7341637fac153458987c85b4433f04e0b00676cfe017577fa"
+        },
+        {
+          "file": "media/sector-aviation-768.jpg",
+          "format": "jpeg",
+          "width": 768,
+          "height": 576,
+          "bytes": 39472,
+          "sha256": "68ae88f6e300b41c42aa9e12a207c3a4d32f558d004ab861dbd8c0f8c3cf7490"
+        },
+        {
+          "file": "media/sector-aviation-1200.avif",
+          "format": "avif",
+          "width": 1200,
+          "height": 900,
+          "bytes": 25236,
+          "sha256": "8f970ee4ff0adf75a4f0f2bf5b0748e53f56967f8d2c0ab660623a18715be490"
+        },
+        {
+          "file": "media/sector-aviation-1200.webp",
+          "format": "webp",
+          "width": 1200,
+          "height": 900,
+          "bytes": 47634,
+          "sha256": "08616b7bd9c2877eaa9fafd21523ddf060c0652c0fae3d07a28182fc28da528e"
+        },
+        {
+          "file": "media/sector-aviation-1200.jpg",
+          "format": "jpeg",
+          "width": 1200,
+          "height": 900,
+          "bytes": 80804,
+          "sha256": "14b5f93d2ce76976ccd91f7fba4e17b6a417ce3be93ab1da7965caa7f98e883d"
+        },
+        {
+          "file": "media/sector-aviation-1500.avif",
+          "format": "avif",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 31298,
+          "sha256": "d4f2938d790253e585048e90cf50ffd7b97465aa288fb0c2c9c51396da71a63e"
+        },
+        {
+          "file": "media/sector-aviation-1500.webp",
+          "format": "webp",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 61182,
+          "sha256": "1ffe4876fa36161d043c706d50ce78fdb046fc5b71259462ec4fc64330bc1cee"
+        },
+        {
+          "file": "media/sector-aviation-1500.jpg",
+          "format": "jpeg",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 112445,
+          "sha256": "19677b448043ee9e5c6344fa982c5da7282691d7f0dff355065f6e79fd93257b"
+        }
+      ]
+    },
+    {
+      "id": "sector-manufacturing",
+      "source": "openai-imagegen",
+      "kind": "ai-representative",
+      "originalGeneratedFile": "exec-dcd658d9-ef2e-4795-92b0-921c9757e142.png",
+      "generationPrompt": {
+        "shared": "Photorealistic editorial documentary industrial maintenance photograph. Natural daylight, believable material texture, restrained film grain, warm neutral amber and petroleum palette. People are shown wide or over the shoulder with correct task-appropriate PPE; faces are not the main subject. No visible brand, logo, vehicle registration, serial number, screen text, watermark, customer evidence, certificate badge, success metric, science-fiction styling or studio-advertising polish.",
+        "subject": "A manufacturing technician performing a visual condition check on unbranded production machinery in a working factory."
+      },
+      "selectedVariant": "A",
+      "selectionRationale": "Recognisable production-equipment context without implying a LOTO workflow.",
+      "selectionRubric": {
+        "believableAnatomyAndMachinery": true,
+        "taskAppropriatePpeAndSafePosture": true,
+        "visibleBrandTextSerialOrWatermark": false,
+        "paletteConsistent": true,
+        "desktopAndMobileCropSafe": true,
+        "impliesUnavailableCapability": false
+      },
+      "alt": {
+        "tr": "Üretim ekipmanını kontrol eden fabrika teknisyeni",
+        "en": "Factory technician inspecting production equipment"
+      },
+      "aspectRatio": "4:3",
+      "safeCrop": "Keep the technician and production machine controls in the central frame without readable text.",
+      "masterSha256": "46aca4c0bb647167a3682846af09b4e2b022eebf33d4f30a31eee32df5af27a7",
+      "containsCustomerData": false,
+      "containsEmbeddedText": false,
+      "reviewStatus": "approved",
+      "reviewedBy": "Neryth design QA",
+      "reviewedAt": "2026-07-14",
+      "derivatives": [
+        {
+          "file": "media/sector-manufacturing-480.avif",
+          "format": "avif",
+          "width": 480,
+          "height": 360,
+          "bytes": 7800,
+          "sha256": "a21273ea623945b9ff916639ab049d1eb15ee41d3e01bbbccf944101925edf91"
+        },
+        {
+          "file": "media/sector-manufacturing-480.webp",
+          "format": "webp",
+          "width": 480,
+          "height": 360,
+          "bytes": 12776,
+          "sha256": "237b5c286b60a2dc9484d449e4e80008e7f80adc6bbca9f34c76c3cdf0634ae2"
+        },
+        {
+          "file": "media/sector-manufacturing-480.jpg",
+          "format": "jpeg",
+          "width": 480,
+          "height": 360,
+          "bytes": 20783,
+          "sha256": "b985182666b8384171f7012bc5723a0646fae979850339fa2a17aa9797212738"
+        },
+        {
+          "file": "media/sector-manufacturing-768.avif",
+          "format": "avif",
+          "width": 768,
+          "height": 576,
+          "bytes": 14131,
+          "sha256": "5f9667a741a3cc883fb81ce3fb07648119a7a339b23c6248fb74f81a93f3f92d"
+        },
+        {
+          "file": "media/sector-manufacturing-768.webp",
+          "format": "webp",
+          "width": 768,
+          "height": 576,
+          "bytes": 25296,
+          "sha256": "c431dda2eaafa8ee2947ff04489a9a5c15ccef80bbb53fde7aa62eec257ee09a"
+        },
+        {
+          "file": "media/sector-manufacturing-768.jpg",
+          "format": "jpeg",
+          "width": 768,
+          "height": 576,
+          "bytes": 43061,
+          "sha256": "42f95105be1971f6e7a36ddc7b728b3b4bce906b790723bb8b90cb2bcd23a9e8"
+        },
+        {
+          "file": "media/sector-manufacturing-1200.avif",
+          "format": "avif",
+          "width": 1200,
+          "height": 900,
+          "bytes": 24923,
+          "sha256": "b3c13ce30de0c5fd87e6688e2471b3b544284b70716b63fcc8a95a380a9e9de1"
+        },
+        {
+          "file": "media/sector-manufacturing-1200.webp",
+          "format": "webp",
+          "width": 1200,
+          "height": 900,
+          "bytes": 48550,
+          "sha256": "49ba69193ffa48e14c1215f8b837da2aaa0ca41a9ec8c7e1c5d5c3c24d29e503"
+        },
+        {
+          "file": "media/sector-manufacturing-1200.jpg",
+          "format": "jpeg",
+          "width": 1200,
+          "height": 900,
+          "bytes": 90469,
+          "sha256": "324a5a84f2b129bc42b65700c3defe4d1e163036d48643c70003cf47b1432007"
+        },
+        {
+          "file": "media/sector-manufacturing-1500.avif",
+          "format": "avif",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 31319,
+          "sha256": "60c09f3b622b7c4b8d49a4d9e12c55156af3ee724d20cebd1a70615ea4124c63"
+        },
+        {
+          "file": "media/sector-manufacturing-1500.webp",
+          "format": "webp",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 64662,
+          "sha256": "c479ac3e00ed47c7475edbb12d2422b6e63283763b7df3067d0a2c4ed4ebde36"
+        },
+        {
+          "file": "media/sector-manufacturing-1500.jpg",
+          "format": "jpeg",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 127282,
+          "sha256": "66aacfe2c11bb9031db3c8d089d9a200ed01f48c711a8ced2f80c8c3962369dc"
+        }
+      ]
+    },
+    {
+      "id": "sector-facility",
+      "source": "openai-imagegen",
+      "kind": "ai-representative",
+      "originalGeneratedFile": "exec-5ce2f4a2-f1e8-4b4d-adff-c27e03009f39.png",
+      "generationPrompt": {
+        "shared": "Photorealistic editorial documentary industrial maintenance photograph. Natural daylight, believable material texture, restrained film grain, warm neutral amber and petroleum palette. People are shown wide or over the shoulder with correct task-appropriate PPE; faces are not the main subject. No visible brand, logo, vehicle registration, serial number, screen text, watermark, customer evidence, certificate badge, success metric, science-fiction styling or studio-advertising polish.",
+        "subject": "A facility-maintenance technician inspecting an air-handling unit in a commercial building mechanical room."
+      },
+      "selectedVariant": "A",
+      "selectionRationale": "Mechanical-room and air-handling-unit context reads immediately and crops safely.",
+      "selectionRubric": {
+        "believableAnatomyAndMachinery": true,
+        "taskAppropriatePpeAndSafePosture": true,
+        "visibleBrandTextSerialOrWatermark": false,
+        "paletteConsistent": true,
+        "desktopAndMobileCropSafe": true,
+        "impliesUnavailableCapability": false
+      },
+      "alt": {
+        "tr": "Mekanik odada iklimlendirme ekipmanını kontrol eden teknisyen",
+        "en": "Technician inspecting HVAC equipment in a mechanical room"
+      },
+      "aspectRatio": "4:3",
+      "safeCrop": "Keep the technician and air-handling-unit access area in the central frame.",
+      "masterSha256": "98313ee797931730a92bd87f10a5a50742e001dbf1e70806d478c5a9366845df",
+      "containsCustomerData": false,
+      "containsEmbeddedText": false,
+      "reviewStatus": "approved",
+      "reviewedBy": "Neryth design QA",
+      "reviewedAt": "2026-07-14",
+      "derivatives": [
+        {
+          "file": "media/sector-facility-480.avif",
+          "format": "avif",
+          "width": 480,
+          "height": 360,
+          "bytes": 8646,
+          "sha256": "f17501aa1d5b2dba54cb6857e2e436e0b5a943b70401111e125dd9bbdc04a6af"
+        },
+        {
+          "file": "media/sector-facility-480.webp",
+          "format": "webp",
+          "width": 480,
+          "height": 360,
+          "bytes": 14310,
+          "sha256": "7c67a341d570a1dc3ef7b4082886be55123723c8ee2d2ac22b7f2acb205e3e07"
+        },
+        {
+          "file": "media/sector-facility-480.jpg",
+          "format": "jpeg",
+          "width": 480,
+          "height": 360,
+          "bytes": 21901,
+          "sha256": "1bf64d2e948a29146bf5fc3759dbc3844951553f42e4c0eccaa9b7beb2f93a12"
+        },
+        {
+          "file": "media/sector-facility-768.avif",
+          "format": "avif",
+          "width": 768,
+          "height": 576,
+          "bytes": 15705,
+          "sha256": "8714fe37f5f5faa2153850d2fdfc1f4a1cd67c425149a402f722c7443422fd98"
+        },
+        {
+          "file": "media/sector-facility-768.webp",
+          "format": "webp",
+          "width": 768,
+          "height": 576,
+          "bytes": 27564,
+          "sha256": "9d253b1e07c0f9f4e35533e735c2f73d278ebd9cc5311254eeec2680ae86e3eb"
+        },
+        {
+          "file": "media/sector-facility-768.jpg",
+          "format": "jpeg",
+          "width": 768,
+          "height": 576,
+          "bytes": 46598,
+          "sha256": "39534a8a2ac391f7a181c68cf3affaeb59c36cb28dc331abb6af7eabc03bb21e"
+        },
+        {
+          "file": "media/sector-facility-1200.avif",
+          "format": "avif",
+          "width": 1200,
+          "height": 900,
+          "bytes": 27350,
+          "sha256": "7d0728b4c2f7b89343e14d54a1adb24330b4c605006ce19bdcb2946c995f64e9"
+        },
+        {
+          "file": "media/sector-facility-1200.webp",
+          "format": "webp",
+          "width": 1200,
+          "height": 900,
+          "bytes": 51834,
+          "sha256": "009ada92043bace30beba0ec7b6f4bdf6658fc350add6a73d54039fc31f4abb7"
+        },
+        {
+          "file": "media/sector-facility-1200.jpg",
+          "format": "jpeg",
+          "width": 1200,
+          "height": 900,
+          "bytes": 95442,
+          "sha256": "ba958ce48581b728cb161964c703270acf7bddc8bfd34f9ee1895781f41f7bab"
+        },
+        {
+          "file": "media/sector-facility-1500.avif",
+          "format": "avif",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 34091,
+          "sha256": "ca6b79e0ddd7dc8845f68c3060214ea7c9042d284b0cbcc940024821af93af1e"
+        },
+        {
+          "file": "media/sector-facility-1500.webp",
+          "format": "webp",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 67432,
+          "sha256": "2b4fc4bc1696a611a88191a687e42a16fc36eb0378a6c256113005ee72c484fd"
+        },
+        {
+          "file": "media/sector-facility-1500.jpg",
+          "format": "jpeg",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 133267,
+          "sha256": "f3ff9264ce42bc7260990a33563b5fe6b4b7d3e47ea94d4a88e5605ca2ed1b04"
+        }
+      ]
+    },
+    {
+      "id": "sector-transportation",
+      "source": "openai-imagegen",
+      "kind": "ai-representative",
+      "originalGeneratedFile": "exec-70a16569-5dd9-441b-8a61-e5ffc61f77a2.png",
+      "generationPrompt": {
+        "shared": "Photorealistic editorial documentary industrial maintenance photograph. Natural daylight, believable material texture, restrained film grain, warm neutral amber and petroleum palette. People are shown wide or over the shoulder with correct task-appropriate PPE; faces are not the main subject. No visible brand, logo, vehicle registration, serial number, screen text, watermark, customer evidence, certificate badge, success metric, science-fiction styling or studio-advertising polish.",
+        "subject": "A fleet-workshop technician inspecting an unbranded vehicle on a lift, with no visible registration plate or manufacturer mark."
+      },
+      "selectedVariant": "A",
+      "selectionRationale": "Fleet workshop context, face secondary, no plate or brand visible.",
+      "selectionRubric": {
+        "believableAnatomyAndMachinery": true,
+        "taskAppropriatePpeAndSafePosture": true,
+        "visibleBrandTextSerialOrWatermark": false,
+        "paletteConsistent": true,
+        "desktopAndMobileCropSafe": true,
+        "impliesUnavailableCapability": false
+      },
+      "alt": {
+        "tr": "Filo atölyesinde araç ekipmanını kontrol eden teknisyen",
+        "en": "Technician inspecting vehicle equipment in a fleet workshop"
+      },
+      "aspectRatio": "4:3",
+      "safeCrop": "Keep the raised vehicle work area and technician inside the central frame.",
+      "masterSha256": "5993d404f3520c44e81a190acccf87144e82d476cc15302a172245e0a60b964c",
+      "containsCustomerData": false,
+      "containsEmbeddedText": false,
+      "reviewStatus": "approved",
+      "reviewedBy": "Neryth design QA",
+      "reviewedAt": "2026-07-14",
+      "derivatives": [
+        {
+          "file": "media/sector-transportation-480.avif",
+          "format": "avif",
+          "width": 480,
+          "height": 360,
+          "bytes": 12311,
+          "sha256": "53bb025e3be7a185eac2273e2c1d5eea2861140122441380e94826aa14ce18ae"
+        },
+        {
+          "file": "media/sector-transportation-480.webp",
+          "format": "webp",
+          "width": 480,
+          "height": 360,
+          "bytes": 18428,
+          "sha256": "aefbc697b0eb94c0d0ff344056dc8998d60ea58f6410c2886ba010ae492b2bda"
+        },
+        {
+          "file": "media/sector-transportation-480.jpg",
+          "format": "jpeg",
+          "width": 480,
+          "height": 360,
+          "bytes": 25832,
+          "sha256": "26207c616a8d08fc247ddfa8173b7c1308f2dc0552af7845d83b669fd09d0993"
+        },
+        {
+          "file": "media/sector-transportation-768.avif",
+          "format": "avif",
+          "width": 768,
+          "height": 576,
+          "bytes": 21499,
+          "sha256": "0351b0fa517eeb684ee367956c066c0fc8a95c56c947afe6b5184ea0f82268af"
+        },
+        {
+          "file": "media/sector-transportation-768.webp",
+          "format": "webp",
+          "width": 768,
+          "height": 576,
+          "bytes": 34442,
+          "sha256": "298a3a9c943387dbfbe5704f5a19701dcdf74209bf2597b141fd8dde61d1c2c9"
+        },
+        {
+          "file": "media/sector-transportation-768.jpg",
+          "format": "jpeg",
+          "width": 768,
+          "height": 576,
+          "bytes": 52293,
+          "sha256": "53c932690fbbd6762a8ee4d32559fc02c575134aca287df1dd4aa45004f33cf0"
+        },
+        {
+          "file": "media/sector-transportation-1200.avif",
+          "format": "avif",
+          "width": 1200,
+          "height": 900,
+          "bytes": 35802,
+          "sha256": "b32dd183adee09f4115f42df999f395729bfc3b188c1e35921d7011a69053e49"
+        },
+        {
+          "file": "media/sector-transportation-1200.webp",
+          "format": "webp",
+          "width": 1200,
+          "height": 900,
+          "bytes": 62334,
+          "sha256": "b1539e49ffc284b6af1dba5b641af5c5b585efac1b9939112b3682979d4c6738"
+        },
+        {
+          "file": "media/sector-transportation-1200.jpg",
+          "format": "jpeg",
+          "width": 1200,
+          "height": 900,
+          "bytes": 104053,
+          "sha256": "cb4276b467d86ff2f304b0ddc9b2f6f7ef237f76e1a9cf05788bce401e11ea47"
+        },
+        {
+          "file": "media/sector-transportation-1500.avif",
+          "format": "avif",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 43440,
+          "sha256": "eb0e6d55f33b626a99fb0fb11136064a3e59de9e383847a35022c5ef2eade7e2"
+        },
+        {
+          "file": "media/sector-transportation-1500.webp",
+          "format": "webp",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 78936,
+          "sha256": "72913b41c09dd4c51107e92ea4436328b9ff6569bba295d80df86349e6c37b9e"
+        },
+        {
+          "file": "media/sector-transportation-1500.jpg",
+          "format": "jpeg",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 143298,
+          "sha256": "8e48e3266415a759aead3a6817cc1074afa9667d2876566e52cc427ec277d65b"
+        }
+      ]
+    },
+    {
+      "id": "sector-energy",
+      "source": "openai-imagegen",
+      "kind": "ai-representative",
+      "originalGeneratedFile": "exec-2c6a5077-169a-43ee-abc4-8246ed20bc57.png",
+      "generationPrompt": {
+        "shared": "Photorealistic editorial documentary industrial maintenance photograph. Natural daylight, believable material texture, restrained film grain, warm neutral amber and petroleum palette. People are shown wide or over the shoulder with correct task-appropriate PPE; faces are not the main subject. No visible brand, logo, vehicle registration, serial number, screen text, watermark, customer evidence, certificate badge, success metric, science-fiction styling or studio-advertising polish.",
+        "subject": "An energy-facility technician making a conservative visual inspection near closed electrical equipment, with all panels closed."
+      },
+      "selectedVariant": "A",
+      "selectionRationale": "Broad energy-facility context, closed equipment and conservative action.",
+      "selectionRubric": {
+        "believableAnatomyAndMachinery": true,
+        "taskAppropriatePpeAndSafePosture": true,
+        "visibleBrandTextSerialOrWatermark": false,
+        "paletteConsistent": true,
+        "desktopAndMobileCropSafe": true,
+        "impliesUnavailableCapability": false
+      },
+      "alt": {
+        "tr": "Enerji tesisinde kapalı ekipmanı kontrol eden teknisyen",
+        "en": "Technician inspecting closed equipment at an energy facility"
+      },
+      "aspectRatio": "4:3",
+      "safeCrop": "Keep the technician and closed equipment in frame; preserve safe clearance.",
+      "masterSha256": "f9ece1ef22ebf4c580d377e63c3507e8ec86f3a032d9a4ce9d23de293aa99849",
+      "containsCustomerData": false,
+      "containsEmbeddedText": false,
+      "reviewStatus": "approved",
+      "reviewedBy": "Neryth design QA",
+      "reviewedAt": "2026-07-14",
+      "derivatives": [
+        {
+          "file": "media/sector-energy-480.avif",
+          "format": "avif",
+          "width": 480,
+          "height": 360,
+          "bytes": 8674,
+          "sha256": "1a4240079b265a9611a387f9e577dd93c0a0a1e494bd797b80a3ae63acbf5dfe"
+        },
+        {
+          "file": "media/sector-energy-480.webp",
+          "format": "webp",
+          "width": 480,
+          "height": 360,
+          "bytes": 13842,
+          "sha256": "cad5ec2ae8e1aa9507e54f067bd945bc02ed48934efe488a76d9cc0744de9461"
+        },
+        {
+          "file": "media/sector-energy-480.jpg",
+          "format": "jpeg",
+          "width": 480,
+          "height": 360,
+          "bytes": 21847,
+          "sha256": "4f51fc099ab93cc4832aeb832a08ae179c0d72f98637430358673a54c2c19871"
+        },
+        {
+          "file": "media/sector-energy-768.avif",
+          "format": "avif",
+          "width": 768,
+          "height": 576,
+          "bytes": 17179,
+          "sha256": "34f552fbe5740fa7ddd55a5847a6ea4d5927b2752ad6bf92739853d9a2491a4b"
+        },
+        {
+          "file": "media/sector-energy-768.webp",
+          "format": "webp",
+          "width": 768,
+          "height": 576,
+          "bytes": 28164,
+          "sha256": "28a705e791b97e7d4e16bccadf91726fab553bf74f6a1005b3b1085103586466"
+        },
+        {
+          "file": "media/sector-energy-768.jpg",
+          "format": "jpeg",
+          "width": 768,
+          "height": 576,
+          "bytes": 48644,
+          "sha256": "d7e96ad1e88ff8302bbb7ccb35e1665abbc29e33849c052c4f55b6811c8e337f"
+        },
+        {
+          "file": "media/sector-energy-1200.avif",
+          "format": "avif",
+          "width": 1200,
+          "height": 900,
+          "bytes": 31932,
+          "sha256": "84783c78f30e22923679adde9e27b00f9f5ebbfe37090abd3c0322b0a756c076"
+        },
+        {
+          "file": "media/sector-energy-1200.webp",
+          "format": "webp",
+          "width": 1200,
+          "height": 900,
+          "bytes": 57310,
+          "sha256": "e6ecba5ae03b1c4864f2f707998c8280093c0957ea718c95aa5b0544d9b2cff2"
+        },
+        {
+          "file": "media/sector-energy-1200.jpg",
+          "format": "jpeg",
+          "width": 1200,
+          "height": 900,
+          "bytes": 103670,
+          "sha256": "ea925205a820778edd639333446d444c6fc8947ec792ec894e77a262938d9b57"
+        },
+        {
+          "file": "media/sector-energy-1500.avif",
+          "format": "avif",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 39471,
+          "sha256": "961b4cd19d1df8e69a91f27c86663f53856eea82f55522fa56e99efbbd28cc7a"
+        },
+        {
+          "file": "media/sector-energy-1500.webp",
+          "format": "webp",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 72696,
+          "sha256": "b836313d1f33063cce3ed01434ed38398c02e54efb6a263cd4929169960ece8d"
+        },
+        {
+          "file": "media/sector-energy-1500.jpg",
+          "format": "jpeg",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 143895,
+          "sha256": "517c5e7b6346c8a4e55cf7a16be3c263392c31fe8d05055a3f5ed843afc1104c"
+        }
+      ]
+    },
+    {
+      "id": "sector-telecommunications",
+      "source": "openai-imagegen",
+      "kind": "ai-representative",
+      "originalGeneratedFile": "exec-db44ac99-54ee-4ed5-af12-184d02c635f3.png",
+      "generationPrompt": {
+        "shared": "Photorealistic editorial documentary industrial maintenance photograph. Natural daylight, believable material texture, restrained film grain, warm neutral amber and petroleum palette. People are shown wide or over the shoulder with correct task-appropriate PPE; faces are not the main subject. No visible brand, logo, vehicle registration, serial number, screen text, watermark, customer evidence, certificate badge, success metric, science-fiction styling or studio-advertising polish.",
+        "subject": "A telecommunications technician inspecting an outdoor base-station equipment cabinet with generic, unbranded components and no readable labels."
+      },
+      "selectedVariant": "B",
+      "selectionRationale": "Outdoor base-station cabinet is more sector-specific than a generic server rack.",
+      "selectionRubric": {
+        "believableAnatomyAndMachinery": true,
+        "taskAppropriatePpeAndSafePosture": true,
+        "visibleBrandTextSerialOrWatermark": false,
+        "paletteConsistent": true,
+        "desktopAndMobileCropSafe": true,
+        "impliesUnavailableCapability": false
+      },
+      "alt": {
+        "tr": "Baz istasyonu ekipman kabinini kontrol eden teknisyen",
+        "en": "Technician inspecting a base-station equipment cabinet"
+      },
+      "aspectRatio": "4:3",
+      "safeCrop": "Keep the outdoor cabinet and technician inside the central seventy percent.",
+      "masterSha256": "0bf101be8bd95810b1b37a0c291e311a043717efeb001a1c9a06bb451f5ae9b8",
+      "containsCustomerData": false,
+      "containsEmbeddedText": false,
+      "reviewStatus": "approved",
+      "reviewedBy": "Neryth design QA",
+      "reviewedAt": "2026-07-14",
+      "derivatives": [
+        {
+          "file": "media/sector-telecommunications-480.avif",
+          "format": "avif",
+          "width": 480,
+          "height": 360,
+          "bytes": 9183,
+          "sha256": "cf48959909dd73431d9aba1d322ac0768c8aa814156599654a3ef820e239c12b"
+        },
+        {
+          "file": "media/sector-telecommunications-480.webp",
+          "format": "webp",
+          "width": 480,
+          "height": 360,
+          "bytes": 14976,
+          "sha256": "cd8a23428cc12169a48bbdda8428705042bfbcc4f3684743e91edb22ae5e7c37"
+        },
+        {
+          "file": "media/sector-telecommunications-480.jpg",
+          "format": "jpeg",
+          "width": 480,
+          "height": 360,
+          "bytes": 22446,
+          "sha256": "1e60a3def5d5e33fe670b7e4d129c2b30f495d9c950e2b272c68fec4368b2bfd"
+        },
+        {
+          "file": "media/sector-telecommunications-768.avif",
+          "format": "avif",
+          "width": 768,
+          "height": 576,
+          "bytes": 16701,
+          "sha256": "d1e1bb208ea397d20766813b0aaf89a44ba4491875f6b043977f83357855fdd0"
+        },
+        {
+          "file": "media/sector-telecommunications-768.webp",
+          "format": "webp",
+          "width": 768,
+          "height": 576,
+          "bytes": 29292,
+          "sha256": "cb5b1454cd5327f528ec13a780d445d443a030c6d4d28c3634b3a154df91a03e"
+        },
+        {
+          "file": "media/sector-telecommunications-768.jpg",
+          "format": "jpeg",
+          "width": 768,
+          "height": 576,
+          "bytes": 47649,
+          "sha256": "4e374813ff7be1441b81a7837d2580e6ec72dccdc2dfd9a24c89148ecc001464"
+        },
+        {
+          "file": "media/sector-telecommunications-1200.avif",
+          "format": "avif",
+          "width": 1200,
+          "height": 900,
+          "bytes": 27837,
+          "sha256": "bb96042db8ab19125c94f0df852e624fc7910bb9fe846bb65311fccf6868f79c"
+        },
+        {
+          "file": "media/sector-telecommunications-1200.webp",
+          "format": "webp",
+          "width": 1200,
+          "height": 900,
+          "bytes": 52130,
+          "sha256": "b95262b4a79b8bfa6b7f31962e22a614cdda82bc7fb1d36c162ef57f2f4ba385"
+        },
+        {
+          "file": "media/sector-telecommunications-1200.jpg",
+          "format": "jpeg",
+          "width": 1200,
+          "height": 900,
+          "bytes": 94978,
+          "sha256": "5cc62a2f4bc611be15ee30c1978064e4e7974b7ab6468d5b918d3946f1c55365"
+        },
+        {
+          "file": "media/sector-telecommunications-1500.avif",
+          "format": "avif",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 33882,
+          "sha256": "42911b61a882b27c04f5b72ce7b6634105591ff11245d9db20c2cba277c8deab"
+        },
+        {
+          "file": "media/sector-telecommunications-1500.webp",
+          "format": "webp",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 66250,
+          "sha256": "6bd36d92b90cd603cfe736dca87cb91850ab6b67702a22c953010b1e383a15f7"
+        },
+        {
+          "file": "media/sector-telecommunications-1500.jpg",
+          "format": "jpeg",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 128766,
+          "sha256": "d8e5992c2d13f895e45d5da17910a794f94f2a00db4a9651fd52c3701932bc90"
+        }
+      ]
+    },
+    {
+      "id": "sector-agriculture",
+      "source": "openai-imagegen",
+      "kind": "ai-representative",
+      "originalGeneratedFile": "exec-9af7648c-c828-44df-b40e-9f140e46b5cb.png",
+      "generationPrompt": {
+        "shared": "Photorealistic editorial documentary industrial maintenance photograph. Natural daylight, believable material texture, restrained film grain, warm neutral amber and petroleum palette. People are shown wide or over the shoulder with correct task-appropriate PPE; faces are not the main subject. No visible brand, logo, vehicle registration, serial number, screen text, watermark, customer evidence, certificate badge, success metric, science-fiction styling or studio-advertising polish.",
+        "subject": "An agricultural-equipment technician inspecting an unbranded tractor or farm machine inside a practical workshop."
+      },
+      "selectedVariant": "A",
+      "selectionRationale": "Clearly agricultural equipment and stronger PPE than the irrigation alternate.",
+      "selectionRubric": {
+        "believableAnatomyAndMachinery": true,
+        "taskAppropriatePpeAndSafePosture": true,
+        "visibleBrandTextSerialOrWatermark": false,
+        "paletteConsistent": true,
+        "desktopAndMobileCropSafe": true,
+        "impliesUnavailableCapability": false
+      },
+      "alt": {
+        "tr": "Tarım ekipmanını atölyede kontrol eden teknisyen",
+        "en": "Technician inspecting agricultural equipment in a workshop"
+      },
+      "aspectRatio": "4:3",
+      "safeCrop": "Keep the technician and recognisable farm equipment in the central frame.",
+      "masterSha256": "de2314dc3c12c0fbb862884ca2c7d9fa7d6ac13462331cd100ef8265409bef77",
+      "containsCustomerData": false,
+      "containsEmbeddedText": false,
+      "reviewStatus": "approved",
+      "reviewedBy": "Neryth design QA",
+      "reviewedAt": "2026-07-14",
+      "derivatives": [
+        {
+          "file": "media/sector-agriculture-480.avif",
+          "format": "avif",
+          "width": 480,
+          "height": 360,
+          "bytes": 9059,
+          "sha256": "5f6fbcdd9b5e6bfec414b00af3234dd30e1563fc2ef0e9cb19021d07e3d15c51"
+        },
+        {
+          "file": "media/sector-agriculture-480.webp",
+          "format": "webp",
+          "width": 480,
+          "height": 360,
+          "bytes": 14946,
+          "sha256": "1e699177bf02c9d9d739644b60fbef4187a99e91d95f18e452f97f407aa31e92"
+        },
+        {
+          "file": "media/sector-agriculture-480.jpg",
+          "format": "jpeg",
+          "width": 480,
+          "height": 360,
+          "bytes": 21760,
+          "sha256": "0259901a7f69c9cb0dc5eb6f0f088748d52f7bb4e5393f41bea204e59ee77638"
+        },
+        {
+          "file": "media/sector-agriculture-768.avif",
+          "format": "avif",
+          "width": 768,
+          "height": 576,
+          "bytes": 16030,
+          "sha256": "7cf29ac21036a19e84552a06f5eb70553444f7ea679655119017a8dd0c19fb86"
+        },
+        {
+          "file": "media/sector-agriculture-768.webp",
+          "format": "webp",
+          "width": 768,
+          "height": 576,
+          "bytes": 28034,
+          "sha256": "dc79d5496b1244e31989b0375bf70ca6f58d71676fc1e30887968ab1e0a8b80f"
+        },
+        {
+          "file": "media/sector-agriculture-768.jpg",
+          "format": "jpeg",
+          "width": 768,
+          "height": 576,
+          "bytes": 44943,
+          "sha256": "391485fc1bbadab627fe8414edf912544740d6b3a3e0d57bc22d788403c8f411"
+        },
+        {
+          "file": "media/sector-agriculture-1200.avif",
+          "format": "avif",
+          "width": 1200,
+          "height": 900,
+          "bytes": 27081,
+          "sha256": "58f06d934d21833e2e5bbceb8e4883c1b4d8797bfc5f448b7e1e38811a78f5ca"
+        },
+        {
+          "file": "media/sector-agriculture-1200.webp",
+          "format": "webp",
+          "width": 1200,
+          "height": 900,
+          "bytes": 51206,
+          "sha256": "915cb6f1fd32d1bf676527407a3b0532fe6bf31ab3a79523243e6e6244665140"
+        },
+        {
+          "file": "media/sector-agriculture-1200.jpg",
+          "format": "jpeg",
+          "width": 1200,
+          "height": 900,
+          "bytes": 90426,
+          "sha256": "0b3bfa191003dff00c4c6cf12410ee97e35fc8d4631626ec7446b853fa01f420"
+        },
+        {
+          "file": "media/sector-agriculture-1500.avif",
+          "format": "avif",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 33705,
+          "sha256": "08aee92e2e9f768d5b4f92a9780a07854be2ec8a01551ea6587d8560750b10c5"
+        },
+        {
+          "file": "media/sector-agriculture-1500.webp",
+          "format": "webp",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 66220,
+          "sha256": "9cba20789b6a9b6f93a0f3136deed879ccab33c5b39fbf5cf0afae10f4b7deac"
+        },
+        {
+          "file": "media/sector-agriculture-1500.jpg",
+          "format": "jpeg",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 125345,
+          "sha256": "788d14f53797d2c6e2751c0abd7e6c6c1e83d5f6ea9b7d3a0f37bba716b41aba"
+        }
+      ]
+    },
+    {
+      "id": "sector-construction",
+      "source": "openai-imagegen",
+      "kind": "ai-representative",
+      "originalGeneratedFile": "exec-54cda0a1-c79d-48c2-9fe2-1c629ab9df8f.png",
+      "generationPrompt": {
+        "shared": "Photorealistic editorial documentary industrial maintenance photograph. Natural daylight, believable material texture, restrained film grain, warm neutral amber and petroleum palette. People are shown wide or over the shoulder with correct task-appropriate PPE; faces are not the main subject. No visible brand, logo, vehicle registration, serial number, screen text, watermark, customer evidence, certificate badge, success metric, science-fiction styling or studio-advertising polish.",
+        "subject": "A high-visibility construction-equipment technician visually inspecting a stationary unbranded excavator with the machine at rest."
+      },
+      "selectedVariant": "A",
+      "selectionRationale": "Hi-vis PPE and a clear inspection moment with the machine at rest.",
+      "selectionRubric": {
+        "believableAnatomyAndMachinery": true,
+        "taskAppropriatePpeAndSafePosture": true,
+        "visibleBrandTextSerialOrWatermark": false,
+        "paletteConsistent": true,
+        "desktopAndMobileCropSafe": true,
+        "impliesUnavailableCapability": false
+      },
+      "alt": {
+        "tr": "Duran iş makinesini kontrol eden saha teknisyeni",
+        "en": "Field technician inspecting stationary construction equipment"
+      },
+      "aspectRatio": "4:3",
+      "safeCrop": "Keep the technician and inspected excavator component inside the central frame.",
+      "masterSha256": "4bae932d9318a75f97c50e5fa771c0870fd865e8f44311b9104f434e7a33ee2b",
+      "containsCustomerData": false,
+      "containsEmbeddedText": false,
+      "reviewStatus": "approved",
+      "reviewedBy": "Neryth design QA",
+      "reviewedAt": "2026-07-14",
+      "derivatives": [
+        {
+          "file": "media/sector-construction-480.avif",
+          "format": "avif",
+          "width": 480,
+          "height": 360,
+          "bytes": 8718,
+          "sha256": "f4e3c8cc23a21346e4d2778ea58551dda7bf0cae4f481fef2f075e332965d195"
+        },
+        {
+          "file": "media/sector-construction-480.webp",
+          "format": "webp",
+          "width": 480,
+          "height": 360,
+          "bytes": 15316,
+          "sha256": "2927ac92c50f5ce317fe1d4c5e4d407216f5fd292b186da8448d58734db8e74f"
+        },
+        {
+          "file": "media/sector-construction-480.jpg",
+          "format": "jpeg",
+          "width": 480,
+          "height": 360,
+          "bytes": 21849,
+          "sha256": "5a2c0677cc17ce5fddcae5659c2f44500e98859b8879ba779e8be7d78afe39b5"
+        },
+        {
+          "file": "media/sector-construction-768.avif",
+          "format": "avif",
+          "width": 768,
+          "height": 576,
+          "bytes": 15770,
+          "sha256": "dc915f546f7b19cd06d7030d10af4cf36c68da346b93691ffd8c6b1e7ef8695c"
+        },
+        {
+          "file": "media/sector-construction-768.webp",
+          "format": "webp",
+          "width": 768,
+          "height": 576,
+          "bytes": 29338,
+          "sha256": "79f80d23d34ff4c536accb3c390222cbcfcb8bc4355406ff5b49bbb33e036503"
+        },
+        {
+          "file": "media/sector-construction-768.jpg",
+          "format": "jpeg",
+          "width": 768,
+          "height": 576,
+          "bytes": 45584,
+          "sha256": "dbe54a213e985b3489d2563e7a06399e95d4fb3b68d01adebe558fb01ba5bfb1"
+        },
+        {
+          "file": "media/sector-construction-1200.avif",
+          "format": "avif",
+          "width": 1200,
+          "height": 900,
+          "bytes": 27434,
+          "sha256": "3a79497cdbc1f4d1e33ab7a13350b9ed3bde7b51eb5043a72f4c8fff1dbaef50"
+        },
+        {
+          "file": "media/sector-construction-1200.webp",
+          "format": "webp",
+          "width": 1200,
+          "height": 900,
+          "bytes": 54398,
+          "sha256": "0c468c7dbfc4ffb596939b80da0da12c733fa68f1efac9867c7ff4b1918bc121"
+        },
+        {
+          "file": "media/sector-construction-1200.jpg",
+          "format": "jpeg",
+          "width": 1200,
+          "height": 900,
+          "bytes": 91906,
+          "sha256": "561060c623a13f8d5876f84f37f1d0dee8da391170d27cce86775dc6ec9cc4fa"
+        },
+        {
+          "file": "media/sector-construction-1500.avif",
+          "format": "avif",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 34331,
+          "sha256": "c435ad8d90bb4aa3b700a25300707822df938e06dd82ea8972a9a90e47b1f759"
+        },
+        {
+          "file": "media/sector-construction-1500.webp",
+          "format": "webp",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 70042,
+          "sha256": "f7ff69a27bc3552c7aa2068d9138de79b0546590c3b9977cacb1f9e1a0e32148"
+        },
+        {
+          "file": "media/sector-construction-1500.jpg",
+          "format": "jpeg",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 126898,
+          "sha256": "a8a939fff7d6edde42950509a2b686ff0b93dd1a5f318d4ceafdf1a020574f48"
+        }
+      ]
+    },
+    {
+      "id": "sector-water",
+      "source": "openai-imagegen",
+      "kind": "ai-representative",
+      "originalGeneratedFile": "exec-bdc6bef3-49f5-496a-b17d-0afb3399eee2.png",
+      "generationPrompt": {
+        "shared": "Photorealistic editorial documentary industrial maintenance photograph. Natural daylight, believable material texture, restrained film grain, warm neutral amber and petroleum palette. People are shown wide or over the shoulder with correct task-appropriate PPE; faces are not the main subject. No visible brand, logo, vehicle registration, serial number, screen text, watermark, customer evidence, certificate badge, success metric, science-fiction styling or studio-advertising polish.",
+        "subject": "A water-treatment maintenance technician inspecting a pump and valve assembly inside a clean pump station."
+      },
+      "selectedVariant": "B",
+      "selectionRationale": "Clean pump-station context, strong crop safety and no distracting artefacts.",
+      "selectionRubric": {
+        "believableAnatomyAndMachinery": true,
+        "taskAppropriatePpeAndSafePosture": true,
+        "visibleBrandTextSerialOrWatermark": false,
+        "paletteConsistent": true,
+        "desktopAndMobileCropSafe": true,
+        "impliesUnavailableCapability": false
+      },
+      "alt": {
+        "tr": "Pompa istasyonunda vana ve pompayı kontrol eden teknisyen",
+        "en": "Technician inspecting a valve and pump in a pump station"
+      },
+      "aspectRatio": "4:3",
+      "safeCrop": "Keep the pump, valve and technician inside the central frame.",
+      "masterSha256": "f0c661fc551e47302e734bf7be105a874700ad151cbe29bf72a4db2b14638238",
+      "containsCustomerData": false,
+      "containsEmbeddedText": false,
+      "reviewStatus": "approved",
+      "reviewedBy": "Neryth design QA",
+      "reviewedAt": "2026-07-14",
+      "derivatives": [
+        {
+          "file": "media/sector-water-480.avif",
+          "format": "avif",
+          "width": 480,
+          "height": 360,
+          "bytes": 10496,
+          "sha256": "fb640868f40440e9b2ab46c67ed1bcda49322aeed7ad67b9dffa1ff8dd1ff183"
+        },
+        {
+          "file": "media/sector-water-480.webp",
+          "format": "webp",
+          "width": 480,
+          "height": 360,
+          "bytes": 17288,
+          "sha256": "ae90a19f3d9e3d7c5225d86aa1002b936d0e68f293cbf700154e31205ece168e"
+        },
+        {
+          "file": "media/sector-water-480.jpg",
+          "format": "jpeg",
+          "width": 480,
+          "height": 360,
+          "bytes": 23283,
+          "sha256": "d5246bc716a8af3cb7ee5fa34274cb81ac93f0f28a15d3bcebe7fa33799238c8"
+        },
+        {
+          "file": "media/sector-water-768.avif",
+          "format": "avif",
+          "width": 768,
+          "height": 576,
+          "bytes": 20344,
+          "sha256": "df30a23a5a4ef128c25f659334147a0f86ee682a69cc60acc2716654e8c5f3e2"
+        },
+        {
+          "file": "media/sector-water-768.webp",
+          "format": "webp",
+          "width": 768,
+          "height": 576,
+          "bytes": 35664,
+          "sha256": "e05e7054c07981ce9be8551147dda7a6bcdcfd358ac6972ed435825465815915"
+        },
+        {
+          "file": "media/sector-water-768.jpg",
+          "format": "jpeg",
+          "width": 768,
+          "height": 576,
+          "bytes": 49885,
+          "sha256": "3f235a7d807b351938234fa4c5a122b40f1340266ee1a623e3477c97b787928d"
+        },
+        {
+          "file": "media/sector-water-1200.avif",
+          "format": "avif",
+          "width": 1200,
+          "height": 900,
+          "bytes": 36443,
+          "sha256": "be5b6f63df002b6b889c27c26e1a052d64582dcfd05aa0335ca8f2a38831cd64"
+        },
+        {
+          "file": "media/sector-water-1200.webp",
+          "format": "webp",
+          "width": 1200,
+          "height": 900,
+          "bytes": 66876,
+          "sha256": "9510d6cf0e0f1ad456f5dd3f0951521fc5895dd3b3c87b653c0e67eeed6666bc"
+        },
+        {
+          "file": "media/sector-water-1200.jpg",
+          "format": "jpeg",
+          "width": 1200,
+          "height": 900,
+          "bytes": 103581,
+          "sha256": "f6405ec18e992efeebcc8cb7d9edf3d3963a13e3e9316b2f766022d597fd6ebd"
+        },
+        {
+          "file": "media/sector-water-1500.avif",
+          "format": "avif",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 44674,
+          "sha256": "86c3efc400de0f1af4125b26439541c03f57969524e7ef1f0d299ee57fe5aa10"
+        },
+        {
+          "file": "media/sector-water-1500.webp",
+          "format": "webp",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 84406,
+          "sha256": "5d987ba2d37da74560c7658001fb0c0fde18be2c3cff5cae095b1f4ed4fcf4ba"
+        },
+        {
+          "file": "media/sector-water-1500.jpg",
+          "format": "jpeg",
+          "width": 1500,
+          "height": 1125,
+          "bytes": 143556,
+          "sha256": "1f2959842c972aaa08b7bdd3ce645a820b387acf58223527f5de5e5e4597c501"
+        }
+      ]
+    }
+  ],
+  "social": {
+    "id": "social-card",
+    "sourceAssetId": "home-hero",
+    "file": "meta/social-card.jpg",
+    "format": "jpeg",
+    "width": 1200,
+    "height": 630,
+    "bytes": 52215,
+    "sha256": "89322481e9060d7cb68f03a24df4ff4666e801f291e235648cb176c921631b59",
+    "containsEmbeddedText": false
+  }
+}

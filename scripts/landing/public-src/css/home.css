@@ -19,10 +19,9 @@
 @keyframes ambient-b { to { transform: translate3d(-.8rem, 1rem, 0) scale(1.035); } }
 
 .home-hero__media { position: relative; aspect-ratio: 16 / 10; inline-size: 100%; max-inline-size: 43rem; justify-self: end; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--footer); box-shadow: 1rem 1rem 0 var(--paper-deep); }
-.home-hero__picture,
-.home-hero__picture img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
-.home-hero__picture { z-index: 1; display: block; transform: translate3d(0, calc(var(--parallax-y) * 1%), 0) scale(1.04); }
-.home-hero__picture img { object-fit: cover; object-position: center; }
+.home-hero__picture { position: absolute; inset: 0; z-index: 1; inline-size: 100%; block-size: 100%; margin: 0; border: 0; border-radius: 0; }
+.home-hero__picture picture { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; transform: translate3d(0, calc(var(--parallax-y) * 1%), 0) scale(1.04); }
+.home-hero__picture img { inline-size: 100%; block-size: 100%; object-fit: cover; object-position: center; }
 .home-hero__media[data-media-failed] .home-hero__picture { display: none; }
 
 .home-signal-board { position: absolute; inset: 0; display: grid; align-content: space-between; padding: clamp(1rem, 4vw, 2.2rem); color: var(--paper); background: radial-gradient(circle at 76% 13%, rgb(217 138 43 / 23%), transparent 28%), linear-gradient(140deg, #1d454a, #102f35 68%, #0c252b); }

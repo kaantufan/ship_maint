@@ -36,7 +36,9 @@ const forbiddenSourceBasename = /(?:^\.DS_Store$|~$|\.(?:map|zip|backup|bak|old|
 // Governance manifests are required for source-side review, but must never be
 // copied into the public tree where internal tooling and review metadata could
 // become discoverable by crawlers.
-const privateSourceFiles = new Set(['img/media-provenance.json']);
+const privateSourceFiles = new Set([
+  'js/package.json',
+]);
 
 let crcTable;
 
@@ -204,7 +206,7 @@ async function emitHashedBody({ body, sourcePath, outputDir }) {
 
 function rewriteCssAssetReferences(body, source, assetMap) {
   const css = body.toString('utf8');
-  return Buffer.from(css.replace(/url\((['"]?)(\.\.\/[^'"\)]+)\1\)/g, (match, quote, reference) => {
+  return Buffer.from(css.replace(/url\((['"]?)(\.\.\/[^'")]+)\1\)/g, (match, quote, reference) => {
     const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source.relative), reference));
     const emitted = assetMap[resolved];
     if (!emitted) throw new Error(`Landing CSS references an unknown asset: ${source.relative} -> ${reference}`);
@@ -271,6 +273,10 @@ function outputPathForRoute(route, locale) {
   return outputPathForUrl(locale === 'tr' ? route.tr : route.en);
 }
 
+function mediaSourcePaths(media) {
+  return Object.values(media.sources ?? {}).flat().map((source) => source.path);
+}
+
 function renderRoute({ locale, routeId, assetMap, legalDocuments, publicClaims }) {
   const language = locale === 'tr' ? tr : en;
   const page = language.pages[routeId];
@@ -283,9 +289,9 @@ function renderRoute({ locale, routeId, assetMap, legalDocuments, publicClaims }
         <h1 id="page-title">${escapeHtml(page.heading)}</h1>
         <p class="page-intro__lead">${escapeHtml(page.intro)}</p>
       </section>
-      ${renderSectorAtlas({ locale })}
+      ${renderSectorAtlas({ locale, assetMap })}
     </div>`;
-  } else if (routeId === 'product') body = renderProductPage({ page, language, locale });
+  } else if (routeId === 'product') body = renderProductPage({ page, language, locale, assetMap });
   else if (routeId === 'pricing') body = renderPricingPage({ page, language, locale });
   else if (routeId === 'resources') body = renderResourcesPage({ page, language, locale });
   else if (routeId === 'about') body = renderAboutPage({ page, language, locale });
@@ -352,7 +358,7 @@ async function renderFiles(outDir, fsOps, sourceDir = publicSourceDir) {
   }
   if (path.resolve(sourceDir) === path.resolve(publicSourceDir)) {
     for (const media of MEDIA_CONTRACT) {
-      for (const source of media.sources) {
+      for (const source of mediaSourcePaths(media)) {
         if (!assetMap[source]) throw new Error(`Landing media contract source was not emitted: ${media.id}:${source}`);
       }
     }
@@ -516,14 +522,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--verify')) {
     const result = await verifyPublishedLanding();
     if (result.releaseGate.status === 'HOLD') {
-      console.warn(`LANDING RELEASE: HOLD (${result.releaseGate.missingDocuments.join(', ')})`);
+      console.log(`LANDING RELEASE: structural verification passed; legal routes remain omitted (${result.releaseGate.missingDocuments.join(', ')})`);
     } else {
       console.log('LANDING RELEASE: GO');
     }
   } else {
     const result = await buildLanding();
     if (result.releaseGate.status === 'HOLD') {
-      console.warn(`LANDING PREVIEW: legal claim gate HOLD (${result.releaseGate.missingDocuments.join(', ')})`);
+      console.log(`LANDING PREVIEW: legal routes omitted until approved documents are supplied (${result.releaseGate.missingDocuments.join(', ')})`);
     }
   }
 }

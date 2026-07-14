@@ -4,6 +4,7 @@ import {
   LEGACY_REDIRECTS,
   LOCALES,
   MEDIA_CONTRACT,
+  MEDIA_WIDTHS,
   ROUTES,
 } from './config.mjs';
 import { approvedClaims, legalReleaseGate } from './claims-check.mjs';
@@ -46,6 +47,7 @@ const EXPECTED_LEGACY_REDIRECTS = Object.freeze([
 const AVAILABILITY_STAGES = new Set(['private-beta']);
 const PRICING_STAGES = new Set(['case-by-case']);
 const SAFE_CONTENT_ID = /^[a-z][a-z0-9-]*$/;
+const MEDIA_ASSET_IDS = Object.freeze(['home-hero', 'product-field', ...SECTOR_IDS.map((id) => `sector-${id}`), 'social-card']);
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -320,19 +322,53 @@ function validateAvailability(availability) {
 }
 
 function validateMedia(media, localeIds) {
-  if (!Array.isArray(media) || media.length === 0) throw new Error('media contract requires entries');
+  if (!Array.isArray(media) || media.length !== MEDIA_ASSET_IDS.length) throw new Error('media contract requires the exact approved asset set');
   const ids = new Set();
   for (const entry of media) {
     const id = requireString(entry?.id, 'media contract id');
     if (ids.has(id)) throw new Error(`media contract has duplicate id: ${id}`);
     ids.add(id);
-    if (!Array.isArray(entry.sources) || entry.sources.length === 0) throw new Error(`media contract ${id} requires sources`);
-    for (const source of entry.sources) {
-      requireString(source, `media contract ${id} source`);
-      if (source.startsWith('/') || source.includes('..') || /^https?:/i.test(source)) throw new Error(`media contract ${id} source is unsafe`);
+    if (!MEDIA_ASSET_IDS.includes(id)) throw new Error(`media contract has an unsupported id: ${id}`);
+    const expectedFields = id === 'social-card'
+      ? ['id', 'source', 'classification', 'approval', 'aspectRatio', 'intrinsic', 'safeCrop', 'sources', 'alt']
+      : ['id', 'source', 'classification', 'approval', 'aspectRatio', 'intrinsic', 'safeCrop', 'sizes', 'sources', 'alt'];
+    requireExactObject(entry, `media contract ${id}`, expectedFields);
+    if (entry.source !== 'openai-imagegen' || entry.classification !== 'representative-ai-photo' || entry.approval !== 'approved') throw new Error(`media contract ${id} has an unapproved source classification`);
+    const expectedRatio = id === 'home-hero' ? '16 / 9' : id === 'social-card' ? '40 / 21' : '4 / 3';
+    if (entry.aspectRatio !== expectedRatio) throw new Error(`media contract ${id} aspect ratio is invalid`);
+    const expectedIntrinsic = id === 'home-hero' ? [1500, 844] : id === 'social-card' ? [1200, 630] : [1500, 1125];
+    requireExactObject(entry.intrinsic, `media contract ${id} intrinsic`, ['width', 'height']);
+    if (entry.intrinsic.width !== expectedIntrinsic[0] || entry.intrinsic.height !== expectedIntrinsic[1]) throw new Error(`media contract ${id} intrinsic dimensions are invalid`);
+    requireString(entry.safeCrop, `media contract ${id} safeCrop`);
+    if (id !== 'social-card') requireString(entry.sizes, `media contract ${id} sizes`);
+    if (!isRecord(entry.sources)) throw new Error(`media contract ${id} requires sources`);
+    const formats = id === 'social-card' ? ['jpeg'] : ['avif', 'webp', 'jpeg'];
+    const actualFormats = Object.keys(entry.sources).sort();
+    if (actualFormats.length !== formats.length || actualFormats.some((format, index) => format !== formats.slice().sort()[index])) {
+      throw new Error(`media contract ${id} has an unsupported source format`);
     }
-    for (const locale of localeIds) requireString(entry.alt?.[locale], `media contract ${id} alt:${locale}`);
+    const paths = new Set();
+    for (const format of formats) {
+      const sources = entry.sources[format];
+      const expectedWidths = id === 'social-card' ? [1200] : MEDIA_WIDTHS;
+      if (!Array.isArray(sources) || sources.length !== expectedWidths.length) throw new Error(`media contract ${id} ${format} source set is incomplete`);
+      sources.forEach((source, index) => {
+        if (!isRecord(source)) throw new Error(`media contract ${id} source must be an object`);
+        const actualFields = Object.keys(source).sort();
+        if (actualFields.join(',') !== 'path,width') throw new Error(`media contract ${id} source has unsupported fields`);
+        if (!Number.isInteger(source.width) || source.width !== expectedWidths[index]) throw new Error(`media contract ${id} ${format} source width is invalid`);
+        const sourcePath = requireString(source.path, `media contract ${id} source path`);
+        if (sourcePath.startsWith('/') || sourcePath.includes('..') || /^https?:/i.test(sourcePath) || paths.has(sourcePath)) throw new Error(`media contract ${id} source is unsafe or duplicated`);
+        const extension = format === 'jpeg' ? 'jpg' : format;
+        const expectedPath = id === 'social-card' ? 'meta/social-card.jpg' : `media/${id}-${source.width}.${extension}`;
+        if (sourcePath !== expectedPath) throw new Error(`media contract ${id} ${format} source path is invalid`);
+        paths.add(sourcePath);
+      });
+    }
+    requireExactObject(entry.alt, `media contract ${id} alt`, localeIds);
+    for (const locale of localeIds) requireString(entry.alt[locale], `media contract ${id} alt:${locale}`);
   }
+  for (const id of MEDIA_ASSET_IDS) if (!ids.has(id)) throw new Error(`media contract is missing approved asset: ${id}`);
   return ids.size;
 }
 

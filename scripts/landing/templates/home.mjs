@@ -1,6 +1,7 @@
-import { MEDIA_CONTRACT, SALES_EMAIL } from '../config.mjs';
+import { SALES_EMAIL } from '../config.mjs';
 import { escapeHtml } from '../escape-html.mjs';
 import { createMailto } from '../mailto.mjs';
+import { renderResponsiveMedia } from './media.mjs';
 import { routeHref } from './route-links.mjs';
 import { renderSectorAtlas } from './sectors.mjs';
 
@@ -28,25 +29,14 @@ function renderHeroMedia({ locale, assetMap = {} }) {
   const nextLabel = locale === 'tr' ? 'Sonraki adım' : 'Next step';
   const signalValue = locale === 'tr' ? 'Basınç dalgalanması' : 'Pressure variation';
   const nextValue = locale === 'tr' ? 'İnceleme bekliyor' : 'Inspection queued';
-  const imageAlt = MEDIA_CONTRACT.find((media) => media.id === 'home-hero')?.alt?.[locale];
-  if (!imageAlt) throw new Error(`Missing home hero media alt contract: ${locale}`);
-
-  const asset = (file) => assetMap[`img/${file}`] ?? assetMap[file];
-  const desktopAvif = asset('hero-field-1500.avif');
-  const desktopWebp = asset('hero-field-1500.webp');
-  const mediumAvif = asset('hero-field-960.avif');
-  const mediumWebp = asset('hero-field-960.webp');
-  const mobileAvif = asset('hero-field-mobile-768.avif');
-  const mobileWebp = asset('hero-field-mobile-768.webp');
-  const picture = desktopAvif && desktopWebp && mediumAvif && mediumWebp && mobileAvif && mobileWebp
-    ? `<picture class="home-hero__picture">
-      <source media="(max-width: 47.99rem)" type="image/avif" srcset="/${escapeHtml(mobileAvif)} 768w" sizes="100vw">
-      <source media="(max-width: 47.99rem)" type="image/webp" srcset="/${escapeHtml(mobileWebp)} 768w" sizes="100vw">
-      <source type="image/avif" srcset="/${escapeHtml(mediumAvif)} 960w, /${escapeHtml(desktopAvif)} 1500w" sizes="(max-width: 80rem) 92vw, 43rem">
-      <source type="image/webp" srcset="/${escapeHtml(mediumWebp)} 960w, /${escapeHtml(desktopWebp)} 1500w" sizes="(max-width: 80rem) 92vw, 43rem">
-      <img data-hero-image src="/${escapeHtml(desktopWebp)}" width="1500" height="938" fetchpriority="high" decoding="async" loading="eager" alt="${escapeHtml(imageAlt)}" />
-    </picture>`
-    : '';
+  const picture = renderResponsiveMedia({
+    id: 'home-hero',
+    locale,
+    assetMap,
+    className: 'home-hero__picture',
+    loading: 'eager',
+    fetchPriority: 'high',
+  });
 
   return `<div class="home-hero__media" data-hero-media data-parallax aria-label="${escapeHtml(label)}">
     <div class="home-signal-board" data-hero-fallback aria-hidden="true">
@@ -110,11 +100,11 @@ export function renderHome({ copy, locale = 'tr', assetMap = {} }) {
   <section id="field-truth" class="home-section home-field" aria-labelledby="field-title" data-motion-scene="field-truth">
     <div class="container home-section__grid">
       <div class="home-section__intro" data-reveal><p class="home-section__index" aria-hidden="true">01</p><p class="eyebrow">${escapeHtml(locale === 'tr' ? 'Sahadan gelen' : 'From the field')}</p><h2 id="field-title">${escapeHtml(copy.field.title)}</h2></div>
-      <div class="home-field__evidence" data-reveal><div class="home-field__media" data-media-slot="product-field" data-parallax aria-hidden="true"><span></span><span></span><span></span></div>${renderList(copy.field.items, 'home-evidence-list')}</div>
+      <div class="home-field__evidence" data-reveal>${renderResponsiveMedia({ id: 'product-field', locale, assetMap, className: 'home-field__media', loading: 'lazy', fetchPriority: 'low' })}${renderList(copy.field.items, 'home-evidence-list')}</div>
     </div>
   </section>
 
-  ${renderSectorAtlas({ locale, compact: true })}
+  ${renderSectorAtlas({ locale, compact: true, assetMap })}
 
   <section id="work-order-story" class="home-section home-story" aria-labelledby="work-order-title" data-motion-scene="work-order-story">
     <div class="container home-story__grid">
