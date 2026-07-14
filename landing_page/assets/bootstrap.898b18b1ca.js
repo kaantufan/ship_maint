@@ -9,10 +9,13 @@
     const image = media.querySelector('[data-hero-image]');
     const fallback = media.querySelector('[data-hero-fallback]');
     if (!image || !fallback) continue;
-    image.addEventListener('error', () => {
+    const handleError = () => {
+      if (media.dataset.mediaFailed === 'true') return;
       media.dataset.mediaFailed = 'true';
       image.setAttribute('aria-hidden', 'true');
       fallback.removeAttribute('aria-hidden');
-    }, { once: true });
+    };
+    image.addEventListener('error', handleError, { once: true });
+    if (image.complete && image.naturalWidth === 0) handleError();
   }
 })();

@@ -134,6 +134,15 @@ test('bootstrap preserves the server-rendered locale', async () => {
   assert.match(bootstrap, /dataset\.js = 'true'/);
 });
 
+test('bootstrap recovers when an eager hero image fails before deferred setup', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  const result = await buildLanding({ outDir, publish: false });
+  const bootstrap = await readFile(path.join(outDir, result.assetMap['js/bootstrap.js']), 'utf8');
+  assert.match(bootstrap, /const handleError = \(\) =>/);
+  assert.match(bootstrap, /image\.complete && image\.naturalWidth === 0/);
+  assert.match(bootstrap, /media\.dataset\.mediaFailed = 'true'/);
+});
+
 test('base chrome gives navigation links a minimum 44px inline hit area', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   const result = await buildLanding({ outDir, publish: false });

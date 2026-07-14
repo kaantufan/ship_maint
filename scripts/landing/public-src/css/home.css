@@ -648,6 +648,13 @@
 }
 
 @media (max-width: 47.99rem) {
+  .home-hero h1 {
+    max-inline-size: 12ch;
+    font-size: clamp(2.7rem, 11vw, 5rem);
+    letter-spacing: -0.06em;
+    line-height: 0.96;
+  }
+
   .home-hero__media {
     aspect-ratio: 4 / 5;
   }
