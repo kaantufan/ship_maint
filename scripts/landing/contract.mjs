@@ -13,8 +13,24 @@ import { tr } from './content/tr.mjs';
 
 const PAGE_FIELDS = Object.freeze(['title', 'description', 'eyebrow', 'heading', 'intro']);
 const PAGE_IDS = Object.freeze(['home', 'product', 'solutions', 'pricing', 'resources', 'about', 'contact']);
+const SECTOR_IDS = Object.freeze(['default', 'maritime', 'aviation', 'manufacturing', 'facility', 'transportation', 'energy', 'telecommunications', 'agriculture', 'construction', 'water']);
+const EXPECTED_LEGACY_REDIRECTS = Object.freeze([
+  Object.freeze({ from: '/urun.html', to: '/tr/urun/', locale: 'tr', noindex: true }),
+  Object.freeze({ from: '/cozumler.html', to: '/tr/cozumler/', locale: 'tr', noindex: true }),
+  Object.freeze({ from: '/fiyatlandirma.html', to: '/tr/fiyatlandirma/', locale: 'tr', noindex: true }),
+  Object.freeze({ from: '/kaynaklar.html', to: '/tr/kaynaklar/', locale: 'tr', noindex: true }),
+  Object.freeze({ from: '/hakkimizda.html', to: '/tr/hakkimizda/', locale: 'tr', noindex: true }),
+  Object.freeze({ from: '/iletisim.html', to: '/tr/iletisim/', locale: 'tr', noindex: true }),
+  Object.freeze({ from: '/en/product.html', to: '/en/product/', locale: 'en', noindex: true }),
+  Object.freeze({ from: '/en/sectors.html', to: '/en/solutions/', locale: 'en', noindex: true }),
+  Object.freeze({ from: '/en/pricing.html', to: '/en/pricing/', locale: 'en', noindex: true }),
+  Object.freeze({ from: '/en/resources.html', to: '/en/resources/', locale: 'en', noindex: true }),
+  Object.freeze({ from: '/en/about.html', to: '/en/about/', locale: 'en', noindex: true }),
+  Object.freeze({ from: '/en/contact.html', to: '/en/contact/', locale: 'en', noindex: true }),
+]);
 const AVAILABILITY_STAGES = new Set(['private-beta']);
 const PRICING_STAGES = new Set(['case-by-case']);
+const SAFE_CONTENT_ID = /^[a-z][a-z0-9-]*$/;
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -23,6 +39,28 @@ function isRecord(value) {
 function requireString(value, label) {
   if (typeof value !== 'string' || value.trim().length === 0) throw new Error(`${label} must be a non-empty string`);
   return value;
+}
+
+function requireRecordFields(value, label, fields) {
+  if (!isRecord(value)) throw new Error(`${label} must be an object`);
+  const actualFields = Object.keys(value).sort();
+  const expectedFields = [...fields].sort();
+  if (actualFields.length !== expectedFields.length || actualFields.some((field, index) => field !== expectedFields[index])) {
+    throw new Error(`${label} must contain exactly: ${fields.join(', ')}`);
+  }
+  for (const field of fields) requireString(value[field], `${label}.${field}`);
+  return value;
+}
+
+function requireStringArray(value, label, exactLength) {
+  if (!Array.isArray(value) || value.length !== exactLength) throw new Error(`${label} must contain exactly ${exactLength} strings`);
+  value.forEach((entry, index) => requireString(entry, `${label}[${index}]`));
+  return value;
+}
+
+function requireRecordArray(value, label, exactLength, fields) {
+  if (!Array.isArray(value) || value.length !== exactLength) throw new Error(`${label} must contain exactly ${exactLength} objects`);
+  return value.map((entry, index) => requireRecordFields(entry, `${label}[${index}]`, fields));
 }
 
 function validateLocales(locales, content) {
@@ -94,22 +132,101 @@ function validateContentNode(value, path) {
   throw new Error(`content contract ${path} is missing or invalid`);
 }
 
+function validateHomeCollections(language, locale) {
+  requireStringArray(language.home?.field?.items, `content contract ${locale}.home.field.items`, 3);
+  requireStringArray(language.home?.sectors?.featured, `content contract ${locale}.home.sectors.featured`, 5);
+  requireStringArray(language.home?.workOrder?.states, `content contract ${locale}.home.workOrder.states`, 5);
+  requireStringArray(language.home?.trust?.items, `content contract ${locale}.home.trust.items`, 3);
+}
+
+function validateProductCollections(language, locale) {
+  const path = `content contract ${locale}.product`;
+  requireStringArray(language.product?.proofStrip, `${path}.proofStrip`, 4);
+  requireRecordArray(language.product?.modules, `${path}.modules`, 8, ['name', 'title', 'body']);
+  const tabs = requireRecordArray(language.product?.proofTabs, `${path}.proofTabs`, 4, ['id', 'label', 'title', 'body']);
+  const ids = new Set();
+  for (const [index, tab] of tabs.entries()) {
+    if (!SAFE_CONTENT_ID.test(tab.id) || ids.has(tab.id)) throw new Error(`${path}.proofTabs[${index}].id must be unique and URL-safe`);
+    ids.add(tab.id);
+  }
+}
+
+function validatePricingCollections(language, locale) {
+  requireRecordArray(language.pricing?.factors, `content contract ${locale}.pricing.factors`, 3, ['title', 'body']);
+}
+
+function validateResourceCollections(language, locale) {
+  const path = `content contract ${locale}.resources`;
+  const routeLinks = requireRecordArray(language.resources?.routeLinks, `${path}.routeLinks`, 3, ['route', 'label']);
+  const routeIds = routeLinks.map(({ route }) => route);
+  if (new Set(routeIds).size !== routeIds.length || routeIds.some((route) => !['product', 'solutions', 'pricing'].includes(route))) {
+    throw new Error(`${path}.routeLinks must use unique approved local routes`);
+  }
+  requireRecordArray(language.resources?.faqs, `${path}.faqs`, 4, ['title', 'body']);
+}
+
+function validateAboutCollections(language, locale) {
+  requireRecordArray(language.about?.principles, `content contract ${locale}.about.principles`, 3, ['title', 'body']);
+}
+
+function validateContactCollections(language, locale) {
+  requireStringArray(language.contact?.prompts, `content contract ${locale}.contact.prompts`, 3);
+}
+
+function validateSectorCollections(language, locale) {
+  const atlas = language.sectorAtlas;
+  const path = `content contract ${locale}.sectorAtlas`;
+  if (!isRecord(atlas)) throw new Error(`${path} must be an object`);
+  const actualIds = Object.keys(atlas).sort();
+  const expectedIds = [...SECTOR_IDS].sort();
+  if (actualIds.length !== expectedIds.length || actualIds.some((id, index) => id !== expectedIds[index])) {
+    throw new Error(`${path} must contain the exact 11 sector entries`);
+  }
+  for (const id of SECTOR_IDS) {
+    const sectorPath = `${path}.${id}`;
+    const sector = atlas[id];
+    if (!isRecord(sector)) throw new Error(`${sectorPath} must be an object`);
+    const fields = ['name', 'proofLine', 'terms', 'imageKey', 'href'];
+    const actualFields = Object.keys(sector).sort();
+    const expectedFields = [...fields].sort();
+    if (actualFields.length !== expectedFields.length || actualFields.some((field, index) => field !== expectedFields[index])) {
+      throw new Error(`${sectorPath} must contain exactly: ${fields.join(', ')}`);
+    }
+    requireString(sector.name, `${sectorPath}.name`);
+    requireString(sector.proofLine, `${sectorPath}.proofLine`);
+    requireStringArray(sector.terms, `${sectorPath}.terms`, 3);
+    if (sector.imageKey !== null) requireString(sector.imageKey, `${sectorPath}.imageKey`);
+    const expectedHref = locale === 'tr' ? `/tr/cozumler/#sector-${id}` : `/en/solutions/#sector-${id}`;
+    if (sector.href !== expectedHref) throw new Error(`${sectorPath}.href must match its canonical localized sector route`);
+  }
+}
+
 function validateContent(content, localeIds) {
   for (const locale of localeIds) {
     const language = content[locale];
     if (!isRecord(language)) throw new Error(`content contract ${locale} is missing`);
+    validateHomeCollections(language, locale);
+    validateProductCollections(language, locale);
+    validatePricingCollections(language, locale);
+    validateResourceCollections(language, locale);
+    validateAboutCollections(language, locale);
+    validateContactCollections(language, locale);
+    validateSectorCollections(language, locale);
     validateContentNode(language, locale);
-    if (language.product.modules.length !== 8) throw new Error(`content contract ${locale}.product.modules requires eight groups`);
-    if (language.product.proofStrip.length !== 4) throw new Error(`content contract ${locale}.product.proofStrip requires four items`);
-    if (language.product.proofTabs.length !== 4) throw new Error(`content contract ${locale}.product.proofTabs requires four items`);
   }
 }
 
 function validateAvailability(availability) {
   if (!isRecord(availability) || !AVAILABILITY_STAGES.has(availability.stage)) throw new Error('availability contract has an invalid stage');
+  const allowedFields = ['stage', 'pricing', 'selfServeSignup', 'walkthroughMinutesTarget', 'walkthroughTiming'];
+  const actualFields = Object.keys(availability).sort();
+  const expectedFields = [...allowedFields].sort();
+  if (actualFields.length !== expectedFields.length || actualFields.some((field, index) => field !== expectedFields[index])) {
+    throw new Error('availability contract contains an unsupported field');
+  }
   if (!PRICING_STAGES.has(availability.pricing)) throw new Error('availability contract has an invalid pricing state');
-  if (typeof availability.selfServeSignup !== 'boolean') throw new Error('availability contract selfServeSignup must be boolean');
-  if (!Number.isInteger(availability.walkthroughMinutesTarget) || availability.walkthroughMinutesTarget <= 0) throw new Error('availability contract walkthroughMinutesTarget must be positive');
+  if (availability.selfServeSignup !== false) throw new Error('availability contract selfServeSignup must be false');
+  if (availability.walkthroughMinutesTarget !== 20) throw new Error('availability contract walkthroughMinutesTarget must be 20');
   if (availability.walkthroughTiming !== 'approximate') throw new Error('availability contract walkthroughTiming must be approximate');
   return availability.stage;
 }
@@ -142,8 +259,8 @@ function validateGateways(gateways) {
 
 function validateRedirects(redirects, canonicalPaths, localeIds, gatewayPaths) {
   if (!Array.isArray(redirects)) throw new Error('redirect contract must be an array');
-  if (redirects.length !== LEGACY_REDIRECTS.length) throw new Error('redirect contract does not cover the exact legacy route matrix');
-  const expectedBySource = new Map(LEGACY_REDIRECTS.map((redirect) => [redirect.from, redirect]));
+  if (redirects.length !== EXPECTED_LEGACY_REDIRECTS.length) throw new Error('redirect contract does not cover the exact legacy route matrix');
+  const expectedBySource = new Map(EXPECTED_LEGACY_REDIRECTS.map((redirect) => [redirect.from, redirect]));
   const sources = new Set();
   for (const redirect of redirects) {
     const expected = expectedBySource.get(redirect?.from);

@@ -22,8 +22,20 @@ test('commercial routes use explicit locale directories', () => {
     { id: 'contact', tr: '/tr/iletisim/', en: '/en/contact/' },
   ]);
   assert.deepEqual(GATEWAY_ROUTES.map(({ path }) => path), ['/', '/landing.html']);
-  assert.equal(LEGACY_REDIRECTS.length, 12);
-  assert.ok(LEGACY_REDIRECTS.every(({ from, to }) => from.endsWith('.html') && to.endsWith('/')));
+  assert.deepEqual(LEGACY_REDIRECTS, [
+    { from: '/urun.html', to: '/tr/urun/', locale: 'tr', noindex: true },
+    { from: '/cozumler.html', to: '/tr/cozumler/', locale: 'tr', noindex: true },
+    { from: '/fiyatlandirma.html', to: '/tr/fiyatlandirma/', locale: 'tr', noindex: true },
+    { from: '/kaynaklar.html', to: '/tr/kaynaklar/', locale: 'tr', noindex: true },
+    { from: '/hakkimizda.html', to: '/tr/hakkimizda/', locale: 'tr', noindex: true },
+    { from: '/iletisim.html', to: '/tr/iletisim/', locale: 'tr', noindex: true },
+    { from: '/en/product.html', to: '/en/product/', locale: 'en', noindex: true },
+    { from: '/en/sectors.html', to: '/en/solutions/', locale: 'en', noindex: true },
+    { from: '/en/pricing.html', to: '/en/pricing/', locale: 'en', noindex: true },
+    { from: '/en/resources.html', to: '/en/resources/', locale: 'en', noindex: true },
+    { from: '/en/about.html', to: '/en/about/', locale: 'en', noindex: true },
+    { from: '/en/contact.html', to: '/en/contact/', locale: 'en', noindex: true },
+  ]);
 });
 
 test('route links reject unsupported locales and encode fragments', () => {
@@ -54,6 +66,18 @@ test('availability contract permits only case-by-case private beta with an appro
 
   assert.throws(
     () => validateLandingContract({ ...LANDING_CONTRACT, availability: { ...AVAILABILITY_CONTRACT, walkthroughTiming: 'guaranteed' } }),
+    /availability contract/i,
+  );
+  assert.throws(
+    () => validateLandingContract({ ...LANDING_CONTRACT, availability: { ...AVAILABILITY_CONTRACT, selfServeSignup: true } }),
+    /availability contract/i,
+  );
+  assert.throws(
+    () => validateLandingContract({ ...LANDING_CONTRACT, availability: { ...AVAILABILITY_CONTRACT, walkthroughMinutesTarget: 21 } }),
+    /availability contract/i,
+  );
+  assert.throws(
+    () => validateLandingContract({ ...LANDING_CONTRACT, availability: { ...AVAILABILITY_CONTRACT, responseBusinessDays: 1 } }),
     /availability contract/i,
   );
 });
@@ -123,4 +147,106 @@ test('landing contract rejects missing nested template content', () => {
     },
   };
   assert.throws(() => validateLandingContract(missingHomeCta), /content contract.*home.*hero.*primary/i);
+});
+
+test('landing contract rejects wrong nested collection item types before rendering', () => {
+  const cases = [
+    {
+      label: 'home value card object',
+      content: {
+        ...LANDING_CONTRACT.content.tr,
+        home: {
+          ...LANDING_CONTRACT.content.tr.home,
+          field: { ...LANDING_CONTRACT.content.tr.home.field, items: [{ label: 'wrong' }, ...LANDING_CONTRACT.content.tr.home.field.items.slice(1)] },
+        },
+      },
+    },
+    {
+      label: 'product module string',
+      content: {
+        ...LANDING_CONTRACT.content.tr,
+        product: { ...LANDING_CONTRACT.content.tr.product, modules: ['wrong', ...LANDING_CONTRACT.content.tr.product.modules.slice(1)] },
+      },
+    },
+    {
+      label: 'product module missing title',
+      content: {
+        ...LANDING_CONTRACT.content.tr,
+        product: {
+          ...LANDING_CONTRACT.content.tr.product,
+          modules: [
+            { name: LANDING_CONTRACT.content.tr.product.modules[0].name, body: LANDING_CONTRACT.content.tr.product.modules[0].body },
+            ...LANDING_CONTRACT.content.tr.product.modules.slice(1),
+          ],
+        },
+      },
+    },
+    {
+      label: 'pricing factor string',
+      content: {
+        ...LANDING_CONTRACT.content.tr,
+        pricing: { ...LANDING_CONTRACT.content.tr.pricing, factors: ['wrong', ...LANDING_CONTRACT.content.tr.pricing.factors.slice(1)] },
+      },
+    },
+    {
+      label: 'resource FAQ wrong body type',
+      content: {
+        ...LANDING_CONTRACT.content.tr,
+        resources: {
+          ...LANDING_CONTRACT.content.tr.resources,
+          faqs: [{ ...LANDING_CONTRACT.content.tr.resources.faqs[0], body: ['wrong'] }, ...LANDING_CONTRACT.content.tr.resources.faqs.slice(1)],
+        },
+      },
+    },
+    {
+      label: 'about principle string',
+      content: {
+        ...LANDING_CONTRACT.content.tr,
+        about: { ...LANDING_CONTRACT.content.tr.about, principles: ['wrong', ...LANDING_CONTRACT.content.tr.about.principles.slice(1)] },
+      },
+    },
+    {
+      label: 'contact prompt object',
+      content: {
+        ...LANDING_CONTRACT.content.tr,
+        contact: { ...LANDING_CONTRACT.content.tr.contact, prompts: [{ label: 'wrong' }, ...LANDING_CONTRACT.content.tr.contact.prompts.slice(1)] },
+      },
+    },
+    {
+      label: 'sector terms string',
+      content: {
+        ...LANDING_CONTRACT.content.tr,
+        sectorAtlas: {
+          ...LANDING_CONTRACT.content.tr.sectorAtlas,
+          maritime: { ...LANDING_CONTRACT.content.tr.sectorAtlas.maritime, terms: 'wrong' },
+        },
+      },
+    },
+    {
+      label: 'sector entry non-object',
+      content: {
+        ...LANDING_CONTRACT.content.tr,
+        sectorAtlas: { ...LANDING_CONTRACT.content.tr.sectorAtlas, maritime: 'wrong' },
+      },
+    },
+  ];
+
+  for (const { label, content } of cases) {
+    assert.throws(
+      () => validateLandingContract({ ...LANDING_CONTRACT, content: { ...LANDING_CONTRACT.content, tr: content } }),
+      /content contract/i,
+      label,
+    );
+  }
+});
+
+test('landing contract rejects duplicate and unsafe product proof tab ids', () => {
+  for (const id of ['work-orders', '../reports']) {
+    const tabs = LANDING_CONTRACT.content.en.product.proofTabs.map((tab, index) => index === 1 ? { ...tab, id } : tab);
+    const enContent = { ...LANDING_CONTRACT.content.en, product: { ...LANDING_CONTRACT.content.en.product, proofTabs: tabs } };
+    assert.throws(
+      () => validateLandingContract({ ...LANDING_CONTRACT, content: { ...LANDING_CONTRACT.content, en: enContent } }),
+      /content contract.*proofTabs/i,
+    );
+  }
 });
