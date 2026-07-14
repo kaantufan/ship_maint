@@ -216,6 +216,8 @@ button {
 .nav-list a:not(.button) {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-inline-size: 44px;
   min-block-size: 44px;
   color: var(--ink-muted);
   font-size: 0.86rem;
@@ -430,6 +432,7 @@ body.nav-open {
 .site-footer__nav a {
   display: inline-flex;
   align-items: center;
+  min-inline-size: 44px;
   min-block-size: 44px;
   color: var(--paper);
   font-size: 0.92rem;
@@ -558,4 +561,3 @@ body.nav-open {
     padding-block: 1rem;
   }
 }
-

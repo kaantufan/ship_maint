@@ -78,6 +78,24 @@ test('navigation asset contains the progressive-enhancement focus contract', asy
   assert.match(navigation, /\.inert = open/);
 });
 
+test('bootstrap preserves the server-rendered locale', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  const result = await buildLanding({ outDir, publish: false });
+  const bootstrap = await readFile(path.join(outDir, result.assetMap['js/bootstrap.js']), 'utf8');
+  const english = await readFile(path.join(outDir, 'en/index.html'), 'utf8');
+  assert.match(english, /<html lang="en">/);
+  assert.doesNotMatch(bootstrap, /documentElement\.lang\s*=|navigator\.language|localStorage/);
+  assert.match(bootstrap, /dataset\.js = 'true'/);
+});
+
+test('base chrome gives navigation links a minimum 44px inline hit area', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
+  const result = await buildLanding({ outDir, publish: false });
+  const baseCss = await readFile(path.join(outDir, result.assetMap['css/base.css']), 'utf8');
+  assert.match(baseCss, /\.nav-list a:not\(\.button\)[\s\S]*?min-inline-size:\s*44px/);
+  assert.match(baseCss, /\.site-footer__nav a[\s\S]*?min-inline-size:\s*44px/);
+});
+
 test('build maps public source files to ten-character content hashes', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-'));
   const result = await buildLanding({ outDir, publish: false });
