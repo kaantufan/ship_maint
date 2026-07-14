@@ -9,6 +9,7 @@ import {
   validateClaims,
   validateLegalDocuments,
 } from './claims-check.mjs';
+import { renderLayout } from './templates/layout.mjs';
 
 const approvedClaim = {
   id: 'access-boundary',
@@ -73,6 +74,15 @@ test('legal routes are published only for a complete bilingual document pair', (
   assert.equal(approvedDocuments(docs).length, 2);
   assert.equal(approvedLegalRoutes(docs).length, 1);
   assert.equal(approvedLegalRoutes([docs[0]]).length, 0);
+});
+
+test('an unpaired legal document cannot break or leak into the shared footer', () => {
+  const html = renderLayout({
+    locale: 'tr',
+    routeId: 'home',
+    legalDocuments: [document('privacy', 'tr')],
+  });
+  assert.doesNotMatch(html, /privacy|gizlilik/i);
 });
 
 test('the final gate reaches GO only when required documents exist in both languages', () => {

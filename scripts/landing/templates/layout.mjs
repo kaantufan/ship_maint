@@ -128,8 +128,11 @@ function renderFooter({ language, locale, routeId, routes, legalDocuments }) {
 
 export function renderLayout({ locale = 'tr', routeId = 'home', title, description, body = '', assetMap = {}, legalDocuments = LEGAL_DOCUMENTS }) {
   const normalizedLegalDocuments = approvedDocuments(legalDocuments);
-  const routes = [...ROUTES, ...approvedLegalRoutes(normalizedLegalDocuments)];
-  const { language, page } = getContent(locale, routeId, normalizedLegalDocuments);
+  const publishedLegalRoutes = approvedLegalRoutes(normalizedLegalDocuments);
+  const publishedLegalRouteIds = new Set(publishedLegalRoutes.map((route) => route.id));
+  const publishedLegalDocuments = normalizedLegalDocuments.filter((document) => publishedLegalRouteIds.has(document.id));
+  const routes = [...ROUTES, ...publishedLegalRoutes];
+  const { language, page } = getContent(locale, routeId, publishedLegalDocuments);
   const route = getRoute(routeId, routes);
   const pageTitle = title ?? page.title;
   const pageDescription = description ?? page.description;
@@ -137,7 +140,7 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
   const alternateLocale = locale === 'tr' ? 'en' : 'tr';
   const alternate = absoluteRouteHref(route, alternateLocale);
   const nav = renderStaticHeader({ language, locale, routeId, routes });
-  const footer = renderFooter({ language, locale, routeId, routes, legalDocuments: normalizedLegalDocuments });
+  const footer = renderFooter({ language, locale, routeId, routes, legalDocuments: publishedLegalDocuments });
   const stylesheets = [
     renderAssetLink(assetMap, 'css/tokens.css', 'rel="stylesheet"'),
     renderAssetLink(assetMap, 'css/base.css', 'rel="stylesheet"'),
