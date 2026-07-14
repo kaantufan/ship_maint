@@ -46,7 +46,7 @@ function renderNavLink({ href, label, current = false, className = '' }) {
 
 function renderNavigation({ language, locale, routeId, drawer = false }) {
   const route = getRoute(routeId);
-  const securityRoute = getRoute('product');
+  const securityRoute = getRoute('home');
   const links = [
     { id: 'product', label: language.nav.product, href: routeHref(getRoute('product'), locale) },
     { id: 'sectors', label: language.nav.sectors, href: routeHref(getRoute('sectors'), locale) },
@@ -119,6 +119,11 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
   const alternate = absoluteRouteHref(route, alternateLocale);
   const nav = renderStaticHeader({ language, locale, routeId });
   const footer = renderFooter({ language, locale, routeId });
+  const stylesheets = [
+    renderAssetLink(assetMap, 'css/tokens.css', 'rel="stylesheet"'),
+    renderAssetLink(assetMap, 'css/base.css', 'rel="stylesheet"'),
+    routeId === 'home' ? renderAssetLink(assetMap, 'css/home.css', 'rel="stylesheet"') : '',
+  ].filter(Boolean).join('\n    ');
   return `<!doctype html>
 <html lang="${escapeHtml(language.locale)}">
   <head>
@@ -129,9 +134,7 @@ export function renderLayout({ locale = 'tr', routeId = 'home', title, descripti
     <link rel="alternate" hreflang="${escapeHtml(locale)}" href="${escapeHtml(canonical)}">
     <link rel="alternate" hreflang="${escapeHtml(alternateLocale)}" href="${escapeHtml(alternate)}">
     <link rel="alternate" hreflang="x-default" href="${escapeHtml(absoluteRouteHref(route, 'tr'))}">
-    ${renderAssetLink(assetMap, 'css/tokens.css', 'rel="stylesheet"')}
-    ${renderAssetLink(assetMap, 'css/base.css', 'rel="stylesheet"')}
-    ${routeId === 'home' ? renderAssetLink(assetMap, 'css/home.css', 'rel="stylesheet"') : ''}
+    ${stylesheets}
     <title>${escapeHtml(pageTitle)}</title>
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Neryth">

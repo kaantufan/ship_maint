@@ -35,6 +35,8 @@ test('layout emits static chrome, SEO alternates, and no inline script', async (
   assert.match(html, /<nav class="site-nav" aria-label="Ana navigasyon"/);
   assert.match(html, /<link rel="alternate" hreflang="en"/);
   assert.match(html, /href="https:\/\/app\.neryth\.com\/login"/);
+  assert.match(html, /href="\/landing\.html#trust-boundary"/);
+  assert.match(html, /id="trust-boundary"/);
   assert.doesNotMatch(html, /<script(?![^>]+src=)/);
 });
 
@@ -65,6 +67,8 @@ test('build emits every bilingual route with reciprocal language metadata', asyn
   assert.match(english, /<html lang="en"/);
   assert.match(english, /hreflang="tr" href="https:\/\/neryth\.com\/landing\.html"/);
   assert.match(english, /href="\/landing\.html"/);
+  assert.match(english, /href="\/en\/#trust-boundary"/);
+  assert.match(english, /id="trust-boundary"/);
 });
 
 test('home contains the whole maintenance proof chain before JavaScript runs', async () => {
