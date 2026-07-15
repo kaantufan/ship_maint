@@ -106,6 +106,19 @@ test('all canonical pages render approved V6.1 chrome, locale, metadata, and cou
   assert.match(result.assetMap['fonts/neryth-display-latin-ext.woff2'], /^assets\/neryth-display-latin-ext\.[a-f0-9]{10}\.woff2$/);
 });
 
+test('home hero voyage uses an approved vessel photograph and bilingual static fallback', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-voyage-'));
+  await buildLanding({ outDir, publish: false });
+  const homeRoute = ROUTES.find(({ id }) => id === 'home');
+  for (const locale of ['tr', 'en']) {
+    const html = await readFile(path.join(outDir, outputPath(homeRoute, locale)), 'utf8');
+    assert.match(html, /data-vessel-hero/);
+    assert.match(html, /data-vessel-frame/);
+    assert.match(html, /assets\/denizcilik\.[a-f0-9]{10}\.jpg/);
+    assert.match(html, /Gemi ilerler|The vessel advances/);
+  }
+});
+
 test('contact is static mailto-only and controllers mutate only authored DOM', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-safe-dom-'));
   const result = await buildLanding({ outDir, publish: false });

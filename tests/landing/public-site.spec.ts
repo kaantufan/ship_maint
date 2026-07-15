@@ -69,7 +69,7 @@ test('canonical HTML is compatible with the self-hosted CSP and contains no PII 
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/i);
     expect(html).not.toMatch(/<style\b|\sstyle\s*=/i);
     expect(html).not.toMatch(/<(?:form|input|select|textarea|iframe)\b/i);
-    expect(html).not.toMatch(/https?:\/\/(?!neryth\.com)/i);
+    expect(html).not.toMatch(/https?:\/\/(?!((?:app\.)?neryth\.com)(?=[:/"']))/i);
   }
 });
 

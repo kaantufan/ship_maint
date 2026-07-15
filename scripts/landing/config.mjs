@@ -100,21 +100,21 @@ export const V61_PAGES = Object.freeze({
 });
 
 export const APPROVED_V61_IMAGES = Object.freeze({
-  'hero.jpg': '04bc5e289918935009e3e25dbdef1968b6f9daf3edc06fd3052fde54ea8503ef',
-  'manifesto.jpg': '3482556f3f27eaa5b4f10ee74b14b7455251bb312805009a187707ba3c94caae',
-  'end-frame.jpg': 'f10e2b0481c413f4f6b9c0bb57bc50e8ae56afafa45ba46a6e1e0a4f7bfe1049',
-  'sectors/denizcilik.jpg': '55f54534d8b513cc7105b659a72de4e38bfd3bd4c81ef843faeeaed584c5b87b',
-  'sectors/enerji.jpg': 'ff1e7bcd57dee6938d265b2e6c91f14143f52eadbfb8c007cbaf38efd9074a33',
-  'sectors/havacilik.jpg': '953d4cf0e3026ea3232f18184792d1a8253f18625ebc205e4153ade30d4797bd',
-  'sectors/insaat.jpg': 'd98d597c99b17daef74792e90ec2bf76a7d97772829f1cadfc6497c4867a0bc2',
-  'sectors/su-atik.jpg': 'b4539ed7c8ccb80ede53e83a3aa10a07d5739a867c7528d99e17eaabb94e3fed',
-  'sectors/telekom.jpg': 'ff21b67590c34cd100fa42760c34e260d2acaf81c9a210d147865719990f623e',
-  'sectors/uretim.jpg': 'ca22ef8809a155b50333e3c0ab5cc2ac2dd6cb062ac2c72d87444cca193cfd9c',
+  'hero.jpg': '31c818210fa772b6064e5526442e300e56743fcd21e02234d1f217b66ca8f6b1',
+  'manifesto.jpg': 'a9b4733caab474558727fd4cd7568eb886e4b1228053f8eedc73733adc41deea',
+  'end-frame.jpg': 'ca4f464721da387d89bc24cce5dfaa785dfee0c2a53f37115c8b6f9997425c36',
+  'sectors/denizcilik.jpg': 'c3336b4294d2df13421d068344d976b557b97c6629e3aa2edf752184afae2399',
+  'sectors/enerji.jpg': 'b34114e15dea3988bcd57ea0e8e2a1030a4f3b428633b95a5f0bcfea483d5e2b',
+  'sectors/havacilik.jpg': 'd287689d92a162544d55d50975cf0461ee072c22ee208ef2bada9ea51e05aa55',
+  'sectors/insaat.jpg': '2e004b3d021241ed480fe9b484e2ea0a66c0fce9a9e3eaa798384f5af8d812f2',
+  'sectors/su-atik.jpg': 'c433680710904af4c5db20073da641a2a62176c82637c138c0ca6ff28c9370ff',
+  'sectors/telekom.jpg': '5bf9cd0688b67bd9b8ff96d2e0426316d8b65672a3672308720daaf6633301ac',
+  'sectors/uretim.jpg': '45cdc0ee1049d11556218ebead4af61615b9b1285e0a57981acefd95d07b7932',
 });
 
 export const SOCIAL_IMAGE_ALTS = Object.freeze({
-  tr: 'Liman sahası ve rafineri, alacakaranlıkta',
-  en: 'Port facilities and refinery at dusk',
+  tr: 'Liman sahası ve rafineri, yumuşak şafak ışığında',
+  en: 'Port facilities and refinery in soft dawn light',
 });
 
 // Compatibility exports for the shared binary-inspection helpers used by the
