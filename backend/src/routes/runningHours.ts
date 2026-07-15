@@ -2,11 +2,34 @@ import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, validateRunningHoursLog } from '../middleware';
-import { UserRole, NotificationType } from '@prisma/client';
+import { NotificationType } from '@prisma/client';
 import logger from '../config/logger';
 import { createBulkNotifications } from '../utils/notifications';
+import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 
 const router = Router();
+
+class RunningHoursConflictError extends Error {
+    readonly code = 'RUNNING_HOURS_CONFLICT';
+
+    constructor() {
+        super('The running-hours counter advanced before this reading was committed');
+    }
+}
+
+function sendRunningHoursError(
+    res: Response,
+    status: number,
+    code: string,
+    message: string,
+    details?: unknown,
+): void {
+    res.status(status).json({
+        success: false,
+        error: { code, message },
+        ...(details ? { details } : {}),
+    });
+}
 
 /**
  * POST /parts/:partId/running-hours
@@ -21,7 +44,7 @@ router.post('/:partId/running-hours',
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+                sendRunningHoursError(res, 400, 'VALIDATION_ERROR', 'Validation failed', errors.array());
                 return;
             }
 
@@ -29,10 +52,23 @@ router.post('/:partId/running-hours',
             const db = getTenantPrisma(user.companyId);
             const { partId } = req.params;
             const { reading, notes } = req.body;
+            const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
-            // Find part and verify access
+            // Resolve the full authorization parent graph. PartAssignment is a
+            // work-ownership hint, not a facility access grant; authorization is
+            // always based on the actor's active facility assignments.
             const part = await db.part.findFirst({
-                where: { id: partId },
+                where: {
+                    id: partId,
+                    deletedAt: null,
+                    system: {
+                        deletedAt: null,
+                        ...(accessibleFacilityIds !== null
+                            ? { facilityId: { in: accessibleFacilityIds } }
+                            : {}),
+                        facility: { deletedAt: null, isActive: true },
+                    },
+                },
                 include: {
                     system: {
                         include: {
@@ -44,30 +80,28 @@ router.post('/:partId/running-hours',
             });
 
             if (!part) {
-                res.status(404).json({ success: false, error: 'Part not found' });
+                sendRunningHoursError(res, 404, 'PART_NOT_FOUND', 'Part not found');
                 return;
             }
 
             if (!part.runningHoursEnabled) {
-                res.status(400).json({ success: false, error: 'Running hours tracking is not enabled for this part' });
+                sendRunningHoursError(
+                    res,
+                    400,
+                    'RUNNING_HOURS_DISABLED',
+                    'Running hours tracking is not enabled for this part',
+                );
                 return;
-            }
-
-            // Personnel must have part assignment
-            if (user.role === UserRole.TECHNICIAN) {
-                const hasAccess = part.assignments.some(a => a.userId === user.id);
-                if (!hasAccess) {
-                    res.status(403).json({ success: false, error: 'No access to this part' });
-                    return;
-                }
             }
 
             // Reading must be >= current (counter can't go backwards)
             if (reading < part.currentRunningHours) {
-                res.status(400).json({
-                    success: false,
-                    error: `Reading (${reading}) cannot be less than current running hours (${part.currentRunningHours})`
-                });
+                sendRunningHoursError(
+                    res,
+                    400,
+                    'RUNNING_HOURS_READING_INVALID',
+                    `Reading (${reading}) cannot be less than current running hours (${part.currentRunningHours})`,
+                );
                 return;
             }
 
@@ -90,11 +124,17 @@ router.post('/:partId/running-hours',
                     }
                 });
 
-                // Update part's current running hours
-                await tx.part.update({
-                    where: { id: partId },
-                    data: { currentRunningHours: reading }
+                // Advance the counter with a compare-and-set predicate. The
+                // initial read above is only an authorization/UX snapshot;
+                // concurrent readings must never be able to move the counter
+                // backwards after a larger reading has committed.
+                const counterUpdate = await tx.part.updateMany({
+                    where: { id: partId, currentRunningHours: { lte: reading } },
+                    data: { currentRunningHours: reading },
                 });
+                if (counterUpdate.count !== 1) {
+                    throw new RunningHoursConflictError();
+                }
 
                 return log;
             });
@@ -162,8 +202,22 @@ router.post('/:partId/running-hours',
 
             res.status(201).json({ success: true, data: result });
         } catch (error) {
+            if (error instanceof RunningHoursConflictError) {
+                sendRunningHoursError(
+                    res,
+                    409,
+                    error.code,
+                    'The running-hours counter changed; refresh the part and retry',
+                );
+                return;
+            }
             logger.error('Error recording running hours', { error });
-            res.status(500).json({ success: false, error: 'Failed to record running hours' });
+            sendRunningHoursError(
+                res,
+                500,
+                'RUNNING_HOURS_WRITE_FAILED',
+                'Failed to record running hours',
+            );
         }
     }
 );
@@ -178,14 +232,27 @@ router.get('/:partId/running-hours', authenticate, async (req: Request, res: Res
         const db = getTenantPrisma(user.companyId);
         const { partId } = req.params;
         const { limit = 50, page = 1 } = req.query;
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
-        // Verify part exists
+        // A history read is subject to the same active-facility boundary as a
+        // write. This prevents a stale/deactivated facility from becoming a
+        // side-channel for part metadata or running-hours logs.
         const part = await db.part.findFirst({
-            where: { id: partId }
+            where: {
+                id: partId,
+                deletedAt: null,
+                system: {
+                    deletedAt: null,
+                    ...(accessibleFacilityIds !== null
+                        ? { facilityId: { in: accessibleFacilityIds } }
+                        : {}),
+                    facility: { deletedAt: null, isActive: true },
+                },
+            },
         });
 
         if (!part) {
-            res.status(404).json({ success: false, error: 'Part not found' });
+            sendRunningHoursError(res, 404, 'PART_NOT_FOUND', 'Part not found');
             return;
         }
 
@@ -216,7 +283,12 @@ router.get('/:partId/running-hours', authenticate, async (req: Request, res: Res
         });
     } catch (error) {
         logger.error('Error fetching running hours logs', { error });
-        res.status(500).json({ success: false, error: 'Failed to fetch running hours logs' });
+        sendRunningHoursError(
+            res,
+            500,
+            'RUNNING_HOURS_HISTORY_FAILED',
+            'Failed to fetch running hours logs',
+        );
     }
 });
 

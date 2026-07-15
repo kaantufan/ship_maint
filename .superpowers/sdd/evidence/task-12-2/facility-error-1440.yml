@@ -1,0 +1,15 @@
+capture: facility-fault-desktop
+captured_at: 2026-07-14T19:10:44+03:00
+url: http://127.0.0.1:4180/inventory
+bundle: frontend/dist/assets/Inventory-BynCfdhw.js
+viewport: { width: 1440, height: 900 }
+injected_fault: { endpoint: /api/facilities, status: 503, attempts: 2 }
+assertions:
+  alert: "Tesisler yüklenemedi. Tesis gerektiren envanter değişiklikleri kapalı tutuluyor."
+  retry_visible: true
+  new_item_enabled: false
+  facility_filter_enabled: false
+  stale_inventory_count: 0
+  empty_state_visible: true
+horizontal_overflow: { scroll_width: 1440, client_width: 1440, overflow: 0 }
+screenshot: output/playwright/task-12-2-r3/facility-error-1440.png

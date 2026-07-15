@@ -2,8 +2,12 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
-import { purchaseOrdersAPI } from '../services/api';
-import { useAuthStore } from '../store/authStore';
+import { inventoryAPI, purchaseOrdersAPI } from '../services/api';
+import type { PurchaseOrderAllowedAction } from '../services/api/purchaseOrders';
+import { createProcurementIdempotencyKey } from '../services/api/materialRequests';
+import { useNetworkStore } from '../store/networkStore';
+import { useCapabilities } from '../hooks/useCapabilities';
+import { CAPABILITY_KEYS } from '../config/capabilityRegistry';
 import { queryKeys } from '../services/queryKeys';
 import {
   Card,
@@ -30,6 +34,11 @@ import {
 import { format } from 'date-fns';
 import { enUS } from 'date-fns/locale';
 import { formatCurrency } from '../lib/format';
+import type { DecimalString } from '../lib/decimalString';
+import { parseQuantityDecimalString } from '../lib/decimalString';
+import Decimal from 'decimal.js';
+import { offlineMutationMessage } from '../db/offlinePolicy';
+import toast from 'react-hot-toast';
 
 const STATUS_FLOW = [
   { key: 'DRAFT', label: 'Draft', icon: FileText },
@@ -49,17 +58,29 @@ const STATUS_COLORS = {
   CANCELLED: 'danger'
 } as const;
 
+function orderedQuantity(item: any): string {
+  return String(item.quantityDecimal ?? item.quantity ?? '0');
+}
+
+function receivedQuantity(item: any): string {
+  return String(item.receivedQuantityDecimal ?? item.receivedQty ?? '0');
+}
+
 export default function PurchaseOrderDetail() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
-  const user = useAuthStore((state) => state.user);
-  const canWrite = user && user.role !== 'VIEWER' && user.role !== 'REQUESTER';
-  const canManage = user && ['MANAGER', 'ADMIN', 'SUPER_ADMIN'].includes(user.role);
+  const isOnline = useNetworkStore((state) => state.isOnline);
+  const { can } = useCapabilities(null);
+  const canWrite = can(CAPABILITY_KEYS.PROCUREMENT_CREATE);
+  const canManage = can(CAPABILITY_KEYS.PROCUREMENT_APPROVE);
+  const canSeeCommercial = canManage;
 
   const [isReceiveOpen, setIsReceiveOpen] = useState(false);
-  const [receivedItems, setReceivedItems] = useState<Record<string, number>>({});
+  const [receivedItems, setReceivedItems] = useState<Record<string, { receivedQty: string; inventoryItemId?: string }>>({});
+  const [isRejectOpen, setIsRejectOpen] = useState(false);
+  const [rejectionReason, setRejectionReason] = useState('');
 
   const { data: poData, isLoading, isError } = useQuery({
     queryKey: queryKeys.purchaseOrders.detail(id!),
@@ -67,34 +88,62 @@ export default function PurchaseOrderDetail() {
     enabled: !!id
   });
 
+  // Receipt destinations are selected from the facility-scoped inventory
+  // catalogue. The old UI only collected a quantity, which forced the API to
+  // infer a destination through BOM rows and could silently stock the wrong
+  // item. Loading is lazy so opening other PO states does not add a request.
+  const facilityId = poData?.data?.facilityId as string | undefined;
+  const { data: inventoryData, isLoading: isInventoryLoading } = useQuery({
+    queryKey: queryKeys.inventory.list({ facilityId, limit: 500 }),
+    queryFn: () => inventoryAPI.getAll({ facilityId, limit: 500 }),
+    enabled: isReceiveOpen && !!facilityId,
+  });
+  const receiptInventory = inventoryData?.data ?? [];
+
   const submitMutation = useMutation({
-    mutationFn: purchaseOrdersAPI.submit,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() })
+    mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.submit(purchaseOrderId, { expectedVersion, idempotencyKey }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() }),
+    onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
   });
 
   const approveMutation = useMutation({
-    mutationFn: purchaseOrdersAPI.approve,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() })
+    mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.approve(purchaseOrderId, { expectedVersion, idempotencyKey }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() }),
+    onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
   });
 
   const orderMutation = useMutation({
-    mutationFn: purchaseOrdersAPI.order,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() })
+    mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.order(purchaseOrderId, { expectedVersion, idempotencyKey }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() }),
+    onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
   });
 
   const receiveMutation = useMutation({
-    mutationFn: ({ id, items }: { id: string; items: Array<{ itemId: string; receivedQty: number }> }) =>
-      purchaseOrdersAPI.receive(id, items),
+    mutationFn: ({ id: purchaseOrderId, items }: { id: string; items: Array<{ purchaseOrderItemId: string; quantity: DecimalString; inventoryItemId?: string }> }) =>
+      purchaseOrdersAPI.receiveDurable(purchaseOrderId, items, { expectedVersion: Number(poData?.data?.version ?? 1), idempotencyKey: createProcurementIdempotencyKey('purchase-receipt') }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() });
       setIsReceiveOpen(false);
       setReceivedItems({});
-    }
+    },
+    onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
   });
 
   const cancelMutation = useMutation({
-    mutationFn: purchaseOrdersAPI.cancel,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() })
+    mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.cancel(purchaseOrderId, { expectedVersion, idempotencyKey }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() }),
+    onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
+  });
+
+  const rejectMutation = useMutation({
+    mutationFn: ({ purchaseOrderId, expectedVersion, reason, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; reason: string; idempotencyKey: string }) => purchaseOrdersAPI.reject(purchaseOrderId, reason, { expectedVersion, idempotencyKey }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.detail(id!) });
+      setIsRejectOpen(false);
+      setRejectionReason('');
+    },
+    onError: (error: any) => toast.error(offlineMutationMessage(error, (key, defaultValue) => t(key, defaultValue)) || t('common.operationFailed')),
   });
 
   // v7.3 B4: failed lookups used to fall through to the spinner branch forever
@@ -122,32 +171,62 @@ export default function PurchaseOrderDetail() {
 
   const po = poData.data;
   const currentStatusIndex = STATUS_FLOW.findIndex(s => s.key === po.status);
+  const expectedVersion = Number(po.version ?? 1);
+  const hasServerActions = Array.isArray(po.allowedActions);
+  const allows = (action: PurchaseOrderAllowedAction, fallback: boolean) => (
+    hasServerActions ? po.allowedActions!.includes(action) && fallback : false
+  );
 
   const handleSubmit = async () => {
-    await submitMutation.mutateAsync(po.id);
+    if (!isOnline) { toast.error(t('offline.onlineRequired', 'An internet connection is required to make changes.')); return; }
+    await submitMutation.mutateAsync({ purchaseOrderId: po.id, expectedVersion, idempotencyKey: createProcurementIdempotencyKey('purchase-order-submit') });
   };
 
   const handleApprove = async () => {
-    await approveMutation.mutateAsync(po.id);
+    if (!isOnline) { toast.error(t('offline.onlineRequired', 'An internet connection is required to make changes.')); return; }
+    await approveMutation.mutateAsync({ purchaseOrderId: po.id, expectedVersion, idempotencyKey: createProcurementIdempotencyKey('purchase-order-approve') });
   };
 
   const handleOrder = async () => {
-    await orderMutation.mutateAsync(po.id);
+    if (!isOnline) { toast.error(t('offline.onlineRequired', 'An internet connection is required to make changes.')); return; }
+    await orderMutation.mutateAsync({ purchaseOrderId: po.id, expectedVersion, idempotencyKey: createProcurementIdempotencyKey('purchase-order-send') });
   };
 
   const handleReceive = async () => {
-    const items = Object.entries(receivedItems)
-      .filter(([, qty]) => qty > 0)
-      .map(([itemId, receivedQty]) => ({ itemId, receivedQty }));
+    const items: Array<{ purchaseOrderItemId: string; quantity: DecimalString; inventoryItemId?: string }> = [];
+    for (const [purchaseOrderItemId, entry] of Object.entries(receivedItems)) {
+      if (!entry.receivedQty.trim()) continue;
+      try {
+        items.push({ purchaseOrderItemId, quantity: parseQuantityDecimalString(entry.receivedQty), inventoryItemId: entry.inventoryItemId });
+      } catch {
+        toast.error(t('procurement.invalidQuantity', 'Enter a valid quantity.'));
+        return;
+      }
+    }
     
     if (items.length === 0) return;
     
+    if (!isOnline) { toast.error(t('offline.onlineRequired', 'An internet connection is required to make changes.')); return; }
     await receiveMutation.mutateAsync({ id: po.id, items });
   };
 
+  const hasUnmappedStockReceipt = (po.items ?? []).some((item: any) => {
+    const entry = receivedItems[item.id];
+    if (!entry?.receivedQty) return false;
+    let positive = false;
+    try { positive = parseQuantityDecimalString(entry.receivedQty).length > 0; } catch { positive = false; }
+    return Boolean(item.inventoryDisposition === 'STOCK' && positive && !entry.inventoryItemId);
+  });
+
   const handleCancel = async () => {
     if (!window.confirm(t('purchaseOrders.confirmCancel'))) return;
-    await cancelMutation.mutateAsync(po.id);
+    if (!isOnline) { toast.error(t('offline.onlineRequired', 'An internet connection is required to make changes.')); return; }
+    await cancelMutation.mutateAsync({ purchaseOrderId: po.id, expectedVersion, idempotencyKey: createProcurementIdempotencyKey('purchase-order-cancel') });
+  };
+
+  const handleReject = async () => {
+    if (!isOnline || !rejectionReason.trim()) return;
+    await rejectMutation.mutateAsync({ purchaseOrderId: po.id, expectedVersion, reason: rejectionReason.trim(), idempotencyKey: createProcurementIdempotencyKey('purchase-order-reject') });
   };
 
   const handlePrint = async () => {
@@ -163,25 +242,18 @@ export default function PurchaseOrderDetail() {
   const getAvailableActions = () => {
     const actions: Array<{ label: string; onClick: () => void; variant: 'default' | 'secondary' | 'ghost' | 'destructive' | 'gradient' | 'premium' }> = [];
     
-    if (po.status === 'DRAFT' && canWrite) {
-      actions.push(
-        { label: t('purchaseOrders.actions.submit'), onClick: handleSubmit, variant: 'premium' }
-      );
-      if (canManage) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
-    } else if (po.status === 'PENDING_APPROVAL' && canManage) {
-      actions.push(
-        { label: t('purchaseOrders.actions.approve'), onClick: handleApprove, variant: 'gradient' },
-        { label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' }
-      );
-    } else if (po.status === 'APPROVED' && canManage) {
-      actions.push(
-        { label: t('purchaseOrders.actions.order'), onClick: handleOrder, variant: 'premium' },
-        { label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' }
-      );
-    } else if ((po.status === 'SENT' || po.status === 'PARTIALLY_RECEIVED') && canWrite) {
-      actions.push(
-        { label: t('purchaseOrders.actions.receive'), onClick: () => setIsReceiveOpen(true), variant: 'gradient' }
-      );
+    if (po.status === 'DRAFT') {
+      if (allows('SUBMIT', canWrite)) actions.push({ label: t('purchaseOrders.actions.submit'), onClick: handleSubmit, variant: 'premium' });
+      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
+    } else if (po.status === 'PENDING_APPROVAL') {
+      if (allows('APPROVE', canManage)) actions.push({ label: t('purchaseOrders.actions.approve'), onClick: handleApprove, variant: 'gradient' });
+      if (allows('REJECT', canManage)) actions.push({ label: t('procurement.rejectRequest', 'Reject request'), onClick: () => setIsRejectOpen(true), variant: 'destructive' });
+      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
+    } else if (po.status === 'APPROVED') {
+      if (allows('ORDER', canManage)) actions.push({ label: t('purchaseOrders.actions.order'), onClick: handleOrder, variant: 'premium' });
+      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
+    } else if (po.status === 'SENT' || po.status === 'PARTIALLY_RECEIVED') {
+      if (allows('RECEIVE', canWrite)) actions.push({ label: t('purchaseOrders.actions.receive'), onClick: () => setIsReceiveOpen(true), variant: 'gradient' });
     }
     
     return actions;
@@ -255,8 +327,8 @@ export default function PurchaseOrderDetail() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <p className="text-sm text-n-muted">{t('purchaseOrders.supplier')}</p>
-                  <p className="font-medium text-n-text">{po.vendorName}</p>
-                  {po.vendorEmail && (
+                  <p className="font-medium text-n-text">{canSeeCommercial ? po.vendorName : t('procurement.supplierRestricted', 'Restricted to procurement approvers')}</p>
+                  {canSeeCommercial && po.vendorEmail && (
                     <p className="text-sm text-n-muted">{po.vendorEmail}</p>
                   )}
                 </div>
@@ -288,12 +360,12 @@ export default function PurchaseOrderDetail() {
                       <th className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
                         {t('purchaseOrders.item.quantity')}
                       </th>
-                      <th className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
+                      {canSeeCommercial && <th className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
                         {t('purchaseOrders.item.unitPrice')}
-                      </th>
-                      <th className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
+                      </th>}
+                      {canSeeCommercial && <th className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
                         {t('purchaseOrders.item.total')}
-                      </th>
+                      </th>}
                       <th className="text-right py-2 px-3 text-[10px] font-semibold text-n-muted uppercase tracking-wider font-mono">
                         {t('purchaseOrders.item.received')}
                       </th>
@@ -311,17 +383,17 @@ export default function PurchaseOrderDetail() {
                           )}
                         </td>
                         <td className="text-right py-3 px-3 text-n-text">
-                          {item.quantity}
+                          {orderedQuantity(item)}
                         </td>
-                        <td className="text-right py-3 px-3 text-n-text">
-                        {formatCurrency(item.unitPrice ?? 0, po.currency)}
-                        </td>
-                        <td className="text-right py-3 px-3 font-medium text-n-text">
-                          {formatCurrency(item.totalPrice ?? 0, po.currency)}
-                        </td>
+                        {canSeeCommercial && <td className="text-right py-3 px-3 text-n-text">
+                          {formatCurrency(Number(item.unitPriceDecimal ?? item.unitPrice ?? 0), po.currency)}
+                        </td>}
+                        {canSeeCommercial && <td className="text-right py-3 px-3 font-medium text-n-text">
+                            {formatCurrency(Number(item.totalPriceDecimal ?? item.totalPrice ?? 0), po.currency)}
+                        </td>}
                         <td className="text-right py-3 px-3">
-                          <span className={`${item.receivedQty >= item.quantity ? 'text-n-ok' : 'text-n-warn'}`}>
-                            {item.receivedQty} / {item.quantity}
+                          <span className={`${new Decimal(receivedQuantity(item)).gte(new Decimal(orderedQuantity(item))) ? 'text-n-ok' : 'text-n-warn'}`}>
+                            {receivedQuantity(item)} / {orderedQuantity(item)}
                           </span>
                         </td>
                       </tr>
@@ -329,12 +401,12 @@ export default function PurchaseOrderDetail() {
                   </tbody>
                   <tfoot>
                     <tr className="border-t border-n-border">
-                      <td colSpan={3} className="text-right py-3 px-3 font-medium text-n-text">
+                      <td colSpan={canSeeCommercial ? 3 : 2} className="text-right py-3 px-3 font-medium text-n-text">
                         {t('purchaseOrders.total')}
                       </td>
-                      <td className="text-right py-3 px-3 font-bold text-n-accent">
-                        {formatCurrency(po.totalAmount ?? 0, po.currency)}
-                      </td>
+                      {canSeeCommercial && <td className="text-right py-3 px-3 font-bold text-n-accent">
+                            {formatCurrency(po.totalAmount ?? 0, po.currency)}
+                        </td>}
                       <td></td>
                     </tr>
                   </tfoot>
@@ -361,7 +433,9 @@ export default function PurchaseOrderDetail() {
                     approveMutation.isPending ||
                     orderMutation.isPending ||
                     receiveMutation.isPending ||
-                    cancelMutation.isPending
+                    cancelMutation.isPending ||
+                    rejectMutation.isPending ||
+                    !isOnline
                   }
                 >
                   {action.label}
@@ -418,6 +492,22 @@ export default function PurchaseOrderDetail() {
         </div>
       </div>
 
+      <Dialog open={isRejectOpen} onOpenChange={setIsRejectOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('procurement.rejectRequest', 'Reject request')}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 px-6 py-3">
+            <label htmlFor="purchase-order-rejection-reason" className="text-sm text-n-muted">{t('procurement.rejectionReason', 'Rejection reason')}</label>
+            <textarea id="purchase-order-rejection-reason" autoFocus value={rejectionReason} onChange={(event) => setRejectionReason(event.target.value)} maxLength={1000} className="min-h-24 w-full rounded-lg border border-n-border bg-n-panel-alt p-3 text-sm text-n-text outline-none focus:ring-2 focus:ring-n-accent/30" />
+          </div>
+          <div className="flex justify-end gap-2 px-6 pb-6">
+            <Button variant="secondary" onClick={() => setIsRejectOpen(false)}>{t('common.cancel', 'Cancel')}</Button>
+            <Button variant="destructive" onClick={handleReject} disabled={!rejectionReason.trim() || rejectMutation.isPending || !isOnline}>{t('common.confirm', 'Confirm')}</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Receive Dialog */}
       <Dialog open={isReceiveOpen} onOpenChange={setIsReceiveOpen}>
         <DialogContent className="max-w-lg">
@@ -433,19 +523,38 @@ export default function PurchaseOrderDetail() {
                 <div>
                   <p className="font-medium text-n-text">{item.description}</p>
                   <p className="text-xs text-n-muted">
-                    {t('purchaseOrders.receive.ordered')}: {item.quantity} | 
-                    {t('purchaseOrders.receive.alreadyReceived')}: {item.receivedQty}
+                    {t('purchaseOrders.receive.ordered')}: {orderedQuantity(item)} |
+                    {t('purchaseOrders.receive.alreadyReceived')}: {receivedQuantity(item)}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min="0"
-                    max={item.quantity - item.receivedQty}
-                    value={receivedItems[item.id] || ''}
+                  <select
+                    aria-label={item.description}
+                    value={receivedItems[item.id]?.inventoryItemId ?? ''}
                     onChange={(e) => setReceivedItems(prev => ({
                       ...prev,
-                      [item.id]: parseInt(e.target.value) || 0
+                      [item.id]: { ...(prev[item.id] ?? { receivedQty: '' }), inventoryItemId: e.target.value || undefined },
+                    }))}
+                    disabled={isInventoryLoading}
+                    className="input max-w-48"
+                  >
+                    <option value="">{t('purchaseOrders.receive.description')}</option>
+                    {receiptInventory.map((inventoryItem: any) => (
+                      <option key={inventoryItem.id} value={inventoryItem.id}>
+                        {inventoryItem.name} ({inventoryItem.currentStock} {inventoryItem.unit})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={receivedItems[item.id]?.receivedQty ?? ''}
+                    onChange={(e) => setReceivedItems(prev => ({
+                      ...prev,
+                      [item.id]: {
+                        ...(prev[item.id] ?? { receivedQty: '' }),
+                        receivedQty: e.target.value,
+                      },
                     }))}
                     className="input w-20 text-right"
                     placeholder="0"
@@ -461,7 +570,12 @@ export default function PurchaseOrderDetail() {
                 variant="success" 
                 className="flex-1"
                 onClick={handleReceive}
-                disabled={receiveMutation.isPending || Object.values(receivedItems).every(qty => qty <= 0)}
+                disabled={receiveMutation.isPending
+                  || hasUnmappedStockReceipt
+                  || !isOnline
+                  || Object.values(receivedItems).every(entry => {
+                    try { return parseQuantityDecimalString(entry.receivedQty).length === 0; } catch { return true; }
+                  })}
               >
                 {receiveMutation.isPending ? (
                   <Loader2 className="w-4 h-4 animate-spin" />

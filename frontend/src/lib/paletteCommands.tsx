@@ -11,8 +11,21 @@ import {
     GearSix as Settings,
     Wrench,
     Boat as Ship,
+    Shield,
+    Clock,
+    ChartBar,
+    FileText,
 } from '@phosphor-icons/react';
 import type { useTerminology } from '../hooks/useTerminology';
+import {
+    ACTION_ITEMS,
+    NAVIGATION_ITEMS,
+    canUseActionItem,
+    canUseNavigationItem,
+    isNavigationItemVisibleForSector,
+    type CapabilityMap,
+} from '../config/capabilityRegistry';
+import type { Sector } from '../store/facilityStore';
 
 export interface CommandItem {
     id: string;
@@ -26,6 +39,48 @@ export interface CommandItem {
     keywords: string[];
 }
 
+interface PalettePresentation {
+    id: string;
+    label: (term: ReturnType<typeof useTerminology>, t: (key: string, fallbackOrOpts?: any, opts?: any) => string) => string;
+    icon: React.ComponentType<{ className?: string }>;
+    shortcut?: string;
+    keywords: string[];
+}
+
+/**
+ * Palette membership is intentionally projected from the canonical registry
+ * below. This table contains presentation only (labels/icons/shortcuts); it
+ * cannot grant access or change a route. A new mobile/route item therefore
+ * has one authorization source and one explicit presentation contract.
+ */
+const NAVIGATION_PRESENTATION: Record<string, PalettePresentation> = {
+    dashboard: { id: 'home', label: (term) => term.dashboard, icon: Home, shortcut: 'G D', keywords: ['dashboard', 'home', 'main', 'ana sayfa', 'kontrol paneli'] },
+    'work-orders': { id: 'workorders', label: (term) => term.workOrders, icon: ListChecks, shortcut: 'G W', keywords: ['work orders', 'iş emirleri', 'orders', 'emirler', 'tasks'] },
+    maintenance: { id: 'maintenance', label: (term) => term.maintenance, icon: ClipboardList, shortcut: 'G M', keywords: ['maintenance', 'bakım', 'records', 'kayıtlar'] },
+    fleet: { id: 'fleet', label: (term) => term.fleet, icon: Ship, shortcut: 'G F', keywords: ['fleet', 'filo', 'vessels', 'ships', 'gemiler'] },
+    facilities: { id: 'facilities', label: (term) => term.facilities, icon: Building2, shortcut: 'G T', keywords: ['facilities', 'tesisler', 'locations', 'places'] },
+    inventory: { id: 'inventory', label: (term) => term.inventory, icon: Package, shortcut: 'G I', keywords: ['inventory', 'envanter', 'stock', 'parts', 'parçalar'] },
+    suppliers: { id: 'suppliers', label: (term) => term.suppliers, icon: Truck, shortcut: 'G S', keywords: ['suppliers', 'tedarikçiler', 'vendors', 'providers'] },
+    manuals: { id: 'manuals', label: (term) => term.manuals, icon: BookOpen, shortcut: 'G B', keywords: ['manuals', 'el kitapları', 'books', 'guides', 'documents'] },
+    personnel: { id: 'personnel', label: (term) => term.personnel, icon: Users, shortcut: 'G P', keywords: ['personnel', 'personel', 'staff', 'users', 'employees'] },
+    'access-management': { id: 'access-management', label: (_term, t) => t('accessManagement.title', 'Access Management'), icon: Shield, shortcut: 'G A', keywords: ['access management', 'tenant access', 'roles', 'permissions', 'kullanıcı erişimi'] },
+    settings: { id: 'settings', label: (term) => term.settings, icon: Settings, shortcut: 'G E', keywords: ['settings', 'ayarlar', 'configuration', 'preferences'] },
+    'purchase-orders': { id: 'purchase-orders', label: (_term, t) => t('purchaseOrders.title', 'Purchase Orders'), icon: ClipboardList, keywords: ['purchase orders', 'satın alma', 'procurement', 'orders'] },
+    'material-requests': { id: 'material-requests', label: (_term, t) => t('purchaseOrders.materialRequests', 'Material Requests'), icon: Package, keywords: ['material requests', 'malzeme talepleri', 'parts requests'] },
+    reports: { id: 'reports', label: (_term, t) => t('reports.title', 'Reports'), icon: ChartBar, keywords: ['reports', 'raporlar', 'analytics'] },
+    checklists: { id: 'checklists', label: (_term, t) => t('checklists.title', 'Checklists'), icon: ClipboardList, keywords: ['checklists', 'kontrol listeleri'] },
+    sla: { id: 'sla', label: (_term, t) => t('sla.title', 'SLA'), icon: Clock, keywords: ['sla', 'service level', 'hedefler'] },
+    certificates: { id: 'certificates', label: (term) => term.certificates, icon: FileText, keywords: ['certificates', 'sertifikalar', 'compliance'] },
+    surveys: { id: 'surveys', label: (_term, t) => t('nav.surveys', 'Surveys'), icon: ClipboardList, keywords: ['surveys', 'anketler'] },
+    compliance: { id: 'compliance', label: (_term, t) => t('compliance.title', 'Compliance'), icon: Shield, keywords: ['compliance', 'uyumluluk', 'regulatory'] },
+};
+
+const ACTION_PRESENTATION: Record<string, PalettePresentation> = {
+    'create-workorder': { id: 'create-workorder', label: (_term, t) => t('workOrders.create', 'Create Work Order'), icon: Plus, shortcut: 'C W', keywords: ['create work order', 'new work order', 'iş emri oluştur', 'yeni iş emri', 'add work order'] },
+    'create-facility': { id: 'create-facility', label: (term, t) => t('commandPalette.createFacility', 'Create {{facility}}', { facility: term.facility }), icon: Building2, shortcut: 'C F', keywords: ['create facility', 'new facility', 'tesis ekle', 'yeni tesis', 'add facility'] },
+    'create-maintenance': { id: 'create-maintenance', label: (term, t) => t('commandPalette.createMaintenance', 'Create {{maintenance}} Record', { maintenance: term.maintenance }), icon: Wrench, shortcut: 'C M', keywords: ['create maintenance', 'new maintenance', 'bakım kaydı oluştur', 'yeni bakım', 'add maintenance'] },
+};
+
 /**
  * buildPaletteCommands (v7.4 A24) — single source of truth for the command
  * palette AND the keyboard-shortcut help modal. Lives in its own module so
@@ -34,23 +89,47 @@ export interface CommandItem {
 export function buildPaletteCommands(
     term: ReturnType<typeof useTerminology>,
     t: (key: string, fallbackOrOpts?: any, opts?: any) => string,
-    fleetEnabled: boolean
+    /**
+     * `Sector` is the canonical form.  The boolean form remains accepted for
+     * older callers/tests and maps `true` to the fleet scope only; production
+     * surfaces pass the actual facility sector below.
+     */
+    sectorOrFleetEnabled: Sector | boolean | undefined,
+    capabilities?: CapabilityMap,
+    facilityId?: string | null,
 ): CommandItem[] {
-    return [
-        // Navigation
-        { id: 'home', label: term.dashboard, icon: Home, path: '/', shortcut: 'G D', section: 'navigation', keywords: ['dashboard', 'home', 'main', 'ana sayfa', 'kontrol paneli'] },
-        { id: 'workorders', label: term.workOrders, icon: ListChecks, path: '/work-orders', shortcut: 'G W', section: 'navigation', keywords: ['work orders', 'iş emirleri', 'orders', 'emirler', 'tasks'] },
-        { id: 'maintenance', label: term.maintenance, icon: ClipboardList, path: '/maintenance', shortcut: 'G M', section: 'navigation', keywords: ['maintenance', 'bakım', 'records', 'kayıtlar'] },
-        ...(fleetEnabled ? [{ id: 'fleet', label: term.fleet, icon: Ship, path: '/fleet', shortcut: 'G F', section: 'navigation' as const, keywords: ['fleet', 'filo', 'vessels', 'ships', 'gemiler'] }] : []),
-        { id: 'facilities', label: term.facilities, icon: Building2, path: '/facilities', shortcut: 'G T', section: 'navigation', keywords: ['facilities', 'tesisler', 'locations', 'places'] },
-        { id: 'inventory', label: term.inventory, icon: Package, path: '/inventory', shortcut: 'G I', section: 'navigation', keywords: ['inventory', 'envanter', 'stock', 'parts', 'parçalar'] },
-        { id: 'suppliers', label: term.suppliers, icon: Truck, path: '/suppliers', shortcut: 'G S', section: 'navigation', keywords: ['suppliers', 'tedarikçiler', 'vendors', 'providers'] },
-        { id: 'manuals', label: term.manuals, icon: BookOpen, path: '/manuals', shortcut: 'G B', section: 'navigation', keywords: ['manuals', 'el kitapları', 'books', 'guides', 'documents'] },
-        { id: 'personnel', label: term.personnel, icon: Users, path: '/personnel', shortcut: 'G P', section: 'navigation', keywords: ['personnel', 'personel', 'staff', 'users', 'employees'] },
-        { id: 'settings', label: term.settings, icon: Settings, path: '/settings', shortcut: 'G E', section: 'navigation', keywords: ['settings', 'ayarlar', 'configuration', 'preferences'] },
-        // Quick Actions
-        { id: 'create-workorder', label: t('workOrders.create', 'Create Work Order'), icon: Plus, path: '/work-orders?create=true', shortcut: 'C W', section: 'quickActions', keywords: ['create work order', 'new work order', 'iş emri oluştur', 'yeni iş emri', 'add work order'] },
-        { id: 'create-facility', label: t('commandPalette.createFacility', 'Create {{facility}}', { facility: term.facility }), icon: Building2, path: '/facilities?create=true', shortcut: 'C F', section: 'quickActions', keywords: ['create facility', 'new facility', 'tesis ekle', 'yeni tesis', 'add facility'] },
-        { id: 'create-maintenance', label: t('commandPalette.createMaintenance', 'Create {{maintenance}} Record', { maintenance: term.maintenance }), icon: Wrench, path: '/maintenance?create=true', shortcut: 'C M', section: 'quickActions', keywords: ['create maintenance', 'new maintenance', 'bakım kaydı oluştur', 'yeni bakım', 'add maintenance'] },
-    ];
+    const sector = typeof sectorOrFleetEnabled === 'string'
+        ? sectorOrFleetEnabled
+        : sectorOrFleetEnabled === true
+            ? 'MARITIME' as const
+            : undefined;
+    const navigationCommands = NAVIGATION_ITEMS.flatMap((item) => {
+        const presentation = NAVIGATION_PRESENTATION[item.id];
+        if (!presentation || !isNavigationItemVisibleForSector(item, sector) || !canUseNavigationItem(item, capabilities, facilityId)) {
+            return [];
+        }
+        return [{
+            id: presentation.id,
+            label: presentation.label(term, t),
+            icon: presentation.icon,
+            path: item.href,
+            shortcut: presentation.shortcut,
+            section: 'navigation' as const,
+            keywords: presentation.keywords,
+        }];
+    });
+    const actionCommands = ACTION_ITEMS.flatMap((item) => {
+        const presentation = ACTION_PRESENTATION[item.id];
+        if (!presentation || !canUseActionItem(item, capabilities, facilityId)) return [];
+        return [{
+            id: presentation.id,
+            label: presentation.label(term, t),
+            icon: presentation.icon,
+            path: item.href,
+            shortcut: presentation.shortcut,
+            section: 'quickActions' as const,
+            keywords: presentation.keywords,
+        }];
+    });
+    return [...navigationCommands, ...actionCommands];
 }

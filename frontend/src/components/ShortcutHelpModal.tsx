@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { X, Keyboard } from '@phosphor-icons/react';
 import { useTerminology } from '../hooks/useTerminology';
 import { useFacilityStore } from '../store/facilityStore';
-import { FLEET_SECTORS } from '../config/sidebarRegistry';
+import { useCapabilities } from '../hooks/useCapabilities';
 import { buildPaletteCommands } from '../lib/paletteCommands';
 
 /**
@@ -17,7 +17,8 @@ export default function ShortcutHelpModal() {
     const { t } = useTranslation();
     const term = useTerminology();
     const currentSector = useFacilityStore((s) => s.currentFacility?.sector);
-    const fleetEnabled = !!currentSector && (FLEET_SECTORS as readonly string[]).includes(currentSector);
+    const currentFacilityId = useFacilityStore((s) => s.currentFacilityId);
+    const { capabilities } = useCapabilities();
 
     useEffect(() => {
         const handler = (e: KeyboardEvent) => {
@@ -39,7 +40,7 @@ export default function ShortcutHelpModal() {
     }, []);
 
     const groups = useMemo(() => {
-        const commands = buildPaletteCommands(term, t as any, fleetEnabled).filter((c) => c.shortcut);
+        const commands = buildPaletteCommands(term, t as any, currentSector, capabilities, currentFacilityId).filter((c) => c.shortcut);
         return [
             { title: t('shortcuts.navigation', 'Navigation'), items: commands.filter((c) => c.section === 'navigation').map((c) => ({ label: c.label, keys: c.shortcut! })) },
             { title: t('shortcuts.creation', 'Create'), items: commands.filter((c) => c.section === 'quickActions').map((c) => ({ label: c.label, keys: c.shortcut! })) },
@@ -52,7 +53,7 @@ export default function ShortcutHelpModal() {
                 ],
             },
         ];
-    }, [term, t, fleetEnabled]);
+    }, [term, t, currentSector, capabilities, currentFacilityId]);
 
     if (!isOpen) return null;
 

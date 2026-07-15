@@ -30,6 +30,8 @@ export const DEFAULT_BRANDING: BrandingData = {
     supportUrl: null,
 };
 
+const DEFAULT_FAVICON_URL = '/favicon.svg';
+
 interface BrandingStore {
     branding: BrandingData;
     isLoaded: boolean;
@@ -47,12 +49,20 @@ function applyBrandingToDOM(branding: BrandingData) {
     // Update document title
     document.title = branding.appTitle || 'Neryth';
 
-    // Update favicon if provided
+    // Always write a favicon. Otherwise Tenant A's custom icon survives after
+    // logout and visually brands Tenant B's login/session.
+    let link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
+    if (!link) {
+        link = document.createElement('link');
+        link.rel = 'icon';
+        document.head.appendChild(link);
+    }
     if (branding.faviconUrl) {
-        const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-        if (link) {
-            link.href = branding.faviconUrl;
-        }
+        link.removeAttribute('type');
+        link.setAttribute('href', branding.faviconUrl);
+    } else {
+        link.type = 'image/svg+xml';
+        link.setAttribute('href', DEFAULT_FAVICON_URL);
     }
 }
 

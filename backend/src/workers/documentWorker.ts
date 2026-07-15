@@ -1,4 +1,5 @@
 import { Worker, Job } from 'bullmq';
+import { Prisma } from '@prisma/client';
 import fs from 'fs';
 import { queueConnection, DocumentJobData, QUEUE_NAMES } from '../queues';
 import { getTenantPrisma } from '../config/tenantPrisma';
@@ -7,6 +8,10 @@ import { generateEmbedding } from '../services/ai/embeddingService';
 import { getStorageService } from '../services/storageService';
 import logger from '../config/logger';
 import { getWorkerConcurrency } from './workerConfig';
+import {
+    DOCUMENT_FACILITY_INCLUDE,
+    resolveDocumentFacilityScope,
+} from '../services/facilityScopeService';
 
 // Worker configuration
 const WORKER_CONFIG = {
@@ -62,59 +67,50 @@ async function downloadFile(filePath: string): Promise<Buffer> {
     }
 }
 
-/**
- * Process a single chunk: generate embedding and save to database
- */
-async function processChunk(
-    chunkContent: string,
-    chunkIndex: number,
-    totalChunks: number,
-    documentId: string,
+type PreparedEmbedding = {
+    content: string;
+    chunkIndex: number;
+    vectorString: string;
+    metadata: Record<string, unknown>;
+};
+
+async function lockDocumentParents(
+    tx: any,
     companyId: string,
-    facilityId: string | undefined,
-    metadata: Record<string, any>,
-    db: ReturnType<typeof getTenantPrisma>
-): Promise<boolean> {
-    try {
-        // Generate embedding
-        const embedding = await generateEmbedding(chunkContent);
-
-        // Save to database using raw query for pgvector
-        const vectorString = `[${embedding.join(',')}]`;
-
-        await db.$executeRaw`
-            INSERT INTO document_embeddings (
-                id,
-                "documentId",
-                "chunkIndex",
-                content,
-                embedding,
-                metadata,
-                "companyId",
-                "facilityId",
-                "createdAt"
-            ) VALUES (
-                gen_random_uuid(),
-                ${documentId},
-                ${chunkIndex},
-                ${chunkContent},
-                ${vectorString}::vector(1536),
-                ${JSON.stringify(metadata)}::jsonb,
-                ${companyId},
-                ${facilityId || null},
-                NOW()
-            )
-        `;
-
-        return true;
-    } catch (error) {
-        logger.error('Failed to process chunk', {
-            documentId,
-            chunkIndex,
-            totalChunks,
-            error: error instanceof Error ? error.message : String(error),
-        });
-        return false;
+    document: {
+        systemId?: string | null;
+        partId?: string | null;
+        maintenanceRecordId?: string | null;
+        workOrderId?: string | null;
+    }
+): Promise<void> {
+    if (document.systemId) {
+        await tx.$queryRaw(Prisma.sql`
+            SELECT "id" FROM "systems"
+            WHERE "id" = ${document.systemId} AND "companyId" = ${companyId}
+            FOR UPDATE
+        `);
+    }
+    if (document.partId) {
+        await tx.$queryRaw(Prisma.sql`
+            SELECT "id" FROM "parts"
+            WHERE "id" = ${document.partId} AND "companyId" = ${companyId}
+            FOR UPDATE
+        `);
+    }
+    if (document.maintenanceRecordId) {
+        await tx.$queryRaw(Prisma.sql`
+            SELECT "id" FROM "maintenance_records"
+            WHERE "id" = ${document.maintenanceRecordId} AND "companyId" = ${companyId}
+            FOR UPDATE
+        `);
+    }
+    if (document.workOrderId) {
+        await tx.$queryRaw(Prisma.sql`
+            SELECT "id" FROM "work_orders"
+            WHERE "id" = ${document.workOrderId} AND "companyId" = ${companyId}
+            FOR UPDATE
+        `);
     }
 }
 
@@ -123,36 +119,15 @@ async function processChunk(
  */
 async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentProcessingResult> {
     const startTime = Date.now();
-    const { documentId, companyId, facilityId, filePath, fileType, fileName } = job.data;
+    const { documentId, companyId } = job.data;
 
     logger.info('Starting document processing', {
         jobId: job.id,
         documentId,
         companyId,
-        fileName,
-        fileType,
+        queuedFileName: job.data.fileName,
+        queuedFileType: job.data.fileType,
     });
-
-    // Check if file type is supported
-    if (!SUPPORTED_FILE_TYPES.includes(fileType)) {
-        logger.warn('Unsupported file type for processing', { documentId, fileType });
-        // Update document status but don't fail - just skip processing
-        const db = getTenantPrisma(companyId);
-        await db.document.update({
-            where: { id: documentId },
-            data: {
-                // Could add a processingStatus field here if available
-            },
-        });
-
-        return {
-            success: true,
-            documentId,
-            chunksProcessed: 0,
-            embeddingsCreated: 0,
-            processingTimeMs: Date.now() - startTime,
-        };
-    }
 
     try {
         // Get tenant-scoped database
@@ -161,11 +136,44 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
         // Verify document exists and belongs to tenant
         const document = await db.document.findFirst({
             where: { id: documentId },
-            select: { id: true, fileName: true, fileType: true },
+            include: DOCUMENT_FACILITY_INCLUDE,
         });
 
         if (!document) {
             throw new Error(`Document ${documentId} not found or access denied`);
+        }
+
+        const scope = resolveDocumentFacilityScope(document);
+        if (scope.kind !== 'facility') {
+            throw new Error(`Document ${documentId} has no verifiable facility scope`);
+        }
+
+        // Ensure a stale job cannot embed content for an inactive/deleted
+        // authorization parent. The tenant client supplies the company filter.
+        const activeFacility = await db.facility.findFirst({
+            where: { id: scope.facilityId, deletedAt: null, isActive: true },
+            select: { id: true },
+        });
+        if (!activeFacility) {
+            throw new Error(`Document ${documentId} facility is inactive or unavailable`);
+        }
+
+        // Queue payloads are hints only. A delayed or forged job must never
+        // override the current canonical document path/type/facility in DB.
+        const filePath = document.filePath;
+        const fileType = document.fileType;
+        const fileName = document.title || document.fileName || 'untitled';
+
+        // Check the canonical database file type only after resolving the row.
+        if (!SUPPORTED_FILE_TYPES.includes(fileType)) {
+            logger.warn('Unsupported file type for processing', { documentId, fileType });
+            return {
+                success: true,
+                documentId,
+                chunksProcessed: 0,
+                embeddingsCreated: 0,
+                processingTimeMs: Date.now() - startTime,
+            };
         }
 
         // Download file content
@@ -204,14 +212,8 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             chunkCount: chunks.length,
         });
 
-        // Delete any existing embeddings for this document (re-processing)
-        await db.$executeRaw`
-            DELETE FROM document_embeddings
-            WHERE "documentId" = ${documentId} AND "companyId" = ${companyId}
-        `;
-
-        // Process each chunk
-        let embeddingsCreated = 0;
+        // Generate every external embedding before opening the final DB
+        // transaction. A partial provider failure leaves the prior index intact.
         const metadata = {
             fileName,
             fileType,
@@ -219,30 +221,121 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             processedAt: new Date().toISOString(),
         };
 
+        const preparedEmbeddings: PreparedEmbedding[] = [];
         for (let i = 0; i < chunks.length; i++) {
             const progress = 30 + Math.floor(((i + 1) / chunks.length) * 60); // 30% to 90%
             await job.updateProgress(progress);
-
-            const success = await processChunk(
-                chunks[i],
-                i,
-                chunks.length,
-                documentId,
-                companyId,
-                facilityId,
-                { ...metadata, chunkIndex: i },
-                db
-            );
-
-            if (success) {
-                embeddingsCreated++;
-            }
+            const embedding = await generateEmbedding(chunks[i]);
+            preparedEmbeddings.push({
+                content: chunks[i],
+                chunkIndex: i,
+                vectorString: `[${embedding.join(',')}]`,
+                metadata: { ...metadata, chunkIndex: i },
+            });
 
             // Add small delay to prevent overwhelming the embedding service
             if (i < chunks.length - 1) {
                 await new Promise(resolve => setTimeout(resolve, 100));
             }
         }
+
+        // Re-resolve under row locks only after slow extraction/embedding work.
+        // Manual moves update the document row; work-order moves lock their
+        // linked document rows first. This prevents a stale A-scope job from
+        // committing after the document has moved to facility B.
+        const committedFacilityId = await db.$transaction(async (tx) => {
+            const lockedDocument = await tx.$queryRaw(Prisma.sql`
+                SELECT "id" FROM "documents"
+                WHERE "id" = ${documentId} AND "companyId" = ${companyId}
+                FOR UPDATE
+            `) as Array<{ id: string }>;
+            if (lockedDocument.length === 0) {
+                throw new Error(`Document ${documentId} not found or access denied`);
+            }
+
+            const parentIds = await tx.document.findFirst({
+                where: { id: documentId },
+                select: {
+                    systemId: true,
+                    partId: true,
+                    maintenanceRecordId: true,
+                    workOrderId: true,
+                },
+            });
+            if (!parentIds) {
+                throw new Error(`Document ${documentId} not found or access denied`);
+            }
+            await lockDocumentParents(tx, companyId, parentIds);
+
+            const currentDocument = await tx.document.findFirst({
+                where: { id: documentId },
+                include: DOCUMENT_FACILITY_INCLUDE,
+            });
+            if (!currentDocument) {
+                throw new Error(`Document ${documentId} not found or access denied`);
+            }
+            const currentScope = resolveDocumentFacilityScope(currentDocument);
+            if (currentScope.kind !== 'facility') {
+                throw new Error(`Document ${documentId} has no verifiable facility scope`);
+            }
+
+            const lockedFacility = await tx.$queryRaw(Prisma.sql`
+                SELECT "id" FROM "facilities"
+                WHERE "id" = ${currentScope.facilityId}
+                  AND "companyId" = ${companyId}
+                FOR UPDATE
+            `) as Array<{ id: string }>;
+            if (lockedFacility.length === 0) {
+                throw new Error(`Document ${documentId} facility is inactive or unavailable`);
+            }
+            const currentFacility = await tx.facility.findFirst({
+                where: {
+                    id: currentScope.facilityId,
+                    deletedAt: null,
+                    isActive: true,
+                },
+                select: { id: true },
+            });
+            if (!currentFacility) {
+                throw new Error(`Document ${documentId} facility is inactive or unavailable`);
+            }
+
+            await tx.$executeRaw`
+                DELETE FROM document_embeddings
+                WHERE "documentId" = ${documentId} AND "companyId" = ${companyId}
+            `;
+
+            for (const prepared of preparedEmbeddings) {
+                await tx.$executeRaw`
+                    INSERT INTO document_embeddings (
+                        id,
+                        "documentId",
+                        "sourceKey",
+                        "chunkIndex",
+                        content,
+                        embedding,
+                        metadata,
+                        "companyId",
+                        "facilityId",
+                        "createdAt"
+                    ) VALUES (
+                        gen_random_uuid(),
+                        ${documentId},
+                        ${`doc:${documentId}`},
+                        ${prepared.chunkIndex},
+                        ${prepared.content},
+                        ${prepared.vectorString}::vector(1536),
+                        ${JSON.stringify(prepared.metadata)}::jsonb,
+                        ${companyId},
+                        ${currentScope.facilityId},
+                        NOW()
+                    )
+                `;
+            }
+
+            return currentScope.facilityId;
+        });
+        const embeddingsCreated = preparedEmbeddings.length;
 
         // Update progress to complete
         await job.updateProgress(100);
@@ -253,6 +346,7 @@ async function processDocumentJob(job: Job<DocumentJobData>): Promise<DocumentPr
             documentId,
             chunksProcessed: chunks.length,
             embeddingsCreated,
+            facilityId: committedFacilityId,
             processingTimeMs,
         });
 

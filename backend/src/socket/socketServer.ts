@@ -2,24 +2,391 @@ import { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, Socket } from 'socket.io';
 import {
     verifySocketToken,
+    preverifySocketToken,
+    refreshSocketPrincipal,
+    isSocketSessionRevoked,
+    isSocketRevocationStoreAvailable,
     SocketAuthData,
+    SocketPrincipalData,
     canViewComments,
     canPostComment,
     canAccessWorkOrderRoom,
 } from './middleware/socketAuth';
 import logger from '../config/logger';
+import {
+    onRemoteSocketRevocation,
+    publishUserSocketRevocation,
+    SocketRevocationEvent,
+} from '../services/cacheInvalidator';
 
 // Socket.io instance
 let io: SocketIOServer | null = null;
 
 // Connected users map: socketId -> auth data
 const connectedUsers = new Map<string, SocketAuthData>();
+const principalSockets = new Map<string, Set<string>>();
+const sessionSockets = new Map<string, Set<string>>();
 
 // Room tracking: workOrderId -> Set of socketIds
 const workOrderRooms = new Map<string, Set<string>>();
+const socketWorkOrderRooms = new Map<string, Set<string>>();
+
+interface RevocationTombstone {
+    recordedAt: number;
+    reason: string;
+}
+
+const LOCAL_EXPIRY_SWEEP_INTERVAL_MS = 60_000;
+const REVOCATION_TOMBSTONE_TTL_MS = 2 * 60_000;
+const TYPING_AUTHORIZATION_FRESHNESS_MS = 1_000;
+const MAX_USER_CONNECTIONS = 5;
+const MAX_IMPERSONATION_CONNECTIONS = 2;
+const AUTH_HANDSHAKE_WINDOW_MS = 60_000;
+const MAX_AUTH_HANDSHAKES_PER_WINDOW = 30;
+const MAX_CONCURRENT_SOCKET_AUTHORIZATIONS = 32;
+const WORK_ORDER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const revocationTombstones = new Map<string, RevocationTombstone>();
+const authorizationRefreshes = new Map<string, Promise<SocketPrincipalData | null>>();
+const tokenRevocationChecks = new Map<string, Promise<boolean>>();
+const handshakeAttempts = new Map<string, { startedAt: number; count: number }>();
+let localExpirySweepTimer: ReturnType<typeof setInterval> | null = null;
+let activeSocketAuthorizations = 0;
+let lastHandshakeCleanupAt = 0;
+
+function revocationKey(companyId: string, userId: string): string {
+    return `${companyId}:${userId}`;
+}
+
+function socketSessionKey(user: SocketAuthData): string {
+    return `${revocationKey(user.companyId, user.userId)}:${user.sessionType}`;
+}
+
+function addToSocketIndex(index: Map<string, Set<string>>, key: string, socketId: string): void {
+    const ids = index.get(key) ?? new Set<string>();
+    ids.add(socketId);
+    index.set(key, ids);
+}
+
+function removeFromSocketIndex(index: Map<string, Set<string>>, key: string, socketId: string): void {
+    const ids = index.get(key);
+    if (!ids) return;
+    ids.delete(socketId);
+    if (ids.size === 0) index.delete(key);
+}
+
+function setConnectedUser(socketId: string, user: SocketAuthData): void {
+    const previous = connectedUsers.get(socketId);
+    if (previous) {
+        removeFromSocketIndex(
+            principalSockets,
+            revocationKey(previous.companyId, previous.userId),
+            socketId,
+        );
+        removeFromSocketIndex(sessionSockets, socketSessionKey(previous), socketId);
+    }
+    connectedUsers.set(socketId, user);
+    addToSocketIndex(principalSockets, revocationKey(user.companyId, user.userId), socketId);
+    addToSocketIndex(sessionSockets, socketSessionKey(user), socketId);
+}
+
+function deleteConnectedUser(socketId: string): void {
+    const user = connectedUsers.get(socketId);
+    if (!user) return;
+    connectedUsers.delete(socketId);
+    removeFromSocketIndex(
+        principalSockets,
+        revocationKey(user.companyId, user.userId),
+        socketId,
+    );
+    removeFromSocketIndex(sessionSockets, socketSessionKey(user), socketId);
+}
+
+function mergeSocketPrincipal(
+    previous: SocketAuthData,
+    principal: SocketPrincipalData,
+): SocketAuthData {
+    return {
+        ...principal,
+        sessionType: previous.sessionType,
+        accessTokenHash: previous.accessTokenHash,
+        expiresAt: previous.expiresAt,
+        revocationCheckedAt: previous.revocationCheckedAt,
+        isGodSession: previous.isGodSession,
+        godAdminId: previous.godAdminId,
+    };
+}
+
+function checkSocketTokenRevocationDeduped(user: SocketAuthData): Promise<boolean> {
+    if (Date.now() - user.revocationCheckedAt <= 1_000) return Promise.resolve(false);
+    const pending = tokenRevocationChecks.get(user.accessTokenHash);
+    if (pending) return pending;
+
+    const check = isSocketSessionRevoked(user)
+        .finally(() => {
+            if (tokenRevocationChecks.get(user.accessTokenHash) === check) {
+                tokenRevocationChecks.delete(user.accessTokenHash);
+            }
+        });
+    tokenRevocationChecks.set(user.accessTokenHash, check);
+    return check;
+}
+
+function refreshSocketPrincipalDeduped(
+    companyId: string,
+    userId: string,
+): Promise<SocketPrincipalData | null> {
+    const key = revocationKey(companyId, userId);
+    const pending = authorizationRefreshes.get(key);
+    if (pending) return pending;
+
+    const refresh = refreshSocketPrincipal(companyId, userId)
+        .finally(() => {
+            if (authorizationRefreshes.get(key) === refresh) {
+                authorizationRefreshes.delete(key);
+            }
+        });
+    authorizationRefreshes.set(key, refresh);
+    return refresh;
+}
+
+function consumeHandshakeBudget(address: string): boolean {
+    const now = Date.now();
+    if (now - lastHandshakeCleanupAt >= AUTH_HANDSHAKE_WINDOW_MS) {
+        for (const [key, entry] of handshakeAttempts) {
+            if (now - entry.startedAt >= AUTH_HANDSHAKE_WINDOW_MS) handshakeAttempts.delete(key);
+        }
+        lastHandshakeCleanupAt = now;
+    }
+    const current = handshakeAttempts.get(address);
+    if (!current || now - current.startedAt >= AUTH_HANDSHAKE_WINDOW_MS) {
+        if (!current && handshakeAttempts.size >= 50_000) return false;
+        handshakeAttempts.set(address, { startedAt: now, count: 1 });
+        return true;
+    }
+    current.count += 1;
+    return current.count <= MAX_AUTH_HANDSHAKES_PER_WINDOW;
+}
+
+function recordRevocation(event: SocketRevocationEvent): RevocationTombstone {
+    const now = Date.now();
+    cleanupRevocationTombstones(now);
+
+    const tombstone = { recordedAt: now, reason: event.reason };
+    revocationTombstones.set(revocationKey(event.companyId, event.userId), tombstone);
+    return tombstone;
+}
+
+function cleanupRevocationTombstones(now = Date.now()): void {
+    for (const [key, tombstone] of revocationTombstones) {
+        if (now - tombstone.recordedAt > REVOCATION_TOMBSTONE_TTL_MS) {
+            revocationTombstones.delete(key);
+        }
+    }
+}
+
+function removeSocketFromTrackedRooms(socketId: string): void {
+    for (const workOrderId of socketWorkOrderRooms.get(socketId) ?? []) {
+        const sockets = workOrderRooms.get(workOrderId);
+        if (!sockets) continue;
+        sockets.delete(socketId);
+        if (sockets.size === 0) workOrderRooms.delete(workOrderId);
+    }
+    socketWorkOrderRooms.delete(socketId);
+}
+
+function revokeSocket(socket: Socket, reason: string): void {
+    deleteConnectedUser(socket.id);
+    removeSocketFromTrackedRooms(socket.id);
+    socket.emit('auth:revoked', { reason });
+    socket.disconnect(true);
+}
+
+function disconnectLocalPersonnelSockets(event: SocketRevocationEvent): number {
+    recordRevocation(event);
+    if (!io) return 0;
+
+    let disconnected = 0;
+    for (const socketId of [...(principalSockets.get(
+        revocationKey(event.companyId, event.userId),
+    ) ?? [])]) {
+        const socket = io.sockets.sockets.get(socketId);
+        if (!socket) {
+            deleteConnectedUser(socketId);
+            continue;
+        }
+
+        revokeSocket(socket, event.reason);
+        disconnected += 1;
+    }
+    return disconnected;
+}
+
+/**
+ * Disconnect a tenant's personnel sockets locally and fan the revocation out
+ * to every backend instance. The tenant predicate prevents an administrative
+ * mutation from affecting a similarly identified user outside its scope.
+ */
+export function disconnectPersonnelSockets(
+    companyId: string,
+    userIds: string[],
+    reason = 'authorization-changed',
+): number {
+    const uniqueUserIds = [...new Set(userIds)];
+    let disconnected = 0;
+
+    for (const userId of uniqueUserIds) {
+        const event = { companyId, userId, reason };
+        recordRevocation(event);
+        publishUserSocketRevocation(event).catch(() => {
+            // The publisher logs and degrades to the local disconnect below.
+        });
+    }
+
+    if (!io) return 0;
+    for (const userId of uniqueUserIds) {
+        for (const socketId of [...(principalSockets.get(
+            revocationKey(companyId, userId),
+        ) ?? [])]) {
+            const socket = io.sockets.sockets.get(socketId);
+            if (!socket) {
+                deleteConnectedUser(socketId);
+                continue;
+            }
+            revokeSocket(socket, reason);
+            disconnected += 1;
+        }
+    }
+
+    return disconnected;
+}
+
+onRemoteSocketRevocation((event) => {
+    disconnectLocalPersonnelSockets(event);
+});
+
+function socketAuthorizationChanged(
+    previous: SocketAuthData,
+    current: SocketAuthData,
+): boolean {
+    return previous.companyId !== current.companyId
+        || previous.userId !== current.userId
+        || previous.role !== current.role
+        || previous.rankId !== current.rankId
+        || previous.authzVersion !== current.authzVersion;
+}
+
+async function requireCurrentSocketUser(
+    socket: Socket,
+    reason = 'authorization-changed',
+    maxSnapshotAgeMs = 0,
+): Promise<SocketAuthData | null> {
+    const previous = socket.data.user as SocketAuthData | undefined;
+    if (!previous) {
+        revokeSocket(socket, 'authentication-required');
+        return null;
+    }
+
+    if (Date.now() >= previous.expiresAt) {
+        revokeSocket(socket, 'token-expired');
+        return null;
+    }
+
+    if (
+        maxSnapshotAgeMs > 0
+        && Date.now() - previous.verifiedAt <= maxSnapshotAgeMs
+    ) {
+        return previous;
+    }
+
+    try {
+        const [principal, revoked] = await Promise.all([
+            refreshSocketPrincipalDeduped(previous.companyId, previous.userId),
+            checkSocketTokenRevocationDeduped(previous),
+        ]);
+        const current = principal ? mergeSocketPrincipal(previous, principal) : null;
+        // A revocation or client disconnect may have happened while the DB
+        // query was in flight. Never resurrect that socket in connectedUsers.
+        if (!socket.connected || !connectedUsers.has(socket.id)) return null;
+        if (revoked || !current || socketAuthorizationChanged(previous, current)) {
+            revokeSocket(socket, reason);
+            return null;
+        }
+
+        socket.data.user = current;
+        current.revocationCheckedAt = Date.now();
+        setConnectedUser(socket.id, current);
+        return current;
+    } catch (error) {
+        logger.error('Socket authorization refresh failed closed', {
+            socketId: socket.id,
+            userId: previous.userId,
+            companyId: previous.companyId,
+            error,
+        });
+        if (socket.connected && connectedUsers.has(socket.id)) {
+            revokeSocket(
+                socket,
+                (error as { code?: string })?.code === 'REVOCATION_STORE_UNAVAILABLE'
+                    ? 'realtime-unavailable'
+                    : 'authorization-check-failed',
+            );
+        }
+        return null;
+    }
+}
+
+async function requireWorkOrderAccess(
+    socket: Socket,
+    user: SocketAuthData,
+    workOrderId: string,
+): Promise<boolean> {
+    try {
+        if (await canAccessWorkOrderRoom(user, workOrderId)) return true;
+        socket.emit('error', { code: 'FORBIDDEN', message: 'Cannot access this work order' });
+        return false;
+    } catch (error) {
+        logger.error('Socket work order access check failed closed', {
+            socketId: socket.id,
+            userId: user.userId,
+            companyId: user.companyId,
+            workOrderId,
+            error,
+        });
+        revokeSocket(socket, 'authorization-check-failed');
+        return false;
+    }
+}
+
+function sweepExpiredSockets(): void {
+    cleanupRevocationTombstones();
+    if (!io) return;
+    const now = Date.now();
+    for (const [socketId, user] of connectedUsers) {
+        if (now < user.expiresAt) continue;
+        const socket = io.sockets.sockets.get(socketId);
+        if (socket) revokeSocket(socket, 'token-expired');
+        else deleteConnectedUser(socketId);
+    }
+}
+
+function startLocalSocketExpirySweep(): void {
+    if (localExpirySweepTimer) clearInterval(localExpirySweepTimer);
+    localExpirySweepTimer = setInterval(sweepExpiredSockets, LOCAL_EXPIRY_SWEEP_INTERVAL_MS);
+    localExpirySweepTimer.unref?.();
+}
 
 // Initialize Socket.io server
 export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
+    connectedUsers.clear();
+    principalSockets.clear();
+    sessionSockets.clear();
+    workOrderRooms.clear();
+    socketWorkOrderRooms.clear();
+    authorizationRefreshes.clear();
+    tokenRevocationChecks.clear();
+    handshakeAttempts.clear();
+    lastHandshakeCleanupAt = 0;
+    activeSocketAuthorizations = 0;
     io = new SocketIOServer(httpServer, {
         path: '/ws',
         cors: {
@@ -29,6 +396,7 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
         pingTimeout: 60000,
         pingInterval: 25000
     });
+    startLocalSocketExpirySweep();
 
     // Authentication middleware
     io.use(async (socket: Socket, next) => {
@@ -40,46 +408,128 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
                 return next(new Error('Authentication error: No token provided'));
             }
 
-            const user = await verifySocketToken(token);
+            if (!isSocketRevocationStoreAvailable()) {
+                return next(new Error('REALTIME_UNAVAILABLE'));
+            }
+
+            const preverified = preverifySocketToken(token);
+            if (!preverified) {
+                return next(new Error('Authentication error: Invalid token'));
+            }
+            // Spend reconnect budget before Redis/DB hydration. This key is
+            // claim-scoped, so a reverse proxy transport address cannot make
+            // unrelated users share one limiter bucket.
+            if (!consumeHandshakeBudget(revocationKey(
+                preverified.companyId,
+                preverified.userId,
+            ))) {
+                return next(new Error('Authentication error: Too many attempts'));
+            }
+            if (activeSocketAuthorizations >= MAX_CONCURRENT_SOCKET_AUTHORIZATIONS) {
+                return next(new Error('Authentication error: Server busy'));
+            }
+
+            activeSocketAuthorizations += 1;
+            let user: SocketAuthData | null;
+            try {
+                user = await verifySocketToken(token, preverified);
+            } finally {
+                activeSocketAuthorizations -= 1;
+            }
             if (!user) {
                 return next(new Error('Authentication error: Invalid token'));
             }
 
             // Attach user data to socket
             socket.data.user = user;
-            connectedUsers.set(socket.id, user);
 
             logger.info(`Socket authenticated: ${user.email} (${socket.id})`);
             next();
         } catch (error) {
             logger.error('Socket authentication error', { error });
+            if ((error as { code?: string })?.code === 'REVOCATION_STORE_UNAVAILABLE') {
+                return next(new Error('REALTIME_UNAVAILABLE'));
+            }
             next(new Error('Authentication error'));
         }
     });
 
-    io.on('connection', (socket: Socket) => {
-        const user = socket.data.user as SocketAuthData;
+    io.on('connection', async (socket: Socket) => {
+        const handshakeUser = socket.data.user as SocketAuthData;
+
+        const connectionLimit = handshakeUser.sessionType === 'impersonation'
+            ? MAX_IMPERSONATION_CONNECTIONS
+            : MAX_USER_CONNECTIONS;
+        const sessionKey = socketSessionKey(handshakeUser);
+        const connectionCount = sessionSockets.get(sessionKey)?.size ?? 0;
+        if (connectionCount >= connectionLimit) {
+            socket.emit('error', {
+                code: 'CONNECTION_LIMIT',
+                message: 'Too many concurrent realtime connections',
+            });
+            socket.disconnect(true);
+            return;
+        }
+
+        // Socket.IO does not expose the socket through io.sockets.sockets until
+        // after namespace middleware finishes. Register here, then reconcile
+        // immediately so a revocation in that lifecycle gap cannot be lost.
+        setConnectedUser(socket.id, handshakeUser);
+        socket.on('disconnect', (reason) => {
+            logger.info(`Socket disconnected: ${handshakeUser.email} (${socket.id}), reason: ${reason}`);
+            deleteConnectedUser(socket.id);
+            removeSocketFromTrackedRooms(socket.id);
+        });
+        const tombstone = revocationTombstones.get(revocationKey(
+            handshakeUser.companyId,
+            handshakeUser.userId,
+        ));
+        if (tombstone && tombstone.recordedAt >= handshakeUser.verifiedAt) {
+            revokeSocket(socket, tombstone.reason);
+            return;
+        }
+
+        const user = await requireCurrentSocketUser(socket);
+        if (!user) return;
         logger.info(`Socket connected: ${user.email} (${socket.id})`);
+
+        const eventBudgets = new Map<string, { startedAt: number; count: number }>();
+        const consumeEventBudget = (
+            event: string,
+            limit: number,
+            windowMs: number,
+        ): boolean => {
+            const now = Date.now();
+            const current = eventBudgets.get(event);
+            if (!current || now - current.startedAt >= windowMs) {
+                eventBudgets.set(event, { startedAt: now, count: 1 });
+                return true;
+            }
+            current.count += 1;
+            if (current.count <= limit) return true;
+            socket.emit('error', { code: 'RATE_LIMITED', message: 'Too many realtime events' });
+            return false;
+        };
 
         // Join work order room
         socket.on('join:workorder', async (workOrderId: string) => {
           try {
-            if (!canViewComments(user)) {
+            if (!consumeEventBudget('join:workorder', 20, 60_000)) return;
+            const currentUser = await requireCurrentSocketUser(socket);
+            if (!currentUser) return;
+
+            if (!canViewComments(currentUser)) {
                 socket.emit('error', { code: 'FORBIDDEN', message: 'Cannot view comments' });
                 return;
             }
 
             // Validate workOrderId format (UUID)
-            const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-            if (!uuidRegex.test(workOrderId)) {
+            if (typeof workOrderId !== 'string' || !WORK_ORDER_ID_PATTERN.test(workOrderId)) {
                 socket.emit('error', { code: 'INVALID_ID', message: 'Invalid work order ID' });
                 return;
             }
 
-            if (!(await canAccessWorkOrderRoom(user, workOrderId))) {
-                socket.emit('error', { code: 'FORBIDDEN', message: 'Cannot access this work order' });
-                return;
-            }
+            if (!(await requireWorkOrderAccess(socket, currentUser, workOrderId))) return;
 
             // Leave previous work order rooms
             socket.rooms.forEach((room) => {
@@ -93,6 +543,7 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
                             workOrderRooms.delete(woId);
                         }
                     }
+                    socketWorkOrderRooms.get(socket.id)?.delete(woId);
                 }
             });
 
@@ -105,8 +556,11 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
                 workOrderRooms.set(workOrderId, new Set());
             }
             workOrderRooms.get(workOrderId)!.add(socket.id);
+            const socketRooms = socketWorkOrderRooms.get(socket.id) ?? new Set<string>();
+            socketRooms.add(workOrderId);
+            socketWorkOrderRooms.set(socket.id, socketRooms);
 
-            logger.debug(`User ${user.email} joined room ${roomName}`);
+            logger.debug(`User ${currentUser.email} joined room ${roomName}`);
             socket.emit('joined', { room: roomName, workOrderId });
           } catch (error) {
             logger.error('Socket workorder authorization failed', {
@@ -130,26 +584,51 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
                     workOrderRooms.delete(workOrderId);
                 }
             }
+            socketWorkOrderRooms.get(socket.id)?.delete(workOrderId);
 
             logger.debug(`User ${user.email} left room ${roomName}`);
             socket.emit('left', { room: roomName, workOrderId });
         });
 
         // Typing indicator
-        socket.on('comment:typing', (data: { workOrderId: string; isTyping: boolean }) => {
+        socket.on('comment:typing', async (data: { workOrderId: string; isTyping: boolean }) => {
+            if (!consumeEventBudget('comment:typing', 30, 5_000)) return;
+            if (
+                !data
+                || typeof data.workOrderId !== 'string'
+                || !WORK_ORDER_ID_PATTERN.test(data.workOrderId)
+                || typeof data.isTyping !== 'boolean'
+            ) {
+                socket.emit('error', { code: 'INVALID_PAYLOAD', message: 'Invalid typing payload' });
+                return;
+            }
             const { workOrderId, isTyping } = data;
             const roomName = `wo:${workOrderId}`;
+
+            const currentUser = await requireCurrentSocketUser(
+                socket,
+                'authorization-changed',
+                TYPING_AUTHORIZATION_FRESHNESS_MS,
+            );
+            if (!currentUser) return;
 
             if (!socket.rooms.has(roomName)) {
                 socket.emit('error', { code: 'FORBIDDEN', message: 'Join the authorized work order room first' });
                 return;
             }
 
+            if (!(await requireWorkOrderAccess(socket, currentUser, workOrderId))) {
+                socket.leave(roomName);
+                workOrderRooms.get(workOrderId)?.delete(socket.id);
+                socketWorkOrderRooms.get(socket.id)?.delete(workOrderId);
+                return;
+            }
+
             // Broadcast to all OTHER users in the room
             socket.to(roomName).emit('user:typing', {
                 workOrderId,
-                userId: user.userId,
-                userName: user.name,
+                userId: currentUser.userId,
+                userName: currentUser.name,
                 isTyping
             });
         });
@@ -160,9 +639,22 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
             content: string;
             attachments?: Array<{ url: string; type: string; name: string }>;
         }) => {
+            if (!consumeEventBudget('comment:send', 10, 60_000)) return;
+            if (
+                !data
+                || typeof data.workOrderId !== 'string'
+                || !WORK_ORDER_ID_PATTERN.test(data.workOrderId)
+                || typeof data.content !== 'string'
+            ) {
+                socket.emit('error', { code: 'INVALID_PAYLOAD', message: 'Invalid comment payload' });
+                return;
+            }
             const { workOrderId, content, attachments } = data;
 
-            if (!canPostComment(user)) {
+            const currentUser = await requireCurrentSocketUser(socket);
+            if (!currentUser) return;
+
+            if (!canPostComment(currentUser)) {
                 socket.emit('error', { code: 'FORBIDDEN', message: 'Cannot post comments' });
                 return;
             }
@@ -184,13 +676,20 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
                 return;
             }
 
+            if (!(await requireWorkOrderAccess(socket, currentUser, workOrderId))) {
+                socket.leave(roomName);
+                workOrderRooms.get(workOrderId)?.delete(socket.id);
+                socketWorkOrderRooms.get(socket.id)?.delete(workOrderId);
+                return;
+            }
+
             // Create comment via service (imported dynamically to avoid circular deps)
             try {
                 const { createComment } = await import('../services/workOrderCommentService');
                 const comment = await createComment({
-                    companyId: user.companyId,
+                    companyId: currentUser.companyId,
                     workOrderId,
-                    userId: user.userId,
+                    userId: currentUser.userId,
                     content: content.trim(),
                     attachments: attachments || []
                 });
@@ -199,8 +698,8 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
                 const commentPayload = {
                     ...comment,
                     user: {
-                        id: user.userId,
-                        name: user.name
+                        id: currentUser.userId,
+                        name: currentUser.name
                     }
                 };
 
@@ -212,21 +711,6 @@ export const initSocketServer = (httpServer: HttpServer): SocketIOServer => {
             }
         });
 
-        // Handle disconnect
-        socket.on('disconnect', (reason) => {
-            logger.info(`Socket disconnected: ${user.email} (${socket.id}), reason: ${reason}`);
-            connectedUsers.delete(socket.id);
-
-            // Clean up room tracking
-            workOrderRooms.forEach((sockets, woId) => {
-                if (sockets.has(socket.id)) {
-                    sockets.delete(socket.id);
-                    if (sockets.size === 0) {
-                        workOrderRooms.delete(woId);
-                    }
-                }
-            });
-        });
     });
 
     logger.info('Socket.io server initialized');
@@ -260,3 +744,20 @@ export const getWorkOrderConnectedUsers = (workOrderId: string): number => {
 export const getTotalConnectedSockets = (): number => {
     return connectedUsers.size;
 };
+
+/** @internal Test-only load harness; avoids 10,000 synthetic Socket.IO handshakes. */
+export const _trackConnectedSocketForTesting = (
+    socket: Socket,
+    user: SocketAuthData,
+): void => {
+    if (process.env.NODE_ENV !== 'test') {
+        throw new Error('Socket test harness is unavailable outside tests');
+    }
+    if (!io) throw new Error('Socket.io not initialized');
+    io.sockets.sockets.set(socket.id, socket);
+    socket.data.user = user;
+    setConnectedUser(socket.id, user);
+};
+
+/** @internal Test-only entrypoint for the local, I/O-free expiry sweep. */
+export const _sweepExpiredSocketsForTesting = sweepExpiredSockets;

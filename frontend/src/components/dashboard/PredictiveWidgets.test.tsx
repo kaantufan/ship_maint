@@ -122,7 +122,7 @@ describe('PredictiveWidgets facility scoping', () => {
 
     renderWidgets(makeQueryClient());
 
-    expect(await screen.findByRole('status')).toHaveTextContent('dashboard.predictive.prerequisiteTitle');
+    expect(await screen.findByText('dashboard.predictive.prerequisiteTitle')).toBeInTheDocument();
     expect(screen.queryByText('Untrusted Pump')).not.toBeInTheDocument();
     expect(screen.queryByText('$1,000')).not.toBeInTheDocument();
   });

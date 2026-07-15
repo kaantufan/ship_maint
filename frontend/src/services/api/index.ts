@@ -4,8 +4,26 @@ export { systemsAPI } from './systems';
 export { partsAPI, runningHoursAPI, bomAPI } from './parts';
 export { maintenanceAPI, maintenanceTypesAPI } from './maintenance';
 export { workOrdersAPI } from './workOrders';
+export { workOrderMaterialsAPI } from './workOrderMaterials';
+export type { WorkOrderMaterialLine, WorkOrderMaterialResponse, ApplyBomInput, ConsumeMaterialInput, ReturnMaterialInput } from './workOrderMaterials';
 export { inventoryAPI, suppliersAPI } from './inventory';
+export type {
+    InventoryAdjustmentCommand,
+    InventoryCreateInput,
+    InventoryFacilityAssignmentInput,
+    InventoryListParams,
+    InventoryUpdateInput,
+} from './inventory';
 export { personnelAPI, ranksAPI } from './personnel';
+export { tenantAccessAPI } from './tenantAccess';
+export type {
+    ChangeTenantAccessRoleInput,
+    ChangeTenantAccessStateInput,
+    CreateTenantAccessInput,
+    TenantAccessAction,
+    TenantAccessUser,
+    TenantAssignableRole,
+} from './tenantAccess';
 export { dashboardAPI, fleetAPI } from './dashboard';
 export { notificationsAPI } from './notifications';
 export { documentsAPI, manualsAPI } from './documents';
@@ -22,6 +40,11 @@ export { surveysAPI } from './surveys';
 export { certificatesAPI } from './certificates';
 export { complianceAPI } from './compliance';
 export { purchaseOrdersAPI } from './purchaseOrders';
+export { materialRequestsAPI } from './materialRequests';
+export { createProcurementIdempotencyKey } from './materialRequests';
+export type { MaterialRequest, MaterialRequestStatus, MaterialRequestItemInput } from './materialRequests';
+export { procurementInboxAPI } from './procurementInbox';
+export type { ProcurementInboxItem, ProcurementInboxView } from './procurementInbox';
 export { measurementsAPI } from './measurements';
 export type { MeasurementSensorType, CreateMeasurementInput } from './measurements';
 export { workOrderCommentsAPI } from './workOrderComments';

@@ -15,28 +15,29 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useTerminology } from '../hooks/useTerminology';
 import { useFacilityStore } from '../store/facilityStore';
-import { FLEET_SECTORS } from '../config/sidebarRegistry';
 import { buildPaletteCommands, type CommandItem } from '../lib/paletteCommands';
+import {
+    canUseSearchRecord,
+    type CapabilityMap,
+} from '../config/capabilityRegistry';
 
 // v7.4 A24: CommandItem + buildPaletteCommands moved to lib/paletteCommands
 // (own module so test mocks of CommandPalette don't break ShortcutHelpModal).
 
-export default function CommandPalette() {
+export default function CommandPalette({ capabilities }: { capabilities?: CapabilityMap }) {
     const [isOpen, setIsOpen] = useState(false);
     const [search, setSearch] = useState('');
     const [selectedIndex, setSelectedIndex] = useState(0);
     const navigate = useNavigate();
     const { t } = useTranslation();
     const terminology = useTerminology();
-    // v7.3 B10: the palette used to offer Fleet navigation in every sector,
-    // bypassing the sidebar's sector gating (visibleFor: FLEET). Mirror it here.
     const currentSector = useFacilityStore((s) => s.currentFacility?.sector);
-    const fleetEnabled = !!currentSector && (FLEET_SECTORS as readonly string[]).includes(currentSector);
+    const currentFacilityId = useFacilityStore((s) => s.currentFacilityId);
 
     // Generate commands based on terminology (single source: buildPaletteCommands)
     const commands = useMemo<CommandItem[]>(
-        () => buildPaletteCommands(terminology, t as any, fleetEnabled),
-        [terminology, fleetEnabled, t]
+        () => buildPaletteCommands(terminology, t as any, currentSector, capabilities, currentFacilityId),
+        [terminology, currentSector, t, capabilities, currentFacilityId]
     );
 
     // v7.4 A12 — global record search (debounced via React state + staleTime)
@@ -53,7 +54,7 @@ export default function CommandPalette() {
         if (trimmed.length < 2 || !recordData?.data) return [];
         const r = recordData.data;
         return [
-            ...r.workOrders.map((wo) => ({
+            ...r.workOrders.filter((wo) => canUseSearchRecord('workOrder', capabilities, currentFacilityId, wo.facilityId)).map((wo) => ({
                 id: `wo-${wo.id}`,
                 label: wo.title,
                 sublabel: [wo.status, wo.facility].filter(Boolean).join(' · '),
@@ -62,7 +63,7 @@ export default function CommandPalette() {
                 section: 'records' as const,
                 keywords: [],
             })),
-            ...r.facilities.map((f) => ({
+            ...r.facilities.filter(() => canUseSearchRecord('facility', capabilities, currentFacilityId)).map((f) => ({
                 id: `fac-${f.id}`,
                 label: f.name,
                 sublabel: f.sector?.replace(/_/g, ' '),
@@ -71,7 +72,7 @@ export default function CommandPalette() {
                 section: 'records' as const,
                 keywords: [],
             })),
-            ...r.parts.map((p) => ({
+            ...r.parts.filter((p) => canUseSearchRecord('part', capabilities, currentFacilityId, p.facilityId)).map((p) => ({
                 id: `part-${p.id}`,
                 label: p.name,
                 sublabel: [p.system, p.facility].filter(Boolean).join(' · '),
@@ -80,7 +81,7 @@ export default function CommandPalette() {
                 section: 'records' as const,
                 keywords: [],
             })),
-            ...r.personnel.map((u) => ({
+            ...r.personnel.filter(() => canUseSearchRecord('personnel', capabilities, currentFacilityId)).map((u) => ({
                 id: `person-${u.id}`,
                 label: u.name,
                 sublabel: u.email,
@@ -90,7 +91,7 @@ export default function CommandPalette() {
                 keywords: [],
             })),
         ];
-    }, [recordData, trimmed]);
+    }, [capabilities, currentFacilityId, recordData, trimmed]);
 
     // Listen for Ctrl+K or Cmd+K
     useEffect(() => {

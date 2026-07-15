@@ -4,7 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { CaretDown as ChevronDown, Buildings, Check, Plus } from '@phosphor-icons/react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { useFacilityStore, type Sector } from '../store/facilityStore';
+import { useFacilityStore, isSelectableFacility, type FacilityInfo, type Sector } from '../store/facilityStore';
+import { getActivePrincipal } from '../lib/principalStorage';
 import { facilitiesAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 
@@ -48,7 +49,7 @@ export default function FacilitySwitcher() {
   // B-08: Robust response parsing — missing facilities bug root cause was
   // naive `data?.data ?? data ?? []` — if backend returns { data: {...paginated} }
   // or nested, switcher showed 7/9. Handle all common shapes explicitly.
-  const facilities: Array<{ id: string; name: string; sector: Sector }> = (() => {
+  const facilities: FacilityInfo[] = (() => {
     if (Array.isArray(data)) return data;
     if (Array.isArray(data?.data)) return data.data;
     if (Array.isArray(data?.facilities)) return data.facilities;
@@ -67,40 +68,38 @@ export default function FacilitySwitcher() {
     return () => document.removeEventListener('mousedown', handler);
   }, []);
 
-  // v7.3 B2: reconcile persisted facility context against the live facility list.
-  // localStorage can hold a facility that was deleted (or renamed/resectored) —
-  // previously every list query kept filtering by the dead ID, so Work Orders /
-  // Inventory looked empty while stat cards showed data. When the list loads:
-  //   - unknown current facility  → fall back to the first available facility
-  //   - stale name/sector         → refresh stored copy
+  // Restore the persisted ID only after the server's current assignment list is
+  // available. This prevents a revoked/deleted/inactive facility from flashing
+  // into the store and being sent as X-Facility-ID during bootstrap.
   useEffect(() => {
-    if (!data || facilities.length === 0) return;
-    const { currentFacility: cur, setCurrentFacility: setCur, clearCurrentFacility } =
-      useFacilityStore.getState();
-    if (!cur) return;
-    const match = facilities.find((f) => f.id === cur.id);
-    if (!match) {
-      const first = facilities[0];
-      if (first) {
-        setCur({ id: first.id, name: first.name, sector: first.sector });
-      } else {
-        clearCurrentFacility();
-      }
-    } else if (match.name !== cur.name || match.sector !== cur.sector) {
-      setCur({ id: match.id, name: match.name, sector: match.sector });
-    }
+    if (!data) return;
+    const principal = getActivePrincipal();
+    if (!principal) return;
+    useFacilityStore.getState().hydrateForPrincipal(principal, facilities);
+    // `data` is the query identity; `facilities` is derived from that payload.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
 
-  const handleSelect = (facility: { id: string; name: string; sector: Sector }) => {
-    setCurrentFacility({ id: facility.id, name: facility.name, sector: facility.sector });
+  const selectableFacilities = facilities.filter(isSelectableFacility);
+
+  const handleSelect = (facility: FacilityInfo) => {
+    if (!isSelectableFacility(facility)) return;
+    setCurrentFacility({
+      id: facility.id,
+      name: facility.name,
+      sector: facility.sector,
+      slaEnabled: facility.slaEnabled === true,
+      isActive: facility.isActive,
+      isDeleted: facility.isDeleted,
+      deletedAt: facility.deletedAt,
+    });
     setOpen(false);
   };
 
   // v7.4 A23: client-side filter (list already in memory)
   const visibleFacilities = query.trim()
-    ? facilities.filter((f) => f.name.toLowerCase().includes(query.trim().toLowerCase()))
-    : facilities;
+    ? selectableFacilities.filter((f) => f.name.toLowerCase().includes(query.trim().toLowerCase()))
+    : selectableFacilities;
 
   return (
     <div className="relative" ref={ref}>
@@ -109,7 +108,7 @@ export default function FacilitySwitcher() {
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-haspopup="listbox"
-        className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-sm transition-all duration-200 hover:bg-n-panel-alt/50"
+        className="min-h-11 flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-sm transition-all duration-200 hover:bg-n-panel-alt/50"
         style={{ background: open ? 'rgb(var(--n-accent) / 0.12)' : 'transparent' }}
       >
         <Buildings className="w-4 h-4 text-n-muted flex-shrink-0" />

@@ -1,5 +1,6 @@
 import { CircleNotch as Loader2, Warning as AlertTriangle } from '@phosphor-icons/react';
 import Modal from './Modal';
+import { useTranslation } from 'react-i18next';
 
 interface ConfirmDialogProps {
     isOpen: boolean;
@@ -20,13 +21,16 @@ export default function ConfirmDialog({
     onConfirm,
     title,
     message,
-    confirmText = 'Confirm',
-    cancelText = 'Cancel',
+    confirmText,
+    cancelText,
     isLoading = false,
     isDestructive = false,
     variant
 }: ConfirmDialogProps) {
+    const { t } = useTranslation();
     const effectiveVariant = variant ?? (isDestructive ? 'danger' : 'warning');
+    const effectiveConfirmText = confirmText ?? t('common.confirm');
+    const effectiveCancelText = cancelText ?? t('common.cancel');
 
     return (
         <Modal isOpen={isOpen} onClose={onClose} title={title} size="sm">
@@ -50,13 +54,13 @@ export default function ConfirmDialog({
                         disabled={isLoading}
                         className="btn-secondary"
                     >
-                        {cancelText}
+                        {effectiveCancelText}
                     </button>
                     <button
                         type="button"
                         onClick={onConfirm}
                         disabled={isLoading}
-                        className={`px-4 py-2 rounded-lg font-medium text-white transition-colors duration-200 ${effectiveVariant === 'danger'
+                        className={`min-h-11 px-4 py-2 rounded-lg font-medium text-white transition-colors duration-200 ${effectiveVariant === 'danger'
                                 ? 'bg-n-crit hover:bg-n-crit/80'
                                 : 'bg-n-warn hover:bg-n-warn/80'
                             }`}
@@ -64,10 +68,10 @@ export default function ConfirmDialog({
                         {isLoading ? (
                             <>
                                 <Loader2 className="w-4 h-4 mr-2 animate-spin inline" />
-                                Processing...
+                                {t('common.processing')}
                             </>
                         ) : (
-                            confirmText
+                            effectiveConfirmText
                         )}
                     </button>
                 </div>

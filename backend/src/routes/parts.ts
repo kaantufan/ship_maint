@@ -2,31 +2,122 @@ import { Router, Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import {authenticate, requireRole, validatePartCreate, validatePartUpdate} from '../middleware';
-import { assertFacilityAccess } from '../middleware/facilityAccess';
 import { UserRole } from '@prisma/client';
 import logger from '../config/logger';
+import {
+    FacilityScopeError,
+    assertEntityFacilityAccess,
+    getAccessibleFacilityIds,
+} from '../services/facilityScopeService';
 
 const router = Router();
+
+function buildActiveSystemScope(
+    accessibleFacilityIds: string[] | null,
+    facilityId?: string
+): Record<string, unknown> {
+    return {
+        deletedAt: null,
+        ...(facilityId
+            ? { facilityId }
+            : accessibleFacilityIds !== null
+                ? { facilityId: { in: accessibleFacilityIds } }
+                : {}),
+        facility: { deletedAt: null, isActive: true },
+    };
+}
+
+const SAFE_DOCUMENT_SELECT = {
+    id: true,
+    title: true,
+    description: true,
+    fileName: true,
+    fileType: true,
+    fileSize: true,
+    category: true,
+    createdAt: true,
+    maintenanceRecordId: true,
+    facilityId: true,
+    systemId: true,
+    partId: true,
+    uploadedById: true,
+    companyId: true,
+    workOrderId: true,
+};
+
+const SAFE_PHOTO_SELECT = {
+    id: true,
+    fileName: true,
+    caption: true,
+    createdAt: true,
+    maintenanceRecordId: true,
+    companyId: true,
+};
+
+function toPartMediaResponse(part: Record<string, any>): Record<string, any> {
+    if (!Array.isArray(part.maintenanceRecords)) return part;
+
+    return {
+        ...part,
+        maintenanceRecords: part.maintenanceRecords.map((record: Record<string, any>) => ({
+            ...record,
+            photos: Array.isArray(record.photos)
+                ? record.photos.map((photo: Record<string, unknown> & { id: string }) => {
+                    const safePhoto = { ...photo };
+                    delete safePhoto.filePath;
+                    return {
+                        ...safePhoto,
+                        url: `/api/maintenance/${encodeURIComponent(record.id)}/photos/${encodeURIComponent(photo.id)}/download`,
+                    };
+                })
+                : record.photos,
+            documents: Array.isArray(record.documents)
+                ? record.documents.map((document: Record<string, unknown>) => {
+                    const safeDocument = { ...document };
+                    delete safeDocument.filePath;
+                    return safeDocument;
+                })
+                : record.documents,
+        })),
+    };
+}
 
 // List parts (company-scoped via extension)
 router.get('/', authenticate, async (req: Request, res: Response) => {
     try {
         const { systemId, facilityId } = req.query;
+        const responsibility = req.query.responsibility ?? 'all';
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
-        const whereClause: any = { deletedAt: null };
+        if (responsibility !== 'all' && responsibility !== 'mine') {
+            res.status(400).json({
+                error: {
+                    code: 'INVALID_RESPONSIBILITY',
+                    message: 'Responsibility must be all or mine',
+                },
+            });
+            return;
+        }
+
+        const whereClause: any = {
+            deletedAt: null,
+            system: buildActiveSystemScope(
+                accessibleFacilityIds,
+                facilityId as string | undefined
+            ),
+        };
 
         if (systemId) {
             whereClause.systemId = systemId as string;
         }
 
         if (facilityId) {
-            whereClause.system = { facilityId: facilityId as string };
+            await assertEntityFacilityAccess(db, user, facilityId as string, accessibleFacilityIds);
         }
 
-        // Personnel only see assigned parts
-        if (user.role === UserRole.TECHNICIAN) {
+        if (responsibility === 'mine') {
             whereClause.assignments = {
                 some: { userId: user.id }
             };
@@ -94,43 +185,138 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         res.json({ success: true, data: partsWithStatus });
     } catch (error) {
+        if (error instanceof FacilityScopeError) {
+            res.status(error.status).json({ error: { code: error.code, message: error.message } });
+            return;
+        }
         logger.error('Error fetching parts', { error });
-        res.status(500).json({ success: false, error: 'Failed to fetch parts' });
+        res.status(500).json({ error: { code: 'PART_LIST_FAILED', message: 'Failed to fetch parts' } });
     }
 });
 
 // Get single part detail (company-scoped)
 router.get('/:id', authenticate, async (req: Request, res: Response) => {
     try {
-        const db = getTenantPrisma(req.user!.companyId);
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
+        const isRequester = user.role === UserRole.REQUESTER;
+
+        const detailInclude: any = {
+            system: {
+                include: { facility: true }
+            },
+            maintenanceRecords: {
+                include: {
+                    ...(!isRequester
+                        ? {
+                            performedBy: {
+                                select: { id: true, name: true, rank: true }
+                            },
+                            approvedBy: {
+                                select: { id: true, name: true }
+                            },
+                        }
+                        : {}),
+                    documents: { select: SAFE_DOCUMENT_SELECT },
+                    photos: { select: SAFE_PHOTO_SELECT }
+                },
+                orderBy: { performedDate: 'desc' }
+            },
+            ...(!isRequester
+                ? {
+                    assignments: {
+                        include: {
+                            user: {
+                                select: { id: true, name: true, rank: true }
+                            }
+                        }
+                    },
+                }
+                : {}),
+        };
+
+        // REQUESTER must not fetch technician/approver/uploader identity fields
+        // from the database at all. Response-time redaction is too late because
+        // accidental serialization or logging would still expose assignments.
+        const requesterDetailSelect: any = {
+            id: true,
+            name: true,
+            partNumber: true,
+            description: true,
+            criticality: true,
+            version: true,
+            createdAt: true,
+            updatedAt: true,
+            systemId: true,
+            maintenanceIntervalDays: true,
+            warningDaysBefore: true,
+            lastMaintenanceDate: true,
+            nextMaintenanceDate: true,
+            runningHoursEnabled: true,
+            currentRunningHours: true,
+            maintenanceIntervalHours: true,
+            warningHoursBefore: true,
+            lastMaintenanceHours: true,
+            nextMaintenanceHours: true,
+            substitutePartNumber: true,
+            substitutePartNote: true,
+            system: { include: { facility: true } },
+            maintenanceRecords: {
+                select: {
+                    id: true,
+                    performedDate: true,
+                    performedTime: true,
+                    workDescription: true,
+                    notes: true,
+                    status: true,
+                    reviewComment: true,
+                    runningHoursReading: true,
+                    createdAt: true,
+                    updatedAt: true,
+                    partId: true,
+                    maintenanceTypeId: true,
+                    approvedAt: true,
+                    documents: {
+                        select: {
+                            id: true,
+                            title: true,
+                            description: true,
+                            fileName: true,
+                            fileType: true,
+                            fileSize: true,
+                            category: true,
+                            createdAt: true,
+                            maintenanceRecordId: true,
+                            facilityId: true,
+                            systemId: true,
+                            partId: true,
+                            workOrderId: true,
+                        },
+                    },
+                    photos: {
+                        select: {
+                            id: true,
+                            fileName: true,
+                            caption: true,
+                            createdAt: true,
+                            maintenanceRecordId: true,
+                        },
+                    },
+                },
+                orderBy: { performedDate: 'desc' },
+            },
+        };
 
         const part = await db.part.findFirst({
-            where: { id: req.params.id, deletedAt: null },
-            include: {
-                system: {
-                    include: { facility: true }
-                },
-                maintenanceRecords: {
-                    include: {
-                        performedBy: {
-                            select: { id: true, name: true, rank: true }
-                        },
-                        approvedBy: {
-                            select: { id: true, name: true }
-                        },
-                        documents: true,
-                        photos: true
-                    },
-                    orderBy: { performedDate: 'desc' }
-                },
-                assignments: {
-                    include: {
-                        user: {
-                            select: { id: true, name: true, rank: true }
-                        }
-                    }
-                }
-            }
+            where: {
+                id: req.params.id,
+                deletedAt: null,
+                system: buildActiveSystemScope(accessibleFacilityIds),
+            },
+            ...(isRequester
+                ? { select: requesterDetailSelect }
+                : { include: detailInclude }),
         });
 
         if (!part) {
@@ -138,16 +324,12 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
             return;
         }
 
-        // run-2 #6 — facility isolation on single-part fetch (part → system → facility)
-        const isAdmin = req.user!.role === UserRole.SUPER_ADMIN || req.user!.role === UserRole.ADMIN;
-        const partFacilityId = part.system?.facilityId ?? null;
-        if (!isAdmin && partFacilityId && !(await assertFacilityAccess(req.user!, partFacilityId))) {
-            res.status(403).json({ error: { code: 'PART_FORBIDDEN', message: 'No access to this part' } });
+        res.json({ success: true, data: toPartMediaResponse(part) });
+    } catch (error) {
+        if (error instanceof FacilityScopeError) {
+            res.status(error.status).json({ error: { code: error.code, message: error.message } });
             return;
         }
-
-        res.json({ success: true, data: part });
-    } catch {
         res.status(500).json({ error: { code: 'PART_FETCH_FAILED', message: 'Failed to fetch part' } });
     }
 });
@@ -176,7 +358,11 @@ router.post('/',
 
             // Verify system belongs to user's company (extension handles scoping)
             const system = await db.system.findFirst({
-                where: { id: systemId, deletedAt: null }
+                where: {
+                    id: systemId,
+                    deletedAt: null,
+                    facility: { deletedAt: null, isActive: true },
+                }
             });
             if (!system) {
                 res.status(404).json({ error: { code: 'SYSTEM_NOT_FOUND', message: 'System not found' } });
@@ -246,7 +432,11 @@ router.put('/:id',
             const db = getTenantPrisma(req.user!.companyId);
 
             const existing = await db.part.findFirst({
-                where: { id: req.params.id, deletedAt: null }
+                where: {
+                    id: req.params.id,
+                    deletedAt: null,
+                    system: buildActiveSystemScope(null),
+                }
             });
             if (!existing) {
                 res.status(404).json({ success: false, error: 'Part not found' });
@@ -287,7 +477,11 @@ router.delete('/:id',
             const db = getTenantPrisma(req.user!.companyId);
 
             const existingDel = await db.part.findFirst({
-                where: { id: req.params.id, deletedAt: null }
+                where: {
+                    id: req.params.id,
+                    deletedAt: null,
+                    system: buildActiveSystemScope(null),
+                }
             });
             if (!existingDel) {
                 res.status(404).json({ success: false, error: 'Part not found' });

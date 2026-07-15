@@ -21,6 +21,8 @@ interface ImportMetaEnv {
     readonly VITE_TURNSTILE_SITE_KEY?: string;
     readonly VITE_ENABLE_BRANDING?: string;
     readonly VITE_ENABLE_CUSTOM_DOMAINS?: string;
+    /** Reserved documentation flag; the Electron adapter remains disabled. */
+    readonly VITE_ENABLE_ELECTRON_OFFLINE?: string;
 }
 
 interface ImportMeta {

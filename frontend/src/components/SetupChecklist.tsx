@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle, Circle, ArrowRight, CaretDown, X } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
@@ -9,6 +9,15 @@ import {
     isAdmin,
     useAuthStore,
 } from "../store/authStore";
+import { useFacilityStore } from "../store/facilityStore";
+import { CAPABILITY_KEYS } from "../config/capabilityRegistry";
+import { useFacilityFeatures } from "../hooks/useFacilityFeatures";
+import {
+    PRINCIPAL_STORAGE_NAMESPACE,
+    readPrincipalValue,
+    toStoragePrincipal,
+    writePrincipalValue,
+} from "../lib/principalStorage";
 
 /**
  * SetupChecklist — Onboarding progress widget for new tenants (Audit S3-T27).
@@ -23,17 +32,36 @@ interface SetupChecklistProps {
     slaCount: number;
 }
 
-const COLLAPSED_KEY = "neryth-setup-collapsed";
-const DISMISSED_KEY = "neryth-setup-dismissed";
+const COLLAPSED_KEY = `${PRINCIPAL_STORAGE_NAMESPACE.setupChecklist}:collapsed`;
+const DISMISSED_KEY = `${PRINCIPAL_STORAGE_NAMESPACE.setupChecklist}:dismissed`;
 
 export default function SetupChecklist({ facilityCount, personnelCount, partsCount, workOrderCount, slaCount }: SetupChecklistProps) {
     const { t } = useTranslation();
     const term = useTerminology();
     const user = useAuthStore((state) => state.user);
-    const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === "true");
-    const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED_KEY) === "true");
+    const principal = useMemo(
+        () => toStoragePrincipal(user),
+        [user],
+    );
+    const principalKey = principal ? `${principal.companyId}:${principal.userId}` : null;
+    const currentFacilityId = useFacilityStore((state) => state.currentFacilityId);
+    const {
+        features,
+        capabilities,
+        slaEnabled,
+        hasAuthoritativeSnapshot,
+    } = useFacilityFeatures();
+    const [collapsed, setCollapsed] = useState(false);
+    const [dismissed, setDismissed] = useState(false);
     const [confirmingDismiss, setConfirmingDismiss] = useState(false);
     const [completedExpanded, setCompletedExpanded] = useState(false);
+
+    useEffect(() => {
+        setCollapsed(readPrincipalValue<boolean>(COLLAPSED_KEY, principal) === true);
+        setDismissed(readPrincipalValue<boolean>(DISMISSED_KEY, principal) === true);
+        setConfirmingDismiss(false);
+        setCompletedExpanded(false);
+    }, [principalKey, principal]);
 
     const steps = useMemo(() => {
         const canCreateWorkOrder = canWriteWithPermission(user, "WORK_ORDER_CREATE");
@@ -41,11 +69,30 @@ export default function SetupChecklist({ facilityCount, personnelCount, partsCou
         return [
             ...(isAdmin(user) ? [{ key: "facility", done: facilityCount > 0, label: t("onboarding.setup.firstFacility", { defaultValue: "Add your first {{facility}}", facility: term.facility }), to: "/facilities", duration: t("onboarding.setup.duration1m", "1 min") }] : []),
             ...(canManagePersonnel(user) ? [{ key: "personnel", done: personnelCount > 0, label: t("onboarding.setup.firstPersonnel", "Invite your first team member"), to: "/personnel", duration: t("onboarding.setup.duration30s", "30 sec") }] : []),
-            ...(isAdmin(user) ? [{ key: "parts", done: partsCount > 0, label: t("onboarding.setup.firstPart", { defaultValue: "Add your first {{part}}", part: term.part }), to: "/inventory", duration: t("onboarding.setup.duration30s", "30 sec") }] : []),
+            ...(isAdmin(user) ? [{
+                key: "parts",
+                done: partsCount > 0,
+                label: t("onboarding.setup.firstPart", {
+                    defaultValue: "Add your first {{part}}",
+                    part: t("domain.maintainedComponent"),
+                }),
+                to: currentFacilityId ? `/facilities/${currentFacilityId}` : "/facilities",
+                duration: t("onboarding.setup.duration30s", "30 sec"),
+            }] : []),
             ...(canCreateWorkOrder ? [{ key: "wo", done: workOrderCount > 0, label: t("onboarding.setup.firstWO", "Create your first work order"), to: "/work-orders?create=true", duration: t("onboarding.setup.duration1m", "1 min") }] : []),
-            ...(isAdmin(user) ? [{ key: "sla", done: slaCount > 0, label: t("onboarding.setup.firstSLA", "Configure your first SLA"), to: "/slas", duration: t("onboarding.setup.duration1m", "1 min") }] : []),
+            // SLA setup is a tenant-ADMIN responsibility. The persisted
+            // facility object is display state only; the link is exposed only
+            // after the current facility's fresh server snapshot proves the
+            // module is enabled and grants the exact configure capability.
+            ...(user?.role === 'ADMIN'
+                && hasAuthoritativeSnapshot
+                && features.SLA
+                && slaEnabled
+                && capabilities[CAPABILITY_KEYS.SLA_CONFIGURE] === true
+                ? [{ key: "sla", done: slaCount > 0, label: t("onboarding.setup.firstSLA", "Configure your first SLA"), to: "/slas", duration: t("onboarding.setup.duration1m", "1 min") }]
+                : []),
         ];
-    }, [t, term.facility, term.part, user, facilityCount, personnelCount, partsCount, workOrderCount, slaCount]);
+    }, [t, term.facility, user, currentFacilityId, features.SLA, capabilities, hasAuthoritativeSnapshot, slaEnabled, facilityCount, personnelCount, partsCount, workOrderCount, slaCount]);
 
     const completedCount = steps.filter((s) => s.done).length;
     const total = steps.length;
@@ -57,13 +104,13 @@ export default function SetupChecklist({ facilityCount, personnelCount, partsCou
 
     const toggleCollapsed = () => {
         setCollapsed((prev) => {
-            localStorage.setItem(COLLAPSED_KEY, String(!prev));
+            writePrincipalValue(COLLAPSED_KEY, principal, !prev);
             return !prev;
         });
     };
 
     const dismiss = () => {
-        localStorage.setItem(DISMISSED_KEY, "true");
+        writePrincipalValue(DISMISSED_KEY, principal, true);
         setDismissed(true);
     };
 

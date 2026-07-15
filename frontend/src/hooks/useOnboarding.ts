@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ONBOARDING_STORAGE_KEY } from '../components/onboarding/tourSteps';
+import { useAuthStore } from '../store/authStore';
+import {
+    readPrincipalValue,
+    getActivePrincipal,
+    toStoragePrincipal,
+    writePrincipalValue,
+    type StoragePrincipal,
+} from '../lib/principalStorage';
 
 const STORAGE_KEY = ONBOARDING_STORAGE_KEY;
 
@@ -9,6 +17,12 @@ interface OnboardingState {
 }
 
 export function useOnboarding() {
+    const user = useAuthStore((state) => state.user);
+    const principal = useMemo(
+        () => toStoragePrincipal(user),
+        [user],
+    );
+    const principalKey = principal ? `${principal.companyId}:${principal.userId}` : null;
     const [isReady, setIsReady] = useState(false);
     const [state, setState] = useState<OnboardingState>({
         isComplete: false,
@@ -16,28 +30,31 @@ export function useOnboarding() {
     });
 
     useEffect(() => {
-        const stored = localStorage.getItem(STORAGE_KEY);
-        if (stored) {
-            try {
-                const parsed = JSON.parse(stored);
-                setState({
-                    isComplete: parsed.isComplete ?? false,
-                    stepIndex: parsed.stepIndex ?? 0,
-                });
-            } catch {
-                localStorage.removeItem(STORAGE_KEY);
-            }
+        setIsReady(false);
+        const parsed = readPrincipalValue<Partial<OnboardingState>>(STORAGE_KEY, principal);
+        if (parsed) {
+            const candidateStep = parsed.stepIndex;
+            setState({
+                isComplete: parsed.isComplete === true,
+                stepIndex: typeof candidateStep === 'number'
+                    && Number.isInteger(candidateStep)
+                    && candidateStep >= 0
+                    ? candidateStep
+                    : 0,
+            });
+        } else {
+            setState({ isComplete: false, stepIndex: 0 });
         }
         setIsReady(true);
-    }, []);
+    }, [principalKey, principal]);
 
     const saveState = useCallback((newState: Partial<OnboardingState>) => {
         setState((prev) => {
             const updated = { ...prev, ...newState };
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+            writePrincipalValue(STORAGE_KEY, principal, updated);
             return updated;
         });
-    }, []);
+    }, [principal]);
 
     const completeOnboarding = useCallback(() => {
         saveState({ isComplete: true, stepIndex: 0 });
@@ -61,13 +78,10 @@ export function useOnboarding() {
     };
 }
 
-export function isOnboardingSkipped(): boolean {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (!stored) return false;
-    try {
-        const parsed = JSON.parse(stored);
-        return parsed.isComplete === true;
-    } catch {
-        return false;
-    }
+export function isOnboardingSkipped(principal?: StoragePrincipal | null): boolean {
+    const stored = readPrincipalValue<Partial<OnboardingState>>(
+        STORAGE_KEY,
+        principal ?? getActivePrincipal(),
+    );
+    return stored?.isComplete === true;
 }

@@ -361,9 +361,13 @@ model Company {
   ranks                Rank[]
   maintenanceTypes     MaintenanceType[]
   inventoryItems       InventoryItem[]
+  inventoryCommands    InventoryCommand[]
   suppliers            Supplier[]
   documents            Document[]
   workOrders           WorkOrder[]
+  workOrderMaterialLines WorkOrderMaterialLine[]
+  materialRequests     MaterialRequest[]
+  materialRequestItems MaterialRequestItem[]
   tenantDomains        TenantDomain[]
   systems              System[]
   parts                Part[]
@@ -371,6 +375,7 @@ model Company {
   notifications        Notification[]
   activityLogs         ActivityLog[]
   stockMovements       StockMovement[]
+  inventoryBalanceCheckpoints InventoryBalanceCheckpoint[]
   photos               Photo[]
   documentTemplates    DocumentTemplate[]
   facilityAssignments  FacilityAssignment[]
@@ -391,6 +396,12 @@ model Company {
   slaConfigs           SLAConfig[]
   reports              Report[]
   workOrderComments    WorkOrderComment[]
+  purchaseOrderItems   PurchaseOrderItem[]
+  procurementCommands  ProcurementCommand[]
+  procurementAudits    ProcurementAudit[]
+  notificationOutbox   NotificationOutbox[]
+  purchaseReceipts     PurchaseReceipt[]
+  purchaseReceiptLines PurchaseReceiptLine[]
 
   // V7 Phase 2: Sensor & Prediction
   sensorReadings   SensorReading[]
@@ -490,6 +501,10 @@ model User {
   maintenanceRecords      MaintenanceRecord[]
   approvedRecords         MaintenanceRecord[]      @relation("ApprovedBy")
   stockMovements          StockMovement[]
+  inventoryCommands       InventoryCommand[] @relation("InventoryCommandActor")
+  requestedMaterialRequests MaterialRequest[] @relation("MaterialRequestRequester")
+  approvedMaterialRequests  MaterialRequest[] @relation("MaterialRequestApprover")
+  convertedMaterialRequests MaterialRequest[] @relation("MaterialRequestConverter")
   activityLogs            ActivityLog[]
   notifications           Notification[]
   uploadedDocuments       Document[]               @relation("UploadedDocuments")
@@ -506,9 +521,17 @@ model User {
   workOrderAudits         WorkOrderAudit[]
   notificationPreferences NotificationPreference[]
   timeEntries             TimeEntry[]
+  createdPurchaseOrders   PurchaseOrder[] @relation("PurchaseOrderCreatedBy")
+  submittedPurchaseOrders PurchaseOrder[] @relation("PurchaseOrderSubmittedBy")
+  approvedPurchaseOrders  PurchaseOrder[] @relation("PurchaseOrderApprovedBy")
+  procurementCommands     ProcurementCommand[] @relation("ProcurementCommandActor")
+  procurementAudits       ProcurementAudit[] @relation("ProcurementAuditActor")
+  purchaseReceipts        PurchaseReceipt[] @relation("PurchaseReceiptReceivedBy")
+  notificationOutbox      NotificationOutbox[] @relation("NotificationOutboxRecipient")
 
   @@unique([email, companyId])
   @@unique([username, companyId])
+  @@unique([id, companyId])
   @@index([companyId])
   @@map("users")
 }
@@ -583,6 +606,7 @@ model Facility {
   flag       String?
   sector     Sector    @default(DEFAULT) // V6: Facility-level sector assignment
   isActive   Boolean   @default(true)
+  slaEnabled Boolean   @default(false)
   deletedAt  DateTime?
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
@@ -600,8 +624,25 @@ model Facility {
   certificates     Certificate[]
   surveys          Survey[]
   complianceChecks ComplianceCheck[]
+  inventoryItems   InventoryItem[]
+  stockMovements   StockMovement[]
+  inventoryBalanceCheckpoints InventoryBalanceCheckpoint[]
+  workOrderMaterialLines WorkOrderMaterialLine[]
+  materialRequests MaterialRequest[]
+  slaConfigs SLAConfig[]
+  workOrderSLAs WorkOrderSLA[]
+  inventoryMappingCommands InventoryCommand[] @relation("InventoryCommandMappingFacility")
+  purchaseOrders PurchaseOrder[]
+  purchaseOrderItems PurchaseOrderItem[]
+  procurementCommands ProcurementCommand[]
+  procurementAudits ProcurementAudit[]
+  notificationOutbox NotificationOutbox[]
+  purchaseReceipts PurchaseReceipt[]
+  purchaseReceiptLines PurchaseReceiptLine[]
+  documentEmbeddings DocumentEmbedding[]
 
   @@unique([identifier, companyId])
+  @@unique([id, companyId])
   @@index([companyId])
   @@map("facilities")
 }
@@ -680,6 +721,7 @@ model Part {
   // V7 Phase 2: Purchase Order line items (B-11 ön gereksinimi)
   purchaseOrderItems PurchaseOrderItem[]
 
+  @@unique([id, companyId])
   @@index([companyId])
   @@index([companyId, nextMaintenanceDate])
   @@index([companyId, systemId])
@@ -823,10 +865,14 @@ model WorkOrder {
   auditTrail         WorkOrderAudit[]
   timeEntries        TimeEntry[]
   stockMovements     StockMovement[]      @relation("WorkOrderMovements")
+  materialLines      WorkOrderMaterialLine[]
+  inventoryCommands  InventoryCommand[]  @relation("WorkOrderInventoryCommands")
   documents          Document[]           @relation("WorkOrderDocuments")
   comments           WorkOrderComment[]
 
   @@unique([workOrderNumber, companyId])
+  @@unique([id, companyId])
+  @@unique([id, facilityId, companyId])
   @@index([companyId, status, dueDate])
   @@index([assignedToId])
   @@index([dueDate])
@@ -956,8 +1002,8 @@ model InventoryItem {
   partNumber   String?
   description  String?
   unit         String    @default("adet")
-  currentStock Int       @default(0)
-  minimumStock Int       @default(0)
+  currentStock Decimal   @default(0) @db.Decimal(18, 3)
+  minimumStock Decimal   @default(0) @db.Decimal(18, 3)
   location     String?
   version      Int       @default(1)
   deletedAt    DateTime?
@@ -967,6 +1013,9 @@ model InventoryItem {
   companyId String
   company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
+  facilityId String?
+  facility   Facility? @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
   supplierId           String?
   supplierNameSnapshot String?
   /// Snapshot of supplier name at time of last association.
@@ -975,9 +1024,17 @@ model InventoryItem {
   supplier             Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
 
   stockMovements  StockMovement[]
+  balanceCheckpoints InventoryBalanceCheckpoint[]
   billOfMaterials BillOfMaterial[]
+  mappingCommands InventoryCommand[] @relation("InventoryCommandMappingItem")
+  workOrderMaterialLines WorkOrderMaterialLine[]
+  materialRequestItems MaterialRequestItem[]
+  purchaseOrderItems PurchaseOrderItem[]
+  purchaseReceiptLines PurchaseReceiptLine[]
 
+  @@unique([id, companyId])
   @@index([companyId])
+  @@index([companyId, facilityId, deletedAt])
   @@map("inventory_items")
 }
 
@@ -987,17 +1044,17 @@ model InventoryItem {
 
 model BillOfMaterial {
   id        String   @id @default(uuid())
-  quantity  Int      @default(1)
+  quantity  Decimal  @default(1) @db.Decimal(18, 3)
   notes     String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   partId          String
-  part            Part          @relation(fields: [partId], references: [id], onDelete: Cascade)
+  part            Part          @relation(fields: [partId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   inventoryItemId String
-  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   companyId       String
-  company         Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  company         Company       @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([partId, inventoryItemId])
   @@index([companyId])
@@ -1011,35 +1068,235 @@ enum StockMovementType {
   ADJUSTMENT
 }
 
+enum StockMovementSource {
+  LEGACY
+  LEGACY_MAINTENANCE_BOM
+  ADJUSTMENT
+  WORK_ORDER_USE
+  WORK_ORDER_RETURN
+  PURCHASE_RECEIPT
+}
+
+enum InventoryCommandKind {
+  RESTOCK
+  REMOVE
+  COUNT_CORRECTION
+  ASSIGN_FACILITY
+  WORK_ORDER_CONSUME
+  WORK_ORDER_RETURN
+}
+
+enum InventoryCommandStatus {
+  PENDING
+  COMPLETED
+}
+
+model InventoryCommand {
+  id                String                 @id @default(uuid())
+  idempotencyKey    String
+  kind              InventoryCommandKind
+  payloadHash       String
+  status            InventoryCommandStatus @default(PENDING)
+  result            Json?
+  actorId           String?
+  actorNameSnapshot String
+  mappingItemId     String?
+  mappingFacilityId String?
+  workOrderId       String?
+  workOrderFacilityId String?
+  createdAt         DateTime               @default(now())
+  completedAt       DateTime?
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  actor     User?   @relation("InventoryCommandActor", fields: [actorId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  mappingItem InventoryItem? @relation("InventoryCommandMappingItem", fields: [mappingItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  mappingFacility Facility? @relation("InventoryCommandMappingFacility", fields: [mappingFacilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  workOrder WorkOrder? @relation("WorkOrderInventoryCommands", fields: [workOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  movements StockMovement[]
+
+  @@unique([id, companyId])
+  @@unique([companyId, idempotencyKey])
+  @@index([companyId, createdAt])
+  @@index([companyId, mappingItemId])
+  @@index([companyId, mappingFacilityId])
+  @@index([companyId, workOrderId])
+  @@index([companyId, workOrderFacilityId])
+  @@map("inventory_commands")
+}
+
 model StockMovement {
   id            String            @id @default(uuid())
   type          StockMovementType
-  quantity      Int
-  previousStock Int
-  newStock      Int
+  source        StockMovementSource
+  quantity      Decimal           @db.Decimal(18, 3)
+  previousStock Decimal           @db.Decimal(18, 3)
+  newStock      Decimal           @db.Decimal(18, 3)
   reason        String?
   createdAt     DateTime          @default(now())
 
   inventoryItemId String
-  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  facilityId String?
+  facility   Facility? @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  inventoryCommandId String?
+  inventoryCommand   InventoryCommand? @relation(fields: [inventoryCommandId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  procurementCommandId String?
+  procurementCommand   ProcurementCommand? @relation(fields: [procurementCommandId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  purchaseReceiptLine PurchaseReceiptLine? @relation("ReceiptMovement")
 
   maintenanceRecordId String?
-  maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: SetNull)
+  maintenanceRecord   MaintenanceRecord? @relation(fields: [maintenanceRecordId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   workOrderId String?
-  workOrder   WorkOrder? @relation("WorkOrderMovements", fields: [workOrderId], references: [id], onDelete: SetNull)
+  workOrder   WorkOrder? @relation("WorkOrderMovements", fields: [workOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  workOrderMaterialLineId String?
+  workOrderMaterialLine   WorkOrderMaterialLine? @relation("MaterialLineMovements", fields: [workOrderMaterialLineId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  reversalOfMovementId String?
+  reversalOfMovement   StockMovement? @relation("StockMovementReversal", fields: [reversalOfMovementId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  reversals             StockMovement[] @relation("StockMovementReversal")
 
   performedById           String?
   performedByNameSnapshot String?
-  performedBy             User?   @relation(fields: [performedById], references: [id], onDelete: SetNull)
+  performedBy             User?   @relation(fields: [performedById], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   companyId String
-  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([companyId])
   @@index([companyId, createdAt])
   @@index([companyId, inventoryItemId, createdAt])
+  @@index([companyId, facilityId, createdAt])
+  @@index([inventoryCommandId])
+  @@index([companyId, workOrderMaterialLineId])
+  @@index([companyId, reversalOfMovementId])
+  @@index([companyId, procurementCommandId])
+  @@unique([id, companyId])
   @@map("stock_movements")
+}
+
+// ============================================
+// WORK ORDER MATERIAL LEDGER
+// ============================================
+
+model WorkOrderMaterialLine {
+  id              String   @id @default(uuid())
+  companyId       String
+  facilityId      String
+  workOrderId     String
+  inventoryItemId String
+  issuedQuantity  Decimal  @default(0) @db.Decimal(18, 3)
+  returnedQuantity Decimal @default(0) @db.Decimal(18, 3)
+  unitSnapshot    String
+  itemNameSnapshot String
+  partNumberSnapshot String?
+  version         Int      @default(1)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility      Facility      @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  workOrder     WorkOrder     @relation(fields: [workOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  movements     StockMovement[] @relation("MaterialLineMovements")
+
+  @@unique([companyId, workOrderId, inventoryItemId])
+  @@unique([id, companyId])
+  @@index([companyId, facilityId, workOrderId])
+  @@index([companyId, inventoryItemId])
+  @@map("work_order_material_lines")
+}
+
+// ============================================
+// MATERIAL REQUEST / PROCUREMENT APPROVAL
+// ============================================
+
+enum MaterialRequestStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  CANCELLED
+  CONVERTED
+}
+
+model MaterialRequest {
+  id             String               @id @default(uuid())
+  companyId      String
+  facilityId     String
+  requestedById  String
+  approvedById   String?
+  status         MaterialRequestStatus @default(DRAFT)
+  reason         String
+  rejectionReason String?
+  approvedAt     DateTime?
+  submittedAt    DateTime?
+  convertedAt    DateTime?
+  convertedById  String?
+  version        Int                  @default(1)
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  company     Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility    Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  requestedBy User @relation("MaterialRequestRequester", fields: [requestedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  approvedBy  User? @relation("MaterialRequestApprover", fields: [approvedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  convertedBy  User? @relation("MaterialRequestConverter", fields: [convertedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  items       MaterialRequestItem[]
+  purchaseOrder PurchaseOrder?
+  procurementCommands ProcurementCommand[]
+  procurementAudits ProcurementAudit[]
+
+  @@unique([id, companyId])
+  @@index([companyId, facilityId, status, createdAt])
+  @@index([companyId, requestedById, status])
+  @@map("material_requests")
+}
+
+model MaterialRequestItem {
+  id              String   @id @default(uuid())
+  companyId       String
+  materialRequestId String
+  inventoryItemId String
+  quantity        Decimal @db.Decimal(18, 3)
+  unitSnapshot    String
+  itemNameSnapshot String
+  partNumberSnapshot String?
+  createdAt       DateTime @default(now())
+
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  materialRequest MaterialRequest @relation(fields: [materialRequestId, companyId], references: [id, companyId], onDelete: Cascade, onUpdate: NoAction)
+  inventoryItem  InventoryItem   @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([materialRequestId, inventoryItemId])
+  @@index([companyId, materialRequestId])
+  @@index([companyId, inventoryItemId])
+  @@map("material_request_items")
+}
+
+model InventoryBalanceCheckpoint {
+  id            String   @id @default(uuid())
+  companyId     String
+  facilityId    String?
+  inventoryItemId String
+  cutoverKey    String
+  openingStock  Decimal  @db.Decimal(18, 3)
+  capturedAt    DateTime @default(now())
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility      Facility?     @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([companyId, inventoryItemId, cutoverKey])
+  @@index([companyId, facilityId])
+  @@index([companyId, inventoryItemId])
+  @@map("inventory_balance_checkpoints")
 }
 
 model Supplier {
@@ -1107,6 +1364,9 @@ model Document {
 
   embeddings DocumentEmbedding[]
 
+  // Required by the same-tenant composite foreign key used by document
+  // embeddings. The single-column primary key remains the application key.
+  @@unique([id, companyId])
   @@index([companyId])
   @@map("documents")
 }
@@ -1400,17 +1660,24 @@ model SLAConfig {
   escalation2Pct    Int      @default(100) // % of target for level 2
   escalation3Pct    Int      @default(150) // % of target for level 3
   isActive          Boolean  @default(true)
+  legacySourceConfigId String?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
   facilityId String?
   companyId  String
   company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  facility   Facility? @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict)
+  legacySourceConfig SLAConfig? @relation("SLALegacyClones", fields: [legacySourceConfigId, companyId], references: [id, companyId], onDelete: Restrict)
+  legacyClones SLAConfig[] @relation("SLALegacyClones")
 
   workOrderSLAs WorkOrderSLA[]
 
   @@index([companyId])
   @@index([facilityId])
+  @@index([legacySourceConfigId, facilityId])
+  @@unique([id, companyId])
+  @@unique([id, facilityId, companyId])
   @@map("sla_configs")
 }
 
@@ -1425,15 +1692,19 @@ model WorkOrderSLA {
   createdAt          DateTime  @default(now())
 
   workOrderId String    @unique
-  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  workOrder   WorkOrder @relation(fields: [workOrderId, facilityId, companyId], references: [id, facilityId, companyId], onDelete: Cascade)
   slaConfigId String
-  slaConfig   SLAConfig @relation(fields: [slaConfigId], references: [id])
+  slaConfig   SLAConfig @relation(fields: [slaConfigId, facilityId, companyId], references: [id, facilityId, companyId])
 
   companyId String
+  facilityId String
+  facility Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict)
 
   @@index([companyId])
+  @@index([facilityId])
   @@index([workOrderId])
   @@index([resolutionDeadline])
+  @@unique([workOrderId, facilityId, companyId])
   @@map("work_order_sla")
 }
 
@@ -1530,8 +1801,9 @@ enum PredictionType {
 
 model DocumentEmbedding {
   id         String                       @id @default(uuid())
-  documentId String? // FK to documents table (nullable for manual text)
-  document   Document?                    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  documentId String? // Nullable only for facility-scoped manual text.
+  document   Document?                    @relation(fields: [documentId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  sourceKey  String // doc:<documentId> or stable manual:<...> source identity
   chunkIndex Int
   content    String // The text chunk
   embedding  Unsupported("vector(1536)")? // pgvector — 1536 dimensions for OpenAI embeddings
@@ -1539,12 +1811,13 @@ model DocumentEmbedding {
   createdAt  DateTime                     @default(now())
 
   companyId  String
-  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  facilityId String?
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facilityId String
+  facility   Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([companyId, documentId, chunkIndex])
-  @@index([companyId])
-  @@index([facilityId])
+  @@index([companyId, facilityId])
+  @@index([companyId, sourceKey])
   @@map("document_embeddings")
 }
 
@@ -1587,10 +1860,76 @@ enum NotificationType {
   WORK_ORDER_ASSIGNED
   WORK_ORDER_COMPLETED
   WORK_ORDER_OVERDUE
+  MATERIAL_REQUEST_SUBMITTED
+  MATERIAL_REQUEST_APPROVED
+  MATERIAL_REQUEST_REJECTED
+  MATERIAL_REQUEST_CONVERTED
+  PURCHASE_ORDER_APPROVAL_REQUIRED
+  PURCHASE_ORDER_APPROVED
+  PURCHASE_ORDER_REJECTED
+  PURCHASE_ORDER_CANCELLED
+  PURCHASE_ORDER_PARTIALLY_RECEIVED
+  PURCHASE_ORDER_RECEIVED
+}
+
+enum ProcurementCommandType {
+  MATERIAL_REQUEST_CREATE
+  MATERIAL_REQUEST_SUBMIT
+  MATERIAL_REQUEST_APPROVE
+  MATERIAL_REQUEST_REJECT
+  MATERIAL_REQUEST_CANCEL
+  MATERIAL_REQUEST_CONVERT
+  PURCHASE_ORDER_SUBMIT
+  PURCHASE_ORDER_APPROVE
+  PURCHASE_ORDER_REJECT
+  PURCHASE_ORDER_SEND
+  PURCHASE_ORDER_CANCEL
+  PURCHASE_ORDER_CREATE
+  PURCHASE_ORDER_UPDATE
+  PURCHASE_RECEIPT_CREATE
+}
+
+enum ProcurementCommandStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+enum ProcurementAuditAction {
+  CREATE
+  UPDATE
+  SUBMIT
+  APPROVE
+  REJECT
+  CANCEL
+  CONVERT
+  SEND
+  RECEIVE
+  MAP_INVENTORY
+}
+
+enum InventoryDisposition {
+  UNRESOLVED
+  STOCK
+  NON_STOCK
+}
+
+enum NotificationOutboxChannel {
+  IN_APP
+  EMAIL
+}
+
+enum NotificationOutboxStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+  DEAD_LETTER
 }
 
 model Notification {
   id        String           @id @default(uuid())
+  outboxId  String?
   type      NotificationType
   title     String
   message   String
@@ -1608,6 +1947,7 @@ model Notification {
   @@index([createdAt])
   @@index([companyId])
   @@index([companyId, userId, isRead, createdAt])
+  @@unique([companyId, outboxId])
   @@map("notifications")
 }
 
@@ -1630,6 +1970,41 @@ model NotificationPreference {
   @@index([userId])
   @@index([companyId])
   @@map("notification_preferences")
+}
+
+model NotificationOutbox {
+  id                    String                    @id @default(uuid())
+  companyId             String
+  facilityId            String?
+  domainEventId         String
+  eventType             String
+  recipientId           String?
+  recipientNameSnapshot String
+  recipientEmailSnapshot String?
+  channel               NotificationOutboxChannel
+  actionUrl             String
+  title                 String
+  message               String
+  payload               Json?
+  status                NotificationOutboxStatus @default(PENDING)
+  attemptCount          Int                       @default(0)
+  availableAt           DateTime                  @default(now())
+  lockExpiresAt         DateTime?
+  lockToken             String?
+  processedAt           DateTime?
+  lastError             String?
+  createdAt             DateTime                  @default(now())
+  updatedAt             DateTime                  @updatedAt
+
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility  Facility? @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  recipient User?     @relation("NotificationOutboxRecipient", fields: [recipientId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@unique([domainEventId, recipientId, channel])
+  @@index([companyId, availableAt, createdAt])
+  @@index([companyId, lockExpiresAt, createdAt])
+  @@index([companyId, recipientId, status, createdAt])
+  @@map("notification_outbox")
 }
 
 // ============================================
@@ -2095,12 +2470,30 @@ model PurchaseOrder {
   approvedBy   String?
   approvedAt   DateTime?
   expectedDate DateTime?
+  materialRequestId String?
+  createdById       String?
+  createdByNameSnapshot String?
+  submittedById     String?
+  submittedByNameSnapshot String?
+  approvedById      String?
+  approvedByNameSnapshot String?
+  version           Int               @default(1)
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
 
   items PurchaseOrderItem[]
+  materialRequest MaterialRequest? @relation(fields: [materialRequestId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  facility   Facility @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  createdBy User? @relation("PurchaseOrderCreatedBy", fields: [createdById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  submittedBy User? @relation("PurchaseOrderSubmittedBy", fields: [submittedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  approvedByUser User? @relation("PurchaseOrderApprovedBy", fields: [approvedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  procurementCommands ProcurementCommand[]
+  procurementAudits ProcurementAudit[]
+  receipts PurchaseReceipt[]
 
   @@unique([companyId, poNumber])
+  @@unique([materialRequestId, companyId])
+  @@unique([id, companyId])
   @@index([companyId])
   @@index([facilityId])
   @@index([status])
@@ -2112,18 +2505,39 @@ model PurchaseOrderItem {
   purchaseOrderId String
   partId          String?
   description     String
-  quantity        Int
+  // Legacy integer mirrors retained for old readers.  Decimal fields below
+  // are authoritative; a fractional line intentionally leaves these mirrors
+  // NULL instead of rounding/truncating commercial quantities.
+  // DB CHECK: quantity >= 1 AND receivedQty >= 0 AND receivedQty <= quantity
+  // (NULL is allowed for a non-representable legacy mirror).
+  quantity        Int?
   unitPrice       Float
   totalPrice      Float?
-  receivedQty     Int      @default(0)
+  receivedQty     Int?
+  companyId       String
+  facilityId      String
+  quantityDecimal Decimal  @db.Decimal(18, 3)
+  unitPriceDecimal Decimal @db.Decimal(19, 4)
+  totalPriceDecimal Decimal @db.Decimal(19, 4)
+  receivedQuantityDecimal Decimal @default(0) @db.Decimal(18, 3)
+  inventoryItemId String?
+  inventoryDisposition InventoryDisposition @default(UNRESOLVED)
+  version         Int      @default(1)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
   part          Part?         @relation(fields: [partId], references: [id])
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility      Facility      @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  inventoryItem InventoryItem? @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  receiptLines PurchaseReceiptLine[]
 
   @@index([purchaseOrderId])
   @@index([partId])
+  @@index([companyId, facilityId, inventoryDisposition])
+  @@index([companyId, inventoryItemId])
+  @@unique([id, companyId])
   @@map("purchase_order_items")
 }
 
@@ -2134,11 +2548,128 @@ model PurchaseOrderItem {
 enum PurchaseOrderStatus {
   DRAFT
   PENDING_APPROVAL
+  REJECTED
   APPROVED
   SENT
   PARTIALLY_RECEIVED
   RECEIVED
   CANCELLED
+}
+
+model ProcurementCommand {
+  id                    String                   @id @default(uuid())
+  companyId             String
+  facilityId            String
+  materialRequestId     String?
+  purchaseOrderId       String?
+  purchaseReceiptId     String?
+  commandType           ProcurementCommandType
+  idempotencyKey        String
+  payloadHash           String
+  status                ProcurementCommandStatus @default(PENDING)
+  result                Json?
+  errorCode             String?
+  actorId               String?
+  actorNameSnapshot     String
+  actorRoleSnapshot     UserRole
+  expectedVersion       Int?
+  createdAt             DateTime                 @default(now())
+  completedAt           DateTime?
+
+  company         Company         @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility        Facility        @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  materialRequest MaterialRequest? @relation(fields: [materialRequestId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  purchaseOrder   PurchaseOrder?  @relation(fields: [purchaseOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  actor           User?           @relation("ProcurementCommandActor", fields: [actorId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  purchaseReceipt PurchaseReceipt?
+  stockMovements  StockMovement[]
+
+  @@unique([companyId, idempotencyKey])
+  @@unique([id, companyId])
+  @@index([companyId, facilityId, commandType, createdAt])
+  @@index([companyId, materialRequestId])
+  @@index([companyId, purchaseOrderId])
+  @@map("procurement_commands")
+}
+
+model ProcurementAudit {
+  id                    String                 @id @default(uuid())
+  companyId             String
+  facilityId            String
+  materialRequestId     String?
+  purchaseOrderId       String?
+  action                ProcurementAuditAction
+  fromState             String?
+  toState               String?
+  reason                String?
+  metadata              Json?
+  actorId               String?
+  actorNameSnapshot     String
+  actorRoleSnapshot     UserRole
+  createdAt             DateTime               @default(now())
+
+  company         Company         @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility        Facility        @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  materialRequest MaterialRequest? @relation(fields: [materialRequestId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  purchaseOrder   PurchaseOrder?  @relation(fields: [purchaseOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  actor           User?           @relation("ProcurementAuditActor", fields: [actorId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([companyId, facilityId, createdAt])
+  @@index([companyId, materialRequestId, createdAt])
+  @@index([companyId, purchaseOrderId, createdAt])
+  @@map("procurement_audits")
+}
+
+model PurchaseReceipt {
+  id                String   @id @default(uuid())
+  companyId         String
+  facilityId        String
+  purchaseOrderId   String
+  procurementCommandId String @unique
+  receivedById      String?
+  receivedByNameSnapshot String
+  receivedAt        DateTime @default(now())
+  createdAt         DateTime @default(now())
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility      Facility      @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  receivedBy    User?         @relation("PurchaseReceiptReceivedBy", fields: [receivedById, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  procurementCommand ProcurementCommand @relation(fields: [procurementCommandId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  lines         PurchaseReceiptLine[]
+
+  @@unique([id, companyId])
+  @@unique([procurementCommandId, companyId])
+  @@index([companyId, facilityId, receivedAt])
+  @@map("purchase_receipts")
+}
+
+model PurchaseReceiptLine {
+  id                String   @id @default(uuid())
+  companyId         String
+  facilityId        String
+  purchaseReceiptId String
+  purchaseOrderItemId String
+  quantity          Decimal  @db.Decimal(18, 3)
+  itemNameSnapshot  String
+  unitSnapshot      String
+  inventoryDisposition InventoryDisposition
+  inventoryItemId   String?
+  stockMovementId   String? @unique
+  createdAt         DateTime @default(now())
+
+  company         Company         @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  facility        Facility        @relation(fields: [facilityId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  purchaseReceipt PurchaseReceipt @relation(fields: [purchaseReceiptId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  purchaseOrderItem PurchaseOrderItem @relation(fields: [purchaseOrderItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  inventoryItem   InventoryItem?  @relation(fields: [inventoryItemId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+  stockMovement   StockMovement? @relation("ReceiptMovement", fields: [stockMovementId, companyId], references: [id, companyId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([purchaseReceiptId, purchaseOrderItemId])
+  @@unique([stockMovementId, companyId])
+  @@unique([id, companyId])
+  @@index([companyId, facilityId, purchaseOrderItemId])
+  @@map("purchase_receipt_lines")
 }
 
 // ============================================

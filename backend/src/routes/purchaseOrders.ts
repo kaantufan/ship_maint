@@ -7,6 +7,18 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { UserRole, PurchaseOrderStatus } from '@prisma/client';
 import { isAdminRole } from '../config/rbac';
 import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
+import { receivePurchaseOrder } from '../services/purchaseReceiptService';
+import { parseMoneyDecimalString, parseQuantityDecimalString } from '../lib/decimalString';
+import {
+  approvePurchaseOrderDurable,
+  cancelPurchaseOrderDurable,
+  createPurchaseOrderDurable,
+  rejectPurchaseOrderDurable,
+  sendPurchaseOrderDurable,
+  submitPurchaseOrderDurable,
+  updatePurchaseOrderDraftDurable,
+} from '../services/procurementWorkflowService';
+import { resolvePurchaseOrderAllowedActions } from '../services/procurementAuthorizationService';
 
 const router = Router();
 
@@ -92,6 +104,48 @@ const requirePurchaseOrderAccess = async (req: Request, res: Response, next: Nex
     next();
   } catch (error) {
     next(error);
+  }
+};
+
+function procurementActor(req: Request) {
+  const user = req.user!;
+  return { id: user.id, companyId: user.companyId, name: user.name, role: user.role };
+}
+
+function requireIdempotencyKey(req: Request, res: Response): string | null {
+  const key = req.header('Idempotency-Key');
+  if (!key || !key.trim()) {
+    res.status(400).json({
+      error: { code: 'PROCUREMENT_IDEMPOTENCY_REQUIRED', message: 'Idempotency-Key header is required' },
+    });
+    return null;
+  }
+  return key.trim();
+}
+
+/**
+ * Decimal quantities are canonical strings on the HTTP wire. A safe integer
+ * number remains accepted for pre-CP3 clients, but fractional numbers are
+ * rejected so JavaScript floating-point values cannot enter the commercial
+ * boundary. The service owns the final validation and Decimal cast.
+ */
+const canonicalQuantity = (value: unknown): boolean => {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 1;
+  try {
+    parseQuantityDecimalString(value);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const canonicalMoney = (value: unknown): boolean => {
+  if (typeof value === 'number') return Number.isFinite(value) && value >= 0;
+  try {
+    parseMoneyDecimalString(value);
+    return true;
+  } catch {
+    return false;
   }
 };
 
@@ -182,8 +236,9 @@ router.get(
         req.user!.companyId,
         req.params.id
       );
+      const allowedActions = await resolvePurchaseOrderAllowedActions(db, procurementActor(req), po);
 
-      res.json({ success: true, data: po });
+      res.json({ success: true, data: { ...po, allowedActions } });
     } catch (error) {
       next(error);
     }
@@ -205,26 +260,23 @@ router.post(
     body('items').isArray({ min: 1 }).withMessage('At least one item is required'),
     body('items.*.partId').optional({ nullable: true }).isUUID(),
     body('items.*.description').trim().notEmpty().withMessage('Item description is required'),
-    body('items.*.quantity').isInt({ min: 1 }).withMessage('Quantity must be at least 1'),
-    body('items.*.unitPrice').isFloat({ min: 0 }).withMessage('Unit price must be positive')
+    body('items.*.quantity').custom(canonicalQuantity).withMessage('Quantity must be a canonical positive decimal string'),
+    body('items.*.unitPrice').custom(canonicalMoney).withMessage('Unit price must be a canonical decimal amount')
   ],
   checkValidation,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      if (!(await assertFacilityAccess(req.user!, req.body.facilityId))) {
-        return res.status(403).json({
-          error: { code: 'FACILITY_ACCESS_DENIED', message: 'You do not have access to this facility' }
-        });
-      }
+      const key = requireIdempotencyKey(req, res);
+      if (!key) return;
       const db = getTenantPrisma(req.user!.companyId);
-      const po = await purchaseOrderService.create(
+      const command = await createPurchaseOrderDurable(
         db,
-        req.user!.companyId,
-        req.user!.id,
-        req.body
+        procurementActor(req),
+        req.body,
+        key,
       );
 
-      res.status(201).json({ success: true, data: po });
+      res.status(201).json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
     } catch (error) {
       next(error);
     }
@@ -238,6 +290,7 @@ router.put(
   requireRole(UserRole.TECHNICIAN),
   [
     param('id').isUUID(),
+    body('expectedVersion').isInt({ min: 1 }).toInt(),
     body('vendorName').optional().isString().trim().notEmpty(),
     body('vendorEmail').optional({ nullable: true }).isEmail().normalizeEmail(),
     body('vendorPhone').optional({ nullable: true }).isString().trim().isLength({ max: 50 }),
@@ -246,8 +299,8 @@ router.put(
     body('items').optional().isArray({ min: 1 }),
     body('items.*.partId').optional({ nullable: true }).isUUID(),
     body('items.*.description').optional().isString().trim().notEmpty(),
-    body('items.*.quantity').optional().isInt({ min: 1 }),
-    body('items.*.unitPrice').optional().isFloat({ min: 0 }),
+    body('items.*.quantity').optional().custom(canonicalQuantity).withMessage('Quantity must be a canonical positive decimal string'),
+    body('items.*.unitPrice').optional().custom(canonicalMoney).withMessage('Unit price must be a canonical decimal amount'),
   ],
   checkValidation,
   requirePurchaseOrderAccess,
@@ -255,14 +308,19 @@ router.put(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const db = getTenantPrisma(req.user!.companyId);
-      const po = await purchaseOrderService.update(
+      const key = requireIdempotencyKey(req, res);
+      if (!key) return;
+      const { expectedVersion, ...changes } = req.body as Record<string, unknown>;
+      const command = await updatePurchaseOrderDraftDurable(
         db,
-        req.user!.companyId,
+        procurementActor(req),
         req.params.id,
-        req.body
+        expectedVersion,
+        changes,
+        key,
       );
 
-      res.json({ success: true, data: po });
+      res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
     } catch (error) {
       next(error);
     }
@@ -299,20 +357,23 @@ router.post(
   '/:id/submit',
   authenticate,
   requireRole(UserRole.TECHNICIAN),
-  [param('id').isUUID()],
+  [param('id').isUUID(), body('expectedVersion').isInt({ min: 1 })],
   checkValidation,
   requirePurchaseOrderAccess,
-  validatePOStatusChange([PurchaseOrderStatus.DRAFT]),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
+      const key = requireIdempotencyKey(req, res);
+      if (!key) return;
       const db = getTenantPrisma(req.user!.companyId);
-      const po = await purchaseOrderService.submit(
+      const command = await submitPurchaseOrderDurable(
         db,
-        req.user!.companyId,
-        req.params.id
+        procurementActor(req),
+        req.params.id,
+        req.body.expectedVersion,
+        key,
       );
 
-      res.json({ success: true, data: po });
+      res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
     } catch (error) {
       next(error);
     }
@@ -324,25 +385,56 @@ router.post(
   '/:id/approve',
   authenticate,
   requireRole(UserRole.MANAGER),
-  [param('id').isUUID()],
+  [param('id').isUUID(), body('expectedVersion').isInt({ min: 1 })],
   checkValidation,
   requirePurchaseOrderAccess,
-  validatePOStatusChange([PurchaseOrderStatus.PENDING_APPROVAL]),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
+      const key = requireIdempotencyKey(req, res);
+      if (!key) return;
       const db = getTenantPrisma(req.user!.companyId);
-      const po = await purchaseOrderService.approve(
+      const command = await approvePurchaseOrderDurable(
         db,
-        req.user!.companyId,
+        procurementActor(req),
         req.params.id,
-        req.user!.id
+        req.body.expectedVersion,
+        key,
       );
 
-      res.json({ success: true, data: po });
+      res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
     } catch (error) {
       next(error);
     }
   }
+);
+
+// POST /api/purchase-orders/:id/reject - Reject a pending PO with a durable command
+router.post(
+  '/:id/reject',
+  authenticate,
+  requireRole(UserRole.MANAGER),
+  [param('id').isUUID(), body('expectedVersion').isInt({ min: 1 }), body('reason').isString().trim().isLength({ min: 1, max: 1000 })],
+  checkValidation,
+  requirePurchaseOrderAccess,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const key = requireIdempotencyKey(req, res);
+      if (!key) return;
+      const db = getTenantPrisma(req.user!.companyId);
+      const command = await rejectPurchaseOrderDurable(
+        db,
+        procurementActor(req),
+        req.params.id,
+        req.body.expectedVersion,
+        req.body.reason,
+        key,
+      );
+
+      res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
+    } catch (error) {
+      next(error);
+    }
+  },
 );
 
 // POST /api/purchase-orders/:id/order - Mark as ordered
@@ -350,20 +442,23 @@ router.post(
   '/:id/order',
   authenticate,
   requireRole(UserRole.MANAGER),
-  [param('id').isUUID()],
+  [param('id').isUUID(), body('expectedVersion').isInt({ min: 1 })],
   checkValidation,
   requirePurchaseOrderAccess,
-  validatePOStatusChange([PurchaseOrderStatus.APPROVED]),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
+      const key = requireIdempotencyKey(req, res);
+      if (!key) return;
       const db = getTenantPrisma(req.user!.companyId);
-      const po = await purchaseOrderService.order(
+      const command = await sendPurchaseOrderDurable(
         db,
-        req.user!.companyId,
-        req.params.id
+        procurementActor(req),
+        req.params.id,
+        req.body.expectedVersion,
+        key,
       );
 
-      res.json({ success: true, data: po });
+      res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
     } catch (error) {
       next(error);
     }
@@ -378,21 +473,27 @@ router.post(
   [
     param('id').isUUID(),
     body('items').isArray({ min: 1 }).withMessage('At least one item is required'),
-    body('items.*.itemId').isUUID().withMessage('Valid item ID is required'),
-    body('items.*.receivedQty').isInt({ min: 1 }).withMessage('Received quantity must be at least 1')
+    body('items.*.purchaseOrderItemId').isUUID().withMessage('Valid purchase-order item ID is required'),
+    body('items.*.quantity').isString().matches(/^(0|[1-9]\d*)(?:\.\d*[1-9])?$/).withMessage('Quantity must be a canonical decimal string'),
+    // A part/BOM relationship is not a receipt destination. Operators must
+    // select the concrete stock item for every stock-linked PO line.
+    body('items.*.inventoryItemId').optional().isUUID().withMessage('Valid inventory item mapping is required')
   ],
   checkValidation,
   requirePurchaseOrderAccess,
-  validatePOStatusChange([PurchaseOrderStatus.SENT, PurchaseOrderStatus.PARTIALLY_RECEIVED]),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const db = getTenantPrisma(req.user!.companyId);
-      const po = await purchaseOrderService.receive(
+      const idempotencyKey = req.header('Idempotency-Key');
+      if (!idempotencyKey) {
+        return res.status(400).json({ error: { code: 'PROCUREMENT_IDEMPOTENCY_REQUIRED', message: 'Idempotency-Key header is required' } });
+      }
+      const po = await receivePurchaseOrder(
         db,
-        req.user!.companyId,
+        { id: req.user!.id, companyId: req.user!.companyId, name: req.user!.name, role: req.user!.role },
         req.params.id,
-        req.user!.id,
-        req.body.items
+        req.body,
+        idempotencyKey,
       );
 
       res.json({ success: true, data: po });
@@ -407,20 +508,23 @@ router.post(
   '/:id/cancel',
   authenticate,
   requireRole(UserRole.MANAGER),
-  [param('id').isUUID()],
+  [param('id').isUUID(), body('expectedVersion').isInt({ min: 1 })],
   checkValidation,
   requirePurchaseOrderAccess,
-  validatePOStatusChange([PurchaseOrderStatus.DRAFT, PurchaseOrderStatus.PENDING_APPROVAL, PurchaseOrderStatus.APPROVED]),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
+      const key = requireIdempotencyKey(req, res);
+      if (!key) return;
       const db = getTenantPrisma(req.user!.companyId);
-      const po = await purchaseOrderService.cancel(
+      const command = await cancelPurchaseOrderDurable(
         db,
-        req.user!.companyId,
-        req.params.id
+        procurementActor(req),
+        req.params.id,
+        req.body.expectedVersion,
+        key,
       );
 
-      res.json({ success: true, data: po });
+      res.json({ success: true, data: command.result, replayed: command.replayed, commandId: command.commandId });
     } catch (error) {
       next(error);
     }

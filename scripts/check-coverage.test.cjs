@@ -213,6 +213,27 @@ test('CLI blocks newly focused tests and coverage-ignore directives', () => {
     assert.match(result.stderr, /coverage-ignore added at backend\/src\/math\.test\.ts:3/);
 });
 
+test('CLI ignores skip-like CSS selectors in browser tests', () => {
+    const { root, base } = fixture();
+    write(
+        root,
+        'backend/src/math.ts',
+        'export const existing = () => 1;\nexport const added = () => 2;\n',
+    );
+    write(
+        root,
+        'backend/src/math.test.ts',
+        "await expect(page.locator('.skip-link')).toHaveAttribute('href', '#main-content');\n",
+    );
+    const head = commit(root, 'browser selector');
+    writeLcov(root);
+
+    const result = runChecker(root, base, head);
+
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.match(result.stdout, /Coverage gate: PASS/);
+});
+
 test('CLI blocks changed production source absent from LCOV', () => {
     const { root, base } = fixture();
     write(root, 'backend/src/unreported.ts', 'export const hidden = () => 42;\n');

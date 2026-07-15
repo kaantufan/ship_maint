@@ -1,0 +1,14 @@
+capture: offline-ready-mobile
+captured_at: 2026-07-14T19:06:49+03:00
+url: http://127.0.0.1:4180/
+bundle: frontend/dist/assets/index-DRDVRfMJ.js
+viewport: { width: 360, height: 800 }
+registration_contract: { register_type: autoUpdate, on_need_refresh: absent }
+toast:
+  title: "Çevrimdışı Hazır"
+  box: { x: 16, y: 522, width: 324, height: 86 }
+  close: { x: 280, y: 543, width: 44, height: 44 }
+assistant: { x: 292, y: 672, width: 48, height: 48 }
+toast_to_assistant_gap_px: 64
+horizontal_overflow: { scroll_width: 360, client_width: 360, overflow: 0 }
+screenshot: output/playwright/task-12-2-r3/offline-ready-360.png

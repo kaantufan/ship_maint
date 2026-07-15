@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createMockReq, createMockRes, createMockUser, createMockPersonnel } from '../__tests__/helpers';
+import { createMockReq, createMockRes, createMockNext, createMockUser, createMockPersonnel } from '../__tests__/helpers';
 import { createMockPrisma, MockPrismaClient } from '../__tests__/helpers/mockPrisma';
 import { buildFacility, buildPart, buildSystem, buildMaintenanceRecord } from '../__tests__/helpers/factories';
 
@@ -10,6 +10,17 @@ vi.mock('../config/tenantPrisma', () => ({
 
 vi.mock('../config/logger', () => ({
     default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }}));
+
+vi.mock('../middleware/auth', () => ({
+    invalidateUserCache: vi.fn(),
+    authenticate: vi.fn(),
+    authenticateAdmin: vi.fn(),
+    authorize: vi.fn(),
+    checkFacilityAccess: vi.fn(),
+    checkPartAccess: vi.fn(),
+    hasPermission: vi.fn(),
+}));
+vi.mock('../socket/socketServer', () => ({ disconnectPersonnelSockets: vi.fn() }));
 
 vi.mock('../config/cache', () => {
     const store = new Map<string, any>();
@@ -82,6 +93,9 @@ vi.mock('express-validator', () => ({
         toInt: vi.fn().mockReturnThis()}))}));
 
 vi.mock('@prisma/client', () => ({
+    Prisma: {
+        sql: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })),
+    },
     UserRole: {
         SUPER_ADMIN: 'SUPER_ADMIN',
         ADMIN: 'ADMIN',
@@ -123,6 +137,7 @@ import facilitiesRouter from './facilities';
 import dashboardRouter from './dashboard';
 import suppliersRouter from './suppliers';
 import notificationsRouter from './notifications';
+import { CAPABILITY_KEYS } from '../services/capabilityService';
 
 // ─── Utility to extract the final route handler from Express Router stack ───
 
@@ -137,6 +152,27 @@ function getRouteHandler(router: any, method: string, path: string) {
     throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
 }
 
+function getRouteStack(router: any, method: string, path: string) {
+    for (const layer of router.stack) {
+        if (layer.route && layer.route.path === path && layer.route.methods[method]) {
+            return layer.route.stack.map((entry: any) => entry.handle);
+        }
+    }
+    throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
+}
+
+function activeSystemScope(facilityIds: string[]) {
+    return {
+        deletedAt: null,
+        facilityId: { in: facilityIds },
+        facility: { deletedAt: null, isActive: true },
+    };
+}
+
+function activePartScope(facilityIds: string[]) {
+    return { deletedAt: null, system: activeSystemScope(facilityIds) };
+}
+
 // ─── Shared setup ───────────────────────────────────────────────────────────
 
 let mockPrisma: MockPrismaClient;
@@ -144,6 +180,35 @@ let mockPrisma: MockPrismaClient;
 beforeEach(() => {
     vi.clearAllMocks();
     mockPrisma = createMockPrisma();
+    mockPrisma.user.findFirst.mockResolvedValue({
+        id: 'user-1',
+        companyId: 'company-1',
+        email: 'admin@example.com',
+        passwordHash: 'hashed-password',
+        role: 'ADMIN',
+        invitedById: null,
+        rankId: null,
+        rank: null,
+        status: 'APPROVED',
+        isActive: true,
+        emailVerified: true,
+        deletedAt: null,
+        createdAt: new Date('2026-07-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-07-14T00:00:00.123Z'),
+        company: {
+            isActive: true,
+            status: 'active',
+            subscriptionEndDate: null,
+            trialEndsAt: null,
+        },
+    });
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.company.findUnique.mockResolvedValue({
+        plan: 'basic',
+        maxUsers: 30,
+        maxFacilities: 10,
+    } as any);
+    mockPrisma.facility.count.mockResolvedValue(0);
     (getTenantPrisma as any).mockReturnValue(mockPrisma);
     // Reset the in-memory cache mock store
     (cache.clear as any)();
@@ -154,6 +219,210 @@ beforeEach(() => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe('Facilities Routes', () => {
+    describe('GET /:id/features', () => {
+        const handler = getRouteHandler(facilitiesRouter, 'get', '/:id/features');
+
+        it('returns actor-specific capabilities with the authorization epoch', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue({
+                id: 'fac-1',
+                sector: 'MARITIME',
+                name: 'Vessel A',
+                slaEnabled: true,
+            });
+
+            const req = createMockReq({
+                user: { ...createMockUser(), role: 'ADMIN', authzVersion: 'epoch-a' },
+                params: { id: 'fac-1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.body.success).toBe(true);
+            expect(res.body.data.authzEpoch).toBe('epoch-a');
+            expect(res.body.data.capabilities[CAPABILITY_KEYS.SLA_READ]).toBe(true);
+            expect(res.body.data.capabilities[CAPABILITY_KEYS.CERTIFICATES_READ]).toBe(true);
+            expect(res.body.data.capabilities[CAPABILITY_KEYS.TENANT_ACCESS_MANAGE]).toBe(true);
+        });
+
+        it('does not expose another assigned facility to a personnel actor', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue({
+                id: 'fac-2',
+                sector: 'DEFAULT',
+                name: 'Facility B',
+                slaEnabled: true,
+            });
+            mockPrisma.facilityAssignment.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: { ...createMockPersonnel(), authzVersion: 'epoch-b' },
+                params: { id: 'fac-2' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error).toEqual({
+                code: 'FACILITY_ACCESS_DENIED',
+                message: 'No access to this facility',
+            });
+            expect(res.body.data).toBeUndefined();
+        });
+
+        it('returns the canonical error envelope when the facility does not exist', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: { ...createMockUser(), role: 'ADMIN', authzVersion: 'epoch-missing' },
+                params: { id: 'missing-facility' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body).toEqual({
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
+            });
+        });
+
+        it('fails closed for inactive facilities before assignment/capability discovery', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue(null);
+
+            const req = createMockReq({
+                user: { ...createMockUser(), role: 'ADMIN', authzVersion: 'epoch-inactive' },
+                params: { id: 'inactive-facility' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body).toEqual({
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
+            });
+            expect(mockPrisma.facilityAssignment.findFirst).not.toHaveBeenCalled();
+            expect(mockPrisma.facility.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+                where: expect.objectContaining({ isActive: true, deletedAt: null }),
+            }));
+        });
+
+        it('returns the canonical error envelope when capability lookup fails', async () => {
+            mockPrisma.facility.findFirst.mockRejectedValue(new Error('database unavailable'));
+
+            const req = createMockReq({
+                user: { ...createMockUser(), role: 'ADMIN', authzVersion: 'epoch-error' },
+                params: { id: 'facility-1' },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'FACILITY_FEATURES_FETCH_FAILED',
+                    message: 'Failed to fetch facility features',
+                },
+            });
+        });
+    });
+
+    describe('PATCH /:id/modules/sla', () => {
+        const stack = getRouteStack(facilitiesRouter, 'patch', '/:id/modules/sla');
+        const configureGuard = stack[1];
+        const handler = stack[2];
+
+        it('denies SUPER_ADMIN because SLA configuration is an exact ADMIN capability', async () => {
+            const req = createMockReq({
+                user: { ...createMockUser(), role: 'SUPER_ADMIN' },
+                params: { id: 'fac-1' },
+                body: { enabled: true },
+            });
+            const res = createMockRes();
+            const { next } = createMockNext();
+
+            configureGuard(req, res, next);
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body).toEqual({
+                error: {
+                    code: 'INSUFFICIENT_CAPABILITY',
+                    message: 'SLA configuration capability is not available for this user',
+                },
+            });
+            expect(next).not.toHaveBeenCalled();
+            expect(mockPrisma.facility.findFirst).not.toHaveBeenCalled();
+        });
+
+        it('allows only ADMIN and scopes the mutation to the active tenant facility', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue({ id: 'fac-1' });
+            mockPrisma.facility.updateMany.mockResolvedValue({ count: 1 });
+            const req = createMockReq({
+                user: { ...createMockUser(), role: 'ADMIN', companyId: 'company-1' },
+                params: { id: 'fac-1' },
+                body: { enabled: true },
+            });
+            const res = createMockRes();
+            const { next } = createMockNext();
+
+            configureGuard(req, res, next);
+            expect(next).toHaveBeenCalledOnce();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual({
+                success: true,
+                data: { id: 'fac-1', slaEnabled: true },
+            });
+            expect(mockPrisma.facility.findFirst).toHaveBeenCalledWith({
+                where: {
+                    id: 'fac-1',
+                    companyId: 'company-1',
+                    deletedAt: null,
+                    isActive: true,
+                },
+                select: { id: true },
+            });
+            expect(mockPrisma.facility.updateMany).toHaveBeenCalledWith({
+                where: {
+                    id: 'fac-1',
+                    companyId: 'company-1',
+                    deletedAt: null,
+                    isActive: true,
+                },
+                data: { slaEnabled: true },
+            });
+        });
+
+        it('does not toggle an inactive facility even for ADMIN', async () => {
+            mockPrisma.facility.findFirst.mockResolvedValue(null);
+            const req = createMockReq({
+                user: { ...createMockUser(), role: 'ADMIN' },
+                params: { id: 'inactive-facility' },
+                body: { enabled: true },
+            });
+            const res = createMockRes();
+            const { next } = createMockNext();
+
+            configureGuard(req, res, next);
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body).toEqual({
+                error: { code: 'FACILITY_NOT_FOUND', message: 'Facility not found' },
+            });
+            expect(mockPrisma.facility.updateMany).not.toHaveBeenCalled();
+        });
+    });
+
     // ── GET / ───────────────────────────────────────────────────────────
     describe('GET /', () => {
         const handler = getRouteHandler(facilitiesRouter, 'get', '/');
@@ -174,7 +443,7 @@ describe('Facilities Routes', () => {
             expect(res.body.data).toHaveLength(2);
             expect(mockPrisma.facility.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    where: { deletedAt: null },
+                    where: { deletedAt: null, isActive: true },
                     orderBy: { name: 'asc' }})
             );
         });
@@ -193,6 +462,7 @@ describe('Facilities Routes', () => {
                 expect.objectContaining({
                     where: {
                         deletedAt: null,
+                        isActive: true,
                         assignments: { some: { userId: personnel.id } }}})
             );
         });
@@ -319,6 +589,68 @@ describe('Facilities Routes', () => {
             expect(res.statusCode).toBe(201);
             expect(res.body.success).toBe(true);
             expect(mockPrisma.facility.create).toHaveBeenCalled();
+        });
+
+        it('re-checks the facility quota under the company lock before creating', async () => {
+            mockPrisma.facility.count.mockResolvedValue(10);
+            const req = createMockReq({
+                user: createMockUser(),
+                body: { name: 'Over Quota' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error).toEqual({
+                code: 'FACILITY_LIMIT_REACHED',
+                message: 'Facility limit reached (10). Please upgrade your plan.',
+            });
+            expect(mockPrisma.facility.count).toHaveBeenCalledWith({
+                where: {
+                    companyId: 'company-1',
+                    isActive: true,
+                    deletedAt: null,
+                },
+            });
+            expect(mockPrisma.facility.create).not.toHaveBeenCalled();
+        });
+
+        it('fails closed when the locked creator is concurrently demoted', async () => {
+            mockPrisma.user.findFirst.mockResolvedValue({
+                id: 'user-1',
+                companyId: 'company-1',
+                email: 'manager@example.com',
+                passwordHash: 'hashed-password',
+                role: 'MANAGER',
+                invitedById: null,
+                rankId: null,
+                rank: null,
+                status: 'APPROVED',
+                isActive: true,
+                emailVerified: true,
+                deletedAt: null,
+                createdAt: new Date('2026-07-01T00:00:00.000Z'),
+                updatedAt: new Date('2026-07-14T00:00:00.123Z'),
+                company: {
+                    isActive: true,
+                    status: 'active',
+                    subscriptionEndDate: null,
+                    trialEndsAt: null,
+                },
+            });
+            const req = createMockReq({
+                user: createMockUser(),
+                body: { name: 'Must Not Exist' },
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error.code).toBe('FACILITY_ACTOR_STATE_CHANGED');
+            expect(mockPrisma.facility.create).not.toHaveBeenCalled();
+            expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(2);
         });
 
         it('returns 400 when validation fails', async () => {
@@ -566,7 +898,11 @@ describe('Dashboard Routes', () => {
             expect(data).toHaveProperty('overdueMaintenance');
             expect(data).toHaveProperty('upcomingMaintenance');
             expect(data).toHaveProperty('lowStockItems');
+            expect(data).toHaveProperty('quarantinedInventoryItems');
             expect(data).toHaveProperty('openWorkOrders');
+            expect(mockPrisma.inventoryItem.count).toHaveBeenCalledWith({
+                where: { deletedAt: null, facilityId: null },
+            });
         });
 
         it('returns cached data when cache is warm', async () => {
@@ -605,17 +941,20 @@ describe('Dashboard Routes', () => {
             mockPrisma.facility.findUnique.mockResolvedValue(null);
 
             const personnel = createMockPersonnel();
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([
+                { facilityId: 'fac-1' } as any,
+            ]);
             const req = createMockReq({ user: personnel, params: {}, query: {} });
             const res = createMockRes();
 
             await handler(req, res);
 
             expect(res.body.success).toBe(true);
-            // The facility count should include assignment filter for personnel
+            // The facility count uses the centralized assignment-ID scope.
             expect(mockPrisma.facility.count).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        assignments: { some: { userId: personnel.id } }})})
+                        id: { in: ['fac-1'] }})})
             );
         });
 
@@ -628,7 +967,10 @@ describe('Dashboard Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch dashboard stats');
+            expect(res.body.error).toEqual({
+                code: 'DASHBOARD_STATS_FAILED',
+                message: 'Failed to fetch dashboard stats',
+            });
         });
     });
 
@@ -664,8 +1006,11 @@ describe('Dashboard Routes', () => {
             expect(res.body.data[0]).toHaveProperty('facility', 'Vessel Alpha');
         });
 
-        it('scopes upcoming maintenance to personnel assignments', async () => {
+        it('scopes upcoming maintenance to active assigned facilities without a part ACL', async () => {
             const personnel = createMockPersonnel();
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([
+                { facilityId: 'fac-1' } as any,
+            ]);
             mockPrisma.part.findMany.mockResolvedValue([]);
 
             const req = createMockReq({
@@ -680,8 +1025,11 @@ describe('Dashboard Routes', () => {
             expect(mockPrisma.part.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        assignments: { some: { userId: personnel.id } }})})
+                        system: activeSystemScope(['fac-1']),
+                    })})
             );
+            expect(mockPrisma.part.findMany.mock.calls[0][0].where.assignments)
+                .toBeUndefined();
         });
 
         it('returns 500 on error', async () => {
@@ -693,7 +1041,10 @@ describe('Dashboard Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch upcoming maintenance');
+            expect(res.body.error).toEqual({
+                code: 'DASHBOARD_UPCOMING_FAILED',
+                message: 'Failed to fetch upcoming maintenance',
+            });
         });
     });
 
@@ -726,8 +1077,11 @@ describe('Dashboard Routes', () => {
             expect(res.body.data[0].daysOverdue).toBeGreaterThanOrEqual(10);
         });
 
-        it('scopes overdue maintenance to personnel assignments', async () => {
+        it('scopes overdue maintenance to active assigned facilities without a part ACL', async () => {
             const personnel = createMockPersonnel();
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([
+                { facilityId: 'fac-1' } as any,
+            ]);
             mockPrisma.part.findMany.mockResolvedValue([]);
 
             const req = createMockReq({
@@ -741,8 +1095,11 @@ describe('Dashboard Routes', () => {
             expect(mockPrisma.part.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        assignments: { some: { userId: personnel.id } }})})
+                        system: activeSystemScope(['fac-1']),
+                    })})
             );
+            expect(mockPrisma.part.findMany.mock.calls[0][0].where.assignments)
+                .toBeUndefined();
         });
 
         it('returns 500 on error', async () => {
@@ -754,7 +1111,10 @@ describe('Dashboard Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch overdue maintenance');
+            expect(res.body.error).toEqual({
+                code: 'DASHBOARD_OVERDUE_FAILED',
+                message: 'Failed to fetch overdue maintenance',
+            });
         });
     });
 
@@ -790,8 +1150,11 @@ describe('Dashboard Routes', () => {
             expect(res.body.data[0].facility).toBe('Ferry Gamma');
         });
 
-        it('scopes activity to personnel assignments', async () => {
+        it('scopes activity to active assigned facilities without a part ACL', async () => {
             const personnel = createMockPersonnel();
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([
+                { facilityId: 'fac-1' } as any,
+            ]);
             mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
 
             const req = createMockReq({
@@ -805,15 +1168,10 @@ describe('Dashboard Routes', () => {
             expect(mockPrisma.maintenanceRecord.findMany).toHaveBeenCalledWith(
                 expect.objectContaining({
                     where: expect.objectContaining({
-                        part: {
-                            assignments: { some: { userId: personnel.id } },
-                            system: {
-                                facility: {
-                                    assignments: { some: { userId: personnel.id } },
-                                },
-                            },
-                        }})})
+                        part: activePartScope(['fac-1'])})})
             );
+            expect(mockPrisma.maintenanceRecord.findMany.mock.calls[0][0]
+                .where.part.assignments).toBeUndefined();
         });
 
         it('returns 500 on error', async () => {
@@ -825,7 +1183,10 @@ describe('Dashboard Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch activity');
+            expect(res.body.error).toEqual({
+                code: 'DASHBOARD_ACTIVITY_FAILED',
+                message: 'Failed to fetch activity',
+            });
         });
     });
 
@@ -837,6 +1198,9 @@ describe('Dashboard Routes', () => {
             mockPrisma.workOrder.count.mockResolvedValue(0);
             mockPrisma.certificate.count.mockResolvedValue(0);
             const viewer = createMockUser({ id: 'viewer-1', role: 'VIEWER' as any });
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([
+                { facilityId: 'fac-viewer' } as any,
+            ]);
             const req = createMockReq({ user: viewer, query: {} });
             const res = createMockRes();
 
@@ -846,11 +1210,13 @@ describe('Dashboard Routes', () => {
             expect(mockPrisma.facility.count).toHaveBeenCalledWith({
                 where: {
                     deletedAt: null,
-                    assignments: { some: { userId: viewer.id } },
+                    id: { in: ['fac-viewer'] },
                 },
             });
-            expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+            expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.$queryRaw.mock.calls[0]).toContainEqual(['fac-viewer']);
             expect(res.body.data.lowStockItems).toBe(0);
+            expect(res.body.data.quarantinedInventoryItems).toBe(0);
             expect(res.body.data.personnel).toBe(0);
             expect(res.body.data.slas).toBe(0);
         });
@@ -859,6 +1225,9 @@ describe('Dashboard Routes', () => {
             mockPrisma.maintenanceRecord.findMany.mockResolvedValue([]);
             mockPrisma.workOrder.findMany.mockResolvedValue([]);
             const manager = createMockUser({ id: 'manager-1', role: 'MANAGER' as any });
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([
+                { facilityId: 'fac-manager' } as any,
+            ]);
             const req = createMockReq({ user: manager, query: {} });
             const res = createMockRes();
 
@@ -867,17 +1236,13 @@ describe('Dashboard Routes', () => {
             expect(res.body.success).toBe(true);
             expect(mockPrisma.maintenanceRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
                 where: {
-                    part: {
-                        system: {
-                            facility: { assignments: { some: { userId: manager.id } } },
-                        },
-                    },
+                    part: activePartScope(['fac-manager']),
                 },
             }));
             expect(mockPrisma.workOrder.findMany).toHaveBeenCalledWith(expect.objectContaining({
                 where: {
                     deletedAt: null,
-                    facility: { assignments: { some: { userId: manager.id } } },
+                    facilityId: { in: ['fac-manager'] },
                 },
             }));
             expect(cacheKey).toHaveBeenCalledWith(
@@ -885,6 +1250,7 @@ describe('Dashboard Routes', () => {
                 'dashboard',
                 'recent-actions',
                 manager.id,
+                'facilities:fac-manager',
                 'all',
             );
         });
@@ -914,6 +1280,71 @@ describe('Suppliers Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.data).toHaveLength(2);
+            expect(mockPrisma.supplier.findMany).toHaveBeenCalledWith({
+                where: { deletedAt: null },
+                include: {
+                    _count: {
+                        select: {
+                            inventoryItems: {
+                                where: {
+                                    companyId: 'company-1',
+                                    deletedAt: null,
+                                    facilityId: { not: null },
+                                    facility: { deletedAt: null, isActive: true },
+                                },
+                            },
+                        },
+                    },
+                },
+                orderBy: { name: 'asc' },
+            });
+        });
+
+        it.each([
+            ['SUPER_ADMIN', null],
+            ['ADMIN', null],
+            ['MANAGER', ['fac-1']],
+            ['TECHNICIAN', ['fac-1']],
+            ['VIEWER', ['fac-1']],
+            ['REQUESTER', ['fac-1']],
+        ] as const)('keeps supplier counts inside the active %s facility scope', async (role, facilityIds) => {
+            if (facilityIds) {
+                mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-1' } as any]);
+            }
+            mockPrisma.supplier.findMany.mockResolvedValue([]);
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser({ role: role as any }),
+                query: {},
+            }), res);
+
+            const inventoryWhere = mockPrisma.supplier.findMany.mock.calls[0][0]
+                .include._count.select.inventoryItems.where;
+            expect(inventoryWhere).toEqual({
+                companyId: 'company-1',
+                deletedAt: null,
+                facilityId: facilityIds
+                    ? { not: null, in: ['fac-1'] }
+                    : { not: null },
+                facility: { deletedAt: null, isActive: true },
+            });
+        });
+
+        it('returns tenant-global suppliers with zero counts when the actor has no assignment', async () => {
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([]);
+            mockPrisma.supplier.findMany.mockResolvedValue([{ id: 's1', name: 'SupplierA' }]);
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser({ role: 'TECHNICIAN' as any }),
+                query: {},
+            }), res);
+
+            expect(mockPrisma.supplier.findMany.mock.calls[0][0].include).toBeUndefined();
+            expect(res.body.data).toEqual([
+                expect.objectContaining({ id: 's1', _count: { inventoryItems: 0 } }),
+            ]);
         });
 
         it('returns 500 on error', async () => {
@@ -925,7 +1356,10 @@ describe('Suppliers Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch suppliers');
+            expect(res.body.error).toEqual({
+                code: 'SUPPLIER_LIST_FAILED',
+                message: 'Failed to fetch suppliers',
+            });
         });
     });
 
@@ -954,6 +1388,107 @@ describe('Suppliers Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.data.name).toBe('Marine Parts Co.');
             expect(res.body.data.inventoryItems).toHaveLength(1);
+            expect(mockPrisma.supplier.findFirst).toHaveBeenCalledWith({
+                where: { id: 's1', deletedAt: null },
+                include: {
+                    inventoryItems: {
+                        where: {
+                            companyId: 'company-1',
+                            deletedAt: null,
+                            facilityId: { not: null },
+                            facility: { deletedAt: null, isActive: true },
+                        },
+                        select: { id: true, name: true, partNumber: true, currentStock: true },
+                    },
+                },
+            });
+        });
+
+        it('returns an empty inventory relation without querying it when assignments are empty', async () => {
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([]);
+            mockPrisma.supplier.findFirst.mockResolvedValue({ id: 's1', name: 'SupplierA' });
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser({ role: 'REQUESTER' as any }),
+                params: { id: 's1' },
+                query: {},
+            }), res);
+
+            expect(mockPrisma.supplier.findFirst.mock.calls[0][0].include).toBeUndefined();
+            expect(res.body.data.inventoryItems).toEqual([]);
+        });
+
+        it.each([
+            ['SUPER_ADMIN', null],
+            ['ADMIN', null],
+            ['MANAGER', ['fac-1']],
+            ['TECHNICIAN', ['fac-1']],
+            ['VIEWER', ['fac-1']],
+            ['REQUESTER', ['fac-1']],
+        ] as const)('keeps supplier detail inventory inside the active %s facility scope', async (role, facilityIds) => {
+            if (facilityIds) {
+                mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-1' } as any]);
+            }
+            mockPrisma.supplier.findFirst.mockResolvedValue({
+                id: 's1',
+                name: 'SupplierA',
+                inventoryItems: [],
+            });
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser({ role: role as any }),
+                params: { id: 's1' },
+                query: {},
+            }), res);
+
+            const inventoryWhere = mockPrisma.supplier.findFirst.mock.calls[0][0]
+                .include.inventoryItems.where;
+            expect(inventoryWhere).toEqual({
+                companyId: 'company-1',
+                deletedAt: null,
+                facilityId: facilityIds
+                    ? { not: null, in: ['fac-1'] }
+                    : { not: null },
+                facility: { deletedAt: null, isActive: true },
+            });
+        });
+
+        it('authorizes a selected facility before querying supplier metadata', async () => {
+            mockPrisma.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'fac-1' } as any]);
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser({ role: 'MANAGER' as any }),
+                params: { id: 's1' },
+                query: { facilityId: 'fac-2' },
+            }), res);
+
+            expect(res.statusCode).toBe(403);
+            expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
+            expect(mockPrisma.supplier.findFirst).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['blank', ''],
+            ['array', ['fac-1']],
+            ['object', { id: 'fac-1' }],
+        ])('rejects a %s supplier facility selector with canonical 400', async (_name, facilityId) => {
+            const res = createMockRes();
+
+            await handler(createMockReq({
+                user: createMockUser({ role: 'ADMIN' as any }),
+                params: { id: 's1' },
+                query: { facilityId },
+            }), res);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toEqual({
+                code: 'INVALID_FACILITY_SELECTOR',
+                message: 'facilityId must be a non-empty scalar string',
+            });
+            expect(mockPrisma.supplier.findFirst).not.toHaveBeenCalled();
         });
 
         it('returns 404 when supplier not found', async () => {
@@ -1345,7 +1880,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe('Invalid notification type');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'INVALID_NOTIFICATION_TYPE',
+                    message: 'Invalid notification type',
+                },
+            });
         });
 
         it('returns 500 on error', async () => {
@@ -1360,7 +1901,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to fetch notifications');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATIONS_FETCH_FAILED',
+                    message: 'Failed to fetch notifications',
+                },
+            });
         });
     });
 
@@ -1380,7 +1927,7 @@ describe('Notifications Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.data.count).toBe(7);
             expect(mockPrisma.notification.count).toHaveBeenCalledWith({
-                where: { userId: user.id, isRead: false }});
+                where: { userId: user.id, companyId: user.companyId, isRead: false }});
         });
 
         it('returns 500 on error', async () => {
@@ -1392,7 +1939,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to get unread count');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATIONS_UNREAD_COUNT_FAILED',
+                    message: 'Failed to get unread count',
+                },
+            });
         });
     });
 
@@ -1435,7 +1988,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Notification not found');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATION_NOT_FOUND',
+                    message: 'Notification not found',
+                },
+            });
         });
 
         it('returns 404 when notification belongs to a different user', async () => {
@@ -1451,7 +2010,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Notification not found');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATION_NOT_FOUND',
+                    message: 'Notification not found',
+                },
+            });
         });
 
         it('returns 500 on error', async () => {
@@ -1467,7 +2032,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to update notification');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATION_UPDATE_FAILED',
+                    message: 'Failed to update notification',
+                },
+            });
         });
     });
 
@@ -1487,7 +2058,7 @@ describe('Notifications Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.message).toBe('All notifications marked as read');
             expect(mockPrisma.notification.updateMany).toHaveBeenCalledWith({
-                where: { userId: user.id, isRead: false },
+                where: { userId: user.id, companyId: user.companyId, isRead: false },
                 data: { isRead: true }});
         });
 
@@ -1511,7 +2082,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to update notifications');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATIONS_UPDATE_FAILED',
+                    message: 'Failed to update notifications',
+                },
+            });
         });
     });
 
@@ -1552,7 +2129,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Notification not found');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATION_NOT_FOUND',
+                    message: 'Notification not found',
+                },
+            });
         });
 
         it('returns 404 when trying to delete another user notification', async () => {
@@ -1567,7 +2150,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(404);
-            expect(res.body.error).toBe('Notification not found');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATION_NOT_FOUND',
+                    message: 'Notification not found',
+                },
+            });
         });
 
         it('returns 500 on error', async () => {
@@ -1583,8 +2172,13 @@ describe('Notifications Routes', () => {
             await handler(req, res);
 
             expect(res.statusCode).toBe(500);
-            expect(res.statusCode).toBe(500);
-            expect(res.body.error).toBe('Failed to delete notification');
+            expect(res.body).toEqual({
+                success: false,
+                error: {
+                    code: 'NOTIFICATION_DELETE_FAILED',
+                    message: 'Failed to delete notification',
+                },
+            });
         });
     });
 });

@@ -1,11 +1,10 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { body, validationResult } from 'express-validator';
 import multer from 'multer';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { authenticate, validateMaintenanceCreate, validateMaintenanceReview, validateMaintenanceUpdate } from '../middleware';
 import { requireRole } from '../middleware/requireRole';
-import { assertFacilityAccess } from '../middleware/facilityAccess';
-import { UserRole, MaintenanceStatus } from '@prisma/client';
+import { Prisma, UserRole, MaintenanceStatus } from '@prisma/client';
 import logger from '../config/logger';
 import {
     createMaintenanceRecord,
@@ -14,9 +13,61 @@ import {
     deleteMaintenanceRecord
 } from '../services/maintenanceService';
 import { BusinessRuleError, OptimisticLockError } from '../services/workOrderService';
+import { InventoryServiceError } from '../services/inventoryService';
 import { photoService } from '../services/photoService';
+import {
+    FacilityScopeError,
+    assertEntityFacilityAccess,
+    getAccessibleFacilityIds,
+    isTenantAdmin,
+    resolveMaintenanceParent,
+} from '../services/facilityScopeService';
+import type { AuthorizedMaintenanceRecord } from '../services/facilityScopeService';
+import { protectedMediaHeaders } from '../middleware/protectedUploads';
 
 const router = Router();
+
+function buildActivePartScope(
+    accessibleFacilityIds: string[] | null,
+    facilityId?: string
+): Record<string, unknown> {
+    return {
+        deletedAt: null,
+        system: {
+            deletedAt: null,
+            ...(facilityId
+                ? { facilityId }
+                : accessibleFacilityIds !== null
+                    ? { facilityId: { in: accessibleFacilityIds } }
+                    : {}),
+            facility: { deletedAt: null, isActive: true },
+        },
+    };
+}
+
+const REQUESTER_DOCUMENT_SELECT = {
+    id: true,
+    title: true,
+    description: true,
+    fileName: true,
+    fileType: true,
+    fileSize: true,
+    category: true,
+    createdAt: true,
+    maintenanceRecordId: true,
+    facilityId: true,
+    systemId: true,
+    partId: true,
+    companyId: true,
+    workOrderId: true,
+} as const;
+
+class UnsupportedPhotoTypeError extends Error {
+    constructor() {
+        super('Invalid file type. Allowed: JPEG, PNG, WebP');
+        this.name = 'UnsupportedPhotoTypeError';
+    }
+}
 
 // Multer config for photo uploads
 const photoUpload = multer({
@@ -26,7 +77,7 @@ const photoUpload = multer({
         if (allowedTypes.includes(file.mimetype)) {
             cb(null, true);
         } else {
-            cb(new Error('Invalid file type. Allowed: JPEG, PNG, WebP'));
+            cb(new UnsupportedPhotoTypeError());
         }
     },
     limits: { fileSize: 10 * 1024 * 1024 }, // 10MB max per file
@@ -49,17 +100,30 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             page = 1,
             limit = 20
         } = req.query;
+        const isRequester = user.role === UserRole.REQUESTER;
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
-        const whereClause: any = {};
+        const whereClause: any = {
+            part: buildActivePartScope(
+                accessibleFacilityIds,
+                facilityId as string | undefined
+            ),
+        };
 
         if (partId) whereClause.partId = partId as string;
+        if (performedById && isRequester) {
+            res.status(403).json({
+                error: {
+                    code: 'MAINTENANCE_PERSONNEL_FILTER_FORBIDDEN',
+                    message: 'Personnel filters are not available for this role',
+                },
+            });
+            return;
+        }
         if (performedById) whereClause.performedById = performedById as string;
 
         if (facilityId) {
-            whereClause.part = {
-                ...whereClause.part,
-                system: { facilityId: facilityId as string }
-            };
+            await assertEntityFacilityAccess(db, user, facilityId as string, accessibleFacilityIds);
         }
 
         if (maintenanceTypeId) {
@@ -83,7 +147,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             if (fromDate) {
                 const parsedFrom = new Date(fromDate as string);
                 if (Number.isNaN(parsedFrom.getTime())) {
-                    res.status(400).json({ success: false, error: 'Invalid fromDate' });
+                    res.status(400).json({ error: { code: 'INVALID_DATE', message: 'Invalid fromDate' } });
                     return;
                 }
                 performedDateFilter.gte = parsedFrom;
@@ -92,7 +156,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             if (toDate) {
                 const parsedTo = new Date(toDate as string);
                 if (Number.isNaN(parsedTo.getTime())) {
-                    res.status(400).json({ success: false, error: 'Invalid toDate' });
+                    res.status(400).json({ error: { code: 'INVALID_DATE', message: 'Invalid toDate' } });
                     return;
                 }
                 parsedTo.setHours(23, 59, 59, 999);
@@ -107,30 +171,13 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             whereClause.OR = [
                 { workDescription: { contains: searchTerm, mode: 'insensitive' } },
                 { notes: { contains: searchTerm, mode: 'insensitive' } },
-                { performedBy: { name: { contains: searchTerm, mode: 'insensitive' } } },
+                ...(!isRequester
+                    ? [{ performedBy: { name: { contains: searchTerm, mode: 'insensitive' } } }]
+                    : []),
                 { part: { name: { contains: searchTerm, mode: 'insensitive' } } },
                 { part: { system: { name: { contains: searchTerm, mode: 'insensitive' } } } },
                 { part: { system: { facility: { name: { contains: searchTerm, mode: 'insensitive' } } } } }
             ];
-        }
-
-        // Personnel only see records for assigned parts
-        if (user.role === UserRole.TECHNICIAN) {
-            whereClause.part = {
-                ...whereClause.part,
-                assignments: { some: { userId: user.id } }
-            };
-        } else if (user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
-            // run-3 #6 — scope VIEWER/REQUESTER to maintenance records in their assigned
-            // facilities (resolved via part → system → facility), mirroring the work
-            // order list. They have facility (not part-level) assignments.
-            whereClause.part = {
-                ...whereClause.part,
-                system: {
-                    ...((whereClause.part && whereClause.part.system) || {}),
-                    facility: { assignments: { some: { userId: user.id } } }
-                }
-            };
         }
 
         const skip = (Number(page) - 1) * Number(limit);
@@ -149,9 +196,13 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
                         }
                     },
                     maintenanceType: { select: { id: true, name: true, color: true } },
-                    performedBy: { select: { id: true, name: true, rank: true } },
-                    approvedBy: { select: { id: true, name: true } },
-                    documents: true,
+                    ...(!isRequester ? {
+                        performedBy: { select: { id: true, name: true, rank: true } },
+                        approvedBy: { select: { id: true, name: true } },
+                    } : {}),
+                    documents: isRequester
+                        ? { select: REQUESTER_DOCUMENT_SELECT }
+                        : true,
                     photos: true
                 },
                 orderBy: { performedDate: 'desc' },
@@ -163,7 +214,7 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
 
         res.json({
             success: true,
-            data: records,
+            data: records.map((record) => toMaintenanceRecordResponse(record, isRequester)),
             pagination: {
                 page: Number(page),
                 limit: Number(limit),
@@ -172,8 +223,14 @@ router.get('/', authenticate, async (req: Request, res: Response) => {
             }
         });
     } catch (error) {
+        if (error instanceof FacilityScopeError) {
+            res.status(error.status).json({ error: { code: error.code, message: error.message } });
+            return;
+        }
         logger.error('Error fetching maintenance records', { error });
-        res.status(500).json({ success: false, error: 'Failed to fetch maintenance records' });
+        res.status(500).json({
+            error: { code: 'MAINTENANCE_LIST_FAILED', message: 'Failed to fetch maintenance records' },
+        });
     }
 });
 
@@ -182,10 +239,14 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
     try {
         const user = req.user!;
         const db = getTenantPrisma(user.companyId);
+        const isRequester = user.role === UserRole.REQUESTER;
+        const accessibleFacilityIds = await getAccessibleFacilityIds(db, user);
 
         const record = await db.maintenanceRecord.findFirst({
             where: {
-                id: req.params.id},
+                id: req.params.id,
+                part: buildActivePartScope(accessibleFacilityIds),
+            },
             include: {
                 part: {
                     include: {
@@ -193,31 +254,33 @@ router.get('/:id', authenticate, async (req: Request, res: Response) => {
                     }
                 },
                 maintenanceType: true,
-                performedBy: { select: { id: true, name: true, rank: true, email: true } },
-                approvedBy: { select: { id: true, name: true } },
-                documents: true,
+                ...(!isRequester ? {
+                    performedBy: { select: { id: true, name: true, rank: true, email: true } },
+                    approvedBy: { select: { id: true, name: true } },
+                } : {}),
+                documents: isRequester
+                    ? { select: REQUESTER_DOCUMENT_SELECT }
+                    : true,
                 photos: true
             }
         });
 
         if (!record) {
-            res.status(404).json({ success: false, error: 'Maintenance record not found' });
+            res.status(404).json({
+                error: { code: 'MAINTENANCE_NOT_FOUND', message: 'Maintenance record not found' },
+            });
             return;
         }
 
-        // SB (V7.5 run-2) — facility isolation: a maintenance record belongs to a
-        // facility via part → system → facility. Non-admins may only read records in
-        // a facility they are assigned to.
-        const isAdmin = user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN;
-        const recordFacilityId = record.part?.system?.facilityId ?? null;
-        if (!isAdmin && recordFacilityId && !(await assertFacilityAccess(user, recordFacilityId))) {
-            res.status(403).json({ success: false, error: 'No access to this maintenance record' });
+        res.json({ success: true, data: toMaintenanceRecordResponse(record, isRequester) });
+    } catch (error) {
+        if (error instanceof FacilityScopeError) {
+            res.status(error.status).json({ error: { code: error.code, message: error.message } });
             return;
         }
-
-        res.json({ success: true, data: record });
-    } catch {
-        res.status(500).json({ success: false, error: 'Failed to fetch maintenance record' });
+        res.status(500).json({
+            error: { code: 'MAINTENANCE_FETCH_FAILED', message: 'Failed to fetch maintenance record' },
+        });
     }
 });
 
@@ -243,12 +306,14 @@ router.post('/',
                 name: user.name,
                 rank: user.rank as any
             });
-            res.status(201).json({ success: true, data: record });
+            res.status(201).json({ success: true, data: toMaintenanceRecordResponse(record) });
         } catch (error) {
             if (error instanceof BusinessRuleError) {
                 const msg = error.message;
                 if (msg.includes('not found')) {
-                    res.status(404).json({ success: false, error: msg });
+                    res.status(404).json({
+                        error: { code: 'PART_NOT_FOUND', message: 'Part not found' },
+                    });
                 } else if (msg.includes('No access')) {
                     res.status(403).json({ success: false, error: msg });
                 } else {
@@ -280,7 +345,7 @@ router.put('/:id', authenticate, requireRole('TECHNICIAN'), validateMaintenanceU
             name: user.name,
             rank: user.rank as any
         });
-        res.json({ success: true, data: updated });
+        res.json({ success: true, data: toMaintenanceRecordResponse(updated) });
     } catch (error) {
         if (error instanceof BusinessRuleError) {
             const msg = error.message;
@@ -319,21 +384,36 @@ router.patch('/:id/review',
                 name: user.name,
                 rank: user.rank as any
             });
-            res.json({ success: true, data: record });
+            res.json({ success: true, data: toMaintenanceRecordResponse(record) });
         } catch (error) {
+            const inventoryError = error as InventoryServiceError;
+            if (error instanceof InventoryServiceError || (
+                inventoryError?.name === 'InventoryServiceError'
+                && Number.isInteger(inventoryError.status)
+                && typeof inventoryError.code === 'string'
+            )) {
+                res.status(inventoryError.status).json({
+                    error: { code: inventoryError.code, message: inventoryError.message },
+                });
+                return;
+            }
             if (error instanceof BusinessRuleError) {
                 const msg = error.message;
                 if (msg.includes('not found')) {
-                    res.status(404).json({ success: false, error: msg });
-                } else if (msg.includes('No approval') || msg.includes('already')) {
-                    res.status(403).json({ success: false, error: msg });
+                    res.status(404).json({ error: { code: 'MAINTENANCE_NOT_FOUND', message: msg } });
+                } else if (msg.includes('No approval')) {
+                    res.status(403).json({ error: { code: 'FORBIDDEN', message: msg } });
+                } else if (msg.includes('already')) {
+                    res.status(409).json({ error: { code: 'MAINTENANCE_ALREADY_REVIEWED', message: msg } });
+                } else if (msg.includes('Inventory mapping unavailable')) {
+                    res.status(409).json({ error: { code: 'INVENTORY_MAPPING_UNAVAILABLE', message: msg } });
                 } else {
-                    res.status(400).json({ success: false, error: msg });
+                    res.status(400).json({ error: { code: 'BUSINESS_RULE', message: msg } });
                 }
                 return;
             }
             if (error instanceof OptimisticLockError) {
-                res.status(409).json({ success: false, error: error.message });
+                res.status(409).json({ error: { code: 'OPTIMISTIC_LOCK', message: error.message } });
                 return;
             }
             res.status(500).json({ success: false, error: 'Failed to update maintenance record' });
@@ -372,80 +452,375 @@ router.delete('/:id', authenticate, requireRole('TECHNICIAN'), async (req: Reque
 // PHOTO UPLOAD — Max 5 photos per maintenance record
 // ============================================
 
+type AuthenticatedUser = NonNullable<Express.Request['user']>;
+
+const sendPhotoError = (
+    res: Response,
+    status: number,
+    code: string,
+    message: string
+): void => {
+    res.status(status).json({ error: { code, message } });
+};
+
+const sendFacilityScopeError = (res: Response, error: unknown): boolean => {
+    if (!(error instanceof FacilityScopeError)) return false;
+    sendPhotoError(res, error.status, error.code, error.message);
+    return true;
+};
+
+class PhotoRouteError extends Error {
+    constructor(
+        readonly status: number,
+        readonly code: string,
+        message: string
+    ) {
+        super(message);
+        this.name = 'PhotoRouteError';
+        Object.setPrototypeOf(this, new.target.prototype);
+    }
+}
+
+const canManageMaintenancePhotos = (
+    user: AuthenticatedUser,
+    parent: AuthorizedMaintenanceRecord
+): boolean => {
+    if (isTenantAdmin(user.role)) return true;
+    if (parent.performedById === user.id) return true;
+
+    const permissions = user.rank?.permissions ?? [];
+    return permissions.includes('MAINTENANCE_MANAGE');
+};
+
+const authorizePhotoWrite = async (
+    db: ReturnType<typeof getTenantPrisma>,
+    user: AuthenticatedUser,
+    maintenanceRecordId: string
+): Promise<AuthorizedMaintenanceRecord> => {
+    const parent = await resolveMaintenanceParent(db, user, maintenanceRecordId, 'write');
+
+    if (user.role === UserRole.VIEWER || user.role === UserRole.REQUESTER) {
+        throw new FacilityScopeError(
+            403,
+            'MAINTENANCE_PHOTO_WRITE_FORBIDDEN',
+            'You do not have permission to modify maintenance photos'
+        );
+    }
+
+    if (!isTenantAdmin(user.role) && parent.status === MaintenanceStatus.APPROVED) {
+        throw new FacilityScopeError(
+            409,
+            'MAINTENANCE_IMMUTABLE',
+            'Approved maintenance records cannot be modified'
+        );
+    }
+
+    if (!canManageMaintenancePhotos(user, parent)) {
+        throw new FacilityScopeError(
+            403,
+            'MAINTENANCE_PHOTO_WRITE_FORBIDDEN',
+            'You do not have permission to modify maintenance photos'
+        );
+    }
+
+    return parent;
+};
+
+async function authorizeMaintenancePhotoWriteMiddleware(
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> {
+    try {
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+        const parent = await authorizePhotoWrite(db, user, req.params.id);
+        res.locals.maintenanceParent = parent;
+        next();
+    } catch (error) {
+        if (sendFacilityScopeError(res, error)) return;
+        logger.error('Photo authorization error', { error, maintenanceId: req.params.id });
+        sendPhotoError(res, 500, 'PHOTO_AUTHORIZATION_FAILED', 'Failed to authorize photo action');
+    }
+}
+
+function photoUploadErrorMiddleware(
+    error: unknown,
+    _req: Request,
+    res: Response,
+    next: NextFunction
+): void {
+    if (!error) {
+        next();
+        return;
+    }
+
+    if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
+        sendPhotoError(res, 413, 'PHOTO_TOO_LARGE', 'Photo must be 10 MB or smaller');
+        return;
+    }
+    if (error instanceof UnsupportedPhotoTypeError) {
+        sendPhotoError(res, 415, 'UNSUPPORTED_PHOTO_TYPE', error.message);
+        return;
+    }
+
+    logger.warn('Photo multipart parsing failed', { error });
+    sendPhotoError(res, 400, 'PHOTO_UPLOAD_INVALID', 'Invalid photo upload');
+}
+
+async function compensateProcessedPhotos(
+    photos: Array<{ filePath: string }>,
+    maintenanceRecordId: string
+): Promise<void> {
+    const results = await Promise.allSettled(
+        photos.map((photo) => photoService.deletePhoto(photo.filePath))
+    );
+    results.forEach((result, index) => {
+        if (result.status === 'rejected') {
+            logger.error('Photo compensation failed', {
+                cleanupError: result.reason,
+                filePath: photos[index].filePath,
+                maintenanceId: maintenanceRecordId,
+            });
+        }
+    });
+}
+
+const photoDownloadUrl = (maintenanceRecordId: string, photoId: string): string =>
+    `/api/maintenance/${encodeURIComponent(maintenanceRecordId)}/photos/${encodeURIComponent(photoId)}/download`;
+
+const toPhotoResponse = (
+    photo: Record<string, unknown> & { id: string; filePath?: unknown },
+    maintenanceRecordId: string
+) => {
+    const safePhoto = { ...photo };
+    delete safePhoto.filePath;
+    return {
+        ...safePhoto,
+        url: photoDownloadUrl(maintenanceRecordId, photo.id),
+    };
+};
+
+const toMaintenanceRecordResponse = (
+    record: Record<string, any>,
+    redactPersonnelIdentities = false,
+): Record<string, any> => {
+    const safeRecord = { ...record };
+    if (redactPersonnelIdentities) {
+        delete safeRecord.performedBy;
+        delete safeRecord.approvedBy;
+        delete safeRecord.performedById;
+        delete safeRecord.approvedById;
+        delete safeRecord.performedByNameSnapshot;
+        delete safeRecord.approvedByNameSnapshot;
+    }
+    if (Array.isArray(record.photos)) {
+        safeRecord.photos = record.photos.map((photo: Record<string, unknown> & { id: string }) =>
+            toPhotoResponse(photo, String(record.id))
+        );
+    }
+    if (Array.isArray(record.documents)) {
+        safeRecord.documents = record.documents.map((document: Record<string, unknown>) => {
+            const safeDocument = { ...document };
+            delete safeDocument.filePath;
+            if (redactPersonnelIdentities) {
+                delete safeDocument.uploadedById;
+                delete safeDocument.uploadedBy;
+            }
+            return safeDocument;
+        });
+    }
+    return safeRecord;
+};
+
 // Get photos for a maintenance record
 router.get('/:id/photos', authenticate, async (req: Request, res: Response) => {
     try {
         const db = getTenantPrisma(req.user!.companyId);
         const { id } = req.params;
 
+        await resolveMaintenanceParent(db, req.user!, id, 'read');
+
         const photos = await db.photo.findMany({
             where: { maintenanceRecordId: id, companyId: req.user!.companyId },
             orderBy: { createdAt: 'asc' }
         });
 
-        res.json({ success: true, data: photos });
+        res.json({
+            success: true,
+            data: photos.map((photo) => toPhotoResponse(photo, id)),
+        });
     } catch (error) {
+        if (sendFacilityScopeError(res, error)) return;
         logger.error('Get photos error', { error });
-        res.status(500).json({ success: false, error: 'Failed to load photos' });
+        sendPhotoError(res, 500, 'PHOTO_LIST_FAILED', 'Failed to load photos');
     }
 });
+
+// Stream a single photo only after resolving the tenant/facility-scoped parent.
+router.get(
+    '/:id/photos/:photoId/download',
+    protectedMediaHeaders,
+    authenticate,
+    async (req: Request, res: Response) => {
+    try {
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('Pragma', 'no-cache');
+        const user = req.user!;
+        const db = getTenantPrisma(user.companyId);
+        const { id, photoId } = req.params;
+
+        // This scoped predicate intentionally runs before the photo lookup so a
+        // foreign facility/tenant ID cannot be used as a metadata oracle.
+        await resolveMaintenanceParent(db, user, id, 'read');
+
+        const photo = await db.photo.findFirst({
+            where: {
+                id: photoId,
+                maintenanceRecordId: id,
+                companyId: user.companyId,
+            },
+            select: { id: true, fileName: true, filePath: true },
+        });
+        if (!photo) {
+            sendPhotoError(res, 404, 'PHOTO_NOT_FOUND', 'Photo not found');
+            return;
+        }
+
+        let storedPath: string;
+        try {
+            storedPath = await photoService.getStoredPhotoPath(photo.filePath);
+        } catch (storageError) {
+            if ((storageError as NodeJS.ErrnoException).code === 'ENOENT') {
+                sendPhotoError(res, 404, 'PHOTO_FILE_NOT_FOUND', 'Photo file not found');
+                return;
+            }
+            throw storageError;
+        }
+
+        res.setHeader('Content-Disposition', `inline; filename="${photo.id}.jpg"`);
+        res.type('image/jpeg');
+        res.sendFile(storedPath, (streamError) => {
+            if (!streamError) return;
+            if (res.headersSent) {
+                logger.warn('Photo download stream error', {
+                    photoId: photo.id,
+                    maintenanceId: id,
+                    error: streamError.message,
+                });
+                return;
+            }
+            sendPhotoError(res, 500, 'PHOTO_DOWNLOAD_FAILED', 'Failed to download photo');
+        });
+    } catch (error) {
+        if (sendFacilityScopeError(res, error)) return;
+        logger.error('Photo download error', { error, photoId: req.params.photoId });
+        if (!res.headersSent) {
+            sendPhotoError(res, 500, 'PHOTO_DOWNLOAD_FAILED', 'Failed to download photo');
+        }
+    }
+    }
+);
 
 // Upload photos (max 5 total per record)
 router.post('/:id/photos', 
     authenticate,
+    authorizeMaintenancePhotoWriteMiddleware,
     photoUpload.array('photos', 5), // Max 5 files at once
+    photoUploadErrorMiddleware,
     async (req: Request, res: Response) => {
+        const processedPhotos: Array<Awaited<ReturnType<typeof photoService.processImage>>> = [];
+        let persistenceCommitted = false;
         try {
-            const db = getTenantPrisma(req.user!.companyId);
+            const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
             const { id } = req.params;
             const files = req.files as Express.Multer.File[];
 
+            const authorizedParent = res.locals.maintenanceParent as AuthorizedMaintenanceRecord | undefined;
+            if (!authorizedParent || authorizedParent.id !== id) {
+                sendPhotoError(
+                    res,
+                    500,
+                    'PHOTO_AUTHORIZATION_CONTEXT_MISSING',
+                    'Photo authorization context is missing'
+                );
+                return;
+            }
+
             if (!files || files.length === 0) {
-                res.status(400).json({ success: false, error: 'No files uploaded' });
+                sendPhotoError(res, 400, 'PHOTO_REQUIRED', 'No files uploaded');
                 return;
             }
 
-            // Check existing photo count
-            const existingCount = await db.photo.count({
-                where: { maintenanceRecordId: id, companyId: req.user!.companyId }
-            });
-
-            if (existingCount + files.length > 5) {
-                res.status(400).json({ 
-                    success: false, 
-                    error: `Maximum 5 photos allowed. You already have ${existingCount}.`,
-                    code: 'MAX_PHOTOS_EXCEEDED'
-                });
-                return;
-            }
-
-            // Process and save each photo
-            const savedPhotos = [];
+            // Store all objects first. Any later processing/DB failure compensates
+            // the complete request, not only the last file.
             for (const file of files) {
                 const processed = await photoService.processImage(file.buffer, file.originalname);
-                
-                const photo = await db.photo.create({
-                    data: {
-                        fileName: processed.fileName,
-                        filePath: processed.filePath,
-                        maintenanceRecordId: id,
-                        companyId: req.user!.companyId
-                    }
-                });
-
-                savedPhotos.push({
-                    ...photo,
-                    compression: photoService.getCompressionRatio(
-                        processed.originalSize, 
-                        processed.processedSize
-                    )
-                });
+                processedPhotos.push(processed);
             }
+
+            // Serialize uploads on the maintenance parent row. Count + all inserts
+            // commit together, so concurrent requests cannot exceed the limit.
+            const createdPhotos = await db.$transaction(async (tx: any) => {
+                const lockedRows = await tx.$queryRaw(Prisma.sql`
+                    SELECT "id"
+                    FROM "maintenance_records"
+                    WHERE "id" = ${id}
+                      AND "companyId" = ${user.companyId}
+                    FOR UPDATE
+                `) as Array<{ id: string }>;
+
+                if (lockedRows.length === 0) {
+                    throw new FacilityScopeError(
+                        404,
+                        'MAINTENANCE_NOT_FOUND',
+                        'Maintenance record not found'
+                    );
+                }
+
+                // Re-check assignment, ownership, capability, and immutable status
+                // under the same record lock used by the insert transaction.
+                await authorizePhotoWrite(tx, user, id);
+
+                const existingCount = await tx.photo.count({
+                    where: { maintenanceRecordId: id, companyId: user.companyId }
+                });
+                if (existingCount + processedPhotos.length > 5) {
+                    throw new PhotoRouteError(
+                        400,
+                        'MAX_PHOTOS_EXCEEDED',
+                        `Maximum 5 photos allowed. You already have ${existingCount}.`
+                    );
+                }
+
+                const rows = [];
+                for (const processed of processedPhotos) {
+                    rows.push(await tx.photo.create({
+                        data: {
+                            fileName: processed.fileName,
+                            filePath: processed.filePath,
+                            maintenanceRecordId: id,
+                            companyId: user.companyId
+                        }
+                    }));
+                }
+                return rows;
+            });
+            persistenceCommitted = true;
+
+            const savedPhotos = createdPhotos.map((photo: any, index: number) => ({
+                    ...toPhotoResponse(photo, id),
+                    compression: photoService.getCompressionRatio(
+                        processedPhotos[index].originalSize,
+                        processedPhotos[index].processedSize
+                    )
+                }));
 
             logger.info('Photos uploaded', { 
                 maintenanceId: id, 
                 count: files.length,
-                userId: req.user!.id 
+                userId: user.id
             });
 
             res.status(201).json({ 
@@ -453,78 +828,113 @@ router.post('/:id/photos',
                 data: savedPhotos,
                 message: `${files.length} photos uploaded successfully`
             });
-        } catch (error: any) {
+        } catch (error: unknown) {
+            if (!persistenceCommitted && processedPhotos.length > 0) {
+                await compensateProcessedPhotos(processedPhotos, req.params.id);
+            }
+            if (sendFacilityScopeError(res, error)) return;
+            if (error instanceof PhotoRouteError) {
+                sendPhotoError(res, error.status, error.code, error.message);
+                return;
+            }
             logger.error('Photo upload error', { error });
-            res.status(500).json({ 
-                success: false, 
-                error: error.message || 'Failed to upload photos' 
-            });
+            sendPhotoError(res, 500, 'PHOTO_SAVE_FAILED', 'Failed to upload photos');
         }
     }
 );
 
 // Delete a photo
-router.delete('/:id/photos/:photoId', authenticate, async (req: Request, res: Response) => {
-    try {
-        const db = getTenantPrisma(req.user!.companyId);
-        const { id, photoId } = req.params;
+router.delete(
+    '/:id/photos/:photoId',
+    authenticate,
+    authorizeMaintenancePhotoWriteMiddleware,
+    async (req: Request, res: Response) => {
+        try {
+            const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
+            const { id, photoId } = req.params;
 
-        const photo = await db.photo.findFirst({
-            where: { 
-                id: photoId, 
-                maintenanceRecordId: id,
-                companyId: req.user!.companyId 
+            const photo = await db.photo.findFirst({
+                where: {
+                    id: photoId,
+                    maintenanceRecordId: id,
+                    companyId: user.companyId,
+                },
+            });
+
+            if (!photo) {
+                sendPhotoError(res, 404, 'PHOTO_NOT_FOUND', 'Photo not found');
+                return;
             }
-        });
 
-        if (!photo) {
-            res.status(404).json({ success: false, error: 'Photo not found' });
-            return;
+            // Keep the database row when object deletion fails so the operation is
+            // retryable and the UI does not claim a deletion that never happened.
+            try {
+                await photoService.deletePhoto(photo.filePath);
+            } catch (storageError) {
+                logger.warn('Photo storage delete failed', {
+                    storageError,
+                    photoId,
+                    maintenanceId: id,
+                });
+                sendPhotoError(
+                    res,
+                    503,
+                    'PHOTO_STORAGE_UNAVAILABLE',
+                    'Failed to delete photo from storage; please retry'
+                );
+                return;
+            }
+
+            await db.photo.delete({ where: { id: photoId } });
+
+            logger.info('Photo deleted', { photoId, maintenanceId: id });
+            res.json({ success: true, message: 'Photo deleted' });
+        } catch (error) {
+            if (sendFacilityScopeError(res, error)) return;
+            logger.error('Photo delete error', { error });
+            sendPhotoError(res, 500, 'PHOTO_DELETE_FAILED', 'Failed to delete photo');
         }
-
-        // Delete file from storage
-        await photoService.deletePhoto(photo.filePath);
-
-        // Delete from database
-        await db.photo.delete({ where: { id: photoId } });
-
-        logger.info('Photo deleted', { photoId, maintenanceId: id });
-        res.json({ success: true, message: 'Photo deleted' });
-    } catch (error) {
-        logger.error('Photo delete error', { error });
-        res.status(500).json({ success: false, error: 'Failed to delete photo' });
     }
-});
+);
 
 // Update photo caption
 router.patch('/:id/photos/:photoId', 
     authenticate,
+    authorizeMaintenancePhotoWriteMiddleware,
     body('caption').isString().trim().isLength({ max: 200 }),
     async (req: Request, res: Response) => {
         try {
             const errors = validationResult(req);
             if (!errors.isEmpty()) {
-                res.status(400).json({ success: false, error: 'Invalid caption' });
+                sendPhotoError(res, 400, 'INVALID_PHOTO_CAPTION', 'Invalid caption');
                 return;
             }
 
-            const db = getTenantPrisma(req.user!.companyId);
+            const user = req.user!;
+            const db = getTenantPrisma(user.companyId);
             const { id, photoId } = req.params;
             const { caption } = req.body;
 
+            const existing = await db.photo.findFirst({
+                where: { id: photoId, maintenanceRecordId: id },
+                select: { id: true },
+            });
+            if (!existing) {
+                sendPhotoError(res, 404, 'PHOTO_NOT_FOUND', 'Photo not found');
+                return;
+            }
+
             const photo = await db.photo.update({
-                where: { 
-                    id: photoId,
-                    maintenanceRecordId: id,
-                    companyId: req.user!.companyId
-                },
+                where: { id: photoId },
                 data: { caption }
             });
 
-            res.json({ success: true, data: photo });
+            res.json({ success: true, data: toPhotoResponse(photo, id) });
         } catch (error) {
+            if (sendFacilityScopeError(res, error)) return;
             logger.error('Photo caption update error', { error });
-            res.status(500).json({ success: false, error: 'Failed to update caption' });
+            sendPhotoError(res, 500, 'PHOTO_CAPTION_UPDATE_FAILED', 'Failed to update caption');
         }
     }
 );

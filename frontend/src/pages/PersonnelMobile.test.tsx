@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 
 const { mockApi } = vi.hoisted(() => ({
     mockApi: {
         personnel: { getAll: vi.fn() },
         ranks: { getAll: vi.fn() },
         facilities: { getAll: vi.fn() },
+        parts: { getAll: vi.fn() },
     },
 }));
 
@@ -18,6 +20,7 @@ vi.mock('../services/api', () => ({
     },
     ranksAPI: mockApi.ranks,
     facilitiesAPI: mockApi.facilities,
+    partsAPI: mockApi.parts,
 }));
 vi.mock('../hooks/useTerminology', () => ({
     useTerminology: () => ({ facility: 'Facility', facilities: 'Facilities' }),
@@ -50,21 +53,38 @@ vi.mock('react-i18next', () => ({
 }));
 
 import Personnel from './Personnel';
+import { useAuthStore } from '../store/authStore';
 
 function renderPage() {
     const client = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
     return render(
-        <QueryClientProvider client={client}>
-            <Personnel />
-        </QueryClientProvider>,
+        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <QueryClientProvider client={client}>
+                <Personnel />
+            </QueryClientProvider>
+        </MemoryRouter>,
     );
 }
 
 describe('Personnel mobile edit affordance', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        useAuthStore.setState({
+            token: 'token',
+            refreshToken: 'refresh',
+            isAuthenticated: true,
+            user: {
+                id: 'admin-1',
+                email: 'admin@neryth.test',
+                name: 'Admin',
+                role: 'ADMIN',
+                companyId: 'company-1',
+                companyName: 'Neryth',
+                rank: null,
+            },
+        });
         mockApi.personnel.getAll.mockResolvedValue({
             data: [{
                 id: 'person-1',
@@ -78,6 +98,7 @@ describe('Personnel mobile edit affordance', () => {
         });
         mockApi.ranks.getAll.mockResolvedValue({ data: [] });
         mockApi.facilities.getAll.mockResolvedValue({ data: [] });
+        mockApi.parts.getAll.mockResolvedValue({ data: [] });
     });
 
     it('replaces pointer-specific double-click guidance with a visible coarse-pointer edit action', async () => {
@@ -90,7 +111,6 @@ describe('Personnel mobile edit affordance', () => {
         expect(edit).toHaveClass('min-h-11', 'min-w-11', '[@media(pointer:coarse)]:w-auto');
         expect(edit).toHaveTextContent('Edit');
 
-        const remove = screen.getByRole('button', { name: 'Delete: Ada Lovelace' });
-        expect(remove).toHaveClass('min-h-11', 'min-w-11');
+        expect(screen.queryByRole('button', { name: 'Delete: Ada Lovelace' })).not.toBeInTheDocument();
     });
 });

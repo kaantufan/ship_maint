@@ -86,6 +86,9 @@ export default function FacilitySetup() {
         id: facility.id,
         name: facility.name,
         sector: facility.sector ?? selectedSector ?? 'DEFAULT',
+        slaEnabled: false,
+        isActive: true,
+        isDeleted: false,
       });
       navigate('/');
     },

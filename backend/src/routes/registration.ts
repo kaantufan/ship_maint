@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../config/database';
 import { config } from '../config';
-import { UserRole, Department } from '@prisma/client';
+import { UserRole, UserStatus, Department } from '@prisma/client';
 import { authService } from '../services/authService';
 import { verifyTurnstile } from '../services/turnstileService';
 import logger from '../config/logger';
@@ -257,13 +257,17 @@ router.post('/', async (req: Request, res: Response) => {
                     terminology: JSON.stringify({}), // V6: terminology is now per-facility sector
                 }});
 
-            // Create admin user
+            // Company-owner self-registration is the approval boundary. Mark
+            // the owner consistently with the auto-login contract; invited
+            // personnel continue through the separate PENDING verification flow.
             const user = await tx.user.create({
                 data: {
                     email: normalizedEmail,
                     passwordHash,
                     name: fullName.trim(),
                     role: UserRole.ADMIN,
+                    status: UserStatus.APPROVED,
+                    emailVerified: true,
                     companyId: company.id,
                     onboardingCompleted: false},
                 include: {
@@ -280,14 +284,20 @@ router.post('/', async (req: Request, res: Response) => {
             logger.warn('Default data seeding failed (non-critical)', { companyId: result.company.id, error: seedError });
         }
 
-        // Generate tokens and auto-login
-        const { accessToken, refreshToken } = await authService.generateTokenPair(
+        // Establish the initial owner session through the same atomic,
+        // device-bound path as ordinary login. Registration must not create a
+        // refresh token that device limits and force-removal cannot reach.
+        const loginSession = await authService.generateLoginSession(
             result.user.id,
-            result.user.email,
-            result.user.role,
             result.company.id,
+            password,
             req,
         );
+        if (loginSession === null) {
+            throw new Error('Registration session could not be established');
+        }
+        const accessToken = loginSession!.accessToken;
+        const refreshToken = loginSession!.refreshToken;
 
         // Set cookies
         setRegistrationAuthCookies(res, accessToken, refreshToken);

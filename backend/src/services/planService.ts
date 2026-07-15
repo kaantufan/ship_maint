@@ -1,5 +1,8 @@
 import { prisma } from '../config/database';
 import { getTenantPrisma } from '../config/tenantPrisma';
+import { PLAN_DEFINITIONS } from './planDefinitions';
+
+export { PLAN_DEFINITIONS } from './planDefinitions';
 
 // B-02: Tenant-scoped migration.
 // Single-tenant ops (getEffectiveLimits, canCreateUser, canCreateFacility, getUsage)
@@ -10,37 +13,6 @@ import { getTenantPrisma } from '../config/tenantPrisma';
  * Plan definitions — single source of truth for plan limits.
  * DB values (company.maxUsers, company.maxFacilities) override these defaults.
  */
-export const PLAN_DEFINITIONS: Record<string, {
-    maxUsers: number;
-    maxFacilities: number;
-    maxStorageMB: number;
-    features: {
-        customDomain: boolean;
-        apiAccess: boolean;
-        advancedReports: boolean;
-        twoFactor: boolean;
-    };
-}> = {
-    basic: {
-        maxUsers: 10,
-        maxFacilities: 5,
-        maxStorageMB: 1024,       // 1GB
-        features: { customDomain: false, apiAccess: false, advancedReports: false, twoFactor: false },
-    },
-    pro: {
-        maxUsers: 50,
-        maxFacilities: 20,
-        maxStorageMB: 10240,      // 10GB
-        features: { customDomain: true, apiAccess: true, advancedReports: true, twoFactor: true },
-    },
-    enterprise: {
-        maxUsers: 999,
-        maxFacilities: 999,
-        maxStorageMB: 102400,     // 100GB
-        features: { customDomain: true, apiAccess: true, advancedReports: true, twoFactor: true },
-    },
-};
-
 export interface PlanUsage {
     currentUsers: number;
     maxUsers: number;
@@ -50,6 +22,7 @@ export interface PlanUsage {
     isOverLimit: boolean;
     gracePeriodEndsAt: Date | null;
 }
+
 
 /**
  * Centralized plan enforcement service.

@@ -27,9 +27,14 @@ const { mockPrisma, mockBcrypt, mockAuthService, mockLogger } = vi.hoisted(() =>
         compare: vi.fn().mockResolvedValue(false)};
 
     const mockAuthService = {
-        generateTokenPair: vi.fn().mockResolvedValue({
+        generateLoginSession: vi.fn().mockResolvedValue({
             accessToken: 'mock-access-token',
-            refreshToken: 'mock-refresh-token'})};
+            refreshToken: 'mock-refresh-token',
+            isNewDevice: true,
+            deviceInfo: {
+                browser: 'Chrome', os: 'Test', deviceType: 'desktop', deviceName: 'Chrome on Test',
+            },
+        })};
 
     const mockLogger = {
         info: vi.fn(),
@@ -66,6 +71,9 @@ vi.mock('@prisma/client', () => ({
     UserRole: {
         ADMIN: 'ADMIN',
         TECHNICIAN: 'TECHNICIAN'},
+    UserStatus: {
+        APPROVED: 'APPROVED',
+    },
     Department: {
         TECHNICAL: 'TECHNICAL',
         DECK: 'DECK',
@@ -146,9 +154,14 @@ describe('Registration Routes', () => {
         mockPrisma.company.findUnique.mockResolvedValue(null);
         mockPrisma.user.findFirst.mockResolvedValue(null);
         mockBcrypt.hash.mockResolvedValue('hashed-password');
-        mockAuthService.generateTokenPair.mockResolvedValue({
+        mockAuthService.generateLoginSession.mockResolvedValue({
             accessToken: 'mock-access-token',
-            refreshToken: 'mock-refresh-token'});
+            refreshToken: 'mock-refresh-token',
+            isNewDevice: true,
+            deviceInfo: {
+                browser: 'Chrome', os: 'Test', deviceType: 'desktop', deviceName: 'Chrome on Test',
+            },
+        });
     });
 
     it('is mounted at both the legacy and canonical v1 API prefixes', () => {
@@ -417,7 +430,7 @@ describe('Registration Routes', () => {
             expect(mockBcrypt.hash).toHaveBeenCalledWith('SecurePass123!', 10);
         });
 
-        it('should call authService.generateTokenPair with correct arguments', async () => {
+        it('should establish a device-bound login session with correct arguments', async () => {
             const txResult = buildTransactionResult();
             mockPrisma.$transaction.mockResolvedValue(txResult);
 
@@ -428,11 +441,10 @@ describe('Registration Routes', () => {
 
             await handler(req, res);
 
-            expect(mockAuthService.generateTokenPair).toHaveBeenCalledWith(
+            expect(mockAuthService.generateLoginSession).toHaveBeenCalledWith(
                 'user-new',
-                'captain@acme.com',
-                'ADMIN',
                 'company-new',
+                'SecurePass123!',
                 req,
             );
         });
@@ -674,7 +686,7 @@ describe('Registration Routes', () => {
             );
         });
 
-        it('should return 500 when authService.generateTokenPair fails', async () => {
+        it('should return 500 when the device-bound login session fails', async () => {
 
             const req = createMockReq({
                 method: 'POST',

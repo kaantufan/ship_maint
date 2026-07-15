@@ -1,0 +1,10 @@
+capture: normal-mobile-wide
+captured_at: 2026-07-14T19:12:05+03:00
+url: http://127.0.0.1:4180/inventory
+bundle: frontend/dist/assets/Inventory-BynCfdhw.js
+viewport: { width: 390, height: 844 }
+visible: [Envanter, Spark Plug, Main Facility, "Yeni Öğe"]
+mobile_action_rail: { x: 37, y: 590, width: 316, height: 44 }
+assistant: { x: 326, y: 716, width: 48, height: 48 }
+horizontal_overflow: { scroll_width: 390, client_width: 390, overflow: 0 }
+screenshot: output/playwright/task-12-2-r3/normal-390.png

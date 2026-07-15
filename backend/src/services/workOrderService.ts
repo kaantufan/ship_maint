@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { WorkOrderStatus, WorkOrderType, WorkOrderPriority, UserRole } from '@prisma/client';
+import { Prisma, WorkOrderStatus, WorkOrderType, WorkOrderPriority, UserRole } from '@prisma/client';
 import { TenantPrismaClient } from '../config/tenantPrisma';
 import { createNotification } from '../utils/notifications';
 import logger from '../config/logger';
@@ -340,10 +340,74 @@ export async function updateWorkOrder(
         }
     }
 
-    const updated = await db.workOrder.update({
-        where: { id },
-        data: updateData,
-        include: WO_INCLUDE
+    const targetFacilityId = input.facilityId === undefined
+        ? existing.facilityId
+        : input.facilityId || null;
+    const facilityChanged = targetFacilityId !== existing.facilityId;
+
+    const updated = await db.$transaction(async (tx) => {
+        if (facilityChanged) {
+            // Match the document worker's lock order: document rows first, then
+            // the work-order update. Any in-flight embedding commit either
+            // finishes before this move (and is re-scoped below) or reloads B.
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id" FROM "documents"
+                WHERE "workOrderId" = ${id} AND "companyId" = ${user.companyId}
+                ORDER BY "id"
+                FOR UPDATE
+            `);
+        }
+        const workOrder = await tx.workOrder.update({
+            where: { id },
+            data: updateData,
+            include: WO_INCLUDE
+        });
+
+        if (facilityChanged) {
+            const linkedDocuments = await tx.document.findMany({
+                where: { workOrderId: id },
+                select: {
+                    id: true,
+                    facilityId: true,
+                    systemId: true,
+                    partId: true,
+                    maintenanceRecordId: true,
+                },
+            });
+            const unambiguousIds = linkedDocuments
+                .filter((document) => !document.facilityId
+                    && !document.systemId
+                    && !document.partId
+                    && !document.maintenanceRecordId)
+                .map((document) => document.id);
+            const ambiguousIds = linkedDocuments
+                .filter((document) => !unambiguousIds.includes(document.id))
+                .map((document) => document.id);
+
+            if (targetFacilityId && unambiguousIds.length > 0) {
+                await tx.documentEmbedding.updateMany({
+                    where: {
+                        companyId: user.companyId,
+                        documentId: { in: unambiguousIds },
+                    },
+                    data: { facilityId: targetFacilityId },
+                });
+            }
+
+            const quarantineIds = targetFacilityId
+                ? ambiguousIds
+                : linkedDocuments.map((document) => document.id);
+            if (quarantineIds.length > 0) {
+                await tx.documentEmbedding.deleteMany({
+                    where: {
+                        companyId: user.companyId,
+                        documentId: { in: quarantineIds },
+                    },
+                });
+            }
+        }
+
+        return workOrder;
     });
 
     return updated;

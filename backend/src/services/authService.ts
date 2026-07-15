@@ -2,8 +2,25 @@ import { prisma } from '../config/database';
 import { config } from '../config';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
-import { UserRole } from '@prisma/client';
-import { redisSetRevokedToken, redisIsRevokedToken } from './cacheInvalidator';
+import bcrypt from 'bcryptjs';
+import { Prisma, UserRole } from '@prisma/client';
+import {
+    redisFindRevokedTokens,
+    redisSetRevokedToken,
+    redisIsRevokedToken,
+    redisIsRevokedTokenStrict,
+} from './cacheInvalidator';
+import { getTenantPrisma } from '../config/tenantPrisma';
+import {
+    buildUserAuthorizationVersion,
+    COMPANY_AUTHENTICATION_STATE_SELECT,
+    isCompanyAuthenticationEligible,
+    isUserAuthenticationEligible,
+    nextAuthorizationUpdatedAt,
+    UserAuthorizationState,
+    USER_AUTHORIZATION_STATE_SELECT,
+} from '../utils/userAuthorizationVersion';
+import { DeviceInfo, isSameDevice, parseUserAgent } from '../utils/deviceParser';
 
 /**
  * Token pair returned after login or refresh.
@@ -13,12 +30,61 @@ export interface TokenPair {
     refreshToken: string;
 }
 
+export interface LoginSessionResult extends TokenPair {
+    isNewDevice: boolean;
+    deviceInfo: DeviceInfo;
+    user: {
+        id: string;
+        email: string;
+        username: string | null;
+        name: string;
+        role: UserRole;
+        rankId: string | null;
+        rank: unknown;
+        companyId: string;
+        emailVerified: boolean;
+        company: {
+            id: string;
+            name: string;
+            terminology: unknown;
+        };
+    };
+}
+
+interface IssuedTokenPair extends TokenPair {
+    refreshTokenId: string;
+}
+
 interface AccessTokenPayload {
     userId: string;
     email: string;
     role: UserRole;
     companyId: string;
     type: 'user';
+    authzVersion: string;
+}
+
+// Longer than the browser refresh client's 30s request timeout. A second tab
+// may observe the committed DB rotation before the winner's Set-Cookie reaches
+// the browser; it must remain retryable throughout that delivery window.
+export const REFRESH_ROTATION_RETRY_GRACE_MS = 45_000;
+
+export class RefreshAlreadyRotatedError extends Error {
+    readonly code = 'REFRESH_ALREADY_ROTATED';
+
+    constructor() {
+        super('Refresh token was already rotated by another request');
+        this.name = 'RefreshAlreadyRotatedError';
+    }
+}
+
+export class DeviceLimitReachedError extends Error {
+    readonly code = 'DEVICE_LIMIT_REACHED';
+
+    constructor(readonly maxDevices: number) {
+        super(`Active device limit of ${maxDevices} reached`);
+        this.name = 'DeviceLimitReachedError';
+    }
 }
 
 /**
@@ -75,6 +141,11 @@ export class AuthService {
      */
     async isAccessTokenRevoked(token: string): Promise<boolean> {
         const key = this.hashToken(token);
+        return this.isAccessTokenHashRevoked(key);
+    }
+
+    /** Check a retained SHA-256 token digest without retaining the bearer. */
+    async isAccessTokenHashRevoked(key: string): Promise<boolean> {
         const expiresAt = this.revokedAccessTokens.get(key);
         if (expiresAt) {
             if (expiresAt < Date.now()) {
@@ -86,9 +157,76 @@ export class AuthService {
         return redisIsRevokedToken(key);
     }
 
+    async isAccessTokenRevokedStrict(token: string): Promise<boolean> {
+        return this.isAccessTokenHashRevokedStrict(this.hashToken(token));
+    }
+
+    async isAccessTokenHashRevokedStrict(key: string): Promise<boolean> {
+        const expiresAt = this.revokedAccessTokens.get(key);
+        if (expiresAt) {
+            if (expiresAt < Date.now()) this.revokedAccessTokens.delete(key);
+            else return true;
+        }
+        return redisIsRevokedTokenStrict(key);
+    }
+
+    async findRevokedAccessTokenHashes(keys: string[]): Promise<Set<string>> {
+        const now = Date.now();
+        const revoked = new Set<string>();
+        const unresolved: string[] = [];
+        for (const key of new Set(keys)) {
+            const expiresAt = this.revokedAccessTokens.get(key);
+            if (expiresAt && expiresAt >= now) revoked.add(key);
+            else {
+                if (expiresAt) this.revokedAccessTokens.delete(key);
+                unresolved.push(key);
+            }
+        }
+        const remote = await redisFindRevokedTokens(unresolved);
+        for (const key of remote) revoked.add(key);
+        return revoked;
+    }
+
     /** @internal Exposed for testing only */
     _clearAccessTokenRevocationsForTesting(): void {
         this.revokedAccessTokens.clear();
+    }
+
+    private async issueTokenPair(
+        db: any,
+        authorizationState: UserAuthorizationState,
+        req?: { ip?: string; headers?: { 'user-agent'?: string } },
+    ): Promise<IssuedTokenPair> {
+        const authzVersion = buildUserAuthorizationVersion(authorizationState);
+        const accessToken = jwt.sign(
+            {
+                userId: authorizationState.id,
+                email: authorizationState.email,
+                role: authorizationState.role,
+                companyId: authorizationState.companyId,
+                type: 'user',
+                authzVersion,
+            } as AccessTokenPayload,
+            config.jwtSecret,
+            { expiresIn: config.jwtAccessExpiresIn as any },
+        );
+        const refreshTokenValue = crypto.randomBytes(64).toString('hex');
+        const refreshExpiresMs = this.parseDuration(config.jwtRefreshExpiresIn);
+        const createdRefreshToken = await db.refreshToken.create({
+            data: {
+                token: this.hashToken(refreshTokenValue),
+                userId: authorizationState.id,
+                companyId: authorizationState.companyId,
+                expiresAt: new Date(Date.now() + refreshExpiresMs),
+                userAgent: req?.headers?.['user-agent'] || null,
+                ipAddress: req?.ip || null,
+            },
+        });
+        return {
+            accessToken,
+            refreshToken: refreshTokenValue,
+            refreshTokenId: createdRefreshToken.id,
+        };
     }
 
     /**
@@ -96,34 +234,209 @@ export class AuthService {
      */
     async generateTokenPair(
         userId: string,
-        email: string,
-        role: UserRole,
+        _email: string,
+        _role: UserRole,
         companyId: string,
         req?: { ip?: string; headers?: { 'user-agent'?: string } }
     ): Promise<TokenPair> {
-        // Short-lived access token (15 minutes default)
-        const accessToken = jwt.sign(
-            { userId, email, role, companyId, type: 'user' } as AccessTokenPayload,
-            config.jwtSecret,
-            { expiresIn: config.jwtAccessExpiresIn as any }
-        );
-
-        // Long-lived refresh token (7 days default)
-        const refreshTokenValue = crypto.randomBytes(64).toString('hex');
-        const refreshExpiresMs = this.parseDuration(config.jwtRefreshExpiresIn);
-
-        await prisma.refreshToken.create({
-            data: {
-                token: this.hashToken(refreshTokenValue),
-                userId,
-                companyId,
-                expiresAt: new Date(Date.now() + refreshExpiresMs),
-                userAgent: req?.headers?.['user-agent'] || null,
-                ipAddress: req?.ip || null,
-            },
+        const tenantDb = getTenantPrisma(companyId);
+        return tenantDb.$transaction(async (tx: any) => {
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id"
+                FROM "users"
+                WHERE "companyId" = ${companyId}
+                  AND "id" = ${userId}
+                FOR UPDATE
+            `);
+            const authorizationState = await tx.user.findFirst({
+                where: { id: userId },
+                select: {
+                    ...USER_AUTHORIZATION_STATE_SELECT,
+                    username: true,
+                    name: true,
+                    rank: {
+                        select: {
+                            ...USER_AUTHORIZATION_STATE_SELECT.rank.select,
+                            name: true,
+                            department: true,
+                        },
+                    },
+                    company: {
+                        select: {
+                            ...COMPANY_AUTHENTICATION_STATE_SELECT,
+                            id: true,
+                            name: true,
+                            terminology: true,
+                        },
+                    },
+                },
+            });
+            if (
+                !authorizationState
+                || authorizationState.companyId !== companyId
+                || !authorizationState.isActive
+                || authorizationState.deletedAt !== null
+                || !isUserAuthenticationEligible(authorizationState)
+                || !isCompanyAuthenticationEligible(authorizationState.company)
+            ) {
+                throw new Error('User authorization changed before token issuance');
+            }
+            const issued = await this.issueTokenPair(tx, authorizationState, req);
+            return { accessToken: issued.accessToken, refreshToken: issued.refreshToken };
         });
+    }
 
-        return { accessToken, refreshToken: refreshTokenValue };
+    /**
+     * Atomically validate the credential and establish a device-bound login
+     * session. The user-row lock serializes password changes, concurrent
+     * logins, device-limit checks and refresh-token creation so a token can
+     * never be orphaned from device revocation controls.
+     */
+    async generateLoginSession(
+        userId: string,
+        companyId: string,
+        password: string,
+        req?: { ip?: string; headers?: { 'user-agent'?: string } },
+    ): Promise<LoginSessionResult | null> {
+        const tenantDb = getTenantPrisma(companyId);
+        const userAgent = req?.headers?.['user-agent'] || '';
+        const ipAddress = req?.ip || 'unknown';
+        const deviceInfo = parseUserAgent(userAgent);
+
+        return tenantDb.$transaction(async (tx: any) => {
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id"
+                FROM "users"
+                WHERE "companyId" = ${companyId}
+                  AND "id" = ${userId}
+                FOR UPDATE
+            `);
+            const authorizationState = await tx.user.findFirst({
+                where: { id: userId },
+                select: {
+                    ...USER_AUTHORIZATION_STATE_SELECT,
+                    username: true,
+                    name: true,
+                    rank: {
+                        select: {
+                            ...USER_AUTHORIZATION_STATE_SELECT.rank.select,
+                            name: true,
+                            department: true,
+                        },
+                    },
+                    company: {
+                        select: {
+                            ...COMPANY_AUTHENTICATION_STATE_SELECT,
+                            id: true,
+                            name: true,
+                            terminology: true,
+                        },
+                    },
+                },
+            });
+            if (
+                !authorizationState
+                || authorizationState.companyId !== companyId
+                || !authorizationState.isActive
+                || authorizationState.deletedAt !== null
+                || !isUserAuthenticationEligible(authorizationState)
+                || !isCompanyAuthenticationEligible(authorizationState.company)
+                || !(await bcrypt.compare(password, authorizationState.passwordHash))
+            ) return null;
+
+            const sessions = await tx.deviceSession.findMany({
+                where: { userId, companyId, isActive: true },
+                select: {
+                    id: true,
+                    userAgent: true,
+                    refreshTokenId: true,
+                    lastActiveAt: true,
+                },
+                orderBy: { lastActiveAt: 'desc' },
+            });
+            const existingSession = sessions.find((session: { userAgent: string }) => (
+                isSameDevice(session.userAgent, userAgent)
+            ));
+            const maxDevices = authorizationState.role === UserRole.ADMIN ? 5 : 3;
+
+            if (!existingSession && sessions.length >= maxDevices) {
+                // Never silently evict a device here: its already-issued access
+                // JWT and socket would otherwise remain usable until expiry.
+                // Explicit removal performs the full authz-version bump and
+                // realtime disconnect before a new device may be admitted.
+                throw new DeviceLimitReachedError(maxDevices);
+            }
+
+            const issued = await this.issueTokenPair(tx, authorizationState, req);
+            if (existingSession) {
+                if (existingSession.refreshTokenId) {
+                    await tx.refreshToken.updateMany({
+                        where: {
+                            id: existingSession.refreshTokenId,
+                            userId,
+                            companyId,
+                            revokedAt: null,
+                        },
+                        data: { revokedAt: new Date() },
+                    });
+                }
+                const relinked = await tx.deviceSession.updateMany({
+                    where: { id: existingSession.id, userId, companyId, isActive: true },
+                    data: {
+                        refreshTokenId: issued.refreshTokenId,
+                        lastActiveAt: new Date(),
+                        lastIpAddress: ipAddress,
+                        ipAddress,
+                        userAgent,
+                        deviceName: deviceInfo.deviceName,
+                        deviceType: deviceInfo.deviceType,
+                        browser: deviceInfo.browser,
+                        os: deviceInfo.os,
+                    },
+                });
+                if (relinked.count !== 1) {
+                    throw new Error('Device session changed during login');
+                }
+            } else {
+                await tx.deviceSession.create({
+                    data: {
+                        userId,
+                        companyId,
+                        deviceName: deviceInfo.deviceName,
+                        deviceType: deviceInfo.deviceType,
+                        browser: deviceInfo.browser,
+                        os: deviceInfo.os,
+                        ipAddress,
+                        lastIpAddress: ipAddress,
+                        userAgent,
+                        refreshTokenId: issued.refreshTokenId,
+                    },
+                });
+            }
+
+            return {
+                accessToken: issued.accessToken,
+                refreshToken: issued.refreshToken,
+                isNewDevice: !existingSession,
+                deviceInfo,
+                user: {
+                    id: authorizationState.id,
+                    email: authorizationState.email,
+                    username: authorizationState.username,
+                    name: authorizationState.name,
+                    role: authorizationState.role,
+                    rankId: authorizationState.rankId,
+                    rank: authorizationState.rank,
+                    companyId: authorizationState.companyId,
+                    emailVerified: authorizationState.emailVerified,
+                    company: {
+                        id: authorizationState.company.id,
+                        name: authorizationState.company.name,
+                        terminology: authorizationState.company.terminology,
+                    },
+                },
+            };
+        });
     }
 
     /**
@@ -136,59 +449,331 @@ export class AuthService {
     ): Promise<TokenPair | null> {
         const tokenHash = this.hashToken(refreshTokenValue);
 
-        const storedToken = await prisma.refreshToken.findUnique({
+        const discoveredToken = await prisma.refreshToken.findUnique({
             where: { token: tokenHash },
-            include: {
-                user: {
-                    select: { id: true, email: true, role: true, companyId: true, isActive: true, deletedAt: true },
-                },
-            },
+            select: { id: true, userId: true, companyId: true },
         });
+        if (!discoveredToken) return null;
 
-        // Token not found or already revoked
-        if (!storedToken || storedToken.revokedAt) {
-            // If the token was already revoked, this could be a token replay attack.
-            // Revoke the entire token family for this user.
-            if (storedToken?.revokedAt) {
-                await this.revokeAllUserTokens(storedToken.userId);
-            }
-            return null;
-        }
+        return prisma.$transaction(async (tx) => {
+            // Credential changes, logout-all and refresh rotation all lock the
+            // same user row first. Whichever wins, the later operation sees
+            // the committed token/password state and cannot resurrect a session.
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id"
+                FROM "users"
+                WHERE "companyId" = ${discoveredToken.companyId}
+                  AND "id" = ${discoveredToken.userId}
+                FOR UPDATE
+            `);
 
-        // Token expired
-        if (storedToken.expiresAt < new Date()) {
-            await prisma.refreshToken.update({
-                where: { id: storedToken.id },
-                data: { revokedAt: new Date() },
+            const storedToken = await tx.refreshToken.findUnique({
+                where: { token: tokenHash },
             });
-            return null;
-        }
+            if (
+                !storedToken
+                || storedToken.id !== discoveredToken.id
+                || storedToken.userId !== discoveredToken.userId
+                || storedToken.companyId !== discoveredToken.companyId
+            ) return null;
 
-        // User inactive or deleted
-        if (!storedToken.user.isActive || storedToken.user.deletedAt) {
-            await this.revokeAllUserTokens(storedToken.userId);
-            return null;
-        }
+            if (storedToken.revokedAt) {
+                const withinRetryGrace = Boolean(
+                    storedToken.replacedBy
+                    && Date.now() - storedToken.revokedAt.getTime()
+                        <= REFRESH_ROTATION_RETRY_GRACE_MS
+                );
+                if (withinRetryGrace && storedToken.replacedBy) {
+                    const activeReplacement = await tx.refreshToken.findFirst({
+                        where: {
+                            token: storedToken.replacedBy,
+                            userId: discoveredToken.userId,
+                            companyId: discoveredToken.companyId,
+                            revokedAt: null,
+                            expiresAt: { gt: new Date() },
+                            deviceSession: { is: { isActive: true } },
+                        },
+                        select: { id: true },
+                    });
+                    if (activeReplacement) {
+                        // A concurrent browser tab lost the user-row-serialized
+                        // rotation. The shared HttpOnly cookie now contains the
+                        // winner's token, so the client can safely retry once.
+                        throw new RefreshAlreadyRotatedError();
+                    }
+                }
+                await tx.refreshToken.updateMany({
+                    where: {
+                        userId: discoveredToken.userId,
+                        companyId: discoveredToken.companyId,
+                        revokedAt: null,
+                    },
+                    data: { revokedAt: new Date() },
+                });
+                return null;
+            }
+            if (storedToken.expiresAt < new Date()) {
+                await tx.refreshToken.updateMany({
+                    where: { id: storedToken.id, companyId: discoveredToken.companyId, revokedAt: null },
+                    data: { revokedAt: new Date() },
+                });
+                return null;
+            }
 
-        // Revoke old token
-        const newTokenPair = await this.generateTokenPair(
-            storedToken.user.id,
-            storedToken.user.email,
-            storedToken.user.role,
-            storedToken.user.companyId,
-            req
-        );
+            const authorizationState = await tx.user.findFirst({
+                where: {
+                    id: discoveredToken.userId,
+                    companyId: discoveredToken.companyId,
+                },
+                select: {
+                    ...USER_AUTHORIZATION_STATE_SELECT,
+                    company: { select: COMPANY_AUTHENTICATION_STATE_SELECT },
+                },
+            });
+            if (
+                !authorizationState
+                || !authorizationState.isActive
+                || authorizationState.deletedAt !== null
+                || !isUserAuthenticationEligible(authorizationState)
+                || !isCompanyAuthenticationEligible(authorizationState.company)
+            ) {
+                await tx.refreshToken.updateMany({
+                    where: {
+                        userId: discoveredToken.userId,
+                        companyId: discoveredToken.companyId,
+                        revokedAt: null,
+                    },
+                    data: { revokedAt: new Date() },
+                });
+                return null;
+            }
 
-        // Mark old token as revoked and link to new
-        await prisma.refreshToken.update({
-            where: { id: storedToken.id },
-            data: {
-                revokedAt: new Date(),
-                replacedBy: this.hashToken(newTokenPair.refreshToken),
-            },
+            const linkedDevice = await tx.deviceSession.findFirst({
+                where: {
+                    userId: discoveredToken.userId,
+                    companyId: discoveredToken.companyId,
+                    refreshTokenId: storedToken.id,
+                    isActive: true,
+                },
+                select: { id: true },
+            });
+            if (!linkedDevice) {
+                await tx.refreshToken.updateMany({
+                    where: {
+                        id: storedToken.id,
+                        userId: discoveredToken.userId,
+                        companyId: discoveredToken.companyId,
+                        revokedAt: null,
+                    },
+                    data: { revokedAt: new Date() },
+                });
+                return null;
+            }
+
+            const replacementValue = crypto.randomBytes(64).toString('hex');
+            const consumed = await tx.refreshToken.updateMany({
+                where: {
+                    id: storedToken.id,
+                    userId: discoveredToken.userId,
+                    companyId: discoveredToken.companyId,
+                    revokedAt: null,
+                },
+                data: {
+                    revokedAt: new Date(),
+                    replacedBy: this.hashToken(replacementValue),
+                },
+            });
+            if (consumed.count !== 1) return null;
+
+            const authzVersion = buildUserAuthorizationVersion(authorizationState);
+            const accessToken = jwt.sign({
+                userId: authorizationState.id,
+                email: authorizationState.email,
+                role: authorizationState.role,
+                companyId: authorizationState.companyId,
+                type: 'user',
+                authzVersion,
+            } as AccessTokenPayload, config.jwtSecret, {
+                expiresIn: config.jwtAccessExpiresIn as any,
+            });
+            const replacement = await tx.refreshToken.create({
+                data: {
+                    token: this.hashToken(replacementValue),
+                    userId: authorizationState.id,
+                    companyId: authorizationState.companyId,
+                    expiresAt: new Date(Date.now() + this.parseDuration(config.jwtRefreshExpiresIn)),
+                    userAgent: req?.headers?.['user-agent'] || null,
+                    ipAddress: req?.ip || null,
+                },
+            });
+            const relinked = await tx.deviceSession.updateMany({
+                where: {
+                    companyId: authorizationState.companyId,
+                    refreshTokenId: storedToken.id,
+                },
+                data: {
+                    refreshTokenId: replacement.id,
+                    lastActiveAt: new Date(),
+                },
+            });
+            if (relinked.count !== 1) {
+                throw new Error('Device session changed during refresh rotation');
+            }
+            return { accessToken, refreshToken: replacementValue };
         });
+    }
 
-        return newTokenPair;
+    async removeDeviceSession(
+        companyId: string,
+        userId: string,
+        sessionId: string,
+    ): Promise<boolean> {
+        const tenantDb = getTenantPrisma(companyId);
+        return tenantDb.$transaction(async (tx: any) => {
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id"
+                FROM "users"
+                WHERE "companyId" = ${companyId}
+                  AND "id" = ${userId}
+                FOR UPDATE
+            `);
+            const session = await tx.deviceSession.findFirst({
+                where: { id: sessionId, userId, companyId, isActive: true },
+                select: { id: true, refreshTokenId: true },
+            });
+            if (!session) return false;
+            const owner = await tx.user.findFirst({
+                where: { id: userId, _includeDeleted: true },
+                select: { updatedAt: true },
+            });
+            if (!owner) return false;
+
+            if (session.refreshTokenId) {
+                await tx.refreshToken.updateMany({
+                    where: {
+                        id: session.refreshTokenId,
+                        userId,
+                        companyId,
+                        revokedAt: null,
+                    },
+                    data: { revokedAt: new Date() },
+                });
+            }
+            const removed = await tx.deviceSession.updateMany({
+                where: { id: session.id, userId, companyId, isActive: true },
+                data: {
+                    isActive: false,
+                    deleteConfirmToken: null,
+                    deleteConfirmExpires: null,
+                },
+            });
+            if (removed.count !== 1) throw new Error('Device session changed during removal');
+            const authorizationInvalidated = await tx.user.updateMany({
+                where: { id: userId, updatedAt: owner.updatedAt },
+                data: { updatedAt: nextAuthorizationUpdatedAt(owner.updatedAt) },
+            });
+            if (authorizationInvalidated.count !== 1) {
+                throw new Error('User authorization changed during device removal');
+            }
+            return true;
+        });
+    }
+
+    async confirmDeviceSessionRemoval(token: string): Promise<{
+        sessionId: string;
+        userId: string;
+        companyId: string;
+    } | null> {
+        const discovered = await prisma.deviceSession.findFirst({
+            where: {
+                deleteConfirmToken: token,
+                deleteConfirmExpires: { gt: new Date() },
+                isActive: true,
+            },
+            select: { id: true, userId: true, companyId: true },
+        });
+        if (!discovered) return null;
+
+        const removed = await this.removeConfirmedDeviceSession(
+            discovered.companyId,
+            discovered.userId,
+            discovered.id,
+            token,
+        );
+        return removed ? {
+            sessionId: discovered.id,
+            userId: discovered.userId,
+            companyId: discovered.companyId,
+        } : null;
+    }
+
+    private async removeConfirmedDeviceSession(
+        companyId: string,
+        userId: string,
+        sessionId: string,
+        token: string,
+    ): Promise<boolean> {
+        const tenantDb = getTenantPrisma(companyId);
+        return tenantDb.$transaction(async (tx: any) => {
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id"
+                FROM "users"
+                WHERE "companyId" = ${companyId}
+                  AND "id" = ${userId}
+                FOR UPDATE
+            `);
+            const session = await tx.deviceSession.findFirst({
+                where: {
+                    id: sessionId,
+                    userId,
+                    companyId,
+                    deleteConfirmToken: token,
+                    deleteConfirmExpires: { gt: new Date() },
+                    isActive: true,
+                },
+                select: { id: true, refreshTokenId: true },
+            });
+            if (!session) return false;
+            const owner = await tx.user.findFirst({
+                where: { id: userId, _includeDeleted: true },
+                select: { updatedAt: true },
+            });
+            if (!owner) return false;
+            if (session.refreshTokenId) {
+                await tx.refreshToken.updateMany({
+                    where: {
+                        id: session.refreshTokenId,
+                        userId,
+                        companyId,
+                        revokedAt: null,
+                    },
+                    data: { revokedAt: new Date() },
+                });
+            }
+            const removed = await tx.deviceSession.updateMany({
+                where: {
+                    id: session.id,
+                    userId,
+                    companyId,
+                    deleteConfirmToken: token,
+                    isActive: true,
+                },
+                data: {
+                    isActive: false,
+                    deleteConfirmToken: null,
+                    deleteConfirmExpires: null,
+                },
+            });
+            if (removed.count !== 1) throw new Error('Device session changed during confirmation');
+            const authorizationInvalidated = await tx.user.updateMany({
+                where: { id: userId, updatedAt: owner.updatedAt },
+                data: { updatedAt: nextAuthorizationUpdatedAt(owner.updatedAt) },
+            });
+            if (authorizationInvalidated.count !== 1) {
+                throw new Error('User authorization changed during device removal');
+            }
+            return true;
+        });
     }
 
     /**
@@ -196,22 +781,55 @@ export class AuthService {
      */
     async revokeToken(refreshTokenValue: string): Promise<boolean> {
         const tokenHash = this.hashToken(refreshTokenValue);
-
-        const result = await prisma.refreshToken.updateMany({
-            where: { token: tokenHash, revokedAt: null },
-            data: { revokedAt: new Date() },
+        const discovered = await prisma.refreshToken.findUnique({
+            where: { token: tokenHash },
+            select: { id: true, userId: true, companyId: true },
         });
+        if (!discovered) return false;
 
-        return result.count > 0;
-    }
+        return prisma.$transaction(async (tx) => {
+            await tx.$queryRaw(Prisma.sql`
+                SELECT "id"
+                FROM "users"
+                WHERE "companyId" = ${discovered.companyId}
+                  AND "id" = ${discovered.userId}
+                FOR UPDATE
+            `);
 
-    /**
-     * Revoke all refresh tokens for a user (logout from all devices).
-     */
-    async revokeAllUserTokens(userId: string): Promise<void> {
-        await prisma.refreshToken.updateMany({
-            where: { userId, revokedAt: null },
-            data: { revokedAt: new Date() },
+            const chainIds: string[] = [];
+            let current = await tx.refreshToken.findUnique({ where: { token: tokenHash } });
+            for (let depth = 0; current && depth < 32; depth += 1) {
+                if (
+                    current.userId !== discovered.userId
+                    || current.companyId !== discovered.companyId
+                    || chainIds.includes(current.id)
+                ) break;
+                chainIds.push(current.id);
+                if (!current.replacedBy) break;
+                current = await tx.refreshToken.findUnique({
+                    where: { token: current.replacedBy },
+                });
+            }
+            if (chainIds.length === 0) return false;
+
+            await tx.refreshToken.updateMany({
+                where: {
+                    id: { in: chainIds },
+                    userId: discovered.userId,
+                    companyId: discovered.companyId,
+                    revokedAt: null,
+                },
+                data: { revokedAt: new Date() },
+            });
+            await tx.deviceSession.updateMany({
+                where: {
+                    companyId: discovered.companyId,
+                    refreshTokenId: { in: chainIds },
+                    isActive: true,
+                },
+                data: { isActive: false },
+            });
+            return true;
         });
     }
 

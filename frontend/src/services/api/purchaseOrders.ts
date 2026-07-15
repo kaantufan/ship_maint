@@ -1,4 +1,44 @@
 import api from '../client';
+import { parseMoneyDecimalString, parseQuantityDecimalString, type DecimalString } from '../../lib/decimalString';
+import { createProcurementIdempotencyKey } from './materialRequests';
+
+export interface PurchaseOrderReceiptItem {
+  purchaseOrderItemId: string;
+  quantity: DecimalString;
+  inventoryItemId?: string;
+}
+
+export interface PurchaseOrderMutationOptions {
+  expectedVersion?: number;
+  idempotencyKey?: string;
+}
+
+export type PurchaseOrderAllowedAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'ORDER' | 'RECEIVE' | 'CANCEL';
+
+export interface PurchaseOrder {
+  id: string;
+  facilityId: string;
+  status: string;
+  version: number;
+  allowedActions?: PurchaseOrderAllowedAction[];
+  [key: string]: unknown;
+}
+
+type CommercialDecimalInput = DecimalString | string | number;
+
+function canonicalQuantity(value: CommercialDecimalInput): DecimalString {
+  return parseQuantityDecimalString(typeof value === 'number' ? String(value) : value);
+}
+
+function canonicalMoney(value: CommercialDecimalInput): DecimalString {
+  return parseMoneyDecimalString(typeof value === 'number' ? String(value) : value);
+}
+
+function mutationConfig(prefix: string, options?: PurchaseOrderMutationOptions) {
+  return {
+    headers: { 'Idempotency-Key': options?.idempotencyKey ?? createProcurementIdempotencyKey(prefix) },
+  };
+}
 
 export const purchaseOrdersAPI = {
   getAll: async (params?: { 
@@ -29,24 +69,48 @@ export const purchaseOrdersAPI = {
     items: Array<{
       partId?: string;
       description: string;
-      quantity: number;
-      unitPrice: number;
+      /** Number remains accepted for old callers; the HTTP payload is string-only. */
+      quantity: CommercialDecimalInput;
+      unitPrice: CommercialDecimalInput;
     }>;
-  }) => {
-    const { data } = await api.post('/purchase-orders', poData);
+  }, options: PurchaseOrderMutationOptions = {}) => {
+    const { data } = await api.post('/purchase-orders', {
+      ...poData,
+      items: poData.items.map((item) => ({
+        ...item,
+        quantity: canonicalQuantity(item.quantity),
+        unitPrice: canonicalMoney(item.unitPrice),
+      })),
+    }, mutationConfig('purchase-order-create', options));
     return data;
   },
 
   update: async (id: string, poData: {
+    expectedVersion?: number;
     notes?: string;
+    vendorName?: string;
+    vendorEmail?: string | null;
+    vendorPhone?: string | null;
+    expectedDate?: string | null;
     items?: Array<{
       partId?: string;
       description: string;
-      quantity: number;
-      unitPrice: number;
+      quantity: CommercialDecimalInput;
+      unitPrice: CommercialDecimalInput;
     }>;
-  }) => {
-    const { data } = await api.put(`/purchase-orders/${id}`, poData);
+  }, options: PurchaseOrderMutationOptions = {}) => {
+    const payload: Record<string, unknown> = { ...poData };
+    delete payload.expectedVersion;
+    const expectedVersion = options.expectedVersion ?? poData.expectedVersion;
+    if (expectedVersion !== undefined) payload.expectedVersion = expectedVersion;
+    if (poData.items) {
+      payload.items = poData.items.map((item) => ({
+        ...item,
+        quantity: canonicalQuantity(item.quantity),
+        unitPrice: canonicalMoney(item.unitPrice),
+      }));
+    }
+    const { data } = await api.put(`/purchase-orders/${id}`, payload, mutationConfig('purchase-order-update', options));
     return data;
   },
 
@@ -56,28 +120,49 @@ export const purchaseOrdersAPI = {
   },
 
   // Status transitions
-  submit: async (id: string) => {
-    const { data } = await api.post(`/purchase-orders/${id}/submit`);
+  submit: async (id: string, options: PurchaseOrderMutationOptions = {}) => {
+    const { data } = await api.post(`/purchase-orders/${id}/submit`, {
+      expectedVersion: options.expectedVersion,
+    }, mutationConfig('purchase-order-submit', options));
     return data;
   },
 
-  approve: async (id: string) => {
-    const { data } = await api.post(`/purchase-orders/${id}/approve`);
+  approve: async (id: string, options: PurchaseOrderMutationOptions = {}) => {
+    const { data } = await api.post(`/purchase-orders/${id}/approve`, {
+      expectedVersion: options.expectedVersion,
+    }, mutationConfig('purchase-order-approve', options));
     return data;
   },
 
-  order: async (id: string) => {
-    const { data } = await api.post(`/purchase-orders/${id}/order`);
+  reject: async (id: string, reason: string, options: PurchaseOrderMutationOptions = {}) => {
+    const { data } = await api.post(`/purchase-orders/${id}/reject`, {
+      expectedVersion: options.expectedVersion,
+      reason,
+    }, mutationConfig('purchase-order-reject', options));
     return data;
   },
 
-  receive: async (id: string, items: Array<{ itemId: string; receivedQty: number }>) => {
-    const { data } = await api.post(`/purchase-orders/${id}/receive`, { items });
+  order: async (id: string, options: PurchaseOrderMutationOptions = {}) => {
+    const { data } = await api.post(`/purchase-orders/${id}/order`, {
+      expectedVersion: options.expectedVersion,
+    }, mutationConfig('purchase-order-send', options));
     return data;
   },
 
-  cancel: async (id: string) => {
-    const { data } = await api.post(`/purchase-orders/${id}/cancel`);
+  receiveDurable: async (id: string, items: PurchaseOrderReceiptItem[], options: PurchaseOrderMutationOptions = {}) => {
+    const { data } = await api.post(`/purchase-orders/${id}/receive`, { items }, mutationConfig('purchase-receipt', options));
+    return data;
+  },
+
+  /** Backwards-compatible name for callers that submit a durable receipt. */
+  receive: async (id: string, items: PurchaseOrderReceiptItem[], options: PurchaseOrderMutationOptions = {}) => {
+    return purchaseOrdersAPI.receiveDurable(id, items, options);
+  },
+
+  cancel: async (id: string, options: PurchaseOrderMutationOptions = {}) => {
+    const { data } = await api.post(`/purchase-orders/${id}/cancel`, {
+      expectedVersion: options.expectedVersion,
+    }, mutationConfig('purchase-order-cancel', options));
     return data;
   },
 

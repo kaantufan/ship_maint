@@ -10,6 +10,7 @@ const {
   mockExportToCSV,
   mockExportToJSON,
   mockExportToPDF,
+  mockResolveInventoryReaderScope,
 } = vi.hoisted(() => ({
   mockAssertFacilityAccess: vi.fn(),
   mockGetAssignedFacilityIds: vi.fn(),
@@ -18,6 +19,7 @@ const {
   mockExportToCSV: vi.fn(),
   mockExportToJSON: vi.fn(),
   mockExportToPDF: vi.fn(),
+  mockResolveInventoryReaderScope: vi.fn(),
 }));
 
 vi.mock('../middleware', () => ({
@@ -31,6 +33,19 @@ vi.mock('../middleware/facilityAccess', () => ({
 
 vi.mock('../config/tenantPrisma', () => ({
   getTenantPrisma: mockGetTenantPrisma,
+}));
+
+vi.mock('../services/facilityScopeService', () => ({
+  FacilityScopeError: class FacilityScopeError extends Error {
+    status: number;
+    code: string;
+    constructor(status: number, code: string, message: string) {
+      super(message);
+      this.status = status;
+      this.code = code;
+    }
+  },
+  resolveInventoryReaderScope: mockResolveInventoryReaderScope,
 }));
 
 vi.mock('../services/reporting/reportEngine', () => ({
@@ -48,6 +63,7 @@ vi.mock('../config/logger', () => ({
 }));
 
 import reportsRouter from './reports';
+import { FacilityScopeError } from '../services/facilityScopeService';
 
 function createReportDb() {
   return {
@@ -119,9 +135,95 @@ beforeEach(() => {
   mockExportToCSV.mockReturnValue('name,count\nopen,1');
   mockExportToJSON.mockReturnValue('{"ok":true}');
   mockExportToPDF.mockResolvedValue(Buffer.from('pdf'));
+  mockResolveInventoryReaderScope.mockImplementation((_db, user, facilityId) => Promise.resolve({
+    companyId: user.companyId,
+    facilityIds: facilityId ? [facilityId] : ['facility-a'],
+  }));
 });
 
 describe('reports route access control', () => {
+  it.each([
+    [UserRole.SUPER_ADMIN, true],
+    [UserRole.ADMIN, true],
+    [UserRole.MANAGER, true],
+    [UserRole.TECHNICIAN, false],
+    [UserRole.VIEWER, false],
+    [UserRole.REQUESTER, false],
+  ])('locks report generation minimum role for %s', (role, allowed) => {
+    const roleMiddleware = getRouteStack('post', '/generate')[1];
+    const req = createMockReq({ user: createMockUser({ role }) });
+    const res = createResponse();
+    const next = vi.fn();
+
+    roleMiddleware(req, res, next);
+
+    if (allowed) {
+      expect(next).toHaveBeenCalledOnce();
+    } else {
+      expect(next).not.toHaveBeenCalled();
+      expect(res.statusCode).toBe(403);
+      expect(res.body.error).toEqual({
+        code: 'INSUFFICIENT_ROLE',
+        message: 'This action requires at least MANAGER role',
+      });
+    }
+  });
+
+  it.each([
+    [UserRole.SUPER_ADMIN, true],
+    [UserRole.ADMIN, true],
+    [UserRole.MANAGER, true],
+    [UserRole.TECHNICIAN, true],
+    [UserRole.VIEWER, true],
+    [UserRole.REQUESTER, false],
+  ])('locks saved report regeneration/export minimum role for %s', (role, allowed) => {
+    for (const [method, path] of [
+      ['get', '/:id'],
+      ['get', '/:id/export/:format'],
+    ] as const) {
+      const roleMiddleware = getRouteStack(method, path)[1];
+      const req = createMockReq({ user: createMockUser({ role }) });
+      const res = createResponse();
+      const next = vi.fn();
+
+      roleMiddleware(req, res, next);
+
+      if (allowed) {
+        expect(next).toHaveBeenCalledOnce();
+      } else {
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.code).toBe('INSUFFICIENT_ROLE');
+      }
+    }
+  });
+
+  it.each([
+    [UserRole.SUPER_ADMIN, null],
+    [UserRole.ADMIN, null],
+    [UserRole.MANAGER, ['facility-a']],
+  ])('derives non-persisted generation scope for %s', async (role, facilityIds) => {
+    mockResolveInventoryReaderScope.mockResolvedValueOnce({ companyId: 'company-1', facilityIds });
+    const handler = getHandler('post', '/generate');
+    const req = createMockReq({
+      user: createMockUser({ role }),
+      body: { reportType: 'INVENTORY_STATUS', filters: {} },
+    });
+    const res = createResponse();
+
+    await handler(req, res);
+
+    expect(mockResolveInventoryReaderScope).toHaveBeenCalledWith(db, req.user, undefined);
+    expect(mockGenerateReport).toHaveBeenCalledWith(
+      'INVENTORY_STATUS',
+      expect.objectContaining({ companyId: 'company-1', facilityId: undefined }),
+      { inventoryScope: { companyId: 'company-1', facilityIds } },
+    );
+    expect(db.report.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ filters: {} }),
+    }));
+  });
+
   it.each([
     ['get', '/'],
     ['get', '/:id'],
@@ -183,7 +285,7 @@ describe('reports route access control', () => {
     expect(mockGenerateReport).not.toHaveBeenCalled();
   });
 
-  it('keeps the company-global inventory report admin-only', async () => {
+  it('allows a manager to generate inventory for an assigned selected facility', async () => {
     const handler = getHandler('post', '/generate');
     const req = createMockReq({
       user: createMockUser({ role: UserRole.MANAGER }),
@@ -193,9 +295,49 @@ describe('reports route access control', () => {
 
     await handler(req, res);
 
+    expect(mockResolveInventoryReaderScope).toHaveBeenCalledWith(db, req.user, 'facility-a');
+    expect(mockGenerateReport).toHaveBeenCalledWith(
+      'INVENTORY_STATUS',
+      expect.objectContaining({ companyId: 'company-1', facilityId: 'facility-a' }),
+      { inventoryScope: { companyId: 'company-1', facilityIds: ['facility-a'] } },
+    );
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('rejects a revoked inventory selector before generation', async () => {
+    mockResolveInventoryReaderScope.mockRejectedValueOnce(
+      new FacilityScopeError(403, 'FACILITY_ACCESS_DENIED', 'You do not have access to this facility'),
+    );
+    const handler = getHandler('post', '/generate');
+    const req = createMockReq({
+      user: createMockUser({ role: UserRole.MANAGER }),
+      body: { reportType: 'INVENTORY_STATUS', filters: { facilityId: 'facility-revoked' } },
+    });
+    const res = createResponse();
+
+    await handler(req, res);
+
     expect(res.statusCode).toBe(403);
-    expect(res.body.error.code).toBe('COMPANY_WIDE_REPORT_FORBIDDEN');
+    expect(res.body.error.code).toBe('FACILITY_ACCESS_DENIED');
     expect(mockGenerateReport).not.toHaveBeenCalled();
+  });
+
+  it('rejects structured facility selectors before scope resolution', async () => {
+    const handler = getHandler('post', '/generate');
+    const req = createMockReq({
+      user: createMockUser({ role: UserRole.MANAGER }),
+      body: { reportType: 'INVENTORY_STATUS', filters: { facilityId: ['facility-a'] } },
+    });
+    const res = createResponse();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toEqual({
+      code: 'INVALID_REPORT_FILTERS',
+      message: 'facilityId must be a non-empty string',
+    });
+    expect(mockResolveInventoryReaderScope).not.toHaveBeenCalled();
   });
 
   it('allows an admin company-wide report and returns backward-compatible presentation aliases', async () => {
@@ -343,11 +485,6 @@ describe('reports route access control', () => {
       { technicianId: 'technician-1' },
       'technicianId is not supported for MAINTENANCE_COST',
     ],
-    [
-      'INVENTORY_STATUS',
-      { facilityId: 'facility-a' },
-      'facilityId is not supported for INVENTORY_STATUS because inventory is company-wide',
-    ],
   ])('rejects filters that %s cannot apply instead of silently ignoring them', async (
     reportType,
     requestFilters,
@@ -371,6 +508,95 @@ describe('reports route access control', () => {
 });
 
 describe('saved report isolation', () => {
+  it.each([
+    [UserRole.SUPER_ADMIN, null],
+    [UserRole.ADMIN, null],
+    [UserRole.MANAGER, ['facility-a']],
+    [UserRole.TECHNICIAN, ['facility-a']],
+    [UserRole.VIEWER, ['facility-a']],
+  ])('re-derives current inventory scope for saved report reads as %s', async (role, facilityIds) => {
+    db.report.findFirst.mockResolvedValue(savedReport({
+      reportType: 'INVENTORY_STATUS',
+      filters: {},
+    }));
+    mockResolveInventoryReaderScope.mockResolvedValueOnce({ companyId: 'company-1', facilityIds });
+    const handler = getHandler('get', '/:id');
+    const req = createMockReq({
+      user: createMockUser({ role }),
+      params: { id: 'report-1' },
+    });
+    const res = createResponse();
+
+    await handler(req, res);
+
+    expect(mockGenerateReport).toHaveBeenCalledWith(
+      'INVENTORY_STATUS',
+      expect.objectContaining({ companyId: 'company-1' }),
+      { inventoryScope: { companyId: 'company-1', facilityIds } },
+    );
+    expect(res.statusCode).toBe(200);
+  });
+
+  it.each([
+    [UserRole.SUPER_ADMIN, null],
+    [UserRole.ADMIN, null],
+    [UserRole.MANAGER, ['facility-a']],
+    [UserRole.TECHNICIAN, ['facility-a']],
+    [UserRole.VIEWER, ['facility-a']],
+  ])('re-derives current inventory scope for saved report exports as %s', async (role, facilityIds) => {
+    db.report.findFirst.mockResolvedValue(savedReport({
+      reportType: 'INVENTORY_STATUS',
+      filters: {},
+    }));
+    mockResolveInventoryReaderScope.mockResolvedValueOnce({ companyId: 'company-1', facilityIds });
+    const handler = getHandler('get', '/:id/export/:format');
+    const req = createMockReq({
+      user: createMockUser({ role }),
+      params: { id: 'report-1', format: 'json' },
+    });
+    const res = createResponse();
+
+    await handler(req, res);
+
+    expect(mockGenerateReport).toHaveBeenCalledWith(
+      'INVENTORY_STATUS',
+      expect.objectContaining({ companyId: 'company-1' }),
+      { inventoryScope: { companyId: 'company-1', facilityIds } },
+    );
+    expect(mockExportToJSON).toHaveBeenCalledOnce();
+    expect(res.statusCode).toBe(200);
+  });
+
+  it.each([
+    UserRole.MANAGER,
+    UserRole.TECHNICIAN,
+    UserRole.VIEWER,
+  ])('passes an empty current assignment scope to saved inventory reads for %s', async (role) => {
+    db.report.findFirst.mockResolvedValue(savedReport({
+      reportType: 'INVENTORY_STATUS',
+      filters: {},
+    }));
+    mockResolveInventoryReaderScope.mockResolvedValueOnce({
+      companyId: 'company-1',
+      facilityIds: [],
+    });
+    const handler = getHandler('get', '/:id');
+    const req = createMockReq({
+      user: createMockUser({ role }),
+      params: { id: 'report-1' },
+    });
+    const res = createResponse();
+
+    await handler(req, res);
+
+    expect(mockGenerateReport).toHaveBeenCalledWith(
+      'INVENTORY_STATUS',
+      expect.objectContaining({ companyId: 'company-1' }),
+      { inventoryScope: { companyId: 'company-1', facilityIds: [] } },
+    );
+    expect(res.statusCode).toBe(200);
+  });
+
   it('lists only canonical assigned-facility reports for non-admin users', async () => {
     const generatedAt = new Date('2026-07-11T10:00:00.000Z');
     mockGetAssignedFacilityIds.mockResolvedValue(['facility-a', 'facility-b']);
@@ -505,7 +731,7 @@ describe('saved report isolation', () => {
     expect(res.body.data.rows).toEqual([{ name: 'Tech One', assigned: 2 }]);
   });
 
-  it('blocks saved inventory reports for non-admin users even if they contain an assigned facilityId', async () => {
+  it('re-resolves current actor scope before regenerating a saved inventory report', async () => {
     db.report.findFirst.mockResolvedValue(savedReport({ reportType: 'INVENTORY_STATUS' }));
     const handler = getHandler('get', '/:id');
     const req = createMockReq({
@@ -516,9 +742,13 @@ describe('saved report isolation', () => {
 
     await handler(req, res);
 
-    expect(res.statusCode).toBe(403);
-    expect(res.body.error.code).toBe('COMPANY_WIDE_REPORT_FORBIDDEN');
-    expect(mockGenerateReport).not.toHaveBeenCalled();
+    expect(mockResolveInventoryReaderScope).toHaveBeenCalledWith(db, req.user, 'facility-a');
+    expect(mockGenerateReport).toHaveBeenCalledWith(
+      'INVENTORY_STATUS',
+      expect.objectContaining({ facilityId: 'facility-a' }),
+      { inventoryScope: { companyId: 'company-1', facilityIds: ['facility-a'] } },
+    );
+    expect(res.statusCode).toBe(200);
   });
 
   it('rejects a saved report whose legacy filter is unsupported by its report type', async () => {

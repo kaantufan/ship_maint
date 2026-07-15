@@ -36,6 +36,7 @@ logs/
 
 # All .env variants (Kaan added 2026-04-23)
 .env.*
+!.env.example
 !.env.*.example
 
 # Claude Code — local-only settings (may contain user-specific paths/secrets)

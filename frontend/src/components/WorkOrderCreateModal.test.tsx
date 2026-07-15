@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -39,25 +39,58 @@ vi.mock('./Modal', () => ({
 
 import WorkOrderCreateModal from './WorkOrderCreateModal';
 
-function renderModal() {
-    const client = new QueryClient({
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+        resolve = resolvePromise;
+        reject = rejectPromise;
+    });
+    return { promise, resolve, reject };
+}
+
+function apiError(status: number) {
+    return { response: { status } };
+}
+
+function renderModal(
+    overrides: Partial<React.ComponentProps<typeof WorkOrderCreateModal>> = {},
+    providedClient?: QueryClient,
+) {
+    const client = providedClient || new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
 
-    return render(
+    const props: React.ComponentProps<typeof WorkOrderCreateModal> = {
+        isOpen: true,
+        onClose: vi.fn(),
+        facilities: [
+            { id: 'facility-1', name: 'North Plant' },
+            { id: 'facility-2', name: 'South Plant' },
+        ],
+        canAssign: true,
+        currentFacilityId: null,
+        ...overrides,
+    };
+
+    const rendered = render(
         <QueryClientProvider client={client}>
-            <WorkOrderCreateModal
-                isOpen
-                onClose={vi.fn()}
-                facilities={[
-                    { id: 'facility-1', name: 'North Plant' },
-                    { id: 'facility-2', name: 'South Plant' },
-                ]}
-                canAssign
-                currentFacilityId={null}
-            />
+            <WorkOrderCreateModal {...props} />
         </QueryClientProvider>,
     );
+
+    return {
+        ...rendered,
+        client,
+        rerenderModal(next: Partial<typeof props>) {
+            Object.assign(props, next);
+            rendered.rerender(
+                <QueryClientProvider client={client}>
+                    <WorkOrderCreateModal {...props} />
+                </QueryClientProvider>,
+            );
+        },
+    };
 }
 
 describe('WorkOrderCreateModal facility-scoped assignment', () => {
@@ -102,5 +135,398 @@ describe('WorkOrderCreateModal facility-scoped assignment', () => {
         await waitFor(() => expect(assignee).toHaveValue(''));
         expect(await screen.findByRole('option', { name: 'Grace Tech (Lead)' })).toBeInTheDocument();
         expect(screen.queryByRole('option', { name: 'Ada Tech (Senior)' })).not.toBeInTheDocument();
+    });
+});
+
+describe('WorkOrderCreateModal deterministic component cascade', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        localStorage.clear();
+        mocks.getTechnicianSuggestions.mockResolvedValue({ data: [] });
+        mocks.getAssignablePersonnel.mockResolvedValue({ data: [] });
+    });
+
+    it('shows explicit facility prerequisites and does not request cascade data', () => {
+        renderModal();
+
+        expect(screen.getByRole('combobox', { name: 'System' })).toBeDisabled();
+        expect(screen.getByRole('combobox', { name: 'System' })).toHaveTextContent('components.selectFacilityFirst');
+        expect(screen.getByRole('combobox', { name: 'Part' })).toBeDisabled();
+        expect(screen.getByRole('combobox', { name: 'Part' })).toHaveTextContent('components.selectFacilityFirst');
+        expect(mocks.clientGet).not.toHaveBeenCalled();
+    });
+
+    it('renders distinct system loading, empty, and error states with retry', async () => {
+        const user = userEvent.setup();
+        const pending = deferred<{ data: { data: never[] } }>();
+        mocks.clientGet.mockReturnValueOnce(pending.promise);
+        renderModal();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        expect(await screen.findByText('components.systemsLoading')).toBeInTheDocument();
+        pending.resolve({ data: { data: [] } });
+        expect(await screen.findByText('components.systemsEmpty')).toBeInTheDocument();
+
+        mocks.clientGet.mockRejectedValueOnce(new Error('systems unavailable'));
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-2');
+        expect(await screen.findByText('components.systemsLoadError')).toBeInTheDocument();
+        mocks.clientGet.mockResolvedValueOnce({ data: { data: [{ id: 'system-1', name: 'Engine' }] } });
+        await user.click(screen.getByRole('button', { name: 'components.retry' }));
+        expect(await screen.findByRole('option', { name: 'Engine' })).toBeInTheDocument();
+    });
+
+    it('writes canonical arrays to the shared systems and parts cache keys', async () => {
+        const user = userEvent.setup();
+        mocks.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
+            ? [{ id: 'system-1', name: 'Engine' }]
+            : [{ id: 'part-1', name: 'Spark Plug' }] } }));
+        const view = renderModal();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(await screen.findByRole('combobox', { name: 'System' }), 'system-1');
+        await screen.findByRole('option', { name: 'Spark Plug' });
+
+        expect(view.client.getQueryData(['systems', 'facility-1'])).toEqual([{ id: 'system-1', name: 'Engine' }]);
+        expect(view.client.getQueryData(['parts', 'system-1', 'facility-1'])).toEqual([{ id: 'part-1', name: 'Spark Plug' }]);
+    });
+
+    it('renders component prerequisite, loading, empty, and error states with retry', async () => {
+        const user = userEvent.setup();
+        const partsPending = deferred<{ data: { data: never[] } }>();
+        mocks.clientGet.mockImplementation((url: string) => {
+            if (url === '/systems') return Promise.resolve({ data: { data: [{ id: 'system-1', name: 'Engine' }, { id: 'system-2', name: 'Auxiliary' }] } });
+            return partsPending.promise;
+        });
+        renderModal();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        expect(screen.getByRole('combobox', { name: 'Part' })).toHaveTextContent('components.selectSystemFirst');
+        await user.selectOptions(await screen.findByRole('combobox', { name: 'System' }), 'system-1');
+        expect(await screen.findByText('components.partsLoading')).toBeInTheDocument();
+        partsPending.resolve({ data: { data: [] } });
+        expect(await screen.findByText('components.partsEmpty')).toBeInTheDocument();
+
+        mocks.clientGet.mockRejectedValueOnce(new Error('parts unavailable'));
+        await user.selectOptions(screen.getByRole('combobox', { name: 'System' }), 'system-2');
+        expect(await screen.findByText('components.partsLoadError')).toBeInTheDocument();
+        mocks.clientGet.mockResolvedValueOnce({ data: { data: [{ id: 'part-2', name: 'Filter' }] } });
+        const partCallsBeforeRetry = mocks.clientGet.mock.calls.filter(([url]) => url === '/parts').length;
+        await user.click(screen.getByRole('button', { name: 'components.retry' }));
+        const partCalls = () => mocks.clientGet.mock.calls.filter(([url]) => url === '/parts');
+        await waitFor(() => expect(partCalls()).toHaveLength(partCallsBeforeRetry + 1));
+        expect(partCalls()[partCalls().length - 1]?.[1]?.params).toEqual({ systemId: 'system-2' });
+        expect(await screen.findByRole('option', { name: 'Filter' })).toBeInTheDocument();
+    });
+
+    it('clears descendants and reports access changes for exact 403 responses', async () => {
+        const user = userEvent.setup();
+        mocks.clientGet.mockImplementation((url: string) => url === '/systems'
+            ? Promise.resolve({ data: { data: [{ id: 'system-1', name: 'Engine' }] } })
+            : Promise.reject(apiError(403)));
+        renderModal();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.type(screen.getByPlaceholderText('workOrders.workOrderTitle'), 'Revoked component access');
+        const system = await screen.findByRole('combobox', { name: 'System' });
+        await user.selectOptions(system, 'system-1');
+
+        expect(await screen.findByText('components.accessChanged')).toBeInTheDocument();
+        expect(screen.getByRole('combobox', { name: 'Part' })).toHaveValue('');
+        expect(system).toHaveValue('');
+        expect(screen.getByRole('button', { name: 'common.create' })).toBeDisabled();
+        const retry = screen.getByRole('button', { name: 'components.retry' });
+        const systemsCallsBeforeRetry = mocks.clientGet.mock.calls.filter(([url]) => url === '/systems').length;
+        await user.click(retry);
+        await waitFor(() => expect(mocks.clientGet.mock.calls.filter(([url]) => url === '/systems')).toHaveLength(systemsCallsBeforeRetry + 1));
+    });
+
+    it('fails closed when system access changes with an exact 403 response', async () => {
+        const user = userEvent.setup();
+        mocks.clientGet.mockRejectedValue(apiError(403));
+        renderModal();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+
+        expect(await screen.findByText('components.accessChanged')).toBeInTheDocument();
+        expect(screen.getByRole('combobox', { name: 'System' })).toHaveValue('');
+        expect(screen.getByRole('combobox', { name: 'Part' })).toHaveValue('');
+        expect(screen.getByRole('button', { name: 'components.retry' })).toBeInTheDocument();
+    });
+
+    it('ignores stale facility and system responses during rapid switching', async () => {
+        const user = userEvent.setup();
+        const oldSystems = deferred<{ data: { data: Array<{ id: string; name: string }> } }>();
+        const oldParts = deferred<{ data: { data: Array<{ id: string; name: string }> } }>();
+        mocks.clientGet.mockImplementation((url: string, config: { params: Record<string, string> }) => {
+            if (url === '/systems' && config.params.facilityId === 'facility-1') return oldSystems.promise;
+            if (url === '/systems') return Promise.resolve({ data: { data: [
+                { id: 'system-old', name: 'Old South Engine' },
+                { id: 'system-2', name: 'South Engine' },
+            ] } });
+            if (config.params.systemId === 'system-old') return oldParts.promise;
+            return Promise.resolve({ data: { data: [{ id: 'part-2', name: 'South Filter' }] } });
+        });
+        const view = renderModal();
+
+        const facility = screen.getByRole('combobox', { name: /^Facility \*$/ });
+        await user.selectOptions(facility, 'facility-1');
+        await user.selectOptions(facility, 'facility-2');
+        expect(await screen.findByRole('option', { name: 'South Engine' })).toBeInTheDocument();
+        oldSystems.resolve({ data: { data: [{ id: 'system-old', name: 'Stale Engine' }] } });
+        await oldSystems.promise;
+        await Promise.resolve();
+        expect(view.client.getQueryData(['systems', 'facility-1'])).toBeUndefined();
+        expect(screen.queryByRole('option', { name: 'Stale Engine' })).not.toBeInTheDocument();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: 'System' }), 'system-old');
+        await user.selectOptions(screen.getByRole('combobox', { name: 'System' }), 'system-2');
+        expect(await screen.findByRole('option', { name: 'South Filter' })).toBeInTheDocument();
+        oldParts.resolve({ data: { data: [{ id: 'part-old', name: 'Stale Filter' }] } });
+        await oldParts.promise;
+        await Promise.resolve();
+        expect(view.client.getQueryData(['parts', 'system-old', 'facility-2'])).toBeUndefined();
+        expect(screen.queryByRole('option', { name: 'Stale Filter' })).not.toBeInTheDocument();
+    });
+
+    it('hides preseeded options during authoritative reopen and fails closed on deferred 403', async () => {
+        const user = userEvent.setup();
+        const firstRequest = deferred<never>();
+        const secondRequest = deferred<never>();
+        mocks.clientGet.mockReturnValueOnce(firstRequest.promise).mockReturnValueOnce(secondRequest.promise);
+        mocks.create.mockResolvedValue({});
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+        client.setQueryData(['systems', 'facility-1'], [{ id: 'stale-system', name: 'Revoked Engine' }]);
+        const view = renderModal({ currentFacilityId: 'facility-1' }, client);
+
+        const system = screen.getByRole('combobox', { name: 'System' });
+        expect(system).toBeDisabled();
+        expect(screen.queryByRole('option', { name: 'Revoked Engine' })).not.toBeInTheDocument();
+        await waitFor(() => expect(mocks.clientGet.mock.calls.filter(([url]) => url === '/systems')).toHaveLength(1));
+        firstRequest.reject(apiError(403));
+        expect(await screen.findByText('components.accessChanged')).toBeInTheDocument();
+
+        view.rerenderModal({ isOpen: false });
+        view.rerenderModal({ isOpen: true });
+        await waitFor(() => expect(mocks.clientGet.mock.calls.filter(([url]) => url === '/systems')).toHaveLength(2));
+        const reopenedSystem = screen.getByRole('combobox', { name: 'System' });
+        const reopenedPart = screen.getByRole('combobox', { name: 'Part' });
+        expect(reopenedSystem).toBeDisabled();
+        expect(reopenedSystem).toHaveValue('');
+        expect(reopenedPart).toHaveValue('');
+        expect(screen.queryByRole('option', { name: 'Revoked Engine' })).not.toBeInTheDocument();
+        await user.type(screen.getByPlaceholderText('workOrders.workOrderTitle'), 'Authorized scope check');
+        expect(screen.getByRole('button', { name: 'common.create' })).toBeDisabled();
+        expect(mocks.create).not.toHaveBeenCalled();
+        secondRequest.reject(apiError(403));
+        await screen.findByText('components.accessChanged');
+    });
+
+    it('hides preseeded component options until authoritative access is confirmed', async () => {
+        const user = userEvent.setup();
+        const partsRequest = deferred<never>();
+        mocks.clientGet.mockImplementation((url: string) => url === '/systems'
+            ? Promise.resolve({ data: { data: [{ id: 'system-1', name: 'Engine' }] } })
+            : partsRequest.promise);
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+        client.setQueryData(['parts', 'system-1', 'facility-1'], [{ id: 'revoked-part', name: 'Revoked Filter' }]);
+        renderModal({ currentFacilityId: 'facility-1' }, client);
+
+        await screen.findByRole('option', { name: 'Engine' });
+        await user.selectOptions(screen.getByRole('combobox', { name: 'System' }), 'system-1');
+        const part = screen.getByRole('combobox', { name: 'Part' });
+        expect(part).toBeDisabled();
+        expect(screen.queryByRole('option', { name: 'Revoked Filter' })).not.toBeInTheDocument();
+        await waitFor(() => expect(mocks.clientGet.mock.calls.filter(([url]) => url === '/parts')).toHaveLength(1));
+        partsRequest.reject(apiError(403));
+        expect(await screen.findByText('components.accessChanged')).toBeInTheDocument();
+        expect(screen.getByRole('combobox', { name: 'System' })).toHaveValue('');
+        expect(part).toHaveValue('');
+    });
+
+    it('clears selected descendants synchronously on facility and system changes', async () => {
+        const user = userEvent.setup();
+        const nextSystems = deferred<{ data: { data: never[] } }>();
+        mocks.clientGet.mockImplementation((url: string, config: { params: Record<string, string> }) => {
+            if (url === '/systems' && config.params.facilityId === 'facility-2') return nextSystems.promise;
+            if (url === '/systems') return Promise.resolve({ data: { data: [{ id: 'system-1', name: 'Engine' }, { id: 'system-2', name: 'Auxiliary' }] } });
+            return Promise.resolve({ data: { data: [{ id: 'part-1', name: 'Spark Plug' }] } });
+        });
+        renderModal();
+
+        const facility = screen.getByRole('combobox', { name: /^Facility \*$/ });
+        const system = screen.getByRole('combobox', { name: 'System' });
+        const part = screen.getByRole('combobox', { name: 'Part' });
+        await user.selectOptions(facility, 'facility-1');
+        await user.selectOptions(system, 'system-1');
+        await user.selectOptions(part, 'part-1');
+
+        fireEvent.change(system, { target: { value: 'system-2' } });
+        expect(part).toHaveValue('');
+        await screen.findByRole('option', { name: 'Spark Plug' });
+        await user.selectOptions(part, 'part-1');
+        fireEvent.change(facility, { target: { value: 'facility-2' } });
+        expect(system).toHaveValue('');
+        expect(part).toHaveValue('');
+    });
+
+    it('blocks preselected cascade submission during a deferred refetch and after a 500 error', async () => {
+        const user = userEvent.setup();
+        mocks.create.mockResolvedValue({});
+        mocks.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
+            ? [{ id: 'system-1', name: 'Engine' }]
+            : [{ id: 'part-1', name: 'Spark Plug' }] } }));
+        const view = renderModal();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(await screen.findByRole('combobox', { name: 'System' }), 'system-1');
+        await user.selectOptions(await screen.findByRole('combobox', { name: 'Part' }), 'part-1');
+        await user.type(screen.getByPlaceholderText('workOrders.workOrderTitle'), 'Replace spark plug');
+
+        const refetch = deferred<{ data: { data: never[] } }>();
+        mocks.clientGet.mockImplementation((url: string) => url === '/systems'
+            ? refetch.promise
+            : Promise.resolve({ data: { data: [{ id: 'part-1', name: 'Spark Plug' }] } }));
+        const refetchPromise = view.client.refetchQueries({ queryKey: ['systems', 'facility-1'], exact: true });
+        await screen.findByText('components.systemsLoading');
+
+        const create = screen.getByRole('button', { name: 'common.create' }) as HTMLButtonElement;
+        expect(create).toBeDisabled();
+        create.disabled = false;
+        fireEvent.click(create);
+        expect(mocks.create).not.toHaveBeenCalled();
+        create.disabled = true;
+
+        refetch.reject(new Error('systems unavailable'));
+        await refetchPromise;
+        await screen.findByText('components.systemsLoadError');
+        expect(create).toBeDisabled();
+        create.disabled = false;
+        fireEvent.click(create);
+        expect(mocks.create).not.toHaveBeenCalled();
+        create.disabled = true;
+    });
+
+    it('reconciles a selected system omitted by an authoritative 200 before creating', async () => {
+        const user = userEvent.setup();
+        mocks.create.mockResolvedValue({});
+        mocks.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
+            ? [{ id: 'system-1', name: 'Engine' }]
+            : [{ id: 'part-1', name: 'Spark Plug' }] } }));
+        const view = renderModal();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        const system = await screen.findByRole('combobox', { name: 'System' });
+        const part = screen.getByRole('combobox', { name: 'Part' });
+        await user.selectOptions(system, 'system-1');
+        await user.selectOptions(await screen.findByRole('combobox', { name: 'Part' }), 'part-1');
+        await user.type(screen.getByPlaceholderText('workOrders.workOrderTitle'), 'Reconciled work order');
+
+        mocks.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
+            ? [{ id: 'system-2', name: 'Auxiliary' }]
+            : [{ id: 'part-1', name: 'Spark Plug' }] } }));
+        await view.client.refetchQueries({ queryKey: ['systems', 'facility-1'], exact: true });
+
+        await waitFor(() => expect(system).toHaveValue(''));
+        expect(part).toHaveValue('');
+        await user.click(screen.getByRole('button', { name: 'common.create' }));
+        await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+        expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('systemId');
+        expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('partId');
+    });
+
+    it('reconciles a selected component omitted by an authoritative 200 before creating', async () => {
+        const user = userEvent.setup();
+        mocks.create.mockResolvedValue({});
+        mocks.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
+            ? [{ id: 'system-1', name: 'Engine' }]
+            : [{ id: 'part-1', name: 'Spark Plug' }] } }));
+        const view = renderModal();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(await screen.findByRole('combobox', { name: 'System' }), 'system-1');
+        const part = await screen.findByRole('combobox', { name: 'Part' });
+        await user.selectOptions(part, 'part-1');
+        await user.type(screen.getByPlaceholderText('workOrders.workOrderTitle'), 'Reconciled component');
+
+        mocks.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
+            ? [{ id: 'system-1', name: 'Engine' }]
+            : [{ id: 'part-2', name: 'Oil Filter' }] } }));
+        await view.client.refetchQueries({ queryKey: ['parts', 'system-1', 'facility-1'], exact: true });
+
+        await waitFor(() => expect(part).toHaveValue(''));
+        await user.click(screen.getByRole('button', { name: 'common.create' }));
+        await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+        expect(mocks.create.mock.calls[0][0]).toMatchObject({ systemId: 'system-1' });
+        expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('partId');
+    });
+
+    it('gates cached components until parent and child scopes are authoritative again', async () => {
+        const user = userEvent.setup();
+        const systemsRefetch = deferred<{ data: { data: Array<{ id: string; name: string }> } }>();
+        const partsRefetch = deferred<{ data: { data: Array<{ id: string; name: string }> } }>();
+        let systemsMode: 'initial' | 'deferred' | 'recovered' = 'initial';
+        let partsMode: 'initial' | 'deferred' = 'initial';
+        mocks.clientGet.mockImplementation((url: string) => {
+            if (url === '/systems') {
+                if (systemsMode === 'deferred') return systemsRefetch.promise;
+                return Promise.resolve({ data: { data: [{ id: 'system-1', name: 'Engine' }] } });
+            }
+            if (partsMode === 'deferred') return partsRefetch.promise;
+            return Promise.resolve({ data: { data: [{ id: 'part-1', name: 'Spark Plug' }] } });
+        });
+        const view = renderModal();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(await screen.findByRole('combobox', { name: 'System' }), 'system-1');
+        const part = await screen.findByRole('combobox', { name: 'Part' });
+        await user.selectOptions(part, 'part-1');
+
+        systemsMode = 'deferred';
+        partsMode = 'deferred';
+        const parentRefetch = view.client.refetchQueries({ queryKey: ['systems', 'facility-1'], exact: true });
+        await screen.findByText('components.systemsLoading');
+        expect(part).toBeDisabled();
+        expect(screen.queryByRole('option', { name: 'Spark Plug' })).not.toBeInTheDocument();
+        expect(screen.queryByText('components.partsLoading')).not.toBeInTheDocument();
+        expect(screen.queryByText('components.partsEmpty')).not.toBeInTheDocument();
+        expect(screen.queryByText('components.partsLoadError')).not.toBeInTheDocument();
+
+        systemsRefetch.reject(new Error('systems unavailable'));
+        await parentRefetch;
+        await screen.findByText('components.systemsLoadError');
+        expect(part).toBeDisabled();
+        expect(screen.queryByRole('option', { name: 'Spark Plug' })).not.toBeInTheDocument();
+        expect(screen.queryByText('components.partsLoading')).not.toBeInTheDocument();
+        expect(screen.queryByText('components.partsEmpty')).not.toBeInTheDocument();
+        expect(screen.queryByText('components.partsLoadError')).not.toBeInTheDocument();
+
+        systemsMode = 'recovered';
+        await user.click(screen.getByRole('button', { name: 'components.retry' }));
+        await waitFor(() => expect(mocks.clientGet.mock.calls.filter(([url]) => url === '/parts')).toHaveLength(2));
+        expect(await screen.findByText('components.partsLoading')).toBeInTheDocument();
+        expect(part).toBeDisabled();
+        expect(screen.queryByRole('option', { name: 'Spark Plug' })).not.toBeInTheDocument();
+
+        partsRefetch.resolve({ data: { data: [{ id: 'part-1', name: 'Spark Plug' }] } });
+        expect(await screen.findByRole('option', { name: 'Spark Plug' })).toBeInTheDocument();
+        expect(part).not.toBeDisabled();
+    });
+
+    it('clears cascade selections across close and reopen', async () => {
+        const user = userEvent.setup();
+        mocks.clientGet.mockImplementation((url: string) => Promise.resolve({ data: { data: url === '/systems'
+            ? [{ id: 'system-1', name: 'Engine' }]
+            : [{ id: 'part-1', name: 'Spark Plug' }] } }));
+        const view = renderModal();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: /^Facility \*$/ }), 'facility-1');
+        await user.selectOptions(await screen.findByRole('combobox', { name: 'System' }), 'system-1');
+        await user.selectOptions(await screen.findByRole('combobox', { name: 'Part' }), 'part-1');
+        view.rerenderModal({ isOpen: false });
+        view.rerenderModal({ isOpen: true });
+
+        expect(screen.getByRole('combobox', { name: /^Facility \*$/ })).toHaveValue('');
+        expect(screen.getByRole('combobox', { name: 'System' })).toHaveValue('');
+        expect(screen.getByRole('combobox', { name: 'Part' })).toHaveValue('');
     });
 });

@@ -9,6 +9,7 @@ import { renderEmailTemplate, EmailTemplateId } from '../templates/emailTemplate
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { sendSSEToUser } from '../routes/notificationStream';
 import logger from '../config/logger';
+import { isProcurementNotificationEvent } from './procurementNotificationPolicy';
 
 // Channel types that can be toggled per user
 type NotificationChannel = 'EMAIL' | 'IN_APP';
@@ -34,7 +35,7 @@ const VALID_EMAIL_TEMPLATES = new Set<string>([
   // Survey (2)
   'SURVEY_DUE', 'SURVEY_OVERDUE',
   // Reports & System (3)
-  'SCHEDULED_REPORT', 'COUNTER_THRESHOLD', 'SYSTEM_ALERT',
+  'SCHEDULED_REPORT', 'COUNTER_THRESHOLD', 'SYSTEM_ALERT', 'PROCUREMENT_EVENT',
 ]);
 
 // Critical notification types that should send email even if preferences disabled (fallback)
@@ -144,7 +145,10 @@ async function getChannelPreferences(
   userId: string,
   type: string,
 ): Promise<Record<NotificationChannel, boolean>> {
-  const defaults: Record<NotificationChannel, boolean> = { EMAIL: true, IN_APP: true };
+  const defaults: Record<NotificationChannel, boolean> = {
+    EMAIL: !isProcurementNotificationEvent(type),
+    IN_APP: true,
+  };
 
   try {
     const db = getTenantPrisma(companyId);
@@ -211,6 +215,16 @@ function mapToNotificationType(type: string): string {
     SCHEDULED_REPORT: 'SYSTEM_ALERT',
     COUNTER_THRESHOLD: 'RUNNING_HOURS_DUE',
     SYSTEM_ALERT: 'SYSTEM_ALERT',
+    MATERIAL_REQUEST_SUBMITTED: 'MATERIAL_REQUEST_SUBMITTED',
+    MATERIAL_REQUEST_APPROVED: 'MATERIAL_REQUEST_APPROVED',
+    MATERIAL_REQUEST_REJECTED: 'MATERIAL_REQUEST_REJECTED',
+    MATERIAL_REQUEST_CONVERTED: 'MATERIAL_REQUEST_CONVERTED',
+    PURCHASE_ORDER_APPROVAL_REQUIRED: 'PURCHASE_ORDER_APPROVAL_REQUIRED',
+    PURCHASE_ORDER_APPROVED: 'PURCHASE_ORDER_APPROVED',
+    PURCHASE_ORDER_REJECTED: 'PURCHASE_ORDER_REJECTED',
+    PURCHASE_ORDER_CANCELLED: 'PURCHASE_ORDER_CANCELLED',
+    PURCHASE_ORDER_PARTIALLY_RECEIVED: 'PURCHASE_ORDER_PARTIALLY_RECEIVED',
+    PURCHASE_ORDER_RECEIVED: 'PURCHASE_ORDER_RECEIVED',
   };
   return mapping[type] || 'SYSTEM_ALERT';
 }
@@ -270,7 +284,8 @@ export async function dispatchNotification(payload: NotificationPayload): Promis
   }
 
   // EMAIL channel
-  if (emailEnabled && VALID_EMAIL_TEMPLATES.has(type)) {
+  const emailTemplateType = isProcurementNotificationEvent(type) ? 'PROCUREMENT_EVENT' : type;
+  if (emailEnabled && VALID_EMAIL_TEMPLATES.has(emailTemplateType)) {
     try {
       // Fetch tenant branding and facility info
       const [branding, facilityName] = await Promise.all([
@@ -288,7 +303,10 @@ export async function dispatchNotification(payload: NotificationPayload): Promis
         supportEmail: branding?.supportEmail,
       };
 
-      const templateResult = renderEmailTemplate(type as EmailTemplateId, mergedEmailData);
+      const templateResult = renderEmailTemplate(emailTemplateType as EmailTemplateId, {
+        ...mergedEmailData,
+        ...(isProcurementNotificationEvent(type) ? { title, message, actionUrl } : {}),
+      });
       const sent = await sendMail({
         to: userEmail,
         subject: templateResult.subject,

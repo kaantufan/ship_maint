@@ -1,0 +1,134 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const state = vi.hoisted(() => ({
+    currentFacility: { id: 'facility-1', name: 'Dock' } as { id: string; name: string } | null,
+    isOnline: true,
+    canWrite: true,
+    canManage: true,
+    navigate: vi.fn(),
+    purchaseOrdersAPI: { getAll: vi.fn(), cancel: vi.fn() },
+    suppliersAPI: { getAll: vi.fn() },
+}));
+
+vi.mock('react-router-dom', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('react-router-dom')>()),
+    useNavigate: () => state.navigate,
+}));
+vi.mock('../services/api', () => ({
+    purchaseOrdersAPI: state.purchaseOrdersAPI,
+    suppliersAPI: state.suppliersAPI,
+    createProcurementIdempotencyKey: () => 'idempotency-1',
+}));
+vi.mock('../store/facilityStore', () => ({
+    useFacilityStore: (selector: (value: { currentFacility: typeof state.currentFacility }) => unknown) => selector({ currentFacility: state.currentFacility }),
+}));
+vi.mock('../store/networkStore', () => ({
+    useNetworkStore: (selector: (value: { isOnline: boolean }) => unknown) => selector({ isOnline: state.isOnline }),
+}));
+vi.mock('../hooks/useCapabilities', () => ({
+    useCapabilities: () => ({ can: (key: string) => key === 'procurement.create' ? state.canWrite : state.canManage }),
+}));
+vi.mock('react-i18next', () => ({
+    initReactI18next: { type: '3rdParty', init: vi.fn() },
+    useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+import PurchaseOrders from './PurchaseOrders';
+
+const purchaseOrder = {
+    id: 'po-1',
+    poNumber: 'PO-2026-001',
+    status: 'DRAFT',
+    vendorName: 'Reliable Parts',
+    facility: { id: 'facility-1', name: 'Dock' },
+    _count: { items: 2 },
+    totalAmount: '120.50',
+    currency: 'EUR',
+    createdAt: '2026-07-14T10:00:00.000Z',
+    version: 4,
+};
+
+function renderPage() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    return render(
+        <QueryClientProvider client={client}>
+            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+                <PurchaseOrders />
+            </MemoryRouter>
+        </QueryClientProvider>,
+    );
+}
+
+describe('PurchaseOrders list', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        state.currentFacility = { id: 'facility-1', name: 'Dock' };
+        state.isOnline = true;
+        state.canWrite = true;
+        state.canManage = true;
+        state.purchaseOrdersAPI.getAll.mockResolvedValue({ data: { items: [purchaseOrder], total: 1 } });
+        state.purchaseOrdersAPI.cancel.mockResolvedValue({ data: purchaseOrder });
+        state.suppliersAPI.getAll.mockResolvedValue({ data: [{ id: 'supplier-1', name: 'Reliable Parts' }] });
+        vi.stubGlobal('confirm', vi.fn(() => true));
+    });
+
+    it('shows a loading state while the list request is pending', () => {
+        state.purchaseOrdersAPI.getAll.mockReturnValue(new Promise(() => {}));
+        renderPage();
+        expect(document.querySelector('.animate-spin')).toBeInTheDocument();
+    });
+
+    it('renders an actionable empty state for a user allowed to create POs', async () => {
+        state.purchaseOrdersAPI.getAll.mockResolvedValue({ data: { items: [], total: 0 } });
+        renderPage();
+
+        expect(await screen.findByText('purchaseOrders.emptyTitle')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'purchaseOrders.createFirst' }));
+        expect(state.navigate).toHaveBeenCalledWith('/purchase-orders/new');
+    });
+
+    it('hides commercial values and write actions when capability snapshot denies them', async () => {
+        state.canWrite = false;
+        state.canManage = false;
+        renderPage();
+
+        const card = await screen.findByText('PO-2026-001');
+        const container = card.closest('[class*="transition-colors"]') ?? card.parentElement?.parentElement;
+        expect(container).toBeTruthy();
+        expect(within(container as HTMLElement).getByText('procurement.supplierRestricted')).toBeInTheDocument();
+        expect(within(container as HTMLElement).queryByText('Reliable Parts')).not.toBeInTheDocument();
+        expect(within(container as HTMLElement).queryByText('purchaseOrders.total')).not.toBeInTheDocument();
+        expect(within(container as HTMLElement).queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it('filters by search and supplier, then cancels a draft with version and idempotency key', async () => {
+        const user = userEvent.setup();
+        renderPage();
+        await screen.findByText('PO-2026-001');
+
+        fireEvent.change(screen.getByPlaceholderText('purchaseOrders.searchPlaceholder'), { target: { value: 'pump' } });
+        await waitFor(() => expect(screen.getAllByRole('combobox')).toHaveLength(2));
+        fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'Reliable Parts' } });
+        await waitFor(() => expect(state.purchaseOrdersAPI.getAll).toHaveBeenCalledWith(expect.objectContaining({ search: 'pump', vendorName: 'Reliable Parts', facilityId: 'facility-1' })));
+        await screen.findByText('PO-2026-001');
+
+        const card = screen.getByText('PO-2026-001').closest('[class*="transition-colors"]') ?? screen.getByText('PO-2026-001').parentElement?.parentElement;
+        const cancelButton = within(card as HTMLElement).getAllByRole('button')[0];
+        await user.click(cancelButton);
+        await waitFor(() => expect(state.purchaseOrdersAPI.cancel).toHaveBeenCalledWith('po-1', { expectedVersion: 4, idempotencyKey: 'idempotency-1' }));
+    });
+
+    it('does not mutate a draft while offline even when the user confirms', async () => {
+        state.isOnline = false;
+        renderPage();
+        const card = await screen.findByText('PO-2026-001');
+        const container = card.closest('[class*="transition-colors"]') ?? card.parentElement?.parentElement;
+        const cancelButton = within(container as HTMLElement).getAllByRole('button')[0];
+        fireEvent.click(cancelButton);
+        expect(state.purchaseOrdersAPI.cancel).not.toHaveBeenCalled();
+    });
+});

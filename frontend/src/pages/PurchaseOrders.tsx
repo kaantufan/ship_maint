@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useFacilityStore } from '../store/facilityStore';
-import { useAuthStore } from '../store/authStore';
-import { purchaseOrdersAPI, suppliersAPI } from '../services/api';
+import { useNetworkStore } from '../store/networkStore';
+import { useCapabilities } from '../hooks/useCapabilities';
+import { CAPABILITY_KEYS } from '../config/capabilityRegistry';
+import { createProcurementIdempotencyKey, purchaseOrdersAPI, suppliersAPI } from '../services/api';
 import { queryKeys } from '../services/queryKeys';
 import {
   Card,
@@ -23,7 +25,6 @@ import {
   XCircle,
   Truck,
   Package,
-  DotsThreeVertical as MoreVertical,
   CircleNotch as Loader2
 } from '@phosphor-icons/react';
 import { format } from 'date-fns';
@@ -55,9 +56,11 @@ export default function PurchaseOrders() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const currentFacility = useFacilityStore((s) => s.currentFacility);
-  const user = useAuthStore((s) => s.user);
-  const canWrite = user && user.role !== 'VIEWER' && user.role !== 'REQUESTER';
-  const canManage = user && ['MANAGER', 'ADMIN', 'SUPER_ADMIN'].includes(user.role);
+  const isOnline = useNetworkStore((s) => s.isOnline);
+  const { can } = useCapabilities(null);
+  const canWrite = can(CAPABILITY_KEYS.PROCUREMENT_CREATE);
+  const canManage = can(CAPABILITY_KEYS.PROCUREMENT_APPROVE);
+  const canSeeCommercial = canManage;
 
   const [page, setPage] = useState(1);
   const [limit] = useState(20);
@@ -90,7 +93,7 @@ export default function PurchaseOrders() {
   });
 
   const cancelMutation = useMutation({
-    mutationFn: purchaseOrdersAPI.cancel,
+    mutationFn: ({ purchaseOrderId, expectedVersion, idempotencyKey }: { purchaseOrderId: string; expectedVersion: number; idempotencyKey: string }) => purchaseOrdersAPI.cancel(purchaseOrderId, { expectedVersion, idempotencyKey }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.purchaseOrders.all() });
     }
@@ -100,9 +103,10 @@ export default function PurchaseOrders() {
   const total = poData?.data?.total || 0;
   const suppliers = suppliersData?.data || [];
 
-  const handleCancel = async (id: string) => {
+  const handleCancel = async (id: string, version: number) => {
     if (!window.confirm(t('purchaseOrders.confirmCancel'))) return;
-    await cancelMutation.mutateAsync(id);
+    if (!isOnline) return;
+    await cancelMutation.mutateAsync({ purchaseOrderId: id, expectedVersion: version, idempotencyKey: createProcurementIdempotencyKey('purchase-order-cancel') });
   };
 
   const getStatusIcon = (status: string) => {
@@ -168,7 +172,7 @@ export default function PurchaseOrders() {
                 <option value="RECEIVED">{t('purchaseOrders.status.RECEIVED')}</option>
                 <option value="CANCELLED">{t('purchaseOrders.status.CANCELLED')}</option>
               </Select>
-              <Select
+              {canSeeCommercial && <Select
                 value={supplierFilter}
                 onChange={(e) => setSupplierFilter(e.target.value)}
                 className="min-w-[200px]"
@@ -179,7 +183,7 @@ export default function PurchaseOrders() {
                     {supplier.name}
                   </option>
                 ))}
-              </Select>
+              </Select>}
             </div>
           </div>
         </CardContent>
@@ -210,12 +214,11 @@ export default function PurchaseOrders() {
             <Card
               key={po.id}
               variant="elevated"
-              className="hover:border-n-accent transition-colors cursor-pointer"
-              onClick={() => navigate(`/purchase-orders/${po.id}`)}
+              className="transition-colors hover:border-n-accent"
             >
               <CardContent className="p-4">
                 <div className="flex items-start justify-between gap-4">
-                  <div className="flex-1 min-w-0">
+                  <Link to={`/purchase-orders/${po.id}`} className="block min-w-0 flex-1 rounded-btn focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-n-accent/30">
                     <div className="flex items-center gap-3 mb-2">
                       <h3 className="font-semibold text-n-text">
                         {po.poNumber}
@@ -233,7 +236,7 @@ export default function PurchaseOrders() {
                           {t('purchaseOrders.supplier')}
                         </p>
                         <p className="font-medium text-n-text">
-                          {po.vendorName}
+                          {canSeeCommercial ? po.vendorName : t('procurement.supplierRestricted', 'Restricted to procurement approvers')}
                         </p>
                       </div>
                       <div>
@@ -252,19 +255,19 @@ export default function PurchaseOrders() {
                           {po._count?.items || po.items?.length || 0}
                         </p>
                       </div>
-                      <div>
+                      {canSeeCommercial && <div>
                         <p className="text-n-muted">
                           {t('purchaseOrders.total')}
                         </p>
                         <p className="font-medium text-n-text">
                           {formatCurrency(po.totalAmount ?? 0, po.currency)}
                         </p>
-                      </div>
+                      </div>}
                     </div>
                     <p className="text-xs text-n-muted mt-3">
                       {t('purchaseOrders.createdAt')}: {format(new Date(po.createdAt), 'dd MMM yyyy', { locale: enUS })}
                     </p>
-                  </div>
+                  </Link>
                   <div className="flex items-center gap-2">
                     {po.status === 'DRAFT' && canManage && (
                       <Button
@@ -273,15 +276,13 @@ export default function PurchaseOrders() {
                         className="text-n-crit"
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleCancel(po.id);
+                          void handleCancel(po.id, Number(po.version ?? 1));
                         }}
+                        disabled={!isOnline || cancelMutation.isPending}
                       >
                         <XCircle className="w-4 h-4" />
                       </Button>
                     )}
-                    <Button variant="ghost" size="sm">
-                      <MoreVertical className="w-4 h-4" />
-                    </Button>
                   </div>
                 </div>
               </CardContent>

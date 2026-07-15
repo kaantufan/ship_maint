@@ -10,7 +10,13 @@ export interface SLAConfig {
     escalation2Pct: number;
     escalation3Pct: number;
     isActive: boolean;
-    facilityId: string | null;
+    // Legacy null-facility configurations are retained for export/audit only.
+    // Operational responses always carry a concrete facility, but the server
+    // includes this nullable source link on the full admin config payload.
+    legacySourceConfigId?: string | null;
+    // Operational SLA endpoints are facility-scoped; legacy null-facility
+    // configs are export/audit-only and must never reach this client.
+    facilityId: string;
     companyId: string;
     createdAt: string;
     updatedAt: string;
@@ -23,23 +29,28 @@ export interface CreateSLAInput {
     escalation1Pct?: number;
     escalation2Pct?: number;
     escalation3Pct?: number;
-    facilityId?: string | null;
+    facilityId: string;
 }
 
 export interface WorkOrderSLAStatus {
     id: string;
     workOrderId: string;
-    responseDueAt: string;
-    resolutionDueAt: string;
+    facilityId: string;
+    responseDeadline: string;
+    resolutionDeadline: string;
     respondedAt: string | null;
     resolvedAt: string | null;
-    currentLevel: number;
-    isBreached: boolean;
+    escalationLevel: number;
+    lastEscalatedAt: string | null;
+    createdAt: string;
+    // Threshold configuration is included only for the exact tenant ADMIN;
+    // non-admin status projections intentionally omit it server-side.
+    slaConfig?: SLAConfig;
 }
 
 export const slaAPI = {
-    list: async (): Promise<SLAConfig[]> => {
-        const { data } = await api.get('/sla');
+    list: async (facilityId: string): Promise<SLAConfig[]> => {
+        const { data } = await api.get('/sla', { params: { facilityId } });
         return data.data ?? data;
     },
 
@@ -68,8 +79,8 @@ export const slaAPI = {
         return data.data ?? data;
     },
 
-    breaches: async (): Promise<WorkOrderSLAStatus[]> => {
-        const { data } = await api.get('/sla/breaches');
+    breaches: async (facilityId: string): Promise<WorkOrderSLAStatus[]> => {
+        const { data } = await api.get('/sla/breaches', { params: { facilityId } });
         return data.data ?? data;
     },
 };

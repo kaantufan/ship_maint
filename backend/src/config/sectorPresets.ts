@@ -4,7 +4,6 @@ import { Sector } from '@prisma/client';
 export type UniversalFeature =
   | 'CHECKLIST'
   | 'RANKS'
-  | 'SLA'
   | 'RUNNING_HOURS'
   | 'BOM'
   | 'WORK_ORDERS'
@@ -27,7 +26,6 @@ export type FacilityFeature = UniversalFeature | SectorFeature;
 export const UNIVERSAL_FEATURES: UniversalFeature[] = [
   'CHECKLIST',
   'RANKS',
-  'SLA',
   'RUNNING_HOURS',
   'BOM',
   'WORK_ORDERS',

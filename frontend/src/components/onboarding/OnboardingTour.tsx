@@ -258,17 +258,28 @@ export default function OnboardingTour({ run: runProp, onComplete }: OnboardingT
                     color: '#fff',
                     fontSize: '14px',
                     fontWeight: 500,
-                    padding: '8px 16px',
+                    minHeight: 44,
+                    minWidth: 44,
+                    padding: '10px 16px',
                 },
                 buttonBack: {
                     color: 'rgb(var(--n-muted))',
                     fontSize: '14px',
                     fontWeight: 500,
+                    minHeight: 44,
+                    minWidth: 44,
                     marginRight: '12px',
                 },
                 buttonSkip: {
                     color: 'rgb(var(--n-muted))',
                     fontSize: '14px',
+                    minHeight: 44,
+                    minWidth: 44,
+                    padding: '10px 12px',
+                },
+                buttonClose: {
+                    minHeight: 44,
+                    minWidth: 44,
                 },
             }}
         />

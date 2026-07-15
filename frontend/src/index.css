@@ -39,16 +39,16 @@
     /* #142438 */
     --n-text-1: 61 81 104;
     /* #3D5168 */
-    --n-muted: 103 121 142;
-    /* #67798E — panel üstünde 5.0:1 AA */
-    --n-accent: 14 116 144;
-    /* #0E7490 — derin teal (Nordic birincil) */
+    --n-muted: 91 107 125;
+    /* #5B6B7D — light surfaces üzerinde WCAG AA 5:1+ */
+    --n-accent: 10 90 112;
+    /* #0A5A70 — light accent chips ve selected tabs üzerinde WCAG AA */
     --n-accent-strong: 10 90 112;
     /* #0A5A70 — primary hover */
     --n-accent-light: 8 145 178;
     /* #0891B2 — ikincil vurgu/hover metin */
-    --n-warn: 180 83 9;
-    /* #B45309 — light'ta AA için koyu amber */
+    --n-warn: 146 64 14;
+    /* #92400E — light warning chips üzerinde WCAG AA */
     --n-crit: 220 38 38;
     --n-ok: 15 157 110;
 
@@ -431,7 +431,10 @@ select option {
 
     /* ── Bottom Navigation Glass ── */
     .bottom-nav-glass {
-        background: rgb(var(--n-bg-0) / 0.97);
+        /* Keep the fixed nav opaque. A translucent backdrop makes the
+           underlying page participate in contrast calculations and leaves
+           mobile labels in an indeterminate axe `incomplete` state. */
+        background-color: rgb(var(--n-bg-0));
         border-top: 1px solid var(--n-stroke-soft);
         /* backdrop-filter removed */
         box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.12);
@@ -439,6 +442,12 @@ select option {
 
     .dark .bottom-nav-glass {
         box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.4);
+    }
+
+    /* Keep dashboard text on a deterministic surface above the decorative
+       body gradient so contrast tooling and users see the same background. */
+    .dashboard-page {
+        background-color: rgb(var(--n-bg-0));
     }
 
     /* ── Buttons — v7.5 A dili: keskin, parlamasız, fiziksel ── */
@@ -1056,11 +1065,11 @@ select option {
     --n-border: 213 222 232;
     --n-text-0: 20 36 56;
     --n-text-1: 61 81 104;
-    --n-muted: 103 121 142;
-    --n-accent: 14 116 144;
+    --n-muted: 91 107 125;
+    --n-accent: 10 90 112;
     --n-accent-strong: 10 90 112;
     --n-accent-light: 8 145 178;
-    --n-warn: 180 83 9;
+    --n-warn: 146 64 14;
     --n-crit: 220 38 38;
     --n-ok: 15 157 110;
     --n-inset: inset 0 2px 5px rgba(20, 36, 56, 0.10);

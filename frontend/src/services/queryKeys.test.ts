@@ -87,6 +87,73 @@ describe('queryKeys.workOrders', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Inventory
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('queryKeys.inventory', () => {
+    it('scopes BOM inventory keys by the exact facility id', () => {
+        expect(queryKeys.inventory.forBom('facility-1')).toEqual([
+            'inventory',
+            'bom',
+            'facility-1',
+        ]);
+        expect(queryKeys.inventory.forBom('facility-2')).not.toEqual(
+            queryKeys.inventory.forBom('facility-1'),
+        );
+    });
+
+    it('keeps list and BOM keys below the inventory invalidation root', () => {
+        expect(queryKeys.inventory.list({ facilityId: 'facility-1' })).toEqual([
+            'inventory',
+            'list',
+            { facilityId: 'facility-1' },
+        ]);
+        expect(queryKeys.inventory.list({ facilityId: 'facility-1' }).slice(0, 1))
+            .toEqual(queryKeys.inventory.all());
+        expect(queryKeys.inventory.forBom('facility-1').slice(0, 1))
+            .toEqual(queryKeys.inventory.all());
+    });
+
+    it('exposes exact mutable-data roots without including capabilities or legacy reconciliation', () => {
+        expect(queryKeys.inventory.mutableRoots()).toStrictEqual([
+            ['inventory', 'list'],
+            ['inventory', 'detail'],
+            ['inventory', 'bom'],
+            ['inventory', 'movements'],
+        ]);
+        expect(queryKeys.inventory.mutableRoots()).not.toContainEqual(queryKeys.inventory.capabilities());
+        expect(queryKeys.inventory.mutableRoots()).not.toContainEqual(queryKeys.inventory.legacy());
+        expect(queryKeys.inventory.detail('item-1')).toStrictEqual(['inventory', 'detail', 'item-1']);
+        expect(queryKeys.inventory.movements('item-1')).toStrictEqual(['inventory', 'movements', 'item-1']);
+    });
+
+    it('rejects a missing or blank BOM facility scope', () => {
+        expect(() => queryKeys.inventory.forBom(undefined as never)).toThrow();
+        expect(() => queryKeys.inventory.forBom('')).toThrow();
+
+        if (false) {
+            // @ts-expect-error A BOM inventory key cannot be global.
+            queryKeys.inventory.forBom();
+        }
+    });
+});
+
+describe('queryKeys.bom', () => {
+    it('isolates a component BOM by both facility and part', () => {
+        expect(queryKeys.bom.byFacilityPart('facility-1', 'part-1')).toEqual([
+            'bom',
+            'facility',
+            'facility-1',
+            'part',
+            'part-1',
+        ]);
+        expect(queryKeys.bom.byFacilityPart('facility-2', 'part-1')).not.toEqual(
+            queryKeys.bom.byFacilityPart('facility-1', 'part-1'),
+        );
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Branding
 // ─────────────────────────────────────────────────────────────────────────────
 

@@ -1,0 +1,197 @@
+import React from 'react';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { renderHook, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { CAPABILITY_KEYS, type CapabilityMap } from '../config/capabilityRegistry';
+
+const { mockApi, mockAuth, mockFacility } = vi.hoisted(() => ({
+    mockApi: { get: vi.fn() },
+    mockAuth: { user: null as any },
+    mockFacility: { currentFacilityId: null as string | null },
+}));
+
+vi.mock('../services/client', () => ({ default: mockApi }));
+vi.mock('../store/authStore', () => ({
+    useAuthStore: <T,>(selector: (state: typeof mockAuth) => T): T => selector(mockAuth),
+}));
+vi.mock('../store/facilityStore', () => ({
+    useFacilityStore: <T,>(selector: (state: typeof mockFacility) => T): T => selector(mockFacility),
+}));
+
+import { useCapabilities } from './useCapabilities';
+
+function createWrapper(client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+})) {
+    return function QueryWrapper({ children }: { children: React.ReactNode }) {
+        return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    };
+}
+
+function wrapper({ children }: { children: React.ReactNode }) {
+    const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
+function completeCapabilities(overrides: CapabilityMap = {}): CapabilityMap {
+    return {
+        ...Object.fromEntries(Object.values(CAPABILITY_KEYS).map((key) => [key, false])),
+        ...overrides,
+    } as CapabilityMap;
+}
+
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+describe('useCapabilities', () => {
+    beforeEach(() => {
+        mockApi.get.mockReset();
+        mockAuth.user = {
+            id: 'user-a',
+            authzEpoch: 'epoch-a',
+            capabilities: { [CAPABILITY_KEYS.WORK_ORDERS_READ]: true },
+        };
+        mockFacility.currentFacilityId = 'facility-a';
+    });
+
+    it('loads actor/facility capabilities and exposes the authorization epoch', async () => {
+        mockApi.get.mockResolvedValueOnce({
+            data: {
+                data: {
+                    facilityId: 'facility-a',
+                    authzEpoch: 'epoch-a',
+                    capabilities: completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: true }),
+                },
+            },
+        });
+
+        const { result } = renderHook(() => useCapabilities(), { wrapper });
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+        expect(mockApi.get).toHaveBeenCalledWith('/facilities/facility-a/features');
+        expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true);
+        expect(result.current.can(CAPABILITY_KEYS.FLEET_READ)).toBe(false);
+        expect(result.current.authzEpoch).toBe('epoch-a');
+    });
+
+    it('uses actor and authz epoch in the query identity', async () => {
+        mockApi.get.mockResolvedValueOnce({ data: { data: { capabilities: {} } } });
+        const { result } = renderHook(() => useCapabilities(), { wrapper });
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+        // The query cache must distinguish this actor/epoch from another user
+        // even when the facility id is identical.
+        expect(result.current.facilityId).toBe('facility-a');
+        expect(result.current.authzEpoch).toBe('epoch-a');
+    });
+
+    it('fails closed while the facility capability request fails', async () => {
+        mockApi.get.mockRejectedValueOnce(new Error('503'));
+        const { result } = renderHook(() => useCapabilities(), { wrapper });
+        await waitFor(() => expect(result.current.isError).toBe(true));
+        expect(result.current.can(CAPABILITY_KEYS.INVENTORY_WRITE)).toBe(false);
+    });
+
+    it('fails closed for a partial facility payload instead of merging global permissions', async () => {
+        mockApi.get.mockResolvedValueOnce({ data: { data: {
+            facilityId: 'facility-a', authzEpoch: 'epoch-a',
+            capabilities: { [CAPABILITY_KEYS.WORK_ORDERS_READ]: true },
+        } } });
+        const { result } = renderHook(() => useCapabilities(), { wrapper });
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(false);
+        expect(result.current.hasAuthoritativeSnapshot).toBe(false);
+    });
+
+    it('fails closed when the response belongs to an older authorization epoch', async () => {
+        mockApi.get.mockResolvedValueOnce({ data: { data: {
+            facilityId: 'facility-a', authzEpoch: 'epoch-old',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: true }),
+        } } });
+        const { result } = renderHook(() => useCapabilities(), { wrapper });
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(false);
+        expect(result.current.authzEpoch).toBe('epoch-a');
+    });
+
+    it('fails closed during an actual background refetch even when React Query retains the old data', async () => {
+        const client = new QueryClient({
+            defaultOptions: { queries: { retry: false, gcTime: 0, staleTime: 0 } },
+        });
+        const freshSnapshot = {
+            data: {
+                data: {
+                    facilityId: 'facility-a',
+                    authzEpoch: 'epoch-a',
+                    capabilities: completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: true }),
+                },
+            },
+        };
+        mockApi.get.mockResolvedValueOnce(freshSnapshot);
+
+        const { result } = renderHook(() => useCapabilities(), { wrapper: createWrapper(client) });
+        await waitFor(() => expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true));
+
+        const pending = deferred<typeof freshSnapshot>();
+        mockApi.get.mockReturnValueOnce(pending.promise);
+        const queryKey = ['facility-features', 'facility-a', 'user-a', 'epoch-a'];
+        const refetch = client.refetchQueries({ queryKey, exact: true });
+        await waitFor(() => expect(result.current.isFetching).toBe(true));
+
+        expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(false);
+        expect(result.current.hasAuthoritativeSnapshot).toBe(false);
+
+        pending.resolve(freshSnapshot);
+        await refetch;
+        await waitFor(() => expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true));
+    });
+
+    it('never carries a previous facility snapshot across a facility identity switch', async () => {
+        const client = new QueryClient({
+            defaultOptions: { queries: { retry: false, gcTime: 0 } },
+        });
+        mockApi.get.mockResolvedValueOnce({ data: { data: {
+            facilityId: 'facility-a', authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: true }),
+        } } });
+        const { result, rerender } = renderHook(() => useCapabilities(), { wrapper: createWrapper(client) });
+        await waitFor(() => expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true));
+
+        const pending = deferred<{ data: { data: {
+            facilityId: string;
+            authzEpoch: string;
+            capabilities: CapabilityMap;
+        } } }>();
+        mockApi.get.mockReturnValueOnce(pending.promise);
+        mockFacility.currentFacilityId = 'facility-b';
+        rerender();
+
+        await waitFor(() => expect(result.current.facilityId).toBe('facility-b'));
+        expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(false);
+        expect(result.current.hasAuthoritativeSnapshot).toBe(false);
+
+        pending.resolve({ data: { data: {
+            facilityId: 'facility-b', authzEpoch: 'epoch-a',
+            capabilities: completeCapabilities({ [CAPABILITY_KEYS.WORK_ORDERS_READ]: false }),
+        } } });
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(false);
+    });
+
+    it('keeps global capabilities only in the explicit no-facility context', async () => {
+        mockFacility.currentFacilityId = null;
+        const { result } = renderHook(() => useCapabilities(null), { wrapper });
+        await waitFor(() => expect(result.current.isLoading).toBe(false));
+        expect(mockApi.get).not.toHaveBeenCalled();
+        expect(result.current.can(CAPABILITY_KEYS.WORK_ORDERS_READ)).toBe(true);
+    });
+});

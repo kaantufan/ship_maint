@@ -13,6 +13,11 @@ import { matchTechnicians } from '../services/ai/technicianMatching';
 import { cache } from '../config/cache';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import logger from '../config/logger';
+import {
+  FacilityScopeError,
+  parseOptionalFacilitySelector,
+  resolveInventoryReaderScope,
+} from '../services/facilityScopeService';
 
 const router = Router();
 
@@ -37,7 +42,32 @@ export function requirePredictionFacility(
   next();
 }
 
-router.use(authenticate, facilityResolver, requirePredictionFacility);
+export function validatePredictionFacilitySelector(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
+  try {
+    const facilityId = parseOptionalFacilitySelector(req.query.facilityId);
+    if (facilityId !== undefined) req.query.facilityId = facilityId;
+    next();
+  } catch (error) {
+    if (error instanceof FacilityScopeError) {
+      res.status(error.status).json({
+        error: { code: error.code, message: error.message },
+      });
+      return;
+    }
+    throw error;
+  }
+}
+
+router.use(
+  authenticate,
+  validatePredictionFacilitySelector,
+  facilityResolver,
+  requirePredictionFacility,
+);
 
 function sendScopedNotFound(res: Response, resource: 'part' | 'work order') {
   const label = resource === 'part' ? 'Part' : 'Work order';
@@ -118,6 +148,23 @@ router.get('/parts-demand/:inventoryItemId', requireRole('VIEWER'), async (req: 
     const { inventoryItemId } = req.params;
     const companyId = req.user!.companyId;
     const facilityId = req.facility!.id;
+    const db = getTenantPrisma(companyId);
+    await resolveInventoryReaderScope(db, req.user!, facilityId);
+    const inventoryItem = await db.inventoryItem.findFirst({
+      where: {
+        id: inventoryItemId,
+        companyId,
+        facilityId,
+        deletedAt: null,
+        facility: { deletedAt: null, isActive: true },
+      },
+      select: { id: true, facilityId: true },
+    });
+    if (!inventoryItem) {
+      return res.status(404).json({
+        error: { code: 'INVENTORY_ITEM_NOT_FOUND', message: 'Inventory item not found' },
+      });
+    }
     const cacheKey = `prediction:parts:${companyId}:${facilityId}:${inventoryItemId}`;
 
     const cached = cache.get<any>(cacheKey);
@@ -125,12 +172,17 @@ router.get('/parts-demand/:inventoryItemId', requireRole('VIEWER'), async (req: 
       return res.json({ success: true, data: cached });
     }
 
-    const result = await predictPartsDemand(companyId, facilityId, inventoryItemId);
+    const result = await predictPartsDemand(req.user!, facilityId, inventoryItemId);
     cache.set(cacheKey, result, TTL_24H);
 
     res.json({ success: true, data: result });
   } catch (error) {
     logger.error('Parts demand prediction error', { error, inventoryItemId: req.params.inventoryItemId });
+    if (error instanceof FacilityScopeError) {
+      return res.status(404).json({
+        error: { code: 'INVENTORY_ITEM_NOT_FOUND', message: 'Inventory item not found' },
+      });
+    }
     res.status(500).json({
       error: { code: 'PREDICTION_ERROR', message: 'Could not generate parts demand prediction' }});
   }

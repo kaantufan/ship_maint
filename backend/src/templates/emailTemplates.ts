@@ -26,7 +26,8 @@ export type EmailTemplateId =
   | 'SURVEY_OVERDUE'
   | 'SCHEDULED_REPORT'
   | 'COUNTER_THRESHOLD'
-  | 'SYSTEM_ALERT';
+  | 'SYSTEM_ALERT'
+  | 'PROCUREMENT_EVENT';
 
 export interface EmailTemplateResult {
   subject: string;
@@ -633,6 +634,21 @@ function renderSystemAlert(data: Record<string, any>): EmailTemplateResult {
   };
 }
 
+function renderProcurementEvent(data: Record<string, any>): EmailTemplateResult {
+  const title = String(data.title || 'Procurement update');
+  const message = String(data.message || 'A procurement workflow update is available.');
+  const actionUrl = typeof data.actionUrl === 'string' && data.actionUrl.startsWith('/') && !data.actionUrl.startsWith('//')
+    ? data.actionUrl
+    : undefined;
+  const subject = title;
+  const body = `${heading(title)}${paragraph(escapeHtml(message))}${actionUrl ? actionButton(actionUrl, 'Open in Neryth') : ''}`;
+  return {
+    subject,
+    html: wrapHtml(subject, body),
+    text: `${message}${actionUrl ? ` Open in Neryth: ${actionUrl}` : ''}`,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Template registry
 // ---------------------------------------------------------------------------
@@ -661,6 +677,7 @@ const templateRenderers: Record<EmailTemplateId, (data: Record<string, any>) => 
   SCHEDULED_REPORT: renderScheduledReport,
   COUNTER_THRESHOLD: renderCounterThreshold,
   SYSTEM_ALERT: renderSystemAlert,
+  PROCUREMENT_EVENT: renderProcurementEvent,
 };
 
 /**

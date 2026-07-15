@@ -2,6 +2,7 @@ import { useEffect, useRef, useCallback, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X } from '@phosphor-icons/react';
+import { useTranslation } from 'react-i18next';
 
 interface ModalProps {
     isOpen: boolean;
@@ -11,7 +12,29 @@ interface ModalProps {
     size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
 }
 
+const focusableSelector = 'input, select, textarea, a[href], button, [tabindex]';
+
+function getFocusableElements(root: HTMLElement): HTMLElement[] {
+    return Array.from(root.querySelectorAll<HTMLElement>(focusableSelector)).filter((element) => {
+        if (element.tabIndex < 0 || element.matches(':disabled')) return false;
+        if ('disabled' in element && Boolean((element as HTMLButtonElement).disabled)) return false;
+        if (element instanceof HTMLInputElement && element.type === 'hidden') return false;
+        let current: HTMLElement | null = element;
+        while (current && current !== root.parentElement) {
+            if (current.hidden
+                || current.hasAttribute('inert')
+                || current.getAttribute('aria-hidden') === 'true') return false;
+            const style = window.getComputedStyle(current);
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+            if (current === root) break;
+            current = current.parentElement;
+        }
+        return true;
+    });
+}
+
 export default function Modal({ isOpen, onClose, title, children, size = 'md' }: ModalProps) {
+    const { t } = useTranslation();
     const modalRef = useRef<HTMLDivElement>(null);
     const triggerRef = useRef<HTMLElement | null>(null);
     const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
@@ -34,9 +57,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
             return;
         }
         if (e.key === 'Tab' && modalRef.current) {
-            const focusable = modalRef.current.querySelectorAll<HTMLElement>(
-                'input, select, textarea, [href], button, [tabindex]:not([tabindex="-1"])'
-            );
+            const focusable = getFocusableElements(modalRef.current);
             if (focusable.length === 0) return;
             const first = focusable[0];
             const last = focusable[focusable.length - 1];
@@ -56,27 +77,25 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
     // handleKeyDown identity (caused by inline onClose props in callers) do not
     // re-run the focus logic on every render.
     useEffect(() => {
-        if (isOpen) {
-            triggerRef.current = document.activeElement as HTMLElement;
-            document.body.style.overflow = 'hidden';
-            // Auto-focus first focusable element — inputs prioritised over buttons
-            requestAnimationFrame(() => {
-                // Selector-list order does not define priority; querySelector always
-                // returns DOM order. Query form controls first, then fall back to
-                // links/buttons so the header close button cannot steal form focus.
-                const firstFocusable = modalRef.current?.querySelector<HTMLElement>(
-                    'input, select, textarea'
-                ) ?? modalRef.current?.querySelector<HTMLElement>(
-                    '[href], button, [tabindex]:not([tabindex="-1"])'
-                );
-                firstFocusable?.focus();
-            });
-        } else {
+        if (!isOpen) return undefined;
+        const trigger = document.activeElement as HTMLElement | null;
+        triggerRef.current = trigger;
+        document.body.style.overflow = 'hidden';
+        const frame = requestAnimationFrame(() => {
+            if (!modalRef.current) return;
+            const focusable = getFocusableElements(modalRef.current);
+            const firstFormControl = focusable.find((element) => (
+                element instanceof HTMLInputElement
+                || element instanceof HTMLSelectElement
+                || element instanceof HTMLTextAreaElement
+            ));
+            (firstFormControl ?? focusable[0])?.focus();
+        });
+        return () => {
+            cancelAnimationFrame(frame);
             document.body.style.overflow = 'unset';
-            if (triggerRef.current && typeof triggerRef.current.focus === 'function') {
-                triggerRef.current.focus();
-            }
-        }
+            if (trigger?.isConnected && typeof trigger.focus === 'function') trigger.focus();
+        };
     }, [isOpen]);
 
     // Effect B — attaches / detaches the keydown listener.
@@ -135,9 +154,10 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' }:
                         <div className="flex items-center justify-between px-6 py-4 divider">
                             <h2 id="modal-title" className="text-base font-semibold text-n-text">{title}</h2>
                             <button
+                                type="button"
                                 onClick={onClose}
-                                aria-label="Close dialog"
-                                className="p-1.5 text-n-muted hover:text-n-text hover:bg-n-panel-alt rounded-lg transition-all duration-180"
+                                aria-label={t('common.close')}
+                                className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-n-muted transition-all duration-180 hover:bg-n-panel-alt hover:text-n-text"
                             >
                                 <X className="w-4 h-4" />
                             </button>

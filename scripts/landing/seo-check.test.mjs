@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { buildLanding } from './build.mjs';
+import { checkSeo } from './seo-check.mjs';
+
+test('SEO checker accepts a freshly generated bilingual public site', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-seo-'));
+  await buildLanding({ outDir: root, publish: false });
+  const result = await checkSeo(root);
+  assert.equal(result.pages, 14);
+  assert.equal(result.sitemapUrls, 14);
+});
+
+test('SEO checker rejects duplicate titles and missing sitemap routes', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-seo-'));
+  await buildLanding({ outDir: root, publish: false });
+  const english = path.join(root, 'en', 'product', 'index.html');
+  const englishHtml = await readFile(english, 'utf8');
+  const homepage = await readFile(path.join(root, 'tr', 'index.html'), 'utf8');
+  const homepageTitle = homepage.match(/<title>([\s\S]*?)<\/title>/i)?.[1];
+  await writeFile(english, englishHtml.replace(/<title>[\s\S]*?<\/title>/i, `<title>${homepageTitle}</title>`));
+  await assert.rejects(() => checkSeo(root), /duplicates title/);
+});
+
+test('SEO checker rejects localized social-alt drift and broken local fragments', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-seo-'));
+  await buildLanding({ outDir: root, publish: false });
+  const homepagePath = path.join(root, 'tr', 'index.html');
+  const homepage = await readFile(homepagePath, 'utf8');
+  await writeFile(homepagePath, homepage.replace(/<meta property="og:image:alt" content="[^"]+">/, '<meta property="og:image:alt" content="Wrong locale alt">'));
+  await assert.rejects(() => checkSeo(root), /localized og:image:alt/);
+
+  await writeFile(homepagePath, homepage.replace('</main>', '<a href="/tr/#missing-target">Broken</a></main>'));
+  await assert.rejects(() => checkSeo(root), /fragment target is missing/);
+});
+
+test('SEO checker rejects an indexable or inline-script locale gateway', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'neryth-landing-seo-'));
+  await buildLanding({ outDir: root, publish: false });
+  const gatewayPath = path.join(root, 'index.html');
+  const gateway = await readFile(gatewayPath, 'utf8');
+  await writeFile(gatewayPath, gateway.replace('noindex,follow', 'index,follow'));
+  await assert.rejects(() => checkSeo(root), /gateway must be noindex/);
+  await writeFile(gatewayPath, gateway.replace('</body>', '<script>alert(1)</script></body>'));
+  await assert.rejects(() => checkSeo(root), /inline executable script|one external hashed script/);
+});

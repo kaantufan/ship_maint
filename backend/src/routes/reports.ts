@@ -5,6 +5,11 @@ import { requireRole } from '../middleware/requireRole';
 import { assertFacilityAccess, getAssignedFacilityIds } from '../middleware/facilityAccess';
 import { getTenantPrisma } from '../config/tenantPrisma';
 import { generateReport, ReportType, ReportFilters } from '../services/reporting/reportEngine';
+import {
+  FacilityScopeError,
+  resolveInventoryReaderScope,
+  type InventoryReaderScope,
+} from '../services/facilityScopeService';
 import { exportToCSV, exportToJSON, exportToPDF } from '../services/reporting/reportExporter';
 import logger from '../config/logger';
 
@@ -27,7 +32,7 @@ type FilterParseResult =
   | { ok: false; message: string };
 
 type ScopeCheckResult =
-  | { ok: true }
+  | { ok: true; inventoryScope?: InventoryReaderScope }
   | { ok: false; status: number; code: string; message: string };
 
 type SavedReportResolution =
@@ -42,6 +47,7 @@ type SavedReportResolution =
     };
     reportType: ReportType;
     filters: ReportFilters;
+    inventoryScope?: InventoryReaderScope;
   }
   | { ok: false; status: number; code: string; message: string };
 
@@ -216,6 +222,16 @@ function buildPresentationAliases(result: Awaited<ReturnType<typeof generateRepo
   return { metrics, rows, columns };
 }
 
+function generateScopedReport(
+  reportType: ReportType,
+  filters: ReportFilters,
+  inventoryScope?: InventoryReaderScope,
+) {
+  return inventoryScope
+    ? generateReport(reportType, filters, { inventoryScope })
+    : generateReport(reportType, filters);
+}
+
 function getUnsupportedFilterMessage(
   reportType: ReportType,
   filters: ReportFilters,
@@ -226,9 +242,6 @@ function getUnsupportedFilterMessage(
   if (filters.technicianId && reportType !== 'WO_SUMMARY') {
     return `technicianId is not supported for ${reportType}`;
   }
-  if (filters.facilityId && reportType === 'INVENTORY_STATUS') {
-    return 'facilityId is not supported for INVENTORY_STATUS because inventory is company-wide';
-  }
   return null;
 }
 
@@ -238,19 +251,20 @@ async function checkReportScope(
   filters: ReportFilters,
   savedReport: boolean,
 ): Promise<ScopeCheckResult> {
-  // InventoryItem and StockMovement are company-global in the current schema.
-  // Until the schema has a real facility relation, only admins may run or open
-  // this report. Treating an arbitrary facilityId as a scope would be deceptive.
   if (reportType === 'INVENTORY_STATUS') {
-    if (!isAdminRole(user.role)) {
+    try {
+      const db = getTenantPrisma(user.companyId);
+      const inventoryScope = await resolveInventoryReaderScope(db, user, filters.facilityId);
+      return { ok: true, inventoryScope };
+    } catch (error) {
+      if (!(error instanceof FacilityScopeError)) throw error;
       return {
         ok: false,
-        status: 403,
-        code: 'COMPANY_WIDE_REPORT_FORBIDDEN',
-        message: 'This company-wide report requires an administrator role',
+        status: error.status,
+        code: error.code,
+        message: error.message,
       };
     }
-    return { ok: true };
   }
 
   if (!filters.facilityId && !isAdminRole(user.role)) {
@@ -329,6 +343,7 @@ async function resolveSavedReport(
     report,
     reportType: report.reportType,
     filters: parsed.filters,
+    inventoryScope: scope.inventoryScope,
   };
 }
 
@@ -421,7 +436,7 @@ router.post('/generate', authenticate, requireRole('MANAGER'), async (req: Reque
       return sendError(res, 400, 'INVALID_REPORT_FILTERS', unsupportedFilter);
     }
 
-    const result = await generateReport(reportType, parsed.filters);
+    const result = await generateScopedReport(reportType, parsed.filters, scope.inventoryScope);
     const presentation = buildPresentationAliases(result);
     const savedReport = await getTenantPrisma(user.companyId).report.create({
       data: {
@@ -463,7 +478,11 @@ router.get('/:id', authenticate, requireRole('VIEWER'), async (req: Request, res
       return sendError(res, resolved.status, resolved.code, resolved.message);
     }
 
-    const result = await generateReport(resolved.reportType, resolved.filters);
+    const result = await generateScopedReport(
+      resolved.reportType,
+      resolved.filters,
+      resolved.inventoryScope,
+    );
     const presentation = buildPresentationAliases(result);
     res.json({
       success: true,
@@ -504,7 +523,11 @@ router.get('/:id/export/:format', authenticate, requireRole('VIEWER'), async (re
       return sendError(res, resolved.status, resolved.code, resolved.message);
     }
 
-    const result = await generateReport(resolved.reportType, resolved.filters);
+    const result = await generateScopedReport(
+      resolved.reportType,
+      resolved.filters,
+      resolved.inventoryScope,
+    );
     const filenameBase = `${resolved.reportType}_${new Date().toISOString().slice(0, 10)}`;
 
     if (format === 'csv') {

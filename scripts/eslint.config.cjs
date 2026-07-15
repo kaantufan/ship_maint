@@ -52,4 +52,31 @@ module.exports = [
             },
         },
     },
+    {
+        files: ['scripts/landing/**/*.mjs'],
+        languageOptions: {
+            sourceType: 'module',
+        },
+    },
+    {
+        files: ['scripts/landing/public-src/js/**/*.js'],
+        languageOptions: {
+            sourceType: 'module',
+            globals: {
+                document: 'readonly',
+                Element: 'readonly',
+            },
+        },
+    },
+    {
+        files: ['scripts/landing/v61-source/assets/js/**/*.js'],
+        languageOptions: {
+            sourceType: 'script',
+            globals: {
+                document: 'readonly',
+                window: 'readonly',
+                requestAnimationFrame: 'readonly',
+            },
+        },
+    },
 ];

@@ -1,6 +1,21 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMockReq, createMockRes, createMockUser } from '../__tests__/helpers';
 
+const deviceAuthMocks = vi.hoisted(() => ({
+    confirmDeviceSessionRemoval: vi.fn(),
+    removeDeviceSession: vi.fn(),
+}));
+const storageMocks = vi.hoisted(() => ({
+    upload: vi.fn().mockResolvedValue('tenant/documents/abc-123.pdf'),
+    delete: vi.fn().mockResolvedValue(undefined),
+    getSignedUrl: vi.fn().mockResolvedValue('https://signed-url.com/file'),
+}));
+const routeSecurityMocks = vi.hoisted(() => ({
+    rateLimitOptions: [] as any[],
+    invalidateUserCache: vi.fn(),
+    disconnectPersonnelSockets: vi.fn(),
+}));
+
 // ─── Module mocks (must be before imports of modules under test) ────────────
 
 vi.mock('../config/tenantPrisma', () => ({
@@ -12,7 +27,11 @@ vi.mock('../config/logger', () => ({
 vi.mock('../middleware', () => ({
     authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
     authorize: vi.fn(() => (_req: any, _res: any, next: any) => next()),
-    requireRole: vi.fn(() => (_req: any, _res: any, next: any) => next()),
+    requireRole: vi.fn((minimumRole: string) => {
+        function minimumRoleGuard(_req: any, _res: any, next: any) { next(); }
+        Object.assign(minimumRoleGuard, { minimumRole });
+        return minimumRoleGuard;
+    }),
     checkFacilityAccess: vi.fn((_req: any, _res: any, next: any) => next()),
     checkPartAccess: vi.fn((_req: any, _res: any, next: any) => next()),
     checkFacilityFeature: vi.fn(() => (_req: any, _res: any, next: any) => next()),
@@ -31,7 +50,26 @@ vi.mock('../middleware', () => ({
     resolveTenant: vi.fn((_req: any, _res: any, next: any) => next())}));
 
 vi.mock('../middleware/auth', () => ({
-    authenticate: vi.fn((_req: any, _res: any, next: any) => next())}));
+    authenticate: vi.fn((_req: any, _res: any, next: any) => next()),
+    invalidateUserCache: routeSecurityMocks.invalidateUserCache,
+}));
+
+vi.mock('../socket/socketServer', () => ({
+    disconnectPersonnelSockets: routeSecurityMocks.disconnectPersonnelSockets,
+}));
+
+vi.mock('express-rate-limit', () => ({
+    default: vi.fn((options: any) => {
+        routeSecurityMocks.rateLimitOptions.push(options);
+        function documentUploadRateLimiter(_req: any, _res: any, next: any) { next(); }
+        Object.assign(documentUploadRateLimiter, { rateLimitOptions: options });
+        return documentUploadRateLimiter;
+    }),
+}));
+
+vi.mock('../services/authService', () => ({
+    authService: deviceAuthMocks,
+}));
 
 vi.mock('express-validator', () => ({
     validationResult: vi.fn(() => ({
@@ -39,9 +77,20 @@ vi.mock('express-validator', () => ({
         array: () => []}))}));
 
 vi.mock('@prisma/client', () => ({
+    Prisma: {
+        sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values }),
+    },
+    MaintenanceStatus: {
+        PENDING: 'PENDING',
+        APPROVED: 'APPROVED',
+    },
     UserRole: {
+        SUPER_ADMIN: 'SUPER_ADMIN',
         ADMIN: 'ADMIN',
-        TECHNICIAN: 'TECHNICIAN'},
+        MANAGER: 'MANAGER',
+        TECHNICIAN: 'TECHNICIAN',
+        VIEWER: 'VIEWER',
+        REQUESTER: 'REQUESTER'},
     DocumentCategory: {
         MAINTENANCE_RECORD: 'MAINTENANCE_RECORD',
         MANUAL: 'MANUAL',
@@ -50,10 +99,7 @@ vi.mock('@prisma/client', () => ({
         OTHER: 'OTHER'}}));
 
 vi.mock('../services/storageService', () => ({
-    getStorageService: vi.fn().mockReturnValue({
-        upload: vi.fn().mockResolvedValue('tenant/documents/abc-123.pdf'),
-        delete: vi.fn().mockResolvedValue(undefined),
-        getSignedUrl: vi.fn().mockResolvedValue('https://signed-url.com/file')}),
+    getStorageService: vi.fn().mockReturnValue(storageMocks),
     LocalStorageService: vi.fn()}));
 
 vi.mock('../config/database', () => {
@@ -81,7 +127,11 @@ vi.mock('../services/emailService', () => ({
 
 vi.mock('multer', () => {
     const multerMock: any = () => ({
-        single: () => (_req: any, _res: any, next: any) => next()});
+        single: () => {
+            function multipartUpload(_req: any, _res: any, next: any) { next(); }
+            Object.assign(multipartUpload, { multipartUpload: true });
+            return multipartUpload;
+        }});
     multerMock.memoryStorage = vi.fn().mockReturnValue({});
     multerMock.diskStorage = vi.fn().mockReturnValue({});
     return { default: multerMock };
@@ -99,7 +149,6 @@ vi.mock('fs', () => ({
 // ─── Now import modules under test ──────────────────────────────────────────
 
 import { getTenantPrisma } from '../config/tenantPrisma';
-import { prisma } from '../config/database';
 import { sendDeviceDeletionConfirmation } from '../services/emailService';
 
 import documentsRouter from './documents';
@@ -118,10 +167,19 @@ function getRouteHandler(router: any, method: string, path: string) {
     throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
 }
 
+function getRouteStack(router: any, method: string, path: string) {
+    for (const layer of router.stack) {
+        if (layer.route && layer.route.path === path && layer.route.methods[method]) {
+            return layer.route.stack.map((entry: any) => entry.handle);
+        }
+    }
+    throw new Error(`Route ${method.toUpperCase()} ${path} not found`);
+}
+
 // ─── Build a mock tenant prisma with certificate / survey / document models ─
 
 function buildTenantPrisma() {
-    return {
+    const db: any = {
         document: {
             findMany: vi.fn().mockResolvedValue([]),
             findFirst: vi.fn().mockResolvedValue(null),
@@ -130,13 +188,36 @@ function buildTenantPrisma() {
             update: vi.fn().mockResolvedValue({}),
             delete: vi.fn().mockResolvedValue({}),
             count: vi.fn().mockResolvedValue(0)},
+        documentEmbedding: {
+            updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+            deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+        },
         maintenanceRecord: {
             findFirst: vi.fn().mockResolvedValue(null)},
         workOrder: {
             findFirst: vi.fn().mockResolvedValue(null)},
+        facilityAssignment: {
+            findMany: vi.fn().mockResolvedValue([])},
         facility: {
-            findUnique: vi.fn().mockResolvedValue(null)},
-        $transaction: vi.fn().mockImplementation((arr: any) => Promise.all(arr))};
+            findUnique: vi.fn().mockResolvedValue(null),
+            findFirst: vi.fn().mockResolvedValue({ id: 'facility-1' })},
+        deviceSession: {
+            findMany: vi.fn().mockResolvedValue([]),
+            findFirst: vi.fn().mockResolvedValue(null),
+            updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        },
+        refreshToken: {
+            findFirst: vi.fn().mockResolvedValue(null),
+        },
+        user: {
+            findFirst: vi.fn().mockResolvedValue(null),
+        },
+        $queryRaw: vi.fn().mockResolvedValue([{ id: 'locked-parent' }]),
+        $transaction: vi.fn()};
+    db.$transaction.mockImplementation((operation: any) => (
+        typeof operation === 'function' ? operation(db) : Promise.all(operation)
+    ));
+    return db;
 }
 
 // ─── Shared setup ───────────────────────────────────────────────────────────
@@ -147,6 +228,8 @@ beforeEach(() => {
     vi.clearAllMocks();
     mockDb = buildTenantPrisma();
     (getTenantPrisma as any).mockReturnValue(mockDb);
+    deviceAuthMocks.confirmDeviceSessionRemoval.mockResolvedValue(null);
+    deviceAuthMocks.removeDeviceSession.mockResolvedValue(false);
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -154,12 +237,54 @@ beforeEach(() => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe('Documents Routes', () => {
+    it.each([
+        ['post', '/upload/:maintenanceRecordId', 'authorizeMaintenanceDocumentUpload'],
+        ['post', '/upload/wo/:workOrderId', 'authorizeWorkOrderDocumentUpload'],
+    ])('authenticates and role-checks %s %s before rate limiting and multipart parsing', (method, path, parentGuardName) => {
+        const stack = getRouteStack(documentsRouter, method, path);
+        const roleGuardIndex = stack.findIndex((middleware: any) => middleware.minimumRole === 'TECHNICIAN');
+        const parentGuardIndex = stack.findIndex((middleware: any) => middleware.name === parentGuardName);
+        const limiterIndex = stack.findIndex((middleware: any) => middleware.rateLimitOptions);
+        const multipartIndex = stack.findIndex((middleware: any) => middleware.multipartUpload);
+
+        expect(roleGuardIndex).toBe(1);
+        expect(limiterIndex).toBeGreaterThan(roleGuardIndex);
+        expect(parentGuardIndex).toBeGreaterThan(limiterIndex);
+        expect(multipartIndex).toBeGreaterThan(parentGuardIndex);
+        expect(stack[limiterIndex].rateLimitOptions).toMatchObject({
+            windowMs: 15 * 60 * 1000,
+            max: 10,
+        });
+        expect(stack[limiterIndex].rateLimitOptions.keyGenerator({
+            user: { id: 'actor-1' },
+        })).toBe('actor-1');
+    });
+
+    it('applies the TECHNICIAN role floor to document deletion', () => {
+        const stack = getRouteStack(documentsRouter, 'delete', '/:id');
+        expect(stack.some((middleware: any) => middleware.minimumRole === 'TECHNICIAN')).toBe(true);
+    });
+
+    it.each([
+        ['/:id'],
+        ['/:id/download'],
+    ])('sets private no-store headers before authenticating GET %s', (path) => {
+        const stack = getRouteStack(documentsRouter, 'get', path);
+        expect(stack[0].name).toBe('protectedMediaHeaders');
+    });
+
     // ── POST /upload/:maintenanceRecordId ─────────────────────────────
     describe('POST /upload/:maintenanceRecordId', () => {
         const handler = getRouteHandler(documentsRouter, 'post', '/upload/:maintenanceRecordId');
 
         it('uploads a document for a valid maintenance record', async () => {
-            const record = { id: 'mr-1', companyId: 'company-1' };
+            const record = {
+                id: 'mr-1',
+                companyId: 'company-1',
+                status: 'PENDING',
+                performedById: 'user-1',
+                part: { system: { facilityId: 'facility-1' } },
+            };
             mockDb.maintenanceRecord.findFirst.mockResolvedValue(record);
             const createdDoc = {
                 id: 'doc-1',
@@ -188,6 +313,7 @@ describe('Documents Routes', () => {
             expect(res.statusCode).toBe(201);
             expect(res.body.success).toBe(true);
             expect(res.body.data.id).toBe('doc-1');
+            expect(res.body.data).not.toHaveProperty('filePath');
             expect(mockDb.document.create).toHaveBeenCalled();
         });
 
@@ -223,8 +349,105 @@ describe('Documents Routes', () => {
             expect(res.body.error).toBe('Maintenance record not found');
         });
 
+        it('rejects a technician who neither owns nor manages the maintenance record', async () => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            mockDb.maintenanceRecord.findFirst.mockResolvedValue({
+                id: 'mr-1',
+                status: 'PENDING',
+                performedById: 'other-user',
+                part: { system: { facilityId: 'facility-1' } },
+            });
+            const req = createMockReq({
+                user: createMockUser({ role: 'TECHNICIAN' as any, rank: { permissions: [] } as any }),
+                params: { maintenanceRecordId: 'mr-1' },
+            } as any);
+            (req as any).file = {
+                originalname: 'report.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                buffer: Buffer.from('pdf data'),
+            };
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(storageMocks.upload).not.toHaveBeenCalled();
+            expect(mockDb.document.create).not.toHaveBeenCalled();
+        });
+
+        it('allows MAINTENANCE_MANAGE to upload for another technician in an active assigned facility', async () => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            mockDb.maintenanceRecord.findFirst.mockResolvedValue({
+                id: 'mr-1',
+                status: 'PENDING',
+                performedById: 'other-user',
+                part: { system: { facilityId: 'facility-1' } },
+            });
+            mockDb.document.create.mockResolvedValue({ id: 'doc-1', filePath: 'private-key' });
+            const req = createMockReq({
+                user: createMockUser({
+                    role: 'TECHNICIAN' as any,
+                    rank: { permissions: ['MAINTENANCE_MANAGE'] } as any,
+                }),
+                params: { maintenanceRecordId: 'mr-1' },
+            } as any);
+            (req as any).file = {
+                originalname: 'report.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                buffer: Buffer.from('pdf data'),
+            };
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(201);
+            expect(res.body.data).not.toHaveProperty('filePath');
+        });
+
+        it('compensates storage when maintenance becomes approved before commit', async () => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            mockDb.maintenanceRecord.findFirst
+                .mockResolvedValueOnce({
+                    id: 'mr-1',
+                    status: 'PENDING',
+                    performedById: 'user-1',
+                    part: { system: { facilityId: 'facility-1' } },
+                })
+                .mockResolvedValueOnce({
+                    id: 'mr-1',
+                    status: 'APPROVED',
+                    performedById: 'user-1',
+                    part: { system: { facilityId: 'facility-1' } },
+                });
+            const req = createMockReq({
+                user: createMockUser({ role: 'TECHNICIAN' as any }),
+                params: { maintenanceRecordId: 'mr-1' },
+            } as any);
+            (req as any).file = {
+                originalname: 'report.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                buffer: Buffer.from('pdf data'),
+            };
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(mockDb.$queryRaw).toHaveBeenCalledOnce();
+            expect(mockDb.document.create).not.toHaveBeenCalled();
+            expect(storageMocks.delete).toHaveBeenCalledWith('tenant/documents/abc-123.pdf');
+        });
+
         it('returns 500 on internal error during upload', async () => {
-            mockDb.maintenanceRecord.findFirst.mockResolvedValue({ id: 'mr-1' });
+            mockDb.maintenanceRecord.findFirst.mockResolvedValue({
+                id: 'mr-1',
+                status: 'PENDING',
+                performedById: 'user-1',
+                part: { system: { facilityId: 'facility-1' } },
+            });
             mockDb.document.create.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
@@ -241,6 +464,7 @@ describe('Documents Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Failed to upload file');
+            expect(storageMocks.delete).toHaveBeenCalledWith('tenant/documents/abc-123.pdf');
         });
     });
 
@@ -279,6 +503,7 @@ describe('Documents Routes', () => {
             expect(res.body.success).toBe(true);
             expect(res.body.data.id).toBe('doc-1');
             expect(res.body.data.workOrderId).toBe('wo-1');
+            expect(res.body.data).not.toHaveProperty('filePath');
             expect(mockDb.document.create).toHaveBeenCalledWith(
                 expect.objectContaining({
                     data: expect.objectContaining({
@@ -317,6 +542,113 @@ describe('Documents Routes', () => {
 
             expect(res.statusCode).toBe(404);
             expect(res.body.error).toBe('Work order not found');
+        });
+
+        it('allows the assigned technician to upload a work-order document', async () => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            mockDb.workOrder.findFirst.mockResolvedValue({
+                id: 'wo-1',
+                facilityId: 'facility-1',
+                assignedToId: 'user-1',
+            });
+            mockDb.document.create.mockResolvedValue({ id: 'doc-1', filePath: 'private-key' });
+            const req = createMockReq({
+                user: createMockUser({ role: 'TECHNICIAN' as any, rank: { permissions: [] } as any }),
+                params: { workOrderId: 'wo-1' },
+            } as any);
+            (req as any).file = {
+                originalname: 'report.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                buffer: Buffer.from('pdf data'),
+            };
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(201);
+        });
+
+        it('rejects an unassigned technician without WORK_ORDER_MANAGE', async () => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            mockDb.workOrder.findFirst.mockResolvedValue({
+                id: 'wo-1',
+                facilityId: 'facility-1',
+                assignedToId: 'other-user',
+            });
+            const req = createMockReq({
+                user: createMockUser({ role: 'TECHNICIAN' as any, rank: { permissions: [] } as any }),
+                params: { workOrderId: 'wo-1' },
+            } as any);
+            (req as any).file = {
+                originalname: 'report.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                buffer: Buffer.from('pdf data'),
+            };
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(storageMocks.upload).not.toHaveBeenCalled();
+        });
+
+        it('compensates storage when the work-order assignee changes before commit', async () => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            mockDb.workOrder.findFirst
+                .mockResolvedValueOnce({
+                    id: 'wo-1',
+                    facilityId: 'facility-1',
+                    assignedToId: 'user-1',
+                })
+                .mockResolvedValueOnce({
+                    id: 'wo-1',
+                    facilityId: 'facility-1',
+                    assignedToId: 'other-user',
+                });
+            const req = createMockReq({
+                user: createMockUser({ role: 'TECHNICIAN' as any, rank: { permissions: [] } as any }),
+                params: { workOrderId: 'wo-1' },
+            } as any);
+            (req as any).file = {
+                originalname: 'report.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                buffer: Buffer.from('pdf data'),
+            };
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(mockDb.$queryRaw).toHaveBeenCalledOnce();
+            expect(mockDb.document.create).not.toHaveBeenCalled();
+            expect(storageMocks.delete).toHaveBeenCalledWith('tenant/documents/abc-123.pdf');
+        });
+
+        it('fails closed when a linked work order has no resolvable facility', async () => {
+            mockDb.workOrder.findFirst.mockResolvedValue({
+                id: 'wo-orphan',
+                facilityId: null,
+                assignedToId: 'user-1',
+            });
+            const req = createMockReq({
+                user: createMockUser({ role: 'TECHNICIAN' as any }),
+                params: { workOrderId: 'wo-orphan' },
+            } as any);
+            (req as any).file = {
+                originalname: 'report.pdf',
+                mimetype: 'application/pdf',
+                size: 1024,
+                buffer: Buffer.from('pdf data'),
+            };
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(storageMocks.upload).not.toHaveBeenCalled();
         });
 
         it('returns 404 for a cross-tenant work order (tenant-scoped findFirst returns null)', async () => {
@@ -405,6 +737,7 @@ describe('Documents Routes', () => {
 
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Failed to upload file');
+            expect(storageMocks.delete).toHaveBeenCalledWith('tenant/documents/abc-123.pdf');
         });
     });
 
@@ -440,6 +773,25 @@ describe('Documents Routes', () => {
 
             expect(res.statusCode).toBe(404);
             expect(res.body.error).toBe('Document not found');
+        });
+
+        it('fails closed when a linked parent cannot resolve a facility', async () => {
+            mockDb.document.findFirst.mockResolvedValue({
+                id: 'doc-orphan',
+                filePath: 'tenant/documents/orphan.pdf',
+                workOrderId: 'wo-missing',
+                workOrder: null,
+            });
+            const req = createMockReq({
+                user: createMockUser({ role: 'TECHNICIAN' as any }),
+                params: { id: 'doc-orphan' },
+            } as any);
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(storageMocks.getSignedUrl).not.toHaveBeenCalled();
         });
 
         it('returns 500 on internal error', async () => {
@@ -496,6 +848,69 @@ describe('Documents Routes', () => {
             expect(res.body.message).toBe('Document deleted');
         });
 
+        it('treats SUPER_ADMIN as admin for ownership checks', async () => {
+            mockDb.document.findFirst.mockResolvedValue({
+                id: 'doc-1',
+                uploadedById: 'other-user',
+                filePath: 'tenant/documents/abc.pdf',
+            });
+            const req = createMockReq({
+                user: createMockUser({ id: 'super-1', role: 'SUPER_ADMIN' as any }),
+                params: { id: 'doc-1' },
+            } as any);
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(200);
+            expect(mockDb.document.delete).toHaveBeenCalledWith({ where: { id: 'doc-1' } });
+        });
+
+        it('does not let an uploader bypass admin-only manual deletion through the generic route', async () => {
+            mockDb.document.findFirst.mockResolvedValue({
+                id: 'manual-1',
+                uploadedById: 'user-1',
+                filePath: 'uploads/manuals/private.pdf',
+                facilityId: null,
+                systemId: null,
+                partId: null,
+                maintenanceRecordId: null,
+                workOrderId: null,
+            });
+            const req = createMockReq({
+                user: createMockUser({ id: 'user-1', role: 'TECHNICIAN' as any }),
+                params: { id: 'manual-1' },
+            } as any);
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(storageMocks.delete).not.toHaveBeenCalled();
+            expect(mockDb.document.delete).not.toHaveBeenCalled();
+        });
+
+        it('fails closed before deletion when a linked parent is unresolved', async () => {
+            mockDb.document.findFirst.mockResolvedValue({
+                id: 'doc-orphan',
+                uploadedById: 'user-1',
+                filePath: 'tenant/documents/orphan.pdf',
+                maintenanceRecordId: 'maintenance-missing',
+                maintenanceRecord: null,
+            });
+            const req = createMockReq({
+                user: createMockUser({ id: 'user-1', role: 'TECHNICIAN' as any }),
+                params: { id: 'doc-orphan' },
+            } as any);
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(storageMocks.delete).not.toHaveBeenCalled();
+            expect(mockDb.document.delete).not.toHaveBeenCalled();
+        });
+
         it('returns 403 when non-uploader non-admin tries to delete', async () => {
             mockDb.document.findFirst.mockResolvedValue({
                 id: 'doc-1',
@@ -544,6 +959,26 @@ describe('Documents Routes', () => {
             expect(res.statusCode).toBe(500);
             expect(res.body.error).toBe('Failed to delete document');
         });
+
+        it('retains the database row when storage deletion fails', async () => {
+            mockDb.document.findFirst.mockResolvedValue({
+                id: 'doc-1',
+                uploadedById: 'admin-1',
+                filePath: 'tenant/documents/abc.pdf',
+            });
+            storageMocks.delete.mockRejectedValueOnce(new Error('storage unavailable'));
+            const req = createMockReq({
+                user: createMockUser({ id: 'admin-1', role: 'ADMIN' as any }),
+                params: { id: 'doc-1' },
+            } as any);
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe('Failed to delete document');
+            expect(mockDb.document.delete).not.toHaveBeenCalled();
+        });
     });
 
     // ── GET /:id/download ────────────────────────────────────────────
@@ -578,6 +1013,33 @@ describe('Documents Routes', () => {
 
             expect(res.statusCode).toBe(404);
             expect(res.body.error).toBe('Document not found');
+        });
+
+        it('denies a document in an unassigned active facility', async () => {
+            mockDb.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-b' }]);
+            mockDb.document.findFirst.mockResolvedValue({
+                id: 'doc-a',
+                filePath: 'tenant/documents/a.pdf',
+                workOrderId: 'wo-a',
+                workOrder: { facilityId: 'facility-a' },
+            });
+            const req = createMockReq({
+                user: createMockUser({ role: 'TECHNICIAN' as any }),
+                params: { id: 'doc-a' },
+            } as any);
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(403);
+            expect(storageMocks.getSignedUrl).not.toHaveBeenCalled();
+            expect(mockDb.facilityAssignment.findMany).toHaveBeenCalledWith({
+                where: {
+                    userId: 'user-1',
+                    facility: { deletedAt: null, isActive: true },
+                },
+                select: { facilityId: true },
+            });
         });
     });
 });
@@ -618,12 +1080,15 @@ describe('Manuals Routes', () => {
 
             await handler(req, res);
 
-            expect(mockDb.document.findMany).toHaveBeenCalledWith(
+            const where = mockDb.document.findMany.mock.calls[0][0].where;
+            expect(where.category).toBe('MANUAL');
+            expect(where.AND[0].OR).toEqual(expect.arrayContaining([
+                { facilityId: { in: ['f1'] } },
                 expect.objectContaining({
-                    where: expect.objectContaining({
-                        category: 'MANUAL',
-                        facilityId: 'f1'})})
-            );
+                    facilityId: null,
+                    system: { facilityId: { in: ['f1'] } },
+                }),
+            ]));
         });
 
         it('returns 500 on error', async () => {
@@ -898,7 +1363,7 @@ describe('Devices Routes', () => {
                     lastActiveAt: new Date(),
                     createdAt: new Date()},
             ];
-            (prisma.deviceSession.findMany as any).mockResolvedValue(sessions);
+            mockDb.deviceSession.findMany.mockResolvedValue(sessions);
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -915,7 +1380,7 @@ describe('Devices Routes', () => {
         });
 
         it('returns 500 on error', async () => {
-            (prisma.deviceSession.findMany as any).mockRejectedValue(new Error('DB error'));
+            mockDb.deviceSession.findMany.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -943,9 +1408,9 @@ describe('Devices Routes', () => {
                 browser: 'Chrome',
                 os: 'Windows',
                 deviceType: 'desktop'};
-            (prisma.deviceSession.findFirst as any).mockResolvedValue(session);
-            (prisma.deviceSession.update as any).mockResolvedValue({});
-            (prisma.user.findUnique as any).mockResolvedValue({
+            mockDb.deviceSession.findFirst.mockResolvedValue(session);
+            mockDb.deviceSession.updateMany.mockResolvedValue({ count: 1 });
+            mockDb.user.findFirst.mockResolvedValue({
                 email: 'test@example.com',
                 name: 'Test User'});
 
@@ -959,12 +1424,12 @@ describe('Devices Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.message).toContain('Confirmation email sent');
-            expect(prisma.deviceSession.update).toHaveBeenCalled();
+            expect(mockDb.deviceSession.updateMany).toHaveBeenCalled();
             expect(sendDeviceDeletionConfirmation).toHaveBeenCalled();
         });
 
         it('returns 404 when device session not found', async () => {
-            (prisma.deviceSession.findFirst as any).mockResolvedValue(null);
+            mockDb.deviceSession.findFirst.mockResolvedValue(null);
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -979,7 +1444,7 @@ describe('Devices Routes', () => {
         });
 
         it('returns 500 on error', async () => {
-            (prisma.deviceSession.findFirst as any).mockRejectedValue(new Error('DB error'));
+            mockDb.deviceSession.findFirst.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -999,16 +1464,11 @@ describe('Devices Routes', () => {
         const handler = getRouteHandler(devicesRouter, 'post', '/confirm-delete');
 
         it('confirms device deletion with valid token', async () => {
-            const session = {
-                id: 'ds-1',
+            deviceAuthMocks.confirmDeviceSessionRemoval.mockResolvedValue({
+                sessionId: 'ds-1',
                 userId: 'user-1',
-                isActive: true,
-                refreshTokenId: 'rt-1',
-                deleteConfirmToken: 'valid-token',
-                deleteConfirmExpires: new Date(Date.now() + 60 * 60 * 1000)};
-            (prisma.deviceSession.findFirst as any).mockResolvedValue(session);
-            (prisma.refreshToken.updateMany as any).mockResolvedValue({ count: 1 });
-            (prisma.deviceSession.update as any).mockResolvedValue({});
+                companyId: 'company-1',
+            });
 
             const req = createMockReq({
                 body: { token: 'valid-token' },
@@ -1020,11 +1480,12 @@ describe('Devices Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.message).toContain('removed and logged out');
-            expect(prisma.refreshToken.updateMany).toHaveBeenCalled();
-            expect(prisma.deviceSession.update).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: { id: 'ds-1' },
-                    data: expect.objectContaining({ isActive: false })})
+            expect(deviceAuthMocks.confirmDeviceSessionRemoval).toHaveBeenCalledWith('valid-token');
+            expect(routeSecurityMocks.invalidateUserCache).toHaveBeenCalledWith('user-1');
+            expect(routeSecurityMocks.disconnectPersonnelSockets).toHaveBeenCalledWith(
+                'company-1',
+                ['user-1'],
+                'device-session-removed',
             );
         });
 
@@ -1042,7 +1503,7 @@ describe('Devices Routes', () => {
         });
 
         it('returns 400 for invalid or expired token', async () => {
-            (prisma.deviceSession.findFirst as any).mockResolvedValue(null);
+            deviceAuthMocks.confirmDeviceSessionRemoval.mockResolvedValue(null);
 
             const req = createMockReq({
                 body: { token: 'expired-token' },
@@ -1062,14 +1523,7 @@ describe('Devices Routes', () => {
         const handler = getRouteHandler(devicesRouter, 'post', '/:id/force-remove');
 
         it('force-removes a device session', async () => {
-            const session = {
-                id: 'ds-1',
-                userId: 'user-1',
-                isActive: true,
-                refreshTokenId: 'rt-1'};
-            (prisma.deviceSession.findFirst as any).mockResolvedValue(session);
-            (prisma.refreshToken.updateMany as any).mockResolvedValue({ count: 1 });
-            (prisma.deviceSession.update as any).mockResolvedValue({});
+            deviceAuthMocks.removeDeviceSession.mockResolvedValue(true);
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -1081,16 +1535,19 @@ describe('Devices Routes', () => {
 
             expect(res.body.success).toBe(true);
             expect(res.body.message).toBe('Device removed successfully.');
-            expect(prisma.refreshToken.updateMany).toHaveBeenCalled();
-            expect(prisma.deviceSession.update).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: { id: 'ds-1' },
-                    data: { isActive: false }})
+            expect(deviceAuthMocks.removeDeviceSession).toHaveBeenCalledWith(
+                'company-1', 'user-1', 'ds-1',
+            );
+            expect(routeSecurityMocks.invalidateUserCache).toHaveBeenCalledWith('user-1');
+            expect(routeSecurityMocks.disconnectPersonnelSockets).toHaveBeenCalledWith(
+                'company-1',
+                ['user-1'],
+                'device-session-removed',
             );
         });
 
         it('returns 404 when device session not found for force-remove', async () => {
-            (prisma.deviceSession.findFirst as any).mockResolvedValue(null);
+            deviceAuthMocks.removeDeviceSession.mockResolvedValue(false);
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -1105,7 +1562,7 @@ describe('Devices Routes', () => {
         });
 
         it('returns 500 on force-remove error', async () => {
-            (prisma.deviceSession.findFirst as any).mockRejectedValue(new Error('DB error'));
+            deviceAuthMocks.removeDeviceSession.mockRejectedValue(new Error('DB error'));
 
             const req = createMockReq({
                 user: createMockUser(),

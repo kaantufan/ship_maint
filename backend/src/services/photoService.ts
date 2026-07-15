@@ -64,6 +64,19 @@ export class PhotoService {
         height: metadata.height || 0
       };
     } catch (error) {
+      // writeFile may reject after a partial filesystem write. The destination is
+      // known up front, so always attempt compensation; ENOENT simply means there
+      // was nothing to remove (for example, Sharp failed before writing).
+      try {
+        await fs.unlink(filePath);
+      } catch (cleanupError) {
+        if ((cleanupError as NodeJS.ErrnoException).code !== 'ENOENT') {
+          logger.warn('Failed to clean up partially processed image', {
+            fileName,
+            error: cleanupError,
+          });
+        }
+      }
       logger.error('Image processing failed', { error, originalName });
       throw new Error('Image processing failed');
     }
@@ -71,12 +84,26 @@ export class PhotoService {
 
   async deletePhoto(filePath: string): Promise<void> {
     try {
-      const fullPath = path.join(process.cwd(), filePath);
+      // Only the generated basename is trusted; storage may live outside cwd
+      // when UPLOAD_DIR is configured in production.
+      const fullPath = path.resolve(UPLOAD_DIR, path.basename(filePath));
       await fs.unlink(fullPath);
       logger.info('Photo deleted', { filePath });
     } catch (error) {
-      logger.warn('Failed to delete photo (may not exist)', { filePath, error });
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        logger.info('Photo already absent from storage', { filePath });
+        return;
+      }
+
+      logger.warn('Failed to delete photo', { filePath, error });
+      throw error;
     }
+  }
+
+  async getStoredPhotoPath(filePath: string): Promise<string> {
+    const fullPath = path.resolve(UPLOAD_DIR, path.basename(filePath));
+    await fs.access(fullPath);
+    return fullPath;
   }
 
   getCompressionRatio(original: number, processed: number): string {

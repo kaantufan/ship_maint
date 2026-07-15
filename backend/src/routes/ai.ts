@@ -9,6 +9,11 @@ import rateLimit from 'express-rate-limit';
 import logger from '../config/logger';
 import { ForbiddenError } from '../utils/errors';
 import { assertAiQuotaAvailable } from '../services/ai/quotaService';
+import {
+  DOCUMENT_FACILITY_INCLUDE,
+  FacilityScopeError,
+  assertDocumentFacilityAccess,
+} from '../services/facilityScopeService';
 
 const router = Router();
 
@@ -194,31 +199,42 @@ router.post('/embed-document', authenticate, requireRole('MANAGER'), aiRateLimit
     // Verify document belongs to the company
     const tenantDb = getTenantPrisma(req.user!.companyId);
     const document = await tenantDb.document.findFirst({
-      where: { id: documentId }});
+      where: { id: documentId },
+      include: DOCUMENT_FACILITY_INCLUDE});
 
     if (!document) {
       return res.status(404).json({
         error: { code: 'NOT_FOUND', message: 'Document not found' }});
     }
 
-    // run-3 #10 — facility isolation: a non-admin (e.g. MANAGER) may only (re-)embed a
-    // document belonging to a facility they can access.
-    const docFacilityId = (document as any).facilityId ?? null;
-    if (docFacilityId && !(await assertFacilityAccess(req.user!, docFacilityId))) {
+    let docFacilityId: string | null;
+    try {
+      docFacilityId = await assertDocumentFacilityAccess(tenantDb, req.user!, document);
+    } catch (error) {
+      if (!(error instanceof FacilityScopeError)) throw error;
       return res.status(403).json({
         error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' }});
+    }
+    // RAG reads are always facility-bound. A truly unlinked document may remain
+    // downloadable, but it cannot create a globally visible NULL embedding.
+    if (!docFacilityId) {
+      return res.status(409).json({
+        error: {
+          code: 'FACILITY_REQUIRED_FOR_EMBEDDING',
+          message: 'Document must belong to a facility before embedding',
+        }});
     }
 
     // Queue the document for async embedding via BullMQ
     const job = await scheduleDocumentProcessing({
       documentId,
       companyId: req.user!.companyId,
-      facilityId: (document as any).facilityId || undefined,
-      filePath: (document as any).filePath || '',
-      fileType: (document as any).fileType || 'unknown',
+      facilityId: docFacilityId,
+      filePath: document.filePath,
+      fileType: document.fileType,
       fileName: document.title || document.fileName || 'untitled',
       uploadedById: req.user!.id,
-      category: (document as any).category || undefined});
+      category: document.category});
 
     if (!job) {
       return res.status(503).json({

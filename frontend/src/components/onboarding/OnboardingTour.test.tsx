@@ -1,0 +1,130 @@
+import { act, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const state = vi.hoisted(() => ({
+    isReady: true,
+    isOnboardingComplete: false,
+    persistStepIndex: vi.fn(),
+    completeOnboarding: vi.fn(),
+    props: null as any,
+}));
+
+vi.mock('react-joyride', () => ({
+    Joyride: (props: any) => {
+        state.props = props;
+        return <output data-testid="joyride" data-run={String(props.run)} data-step={String(props.stepIndex)} />;
+    },
+}));
+vi.mock('../../hooks/useOnboarding', () => ({
+    useOnboarding: () => ({
+        isReady: state.isReady,
+        isOnboardingComplete: state.isOnboardingComplete,
+        setStepIndex: state.persistStepIndex,
+        completeOnboarding: state.completeOnboarding,
+    }),
+}));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+
+import OnboardingTour from './OnboardingTour';
+
+function renderTour(path = '/') {
+    return render(
+        <MemoryRouter
+            initialEntries={[path]}
+            future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+        >
+            <OnboardingTour />
+        </MemoryRouter>,
+    );
+}
+
+describe('OnboardingTour lifecycle', () => {
+    beforeEach(() => {
+        vi.useRealTimers();
+        vi.clearAllMocks();
+        state.isReady = true;
+        state.isOnboardingComplete = false;
+        state.props = null;
+    });
+
+    it('waits for onboarding hydration and hides completed tours', () => {
+        state.isReady = false;
+        renderTour();
+        expect(screen.queryByTestId('joyride')).not.toBeInTheDocument();
+
+        state.isReady = true;
+        state.isOnboardingComplete = true;
+        renderTour();
+        expect(screen.queryByTestId('joyride')).not.toBeInTheDocument();
+    });
+
+    it('auto-runs only on the dashboard and exposes translated controlled steps', () => {
+        vi.useFakeTimers();
+        const view = renderTour('/');
+
+        expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'false');
+        expect(state.props.steps).toHaveLength(5);
+        expect(state.props.locale.next).toBe('onboarding.buttons.next');
+
+        act(() => vi.advanceTimersByTime(500));
+        expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'true');
+
+        act(() => state.props.onEvent({ type: 'tooltip', index: 2 }));
+        expect(state.persistStepIndex).toHaveBeenCalledWith(2);
+
+        view.unmount();
+        renderTour('/work-orders');
+        act(() => vi.advanceTimersByTime(500));
+        expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'false');
+    });
+
+    it('advances, skips missing targets, and completes after a graceful close', () => {
+        vi.useFakeTimers();
+        const onComplete = vi.fn();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        render(
+            <MemoryRouter
+                initialEntries={['/']}
+                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+            >
+                <OnboardingTour run onComplete={onComplete} />
+            </MemoryRouter>,
+        );
+
+        act(() => {
+            state.props.onEvent({ type: 'step:after', index: 0 });
+            state.props.onEvent({ type: 'error:target_not_found', index: 3 });
+        });
+        expect(state.persistStepIndex).toHaveBeenCalledWith(1);
+        expect(state.persistStepIndex).toHaveBeenCalledWith(4);
+        expect(warn).toHaveBeenCalledWith('Onboarding: Target not found for step 3, skipping...');
+
+        act(() => state.props.onEvent({ action: 'skip', status: 'skipped' }));
+        act(() => vi.advanceTimersByTime(300));
+        expect(state.completeOnboarding).toHaveBeenCalledTimes(1);
+        expect(onComplete).toHaveBeenCalledTimes(1);
+    });
+
+    it('handles stop and finished lifecycle events without persisting a stale step', () => {
+        vi.useFakeTimers();
+        render(
+            <MemoryRouter
+                initialEntries={['/']}
+                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+            >
+                <OnboardingTour run />
+            </MemoryRouter>,
+        );
+
+        act(() => state.props.onEvent({ action: 'stop' }));
+        expect(screen.getByTestId('joyride')).toHaveAttribute('data-run', 'false');
+        act(() => state.props.onEvent({ status: 'finished' }));
+        act(() => vi.advanceTimersByTime(300));
+        expect(state.completeOnboarding).toHaveBeenCalled();
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+});
