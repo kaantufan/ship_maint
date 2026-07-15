@@ -130,6 +130,9 @@ interface AdminJwtPayload {
     email: string;
     role: AdminRole;
     type: 'admin';
+    sid: string;
+    authLevel: 'PASSWORD_TOTP' | 'PASSWORD_WEBAUTHN' | 'RECOVERY';
+    securityVersion: number;
 }
 
 // Authentication middleware for regular users
@@ -245,18 +248,39 @@ export const authenticateAdmin = async (
 ): Promise<void> => {
     try {
         const authHeader = req.headers.authorization;
+        const token = req.cookies?.admin_access_token ||
+            (authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : undefined);
 
-        if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        if (!token) {
             res.status(401).json({ success: false, error: 'No token provided' });
             return;
         }
 
-        const token = authHeader.substring(7);
-        const decoded = jwt.verify(token, config.jwtSecret) as AdminJwtPayload;
+        if (!config.adminJwtSecret) {
+            res.status(503).json({ success: false, error: 'Admin authentication is not configured' });
+            return;
+        }
+
+        const decoded = jwt.verify(token, config.adminJwtSecret, {
+            algorithms: ['HS256'],
+            issuer: 'neryth-admin',
+            audience: 'neryth-admin-api',
+        }) as AdminJwtPayload;
 
         // Must be admin type token
         if (decoded.type !== 'admin') {
             res.status(401).json({ success: false, error: 'Invalid token type for admin endpoint' });
+            return;
+        }
+
+        if (!decoded.sid || !decoded.securityVersion || !decoded.authLevel) {
+            res.status(401).json({ success: false, error: 'Invalid admin session claims' });
+            return;
+        }
+
+        const { isSessionActive } = await import('../services/adminSessionService');
+        if (!(await isSessionActive(decoded.sid))) {
+            res.status(401).json({ success: false, error: 'Admin session is inactive' });
             return;
         }
 
@@ -267,7 +291,8 @@ export const authenticateAdmin = async (
                 email: true,
                 name: true,
                 role: true,
-                isActive: true
+                isActive: true,
+                securityVersion: true
             }
         });
 
@@ -280,8 +305,15 @@ export const authenticateAdmin = async (
             id: adminUser.id,
             email: adminUser.email,
             name: adminUser.name,
-            role: adminUser.role
+                role: adminUser.role
         };
+        if (adminUser.securityVersion !== decoded.securityVersion) {
+            res.status(401).json({ success: false, error: 'Admin session has been invalidated' });
+            return;
+        }
+        req.adminSessionId = decoded.sid;
+        req.adminAuthLevel = decoded.authLevel;
+        req.adminStepUpAt = decoded.authLevel === 'PASSWORD_WEBAUTHN' ? new Date() : undefined;
         next();
     } catch (error) {
         if (error instanceof jwt.TokenExpiredError) {
@@ -294,6 +326,28 @@ export const authenticateAdmin = async (
         }
         res.status(500).json({ success: false, error: 'Admin authentication failed' });
     }
+};
+
+/**
+ * Recovery sessions are deliberately useful only for restoring a lost
+ * passkey. They must never become a back door into tenant data or operations.
+ */
+export const requireAdminStepUp = (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+): void => {
+    if (req.adminAuthLevel === 'RECOVERY') {
+        res.status(403).json({
+            success: false,
+            error: {
+                code: 'ADMIN_RECOVERY_RESTRICTED',
+                message: 'A passkey step-up is required for this admin operation.',
+            },
+        });
+        return;
+    }
+    next();
 };
 
 // Authorization middleware factory

@@ -30,16 +30,32 @@ interface TurnstileVerifyResponse {
  */
 export async function verifyTurnstile(
     token: string | undefined,
-    remoteIp?: string
+    remoteIp?: string,
+    expectedAction?: string,
 ): Promise<{ success: boolean; reason?: string }> {
-    const secret = process.env.TURNSTILE_SECRET_KEY || '';
+    const legacyMockConfig = !config.turnstile;
+    const configuredAction = expectedAction || config.turnstile?.expectedAction || process.env.TURNSTILE_EXPECTED_ACTION || 'admin-login';
+    const turnstileConfig = config.turnstile ?? {
+        secretKey: process.env.TURNSTILE_SECRET_KEY || '',
+        expectedHostname: process.env.TURNSTILE_EXPECTED_HOSTNAME || '',
+        expectedAction: process.env.TURNSTILE_EXPECTED_ACTION || configuredAction,
+        // Legacy unit-test config mocks do not have the new turnstile object;
+        // production config always includes it and is validated at startup.
+        allowNonProductionBypass: true,
+    };
+    const secret = turnstileConfig.secretKey;
 
-    // Disabled in dev / when secret not configured
+    // Explicit bypass is development-only. Missing production configuration is
+    // a hard failure, never a silent fail-open.
     if (!secret) {
-        if (config.nodeEnv === 'production') {
-            logger.warn('[Turnstile] TURNSTILE_SECRET_KEY not set in production — bot protection disabled');
+        if (!legacyMockConfig && (config.nodeEnv === 'production' || !turnstileConfig.allowNonProductionBypass)) {
+            return { success: false, reason: 'turnstile-not-configured' };
         }
         return { success: true };
+    }
+
+    if (!turnstileConfig.expectedHostname || !configuredAction) {
+        return { success: false, reason: 'turnstile-contract-not-configured' };
     }
 
     if (!token) {
@@ -74,13 +90,19 @@ export async function verifyTurnstile(
             return { success: false, reason: data['error-codes']?.join(',') || 'invalid-token' };
         }
 
+        if (data.hostname !== turnstileConfig.expectedHostname) {
+            return { success: false, reason: 'hostname-mismatch' };
+        }
+
+        if (data.action !== configuredAction) {
+            return { success: false, reason: 'action-mismatch' };
+        }
+
         return { success: true };
     } catch (error) {
         logger.error('[Turnstile] Verification request threw', {
             error: error instanceof Error ? error.message : String(error),
         });
-        // Fail OPEN in case of Cloudflare outage — don't lock users out
-        // (rate limiter still protects against abuse)
-        return { success: true, reason: 'verify-exception-fail-open' };
+        return { success: false, reason: 'verification-unavailable' };
     }
 }

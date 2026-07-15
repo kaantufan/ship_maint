@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import authRoutes from './auth';
+import adminAuthRoutes from './adminAuth';
 import adminRoutes, { checkDomainHandler } from './admin';
 import adminAnalyticsRoutes from './adminAnalytics';
 import godDashboardRoutes from './godDashboard';
@@ -152,6 +153,9 @@ router.post('/error-report', errorReportLimiter, async (req, res) => {
 // ============================================
 const v1 = Router();
 
+// Keep the public admin login URL stable, but route it through the hardened
+// password -> passkey/recovery flow before the legacy user-auth router.
+v1.use('/auth', adminAuthRoutes);
 v1.use('/auth', authRoutes);
 v1.use('/register', registrationRoutes);
 v1.use('/admin', authenticateAdmin, adminRoutes);
