@@ -160,6 +160,7 @@ purge_cloudflare_service_worker_cache() {
             ($app + "/sw-network-only-v1.js"),
             ($app + "/sw-network-only-v2.js"),
             ($app + "/sw-network-only-v3.js"),
+            ($app + "/sw-network-only-v4.js"),
             ($app + "/registerSW.js"),
             ($landing + "/"),
             ($landing + "/landing.html"),
