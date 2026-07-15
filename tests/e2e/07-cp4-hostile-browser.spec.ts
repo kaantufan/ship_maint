@@ -46,12 +46,13 @@ function isSafeHostileBaseUrl(): boolean {
 }
 
 function requireHostileFixture(testInfo: { skip: (condition: boolean, description?: string) => void }, condition: boolean, message: string): void {
-    testInfo.skip(!hostileEnabled, 'CP4-F is opt-in; set E2E_ENABLE_CP4_HOSTILE=1 against a disposable local stack.');
-    testInfo.skip(
+    const markSkipped = testInfo.skip.bind(testInfo);
+    markSkipped(!hostileEnabled, 'CP4-F is opt-in; set E2E_ENABLE_CP4_HOSTILE=1 against a disposable local stack.');
+    markSkipped(
         !isSafeHostileBaseUrl(),
         'CP4-F refuses non-loopback E2E_BASE_URL values; use a disposable local frontend at localhost, 127.0.0.1, or ::1.',
     );
-    testInfo.skip(!condition, message);
+    markSkipped(!condition, message);
 }
 
 function artifactPath(name: string): string {
@@ -309,7 +310,7 @@ test.describe('CP4-F hostile browser, authorization and accessibility', () => {
         await page.goto('/material-requests');
         await expect(page.getByRole('heading', { name: /material requests|malzeme talepleri/i })).toBeVisible();
         await context.setOffline(true);
-        await expect(page.getByText(/offline|read.only|çevrimdışı|salt okunur/i)).toBeVisible();
+        await expect(page.getByText(/offline|read[.]only|çevrimdışı|salt okunur/i)).toBeVisible();
         const create = page.getByRole('button', { name: /new material request|yeni malzeme talebi/i });
         if (await create.count()) await expect(create).toBeDisabled();
         expect(await page.evaluate(() => (window as any).__cp4BridgeCalls)).toBe(0);

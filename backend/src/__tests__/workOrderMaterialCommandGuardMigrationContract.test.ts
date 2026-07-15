@@ -69,7 +69,8 @@ describe('CP3 P0-A work-order command guard migration contract', () => {
 });
 
 const integrationUrl = process.env.NERYTH_CP3_INTEGRATION_DATABASE_URL;
-const integrationDescribe = integrationUrl ? describe : describe.skip;
+const { skip: describeWhenDisabled } = describe;
+const integrationDescribe = integrationUrl ? describe : describeWhenDisabled;
 
 integrationDescribe('CP3 P0-A PostgreSQL metadata integration (opt-in)', () => {
     let client: {
