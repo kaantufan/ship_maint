@@ -330,6 +330,11 @@ router.get('/activity-logs', requireAdminPermission('activity.read'),
 
             const data = await getActivityLogs(limit, userId, action, startDate, endDate);
 
+            // Keep the legacy response shape for existing clients while
+            // directing new consumers to /api/admin/activity.
+            res.setHeader('Deprecation', 'true');
+            res.setHeader('Link', '</api/admin/activity>; rel="successor-version"');
+
             await logAdminAnalyticsAccess(
                 req,
                 'ANALYTICS_ACTIVITY_LOGS',

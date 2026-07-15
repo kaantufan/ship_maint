@@ -59,6 +59,7 @@ const TenantCreate = lazy(() => import('./pages/admin/TenantCreate'));
 const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'));
 const TenantDetail = lazy(() => import('./pages/admin/TenantDetail'));
 const AdminSecurity = lazy(() => import('./pages/admin/AdminSecurity'));
+const AdminActivity = lazy(() => import('./pages/admin/AdminActivity'));
 
 // Host classification — used to split SPA into Tenant/Admin/Full surfaces.
 // - admin.<APP_DOMAIN>     → admin SPA only (god dashboard, tenant management)
@@ -222,6 +223,7 @@ function AdminRoutes() {
             <Route path="/admin" element={<AdminLayout />}>
                 <Route index element={<UltraPremiumDashboard />} />
                 <Route path="analytics" element={<UltraPremiumDashboard />} />
+                <Route path="activity" element={<AdminActivity />} />
                 <Route path="tenants" element={<TenantList />} />
                 <Route path="tenants/new" element={<TenantCreate />} />
                 <Route path="users" element={<AdminUsers />} />
@@ -298,6 +300,7 @@ function FullRoutes() {
             <Route path="/admin" element={<AdminLayout />}>
                 <Route index element={<UltraPremiumDashboard />} />
                 <Route path="analytics" element={<UltraPremiumDashboard />} />
+                <Route path="activity" element={<AdminActivity />} />
                 <Route path="tenants" element={<TenantList />} />
                 <Route path="tenants/new" element={<TenantCreate />} />
                 <Route path="users" element={<AdminUsers />} />

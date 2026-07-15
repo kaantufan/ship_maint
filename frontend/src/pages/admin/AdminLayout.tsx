@@ -141,6 +141,7 @@ export default function AdminLayout() {
         const overview: NavItem[] = [
             { to: '/admin', label: t('nav.dashboard'), icon: SquaresFour, exact: true },
             { to: '/admin/analytics', label: t('modules.analytics'), icon: ChartLineUp },
+            { to: '/admin/activity', label: t('admin.activity.title'), icon: List },
         ];
         const access: NavItem[] = [
             { to: '/admin/security', label: t('admin.security.title'), icon: ShieldCheck },
