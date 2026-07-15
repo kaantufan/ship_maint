@@ -49,6 +49,10 @@
 .f-card .ph { aspect-ratio:5/4; overflow:hidden; border-bottom:1px solid var(--ink-12); background:var(--bg-2); }
 .f-card .ph img { width:100%; height:100%; object-fit:cover; }
 .f-card .body { padding:clamp(20px,2.2vw,28px); }
+.f-card-text { position:relative; min-height:240px; display:flex; align-items:flex-end; overflow:hidden; }
+.f-card-text::before { content:""; position:absolute; inset:0 0 auto; height:3px; background:var(--accent); transform:scaleX(.18); transform-origin:left; transition:transform .5s var(--ease); }
+.f-card-text:hover::before { transform:scaleX(1); }
+.f-card-text .body { width:100%; padding:clamp(30px,4vw,48px); }
 .f-card .role { font-family:var(--mono); font-size:10px; letter-spacing:.22em; text-transform:uppercase; color:var(--accent); }
 .f-card h3 { font-size:clamp(1.3rem,1.8vw,1.6rem); margin:10px 0 8px; }
 .f-card .bio { color:var(--ink-65); font-size:15px; }

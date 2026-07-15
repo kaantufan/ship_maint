@@ -73,7 +73,7 @@ test('canonical HTML is compatible with the self-hosted CSP and contains no PII 
   }
 });
 
-test('home and product authored panels are user controlled, keyboard operable, and never autoplay', async ({ page }) => {
+test('home and product panels stay user controlled and keyboard operable during scenario playback', async ({ page }) => {
   await page.goto('/tr/');
   const homeTabs = page.locator('[data-showcase-tab]');
   await expect(homeTabs).toHaveCount(4);

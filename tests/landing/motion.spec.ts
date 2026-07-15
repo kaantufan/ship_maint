@@ -26,18 +26,51 @@ test('reduced motion reveals content and disables long-running transforms across
   }
 });
 
-test('interactive panels never advance without user input', async ({ page }) => {
+test('home showcase runs its V6.1 scenario and auto-advances while visible', async ({ page }) => {
   await page.goto('/tr/');
+  const showcase = page.locator('[data-showcase]');
+  await showcase.scrollIntoViewIfNeeded();
   const selected = page.locator('[data-showcase-tab][aria-selected="true"]');
   await expect(selected).toHaveCount(1);
-  const id = await selected.getAttribute('id');
-  await page.waitForTimeout(500);
-  await expect(page.locator('[data-showcase-tab][aria-selected="true"]')).toHaveAttribute('id', id!);
+  await expect.poll(
+    () => page.locator('[data-showcase-panel]:not([hidden])').getAttribute('data-scenario-phase'),
+    { timeout: 6_000 },
+  ).toBe('complete');
+  await expect.poll(
+    () => page.locator('[data-showcase-tab][aria-selected="true"]').getAttribute('id'),
+    { timeout: 10_000 },
+  ).toBe('sc-tab-1');
+});
+
+test('all seven product widgets execute their authored V6.1 state sequence', async ({ page }) => {
   await page.goto('/tr/urun/');
-  const tour = page.locator('[data-tour-tab][aria-selected="true"]');
-  const tourId = await tour.getAttribute('id');
-  await page.waitForTimeout(500);
-  await expect(page.locator('[data-tour-tab][aria-selected="true"]')).toHaveAttribute('id', tourId!);
+  const tour = page.locator('[data-product-tour]');
+  await tour.scrollIntoViewIfNeeded();
+  const tabs = tour.locator('[data-tour-tab]');
+  const panels = tour.locator('[data-tour-panel]');
+
+  for (let index = 0; index < 7; index += 1) {
+    await tabs.nth(index).click();
+    await expect(panels.nth(index)).toBeVisible();
+    await expect.poll(
+      () => panels.nth(index).getAttribute('data-scenario-phase'),
+      { timeout: 7_000 },
+    ).toBe('complete');
+  }
+});
+
+test('English assistant scenario types and restores the localized answer', async ({ page }) => {
+  await page.goto('/en/product/');
+  const tour = page.locator('[data-product-tour]');
+  await tour.scrollIntoViewIfNeeded();
+  await tour.locator('[data-tour-tab]').nth(1).click();
+  const panel = tour.locator('[data-tour-panel]').nth(1);
+  await expect.poll(
+    () => panel.getAttribute('data-scenario-phase'),
+    { timeout: 7_000 },
+  ).toBe('complete');
+  await expect(panel.locator('.b.bot > .L-en')).toContainText('relevant manual excerpt');
+  await expect(panel.locator('.src')).toBeVisible();
 });
 
 test('dashboard scenario restores all four V6 scenes and advances when visible', async ({ page }) => {

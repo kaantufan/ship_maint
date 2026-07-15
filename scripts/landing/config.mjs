@@ -55,14 +55,14 @@ const page = ({ source, styles, scripts = [], titleTr, titleEn, descriptionTr, d
 
 export const V61_PAGES = Object.freeze({
   home: page({
-    source: 'pages/home.html', styles: ['css/v6.css', 'css/widgets.css'], scripts: ['js/widgets.js'],
+    source: 'pages/home.html', styles: ['css/v6.css', 'css/widgets.css'], scripts: ['js/widget-scenarios.js', 'js/widgets.js'],
     titleTr: 'Neryth, Tesis bazlı bakım operasyonu',
     titleEn: "Neryth, Maintenance operations shaped around each facility's sector",
     descriptionTr: 'İş emirleri, planlı bakım, stok, kılavuzlar ve raporlama; tesisinizin sektör ön ayarıyla tek çalışma düzeninde. Özel beta.',
     descriptionEn: 'Work orders, planned maintenance, inventory, manuals, and reporting in one operating rhythm shaped by each facility’s sector preset. Private beta.',
   }),
   product: page({
-    source: 'pages/product.html', styles: ['css/v6.css', 'css/pages.css', 'css/widgets.css', 'css/tour.css'], scripts: ['js/tour.js'],
+    source: 'pages/product.html', styles: ['css/v6.css', 'css/pages.css', 'css/widgets.css', 'css/tour.css'], scripts: ['js/widget-scenarios.js', 'js/tour.js'],
     titleTr: 'Ürün — Neryth, Temel bakım akışları', titleEn: 'Product — Neryth, Core maintenance workflows',
     descriptionTr: 'İş emirleri, planlı bakım, checklist, stok/BOM, kılavuz araması, raporlama, mobil saha araçları ve sektöre bağlı yetenekler. Özel beta.',
     descriptionEn: 'Work orders, planned maintenance, checklists, inventory and BOM, manual search, reporting, mobile field tools, and sector-dependent capabilities. Private beta.',

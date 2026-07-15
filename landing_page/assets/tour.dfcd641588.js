@@ -1,21 +1,7 @@
 (() => {
   'use strict';
 
-  const animationTriggers = ['go', 'show', 'flash', 'pop', 'glow', 'pulse', 'done', 'warn'];
-
-  function replayPanel(panel) {
-    const nodes = [panel, ...panel.querySelectorAll('*')];
-    const active = nodes.map((node) => ({
-      node,
-      classes: animationTriggers.filter((name) => node.classList.contains(name)),
-    })).filter(({ classes }) => classes.length);
-
-    active.forEach(({ node, classes }) => classes.forEach((name) => node.classList.remove(name)));
-    panel.querySelectorAll('.ts-mock').forEach((mock) => mock.classList.remove('swap'));
-    void panel.offsetWidth;
-    active.forEach(({ node, classes }) => classes.forEach((name) => node.classList.add(name)));
-    panel.querySelectorAll('.ts-mock').forEach((mock) => mock.classList.add('swap'));
-  }
+  const scenarios = window.NerythWidgetScenarios;
 
   function motionConstrained() {
     return document.documentElement.dataset.anim === 'off'
@@ -31,6 +17,7 @@
     directionSelector,
     selectedClass,
     autoAdvance = false,
+    scenarioPlayback = false,
   }) {
     if (!root) return;
     const tabs = [...root.querySelectorAll(tabSelector)];
@@ -58,8 +45,16 @@
       }, 3600);
     }
 
+    function playActiveScenario() {
+      if (!scenarioPlayback || !scenarios) return;
+      const panel = panels[activeIndex];
+      scenarios.play(panel, panel.dataset.widgetScenario);
+    }
+
     function activate(nextIndex, moveFocus = false) {
+      const previous = panels[activeIndex];
       activeIndex = Math.max(0, Math.min(tabs.length - 1, nextIndex));
+      if (scenarioPlayback && scenarios) scenarios.cancel(previous);
       tabs.forEach((tab, index) => {
         const active = index === activeIndex;
         tab.classList.toggle(selectedClass, active);
@@ -79,7 +74,7 @@
       });
       const status = root.querySelector('[data-controller-status]');
       if (status) status.textContent = `${String(activeIndex + 1).padStart(2, '0')} / ${String(tabs.length).padStart(2, '0')}`;
-      replayPanel(panels[activeIndex]);
+      if (stageVisible) playActiveScenario();
       if (moveFocus) tabs[activeIndex].focus();
     }
 
@@ -97,18 +92,29 @@
       else if (event.key === 'Home') activate(0, true);
       else if (event.key === 'End') activate(tabs.length - 1, true);
       else return;
+      scheduleAutoAdvance();
       event.preventDefault();
     });
 
     root.dataset.enhanced = 'true';
     activate(0);
 
-    if (autoAdvance) {
+    if ('IntersectionObserver' in window) {
       const observer = new IntersectionObserver(([entry]) => {
+        const wasVisible = stageVisible;
         stageVisible = entry.isIntersecting;
+        if (stageVisible && !wasVisible) playActiveScenario();
+        if (!stageVisible && scenarioPlayback && scenarios) scenarios.cancel(panels[activeIndex]);
         scheduleAutoAdvance();
-      }, { threshold: 0.35 });
+      }, { threshold: autoAdvance ? 0.35 : 0.25 });
       observer.observe(root);
+    } else {
+      stageVisible = true;
+      playActiveScenario();
+      scheduleAutoAdvance();
+    }
+
+    if (autoAdvance) {
       root.addEventListener('focusin', () => {
         interactionPaused = true;
         stopAutoAdvance();
@@ -120,6 +126,12 @@
       });
       document.addEventListener('visibilitychange', scheduleAutoAdvance);
     }
+    if (scenarioPlayback && scenarios) {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) scenarios.cancel(panels[activeIndex]);
+        else if (stageVisible) playActiveScenario();
+      });
+    }
   }
 
   createController({
@@ -128,6 +140,7 @@
     panelSelector: '[data-tour-panel]',
     directionSelector: '[data-direction]',
     selectedClass: 'on',
+    scenarioPlayback: true,
   });
 
   createController({

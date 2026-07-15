@@ -129,10 +129,12 @@ test('home showcase and product tour publish every authored animated widget', as
   const product = await readFile(path.join(outDir, outputPath(productRoute, 'tr')), 'utf8');
 
   assert.equal((home.match(/data-showcase-panel/g) ?? []).length, 4);
+  assert.equal((home.match(/data-widget-scenario=/g) ?? []).length, 4);
   for (const widget of ['w-wo', 'w-chat', 'w-check', 'w-rep']) assert.match(home, new RegExp(`class="${widget}(?: |")`));
   for (const overlay of ['sc-spot', 'sc-grid-ov', 'sc-cursor']) assert.match(home, new RegExp(`class="${overlay}"`));
 
   assert.equal((product.match(/data-tour-panel/g) ?? []).length, 7);
+  assert.equal((product.match(/data-widget-scenario=/g) ?? []).length, 7);
   for (const widget of ['w-wo', 'w-chat', 'w-check', 'w-parts', 'w-mobile', 'w-cert', 'w-rep']) {
     assert.match(product, new RegExp(`class="${widget}(?: |")`), widget);
   }
@@ -145,6 +147,17 @@ test('home showcase and product tour publish every authored animated widget', as
   assert.equal((product.match(/class="dn-scene(?: on)?"/g) ?? []).length, 4);
 });
 
+test('about founder cards are deliberately photo-free', async () => {
+  const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-about-'));
+  await buildLanding({ outDir, publish: false });
+  const route = ROUTES.find(({ id }) => id === 'about');
+  for (const locale of ['tr', 'en']) {
+    const html = await readFile(path.join(outDir, outputPath(route, locale)), 'utf8');
+    assert.equal((html.match(/class="f-card f-card-text"/g) ?? []).length, 2);
+    assert.doesNotMatch(html, /assets\/product-(?:engineering|strategy)\.[a-f0-9]{10}\.jpg/);
+  }
+});
+
 test('contact is static mailto-only and controllers mutate only authored DOM', async () => {
   const outDir = await mkdtemp(path.join(tmpdir(), 'neryth-landing-v61-safe-dom-'));
   const result = await buildLanding({ outDir, publish: false });
@@ -154,7 +167,7 @@ test('contact is static mailto-only and controllers mutate only authored DOM', a
     assert.match(html, /href="mailto:sales@neryth\.com\?subject=[^"&]+(?:&amp;body=[^"]+)?"/);
     assert.doesNotMatch(html, /<(?:form|input|select|textarea)\b/i);
   }
-  for (const key of ['js/widgets.js', 'js/tour.js']) {
+  for (const key of ['js/widget-scenarios.js', 'js/widgets.js', 'js/tour.js']) {
     const script = await readFile(path.join(outDir, result.assetMap[key]), 'utf8');
     assert.match(script, /classList/);
     assert.doesNotMatch(script, /innerHTML|outerHTML|insertAdjacentHTML|createElement|document\.write|fetch\s*\(|XMLHttpRequest|localStorage|sessionStorage/i);
