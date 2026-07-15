@@ -108,15 +108,68 @@ describe('procurement command idempotency', () => {
     const raced = db();
     const winner = { id: 'winner', payloadHash: procurementPayloadHash(input, actor), status: ProcurementCommandStatus.COMPLETED, result: { status: 'DONE' } };
     raced.procurementCommand.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(winner);
+    raced.tx.procurementCommand.findFirst.mockResolvedValue(winner);
     raced.$transaction.mockRejectedValueOnce({ code: 'P2002' });
-    const replay = await executeProcurementCommand(raced, actor, input, async () => undefined, async () => ({ status: 'NEVER' }));
+    const authorizeInTransaction = vi.fn().mockResolvedValue(undefined);
+    const replay = await executeProcurementCommand(
+      raced,
+      actor,
+      input,
+      async () => undefined,
+      async () => ({ status: 'NEVER' }),
+      { authorizeInTransaction },
+    );
     expect(replay.replayed).toBe(true);
+    expect(authorizeInTransaction).toHaveBeenCalledWith(raced.tx);
 
     const cas = db();
     cas.tx.procurementCommand.updateMany.mockResolvedValueOnce({ count: 0 });
     await expect(executeProcurementCommand(cas, actor, input, async () => undefined, async () => ({ status: 'DONE' })))
       .rejects.toMatchObject({ code: 'PROCUREMENT_COMMAND_WRITE_FAILED' });
     expect(cas.procurementCommand.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: ProcurementCommandStatus.FAILED }) }));
+  });
+
+  it('revalidates the live role and facility assignment inside the transaction', async () => {
+    const guarded = db();
+    guarded.tx.user = { findFirst: vi.fn().mockResolvedValue({ id: actor.id, role: UserRole.VIEWER }) };
+    guarded.tx.facility = { findFirst: vi.fn().mockResolvedValue({ id: input.facilityId }) };
+    guarded.tx.facilityAssignment = { findFirst: vi.fn().mockResolvedValue({ id: 'assignment' }) };
+    const handler = vi.fn().mockResolvedValue({ status: 'MUST_NOT_RUN' });
+    await expect(executeProcurementCommand(guarded, actor, input, async () => undefined, handler))
+      .rejects.toMatchObject({ code: 'PROCUREMENT_ACTOR_ROLE_CHANGED' });
+    expect(handler).not.toHaveBeenCalled();
+    expect(guarded.tx.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ companyId: actor.companyId, isActive: true }) }));
+  });
+
+  it('runs aggregate authorization on the transaction client before mutation and replay', async () => {
+    const first = db();
+    const authorizeInTransaction = vi.fn(async (tx: any) => { tx.authorizationChecked = true; });
+    const handler = vi.fn(async (tx: any) => {
+      expect(tx.authorizationChecked).toBe(true);
+      return { status: 'APPROVED' };
+    });
+    await executeProcurementCommand(first, actor, input, async () => undefined, handler, { authorizeInTransaction });
+    expect(authorizeInTransaction).toHaveBeenCalledWith(first.tx);
+    expect(handler).toHaveBeenCalledOnce();
+
+    const stored = {
+      id: 'command-replay',
+      payloadHash: procurementPayloadHash(input, actor),
+      status: ProcurementCommandStatus.COMPLETED,
+      result: { status: 'APPROVED' },
+    };
+    const replayDb = db(stored);
+    const replayAuthorization = vi.fn().mockResolvedValue(undefined);
+    const replay = await executeProcurementCommand(
+      replayDb,
+      actor,
+      input,
+      async () => undefined,
+      async () => ({ status: 'MUST_NOT_RUN' }),
+      { authorizeInTransaction: replayAuthorization },
+    );
+    expect(replay.replayed).toBe(true);
+    expect(replayAuthorization).toHaveBeenCalledWith(replayDb.tx);
   });
 
   it('writes tenant-scoped audit and preference-aware outbox rows', async () => {

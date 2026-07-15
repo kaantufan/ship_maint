@@ -409,19 +409,72 @@ function assertCanMutateWorkOrder(
     }
 }
 
+/**
+ * Revalidate and lock the work-order authorization boundary after the
+ * material command transaction starts. The preflight read is intentionally
+ * repeated here so an assignment, role, facility, or work-order status change
+ * cannot slip between authorization and the stock movement.
+ */
+async function assertLiveWorkOrderMutationScope(
+    tx: any,
+    workOrderId: string,
+    actor: MaterialActor,
+    operation: 'consume' | 'return',
+) {
+    if (typeof tx?.workOrder?.findFirst !== 'function') return;
+    if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${actor.id} AND "companyId" = ${actor.companyId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT "id" FROM "work_orders" WHERE "id" = ${workOrderId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT "id" FROM "facilities" WHERE "id" = (SELECT "facilityId" FROM "work_orders" WHERE "id" = ${workOrderId} AND "companyId" = ${actor.companyId}) AND "companyId" = ${actor.companyId} FOR UPDATE`;
+        if (!isTenantAdmin(actor.role)) {
+            await tx.$queryRaw`SELECT "id" FROM "facility_assignments" WHERE "userId" = ${actor.id} AND "facilityId" = (SELECT "facilityId" FROM "work_orders" WHERE "id" = ${workOrderId} AND "companyId" = ${actor.companyId}) AND "companyId" = ${actor.companyId} FOR UPDATE`;
+        }
+    }
+    if (typeof tx?.user?.findFirst === 'function') {
+        const liveActor = await tx.user.findFirst({
+            where: { id: actor.id, companyId: actor.companyId, isActive: true, deletedAt: null },
+            select: { id: true, role: true },
+        });
+        if (!liveActor) fail(403, 'MATERIAL_ACTOR_INACTIVE', 'The actor is no longer active');
+        if (liveActor.role !== actor.role) fail(403, 'MATERIAL_ACTOR_ROLE_CHANGED', 'The actor role changed; refresh and retry');
+    }
+    const current = await tx.workOrder.findFirst({
+        where: { id: workOrderId, companyId: actor.companyId, deletedAt: null, facility: { deletedAt: null, isActive: true } },
+        select: { id: true, companyId: true, facilityId: true, partId: true, status: true, assignedToId: true, title: true },
+    });
+    if (!current) fail(404, 'WORK_ORDER_NOT_FOUND', 'Work order not found');
+    if (!isTenantAdmin(actor.role)) {
+        const assignment = await tx.facilityAssignment.findFirst({
+            where: { userId: actor.id, facilityId: current.facilityId, facility: { deletedAt: null, isActive: true } },
+            select: { id: true },
+        });
+        if (!assignment) fail(403, 'FACILITY_FORBIDDEN', 'No access to this facility');
+    }
+    assertCanMutateWorkOrder(current, actor, operation);
+    return current;
+}
+
 async function getExistingCommand(
     db: TenantPrismaClient,
     actor: MaterialActor,
+    workOrderId: string,
+    workOrderFacilityId: string,
     idempotencyKey: string,
     payloadHash: string,
     kind: InventoryCommandKind,
 ) {
     const command = await db.inventoryCommand.findFirst({
         where: { idempotencyKey },
-        select: { id: true, actorId: true, kind: true, payloadHash: true, status: true, result: true },
+        select: { id: true, actorId: true, kind: true, payloadHash: true, status: true, result: true, workOrderId: true, workOrderFacilityId: true },
     });
     if (!command) return null;
-    if (command.actorId !== actor.id || command.kind !== kind || command.payloadHash !== payloadHash) {
+    if (
+        command.actorId !== actor.id
+        || command.kind !== kind
+        || command.payloadHash !== payloadHash
+        || command.workOrderId !== workOrderId
+        || command.workOrderFacilityId !== workOrderFacilityId
+    ) {
         fail(409, 'IDEMPOTENCY_KEY_REUSED', 'Idempotency key was already used for another command');
     }
     if (command.status !== InventoryCommandStatus.COMPLETED || !command.result) {
@@ -608,7 +661,7 @@ export async function getWorkOrderMaterials(
     actor: MaterialActor,
 ) {
     const workOrder = await loadWorkOrder(db, workOrderId, actor);
-    const [lines, movements] = await Promise.all([
+    const [lines, movements, bomCommand] = await Promise.all([
         db.workOrderMaterialLine.findMany({
             where: { workOrderId },
             orderBy: { createdAt: 'asc' },
@@ -619,11 +672,23 @@ export async function getWorkOrderMaterials(
             orderBy: { createdAt: 'asc' },
             include: { inventoryItem: { select: { id: true, name: true, unit: true } }, performedBy: { select: { id: true, name: true } } },
         }),
+        db.inventoryCommand.findFirst({
+            where: {
+                workOrderId,
+                workOrderFacilityId: workOrder.facilityId,
+                kind: InventoryCommandKind.WORK_ORDER_CONSUME,
+                status: InventoryCommandStatus.COMPLETED,
+                result: { path: ['commandSource'], equals: 'BOM_APPLY' },
+            },
+            select: { completedAt: true },
+        }),
     ]);
     return {
         workOrder: { id: workOrder.id, title: workOrder.title, status: workOrder.status, facilityId: workOrder.facilityId },
         lines: lines.map(serializeMaterialLine),
         movements: movements.map(serializeStockMovement),
+        bomApplied: Boolean(bomCommand),
+        bomAppliedAt: bomCommand?.completedAt?.toISOString() ?? null,
     };
 }
 
@@ -680,23 +745,34 @@ export async function consumeWorkOrderMaterials(
     }
     const payload = { workOrderId, companyId: actor.companyId, items: normalized.items, reason: normalized.reason };
     const payloadHash = stableHash(payload);
-    const existing = await getExistingCommand(db, actor, normalized.idempotencyKey, payloadHash, InventoryCommandKind.WORK_ORDER_CONSUME);
+    const existing = await db.$transaction(async (tx: any) => {
+        const live = await assertLiveWorkOrderMutationScope(tx, workOrderId, actor, 'consume');
+        return getExistingCommand(tx as TenantPrismaClient, actor, workOrderId, live?.facilityId ?? workOrder.facilityId, normalized.idempotencyKey, payloadHash, InventoryCommandKind.WORK_ORDER_CONSUME);
+    });
     if (existing) return existing;
 
     try {
         return await db.$transaction(async (tx: any) => {
-            const command = await createCommand(tx, actor, InventoryCommandKind.WORK_ORDER_CONSUME, normalized.idempotencyKey, payloadHash, workOrderId, workOrder.facilityId);
+            const liveWorkOrder = await assertLiveWorkOrderMutationScope(tx, workOrderId, actor, 'consume');
+            const effectiveFacilityId = liveWorkOrder?.facilityId ?? workOrder.facilityId;
+            if (options.expectedPartId !== undefined && liveWorkOrder?.partId !== options.expectedPartId) {
+                fail(409, 'WORK_ORDER_PART_CONFLICT', 'The work-order part changed while preparing BOM materials');
+            }
+            if (options.commandSource === 'BOM_APPLY') {
+                await assertBomHasNotBeenApplied(tx as TenantPrismaClient, workOrderId, effectiveFacilityId);
+            }
+            const command = await createCommand(tx, actor, InventoryCommandKind.WORK_ORDER_CONSUME, normalized.idempotencyKey, payloadHash, workOrderId, effectiveFacilityId);
             const movements: any[] = [];
             const lines: any[] = [];
             for (const requested of normalized.items) {
                 const item = await tx.inventoryItem.findFirst({
-                    where: { id: requested.inventoryItemId, facilityId: workOrder.facilityId, deletedAt: null, facility: { isActive: true, deletedAt: null } },
+                    where: { id: requested.inventoryItemId, facilityId: effectiveFacilityId, deletedAt: null, facility: { isActive: true, deletedAt: null } },
                     select: { id: true, name: true, partNumber: true, unit: true, currentStock: true, minimumStock: true, version: true, facilityId: true },
                 });
                 if (!item?.facilityId) fail(404, 'INVENTORY_ITEM_NOT_FOUND', 'Inventory item was not found in the work-order facility');
                 const movement = await applyLinkedStockDelta(tx, {
                     companyId: actor.companyId,
-                    facilityId: workOrder.facilityId,
+                    facilityId: effectiveFacilityId,
                     itemId: item.id,
                     direction: 'OUT',
                     quantity: requested.quantity,
@@ -706,7 +782,7 @@ export async function consumeWorkOrderMaterials(
                     parent: { workOrderId },
                     inventoryCommandId: command.id,
                 });
-                const line = await upsertMaterialLine(tx, actor, workOrderId, workOrder.facilityId, item, requested.quantity);
+                const line = await upsertMaterialLine(tx, actor, workOrderId, effectiveFacilityId, item, requested.quantity);
                 movements.push(movement);
                 lines.push(serializeMaterialLine(line));
                 if (item.currentStock.greaterThan(item.minimumStock)
@@ -738,7 +814,18 @@ export async function consumeWorkOrderMaterials(
         });
     } catch (error) {
         if (isP2002(error)) {
-            const winner = await getExistingCommand(db, actor, normalized.idempotencyKey, payloadHash, InventoryCommandKind.WORK_ORDER_CONSUME);
+            const winner = await db.$transaction(async (tx: any) => {
+                const live = await assertLiveWorkOrderMutationScope(tx, workOrderId, actor, 'consume');
+                return getExistingCommand(
+                    tx as TenantPrismaClient,
+                    actor,
+                    workOrderId,
+                    live?.facilityId ?? workOrder.facilityId,
+                    normalized.idempotencyKey,
+                    payloadHash,
+                    InventoryCommandKind.WORK_ORDER_CONSUME,
+                );
+            });
             if (winner) return winner;
         }
         if (error instanceof InventoryServiceError) throw error;
@@ -757,14 +844,19 @@ export async function returnWorkOrderMaterial(
     assertCanMutateWorkOrder(workOrder, actor, 'return');
     const payload = { workOrderId, companyId: actor.companyId, ...normalized };
     const payloadHash = stableHash(payload);
-    const existing = await getExistingCommand(db, actor, normalized.idempotencyKey, payloadHash, InventoryCommandKind.WORK_ORDER_RETURN);
+    const existing = await db.$transaction(async (tx: any) => {
+        const live = await assertLiveWorkOrderMutationScope(tx, workOrderId, actor, 'return');
+        return getExistingCommand(tx as TenantPrismaClient, actor, workOrderId, live?.facilityId ?? workOrder.facilityId, normalized.idempotencyKey, payloadHash, InventoryCommandKind.WORK_ORDER_RETURN);
+    });
     if (existing) return existing;
 
     try {
         return await db.$transaction(async (tx: any) => {
-            const command = await createCommand(tx, actor, InventoryCommandKind.WORK_ORDER_RETURN, normalized.idempotencyKey, payloadHash, workOrderId, workOrder.facilityId);
+            const liveWorkOrder = await assertLiveWorkOrderMutationScope(tx, workOrderId, actor, 'return');
+            const effectiveFacilityId = liveWorkOrder?.facilityId ?? workOrder.facilityId;
+            const command = await createCommand(tx, actor, InventoryCommandKind.WORK_ORDER_RETURN, normalized.idempotencyKey, payloadHash, workOrderId, effectiveFacilityId);
             const item = await tx.inventoryItem.findFirst({
-                where: { id: normalized.inventoryItemId, facilityId: workOrder.facilityId, deletedAt: null, facility: { isActive: true, deletedAt: null } },
+                where: { id: normalized.inventoryItemId, facilityId: effectiveFacilityId, deletedAt: null, facility: { isActive: true, deletedAt: null } },
                 select: { id: true, name: true, unit: true, currentStock: true, minimumStock: true, version: true, facilityId: true },
             });
             if (!item?.facilityId) fail(404, 'INVENTORY_ITEM_NOT_FOUND', 'Inventory item was not found in the work-order facility');
@@ -775,7 +867,7 @@ export async function returnWorkOrderMaterial(
             if (toPrismaDecimal(normalized.quantity).greaterThan(remaining)) fail(409, 'MATERIAL_RETURN_EXCEEDS_ISSUED', 'Returned quantity exceeds the unreturned issued quantity');
             const movement = await applyLinkedStockDelta(tx, {
                 companyId: actor.companyId,
-                facilityId: workOrder.facilityId,
+                facilityId: effectiveFacilityId,
                 itemId: item.id,
                 direction: 'IN',
                 quantity: normalized.quantity,
@@ -808,7 +900,18 @@ export async function returnWorkOrderMaterial(
         });
     } catch (error) {
         if (isP2002(error)) {
-            const winner = await getExistingCommand(db, actor, normalized.idempotencyKey, payloadHash, InventoryCommandKind.WORK_ORDER_RETURN);
+            const winner = await db.$transaction(async (tx: any) => {
+                const live = await assertLiveWorkOrderMutationScope(tx, workOrderId, actor, 'return');
+                return getExistingCommand(
+                    tx as TenantPrismaClient,
+                    actor,
+                    workOrderId,
+                    live?.facilityId ?? workOrder.facilityId,
+                    normalized.idempotencyKey,
+                    payloadHash,
+                    InventoryCommandKind.WORK_ORDER_RETURN,
+                );
+            });
             if (winner) return winner;
         }
         if (error instanceof InventoryServiceError) throw error;

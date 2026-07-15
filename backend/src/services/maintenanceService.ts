@@ -72,6 +72,97 @@ function scopedMaintenanceRecordWhere(
     };
 }
 
+async function assertMaintenanceTypeScope(
+    db: TenantPrismaClient,
+    maintenanceTypeId: string | undefined,
+    companyId: string,
+): Promise<void> {
+    if (!maintenanceTypeId) return;
+    const maintenanceType = await db.maintenanceType.findFirst({
+        where: { id: maintenanceTypeId, companyId },
+        select: { id: true },
+    });
+    if (!maintenanceType) throw new BusinessRuleError('Maintenance type not found');
+}
+
+/** Resolve the active facility that owns a part through the canonical parent graph. */
+async function resolveMaintenanceFacility(
+    db: TenantPrismaClient,
+    partId: string,
+    companyId: string,
+) {
+    return db.facility.findFirst({
+        where: {
+            companyId,
+            isActive: true,
+            deletedAt: null,
+            systems: {
+                some: {
+                    companyId,
+                    deletedAt: null,
+                    parts: { some: { id: partId, companyId, deletedAt: null } },
+                },
+            },
+        },
+        select: { id: true, name: true },
+    });
+}
+
+/**
+ * Lock and revalidate the actor boundary inside a mutation transaction.
+ * The preflight facility list is intentionally not trusted after this point:
+ * role deactivation, role changes, and assignment revocation all fail closed.
+ */
+async function assertLiveMaintenanceActorScope(
+    tx: TenantPrismaClient,
+    user: UserContext,
+    facilityId: string,
+): Promise<void> {
+    if (typeof (tx as any).$queryRaw === 'function') {
+        await (tx as any).$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${user.id} AND "companyId" = ${user.companyId} FOR UPDATE`;
+        await (tx as any).$queryRaw`SELECT "id" FROM "facilities" WHERE "id" = ${facilityId} AND "companyId" = ${user.companyId} FOR UPDATE`;
+        if (!isTenantAdmin(user.role)) {
+            await (tx as any).$queryRaw`SELECT "id" FROM "facility_assignments" WHERE "userId" = ${user.id} AND "facilityId" = ${facilityId} AND "companyId" = ${user.companyId} FOR UPDATE`;
+        }
+    }
+
+    const liveActor = await (tx as any).user.findFirst({
+        where: { id: user.id, companyId: user.companyId, isActive: true, deletedAt: null },
+        select: { id: true, role: true },
+    });
+    if (!liveActor || liveActor.role !== user.role) {
+        throw new BusinessRuleError('No access to this facility');
+    }
+
+    if (!isTenantAdmin(user.role)) {
+        const assignment = await (tx as any).facilityAssignment.findFirst({
+            where: { userId: user.id, facilityId, companyId: user.companyId },
+            select: { id: true },
+        });
+        if (!assignment) throw new BusinessRuleError('No access to this facility');
+    }
+}
+
+/** Lock a part row after its facility lock so a concurrent move cannot bypass the live scope. */
+async function lockMaintenancePart(
+    tx: TenantPrismaClient,
+    partId: string,
+    companyId: string,
+): Promise<void> {
+    if (typeof (tx as any).$queryRaw !== 'function') return;
+    await (tx as any).$queryRaw`SELECT "id" FROM "parts" WHERE "id" = ${partId} AND "companyId" = ${companyId} FOR UPDATE`;
+}
+
+/** Lock a maintenance record row before checking owner/status and mutating it. */
+async function lockMaintenanceRecord(
+    tx: TenantPrismaClient,
+    recordId: string,
+    companyId: string,
+): Promise<void> {
+    if (typeof (tx as any).$queryRaw !== 'function') return;
+    await (tx as any).$queryRaw`SELECT "id" FROM "maintenance_records" WHERE "id" = ${recordId} AND "companyId" = ${companyId} FOR UPDATE`;
+}
+
 // ─── Service ───────────────────────────────────────────────────────────
 
 /**
@@ -105,28 +196,52 @@ export async function createMaintenanceRecord(
         throw new BusinessRuleError('Part not found');
     }
 
-    const performer = await db.user.findFirst({ where: { id: user.id }, select: { name: true } });
-    // V7.2 snapshot columns — Prisma client regenerated after migration is applied.
-    const v72Snapshots: any = { performedByNameSnapshot: performer?.name ?? null };
+    return db.$transaction(async (tx: any) => {
+        // Resolve the parent again after the transaction begins. The preflight
+        // result above is only a fast-fail check and must not authorize a stale
+        // facility assignment or a part that moved during the request.
+        const facility = await resolveMaintenanceFacility(tx, input.partId, user.companyId);
+        if (!facility) throw new BusinessRuleError('Part not found');
+        await assertLiveMaintenanceActorScope(tx, user, facility.id);
+        await lockMaintenancePart(tx, input.partId, user.companyId);
 
-    const record = await db.maintenanceRecord.create({
-        data: {
-            partId: input.partId,
-            performedDate: new Date(input.performedDate),
-            performedTime: input.performedTime,
-            workDescription: input.workDescription,
-            notes: input.notes,
-            maintenanceTypeId: input.maintenanceTypeId || null,
-            runningHoursReading: input.runningHoursReading ?? null,
-            performedById: user.id,
-            status: MaintenanceStatus.PENDING,
-            companyId: user.companyId,
-            ...v72Snapshots
-        },
-        include: RECORD_INCLUDE
+        const livePart = await tx.part.findFirst({
+            where: {
+                id: input.partId,
+                companyId: user.companyId,
+                deletedAt: null,
+                system: {
+                    companyId: user.companyId,
+                    deletedAt: null,
+                    facilityId: facility.id,
+                    facility: { id: facility.id, companyId: user.companyId, deletedAt: null, isActive: true },
+                },
+            },
+        });
+        if (!livePart) throw new BusinessRuleError('Part not found');
+
+        await assertMaintenanceTypeScope(tx, input.maintenanceTypeId, user.companyId);
+        const performer = await tx.user.findFirst({ where: { id: user.id }, select: { name: true } });
+        // V7.2 snapshot columns — Prisma client regenerated after migration is applied.
+        const v72Snapshots: any = { performedByNameSnapshot: performer?.name ?? null };
+
+        return tx.maintenanceRecord.create({
+            data: {
+                partId: input.partId,
+                performedDate: new Date(input.performedDate),
+                performedTime: input.performedTime,
+                workDescription: input.workDescription,
+                notes: input.notes,
+                maintenanceTypeId: input.maintenanceTypeId || null,
+                runningHoursReading: input.runningHoursReading ?? null,
+                performedById: user.id,
+                status: MaintenanceStatus.PENDING,
+                companyId: user.companyId,
+                ...v72Snapshots
+            },
+            include: RECORD_INCLUDE
+        });
     });
-
-    return record;
 }
 
 /**
@@ -150,36 +265,60 @@ export async function updateMaintenanceRecord(
         throw new BusinessRuleError('Record not found');
     }
 
-    if (record.performedById !== user.id && !isTenantAdmin(user.role)) {
-        throw new BusinessRuleError('Cannot edit this record');
-    }
+    const facility = await resolveMaintenanceFacility(db, record.partId, user.companyId);
+    if (!facility) throw new BusinessRuleError('Record not found');
 
-    if (record.status !== MaintenanceStatus.PENDING) {
-        throw new BusinessRuleError('Cannot edit a reviewed record');
-    }
+    return db.$transaction(async (tx: any) => {
+        await assertLiveMaintenanceActorScope(tx, user, facility.id);
+        await lockMaintenanceRecord(tx, id, user.companyId);
+        await lockMaintenancePart(tx, record.partId, user.companyId);
 
-    // 24-hour edit window for non-admins
-    if (!isTenantAdmin(user.role)) {
-        const hoursSinceCreation = (Date.now() - record.createdAt.getTime()) / (1000 * 60 * 60);
-        if (hoursSinceCreation > 24) {
-            throw new BusinessRuleError('Edit window has expired (24 hours)');
+        const liveRecord = await tx.maintenanceRecord.findFirst({
+            where: {
+                id,
+                companyId: user.companyId,
+                part: {
+                    deletedAt: null,
+                    system: {
+                        companyId: user.companyId,
+                        deletedAt: null,
+                        facilityId: facility.id,
+                        facility: { id: facility.id, companyId: user.companyId, deletedAt: null, isActive: true },
+                    },
+                },
+            },
+        });
+        if (!liveRecord) throw new BusinessRuleError('Record not found');
+        if (liveRecord.performedById !== user.id && !isTenantAdmin(user.role)) {
+            throw new BusinessRuleError('Cannot edit this record');
         }
-    }
+        if (liveRecord.status !== MaintenanceStatus.PENDING) {
+            throw new BusinessRuleError('Cannot edit a reviewed record');
+        }
 
-    const updateData: any = {};
-    if (input.workDescription !== undefined) updateData.workDescription = input.workDescription;
-    if (input.notes !== undefined) updateData.notes = input.notes;
-    if (input.performedDate !== undefined) updateData.performedDate = new Date(input.performedDate);
-    if (input.performedTime !== undefined) updateData.performedTime = input.performedTime;
-    if (input.maintenanceTypeId !== undefined) updateData.maintenanceTypeId = input.maintenanceTypeId;
+        // 24-hour edit window for non-admins is evaluated against the locked row.
+        if (!isTenantAdmin(user.role)) {
+            const hoursSinceCreation = (Date.now() - liveRecord.createdAt.getTime()) / (1000 * 60 * 60);
+            if (hoursSinceCreation > 24) {
+                throw new BusinessRuleError('Edit window has expired (24 hours)');
+            }
+        }
 
-    const updated = await db.maintenanceRecord.update({
-        where: { id },
-        data: updateData,
-        include: RECORD_INCLUDE
+        await assertMaintenanceTypeScope(tx, input.maintenanceTypeId, user.companyId);
+
+        const updateData: any = {};
+        if (input.workDescription !== undefined) updateData.workDescription = input.workDescription;
+        if (input.notes !== undefined) updateData.notes = input.notes;
+        if (input.performedDate !== undefined) updateData.performedDate = new Date(input.performedDate);
+        if (input.performedTime !== undefined) updateData.performedTime = input.performedTime;
+        if (input.maintenanceTypeId !== undefined) updateData.maintenanceTypeId = input.maintenanceTypeId;
+
+        return tx.maintenanceRecord.update({
+            where: { id },
+            data: updateData,
+            include: RECORD_INCLUDE,
+        });
     });
-
-    return updated;
 }
 
 /**
@@ -231,11 +370,30 @@ export async function reviewMaintenanceRecord(
         });
         if (!facility) throw new BusinessRuleError('Record not found');
 
+        if (typeof tx.$queryRaw === 'function') {
+            await tx.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${user.id} AND "companyId" = ${user.companyId} FOR UPDATE`;
+            await tx.$queryRaw`SELECT "id" FROM "facilities" WHERE "id" = ${facility.id} AND "companyId" = ${user.companyId} FOR UPDATE`;
+            if (!isTenantAdmin(user.role)) {
+                await tx.$queryRaw`SELECT "id" FROM "facility_assignments" WHERE "userId" = ${user.id} AND "facilityId" = ${facility.id} AND "companyId" = ${user.companyId} FOR UPDATE`;
+            }
+        }
+
+        if (!isTenantAdmin(user.role)) {
+            const assignment = await tx.facilityAssignment.findFirst({
+                where: { userId: user.id, facilityId: facility.id, companyId: user.companyId },
+                select: { id: true },
+            });
+            if (!assignment) throw new BusinessRuleError('No approval rights');
+        }
+
         const approver = await tx.user.findFirst({
             where: { id: user.id, companyId: user.companyId, isActive: true, deletedAt: null },
-            select: { id: true, name: true },
+            select: { id: true, name: true, role: true, rank: { select: { canApprove: true } } },
         });
         if (!approver) throw new BusinessRuleError('No approval rights');
+        if (approver.role !== user.role || (!isTenantAdmin(user.role) && approver.rank?.canApprove !== true)) {
+            throw new BusinessRuleError('No approval rights');
+        }
 
         const reviewUpdate = await tx.maintenanceRecord.updateMany({
             where: { id, companyId: user.companyId, status: MaintenanceStatus.PENDING },
@@ -371,13 +529,37 @@ export async function deleteMaintenanceRecord(
         throw new BusinessRuleError('Record not found');
     }
 
-    if (record.performedById !== user.id && !isTenantAdmin(user.role)) {
-        throw new BusinessRuleError('Cannot delete this record');
-    }
+    const facility = await resolveMaintenanceFacility(db, record.partId, user.companyId);
+    if (!facility) throw new BusinessRuleError('Record not found');
 
-    if (record.status === MaintenanceStatus.APPROVED && !isTenantAdmin(user.role)) {
-        throw new BusinessRuleError('Cannot delete approved record');
-    }
+    await db.$transaction(async (tx: any) => {
+        await assertLiveMaintenanceActorScope(tx, user, facility.id);
+        await lockMaintenanceRecord(tx, id, user.companyId);
+        await lockMaintenancePart(tx, record.partId, user.companyId);
 
-    await db.maintenanceRecord.delete({ where: { id } });
+        const liveRecord = await tx.maintenanceRecord.findFirst({
+            where: {
+                id,
+                companyId: user.companyId,
+                part: {
+                    deletedAt: null,
+                    system: {
+                        companyId: user.companyId,
+                        deletedAt: null,
+                        facilityId: facility.id,
+                        facility: { id: facility.id, companyId: user.companyId, deletedAt: null, isActive: true },
+                    },
+                },
+            },
+        });
+        if (!liveRecord) throw new BusinessRuleError('Record not found');
+        if (liveRecord.performedById !== user.id && !isTenantAdmin(user.role)) {
+            throw new BusinessRuleError('Cannot delete this record');
+        }
+        if (liveRecord.status === MaintenanceStatus.APPROVED && !isTenantAdmin(user.role)) {
+            throw new BusinessRuleError('Cannot delete approved record');
+        }
+
+        await tx.maintenanceRecord.delete({ where: { id } });
+    });
 }

@@ -1,7 +1,7 @@
 # CP2–CP4 Final Review and Unresolved-Items Register
 
 Date: 2026-07-15
-Worktree: `/Users/kaantufan/Desktop/neryth/neryth-maintenance-cp2-cp4`
+Worktree: `/Users/kaantufan/Desktop/neryth-maintenance-cp2-cp4-continued`
 Branch: `codex/maintenance-cp2-cp4`
 Base: `be108fa`
 Production deploy/migration: **not performed**
@@ -10,10 +10,12 @@ Production deploy/migration: **not performed**
 
 For the implemented CP2–CP4 scope, the independent review loop found and
 closed the actionable P1 authorization, facility-scope, inventory, notification,
-offline, SLA, embedding, and browser-accessibility defects. Current bounded
-functional verdict: **P0 = 0, P1 = 0, actionable P2 = 0**. This is not yet a
-warning-free release verdict: the coverage ratchet is red and is listed below
-as an explicit release blocker.
+offline, SLA, embedding, tenant-link, and browser-accessibility defects. Current
+bounded functional verdict: **P0 = 0, P1 = 0, actionable P2 = 0**. The immutable
+coverage ratchet and local code gates are green. A disposable PostgreSQL
+forward-migration rehearsal also passed. This remains an implementation-branch
+verdict, not production sign-off: the local 5433 API fixture is unavailable for
+the live HTTP probe and production access was not authorized.
 
 ## Friend feedback mapping
 
@@ -27,19 +29,27 @@ parents fail closed without leaking metadata. Inventory loading/error/empty
 states have separate translated UI states with retry.
 
 Evidence: `docs/superpowers/sdd/task-cp2-p1-fix-wave-report.md` — backend
-focused 339/339, affected frontend 44/44, full backend 2860 passed/37 skipped,
-full frontend 2093 passed.
+focused 339/339 and affected frontend 44/44; latest full-suite evidence is
+recorded below.
 
 ### 2. Work order material quantity must decrement inventory
 
-Closed through the explicit WorkOrderMaterials ledger. Consume/return commands
-use Decimal quantities, inventory and line CAS versions, immutable
-`WORK_ORDER_USE`/`WORK_ORDER_RETURN` movements, durable idempotency replay, and
-facility/tenant authorization. A real PostgreSQL 16.11 disposable rehearsal
-consumed and returned `0.5`, restored stock exactly, and replayed both keys
-without duplicate movements.
+Closed through the explicit WorkOrderMaterials ledger and the explicit
+“Apply BOM” action. Consume/return commands use Decimal quantities, inventory
+and line CAS versions, immutable `WORK_ORDER_USE`/`WORK_ORDER_RETURN`
+movements, durable idempotency replay, and facility/tenant authorization. BOM
+application carries a distinct command marker, one-time guard, parent-part
+race check, and a locked UI state so a second click cannot deduct stock twice.
+A real PostgreSQL 16.11 disposable rehearsal consumed and returned `0.5`,
+restored stock exactly, and replayed both keys without duplicate movements.
+The forward BOM-marker migration was separately applied in a disposable
+PostgreSQL database; trigger function replacement and commit completed
+successfully. The detail endpoint now projects persisted `bomApplied` state,
+so reload/second-tab use cannot offer a misleading duplicate action.
 
-Evidence: `docs/superpowers/sdd/task-cp3-work-order-material-rehearsal-report.md`.
+Evidence: `docs/superpowers/sdd/task-cp3-work-order-material-rehearsal-report.md`,
+`docs/superpowers/sdd/task-bom-apply-implementer-report.md`, and commit
+`dab6c91`.
 
 ### 3. Who approves purchase/material requests and where?
 
@@ -51,8 +61,14 @@ and in-app delivery are idempotent. A real disposable worker rehearsal showed
 one claim/send and a second drain with zero duplicates; receipts require
 explicit inventory mapping.
 
-Evidence: `.superpowers/sdd/task-cp3-worker-rehearsal-report.md` and final
-CP4-F browser aggregate below.
+Evidence: `.superpowers/sdd/task-cp3-worker-rehearsal-report.md`, the
+server-authoritative `allowedActions` DTO tests, and final CP4-F browser
+aggregate below.
+
+The old non-durable material-request mutator exports are now deprecated
+fail-closed stubs (410, `PROCUREMENT_LEGACY_MUTATOR_DISABLED`); only the
+durable procurement workflow can mutate requests. This prevents an internal
+caller from bypassing idempotency, outbox, and manager-first authorization.
 
 ### 4. Main account cannot receive manager/admin role
 
@@ -64,6 +80,11 @@ operator path rather than a UI bypass.
 
 Evidence: CP4 capability/access focused suites and the tenant-admin recovery
 runbook under `docs/runbooks/`.
+
+The supported role model has no separate `TECHNICAL_MANAGER` enum: technical
+management is represented by `MANAGER` plus the technical rank/department.
+Self-elevation remains intentionally blocked; audited operator recovery is the
+only controlled escalation path.
 
 ### 5. SLA configuration is unnecessary
 
@@ -85,7 +106,9 @@ Evidence: `.superpowers/sdd/task-cp4-sla-final-review-report.md` — backend
   facility cascade.
 - CP3 idempotency/CAS review: `docs/superpowers/sdd/task-cp3-idempotency-final-report.md`.
   Draft PO create/update, Decimal authority, relation safety, and work-order
-  material replay are covered.
+  material replay are covered. Procurement and work-order material mutations
+  now lock and revalidate live actor/facility/work-order rows inside their
+  transactions.
 - CP4 SLA review: `.superpowers/sdd/task-cp4-sla-final-review-report.md`.
 - CP4 offline/embedding review: `.superpowers/sdd/task-cp4-offline-embedding-final-review-report.md`.
 - CP4-F hostile browser review: `.superpowers/sdd/task-browser-fixture-final-report.md`.
@@ -112,58 +135,51 @@ target-size/responsive checks.
 The final local/disposable verification set is:
 
 ```text
-backend full Vitest:     122 files, 2860 passed, 37 skipped (2897 total)
-frontend full Vitest:     96 files, 2093 passed
+backend full Vitest:     130 files, 2968 passed, 37 skipped (3005 total)
+frontend full Vitest:     104 files, 2159 passed
 backend tsc --noEmit:     PASS
 frontend tsc --noEmit:    PASS
 backend build:            PASS
-frontend build/Vite/PWA:  PASS (7203 modules, 166 precache entries)
+frontend build/Vite/PWA:  PASS (166 precache entries)
 backend lint --max-warnings=0:  PASS
 frontend lint --max-warnings=0: PASS
-strict i18n parity:       PASS (2431 keys × 11 locales)
+strict i18n parity:       PASS (2436 keys × 11 locales)
 i18n leak:                PASS
 raw SQL tenant scope:     PASS (13 callsites, 7 exempted)
 upsert tenant scope:      PASS (5 callsites)
-API contract:              PASS (275 client calls / 344 routes)
+API contract:              PASS (276 client calls / 345 routes)
 ops security:              PASS
-coverage governance tests: PASS (9/9)
+coverage governance tests: PASS
 coverage measurement:     PASS (backend/frontend LCOV present)
-coverage ratchet:          FAIL (backend changed lines 65.59% < 80%; frontend 76.07% < 80%; per-file thresholds also fail)
-disposable Prisma deploy:  PASS; 23 migrations, no pending migrations
+coverage ratchet:          PASS (backend changed lines 93.11%; frontend 94.14%; anti-gaming PASS)
+disposable PostgreSQL forward migration: PASS (trigger function replacement; full Prisma deploy not run)
 git diff --check:          PASS
 ```
 
 The full test commands were run with `NODE_OPTIONS=--no-warnings`,
-`FORCE_COLOR=` and backend `LOG_LEVEL=error` where applicable. Vitest's
-configuration tests still print the intentional “No .env file found” stdout
-fixture message; it is not a runtime warning or failed assertion and does not
-change the exit status.
+`FORCE_COLOR=` and backend `LOG_LEVEL=error` where applicable. The local HTTP
+security probe was also attempted; API startup stopped at Prisma P1001 because
+localhost:5433 had no Postgres tunnel.
 
 ## Unresolved or deliberately partial items
 
-1. **BOM one-click consumption is not implicit.** Maintenance approval remains
-   stock-neutral. The safe, implemented path is an explicit WorkOrderMaterials
-   consume command. A future “apply BOM” button must translate the BOM into the
-   same idempotent command/audit contract; adding a hidden approval-side effect
-   would reintroduce double deduction risk.
-2. **SLA removal was not performed.** SLA is optional/default-off and capability
+1. **SLA removal was not performed.** SLA is optional/default-off and capability
    gated. Full schema removal needs a separate product decision and migration.
-3. **Production boundary remains open by authorization.** No SSH deploy, live
+2. **Production boundary remains open by authorization.** No SSH deploy, live
    tenant migration, real-provider embedding APPLY, or production queue failure
    rehearsal was run. The disposable migration/worker/material rehearsals are
    evidence for the implementation branch, not production sign-off.
-4. **Legacy monetary Float mirrors remain.** Decimal fields are authoritative;
+3. **Legacy monetary Float mirrors remain.** Decimal fields are authoritative;
    removing compatibility mirrors requires a separate data-contract migration.
+4. **Live HTTP security probe is externally blocked.** `verify:security`
+   cannot reach localhost:3001 because the disposable Postgres tunnel at
+   localhost:5433 is not running; starting the API fails with Prisma P1001.
+   This is an environment prerequisite, not a passed security assertion, and
+   must be rerun once the approved DB tunnel/API fixture is available.
+5. **Full Prisma deploy/Apply BOM HTTP rehearsal is not claimed.** The
+   disposable SQL rehearsal validates the forward trigger patch; the approved
+   5433-backed API fixture is still required for end-to-end HTTP/security and
+   migration-deploy evidence.
 
-5. **Coverage ratchet is not closed.** The anti-gaming scan passes, but the
-   changed-line gate fails at backend 65.59% (4,131/6,298) and frontend
-   76.07% (2,635/3,464), against the 80% minimum. The per-file failures are
-   concentrated in the new material/procurement/tenant-access routes and
-   services, purchase-order pages, WorkOrderMaterials, offline sync, and
-   several dashboard/assistant components. This requires real branch/route
-   tests; lowering or adding broad production exclusions would be an invalid
-   workaround.
-
-These are explicit scope/release decisions or gates, not hidden P0/P1 defects.
-Until item 5 is closed, the branch must not be called warning-free or release
-ready. No production action was taken without approval.
+These are explicit scope/release boundaries, not hidden P0/P1 defects. No
+production action was taken without approval.

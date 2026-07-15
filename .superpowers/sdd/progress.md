@@ -5,10 +5,10 @@ Execution branch: `codex/maintenance-cp2-cp4`.
 
 ## Checkpoints
 
-- [x] CP2 component visibility and inventory foundation (bounded implementation green; BOM implicit deduction deliberately excluded)
+- [x] CP2 component visibility and inventory foundation (bounded implementation green; BOM application is explicit and idempotently guarded)
 - [x] CP3 work-order material ledger and procurement workflow (Decimal/CAS/idempotency + disposable worker/material rehearsals green)
 - [x] CP4 tenant access, SLA disclosure, capability/offline isolation (focused reviews and hostile browser green)
-- [ ] Final PostgreSQL, security, i18n, accessibility, E2E and release gate (disposable-only checks pass, but coverage ratchet remains below the required changed-line/per-file thresholds; production deploy/migration intentionally not run)
+- [ ] Final production/security release gate (local code/coverage/i18n/tenant-scope/API/ops gates pass; disposable PostgreSQL BOM-trigger migration rehearsal passes; live HTTP security probe still needs the approved Postgres tunnel/API fixture; production deploy/migration intentionally not run)
 
 ## Review rule
 
@@ -25,8 +25,11 @@ Every checkpoint must have focused tests, an independent spec/quality review, an
 - Branch aggregate: `.superpowers/sdd/task-cp2-cp4-final-review-report.md`
 
 The only intentionally non-automatic behavior is BOM consumption: the ledger
-is explicit at work-order material use, while maintenance approval remains
-stock-neutral to prevent duplicate deductions. The final release gate is still
-open because coverage ratchet closure needs additional route/service/page tests;
-the current full test/lint/build pass is not sufficient evidence to mark it
-green.
+is explicit at work-order material use, and the maintenance detail now has an
+explicit, one-time guarded “Apply BOM” action that routes through the same
+command/audit contract. The Apply BOM marker is accepted by a forward-only
+PostgreSQL trigger patch, and the material detail projects persisted BOM state
+after reload. Procurement and work-order mutations lock and revalidate live
+authorization rows inside their transactions. The remaining release gate is
+the externally blocked live HTTP security probe and the separately authorized
+production boundary.

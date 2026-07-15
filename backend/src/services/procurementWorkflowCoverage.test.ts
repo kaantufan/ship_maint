@@ -121,6 +121,7 @@ beforeEach(() => {
   mocks.purchaseOrderService.update.mockResolvedValue(orderRow({ vendorName: 'Updated' }));
   mocks.executeProcurementCommand.mockImplementation(async (db: any, _actor: any, _input: any, authorize: any, handler: any, options: any = {}) => {
     await authorize();
+    await options.authorizeInTransaction?.(db);
     const prepared = options.prepare ? await options.prepare(db) : undefined;
     return { result: await handler(db, 'command-1', prepared), replayed: false, commandId: 'command-1' };
   });
@@ -174,8 +175,10 @@ describe('procurement workflow durable command coverage', () => {
 
   it('approves, rejects, converts, and propagates CAS conflicts for material requests', async () => {
     const db = dbWith({ request: requestRow({ status: MaterialRequestStatus.PENDING_APPROVAL, version: 2 }) });
+    mocks.assertCanApproveMaterialRequest.mockClear();
     const approved = await approveMaterialRequestDurable(db, manager, requestId, 2, 'approve');
     expect(approved.result).toBeDefined();
+    expect(mocks.assertCanApproveMaterialRequest).toHaveBeenCalledTimes(2);
     const rejected = await rejectMaterialRequestDurable(db, manager, requestId, 2, 'Already stocked', 'reject');
     expect(rejected.result).toBeDefined();
     await expect(rejectMaterialRequestDurable(db, manager, requestId, 2, '', 'bad-reason')).rejects.toMatchObject({ code: 'PROCUREMENT_INVALID_INPUT' });
@@ -191,7 +194,9 @@ describe('procurement workflow durable command coverage', () => {
 
   it('approves/rejects/sends/cancels purchase orders and blocks forbidden states', async () => {
     const approvalDb = dbWith({ order: orderRow({ status: PurchaseOrderStatus.PENDING_APPROVAL, version: 2 }) });
+    mocks.assertCanApprovePurchaseOrder.mockClear();
     expect((await approvePurchaseOrderDurable(approvalDb, manager, orderId, 2, 'approve-po')).result).toBeDefined();
+    expect(mocks.assertCanApprovePurchaseOrder).toHaveBeenCalledTimes(2);
     expect((await rejectPurchaseOrderDurable(approvalDb, manager, orderId, 2, 'No budget', 'reject-po')).result).toBeDefined();
     await expect(rejectPurchaseOrderDurable(approvalDb, manager, orderId, 2, '', 'bad-reason')).rejects.toMatchObject({ code: 'PROCUREMENT_INVALID_INPUT' });
 

@@ -9,6 +9,14 @@ import { getAccessibleFacilityIds } from '../services/facilityScopeService';
 
 const router = Router();
 
+class RunningHoursConflictError extends Error {
+    readonly code = 'RUNNING_HOURS_CONFLICT';
+
+    constructor() {
+        super('The running-hours counter advanced before this reading was committed');
+    }
+}
+
 function sendRunningHoursError(
     res: Response,
     status: number,
@@ -116,11 +124,17 @@ router.post('/:partId/running-hours',
                     }
                 });
 
-                // Update part's current running hours
-                await tx.part.update({
-                    where: { id: partId },
-                    data: { currentRunningHours: reading }
+                // Advance the counter with a compare-and-set predicate. The
+                // initial read above is only an authorization/UX snapshot;
+                // concurrent readings must never be able to move the counter
+                // backwards after a larger reading has committed.
+                const counterUpdate = await tx.part.updateMany({
+                    where: { id: partId, currentRunningHours: { lte: reading } },
+                    data: { currentRunningHours: reading },
                 });
+                if (counterUpdate.count !== 1) {
+                    throw new RunningHoursConflictError();
+                }
 
                 return log;
             });
@@ -188,6 +202,15 @@ router.post('/:partId/running-hours',
 
             res.status(201).json({ success: true, data: result });
         } catch (error) {
+            if (error instanceof RunningHoursConflictError) {
+                sendRunningHoursError(
+                    res,
+                    409,
+                    error.code,
+                    'The running-hours counter changed; refresh the part and retry',
+                );
+                return;
+            }
             logger.error('Error recording running hours', { error });
             sendRunningHoursError(
                 res,

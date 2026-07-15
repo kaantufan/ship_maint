@@ -109,10 +109,16 @@ describe('maintenanceService', () => {
         resetFactoryCounters();
         db = createMockDb();
         db.facility.findFirst.mockResolvedValue({ id: 'facility-1', name: 'Main Facility' });
-        db.user.findFirst.mockImplementation(({ where }: any) => Promise.resolve({
-            id: where.id,
-            name: where.id === 'approver-1' ? 'Chief Engineer' : 'Admin User',
-        }));
+        db.facilityAssignment.findFirst.mockResolvedValue({ id: 'assignment-1' });
+        db.user.findFirst.mockImplementation(({ where }: any) => {
+            const isTechnician = where.id === 'approver-1' || where.id === 'personnel-1';
+            return Promise.resolve({
+                id: where.id,
+                name: where.id === 'approver-1' ? 'Chief Engineer' : 'Admin User',
+                role: isTechnician ? UserRole.TECHNICIAN : UserRole.ADMIN,
+                rank: where.id === 'approver-1' ? { canApprove: true } : isTechnician ? { canApprove: false } : null,
+            });
+        });
         db.maintenanceRecord.updateMany.mockResolvedValue({ count: 1 });
     });
 
@@ -194,6 +200,17 @@ describe('maintenanceService', () => {
             ).rejects.toThrow('Part not found');
         });
 
+        it('rechecks a technician assignment inside the create transaction', async () => {
+            db.facilityAssignment.findMany.mockResolvedValue([{ facilityId: 'facility-1' }]);
+            db.facilityAssignment.findFirst.mockResolvedValue(null);
+            db.part.findFirst.mockResolvedValue(buildPart({ id: 'part-1' }));
+
+            await expect(
+                createMaintenanceRecord(db as any, validInput, buildPersonnelUser()),
+            ).rejects.toThrow('No access to this facility');
+            expect(db.maintenanceRecord.create).not.toHaveBeenCalled();
+        });
+
         it('should not check part assignment for ADMIN', async () => {
             db.part.findFirst.mockResolvedValue(buildPart({ id: 'part-1' }));
             db.maintenanceRecord.create.mockResolvedValue(buildMaintenanceRecord());
@@ -205,6 +222,7 @@ describe('maintenanceService', () => {
 
         it('should pass optional fields (notes, maintenanceTypeId, runningHoursReading)', async () => {
             db.part.findFirst.mockResolvedValue(buildPart({ id: 'part-1' }));
+            db.maintenanceType.findFirst.mockResolvedValue({ id: 'mt-oil' });
             db.maintenanceRecord.create.mockResolvedValue(buildMaintenanceRecord());
 
             const input = {
@@ -223,6 +241,19 @@ describe('maintenanceService', () => {
             expect(createArgs.data.runningHoursReading).toBe(1250);
             expect(createArgs.data.performedTime).toBe('14:30');
         });
+
+        it('rejects a maintenance type owned by another tenant', async () => {
+            db.part.findFirst.mockResolvedValue(buildPart({ id: 'part-1' }));
+            db.maintenanceType.findFirst.mockResolvedValue(null);
+
+            await expect(createMaintenanceRecord(db as any, { ...validInput, maintenanceTypeId: 'foreign-type' }, buildAdminUser()))
+                .rejects.toThrow('Maintenance type not found');
+            expect(db.maintenanceType.findFirst).toHaveBeenCalledWith({
+                where: { id: 'foreign-type', companyId: 'company-1' },
+                select: { id: true },
+            });
+            expect(db.maintenanceRecord.create).not.toHaveBeenCalled();
+        });
     });
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -230,6 +261,18 @@ describe('maintenanceService', () => {
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('updateMaintenanceRecord', () => {
+        it('rejects a cross-tenant maintenance type before updating', async () => {
+            const record = buildMaintenanceRecord({
+                id: 'mr-1', performedById: 'admin-1', status: MaintenanceStatus.PENDING, createdAt: new Date(),
+            });
+            db.maintenanceRecord.findFirst.mockResolvedValue(record);
+            db.maintenanceType.findFirst.mockResolvedValue(null);
+
+            await expect(updateMaintenanceRecord(db as any, 'mr-1', { maintenanceTypeId: 'foreign-type' }, buildAdminUser()))
+                .rejects.toThrow('Maintenance type not found');
+            expect(db.maintenanceRecord.update).not.toHaveBeenCalled();
+        });
+
         it('fails closed when the actor no longer has access to the record facility', async () => {
             const record = buildMaintenanceRecord({
                 id: 'mr-1',
@@ -249,6 +292,22 @@ describe('maintenanceService', () => {
                     buildPersonnelUser(),
                 ),
             ).rejects.toThrow('Record not found');
+        });
+
+        it('rechecks a technician assignment inside the update transaction', async () => {
+            const record = buildMaintenanceRecord({
+                id: 'mr-1',
+                performedById: 'personnel-1',
+                status: MaintenanceStatus.PENDING,
+                createdAt: new Date(),
+            });
+            db.maintenanceRecord.findFirst.mockResolvedValue(record);
+            db.facilityAssignment.findFirst.mockResolvedValue(null);
+
+            await expect(
+                updateMaintenanceRecord(db as any, 'mr-1', { workDescription: 'stale edit' }, buildPersonnelUser()),
+            ).rejects.toThrow('No access to this facility');
+            expect(db.maintenanceRecord.update).not.toHaveBeenCalled();
         });
 
         it('should update a PENDING record owned by the user', async () => {
@@ -380,6 +439,12 @@ describe('maintenanceService', () => {
             db.maintenanceRecord.findFirst.mockResolvedValue(record);
             db.maintenanceRecord.updateMany.mockResolvedValue({ count: 1 });
             db.part.updateMany.mockResolvedValue({ count: 1 });
+            db.user.findFirst.mockImplementationOnce(() => Promise.resolve({
+                id: 'admin-1',
+                name: 'Admin User',
+                role: UserRole.SUPER_ADMIN,
+                rank: null,
+            }));
 
             await expect(
                 reviewMaintenanceRecord(
@@ -722,6 +787,21 @@ describe('maintenanceService', () => {
             await deleteMaintenanceRecord(db as any, 'mr-1', buildPersonnelUser());
 
             expect(db.maintenanceRecord.delete).toHaveBeenCalledWith({ where: { id: 'mr-1' } });
+        });
+
+        it('rechecks a technician assignment inside the delete transaction', async () => {
+            const record = buildMaintenanceRecord({
+                id: 'mr-1',
+                performedById: 'personnel-1',
+                status: MaintenanceStatus.PENDING,
+            });
+            db.maintenanceRecord.findFirst.mockResolvedValue(record);
+            db.facilityAssignment.findFirst.mockResolvedValue(null);
+
+            await expect(
+                deleteMaintenanceRecord(db as any, 'mr-1', buildPersonnelUser()),
+            ).rejects.toThrow('No access to this facility');
+            expect(db.maintenanceRecord.delete).not.toHaveBeenCalled();
         });
 
         it('should throw when record does not exist', async () => {

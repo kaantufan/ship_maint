@@ -23,6 +23,8 @@ export interface WorkOrderMaterialLine {
 export interface WorkOrderMaterialResponse {
     workOrder: { id: string; title: string; status: string; facilityId: string };
     lines: WorkOrderMaterialLine[];
+    bomApplied: boolean;
+    bomAppliedAt: string | null;
     movements: Array<{
         id: string;
         type: 'IN' | 'OUT' | 'TRANSFER' | 'ADJUSTMENT';

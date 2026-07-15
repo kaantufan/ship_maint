@@ -129,6 +129,8 @@ export default function Dashboard() {
     const sector = currentFacility?.sector;
 
     const facilityId = currentFacility?.id;
+    const actorId = user?.id ?? null;
+    const authzEpoch = user?.authzEpoch ?? null;
     const { can: canCapability } = useCapabilities(null);
     const {
         features: facilityFeatures,
@@ -156,7 +158,7 @@ export default function Dashboard() {
         queryFn: () => dashboardAPI.getRecentActions(facilityId),
     });
     const { data: procurementCountData } = useQuery({
-        queryKey: queryKeys.procurementInbox.count(facilityId),
+        queryKey: queryKeys.procurementInbox.count(facilityId, actorId, authzEpoch),
         queryFn: () => procurementInboxAPI.count(facilityId),
         enabled: canCapability('procurement.approve'),
         refetchInterval: 30000,

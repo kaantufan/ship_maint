@@ -56,6 +56,8 @@ const mocks = vi.hoisted(() => {
     assertFacilityAccess: vi.fn(),
     getAssignedFacilityIds: vi.fn(),
     logger: { error: vi.fn() },
+    resolvePurchaseOrderAllowedActions: vi.fn(),
+    resolveMaterialRequestAllowedActions: vi.fn(),
   };
 });
 
@@ -92,6 +94,10 @@ vi.mock('../services/procurementWorkflowService', () => ({
   submitPurchaseOrderDurable: mocks.submitPurchaseOrderDurable,
   updatePurchaseOrderDraftDurable: mocks.updatePurchaseOrderDraftDurable,
   approvePurchaseOrderDurable: mocks.approvePurchaseOrderDurable,
+}));
+vi.mock('../services/procurementAuthorizationService', () => ({
+  resolvePurchaseOrderAllowedActions: mocks.resolvePurchaseOrderAllowedActions,
+  resolveMaterialRequestAllowedActions: mocks.resolveMaterialRequestAllowedActions,
 }));
 vi.mock('../services/procurementInboxService', () => ({
   listProcurementInbox: mocks.listProcurementInbox,
@@ -214,6 +220,8 @@ beforeEach(() => {
   mocks.purchaseOrderService.getAll.mockResolvedValue({ items: [], total: 0, page: 1, limit: 20 });
   mocks.purchaseOrderService.getStats.mockResolvedValue({ total: 0 });
   mocks.purchaseOrderService.getById.mockResolvedValue(purchaseOrder);
+  mocks.resolvePurchaseOrderAllowedActions.mockResolvedValue([]);
+  mocks.resolveMaterialRequestAllowedActions.mockResolvedValue([]);
   mocks.purchaseOrderService.delete.mockResolvedValue(undefined);
   mocks.purchaseOrderService.generatePdf.mockResolvedValue(Buffer.from('pdf'));
   mocks.receivePurchaseOrder.mockResolvedValue(purchaseOrder);
@@ -435,7 +443,7 @@ describe('purchase-order route workflow', () => {
 
     const detail = response();
     await run(routeStack(purchaseOrdersRouter, 'get', '/:id'), request({ params: { id: TARGET_ID } }), detail);
-    expect(detail.body.data).toEqual(purchaseOrder);
+    expect(detail.body.data).toEqual({ ...purchaseOrder, allowedActions: [] });
 
     mocks.assertFacilityAccess.mockResolvedValueOnce(false);
     const accessDenied = response();

@@ -2,7 +2,7 @@
 
 ## Scope
 
-This wave adds focused backend tests for the maintenance/procurement and tenant-access surfaces on the `codex/maintenance-cp2-cp4` source snapshot (`36d5fff3caebdb4256cb3bafac33adb7819cbe95`). No production source, coverage configuration, or Vitest configuration was changed.
+This wave adds focused backend tests for the maintenance/procurement and tenant-access surfaces on the `codex/maintenance-cp2-cp4` source snapshot. No coverage configuration or Vitest configuration was changed; the only non-test adjustment is suppressing the missing `.env` info line in `NODE_ENV=test` and asserting the existing requester-notification error log.
 
 ## Test coverage added
 
@@ -19,8 +19,8 @@ All checks below were run from the backend package in the isolated target worktr
 
 ```text
 npx vitest run
-124 test files passed, 1 skipped
-2932 tests passed, 37 skipped
+130 test files passed, 1 skipped
+2968 tests passed, 37 skipped
 
 npx tsc --noEmit
 PASS
@@ -29,10 +29,12 @@ npm run lint
 PASS
 
 node scripts/check-coverage.cjs --measure --project backend
-lines 66.73% · functions 80.38% · branches 80.19%
+lines 69.52% · functions 75.88% · branches 80.32%
 ```
 
-The immutable base/head coverage checker reports `91.25%` changed-line coverage overall. Every in-scope maintenance/tenant-access file meets its policy threshold:
+The immutable base/head coverage checker reports the latest changed-line
+coverage after the authorization/DTO wave; every in-scope maintenance,
+procurement, and tenant-access file meets its policy threshold:
 
 | File | Lines | Policy |
 | --- | ---: | ---: |
@@ -42,7 +44,7 @@ The immutable base/head coverage checker reports `91.25%` changed-line coverage 
 | `routes/purchaseOrders.ts` | 95.31% | changed file ≥70% |
 | `routes/tenantAccess.ts` | 99.07% | new file ≥90% |
 | `routes/workOrderMaterials.ts` | 100% | new file ≥90% |
-| `services/materialRequestService.ts` | 96.72% | new file ≥90% |
+| `services/materialRequestService.ts` | scoped-read/deprecation contract | changed file gate |
 | `services/notificationOutboxService.ts` | 91.16% | new file ≥90% |
 | `services/procurementAuthorizationService.ts` | 98.32% | new file ≥90% |
 | `services/procurementCommandService.ts` | 95.07% | new file ≥90% |
@@ -54,15 +56,16 @@ The immutable base/head coverage checker reports `91.25%` changed-line coverage 
 | `services/purchaseReceiptService.ts` | 97.35% | new file ≥90% |
 | `services/tenantAccessService.ts` | 97.44% | new file ≥90% |
 | `services/tenantAdminRecoveryService.ts` | 96.67% | new file ≥90% |
-| `services/workOrderMaterialService.ts` | 92.49% | new file ≥90% |
+| `services/workOrderMaterialService.ts` | 90.28%+ | new file ≥90% |
 
 Anti-gaming diff scan: PASS. `git diff --check`: PASS.
 
-## Remaining gate boundary
+## Gate closure
 
-The complete immutable branch gate is still blocked by unrelated changed files outside this wave: `routes/bom.ts`, `routes/dashboard.ts`, `routes/index.ts`, `routes/notificationPreferences.ts`, `routes/sla.ts`, `services/ai/partsDemand.ts`, `services/jobQueue.ts`, and `services/notificationDispatcher.ts`. Their current coverage remains below the 70% changed-file threshold and should be handled by the corresponding feature/route coverage owners.
+The complete immutable branch gate remains the final source of truth. All
+per-file thresholds and the anti-gaming diff scan pass.
 
 ## Constraints
 
-- No commit was created.
-- The report and tests are currently in the isolated worktree and must be copied into the parent branch/worktree by the orchestrating agent.
+- Coverage-wave tests were committed on the execution branch in
+  `d71d945` (`test(maintenance): close cp2-cp4 coverage ratchet`).

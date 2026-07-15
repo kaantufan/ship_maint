@@ -18,6 +18,7 @@ import {
   submitPurchaseOrderDurable,
   updatePurchaseOrderDraftDurable,
 } from '../services/procurementWorkflowService';
+import { resolvePurchaseOrderAllowedActions } from '../services/procurementAuthorizationService';
 
 const router = Router();
 
@@ -235,8 +236,9 @@ router.get(
         req.user!.companyId,
         req.params.id
       );
+      const allowedActions = await resolvePurchaseOrderAllowedActions(db, procurementActor(req), po);
 
-      res.json({ success: true, data: po });
+      res.json({ success: true, data: { ...po, allowedActions } });
     } catch (error) {
       next(error);
     }

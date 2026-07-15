@@ -69,10 +69,20 @@ const baseItem = {
 };
 
 function makeOrder(status: string) {
+    const allowedActions = status === 'DRAFT'
+        ? ['SUBMIT', 'CANCEL']
+        : status === 'PENDING_APPROVAL'
+            ? ['APPROVE', 'REJECT', 'CANCEL']
+            : status === 'APPROVED'
+                ? ['ORDER', 'CANCEL']
+                : status === 'SENT' || status === 'PARTIALLY_RECEIVED'
+                    ? ['RECEIVE']
+                    : [];
     return {
         id: 'po-1',
         poNumber: 'PO-2026-001',
         status,
+        allowedActions,
         vendorName: 'Reliable Parts',
         vendorEmail: 'parts@example.test',
         facilityId: 'facility-1',
@@ -159,6 +169,17 @@ describe('PurchaseOrderDetail procurement workflow', () => {
         await user.type(within(dialog).getByLabelText('procurement.rejectionReason'), 'Supplier lead time is too long');
         await user.click(confirmButton);
         await waitFor(() => expect(state.purchaseOrdersAPI.reject).toHaveBeenCalledWith('po-1', 'Supplier lead time is too long', { expectedVersion: 4, idempotencyKey: 'purchase-order-reject:test-key' }));
+    });
+
+    it('honors server-authoritative actions when the actor is not an eligible approver', async () => {
+        state.purchaseOrdersAPI.getById.mockResolvedValue({
+            data: { ...makeOrder('PENDING_APPROVAL'), allowedActions: ['CANCEL'] },
+        });
+        renderPage();
+        expect(await screen.findByText('PO-2026-001')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'purchaseOrders.actions.approve' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'procurement.rejectRequest' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'purchaseOrders.actions.cancel' })).toBeInTheDocument();
     });
 
     it('orders approved POs and keeps commercial values hidden without approval capability', async () => {

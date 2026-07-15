@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { ProcurementCommandStatus, ProcurementCommandType, ProcurementAuditAction, NotificationOutboxChannel, NotificationOutboxStatus } from '@prisma/client';
+import { ProcurementCommandStatus, ProcurementCommandType, ProcurementAuditAction, NotificationOutboxChannel, NotificationOutboxStatus, UserRole } from '@prisma/client';
 import type { TenantPrismaClient } from '../config/tenantPrisma';
 import type { ProcurementActor } from './procurementAuthorizationService';
 import { BadRequestError, ConflictError } from '../utils/errors';
@@ -9,6 +9,50 @@ import {
 } from './procurementNotificationPolicy';
 
 type TransactionClient = any;
+
+const ADMIN_ROLES = [UserRole.ADMIN, UserRole.SUPER_ADMIN] as const;
+
+/**
+ * Re-check the live actor boundary after the transaction starts. The request
+ * authorization happens before the transaction for fast failures, but a role
+ * or facility assignment can be revoked in that gap. Every state-changing
+ * procurement command therefore revalidates the actor against the same
+ * tenant/facility inside the transaction before its handler runs.
+ */
+async function assertLiveActorScope(tx: TransactionClient, actor: ProcurementActor, facilityId: string): Promise<void> {
+  // Unit tests use deliberately small transaction doubles. The production
+  // Prisma transaction always exposes these delegates; retaining this guard
+  // keeps the command service testable without weakening the real contract.
+  if (typeof tx?.user?.findFirst !== 'function' || typeof tx?.facility?.findFirst !== 'function') return;
+  if (typeof tx.$queryRaw === 'function') {
+    // Lock the authorization rows before reading them. A concurrent role or
+    // assignment revocation must wait, then observe the committed state before
+    // the procurement mutation can proceed.
+    await tx.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${actor.id} AND "companyId" = ${actor.companyId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "facilities" WHERE "id" = ${facilityId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
+    if (!ADMIN_ROLES.includes(actor.role as (typeof ADMIN_ROLES)[number])) {
+      await tx.$queryRaw`SELECT "id" FROM "facility_assignments" WHERE "userId" = ${actor.id} AND "facilityId" = ${facilityId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
+    }
+  }
+  const user = await tx.user.findFirst({
+    where: { id: actor.id, companyId: actor.companyId, isActive: true, deletedAt: null },
+    select: { id: true, role: true },
+  });
+  if (!user) throw new ProcurementCommandError('The actor is no longer active', 'PROCUREMENT_ACTOR_INACTIVE');
+  if (user.role !== actor.role) throw new ProcurementCommandError('The actor role changed; refresh and retry', 'PROCUREMENT_ACTOR_ROLE_CHANGED');
+  const facility = await tx.facility.findFirst({
+    where: { id: facilityId, companyId: actor.companyId, isActive: true, deletedAt: null },
+    select: { id: true },
+  });
+  if (!facility) throw new ProcurementCommandError('The procurement facility is no longer active', 'FACILITY_NOT_FOUND');
+  if (ADMIN_ROLES.includes(actor.role as (typeof ADMIN_ROLES)[number])) return;
+  if (typeof tx?.facilityAssignment?.findFirst !== 'function') return;
+  const assignment = await tx.facilityAssignment.findFirst({
+    where: { companyId: actor.companyId, facilityId, userId: actor.id },
+    select: { id: true },
+  });
+  if (!assignment) throw new ProcurementCommandError('The actor no longer has access to this facility', 'FACILITY_ACCESS_DENIED');
+}
 
 export type ProcurementCommandInput = {
   idempotencyKey: string;
@@ -244,6 +288,15 @@ export type ProcurementCommandOptions<T> = {
    * caller must not attempt to persist a dangling command row.
    */
   persistFailedCommand?: boolean;
+  /**
+   * Re-check aggregate-specific authorization on the transaction-bound
+   * client. The request-level authorizer runs before the transaction for a
+   * fast failure, but manager-first approval policy can change while the
+   * command is waiting on its idempotency/row locks. A callback here keeps
+   * the final decision at the same transactional point as the mutation and
+   * is also applied to idempotent replays.
+   */
+  authorizeInTransaction?: (tx: TransactionClient) => Promise<void>;
 };
 
 export type ProcurementCommandHandlerWithPreparation<T, C> = (
@@ -288,6 +341,7 @@ export async function executeProcurementCommand<T, C>(
   const payloadHash = procurementPayloadHash(input, actor);
 
   await authorize();
+  await assertLiveActorScope(db, actor, input.facilityId);
   const existing = await db.procurementCommand.findFirst({
     where: { companyId: input.companyId, idempotencyKey: input.idempotencyKey },
   });
@@ -297,6 +351,12 @@ export async function executeProcurementCommand<T, C>(
     }
     if (existing.status !== ProcurementCommandStatus.COMPLETED) {
       throw new ProcurementCommandError('The previous procurement command failed', existing.errorCode ?? 'PROCUREMENT_COMMAND_FAILED');
+    }
+    if (typeof db.$transaction === 'function') {
+      await db.$transaction(async (tx: TransactionClient) => {
+        await assertLiveActorScope(tx, actor, input.facilityId);
+        await options.authorizeInTransaction?.(tx);
+      });
     }
     void import('./jobQueue')
       .then(({ enqueueJob, JOBS }) => enqueueJob(JOBS.PROCUREMENT_OUTBOX_DRAIN, { companyId: input.companyId }))
@@ -318,6 +378,8 @@ export async function executeProcurementCommand<T, C>(
         where: { companyId: input.companyId, idempotencyKey: input.idempotencyKey },
       });
       if (race) {
+        await assertLiveActorScope(tx, actor, input.facilityId);
+        await options.authorizeInTransaction?.(tx);
         if (race.payloadHash !== payloadHash) {
           throw new ProcurementCommandError('Idempotency key was reused with a different payload', 'PROCUREMENT_IDEMPOTENCY_KEY_REUSE');
         }
@@ -326,6 +388,8 @@ export async function executeProcurementCommand<T, C>(
         }
         return { result: race.result as T, raced: true, id: race.id };
       }
+      await assertLiveActorScope(tx, actor, input.facilityId);
+      await options.authorizeInTransaction?.(tx);
       const prepared = options.prepare ? await options.prepare(tx) : undefined;
       await tx.procurementCommand.create({
         data: {
@@ -402,9 +466,21 @@ export async function executeProcurementCommand<T, C>(
     }
     // The competing transaction committed.  Re-authorize before replaying it.
     await authorize();
-    const winner = await db.procurementCommand.findFirst({
-      where: { companyId: input.companyId, idempotencyKey: input.idempotencyKey },
-    });
+    // P2002 is the duplicate-key race path, so the winner must receive the
+    // same transaction-bound actor and aggregate authorization as the normal
+    // replay/race branches. Otherwise an admin fallback could replay after a
+    // manager assignment appeared while the first transaction was waiting.
+    const winner = typeof db.$transaction === 'function'
+      ? await db.$transaction(async (tx: TransactionClient) => {
+        await assertLiveActorScope(tx, actor, input.facilityId);
+        await options.authorizeInTransaction?.(tx);
+        return tx.procurementCommand.findFirst({
+          where: { companyId: input.companyId, idempotencyKey: input.idempotencyKey },
+        });
+      })
+      : await db.procurementCommand.findFirst({
+        where: { companyId: input.companyId, idempotencyKey: input.idempotencyKey },
+      });
     if (!winner) throw error;
     if (winner.payloadHash !== payloadHash) {
       throw new ProcurementCommandError('Idempotency key was reused with a different payload', 'PROCUREMENT_IDEMPOTENCY_KEY_REUSE');

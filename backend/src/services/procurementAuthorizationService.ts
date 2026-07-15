@@ -16,6 +16,9 @@ export type ApproverResolution = {
   mode: 'MANAGER' | 'ADMIN_FALLBACK';
 };
 
+export type PurchaseOrderAllowedAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'ORDER' | 'RECEIVE' | 'CANCEL';
+export type MaterialRequestAllowedAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'CONVERT';
+
 const ADMIN_ROLES = [UserRole.ADMIN, UserRole.SUPER_ADMIN] as const;
 
 function stableIds(rows: Array<{ id: string }>): string[] {
@@ -150,4 +153,118 @@ export async function assertCanApprovePurchaseOrder(
   if (!resolution.eligibleIds.includes(actor.id)) {
     throw new ForbiddenError('This actor is not an approver for the purchase-order facility', 'PROCUREMENT_APPROVER_NOT_ELIGIBLE');
   }
+}
+
+/**
+ * Return server-authoritative actions for the purchase-order detail view.
+ * Capability flags are useful for navigation, but the aggregate-specific
+ * approval policy also excludes the creator, submitter and linked requester.
+ * Keeping this list on the detail DTO prevents a misleading Approve/Reject
+ * CTA that is guaranteed to receive a 403 from the mutation endpoint.
+ */
+export async function resolvePurchaseOrderAllowedActions(
+  db: TenantPrismaClient,
+  actor: ProcurementActor,
+  order: {
+    companyId: string;
+    facilityId: string;
+    status: string;
+    createdById?: string | null;
+    submittedById?: string | null;
+    materialRequest?: { requestedById?: string | null } | null;
+  },
+): Promise<PurchaseOrderAllowedAction[]> {
+  if (actor.companyId !== order.companyId) return [];
+  const actions: PurchaseOrderAllowedAction[] = [];
+  const canWrite = ([UserRole.TECHNICIAN, UserRole.MANAGER, ...ADMIN_ROLES] as string[]).includes(actor.role);
+  const canManage = ([UserRole.MANAGER, ...ADMIN_ROLES] as string[]).includes(actor.role);
+  const requesterId = order.materialRequest?.requestedById ?? null;
+
+  if (order.status === 'DRAFT') {
+    if (canWrite && (actor.role !== UserRole.TECHNICIAN || order.createdById === actor.id)) {
+      const approvers = await resolvePurchaseOrderApprovers(db, {
+        companyId: order.companyId,
+        facilityId: order.facilityId,
+        creatorId: order.createdById,
+        submitterId: actor.id,
+        requesterId,
+      });
+      if (approvers.eligibleIds.length > 0) actions.push('SUBMIT');
+    }
+    if (canManage) actions.push('CANCEL');
+    return actions;
+  }
+
+  if (order.status === 'PENDING_APPROVAL') {
+    if (canManage) {
+      try {
+        await assertCanApprovePurchaseOrder(db, actor, {
+          companyId: order.companyId,
+          facilityId: order.facilityId,
+          createdById: order.createdById,
+          submittedById: order.submittedById,
+          requesterId,
+        });
+        actions.push('APPROVE', 'REJECT');
+      } catch {
+        // An unavailable or ineligible approver receives no approval CTA.
+        // The mutation endpoint remains the final authorization boundary.
+      }
+    }
+    if (canManage) actions.push('CANCEL');
+    return actions;
+  }
+
+  if (order.status === 'APPROVED') {
+    if (canManage) actions.push('ORDER', 'CANCEL');
+    return actions;
+  }
+
+  if (order.status === 'SENT' || order.status === 'PARTIALLY_RECEIVED') {
+    if (canWrite) actions.push('RECEIVE');
+  }
+  return actions;
+}
+
+export async function resolveMaterialRequestAllowedActions(
+  db: TenantPrismaClient,
+  actor: ProcurementActor,
+  request: {
+    companyId: string;
+    facilityId: string;
+    status: string;
+    requestedById: string;
+    purchaseOrder?: unknown | null;
+  },
+): Promise<MaterialRequestAllowedAction[]> {
+  if (actor.companyId !== request.companyId) return [];
+  const actions: MaterialRequestAllowedAction[] = [];
+  const canManage = ([UserRole.MANAGER, ...ADMIN_ROLES] as string[]).includes(actor.role);
+
+  if (request.status === 'DRAFT') {
+    const canSubmit = actor.id === request.requestedById || canManage;
+    if (canSubmit) {
+      const approvers = await resolveMaterialRequestApprovers(db, {
+        companyId: request.companyId,
+        facilityId: request.facilityId,
+        requesterId: request.requestedById,
+      });
+      if (approvers.eligibleIds.length > 0) actions.push('SUBMIT');
+    }
+    return actions;
+  }
+
+  if (request.status === 'PENDING_APPROVAL' || request.status === 'APPROVED') {
+    if (canManage) {
+      try {
+        await assertCanApproveMaterialRequest(db, actor, request);
+        if (request.status === 'PENDING_APPROVAL') actions.push('APPROVE', 'REJECT');
+        if (request.status === 'APPROVED' && !request.purchaseOrder) actions.push('CONVERT');
+      } catch {
+        // The UI must fail closed when the actor is not an eligible facility
+        // approver; the mutation endpoint remains authoritative.
+      }
+    }
+  }
+  return actions;
 }

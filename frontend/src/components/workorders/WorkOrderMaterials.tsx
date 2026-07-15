@@ -23,6 +23,22 @@ function newIdempotencyKey(prefix: string): string {
     return `${prefix}-${uuid || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`.slice(0, 128);
 }
 
+function safeDecimal(value: unknown, fallback = '0'): Decimal {
+    try {
+        return new Decimal(String(value));
+    } catch {
+        return new Decimal(fallback);
+    }
+}
+
+function isPositiveDecimal(value: unknown): boolean {
+    try {
+        return new Decimal(String(value || '0')).greaterThan(0);
+    } catch {
+        return false;
+    }
+}
+
 export default function WorkOrderMaterials({ workOrderId, facilityId, partId, canEdit, isFinished }: WorkOrderMaterialsProps) {
     const { t } = useTranslation();
     const queryClient = useQueryClient();
@@ -54,6 +70,9 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
         queryFn: async () => (await workOrderMaterialsAPI.get(workOrderId)).data,
         enabled: Boolean(workOrderId),
     });
+    useEffect(() => {
+        if (materialsQuery.data?.bomApplied === true) setBomAlreadyApplied(true);
+    }, [materialsQuery.data?.bomApplied]);
     const inventoryQuery = useQuery({
         queryKey: queryKeys.inventory.list({ facilityId, limit: 500 }),
         queryFn: async () => (await inventoryAPI.getAll({ facilityId, limit: 500 })).data ?? [],
@@ -237,7 +256,7 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
                     </div>
                     <div className="flex justify-end gap-2">
                         <button type="button" className="btn-secondary btn-sm" onClick={() => setShowConsume(false)}>{t('common.cancel', 'Cancel')}</button>
-                        <button type="button" className="btn-primary btn-sm" disabled={inventoryQuery.isLoading || inventoryQuery.isError || !selectedItemId || !new Decimal(consumeQuantity || '0').greaterThan(0) || consumeMutation.isPending} onClick={() => consumeMutation.mutate()}>
+                        <button type="button" className="btn-primary btn-sm" disabled={inventoryQuery.isLoading || inventoryQuery.isError || !selectedItemId || !isPositiveDecimal(consumeQuantity) || consumeMutation.isPending} onClick={() => consumeMutation.mutate()}>
                             {consumeMutation.isPending ? t('common.saving', 'Saving...') : t('common.save', 'Save')}
                         </button>
                     </div>
@@ -249,7 +268,7 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
             ) : (
                 <div className="space-y-2">
                     {lines.map((line) => {
-                        const outstanding = new Decimal(line.issuedQuantity).minus(new Decimal(line.returnedQuantity));
+                        const outstanding = safeDecimal(line.issuedQuantity).minus(safeDecimal(line.returnedQuantity));
                         return (
                             <div key={line.id} className="rounded-lg bg-n-panel-alt p-3">
                                 <div className="flex items-center justify-between gap-3 text-sm">
@@ -273,7 +292,7 @@ export default function WorkOrderMaterials({ workOrderId, facilityId, partId, ca
                                         </div>
                                         <div className="flex justify-end gap-2">
                                             <button type="button" className="btn-secondary btn-sm" onClick={() => setReturnLineId(null)}>{t('common.cancel', 'Cancel')}</button>
-                                            <button type="button" className="btn-primary btn-sm" disabled={!returnReason.trim() || !new Decimal(returnQuantity || '0').greaterThan(0) || new Decimal(returnQuantity || '0').greaterThan(outstanding) || returnMutation.isPending} onClick={() => returnMutation.mutate()}>
+                                            <button type="button" className="btn-primary btn-sm" disabled={!returnReason.trim() || !isPositiveDecimal(returnQuantity) || safeDecimal(returnQuantity).greaterThan(outstanding) || returnMutation.isPending} onClick={() => returnMutation.mutate()}>
                                                 {returnMutation.isPending ? t('common.saving', 'Saving...') : t('common.save', 'Save')}
                                             </button>
                                         </div>

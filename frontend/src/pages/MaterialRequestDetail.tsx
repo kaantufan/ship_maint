@@ -26,8 +26,7 @@ function errorMessage(error: unknown, translate: (key: string, defaultValue: str
 }
 
 function allows(request: MaterialRequest, action: string): boolean {
-    if (request.allowedActions) return request.allowedActions.includes(action as never);
-    return true;
+    return Array.isArray(request.allowedActions) && request.allowedActions.includes(action as never);
 }
 
 export default function MaterialRequestDetail() {

@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { inventoryAPI, purchaseOrdersAPI } from '../services/api';
+import type { PurchaseOrderAllowedAction } from '../services/api/purchaseOrders';
 import { createProcurementIdempotencyKey } from '../services/api/materialRequests';
 import { useNetworkStore } from '../store/networkStore';
 import { useCapabilities } from '../hooks/useCapabilities';
@@ -171,6 +172,10 @@ export default function PurchaseOrderDetail() {
   const po = poData.data;
   const currentStatusIndex = STATUS_FLOW.findIndex(s => s.key === po.status);
   const expectedVersion = Number(po.version ?? 1);
+  const hasServerActions = Array.isArray(po.allowedActions);
+  const allows = (action: PurchaseOrderAllowedAction, fallback: boolean) => (
+    hasServerActions ? po.allowedActions!.includes(action) && fallback : false
+  );
 
   const handleSubmit = async () => {
     if (!isOnline) { toast.error(t('offline.onlineRequired', 'An internet connection is required to make changes.')); return; }
@@ -237,26 +242,18 @@ export default function PurchaseOrderDetail() {
   const getAvailableActions = () => {
     const actions: Array<{ label: string; onClick: () => void; variant: 'default' | 'secondary' | 'ghost' | 'destructive' | 'gradient' | 'premium' }> = [];
     
-    if (po.status === 'DRAFT' && canWrite) {
-      actions.push(
-        { label: t('purchaseOrders.actions.submit'), onClick: handleSubmit, variant: 'premium' }
-      );
-      if (canManage) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
-    } else if (po.status === 'PENDING_APPROVAL' && canManage) {
-      actions.push(
-        { label: t('purchaseOrders.actions.approve'), onClick: handleApprove, variant: 'gradient' },
-        { label: t('procurement.rejectRequest', 'Reject request'), onClick: () => setIsRejectOpen(true), variant: 'destructive' },
-        { label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' }
-      );
-    } else if (po.status === 'APPROVED' && canManage) {
-      actions.push(
-        { label: t('purchaseOrders.actions.order'), onClick: handleOrder, variant: 'premium' },
-        { label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' }
-      );
-    } else if ((po.status === 'SENT' || po.status === 'PARTIALLY_RECEIVED') && canWrite) {
-      actions.push(
-        { label: t('purchaseOrders.actions.receive'), onClick: () => setIsReceiveOpen(true), variant: 'gradient' }
-      );
+    if (po.status === 'DRAFT') {
+      if (allows('SUBMIT', canWrite)) actions.push({ label: t('purchaseOrders.actions.submit'), onClick: handleSubmit, variant: 'premium' });
+      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
+    } else if (po.status === 'PENDING_APPROVAL') {
+      if (allows('APPROVE', canManage)) actions.push({ label: t('purchaseOrders.actions.approve'), onClick: handleApprove, variant: 'gradient' });
+      if (allows('REJECT', canManage)) actions.push({ label: t('procurement.rejectRequest', 'Reject request'), onClick: () => setIsRejectOpen(true), variant: 'destructive' });
+      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
+    } else if (po.status === 'APPROVED') {
+      if (allows('ORDER', canManage)) actions.push({ label: t('purchaseOrders.actions.order'), onClick: handleOrder, variant: 'premium' });
+      if (allows('CANCEL', canManage)) actions.push({ label: t('purchaseOrders.actions.cancel'), onClick: handleCancel, variant: 'destructive' });
+    } else if (po.status === 'SENT' || po.status === 'PARTIALLY_RECEIVED') {
+      if (allows('RECEIVE', canWrite)) actions.push({ label: t('purchaseOrders.actions.receive'), onClick: () => setIsReceiveOpen(true), variant: 'gradient' });
     }
     
     return actions;

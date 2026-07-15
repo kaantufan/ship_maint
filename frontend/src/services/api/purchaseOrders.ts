@@ -13,6 +13,17 @@ export interface PurchaseOrderMutationOptions {
   idempotencyKey?: string;
 }
 
+export type PurchaseOrderAllowedAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'ORDER' | 'RECEIVE' | 'CANCEL';
+
+export interface PurchaseOrder {
+  id: string;
+  facilityId: string;
+  status: string;
+  version: number;
+  allowedActions?: PurchaseOrderAllowedAction[];
+  [key: string]: unknown;
+}
+
 type CommercialDecimalInput = DecimalString | string | number;
 
 function canonicalQuantity(value: CommercialDecimalInput): DecimalString {

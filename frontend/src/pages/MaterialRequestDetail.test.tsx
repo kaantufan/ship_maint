@@ -42,7 +42,7 @@ describe('MaterialRequestDetail', () => {
         vi.clearAllMocks();
         materialRequestsAPI.get.mockResolvedValue({ data: {
             id: 'request-1', facilityId: 'facility-1', facility: { id: 'facility-1', name: 'Dock' }, requestedBy: { id: 'requester-1', name: 'Manager' }, approvedBy: null,
-            status: 'PENDING_APPROVAL', reason: 'Need a filter', version: 3, items: [{ id: 'line-1', inventoryItemId: 'item-1', quantity: '2', itemNameSnapshot: 'Filter', unitSnapshot: 'pcs' }],
+            status: 'PENDING_APPROVAL', allowedActions: ['APPROVE', 'REJECT'], reason: 'Need a filter', version: 3, items: [{ id: 'line-1', inventoryItemId: 'item-1', quantity: '2', itemNameSnapshot: 'Filter', unitSnapshot: 'pcs' }],
         } });
     });
 
@@ -56,7 +56,7 @@ describe('MaterialRequestDetail', () => {
     it('submits a draft with the server version and idempotency key', async () => {
         materialRequestsAPI.get.mockResolvedValue({ data: {
             id: 'request-1', facilityId: 'facility-1', facility: { name: 'Dock' }, requestedBy: { id: 'requester-2', name: 'Technician' },
-            approvedBy: null, status: 'DRAFT', reason: 'Need a filter', version: 7, items: [],
+            approvedBy: null, allowedActions: ['SUBMIT'], status: 'DRAFT', reason: 'Need a filter', version: 7, items: [],
         } });
         materialRequestsAPI.submit.mockResolvedValue({ data: { status: 'PENDING_APPROVAL' } });
 
@@ -68,7 +68,7 @@ describe('MaterialRequestDetail', () => {
     it('approves directly and rejects only after a non-empty reason is confirmed', async () => {
         materialRequestsAPI.get.mockResolvedValue({ data: {
             id: 'request-1', facilityId: 'facility-1', facility: { name: 'Dock' }, requestedBy: { id: 'requester-2', name: 'Technician' },
-            approvedBy: null, status: 'PENDING_APPROVAL', reason: 'Need a filter', version: 8, items: [],
+            approvedBy: null, allowedActions: ['APPROVE', 'REJECT'], status: 'PENDING_APPROVAL', reason: 'Need a filter', version: 8, items: [],
         } });
         materialRequestsAPI.approve.mockResolvedValue({ data: { status: 'APPROVED' } });
         materialRequestsAPI.reject.mockResolvedValue({ data: { status: 'REJECTED' } });
@@ -87,7 +87,7 @@ describe('MaterialRequestDetail', () => {
     it('converts an approved request and follows the created purchase order', async () => {
         materialRequestsAPI.get.mockResolvedValue({ data: {
             id: 'request-1', facilityId: 'facility-1', facility: { name: 'Dock' }, requestedBy: { id: 'requester-2', name: 'Technician' },
-            approvedBy: { id: 'manager-1', name: 'Manager' }, status: 'APPROVED', reason: 'Need a filter', version: 9, items: [],
+            approvedBy: { id: 'manager-1', name: 'Manager' }, allowedActions: ['CONVERT'], status: 'APPROVED', reason: 'Need a filter', version: 9, items: [],
         } });
         materialRequestsAPI.convertToPurchaseOrder.mockResolvedValue({ data: { purchaseOrder: { id: 'po-9' } } });
 

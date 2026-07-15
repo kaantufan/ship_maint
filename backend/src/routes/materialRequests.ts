@@ -15,6 +15,7 @@ import {
     rejectMaterialRequestDurable,
     submitMaterialRequestDurable,
 } from '../services/procurementWorkflowService';
+import { resolveMaterialRequestAllowedActions } from '../services/procurementAuthorizationService';
 
 const router = Router();
 
@@ -86,8 +87,10 @@ router.post('/', authenticate, async (req: Request, res: Response) => {
 router.get('/:id', authenticate, async (req: Request, res: Response) => {
     try {
         const currentActor = actor(req);
-        const data = await getMaterialRequest(getTenantPrisma(currentActor.companyId), req.params.id, currentActor);
-        res.json({ success: true, data });
+        const db = getTenantPrisma(currentActor.companyId);
+        const data = await getMaterialRequest(db, req.params.id, currentActor);
+        const allowedActions = await resolveMaterialRequestAllowedActions(db, currentActor, data);
+        res.json({ success: true, data: { ...data, allowedActions } });
     } catch (error) {
         sendError(res, error);
     }

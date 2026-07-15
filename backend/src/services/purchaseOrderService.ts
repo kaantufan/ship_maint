@@ -227,7 +227,8 @@ export const purchaseOrderService = {
     const po = await prisma.purchaseOrder.findFirst({
       where: { id, companyId },
       include: {
-        items: { include: { part: true } }
+        items: { include: { part: true } },
+        materialRequest: { select: { id: true, requestedById: true } },
       }
     });
 

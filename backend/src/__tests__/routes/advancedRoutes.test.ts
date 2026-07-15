@@ -2034,7 +2034,7 @@ describe('Running Hours Routes', () => {
                 id: 'rh-new', reading: 1100, partId: 'p-1',
                 recordedBy: { id: 'u-1', name: 'John' }};
             mockPrisma.runningHoursLog.create.mockResolvedValue(logResult);
-            mockPrisma.part.update.mockResolvedValue({});
+            mockPrisma.part.updateMany.mockResolvedValue({ count: 1 });
 
             const req = createMockReq({
                 user: createMockUser(),
@@ -2062,7 +2062,7 @@ describe('Running Hours Routes', () => {
                 system: { name: 'Main Engine', facility: { id: 'f-1', name: 'Ship A' } },
             });
             mockPrisma.runningHoursLog.create.mockResolvedValue({ id: 'rh-new', reading: 1100 });
-            mockPrisma.part.update.mockResolvedValue({});
+            mockPrisma.part.updateMany.mockResolvedValue({ count: 1 });
 
             const req = createMockReq({
                 user: createMockUser({ role: 'TECHNICIAN' as any }),
@@ -2141,6 +2141,39 @@ describe('Running Hours Routes', () => {
             expect(res.body.error).toEqual({
                 code: 'RUNNING_HOURS_READING_INVALID',
                 message: 'Reading (500) cannot be less than current running hours (1000)',
+            });
+        });
+
+        it('returns a conflict when the counter advances between the snapshot and compare-and-set', async () => {
+            mockPrisma.part.findFirst.mockResolvedValue({
+                id: 'p-1', name: 'Engine',
+                runningHoursEnabled: true,
+                currentRunningHours: 1000,
+                nextMaintenanceHours: null,
+                warningHoursBefore: 50,
+                assignments: [],
+                system: { name: 'Main Engine', facility: { id: 'f-1', name: 'Ship A' } },
+            });
+            mockPrisma.part.updateMany.mockResolvedValue({ count: 0 });
+
+            const req = createMockReq({
+                user: createMockUser(),
+                params: { partId: 'p-1' },
+                body: { reading: 1100 },
+                query: {},
+            });
+            const res = createMockRes();
+
+            await handler(req, res);
+
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error).toEqual({
+                code: 'RUNNING_HOURS_CONFLICT',
+                message: 'The running-hours counter changed; refresh the part and retry',
+            });
+            expect(mockPrisma.part.updateMany).toHaveBeenCalledWith({
+                where: { id: 'p-1', currentRunningHours: { lte: 1100 } },
+                data: { currentRunningHours: 1100 },
             });
         });
 

@@ -164,7 +164,7 @@ describe('work-order material ledger', () => {
         }, actor);
 
         expect(replay.replayed).toBe(true);
-        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(db.$transaction).toHaveBeenCalledTimes(2);
         expect(db.stockMovement.create).toHaveBeenCalledTimes(1);
         expect(db.billOfMaterial.findMany).toHaveBeenCalledTimes(1);
     });
@@ -215,6 +215,26 @@ describe('work-order material ledger', () => {
         expect(db.stockMovement.create).not.toHaveBeenCalled();
     });
 
+    it('rechecks the one-time BOM guard after the work-order lock', async () => {
+        let bomGuardChecks = 0;
+        const existingBomCommand = { id: 'previous-bom-command' };
+        db.inventoryCommand.findFirst.mockImplementation(({ where }: any) => {
+            if (where?.result?.path?.[0] === 'commandSource') {
+                bomGuardChecks += 1;
+                return existingBomCommand;
+            }
+            return null;
+        });
+
+        await expect(consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(2), expectedVersion: 1 }],
+            idempotencyKey: 'apply-bom-race-001',
+            reason: 'Planned BOM consumption',
+        }, actor, { commandSource: 'BOM_APPLY', expectedPartId: 'part-1' })).rejects.toMatchObject({ code: 'BOM_ALREADY_APPLIED' });
+        expect(bomGuardChecks).toBe(1);
+        expect(db.inventoryCommand.create).not.toHaveBeenCalled();
+    });
+
     it('fails closed when a BOM item belongs to another facility', async () => {
         db.billOfMaterial.findMany.mockResolvedValue([{
             id: 'bom-foreign',
@@ -246,14 +266,65 @@ describe('work-order material ledger', () => {
         const payloadHash = db.inventoryCommand.create.mock.calls[0][0].data.payloadHash;
         db.inventoryCommand.findFirst.mockResolvedValue({
             id: 'command-1', actorId: actor.id, kind: 'WORK_ORDER_CONSUME', payloadHash,
-            status: 'COMPLETED', result: first,
+            status: 'COMPLETED', result: first, workOrderId, workOrderFacilityId: facilityId,
         });
         const replay = await consumeWorkOrderMaterials(db, workOrderId, {
             items: [{ inventoryItemId: itemId, quantity: quantity(2), expectedVersion: 1 }],
             idempotencyKey: 'consume-002',
         }, actor);
         expect(replay.replayed).toBe(true);
-        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(db.$transaction).toHaveBeenCalledTimes(3);
+        expect(db.stockMovement.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('rechecks the live facility before replaying a P2002 winner', async () => {
+        const seed = await consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 }],
+            idempotencyKey: 'p2002-seed',
+        }, actor);
+        const payloadHash = db.inventoryCommand.create.mock.calls[0][0].data.payloadHash;
+        let workOrderReads = 0;
+        db.workOrder.findFirst.mockImplementation(async () => {
+            workOrderReads += 1;
+            return {
+                id: workOrderId,
+                companyId: actor.companyId,
+                facilityId: workOrderReads === 1 ? facilityId : 'facility-2',
+                status: WorkOrderStatus.IN_PROGRESS,
+                assignedToId: actor.id,
+                title: 'Engine service',
+                partId: 'part-1',
+            };
+        });
+        let keyLookups = 0;
+        db.inventoryCommand.findFirst.mockImplementation(({ where }: any) => {
+            if (where?.idempotencyKey !== 'p2002-live-facility') return null;
+            keyLookups += 1;
+            if (keyLookups === 1) return null;
+            return {
+                id: 'command-winner',
+                actorId: actor.id,
+                kind: InventoryCommandKind.WORK_ORDER_CONSUME,
+                payloadHash,
+                status: InventoryCommandStatus.COMPLETED,
+                result: { ...seed, commandId: 'command-winner' },
+                workOrderId,
+                workOrderFacilityId: 'facility-2',
+            };
+        });
+        db.$transaction
+            .mockImplementationOnce(async (fn: (tx: any) => unknown) => fn(db))
+            .mockRejectedValueOnce({ code: 'P2002' })
+            .mockImplementationOnce(async (fn: (tx: any) => unknown) => fn(db));
+
+        const result = await consumeWorkOrderMaterials(db, workOrderId, {
+            items: [{ inventoryItemId: itemId, quantity: quantity(1), expectedVersion: 1 }],
+            idempotencyKey: 'p2002-live-facility',
+        }, actor);
+
+        expect(result).toEqual(expect.objectContaining({ replayed: true, commandId: 'command-winner' }));
+        expect(workOrderReads).toBe(3);
+        expect(keyLookups).toBe(2);
         expect(db.stockMovement.create).toHaveBeenCalledTimes(1);
     });
 
@@ -328,6 +399,17 @@ describe('work-order material ledger', () => {
         expect(data.movements[0]).toEqual(expect.objectContaining({ quantity: '2', previousStock: '10', newStock: '8' }));
         expect(db.workOrderMaterialLine.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { workOrderId } }));
         expect(db.stockMovement.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { workOrderId } }));
+    });
+
+    it('projects persisted BOM application state so a reload cannot offer a duplicate action', async () => {
+        db.workOrderMaterialLine.findMany = vi.fn().mockResolvedValue([]);
+        db.inventoryCommand.findFirst.mockResolvedValueOnce({ completedAt: new Date('2026-07-15T08:00:00.000Z') });
+        const data = await getWorkOrderMaterials(db, workOrderId, actor);
+        expect(data.bomApplied).toBe(true);
+        expect(data.bomAppliedAt).toBe('2026-07-15T08:00:00.000Z');
+        expect(db.inventoryCommand.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: expect.objectContaining({ workOrderId, workOrderFacilityId: facilityId, kind: InventoryCommandKind.WORK_ORDER_CONSUME }),
+        }));
     });
 
     it('fails closed when the work-order facility is inactive or deleted', async () => {

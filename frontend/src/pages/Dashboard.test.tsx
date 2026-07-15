@@ -12,6 +12,7 @@ const queryState = vi.hoisted(() => ({
     activity: undefined as any,
     recentActions: undefined as any,
     procurement: undefined as any,
+    procurementKeys: [] as unknown[][],
 }));
 
 const featureSnapshot = vi.hoisted(() => ({
@@ -30,7 +31,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
         ...actual,
         useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => ({
             data: queryKey[0] === 'procurement-inbox-count'
-                ? queryState.procurement
+                ? (queryState.procurementKeys.push([...queryKey]), queryState.procurement)
                 : queryState[String(queryKey[1]) === 'recent-actions' ? 'recentActions' : String(queryKey[1]) as keyof typeof queryState],
             isLoading: false,
         }),
@@ -140,6 +141,7 @@ describe('Dashboard exception-first IA and role gates', () => {
         ] };
         queryState.recentActions = { data: [] };
         queryState.procurement = { data: { count: 0 } };
+        queryState.procurementKeys = [];
         featureSnapshot.features = { SLA: false };
         featureSnapshot.capabilities = { 'sla.configure': false };
         featureSnapshot.slaEnabled = false;
@@ -241,9 +243,10 @@ describe('Dashboard exception-first IA and role gates', () => {
     it('shows the facility-scoped procurement approval queue only to approvers', () => {
         queryState.procurement = { data: { count: 3 } };
         capabilitySnapshot.canApprove = true;
-        renderPage(makeUser('MANAGER'));
+        renderPage({ ...makeUser('MANAGER'), authzEpoch: 'epoch-a' });
 
         expect(screen.getByRole('link', { name: /3 · procurement\.openRequest/ })).toHaveAttribute('href', '/material-requests?view=pending-approvals');
         expect(screen.getByText('dashboard.procurementApprovalHint')).toBeInTheDocument();
+        expect(queryState.procurementKeys).toContainEqual(['procurement-inbox-count', 'facility-1', 'user-MANAGER', 'epoch-a']);
     });
 });

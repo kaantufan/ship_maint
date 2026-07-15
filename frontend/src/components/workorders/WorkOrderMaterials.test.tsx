@@ -123,6 +123,14 @@ describe('WorkOrderMaterials inventory state handling', () => {
         expect(mocks.applyBom).toHaveBeenCalledTimes(1);
     });
 
+    it('hydrates the BOM lock from the persisted material projection after reload', async () => {
+        mocks.materialsGet.mockResolvedValue({ data: { lines: [], movements: [], bomApplied: true, bomAppliedAt: '2026-07-15T08:00:00.000Z' } });
+        renderMaterials();
+        const appliedButton = await screen.findByRole('button', { name: 'workOrders.bomAlreadyApplied' });
+        expect(appliedButton).toBeDisabled();
+        expect(mocks.applyBom).not.toHaveBeenCalled();
+    });
+
     it('resets the BOM lock when the mounted detail changes work orders', async () => {
         mocks.applyBom.mockResolvedValue({ data: { replayed: false } });
         const { rerender } = renderMaterials();

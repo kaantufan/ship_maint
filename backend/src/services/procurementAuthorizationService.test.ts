@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@prisma/client';
-import { resolveMaterialRequestApprovers, resolvePurchaseOrderApprovers, assertCanApproveMaterialRequest, assertCanApprovePurchaseOrder } from './procurementAuthorizationService';
+import { resolveMaterialRequestApprovers, resolvePurchaseOrderApprovers, assertCanApproveMaterialRequest, assertCanApprovePurchaseOrder, resolvePurchaseOrderAllowedActions } from './procurementAuthorizationService';
 
 const COMPANY_ID = 'company-1';
 const FACILITY_ID = 'facility-1';
@@ -111,5 +111,21 @@ describe('procurement approver resolver', () => {
     await expect(assertCanApprovePurchaseOrder(technician, {
       id: 'tech', companyId: COMPANY_ID, name: 'Tech', role: UserRole.TECHNICIAN,
     }, { companyId: COMPANY_ID, facilityId: FACILITY_ID })).rejects.toMatchObject({ code: 'PROCUREMENT_APPROVAL_FORBIDDEN' });
+  });
+
+  it('does not advertise approval to a purchase-order creator', async () => {
+    const db = dbWith([
+      { id: 'creator', role: UserRole.MANAGER, facilityAssignments: [{ id: 'creator-assignment' }] },
+      { id: 'manager', role: UserRole.MANAGER, facilityAssignments: [{ id: 'manager-assignment' }] },
+    ], { id: 'creator' });
+    await expect(resolvePurchaseOrderAllowedActions(db, {
+      id: 'creator', companyId: COMPANY_ID, name: 'Creator', role: UserRole.MANAGER,
+    }, {
+      companyId: COMPANY_ID,
+      facilityId: FACILITY_ID,
+      status: 'PENDING_APPROVAL',
+      createdById: 'creator',
+      submittedById: 'creator',
+    })).resolves.toEqual(['CANCEL']);
   });
 });
