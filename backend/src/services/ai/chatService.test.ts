@@ -10,6 +10,12 @@ const {
     mockLogger,
 } = vi.hoisted(() => {
     const mockPrisma = {
+        aiUsageQuota: {
+            findFirst: vi.fn().mockResolvedValue(null),
+        },
+        aiCostLog: {
+            aggregate: vi.fn().mockResolvedValue({ _sum: { totalTokens: 0, costUsd: 0 } }),
+        },
         ragConversation: {
             findFirst: vi.fn(),
             findMany: vi.fn(),
@@ -121,6 +127,7 @@ vi.mock('./ragPipeline', () => mockRAGPipeline);
 // errors in stderr. Mock it as no-op.
 vi.mock('./costTracker', () => ({
     logAiCost: vi.fn().mockResolvedValue(undefined),
+    estimateCost: vi.fn().mockReturnValue(0),
 }));
 
 vi.mock('../../config/logger', () => ({
@@ -158,6 +165,12 @@ import {
 
 describe('Chat Service', () => {
     const mockPrisma = {
+        aiUsageQuota: {
+            findFirst: vi.fn().mockResolvedValue(null),
+        },
+        aiCostLog: {
+            aggregate: vi.fn().mockResolvedValue({ _sum: { totalTokens: 0, costUsd: 0 } }),
+        },
         ragConversation: {
             findFirst: vi.fn(),
             findMany: vi.fn(),

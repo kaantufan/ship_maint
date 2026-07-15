@@ -46,6 +46,22 @@ export function calculateCost(
     inputTokens: number,
     outputTokens: number
 ): number {
+    const estimate = estimateCost(provider, model, inputTokens, outputTokens);
+    if (estimate === null) {
+        // Unknown model — log but don't fail; cost observability remains best-effort.
+        logger.warn('Unknown AI model for cost calculation', { provider, model });
+        return 0;
+    }
+    return estimate;
+}
+
+/** Return null when pricing is unknown so quota enforcement can fail closed. */
+export function estimateCost(
+    provider: AIProvider,
+    model: string,
+    inputTokens: number,
+    outputTokens: number,
+): number | null {
     let pricing: ModelPricing | undefined;
 
     switch (provider) {
@@ -60,11 +76,7 @@ export function calculateCost(
             break;
     }
 
-    if (!pricing) {
-        // Unknown model — log but don't fail; price as 0 and alert
-        logger.warn('Unknown AI model for cost calculation', { provider, model });
-        return 0;
-    }
+    if (!pricing) return provider === 'ollama' ? 0 : null;
 
     const inputCost = (inputTokens / 1000) * pricing.inputPer1K;
     const outputCost = (outputTokens / 1000) * pricing.outputPer1K;

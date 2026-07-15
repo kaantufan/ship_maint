@@ -18,11 +18,11 @@ import { getTenantPrisma } from '../../config/tenantPrisma';
 import { createChatModel, getSystemPrompt, withRateLimit, AIProviderError, checkProviderHealth } from './aiProviderService';
 import { retrieveContext, RAGContext } from './ragPipeline';
 import { ChatbotType, getModelInfo } from '../../config/aiConfig';
-import { logAiCost } from './costTracker';
+import { estimateCost, logAiCost } from './costTracker';
 import { sanitizeUserInput, sanitizeContext } from './ragService';
 import { ErrorCode } from '../../utils/errors';
 import { HttpError } from '../../utils/errors';
-import { assertAiQuotaAvailable } from './quotaService';
+import { assertAiQuotaAvailable, type AiQuotaReservation } from './quotaService';
 import logger from '../../config/logger';
 
 /** Chat message format for storage */
@@ -71,6 +71,8 @@ export interface ChatOptions {
     temperature?: number;
     maxContextLength?: number;
     metadata?: Record<string, unknown>;
+    /** Internal route-level reservation used to validate SSE before headers flush. */
+    quotaReservation?: AiQuotaReservation;
 }
 
 /** Conversation summary */
@@ -321,9 +323,19 @@ export async function chat(
     options: ChatOptions = {}
 ): Promise<ChatCompletionResult> {
     const startTime = Date.now();
+    let quotaReservation: AiQuotaReservation | null = options.quotaReservation ?? null;
 
     try {
-        await assertAiQuotaAvailable(companyId, userId, message.length / 4 + (options.maxContextLength || MAX_CONTEXT_CHARS) / 4);
+        const modelInfo = getModelInfo();
+        const estimatedTokens = message.length / 4 + (options.maxContextLength || MAX_CONTEXT_CHARS) / 4;
+        const estimatedInputTokens = Math.ceil(estimatedTokens * 0.75);
+        const estimatedOutputTokens = Math.ceil(estimatedTokens * 0.25);
+        quotaReservation ??= await assertAiQuotaAvailable(
+            companyId,
+            userId,
+            estimatedTokens,
+            estimateCost(modelInfo.provider, modelInfo.chatModel, estimatedInputTokens, estimatedOutputTokens),
+        );
         // Get or create conversation
         let conversationId = options.conversationId;
         if (!conversationId) {
@@ -426,13 +438,13 @@ export async function chat(
         });
 
         // A-02: Persist AI cost log (non-blocking, tenant-scoped)
-        const modelInfo = getModelInfo();
-        void logAiCost({
+        const completedModelInfo = getModelInfo();
+        await logAiCost({
             companyId,
             facilityId: options.facilityId,
             userId,
-            provider: modelInfo.provider,
-            model: modelInfo.chatModel,
+            provider: completedModelInfo.provider,
+            model: completedModelInfo.chatModel,
             operation: 'chat',
             chatbotType,
             inputTokens: Math.ceil(promptTokens),
@@ -440,6 +452,7 @@ export async function chat(
             durationMs: duration,
             success: true,
         });
+        await quotaReservation?.release();
 
         return {
             content: finalContent,
@@ -454,13 +467,13 @@ export async function chat(
         };
     } catch (error) {
         // A-02: Log failed chat attempt for cost visibility
-        const modelInfo = getModelInfo();
-        void logAiCost({
+        const completedModelInfo = getModelInfo();
+        await logAiCost({
             companyId,
             facilityId: options.facilityId,
             userId,
-            provider: modelInfo.provider,
-            model: modelInfo.chatModel,
+            provider: completedModelInfo.provider,
+            model: completedModelInfo.chatModel,
             operation: 'chat',
             chatbotType,
             inputTokens: 0,
@@ -469,6 +482,7 @@ export async function chat(
             success: false,
             errorMessage: error instanceof Error ? error.message : String(error),
         });
+        await quotaReservation?.release();
 
         if (error instanceof ChatServiceError || error instanceof AIProviderError || error instanceof HttpError) {
             throw error;
@@ -503,9 +517,19 @@ export async function* streamChat(
     options: ChatOptions = {}
 ): AsyncGenerator<StreamingChunk> {
     const startTime = Date.now();
+    let quotaReservation: AiQuotaReservation | null = options.quotaReservation ?? null;
 
     try {
-        await assertAiQuotaAvailable(companyId, userId, message.length / 4 + (options.maxContextLength || MAX_CONTEXT_CHARS) / 4);
+        const modelInfo = getModelInfo();
+        const estimatedTokens = message.length / 4 + (options.maxContextLength || MAX_CONTEXT_CHARS) / 4;
+        const estimatedInputTokens = Math.ceil(estimatedTokens * 0.75);
+        const estimatedOutputTokens = Math.ceil(estimatedTokens * 0.25);
+        quotaReservation ??= await assertAiQuotaAvailable(
+            companyId,
+            userId,
+            estimatedTokens,
+            estimateCost(modelInfo.provider, modelInfo.chatModel, estimatedInputTokens, estimatedOutputTokens),
+        );
         // Get or create conversation
         let conversationId = options.conversationId;
         if (!conversationId) {
@@ -602,6 +626,22 @@ export async function* streamChat(
             context.sources
         );
 
+        const completedModelInfo = getModelInfo();
+        await logAiCost({
+            companyId,
+            facilityId: options.facilityId,
+            userId,
+            provider: completedModelInfo.provider,
+            model: completedModelInfo.chatModel,
+            operation: 'chat',
+            chatbotType,
+            inputTokens: Math.ceil(messages.reduce((sum, m) => sum + (m.content as string).length / 4, 0)),
+            outputTokens: Math.ceil(fullContent.length / 4),
+            durationMs: Date.now() - startTime,
+            success: true,
+        });
+        await quotaReservation?.release();
+
         const duration = Date.now() - startTime;
         logger.info('Streaming chat completed', {
             companyId,
@@ -610,11 +650,13 @@ export async function* streamChat(
             durationMs: duration,
         });
     } catch (error) {
+        await quotaReservation?.release();
         logger.error('Streaming chat failed', {
             companyId,
             chatbotType,
             error: error instanceof Error ? error.message : String(error),
         });
+        if (error instanceof HttpError) throw error;
         throw new ChatServiceError(
             `Streaming chat failed: ${error instanceof Error ? error.message : String(error)}`
         );

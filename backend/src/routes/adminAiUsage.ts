@@ -8,7 +8,7 @@ const invalid = (req: any, res: any) => { const errors = validationResult(req); 
 
 router.get('/overview', requireAdminPermission('aiUsage.read'), query('companyId').optional().isUUID(), query('userId').optional().isUUID(), query('startDate').optional().isISO8601(), query('endDate').optional().isISO8601(), async (req, res) => {
     if (invalid(req, res)) return;
-    try { res.json({ data: await getAiUsageOverview({ companyId: req.query.companyId as string, userId: req.query.userId as string, startDate: req.query.startDate ? new Date(String(req.query.startDate)) : undefined, endDate: req.query.endDate ? new Date(String(req.query.endDate)) : undefined }) }); }
+    try { res.json({ data: await getAiUsageOverview({ companyId: req.query.companyId as string, userId: req.query.userId as string, startDate: req.query.startDate ? new Date(String(req.query.startDate)) : undefined, endDate: req.query.endDate ? new Date(String(req.query.endDate)) : undefined, supportSafe: req.adminUser?.role === 'PLATFORM_SUPPORT' }) }); }
     catch { res.status(500).json({ error: { code: 'AI_USAGE_FAILED', message: 'AI usage could not be loaded.' } }); }
 });
 

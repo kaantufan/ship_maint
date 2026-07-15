@@ -26,7 +26,7 @@ router.get('/overview', requireAdminPermission('usage.read'),
     async (req, res) => {
         if (validationError(req, res)) return;
         try {
-            const data = await getUsageOverview({ companyId: req.query.companyId as string, userId: req.query.userId as string, facilityId: req.query.facilityId as string, startDate: parseDate(req.query.startDate), endDate: parseDate(req.query.endDate) });
+            const data = await getUsageOverview({ companyId: req.query.companyId as string, userId: req.query.userId as string, facilityId: req.query.facilityId as string, startDate: parseDate(req.query.startDate), endDate: parseDate(req.query.endDate), supportSafe: req.adminUser?.role === 'PLATFORM_SUPPORT' });
             res.json({ data });
         } catch {
             res.status(500).json({ error: { code: 'USAGE_OVERVIEW_FAILED', message: 'Usage overview could not be loaded.' } });
@@ -38,7 +38,7 @@ router.get('/companies/:companyId', requireAdminPermission('usage.read'), param(
     try {
         const company = await prisma.company.findUnique({ where: { id: req.params.companyId }, select: { id: true } });
         if (!company) { res.status(404).json({ error: { code: 'COMPANY_NOT_FOUND', message: 'Company not found.' } }); return; }
-        res.json({ data: await getCompanyUsage(req.params.companyId, { startDate: parseDate(req.query.startDate), endDate: parseDate(req.query.endDate) }) });
+        res.json({ data: await getCompanyUsage(req.params.companyId, { startDate: parseDate(req.query.startDate), endDate: parseDate(req.query.endDate), supportSafe: req.adminUser?.role === 'PLATFORM_SUPPORT' }) });
     } catch {
         res.status(500).json({ error: { code: 'COMPANY_USAGE_FAILED', message: 'Company usage could not be loaded.' } });
     }

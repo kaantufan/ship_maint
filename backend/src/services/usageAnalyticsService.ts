@@ -9,6 +9,7 @@ export interface UsageFilters {
     routeTemplate?: string;
     startDate?: Date;
     endDate?: Date;
+    supportSafe?: boolean;
 }
 
 function asNumber(value: number | bigint | null | undefined): number {
@@ -69,7 +70,10 @@ export async function getUsageOverview(filters: UsageFilters = {}) {
     const userIds = userGroups.map((group) => group.userId).filter((id): id is string => Boolean(id));
     const [companies, users] = await Promise.all([
         companyIds.length ? prisma.company.findMany({ where: { id: { in: companyIds } }, select: { id: true, name: true } }) : [],
-        userIds.length ? prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, email: true, companyId: true } }) : [],
+        userIds.length ? prisma.user.findMany({
+            where: { id: { in: userIds } },
+            select: filters.supportSafe ? { id: true, companyId: true } : { id: true, name: true, email: true, companyId: true },
+        }) : [],
     ]);
     const companyMap = new Map(companies.map((company) => [company.id, company]));
     const userMap = new Map(users.map((user) => [user.id, user]));
@@ -85,7 +89,15 @@ export async function getUsageOverview(filters: UsageFilters = {}) {
         range: dateRange(filters),
         totals: totals(rows),
         companies: companyGroups.map((group) => ({ company: companyMap.get(group.companyId) || { id: group.companyId, name: 'Unknown company' }, ...groupTotals(group) })),
-        users: userGroups.map((group) => ({ user: group.userId ? userMap.get(group.userId) || { id: group.userId, name: 'Unknown user', email: '', companyId: group.companyId } : null, company: companyMap.get(group.companyId) || { id: group.companyId, name: 'Unknown company' }, ...groupTotals(group) })),
+        users: userGroups.map((group) => ({
+            user: group.userId
+                ? filters.supportSafe
+                    ? { id: group.userId, name: 'User', email: '', companyId: group.companyId }
+                    : userMap.get(group.userId) || { id: group.userId, name: 'Unknown user', email: '', companyId: group.companyId }
+                : null,
+            company: companyMap.get(group.companyId) || { id: group.companyId, name: 'Unknown company' },
+            ...groupTotals(group),
+        })),
         routes: routeGroups.map((group) => ({ company: companyMap.get(group.companyId) || { id: group.companyId, name: 'Unknown company' }, routeTemplate: group.routeTemplate, method: group.method, ...groupTotals(group) })),
     };
 }

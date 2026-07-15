@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 
-export interface AiUsageFilters { companyId?: string; userId?: string; startDate?: Date; endDate?: Date; }
+export interface AiUsageFilters { companyId?: string; userId?: string; startDate?: Date; endDate?: Date; supportSafe?: boolean; }
 
 function range(filters: AiUsageFilters) {
     const end = filters.endDate || new Date();
@@ -24,7 +24,10 @@ export async function getAiUsageOverview(filters: AiUsageFilters = {}) {
     const users = userGroups.map((group) => group.userId).filter((id): id is string => Boolean(id));
     const [companyRows, userRows] = await Promise.all([
         companies.length ? prisma.company.findMany({ where: { id: { in: companies } }, select: { id: true, name: true } }) : [],
-        users.length ? prisma.user.findMany({ where: { id: { in: users } }, select: { id: true, name: true, email: true, companyId: true } }) : [],
+        users.length ? prisma.user.findMany({
+            where: { id: { in: users } },
+            select: filters.supportSafe ? { id: true, companyId: true } : { id: true, name: true, email: true, companyId: true },
+        }) : [],
     ]);
     const companyMap = new Map(companyRows.map((row) => [row.id, row]));
     const userMap = new Map(userRows.map((row) => [row.id, row]));
@@ -35,7 +38,15 @@ export async function getAiUsageOverview(filters: AiUsageFilters = {}) {
         range: range(filters),
         totals: { calls: rows.length, tokens: totalTokens, costUsd: Number(totalCost.toFixed(6)), successRate: rows.length ? successful / rows.length : 0, avgDurationMs: rows.filter((row) => row.durationMs !== null).reduce((sumValue, row) => sumValue + (row.durationMs || 0), 0) / (rows.filter((row) => row.durationMs !== null).length || 1) },
         companies: companyGroups.map((group) => ({ company: companyMap.get(group.companyId) || { id: group.companyId, name: 'Unknown company' }, ...sum(group) })),
-        users: userGroups.map((group) => ({ user: group.userId ? userMap.get(group.userId) || { id: group.userId, name: 'Unknown user', email: '', companyId: group.companyId } : null, company: companyMap.get(group.companyId) || { id: group.companyId, name: 'Unknown company' }, ...sum(group) })),
+        users: userGroups.map((group) => ({
+            user: group.userId
+                ? filters.supportSafe
+                    ? { id: group.userId, name: 'User', email: '', companyId: group.companyId }
+                    : userMap.get(group.userId) || { id: group.userId, name: 'Unknown user', email: '', companyId: group.companyId }
+                : null,
+            company: companyMap.get(group.companyId) || { id: group.companyId, name: 'Unknown company' },
+            ...sum(group),
+        })),
         models: modelGroups.map((group) => ({ provider: group.provider, model: group.model, operation: group.operation, ...sum(group) })),
     };
 }

@@ -411,7 +411,10 @@ export const authenticateAdmin = async (
         }
         req.adminSessionId = decoded.sid;
         req.adminAuthLevel = decoded.authLevel;
-        req.adminStepUpAt = decoded.authLevel === 'PASSWORD_WEBAUTHN' ? new Date() : undefined;
+        // A normal admin request must never mint fresh step-up trust. Only a
+        // passkey login or the dedicated session step-up endpoint persists
+        // stepUpAt on the server-side session record.
+        req.adminStepUpAt = activeSession.stepUpAt ?? undefined;
         next();
     } catch (error) {
         if (error instanceof jwt.TokenExpiredError) {

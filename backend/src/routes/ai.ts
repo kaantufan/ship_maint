@@ -8,7 +8,9 @@ import { scheduleDocumentProcessing } from '../queues';
 import rateLimit from 'express-rate-limit';
 import logger from '../config/logger';
 import { ForbiddenError } from '../utils/errors';
-import { assertAiQuotaAvailable } from '../services/ai/quotaService';
+import { assertAiQuotaAvailable, type AiQuotaReservation } from '../services/ai/quotaService';
+import { estimateCost } from '../services/ai/costTracker';
+import { getModelInfo } from '../config/aiConfig';
 import {
   DOCUMENT_FACILITY_INCLUDE,
   FacilityScopeError,
@@ -110,6 +112,9 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
     if (error instanceof ForbiddenError) {
       return res.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
     }
+    if (error instanceof Error && error.message === 'AI_QUOTA_UNAVAILABLE') {
+      return res.status(503).json({ error: { code: 'AI_QUOTA_CHECK_FAILED', message: 'AI quota could not be checked.' } });
+    }
     res.status(500).json({
       error: { code: 'AI_CHAT_ERROR', message: 'Failed to process AI chat request' }});
   }
@@ -139,8 +144,16 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
     }
   }
 
+  let quotaReservation: AiQuotaReservation | null;
   try {
-    await assertAiQuotaAvailable(req.user!.companyId, req.user!.id, message.length / 4 + 1500);
+    const modelInfo = getModelInfo();
+    const estimatedTokens = message.length / 4 + 1500;
+    quotaReservation = await assertAiQuotaAvailable(
+      req.user!.companyId,
+      req.user!.id,
+      estimatedTokens,
+      estimateCost(modelInfo.provider, modelInfo.chatModel, Math.ceil(estimatedTokens * 0.75), Math.ceil(estimatedTokens * 0.25)),
+    );
   } catch (error) {
     if (error instanceof ForbiddenError) return res.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
     return res.status(503).json({ error: { code: 'AI_QUOTA_CHECK_FAILED', message: 'AI quota could not be checked.' } });
@@ -171,7 +184,7 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
       chatbotType,
       req.user!.companyId,
       req.user!.id,
-      { facilityId, conversationId }
+      { facilityId, conversationId, quotaReservation: quotaReservation ?? undefined }
     )) {
       res.write(`data: ${JSON.stringify(chunk)}\n\n`);
       if (chunk.done) break;

@@ -210,6 +210,62 @@ router.post('/admin/session/refresh', async (req: Request, res: Response) => {
     }
 });
 
+router.post('/admin/session/step-up/options', authenticateAdmin, async (req: Request, res: Response) => {
+    if (!req.adminUser || !req.adminSessionId || req.adminAuthLevel === AdminAuthLevel.RECOVERY) {
+        res.status(403).json({ success: false, error: { code: 'ADMIN_STEP_UP_REQUIRED', message: 'A passkey-backed admin session is required.' } });
+        return;
+    }
+    try {
+        const options = await createAdminAuthenticationChallenge(req.adminUser.id);
+        res.json({ success: true, data: options });
+    } catch (error) {
+        logger.warn('Admin step-up options failed', { reason: error instanceof Error ? error.message : 'unknown' });
+        res.status(400).json({ success: false, error: { code: 'ADMIN_STEP_UP_OPTIONS_FAILED', message: 'Passkey step-up could not be started.' } });
+    }
+});
+
+router.post('/admin/session/step-up/verify', authenticateAdmin, body('loginId').isUUID(), async (req: Request, res: Response) => {
+    if (!req.adminUser || !req.adminSessionId || req.adminAuthLevel === AdminAuthLevel.RECOVERY) {
+        res.status(403).json({ success: false, error: { code: 'ADMIN_STEP_UP_REQUIRED', message: 'A passkey-backed admin session is required.' } });
+        return;
+    }
+    const errors = validationResult(req);
+    if (!errors.isEmpty() || !req.body.response) {
+        res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'A step-up challenge and passkey response are required.' } });
+        return;
+    }
+    try {
+        const result = await verifyAdminAuthentication(req.body.loginId, req.body.response);
+        if (result.adminUserId !== req.adminUser.id) {
+            res.status(401).json({ success: false, error: { code: 'ADMIN_STEP_UP_INVALID', message: 'Passkey step-up failed.' } });
+            return;
+        }
+        const stepUpAt = new Date();
+        const updated = await prisma.adminSession.updateMany({
+            where: { id: req.adminSessionId, adminUserId: req.adminUser.id, revokedAt: null },
+            data: { stepUpAt },
+        });
+        if (updated.count !== 1) {
+            res.status(401).json({ success: false, error: { code: 'ADMIN_SESSION_REQUIRED', message: 'Admin session is no longer active.' } });
+            return;
+        }
+        const admin = await prisma.adminUser.findUnique({ where: { id: req.adminUser.id } });
+        if (!admin || !admin.isActive) {
+            res.status(401).json({ success: false, error: { code: 'ADMIN_INACTIVE', message: 'Admin account is inactive.' } });
+            return;
+        }
+        const session = await prisma.adminSession.findUnique({ where: { id: req.adminSessionId } });
+        if (!session) {
+            res.status(401).json({ success: false, error: { code: 'ADMIN_SESSION_REQUIRED', message: 'Admin session is no longer active.' } });
+            return;
+        }
+        res.json({ success: true, data: { accessToken: issueAdminAccessToken(admin, session), stepUpAt } });
+    } catch (error) {
+        logger.warn('Admin step-up verification failed', { reason: error instanceof Error ? error.message : 'unknown' });
+        res.status(401).json({ success: false, error: { code: 'ADMIN_STEP_UP_INVALID', message: 'Passkey step-up failed.' } });
+    }
+});
+
 router.post('/admin/session/logout', authenticateAdmin, async (req: Request, res: Response) => {
     if (req.adminSessionId) await revokeSession(req.adminSessionId, 'manual_logout');
     clearSessionCookies(res); res.json({ success: true, data: { loggedOut: true } });
