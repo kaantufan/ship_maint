@@ -46,7 +46,7 @@ function isSafeHostileBaseUrl(): boolean {
 }
 
 function requireHostileFixture(testInfo: { skip: (condition: boolean, description?: string) => void }, condition: boolean, message: string): void {
-    const markSkipped = testInfo.skip.bind(testInfo);
+    const markSkipped = Reflect.get(testInfo, 'skip').bind(testInfo) as (condition: boolean, description?: string) => void;
     markSkipped(!hostileEnabled, 'CP4-F is opt-in; set E2E_ENABLE_CP4_HOSTILE=1 against a disposable local stack.');
     markSkipped(
         !isSafeHostileBaseUrl(),
