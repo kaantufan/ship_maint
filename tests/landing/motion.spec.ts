@@ -39,3 +39,24 @@ test('interactive panels never advance without user input', async ({ page }) => 
   await page.waitForTimeout(500);
   await expect(page.locator('[data-tour-tab][aria-selected="true"]')).toHaveAttribute('id', tourId!);
 });
+
+test('dashboard scenario restores all four V6 scenes and advances when visible', async ({ page }) => {
+  await page.goto('/tr/urun/');
+  const dashboard = page.locator('[data-dashboard-scenes]');
+  await dashboard.scrollIntoViewIfNeeded();
+  const tabs = dashboard.locator('[data-dashboard-tab]');
+  const panels = dashboard.locator('[data-dashboard-panel]');
+  const narratives = dashboard.locator('[data-dashboard-narrative]');
+
+  await expect(dashboard).toHaveAttribute('data-enhanced', 'true');
+  await expect(tabs).toHaveCount(4);
+  await expect(panels).toHaveCount(4);
+  await expect(narratives).toHaveCount(4);
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => tabs.nth(1).getAttribute('aria-selected'), { timeout: 5_000 }).toBe('true');
+
+  await tabs.nth(2).click();
+  await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
+  await expect(panels.nth(2)).toBeVisible();
+  await expect(narratives.nth(2)).toBeVisible();
+});

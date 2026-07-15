@@ -158,15 +158,16 @@
 .dn-scene h3 { font-family:var(--display); font-weight:500; font-size:clamp(1.7rem,2.8vw,2.5rem); line-height:1.06; letter-spacing:-.02em; margin:16px 0 12px; }
 .dn-scene h3 em { font-style:normal; color:var(--accent); }
 .dn-scene p { color:var(--ink-65); font-size:15.5px; max-width:40ch; }
-/* scene controls (user-driven, no timers) */
+/* scene controls */
 .dn-nav { position:absolute; left:0; bottom:0; display:flex; gap:6px; align-items:center; }
 .dnb { width:44px; height:44px; border:1px solid var(--ink-25); font-family:var(--mono); font-size:13px; display:inline-flex; align-items:center; justify-content:center; transition:.25s var(--ease); }
 .dnb:hover:not(:disabled) { border-color:var(--ink); background:var(--ink); color:var(--bg); }
 .dnb:disabled { opacity:.28; cursor:default; }
-.dnc { width:26px; height:44px; display:inline-flex; align-items:center; justify-content:center; }
+.dnc { width:26px; height:44px; padding:0; border:0; background:transparent; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; }
 .dnc::before { content:""; width:100%; height:2px; background:var(--ink-12); transition:background .3s var(--ease); }
 .dnc.on::before { background:var(--accent); }
 .dnc:hover::before { background:var(--ink-45); }
+.dnc:focus-visible, .dnb:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 
 .dash-device { position:relative; }
 .dash-device .wmock { min-height:396px; }

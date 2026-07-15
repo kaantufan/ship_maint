@@ -137,6 +137,12 @@ test('home showcase and product tour publish every authored animated widget', as
     assert.match(product, new RegExp(`class="${widget}(?: |")`), widget);
   }
   assert.equal((product.match(/class="ts-pane"/g) ?? []).length, 7);
+
+  assert.match(product, /data-dashboard-scenes/);
+  assert.equal((product.match(/data-dashboard-tab/g) ?? []).length, 4);
+  assert.equal((product.match(/data-dashboard-panel/g) ?? []).length, 4);
+  assert.equal((product.match(/class="dp(?: on)?"/g) ?? []).length, 4);
+  assert.equal((product.match(/class="dn-scene(?: on)?"/g) ?? []).length, 4);
 });
 
 test('contact is static mailto-only and controllers mutate only authored DOM', async () => {
