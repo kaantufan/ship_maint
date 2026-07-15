@@ -8,7 +8,7 @@
  * Fiyat güncellemelerinde buradan merkezi olarak değiştirin.
  */
 
-import { prisma } from '../../config/database';
+import { getTenantPrisma } from '../../config/tenantPrisma';
 import logger from '../../config/logger';
 import type { AIProvider } from '../../config/aiConfig';
 
@@ -101,7 +101,7 @@ export async function logAiCost(input: LogAiCostInput): Promise<void> {
             outputTokens
         );
 
-        await prisma.aiCostLog.create({
+        await getTenantPrisma(input.companyId).aiCostLog.create({
             data: {
                 companyId: input.companyId,
                 facilityId: input.facilityId ?? null,
@@ -144,7 +144,7 @@ export async function getMonthlyCost(companyId: string, yearMonth?: string): Pro
     const start = new Date(year, month - 1, 1);
     const end = new Date(year, month, 1);
 
-    const logs = await prisma.aiCostLog.groupBy({
+    const logs = await getTenantPrisma(companyId).aiCostLog.groupBy({
         by: ['operation'],
         where: {
             companyId,

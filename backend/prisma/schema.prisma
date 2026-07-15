@@ -406,6 +406,12 @@ model Company {
   externalIntegrations    ExternalIntegration[]
   documentEmbeddings      DocumentEmbedding[]
   timeEntries             TimeEntry[]
+  usageMeteringBuckets    UsageMeteringBucket[]
+  usageThresholds         UsageThreshold[]
+  usageAlerts             UsageAlert[]
+  aiUsageQuotas           AiUsageQuota[]
+  supportThreads          SupportThread[]
+  supportMessages         SupportMessage[]
 
   @@map("companies")
 }
@@ -451,6 +457,8 @@ model User {
   invitedById String?
   invitedBy   User?   @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
   invitations User[]  @relation("InvitedBy")
+  supportThreadsCreated SupportThread[] @relation("SupportThreadCreatedBy")
+  supportMessagesSent   SupportMessage[] @relation("SupportMessageUserSender")
 
   // 2FA
   twoFactorSecret  String?
@@ -1683,6 +1691,39 @@ enum LogAction {
   DOWNLOAD
 }
 
+enum UsageThresholdScope {
+  COMPANY
+  USER
+  FACILITY
+  ROUTE
+}
+
+enum UsageMetric {
+  REQUEST_COUNT
+  ERROR_RATE
+  P95_LATENCY_MS
+  REQUEST_BYTES
+  RESPONSE_BYTES
+  BLOCKED_REQUEST_COUNT
+}
+
+enum UsageWindow {
+  MINUTE
+  HOUR
+  DAY
+}
+
+enum UsageAlertSeverity {
+  WARNING
+  CRITICAL
+}
+
+enum UsageAlertStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+}
+
 model ActivityLog {
   id          String    @id @default(uuid())
   action      LogAction
@@ -1840,6 +1881,12 @@ enum FeedbackStatus {
   DISMISSED
 }
 
+enum SupportThreadStatus {
+  OPEN
+  WAITING_FOR_USER
+  CLOSED
+}
+
 model Feedback {
   id          String         @id @default(uuid())
   type        FeedbackType
@@ -1861,6 +1908,44 @@ model Feedback {
   @@index([userId])
   @@index([status])
   @@map("feedback")
+}
+
+model SupportThread {
+  id                 String              @id @default(uuid())
+  companyId          String
+  createdByUserId    String
+  subject            String
+  status             SupportThreadStatus @default(OPEN)
+  lastMessageAt      DateTime            @default(now())
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  company       Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdByUser User    @relation("SupportThreadCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  messages      SupportMessage[]
+
+  @@index([companyId, status, lastMessageAt])
+  @@index([companyId, createdByUserId, lastMessageAt])
+  @@map("support_threads")
+}
+
+model SupportMessage {
+  id            String   @id @default(uuid())
+  threadId      String
+  companyId     String
+  senderUserId  String?
+  senderAdminId String?
+  body          String
+  createdAt     DateTime @default(now())
+  readAt        DateTime?
+
+  thread     SupportThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  company    Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  senderUser User?         @relation("SupportMessageUserSender", fields: [senderUserId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, threadId, createdAt])
+  @@index([companyId, senderUserId, createdAt])
+  @@map("support_messages")
 }
 
 // ============================================
@@ -2083,4 +2168,111 @@ model AiCostLog {
   @@index([companyId, facilityId])
   @@index([companyId, provider, createdAt])
   @@map("ai_cost_logs")
+}
+
+model AiUsageQuota {
+  id                  String   @id @default(uuid())
+  companyId           String
+  userId              String?
+  monthlyTokenLimit   Int?
+  monthlyCostLimitUsd Float?
+  hardStop             Boolean  @default(true)
+  enabled              Boolean  @default(true)
+  createdByAdminId     String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, userId])
+  @@index([companyId, enabled])
+  @@index([companyId, userId, enabled])
+  @@map("ai_usage_quotas")
+}
+
+// Request-level usage aggregation. Collection is Redis-backed; this durable
+// bucket is the tenant-scoped target for the later flush/API/threshold work.
+model UsageMeteringBucket {
+  id               String   @id @default(uuid())
+  companyId        String
+  bucketStart      DateTime
+  routeTemplate    String
+  method           String
+  facilityId       String?
+  userId           String?
+  attributionKey   String
+  requestCount     Int      @default(0)
+  errorCount       Int      @default(0)
+  blockedCount     Int      @default(0)
+  requestBytes     BigInt   @default(0)
+  responseBytes    BigInt   @default(0)
+  latencyCount     Int      @default(0)
+  latencySumMs     BigInt   @default(0)
+  latencyReservoir Json     @default("[]")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, bucketStart, routeTemplate, method, attributionKey])
+  @@index([companyId, bucketStart])
+  @@index([companyId, facilityId, bucketStart])
+  @@index([companyId, userId, bucketStart])
+  @@map("usage_metering_buckets")
+}
+
+model UsageThreshold {
+  id               String             @id @default(uuid())
+  companyId        String
+  name             String
+  scope            UsageThresholdScope
+  metric           UsageMetric
+  window           UsageWindow
+  limit            Float
+  userId           String?
+  facilityId       String?
+  routeTemplate    String?
+  severity         UsageAlertSeverity @default(WARNING)
+  cooldownSeconds  Int                @default(3600)
+  enabled          Boolean            @default(true)
+  lastTriggeredAt  DateTime?
+  createdByAdminId String?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  company Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  alerts  UsageAlert[]
+
+  @@index([companyId, enabled])
+  @@index([companyId, userId, enabled])
+  @@index([companyId, facilityId, enabled])
+  @@map("usage_thresholds")
+}
+
+model UsageAlert {
+  id              String             @id @default(uuid())
+  thresholdId     String
+  companyId       String
+  userId          String?
+  facilityId      String?
+  metric          UsageMetric
+  value           Float
+  limit           Float
+  windowStart     DateTime
+  windowEnd       DateTime
+  severity        UsageAlertSeverity
+  status          UsageAlertStatus   @default(OPEN)
+  dedupeKey       String             @unique
+  message         String
+  acknowledgedAt  DateTime?
+  acknowledgedBy  String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  threshold UsageThreshold @relation(fields: [thresholdId], references: [id], onDelete: Cascade)
+  company   Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, status, createdAt])
+  @@index([thresholdId, createdAt])
+  @@map("usage_alerts")
 }

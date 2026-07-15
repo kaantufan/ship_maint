@@ -16,6 +16,7 @@ export { registrationAPI } from './registration';
 export { demoAPI } from './demo';
 export { devicesAPI } from './devices';
 export { feedbackAPI } from './feedback';
+export { supportAPI } from './support';
 export { aiAPI } from './ai';
 export { surveysAPI } from './surveys';
 export { certificatesAPI } from './certificates';

@@ -60,6 +60,10 @@ const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'));
 const TenantDetail = lazy(() => import('./pages/admin/TenantDetail'));
 const AdminSecurity = lazy(() => import('./pages/admin/AdminSecurity'));
 const AdminActivity = lazy(() => import('./pages/admin/AdminActivity'));
+const AdminUsage = lazy(() => import('./pages/admin/AdminUsage'));
+const AdminAiUsage = lazy(() => import('./pages/admin/AdminAiUsage'));
+const Support = lazy(() => import('./pages/Support'));
+const AdminSupport = lazy(() => import('./pages/admin/AdminSupport'));
 
 // Host classification — used to split SPA into Tenant/Admin/Full surfaces.
 // - admin.<APP_DOMAIN>     → admin SPA only (god dashboard, tenant management)
@@ -182,6 +186,7 @@ function TenantRoutes() {
                 <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
                 <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
                 <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
+                <Route path="support" element={<AnimatedPage><Support /></AnimatedPage>} />
                 <Route path="my-facilities" element={<AnimatedPage><MyFacilities /></AnimatedPage>} />
                 <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
                 <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
@@ -224,6 +229,9 @@ function AdminRoutes() {
                 <Route index element={<UltraPremiumDashboard />} />
                 <Route path="analytics" element={<UltraPremiumDashboard />} />
                 <Route path="activity" element={<AdminActivity />} />
+                <Route path="usage" element={<AdminUsage />} />
+                <Route path="ai-usage" element={<AdminAiUsage />} />
+                <Route path="support" element={<AdminSupport />} />
                 <Route path="tenants" element={<TenantList />} />
                 <Route path="tenants/new" element={<TenantCreate />} />
                 <Route path="users" element={<AdminUsers />} />
@@ -275,6 +283,7 @@ function FullRoutes() {
                 <Route path="personnel" element={<PersonnelManagerRoute><AnimatedPage><Personnel /></AnimatedPage></PersonnelManagerRoute>} />
                 <Route path="settings" element={<AdminRoute><AnimatedPage><SettingsPage /></AnimatedPage></AdminRoute>} />
                 <Route path="account" element={<AnimatedPage><MyAccount /></AnimatedPage>} />
+                <Route path="support" element={<AnimatedPage><Support /></AnimatedPage>} />
                 <Route path="my-facilities" element={<AnimatedPage><MyFacilities /></AnimatedPage>} />
                 <Route path="facility-setup" element={<AdminRoute><AnimatedPage><FacilitySetup /></AnimatedPage></AdminRoute>} />
                 <Route path="devices" element={<AnimatedPage><DeviceManagement /></AnimatedPage>} />
@@ -301,6 +310,9 @@ function FullRoutes() {
                 <Route index element={<UltraPremiumDashboard />} />
                 <Route path="analytics" element={<UltraPremiumDashboard />} />
                 <Route path="activity" element={<AdminActivity />} />
+                <Route path="usage" element={<AdminUsage />} />
+                <Route path="ai-usage" element={<AdminAiUsage />} />
+                <Route path="support" element={<AdminSupport />} />
                 <Route path="tenants" element={<TenantList />} />
                 <Route path="tenants/new" element={<TenantCreate />} />
                 <Route path="users" element={<AdminUsers />} />

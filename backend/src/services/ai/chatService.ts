@@ -21,6 +21,8 @@ import { ChatbotType, getModelInfo } from '../../config/aiConfig';
 import { logAiCost } from './costTracker';
 import { sanitizeUserInput, sanitizeContext } from './ragService';
 import { ErrorCode } from '../../utils/errors';
+import { HttpError } from '../../utils/errors';
+import { assertAiQuotaAvailable } from './quotaService';
 import logger from '../../config/logger';
 
 /** Chat message format for storage */
@@ -321,6 +323,7 @@ export async function chat(
     const startTime = Date.now();
 
     try {
+        await assertAiQuotaAvailable(companyId, userId, message.length / 4 + (options.maxContextLength || MAX_CONTEXT_CHARS) / 4);
         // Get or create conversation
         let conversationId = options.conversationId;
         if (!conversationId) {
@@ -467,7 +470,7 @@ export async function chat(
             errorMessage: error instanceof Error ? error.message : String(error),
         });
 
-        if (error instanceof ChatServiceError || error instanceof AIProviderError) {
+        if (error instanceof ChatServiceError || error instanceof AIProviderError || error instanceof HttpError) {
             throw error;
         }
 
@@ -502,6 +505,7 @@ export async function* streamChat(
     const startTime = Date.now();
 
     try {
+        await assertAiQuotaAvailable(companyId, userId, message.length / 4 + (options.maxContextLength || MAX_CONTEXT_CHARS) / 4);
         // Get or create conversation
         let conversationId = options.conversationId;
         if (!conversationId) {

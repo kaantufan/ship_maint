@@ -412,6 +412,54 @@ export const adminActivityAPI = {
     },
 };
 
+export interface AdminUsageOverview {
+    range: { gte: string; lte: string };
+    totals: { requests: number; errors: number; blocked: number; errorRate: number; requestBytes: number; responseBytes: number; avgLatencyMs: number; p95LatencyMs: number };
+    companies: Array<{ company: { id: string; name: string }; requests: number; errors: number; blocked: number; requestBytes: number; responseBytes: number; avgLatencyMs: number }>;
+    users: Array<{ user: { id: string; name: string; email: string; companyId: string } | null; company: { id: string; name: string }; requests: number; errors: number; blocked: number; requestBytes: number; responseBytes: number; avgLatencyMs: number }>;
+    routes: Array<{ company: { id: string; name: string }; routeTemplate: string; method: string; requests: number; errors: number; blocked: number; requestBytes: number; responseBytes: number; avgLatencyMs: number }>;
+}
+
+export interface AdminUsageThreshold {
+    id: string; companyId: string; name: string; scope: string; metric: string; window: string; limit: number; userId?: string | null; facilityId?: string | null; routeTemplate?: string | null; severity: string; cooldownSeconds: number; enabled: boolean; lastTriggeredAt?: string | null;
+}
+
+export interface AdminUsageAlert {
+    id: string; companyId: string; userId?: string | null; metric: string; value: number; limit: number; severity: string; status: string; message: string; createdAt: string; company: { id: string; name: string }; threshold: { name: string; metric: string; window: string };
+}
+
+export const adminUsageAPI = {
+    overview: async (params: { companyId?: string; userId?: string; facilityId?: string; startDate?: string; endDate?: string } = {}) => extractAdminData<AdminUsageOverview>((await adminApi.get('/admin/usage/overview', { params })).data),
+    thresholds: async (companyId?: string) => extractAdminData<AdminUsageThreshold[]>((await adminApi.get('/admin/usage/thresholds', { params: companyId ? { companyId } : undefined })).data),
+    createThreshold: async (data: Record<string, unknown>) => extractAdminData<AdminUsageThreshold>((await adminApi.post('/admin/usage/thresholds', data)).data),
+    alerts: async (params: { companyId?: string; status?: string } = {}) => extractAdminData<AdminUsageAlert[]>((await adminApi.get('/admin/usage/alerts', { params })).data),
+    acknowledgeAlert: async (id: string) => { await adminApi.post(`/admin/usage/alerts/${id}/acknowledge`); },
+    notifyAlert: async (id: string, data: { title: string; message: string; userId?: string }) => { await adminApi.post(`/admin/usage/alerts/${id}/notify`, data); },
+};
+
+export interface AdminAiUsageOverview {
+    range: { gte: string; lte: string };
+    totals: { calls: number; tokens: number; costUsd: number; successRate: number; avgDurationMs: number };
+    companies: Array<{ company: { id: string; name: string }; calls: number; tokens: number; costUsd: number }>;
+    users: Array<{ user: { id: string; name: string; email: string; companyId: string } | null; company: { id: string; name: string }; calls: number; tokens: number; costUsd: number }>;
+    models: Array<{ provider: string; model: string; operation: string; calls: number; tokens: number; costUsd: number }>;
+}
+
+export interface AdminAiUsageQuota { id: string; companyId: string; userId?: string | null; monthlyTokenLimit?: number | null; monthlyCostLimitUsd?: number | null; hardStop: boolean; enabled: boolean; }
+
+export const adminAiUsageAPI = {
+    overview: async (params: { companyId?: string; userId?: string; startDate?: string; endDate?: string } = {}) => extractAdminData<AdminAiUsageOverview>((await adminApi.get('/admin/ai-usage/overview', { params })).data),
+    quotas: async (companyId?: string) => extractAdminData<AdminAiUsageQuota[]>((await adminApi.get('/admin/ai-usage/quotas', { params: companyId ? { companyId } : undefined })).data),
+    saveQuota: async (data: Record<string, unknown>) => extractAdminData<AdminAiUsageQuota>((await adminApi.post('/admin/ai-usage/quotas', data)).data),
+};
+
+export const adminSupportAPI = {
+    list: async (params: { companyId?: string; status?: string } = {}) => extractAdminData<Array<{ id: string; subject: string; status: string; lastMessageAt: string; company: { id: string; name: string }; createdByUser: { id: string; name: string; email: string }; messages: Array<{ body: string; createdAt: string }> }>>((await adminApi.get('/admin/support/threads', { params })).data),
+    get: async (id: string) => extractAdminData<any>((await adminApi.get(`/admin/support/threads/${id}`)).data),
+    reply: async (id: string, body: string) => extractAdminData<any>((await adminApi.post(`/admin/support/threads/${id}/reply`, { body })).data),
+    updateStatus: async (id: string, status: string) => { await adminApi.patch(`/admin/support/threads/${id}`, { status }); },
+};
+
 // ============================================
 // TENANT MANAGEMENT
 // ============================================

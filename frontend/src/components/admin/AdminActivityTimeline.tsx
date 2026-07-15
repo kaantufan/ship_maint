@@ -18,7 +18,7 @@ export default function AdminActivityTimeline({ items }: { items: AdminActivityE
                                 <summary className="cursor-pointer">{t('admin.activity.showDetails')}</summary>
                                 <dl className="mt-2 grid gap-1 sm:grid-cols-2">
                                     <div><dt className="inline font-medium">{t('admin.activity.eventType')}: </dt><dd className="inline">{event.eventCode}</dd></div>
-                                    <div><dt className="inline font-medium">{t('admin.activity.entity')}: </dt><dd className="inline">{event.entity.label || event.entity.type}</dd></div>
+                                    <div><dt className="inline font-medium">{t('admin.activity.eventType')}: </dt><dd className="inline">{event.entity.label || event.entity.type}</dd></div>
                                 </dl>
                             </details>
                         </div>

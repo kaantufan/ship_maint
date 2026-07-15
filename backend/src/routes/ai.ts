@@ -7,6 +7,8 @@ import { getTenantPrisma } from '../config/tenantPrisma';
 import { scheduleDocumentProcessing } from '../queues';
 import rateLimit from 'express-rate-limit';
 import logger from '../config/logger';
+import { ForbiddenError } from '../utils/errors';
+import { assertAiQuotaAvailable } from '../services/ai/quotaService';
 
 const router = Router();
 
@@ -100,6 +102,9 @@ router.post('/chat', authenticate, requireRole('VIEWER'), aiRateLimitBurst, aiRa
         tokensUsed: result.tokensUsed}});
   } catch (error) {
     logger.error('AI chat failed', { error: error instanceof Error ? error.message : String(error) });
+    if (error instanceof ForbiddenError) {
+      return res.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
+    }
     res.status(500).json({
       error: { code: 'AI_CHAT_ERROR', message: 'Failed to process AI chat request' }});
   }
@@ -127,6 +132,13 @@ router.post('/chat/stream', authenticate, requireRole('VIEWER'), aiRateLimitBurs
     if (!allowed) {
       return res.status(403).json({ error: { code: 'FACILITY_FORBIDDEN', message: 'No access to this facility' } });
     }
+  }
+
+  try {
+    await assertAiQuotaAvailable(req.user!.companyId, req.user!.id, message.length / 4 + 1500);
+  } catch (error) {
+    if (error instanceof ForbiddenError) return res.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
+    return res.status(503).json({ error: { code: 'AI_QUOTA_CHECK_FAILED', message: 'AI quota could not be checked.' } });
   }
 
   // SSE headers

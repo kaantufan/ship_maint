@@ -13,7 +13,7 @@ import logger from './config/logger';
 import { initSentry, flushSentry } from './config/sentry';
 import { initJobQueue, stopJobQueue } from './services/jobQueue';
 import routes from './routes';
-import { errorHandler, errorTracker, notFoundHandler, resolveTenant, auditMiddleware, sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './middleware';
+import { errorHandler, errorTracker, notFoundHandler, resolveTenant, auditMiddleware, usageMeteringMiddleware, sanitizeInput, enforceJsonContentType, validatePayloadStructure } from './middleware';
 import { normalizeErrorResponse } from './middleware/errorFormat';
 import { csrfTokenSetter, csrfProtection } from './middleware/csrf';
 import { cspNonce, injectNonceIntoHtml } from './middleware/cspNonce';
@@ -25,6 +25,7 @@ import { initializeWorkers, gracefulShutdown as shutdownWorkers } from './worker
 import { mountBullBoardRoutes } from './utils/bullboard';
 import { checkRedisAvailability, closeQueues, initializeRedisConnection, initializeQueues } from './queues';
 import { initCacheInvalidator, closeCacheInvalidator } from './services/cacheInvalidator';
+import { startUsageMeteringFlush } from './services/usageMeteringService';
 
 // Validate configuration
 validateConfig();
@@ -297,6 +298,12 @@ app.use((req, _res, next) => {
 
 // Tenant resolution BEFORE rate limiting so tenantId is available for key generator
 app.use(resolveTenant);
+
+// Request usage is collected after tenant resolution and before routes. The
+// middleware only observes the response lifecycle; Redis/DB failures are
+// intentionally isolated from the request path.
+app.use(usageMeteringMiddleware);
+startUsageMeteringFlush();
 
 // CSRF protection — set token cookie and validate on state-changing requests
 app.use(csrfTokenSetter);
